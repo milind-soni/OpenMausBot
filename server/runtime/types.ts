@@ -111,6 +111,8 @@ export interface Assignment {
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
+  /** The originating direct-chat message, only on its host-created root. */
+  sourceMessageId?: string;
   status: Status;
   outcome?: Outcome;
   outcomeDetail?: string;
@@ -141,6 +143,9 @@ export interface Assignment {
   evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
+  /** What its requester's latest resume turn was given: when, and why its words were withheld when they were. The stored
+   * `result` keeps the words either way; this is the read-time access verdict. */
+  delivered?: { at: number; withheld?: string };
   /** The same brief to the same assignee under one parent is one request;
    * a repeat lands on it unless rework is set. */
   rework: boolean;
@@ -150,9 +155,9 @@ export interface Assignment {
   question?: string;
   /** While parked: when the person was reminded of it, so a restart never reminds them twice. */
   remindedAt?: number;
-  /** While parked under Full access: the question is its requester's to answer, never the person's.
-   * Still unanswered when the requester's turn that carries it ends, the assignee goes on with `default`, or with its
-   * own pick when it named none. */
+  /** While parked: the question is its requester's to answer, not the person's. Still unanswered when the requester's
+   * turn that carries it ends, at Full access the assignee goes on with `default` (or its own pick when it named none);
+   * below Full access the question goes to the person, as it does after `decideWaitMs` too. */
   decide?: { default?: string };
   /** The answer, harness-quoted, carried into the next turn. */
   answer?: string;
@@ -171,15 +176,25 @@ export interface Assignment {
   /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
    * with no successful tool call; `errors` holds the last three tool error texts. */
   guard?: { stale: number; errors: string[] };
+  /** The question this work last asked, unclipped, when its requester or its default was to settle it, and how many times in a row it
+   * was asked with only the default for an answer. */
+  asks?: { question: string; count: number };
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];
+  /** Results carried by a direct review that is running or parked in a continuation. */
+  reviewingReports?: string[];
+  reviewDeferred?: true;
   /** A peer-review card allowed this before it was sent. */
   approved?: boolean;
   /** A room brief shown once per call: every recipient of that call shares it. */
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  independent?: true;
+  amendments?: string[];
+  pendingAmendments?: string[];
+  unshareableAmendment?: true;
   version: 1;
 }
 
@@ -202,7 +217,7 @@ export interface TurnEvidence {
 export type EventKind =
   | "enqueued" | "refused" | "admitted" | "started" | "progress" | "parked" | "answered"
   | "waiting" | "resume_due" | "settled" | "reported" | "woken" | "cancelled"
-  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded";
+  | "restart_reconciled" | "budget" | "stalled" | "continued" | "held" | "reminded" | "bot_answered" | "to_person";
 
 export interface AssignmentEvent {
   id: number;
@@ -247,6 +262,7 @@ export interface EnqueueRequest {
   batchKey?: string;
   /** One call that hands the same work to several teammates: it counts once against the request budget. */
   fanOut?: string;
+  independent?: true;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
 }
@@ -268,6 +284,7 @@ export interface RunInput {
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */
   settled?: Assignment[];
+  independentReview?: { morePending: boolean };
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];
@@ -386,6 +403,9 @@ export interface Limits {
   /** How long that work waits before the person is reminded of it, once. The rest of inputWaitMs always follows the
    * reminder, however late a restart let it go out. Infinite: no reminder. */
   inputRemindMs: number;
+  /** How long a question below Full access waits on the bot that handed the work on (`decide`) before it goes to the
+   * person, as any other question does. On the wall clock, from when it parked. */
+  decideWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -395,11 +415,12 @@ export const DEFAULT_LIMITS: Limits = {
   wakes: 48,
   totalExecutions: 300,
   failedInARow: 5,
-  queueMs: 24 * 60 * 60_000,
+  queueMs: 2 * 60 * 60_000,
   stallMs: 4 * 60 * 60_000,
   turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,
   inputRemindMs: Number.POSITIVE_INFINITY,
+  decideWaitMs: 30 * 60_000,
 };
 
 export interface LiveEdge {

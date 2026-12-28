@@ -22,6 +22,8 @@ export function createLaunchRecord({ processStart, launchId = null, appVersion, 
   let hidden = false;
   let post = null;
   let tries = 0, sending = false, done = false, waiting = false;
+  /** By window: watches another of its pages (watchPage). */
+  const watchers = new WeakMap();
 
   const mark = (name) => { marks[name] ??= Math.max(0, Math.round(now() - processStart)); };
   const part = () => ({ from: "main", launchId, processStart: Math.round(processStart), appVersion, platform, arch, hidden, marks: { ...marks }, spans: { ...spans }, ...watch.counts() });
@@ -79,27 +81,37 @@ export function createLaunchRecord({ processStart, launchId = null, appVersion, 
       };
       app.on("browser-window-created", (_event, win) => {
         if (done) return;
-        const contents = win.webContents;
-        made.set(contents, Math.max(0, Math.round(now() - processStart)));
+        const madeAt = Math.max(0, Math.round(now() - processStart));
+        const pages = [];
         let visible = false;
-        const showing = () => { visible = true; shown(contents, role.get(contents)); };
+        const showing = () => { visible = true; for (const contents of pages) shown(contents, role.get(contents)); };
         // Electron emits "show" only when the main thread is next free, which a busy launch delays: the call is the mark.
         for (const method of ["show", "showInactive"]) {
           const original = win[method];
           if (typeof original === "function") win[method] = function (...args) { try { showing(); } catch {} return original.apply(this, args); };
         }
         win.once("show", showing);
-        contents.on("did-start-navigation", (details) => {
-          if (done || role.has(contents) || !details?.isMainFrame || details.isSameDocument) return;
-          const url = String(details.url ?? "");
-          const name = url.startsWith("data:") ? "splash" : /^https?:/.test(url) ? "window" : null;
-          if (!name || [...role.values()].includes(name)) return;
-          role.set(contents, name);
-          marks[`${name}Made`] ??= made.get(contents);
-          if (name === "window") mark("windowNavigated");
-          if (visible) shown(contents, name);
-        });
+        const watch = (contents) => {
+          pages.push(contents);
+          made.set(contents, madeAt);
+          contents.on("did-start-navigation", (details) => {
+            if (done || role.has(contents) || !details?.isMainFrame || details.isSameDocument) return;
+            const url = String(details.url ?? "");
+            const name = url.startsWith("data:") ? "splash" : /^https?:/.test(url) ? "window" : null;
+            if (!name || [...role.values()].includes(name)) return;
+            role.set(contents, name);
+            marks[`${name}Made`] ??= made.get(contents);
+            if (name === "window") mark("windowNavigated");
+            if (visible) shown(contents, name);
+          });
+        };
+        watch(win.webContents);
+        watchers.set(win, watch);
       });
+    },
+    /** A window's page in a view of its own (place-page.mjs): its loads time the window as its own page's would. */
+    watchPage(win, contents) {
+      if (!done) watchers.get(win)?.(contents);
     },
     part,
     /** No record will be written for this launch: the probes are put back. */

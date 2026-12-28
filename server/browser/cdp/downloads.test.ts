@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -27,8 +27,8 @@ function setup() {
   const emit = (method: string, params: Record<string, unknown>) => {
     for (const listener of listeners) listener(JSON.stringify({ method, params }));
   };
-  const complete = (guid: string, frameId = "") => {
-    emit("Browser.downloadWillBegin", { guid, frameId, url: "https://example.test/report", suggestedFilename: "report.txt" });
+  const complete = (guid: string, frameId = "", suggestedFilename = "report.txt") => {
+    emit("Browser.downloadWillBegin", { guid, frameId, url: "https://example.test/report", suggestedFilename });
     writeFileSync(join(directory, guid), guid);
     emit("Browser.downloadProgress", { guid, state: "completed", receivedBytes: guid.length, totalBytes: guid.length });
     const download = downloads.list().find((item) => item.guid === guid)!;
@@ -46,6 +46,15 @@ it("an unowned download never evicts files retained by identified tabs", () => {
   expect(existsSync(a.path!)).toBe(true);
   expect(existsSync(b.path!)).toBe(true);
   expect(downloads.list()).toHaveLength(3);
+});
+
+it("keeps the extension of a long downloaded report on the saved file", () => {
+  const { complete } = setup();
+  const download = complete("spreadsheet", "tab-a", `${"四半期".repeat(35)}.xlsx`);
+  expect(download.fileName.endsWith(".xlsx")).toBe(true);
+  expect(Buffer.byteLength(download.fileName)).toBeLessThanOrEqual(255);
+  expect(download.path?.endsWith(download.fileName)).toBe(true);
+  expect(readFileSync(download.path!, "utf8")).toBe("spreadsheet");
 });
 
 it("the unowned retention bucket evicts only its own oldest completed file", () => {

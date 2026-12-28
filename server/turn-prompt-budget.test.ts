@@ -69,7 +69,9 @@ async function measured(): Promise<Record<string, number>> {
 const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   // +278 on purpose: say what you will deliver, publish what others will open (only with publish_page), own an undone look-up.
   // +137 on purpose: a learned skill's format for a task (its next steps, owners, due dates) wins over "stop when done".
-  "reply-habits": 2461,
+  // +281 on purpose: keep replies short and scannable (a few lines, under about 120 words; no restated question, bullets for points or steps, tables only to compare).
+  // +281 on purpose: finish every step or test they listed before replying; the length guide is for that one report.
+  "reply-habits": 3023,
   "tool-bridge": 593,
   "sign-in": 2552,
   "chief-of-staff": 4856,
@@ -79,7 +81,8 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "meetings": 296,
   "computer-selection": 1269,
   "credential": 895,
-  "routine": 2624,
+  // +308 on purpose: a schedule whose check usually finds nothing gets a script, so its quiet ticks cost no AI tokens.
+  "routine": 2932,
   "profile": 931,
   "team-memory": 286,
   // Both sandbox kinds carry +130 bytes on purpose: the person's own files (C:\Users\…, /Users/…, Desktop) are reached only on This computer.
@@ -88,11 +91,11 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "computer:box": 4034,
   "computer:vps": 4678,
   "computer:local": 4987,
-  "claude:direct-chat": 8718,
-  "claude:setup-chat": 11114,
+  "claude:direct-chat": 9676,
+  "claude:setup-chat": 12072,
   "claude:volatile-note": 178,
-  "codex:direct-chat": 8718,
-  "codex:setup-chat": 11114,
+  "codex:direct-chat": 9676,
+  "codex:setup-chat": 12072,
   "codex:resumed-instructions": 213,
   "codex:volatile-note": 97,
 };

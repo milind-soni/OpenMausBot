@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { asleepAnswer, cloudAsleep, markCloudAsleep, markCloudAwake, onCloudPower, resetCloudPowerForTests, sleepingFrame } from "./cloud-power";
+import { asleepAnswer, cloudAsleep, markCloudAsleep, markCloudAwake, markCloudResumed, onCloudPower, resetCloudPowerForTests, sleepingFrame } from "./cloud-power";
 
 afterEach(() => { vi.unstubAllGlobals(); resetCloudPowerForTests(); });
 
@@ -21,7 +21,7 @@ describe("a page of a Cloud home that sleeps", () => {
     expect(heard).toHaveBeenCalledTimes(1);
     target.emit("keydown");
     expect(cloudAsleep()).toBe(false);
-    expect(heard).toHaveBeenLastCalledWith(false);
+    expect(heard).toHaveBeenLastCalledWith(false, true);
     expect(target.size).toBe(0);
     markCloudAwake();
     expect(heard).toHaveBeenCalledTimes(2);
@@ -39,6 +39,19 @@ describe("a page of a Cloud home that sleeps", () => {
     const [path, init] = fetch.mock.calls[0];
     expect(path).toBe("/api/auth/session");
     expect(new Headers(init?.headers).get("x-omb-background")).toBeNull();
+  });
+
+  it("goes on quietly when this app learns the Cloud woke: no request on the person's behalf, listeners told it was not them", () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    const target = new Target(), heard = vi.fn();
+    onCloudPower(heard);
+    markCloudAsleep(target as unknown as Window);
+    markCloudResumed();
+    expect(cloudAsleep()).toBe(false);
+    expect(heard).toHaveBeenLastCalledWith(false, false);
+    expect(target.size).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("knows the home's asleep answer and its sleeping frame", () => {

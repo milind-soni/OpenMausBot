@@ -17,7 +17,10 @@ import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill, saveWorkflowSkill, saverOf } from "./store.ts";
+import {
+  findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removedWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill,
+  restoreWorkflowSkill, saveWorkflowSkill, saverOf,
+} from "./store.ts";
 
 export const SKILL_BURGERS_PATH = "/api/skill-burgers";
 export const SKILL_BURGER_SUMMARY_PATH = "/api/skill-burger-summary";
@@ -32,7 +35,7 @@ export interface SkillBurgerRouteDeps {
   /** Every bot here, whose own burgers are listed and whose names a new one must not take. */
   botIds(): readonly string[];
   /** One line from the bot's small text model, or null when none answers. */
-  summarize?(botId: string, prompt: string): Promise<string | null | undefined>;
+  summarize?(botId: string, prompt: string, auth: RequestAuth): Promise<string | null | undefined>;
   /** What this person may do with a bot: a Team Cloud member edits a bot's own burgers only where they can edit the bot. */
   levelOf?(auth: RequestAuth, botId: string): "none" | "view" | "chat" | "edit";
   /** The person making the request (a Team Cloud member's key), or null for this computer's own owner. */
@@ -48,6 +51,7 @@ export interface SkillBurgerRouteDeps {
 
 const NOT_YOURS = "Only the person who saved this Skill Burger, or an admin, can change it.";
 const CANT_ADD = "Only people who can chat with this bot can add its Skill Burgers.";
+const CANT_UNDO = "This can't be undone any more. Add the Skill Burger again from its chat.";
 
 const id = z.string().min(1).max(100);
 const summaryBody = z.object({ botId: id, threadId: z.string().min(1).max(200) }).strict();
@@ -165,8 +169,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       const run = decisionRunKey(threadId, messages);
       const words = botWords(messages);
       const [reply, decided] = await Promise.all([
-        deps.summarize(botId, summaryPrompt(ask, layers)).catch(() => null),
-        draft && words ? deps.summarize(botId, decisionsPrompt(ask, draft.workflow.steps.map((step, index) => ({ id: step.id, label: step.label, output: outputOf(draft.layers[index]) })), words)).catch(() => null) : null,
+        deps.summarize(botId, summaryPrompt(ask, layers), auth).catch(() => null),
+        draft && words ? deps.summarize(botId, decisionsPrompt(ask, draft.workflow.steps.map((step, index) => ({ id: step.id, label: step.label, output: outputOf(draft.layers[index]) })), words), auth).catch(() => null) : null,
       ]);
       const decisions = parseDecisions(decided);
       if (draft && decisions) decisionsFor.remember(run, draft.workflow, decisions);
@@ -182,10 +186,12 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       let saved;
       const savedBy = deps.actorOf?.(auth) ?? null;
       if ("workflow" in body.data) {
-        // Undo of a removal: whoever removed it may put it back.
+        // Security: only whoever saved it, or an admin, undoes a removal, and what goes back is the workflow that was
+        // removed here. One the caller sends is taken from an admin alone.
         const { workflow, name, botId } = body.data;
-        if (!admin(auth) && !(botId && mayAdd(auth, botId))) return json(res, 403, { error: NOT_YOURS });
-        saved = saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
+        const gone = removedWorkflowSkill(name, deps.root);
+        if (!admin(auth) && !(savedBy && gone?.saver === savedBy)) return json(res, 403, { error: gone ? NOT_YOURS : CANT_UNDO });
+        saved = gone ? restoreWorkflowSkill(gone, botIds, deps.root) : saveWorkflowSkill({ workflow, name, origin: botId, savedBy, botIds, root: deps.root });
       } else {
         const { botId, threadId, summary, name, skip, inputs } = body.data;
         if (!deps.owns(botId, threadId) || !deps.sees(auth, threadId)) return json(res, 404, { error: "No such conversation." });

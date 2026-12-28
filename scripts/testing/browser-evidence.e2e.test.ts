@@ -89,6 +89,8 @@ describe("page health and browser steps on the real engine", () => {
     // Unix socket paths must stay short (macOS temp paths are long).
     sockets = mkdtempSync(join(posix ? "/tmp" : tmpdir(), "omb-ev-"));
     mkdirSync(join(home, "tmp"), { recursive: true });
+    // Chrome on Windows opens no debugging port under a home without this folder.
+    if (!posix) mkdirSync(join(home, "AppData", "Local"), { recursive: true });
     // Desktop rules: the fixture page is a local dev server.
     gate = await openGate({ decide: (destination, addresses) => refusalFor(destination, addresses, {
       host: "desktop", ownPort: () => false, botPort: async () => false, localNetwork: true, allowed: () => false,

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { moveChanges, type MoveFacts, type MoveLending } from "../../shared/move-changes.ts";
 import { setLocale } from "@/lib/i18n";
+import { localePacks } from "@/locales";
 import en from "@/locales/en.json";
 import { hasBotsHere, moveChangeText, namedList } from "./move-changes";
 
@@ -45,7 +46,7 @@ describe("the move step's lines, in words", () => {
     const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/gu)].map((match) => match[1]).sort();
     const dir = new URL("../locales/", import.meta.url);
     const packs = readdirSync(dir).filter((file) => file.endsWith(".json") && file !== "en.json" && file !== "source-hashes.json");
-    expect(packs.length).toBe(18);
+    expect(packs.sort()).toEqual([...new Set(Object.values(localePacks))].filter(pack => pack !== "en").map(pack => pack + ".json").sort());
     for (const file of packs) {
       const pack = JSON.parse(readFileSync(new URL(file, dir), "utf8")) as Record<string, string>;
       for (const key of keys) {

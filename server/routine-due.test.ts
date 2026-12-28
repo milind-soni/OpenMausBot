@@ -6,6 +6,17 @@ const NOW = Date.UTC(2026, 9, 24, 9, 0);
 const watch = (fields: Record<string, unknown> = {}) =>
   ({ enabled: true, nextRunAt: NOW + 10 * MINUTE, checks: ["calendar", "mail", "runs"] as const, ...fields }) as Parameters<typeof nextDueOf>[0][number];
 
+it("keeps event workflows asleep until the checkpoint deadline on desktop and cloud", () => {
+  const at = NOW + 5 * MINUTE;
+  const parked = watch({ checks: undefined, nextRunAt: null, scriptRun: { resume: { at } } });
+  expect(nextDueOf([parked], [], NOW)).toBe(at);
+  expect(schedulerDueOf([parked], [], NOW, NOW)).toBe(at);
+  expect(wakeHoldOf([parked], [], NOW, MINUTE)).toEqual({ hold: false });
+  expect(wakeHoldOf([parked], [], NOW, 5 * MINUTE)).toEqual({ hold: true, reason: "due", at });
+  expect(nextDueOf([{ ...parked, enabled: false }], [], NOW)).toBeNull();
+  expect(nextDueOf([watch({ checks: undefined, nextRunAt: null, scriptRun: { resume: { types: ["go"] } } })], [], NOW)).toBeNull();
+});
+
 describe("nextDueOf: a Cloud home wakes for its checks at least hourly", () => {
   it("is null with no routines, or none with checks or a next run", () => {
     expect(nextDueOf([], [], NOW)).toBeNull();

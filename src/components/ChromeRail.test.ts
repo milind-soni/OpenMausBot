@@ -14,14 +14,14 @@ it("the window's own rail wears the look of the page beside it, never keeping it
     add: { cloud: false, link: true, address: false } };
   const applySkin = vi.fn(async () => true);
   Object.assign(window, { ogb: { applySkin, workspaces: { places: vi.fn(async () => places), open: vi.fn(), add: vi.fn(), onChanged: () => () => {} },
-    rail: { expand: vi.fn(async () => {}), onLook: (callback: typeof lookOf) => { lookOf = callback; return () => {}; } } } });
+    rail: { onTabs: (tell: (room: unknown) => void) => { tell({ x: 80, width: 600, height: 40 }); return () => {}; }, expand: vi.fn(async () => {}), onLook: (callback: typeof lookOf) => { lookOf = callback; return () => {}; } } } });
   const { ChromeRail } = await import("./ChromeRail");
   const { refreshPlaces } = await import("@/lib/places");
   const host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   await act(async () => { await refreshPlaces(); root!.render(createElement(ChromeRail)); });
   await act(async () => { await Promise.resolve(); });
-  expect(host.querySelectorAll("[data-rail-place]")).toHaveLength(2);
+  expect(host.querySelectorAll("[data-place-tab]")).toHaveLength(2);
   const told = async (skin: string, paint: Record<string, string> = {}) => act(async () => { lookOf({ skin, paint }); });
   await told("midnight", { "--color-frame": "#101418" });
   expect(document.documentElement.dataset.skin).toBe("midnight");

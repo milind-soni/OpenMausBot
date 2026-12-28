@@ -315,7 +315,7 @@ export function createTurnTimings(options: TurnTimingsOptions = {}) {
       if (setup) remember(setups, threadId, { ms: setup, at: now() }, PENDING_CAP);
     },
     /** This thread's next turn waits for a place: under the plan's limit on turns at once, or for memory. */
-    noteHeld(threadId: string, why: "plan-limit" | "memory") { remember(held, threadId, why, PENDING_CAP); },
+    noteHeld(threadId: string, why: "plan-limit" | "cloud-limit" | "memory") { remember(held, threadId, why, PENDING_CAP); },
     /** This thread moved to another AI: a usage limit, or its AI signed out. */
     noteFailover(threadId: string, why: FailoverWhy) {
       const turn = live.get(threadId);

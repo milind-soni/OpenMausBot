@@ -25,6 +25,12 @@ test("a private address over http is found after https fails, and names the serv
   assert.deepEqual(found, { outcome: "found", origin: "http://192.168.1.20:8799", label: "hetzner-1", version: "0.1.147", transport: "private-http", code: "ABCD-EFGH-JKLM", credential: null });
 });
 
+test("an unnamed server, asked signed out, says no name: it goes by its address, marked unnamed", async () => {
+  const { fetch } = fakeFetch({ "https://maus.example.com": () => descriptor("env-a", "") });
+  const found = await probeServer({ address: "maus.example.com", fetch });
+  assert.deepEqual(found, { outcome: "found", origin: "https://maus.example.com", label: "maus.example.com", unnamed: true, version: "0.1.147", transport: "https", code: null, credential: null });
+});
+
 test("failures are sorted into what the person can fix", async () => {
   assert.deepEqual(await probeServer({ address: "http://192.168.1.50:8799", fetch: fakeFetch({}).fetch }), { outcome: "problem", problem: "unreachable", host: "192.168.1.50:8799", reason: "refused" });
   const dns = Object.assign(new Error("net::ERR_NAME_NOT_RESOLVED"));

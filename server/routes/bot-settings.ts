@@ -36,6 +36,8 @@ export interface BotSettingsRouteDeps {
   supportsApprovalMode: ReturnType<typeof createApprovalModeSupport>;
   directTurnBots: { get(threadId: string): BotRecord | undefined };
   broadcast(payload: Record<string, unknown>): void;
+  /** The bot changed, and of its conversations only these. */
+  botChanged(bot: BotRecord, threadIds: readonly string[]): void;
   notificationListed: NotificationListed;
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
@@ -48,6 +50,7 @@ export interface BotSettingsRouteDeps {
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
   engineSwitchNeedsAsk(mode: ApprovalMode, from: ModelSelection, to: ModelSelection): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
+  pendingOutbound?: (threadId: string) => string[];
   canManageCommandAllowlist(auth: RequestAuth): boolean;
   commandAllowlistResponse(bot: BotRecord): CommandAllowlistResponse;
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
@@ -66,7 +69,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
   const {
     store, cfg, registry, commandAllowlist,
     commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, cloudHome: CLOUD_HOME, cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
-    hostedModels, supportsApprovalMode, directTurnBots, broadcast, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
+    hostedModels, supportsApprovalMode, directTurnBots, broadcast, botChanged, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
     requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
     canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal,
   } = deps;
@@ -102,7 +105,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         return json(res, 404, { error: "no such bot" });
       }
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 201, { avatarUrl, bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/profile$/);
@@ -125,7 +128,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (beforeProfile) recordProfileChange(bot.id, "user", "api", beforeProfile, profileSnapshot(bot));
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 200, { bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/model$/);
@@ -177,7 +180,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const current = requestedTaskBot(m[1], body?.threadId);
       // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
       if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, current.threadId) ??
-        stillHeldUnread(store.activePath(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread, store.messagesFor(current.threadId)))) {
+        stillHeldUnread(store.branchEnd(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread))) {
         return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
       }
       sawThread(current.threadId);
@@ -190,9 +193,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
       if (changed) store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
       readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-      const visible = wireBot(store.bot(current.id)!);
-      if (changed) broadcast({ kind: "bot", bot: visible });
-      return json(res, 200, { bot: visible });
+      return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/command-allowlist(?:\/([\w-]+))?$/);
     if (m && ["GET", "POST", "DELETE"].includes(method)) {
@@ -222,14 +223,18 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const allowKey = typeof body.allowKey === "string" ? body.allowKey : "";
       const bot = requestedTaskBot(m[1], body.threadId);
       if (!allowKey) return json(res, 400, { error: "allowKey required" });
+      const appGrant = allowKey.startsWith("app-tool:");
+      if (appGrant && !canManageCommandAllowlist(auth)) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
+      const liveRequests = appGrant ? new Set(deps.pendingOutbound?.(bot.threadId)) : null;
       const pending = store.messagesFor(bot.threadId).find((message) =>
         message.card?.requestId &&
         !message.card.answered &&
         message.card.dismissed !== true &&
-        message.card.allowKey === allowKey
+        message.card.allowKey === allowKey &&
+        (!liveRequests || (message.card.outboundRequest && liveRequests.has(message.card.requestId)))
       );
       if (!pending) {
-        return json(res, 409, { error: "that grant is not on a pending approval for this bot" });
+        return json(res, 409, appGrant ? userError("serverError.chat.questionGone") : { error: "that grant is not on a pending approval for this bot" });
       }
       // A standing grant is an approval: only those who may approve the card may remember it.
       const refusal = cardAnswerRefusal(auth, bot.threadId, pending.card!.requestId!, "allow");
@@ -241,12 +246,17 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!botAllow || !taskAllow || (live && !liveAllow)) {
         return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
       }
-      store.patchBot(bot.id, { alwaysAllow: botAllow });
-      store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      if (appGrant) {
+        const saved = store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow }, { botAlwaysAllow: botAllow });
+        if (!saved) return json(res, 409, userError("serverError.chat.questionGone"));
+      } else {
+        store.patchBot(bot.id, { alwaysAllow: botAllow });
+        store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      }
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(updated, [bot.threadId]);
       return json(res, 200, { bot: visible });
     }
     return PASS;

@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { relativeTime } from "@/lib/memory";
-import { api, type Bot } from "@/state/store";
+import { api, ApiError, type Bot } from "@/state/store";
 import { BOT_API_KEY_PLACEHOLDER, BOT_API_UPGRADE, botApiCurl } from "../../../shared/bot-api";
 import { NoteLine, useCloudUsage, useUpgrade } from "../CloudUsageMeter";
 import { Switch } from "../SettingsPrimitives";
@@ -37,7 +37,12 @@ export interface BotApiView {
   callCount: number;
   lastCalledAt?: number;
   calls?: BotApiCall[];
+  /** An embedded platform installation owns the API: its key, switch and owner mark are managed outside this card. */
+  tenantBound?: boolean;
 }
+
+/** What a server says when the card's controls can't work for a tenant-bound bot: a code, never shown as words. */
+const TENANT_REFUSALS = new Set(["tenant_bound", "forbidden"]);
 
 /** The key rides only on the answer that made it: nothing keeps it after this view. */
 type Minted = BotApiView & { key: string };
@@ -95,15 +100,13 @@ export function BotApiCard(props: { bot: Bot; webhooksLink?: boolean; className?
   return state.config?.cloudStarter === true ? <BotApiStarter className={props.className} /> : <BotApiSection {...props} />;
 }
 
-function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; webhooksLink?: boolean; className?: string }) {
-  const state = useStoreSelector((s) => ({ webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
-  useMinuteTick();
+/** One bot's API: how it stands, and what a person may change. */
+export function useBotApi(bot: Pick<Bot, "id">) {
   const [view, setView] = useState<BotApiView | null>(null);
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [confirmingNewKey, setConfirmingNewKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const path = `/api/bots/${bot.id}/bot-api`;
 
   useEffect(() => {
@@ -123,7 +126,13 @@ function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; web
       setView(next);
       setFreshKey(key ?? null);
     } catch (failure) {
-      setError(failure instanceof Error && failure.message ? failure.message : t("botApi.error"));
+      const tenantRefusal = failure instanceof ApiError && TENANT_REFUSALS.has(String(failure.body?.error));
+      setError(!tenantRefusal && !view?.tenantBound && failure instanceof Error && failure.message ? failure.message : t("botApi.error"));
+      if (tenantRefusal) {
+        setFreshKey(null);
+        setView(null);
+        refreshCalls();
+      }
     } finally {
       setBusy(false);
     }
@@ -131,13 +140,21 @@ function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; web
   const toggle = () => change(() => api<BotApiView | Minted>(path, { method: "POST", body: JSON.stringify({ enabled: !view?.enabled }) }));
   const newKey = () => change(() => api<Minted>(`${path}/new-key`, { method: "POST" }));
   const actAsOwner = () => change(() => api<BotApiView>(`${path}/acts-as-owner`, { method: "POST", body: JSON.stringify({ enabled: !view?.actsAsOwner }) }));
+  const refreshCalls = () => { api<BotApiView>(path).then(setView).catch(() => undefined); };
+  return { view, freshKey, confirmingNewKey, setConfirmingNewKey, busy, error, toggle, newKey, actAsOwner, refreshCalls };
+}
+
+function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; webhooksLink?: boolean; className?: string }) {
+  const state = useStoreSelector((s) => ({ webhooks: s.webhooks }), sameFields), dispatch = useStoreDispatch();
+  useMinuteTick();
+  const { view, freshKey, confirmingNewKey, setConfirmingNewKey, busy, error, toggle, newKey, actAsOwner, refreshCalls } = useBotApi(bot);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const curl = view ? botApiCurl(view.url, freshKey ?? BOT_API_KEY_PLACEHOLDER) : "";
   const copy = async () => {
     const result = await copyText(curl);
     setCopied(result === "copied" ? "copied" : "failed");
     window.setTimeout(() => setCopied(null), 1500);
   };
-  const refreshCalls = () => { api<BotApiView>(path).then(setView).catch(() => undefined); };
   const webhookCount = state.webhooks.filter((webhook) => webhook.botId === bot.id).length;
   const canManage = view?.canManage ?? false;
 
@@ -152,13 +169,14 @@ function BotApiSection({ bot, webhooksLink = false, className }: { bot: Bot; web
         <Switch
           aria-label={t("botApi.switch")}
           checked={view?.enabled === true}
-          disabled={!view || !canManage || busy}
+          disabled={!view || !canManage || busy || view.tenantBound === true}
           onClick={() => void toggle()}
           data-testid="bot-api-switch"
         />
       </div>
+      {view?.tenantBound && <div className="mt-2 text-[13px] text-ink-secondary" data-testid="bot-api-customer">{t("customers.bot.managed")}</div>}
       {view?.canTakeCalls === false && <div className="mt-2 text-[13px] text-warning" data-testid="bot-api-cant-take">{t("botApi.cantTake")}</div>}
-      {view?.enabled && (
+      {view?.enabled && !view.tenantBound && (
         <div className="mt-3 flex flex-col gap-2">
           <pre data-testid="bot-api-curl" className="whitespace-pre-wrap break-all rounded-lg bg-inset px-3 py-2 font-mono text-[12px] leading-[1.5] text-ink">{curl}</pre>
           <div className="flex justify-end">

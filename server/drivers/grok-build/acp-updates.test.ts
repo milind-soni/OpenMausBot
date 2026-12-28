@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolCall } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates } from "./acp-updates.ts";
-import { catalogFromModels, readGrokBuildModels, refusesPlan } from "./account.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { promptMessage, sdkMcpServers } from "./agent-host.ts";
 
 const call = (value: unknown) => value as ToolCall;
@@ -80,9 +80,35 @@ describe("Grok Build account", () => {
     });
   });
 
+  it("lists a model offered at standard speed and Fast as two models, so standard can be picked", async () => {
+    const variants = [
+      { displayName: "Composer 2.5", isDefault: true, params: [{ id: "fast", value: "true" }] },
+      { displayName: "Composer 2.5", params: [{ id: "fast", value: "false" }] },
+    ];
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ items: [{ id: "composer-2.5", displayName: "Composer 2.5", variants }, { id: "grok-4.7", displayName: "Grok 4.7", variants: [{ params: [{ id: "fast", value: "false" }] }] }] }) }));
+    expect(await readGrokBuildModels("key_x", fetch)).toEqual([
+      { id: "composer-2.5", label: "Composer 2.5" },
+      { id: "composer-2.5-fast", label: "Composer 2.5 Fast" },
+      { id: "grok-4.7", label: "Grok 4.7" },
+    ]);
+  });
+
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });
+  });
+
+  it("stops reading an account answer past the byte limit instead of buffering it whole", async () => {
+    let pulled = 0, cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; if (pulled > 100) { controller.close(); return; } controller.enqueue(chunk); },
+      cancel() { cancelled = true; },
+    });
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, body, text: async () => { throw new Error("the whole body must not be read"); } }));
+    await expect(readGrokBuildModels("key_x", fetch as never)).rejects.toBeInstanceOf(GrokBuildAccountError);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(30);
   });
 });
 

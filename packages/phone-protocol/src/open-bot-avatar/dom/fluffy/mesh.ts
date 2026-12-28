@@ -66,7 +66,7 @@ export function rootsIn(total: number, passes: number): number {
 }
 
 /** Hair roots per square unit of surface. */
-const ROOT_DENSITY = 3.3;
+const ROOT_DENSITY = 5.5;
 /** Each level splits the triangles around the eyes in four. */
 const SOCKET_LEVELS = 2;
 

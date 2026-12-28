@@ -3,6 +3,7 @@
 // plan credential is held and its research switch is on, and the research tools only when research also works for that
 // credential (a plan's relay can have X without research); each route checks again before it spends.
 import { agentsCallMember } from "../../shared/agents-tool-names.ts";
+import { recordsText } from "../records-block.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -30,7 +31,9 @@ export async function callResearchTool(name: string, args: Json, context: ToolCa
     if (typeof value !== "string" || !value.trim()) return { text: `x_search ${member === "x_search" ? "search" : String(action)} needs ${needed}.`, isError: true };
   }
   const { ok, body } = await context.client.apiResponse(`/api/internal/${RESEARCH_ROUTES[member]}`, { method: "POST", body: JSON.stringify(input) });
-  return ok ? { text: JSON.stringify(body) } : { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
+  if (!ok) return { text: String(body.error ?? "Research failed. Try again shortly."), isError: true };
+  const source = name === "x_search" || member.startsWith("x_") ? "X (Twitter)" : "an external research API";
+  return { text: recordsText(source, JSON.stringify(body), Infinity) };
 }
 
 export const RESEARCH_TOOL_DEFINITIONS = [

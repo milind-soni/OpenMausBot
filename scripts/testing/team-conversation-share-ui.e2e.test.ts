@@ -75,7 +75,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
       await expect.poll(async () => (await audience())?.split(":")[0], { timeout: 30_000 }).toBe(on);
     },
     async say(text: string) {
-      await evaluate(`(() => { const field = document.querySelector('textarea[placeholder^="Message"]'); field.focus();
+      await evaluate(`(() => { const field = document.querySelector('[data-tour=composer] textarea'); field.focus();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(field, ${JSON.stringify(text)});
         field.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
       await browser("press", "Enter");
@@ -83,12 +83,11 @@ async function openAs(who: Who, size: readonly [string, string]) {
       await sleep(500);
       await expect.poll(idle, { timeout: 60_000, interval: 300 }).toBe(true);
     },
-    /** The conversation's own actions: the bot panel's Conversation rows (Simple), else the header's ⋯. */
     async conversationAction(item: string) {
       await expect.poll(async () => {
-        if (await clickText('[data-panel-card="conversation"] button', item)) return true;
-        await evaluate(`(() => { if (!document.querySelector('[data-panel-card="conversation"]')) document.querySelector('[data-chathead-pill]')?.click(); return true; })()`);
-        await evaluate(`(() => { const trigger = document.querySelector('[data-testid="chat-more"]'); (trigger?.closest('button') ?? trigger)?.click(); return true; })()`);
+        if (await clickText('[role="menuitem"]', item)) return true;
+        await evaluate(`(() => { if (!document.querySelector('[data-panel-more], [data-testid="chat-more"]')) (document.querySelector('[data-chathead-avatar][aria-expanded="false"]') ?? document.querySelector('button[data-chathead-pill][aria-expanded="false"]'))?.click(); return true; })()`);
+        await evaluate(`(() => { const trigger = document.querySelector('[data-panel-more], [data-testid="chat-more"]'); (trigger?.closest('button') ?? trigger)?.click(); return true; })()`);
         return clickText('[role="menuitem"]', item);
       }, { timeout: 30_000, interval: 500 }).toBe(true);
     },
@@ -99,7 +98,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
     },
     async openInboxLine(text: string) {
       await expect.poll(() => clickText("[data-inbox-row] button", text), { timeout: 30_000, interval: 500 }).toBe(true);
-      await expect.poll(() => evaluate<boolean>(`(() => { const open = document.querySelector('[data-inbox-action="open"]'); open?.click(); return Boolean(open); })()`), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => evaluate<boolean>(`(() => { const open = document.querySelector('[data-inbox-action="open"]'); open?.click(); return Boolean(open || document.querySelector('[data-chathead-privacy="shared"]')); })()`), { timeout: 30_000 }).toBe(true);
     },
     async close() {
       await browser("close").catch(() => {});
@@ -119,7 +118,7 @@ async function openAs(who: Who, size: readonly [string, string]) {
     team = fx.team!;
     for (const [who, role] of [["olive", "owner"], ["rui", "member"], ["marta", "member"], ["ana", "member"]] as const) tokens[who] = (await team.pair({ email: emails[who], role })).token!;
     const onboarding = { completedAt: new Date().toISOString(), version: WELCOME_VERSION, hintsSeen: [...TOUR_STEPS.map((step) => step.id), ...SPOTLIGHTS, "cloud-welcome-done", "cloud-setup-hidden"] };
-    expect((await as("olive", "PATCH", "/api/config", { onboarding, language: "en" })).status).toBe(200);
+    expect((await as("olive", "PATCH", "/api/config", { onboarding, language: "en", features: { teamLayout: false } })).status).toBe(200);
     for (const who of ["rui", "marta", "ana"] as const) {
       expect((await as(who, "PUT", "/api/me/welcome", { welcomed: true })).status).toBe(200);
       expect((await as(who, "PUT", "/api/me", { name: who[0]!.toUpperCase() + who.slice(1) })).status).toBe(200);

@@ -101,6 +101,23 @@ describe("the scheduler and a run that is being made ready", () => {
     expect(runOf(h, held.id).status).toBe("running");
   });
 
+  it("keeps a plugged-in computer awake as for a run that is due, until the run starts or is cancelled", async () => {
+    const h = harness();
+    h.routine("cloud-bot");
+    const [held] = await h.due();
+    // Within no time at all, so the routine's next run is never the one that holds.
+    expect(h.manager.wakeHold(0)).toEqual({ hold: true, reason: "due" });
+    await h.manager.cancelRun(held!.id);
+    expect(h.manager.wakeHold(0)).toEqual({ hold: false });
+    const [next] = await h.due();
+    expect(h.manager.wakeHold(0)).toEqual({ hold: true, reason: "due" });
+    h.release.get(next!.id)!(null);
+    await settle();
+    await h.manager.tick();
+    expect(runOf(h, next!.id).status).toBe("running");
+    expect(h.manager.wakeHold(0)).toEqual({ hold: false });
+  });
+
   it("fails the run with the reason, before any turn starts, and leaves the routine on", async () => {
     const h = harness();
     const routine = h.routine("cloud-bot");

@@ -8,6 +8,7 @@ import { useStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import { closeInbox, currentInboxPanel, doneInboxRow, openInbox, readInboxRow, refreshInbox } from "@/state/inbox";
 import type { CardResponse } from "@/lib/card-answer";
+import { useAnswerFailed } from "../AskCard";
 import { answerThread, closeResponse, type QuickAction } from "./inbox-view";
 import { attentionJumpAction, type AttentionThread } from "../SidebarBotActivity";
 
@@ -16,15 +17,15 @@ import { attentionJumpAction, type AttentionThread } from "../SidebarBotActivity
 export function useInboxActions(view: InboxView | null) {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();
-  const phone = useMediaQuery(PHONE_LAYOUT);
+  const phone = useMediaQuery(PHONE_LAYOUT), answerFailed = useAnswerFailed();
 
-  const answer = useCallback((row: InboxRow, response: CardResponse, failed?: () => void) => {
+  const answer = useCallback((row: InboxRow, response: CardResponse, failed?: (why: string) => void) => {
     const threadId = answerThread(view, row);
     if (!threadId || !row.card?.requestId) return;
     readInboxRow(row);
     dispatch({ type: "decideRequest", threadId, requestId: row.card.requestId, behavior: response.behavior, ...(response.message ? { message: response.message } : {}),
-      onError: () => { failed?.(); void refreshInbox(); } });
-  }, [view, dispatch]);
+      onError: (reason) => { failed?.(answerFailed(reason)); void refreshInbox(); } });
+  }, [view, dispatch, answerFailed]);
 
   const openInChat = useCallback((row: InboxRow) => {
     const sidePanelReadsIt = !phone && currentInboxPanel().open;

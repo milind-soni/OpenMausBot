@@ -44,7 +44,21 @@
   cursor: grab;
 }
 
+.automation-canvas .canvas-toolbars {
+  right: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.automation-canvas .canvas-toolbars > * {
+  justify-self: start;
+  pointer-events: auto;
+}
+
 .automation-canvas .react-flow__minimap {
+  margin-bottom: 72px;
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-xl);
   overflow: hidden;

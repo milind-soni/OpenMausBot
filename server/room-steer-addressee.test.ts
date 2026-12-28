@@ -32,4 +32,11 @@ describe("steerMeantForSpeaker", () => {
     expect(steerMeantForSpeaker({ ...base, mentioned: ["worker"], speakerOnHandedWork: true })).toBe(true);
     expect(steerMeantForSpeaker({ ...base, speakerId: "lead", mentioned: ["worker"] })).toBe(false);
   });
+
+  it("a forced unnamed line steers a member doing a handed job, but a line naming another bot still does not", () => {
+    expect(steerMeantForSpeaker({ ...base, speakerOnHandedWork: true, force: true })).toBe(true);
+    expect(steerMeantForSpeaker({ ...base, speakerOnHandedWork: true, leadId: undefined, force: true })).toBe(true);
+    expect(steerMeantForSpeaker({ ...base, mentioned: ["lead"], speakerOnHandedWork: true, force: true })).toBe(false);
+    expect(steerMeantForSpeaker({ ...base, mentioned: ["worker"], speakerOnHandedWork: true, force: true })).toBe(true);
+  });
 });

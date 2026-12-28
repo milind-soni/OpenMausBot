@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { chooseImageRoute } from "./image-route-turn.ts";
 import { imageRouteChoice, type ImageRouteEngine } from "./image-route.ts";
 import type { ModelSelection } from "./contracts.ts";
 
@@ -21,11 +22,36 @@ const input = (overrides: Partial<Parameters<typeof imageRouteChoice>[0]> = {}) 
 });
 
 describe("image route choice", () => {
+  it.each([
+    { extraToolOn: image.instanceId, selection: image, fallback: false },
+    { extraToolOn: primary.instanceId, selection: primary, fallback: true },
+  ])("keeps the primary's required tools when only $extraToolOn has a browser", ({ extraToolOn, selection, fallback }) => {
+    const host = {
+      engine: (id: string) => id === extraToolOn
+        ? { ...engines[id], capabilities: { ...engines[id].capabilities, browserMcp: true } }
+        : engines[id],
+      changing: () => false,
+      refusal: () => null,
+    };
+    expect(chooseImageRoute(input().bot, {}, 1, host, "ask")).toEqual({ selection, fallback });
+  });
+
   it("uses the route only for an image turn that follows the bot's model", () => {
     expect(imageRouteChoice(input())).toEqual({ kind: "route", selection: image });
     expect(imageRouteChoice(input({ images: 0 }))).toEqual({ kind: "none" });
     expect(imageRouteChoice(input({ task: { modelSelection: primary } }))).toEqual({ kind: "none" });
     expect(imageRouteChoice(input({ bot: { modelSelection: primary } }))).toEqual({ kind: "none" });
+  });
+
+  it("checks the selected model on both sides of a fallback", () => {
+    const local = { id: image.model, local: { vision: false } };
+    const engine = (id: string) => id === image.instanceId ? { ...engines.codex, models: [local] } : engines[id];
+    expect(imageRouteChoice(input({ engine })).kind).toBe("fallback");
+    const text = { id: primary.model, imageInput: false as const };
+    expect(imageRouteChoice(input({ engine: (id) => id === primary.instanceId
+      ? { ...engines.claude, models: [text] } : engine(id) })).kind).toBe("refuse");
+    expect(imageRouteChoice(input({ engine: (id) => id === image.instanceId
+      ? { ...engines.codex, models: [{ id: image.model }] } : engines[id] })).kind).toBe("route");
   });
 
   it("treats a route equal to the main model as none", () => {

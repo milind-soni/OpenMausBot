@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { forgetPresence, personAsks, sawThread, seenWithin } from "../thread-presence.ts";
 import {
-  armedIdleCount, armIdleClose, engineIdleMs, idleEngineCap, idleEnginesAllowed, keepWarm, OPENED_PRESTART_IDLE_MS, PRESTART_ENGINE_BYTES, PRESTART_IDLE_MS, PRESTART_MOST, prestartAllowed, sessionIdlePolicy, SMALL_BOX_BYTES,
+  armedIdleCount, armIdleClose, engineIdleMs, idleEngineCap, idleEnginesAllowed, keepWarm, PRESTART_ENGINE_BYTES, PRESTART_IDLE_MS, prestartAllowed, sessionIdlePolicy, SMALL_BOX_BYTES,
   SMALL_BOX_IDLE_ENGINES, SMALL_BOX_IDLE_MS, stopIdleClose, sweepIdleEngines,
   UNWATCHED_IDLE_MS, warmEngineKeys, type WarmEngine, EXPENSIVE_IDLE_MS, EXPENSIVE_UNWATCHED_IDLE_MS, roomBesideIdle,
 } from "./session-idle.ts";
@@ -367,12 +367,6 @@ describe("engines started before a first message", () => {
     expect(prestartAllowed({ bytes: DESKTOP }, { enabled: false }, short, "unmetered")).toBe(true);
     expect(prestartAllowed({ bytes: SMALL_BOX_BYTES }, { enabled: false }, short, "unmetered")).toBe(false);
     expect(prestartAllowed({ bytes: DESKTOP }, { enabled: true }, short, "unmetered")).toBe(false);
-  });
-
-  it("wait no longer than an engine nobody is looking at is kept, a few minutes for a conversation opened, and only a couple at once", () => {
-    expect(PRESTART_IDLE_MS).toBe(UNWATCHED_IDLE_MS);
-    expect(OPENED_PRESTART_IDLE_MS).toBe(3 * 60_000);
-    expect(PRESTART_MOST).toBe(2);
   });
 
   it("close before any engine a turn has used when the box allows fewer idle engines", () => {

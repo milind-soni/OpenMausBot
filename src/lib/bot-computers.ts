@@ -1,7 +1,7 @@
 import { api } from "@/state/api";
 import type { BotComputersPayload } from "../../shared/bot-computers";
 
-export type { BotComputerKind, BotComputerRow, BotComputersPayload, BotComputerState } from "../../shared/bot-computers";
+export type { BotComputerRow } from "../../shared/bot-computers";
 
 /** Which computer each bot (and each chat with a place of its own) works on, from what the server already holds. A
  * poll is `background`, so it never wakes a Cloud home that went to sleep. */

@@ -26,7 +26,7 @@ const rows = async (token: string) => (await inbox(token)).rows ?? [];
 const idle = async () => ((await team.as(cleo, "GET", "/api/bots")).body.bots as Bot[]).every((bot) => !bot.busy && bot.activity !== "working");
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-reasons-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-reasons", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-reasons-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-reasons", name: "Acme", alone: true } });
   team = fx.team!;
   cleo = (await team.pair({ email: "cleo@acme.test", role: "owner" })).token!;
   ben = (await team.pair({ email: "ben@acme.test", role: "member" })).token!;

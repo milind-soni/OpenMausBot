@@ -1,3 +1,5 @@
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+
 import type { ModelCatalog } from "../contracts.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { CLAUDE_MODEL_ID } from "../model-manifest/schema.ts";
@@ -6,6 +8,28 @@ export { CLAUDE_MODEL_ID };
 export { currentEngineCatalog, withCliVersionGate } from "../model-manifest/manifest.ts";
 const OFFICIAL_CLAUDE_ID = /^claude-[a-z0-9.-]+$/;
 const official = (id: string) => OFFICIAL_CLAUDE_ID.test(id.replace(/\[1m\]$/i, ""));
+
+/** OMB_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off"; unset, 1M for native Opus 5.6, the "Claude Opus 5.5 (1M)" pick
+ * (also as a gateway names it, after a slash or provider dot) and the bare "Claude Sonnet 5.5 (1M)" pick, else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
+export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): string | null {
+  const raw = (env.OMB_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
+  if (raw === "off") return null;
+  if (raw === "auto") return "auto";
+  const fallback = defaultCompactWindow(env, model), parsed = raw ? Number(raw) : fallback;
+  if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
+  return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
+}
+
+export function isolatesClaudeAccount(configDir: unknown, endpoint: boolean, bedrock: boolean): boolean {
+  return Boolean(typeof configDir === "string" && configDir.trim()) || endpoint || bedrock;
+}
+
+const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;
+export function defaultCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): number {
+  const id = model?.toLowerCase() ?? "";
+  const nativeOpus = id === "claude-opus-5-6" && !env.ANTHROPIC_BASE_URL;
+  return nativeOpus || ONE_M_PICK.test(id) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS;
+}
 
 function extrasFromUnknown(value: unknown): Array<{ id: string; label: string }> {
   if (!Array.isArray(value)) return [];
@@ -57,6 +81,36 @@ export function claudeModelExtras(settings: Record<string, unknown>, env: Record
 
 /** The bundled list, before any download: the picker reads `currentEngineCatalog("claude")`, which starts from this. */
 export const STATIC_CLAUDE_MODELS: ModelCatalog = bundledEngineCatalog("claude");
+
+/** The local read's list with the rows a list we keep holds that the local read does not: a failed account read drops
+ * nothing, so the rows the account gave stay until a read answers again. */
+export function withKnownRows(local: ModelCatalog, known: ModelCatalog): ModelCatalog {
+  const localIds = new Set(local.options.map((option) => option.id));
+  const kept = known.options.filter((option) => !localIds.has(option.id));
+  if (!kept.length) return local;
+  return { ...local, options: [...local.options, ...kept] };
+}
+
+/** Models the signed-in account can run (the SDK's ModelInfo rows), over the list the picker already has. An id the
+ * list has, or a `resolvedModel` one of its options covers, is a duplicate; a new row joins as `custom` like the
+ * settings extras. */
+export function mergeClaudeAccountModels(
+  catalog: ModelCatalog,
+  rows: readonly Partial<ModelInfo>[],
+): ModelCatalog {
+  const seen = new Set(catalog.options.map((option) => option.id));
+  const options = [...catalog.options];
+  for (const row of rows) {
+    const id = typeof row?.value === "string" ? row.value.trim() : "";
+    const resolved = typeof row?.resolvedModel === "string" ? row.resolvedModel.trim() : "";
+    if (!id || seen.has(id) || (resolved !== "" && seen.has(resolved))) continue;
+    seen.add(id);
+    if (resolved !== "") seen.add(resolved);
+    const label = typeof row.displayName === "string" && row.displayName.trim() !== "" ? row.displayName.trim() : id;
+    options.push({ id, label, custom: true });
+  }
+  return options.length === catalog.options.length ? catalog : { ...catalog, options };
+}
 
 /** An endpoint serves only its own models, each flagged `custom` so a `custom` instance's picker lists it,
  * with the context window its gateway reported when it reported one. */

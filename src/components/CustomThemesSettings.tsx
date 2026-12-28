@@ -4,10 +4,10 @@ import { themeCssProblem, THEME_LIMITS, type ThemeExport, type ThemeFile, type T
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { relativeTime } from "@/lib/memory";
-import { SKINS } from "@/lib/skins";
 import { chooseTheme, loadTheme, resetLook, safeLook, subscribeTheme, wornTheme } from "@/lib/theme/runtime";
 import { api } from "@/state/api";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
+import { skinName } from "./ThemeRow";
 
 const put = (body: unknown) => ({ method: "PUT", body: JSON.stringify(body) });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -93,7 +93,7 @@ function changeText(item: ThemeHistoryItem): string {
     case "edited": return t("settings.customThemes.historyEdited", { name });
     case "deleted": return t("settings.customThemes.historyDeleted", { name });
     case "wore": return t("settings.customThemes.historyWore", { name });
-    case "skin": return t("settings.customThemes.historySkin", { name: SKINS.find((skin) => skin.id === name)?.name ?? name });
+    case "skin": return t("settings.customThemes.historySkin", { name: skinName(name) });
     case "default": return t("settings.customThemes.historyDefault");
     case "undid": return t("settings.customThemes.historyUndid");
   }
@@ -181,9 +181,9 @@ export function CustomThemesSettings() {
         <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(event) => { void importFile(event.target.files?.[0]); event.target.value = ""; }} />
       </>}
       footnote={status}>
-      <SettingsRows>
+      {/* No themes yet: the description and New theme already say it, so no second line repeats them. */}
+      {(safeLook() || Boolean(list?.themes.length)) && <SettingsRows>
         {safeLook() && <SettingsEmptyRow>{t("settings.customThemes.safe")}</SettingsEmptyRow>}
-        {list && !list.themes.length && <SettingsEmptyRow>{t("settings.customThemes.empty")}</SettingsEmptyRow>}
         {list?.themes.map((theme) => (
           editing === theme.id
             ? <ThemeEditor key={theme.id} id={theme.id} act={act} onClose={() => { setEditing(null); void refresh(); }} onDelete={() => void remove(theme.id, theme.name)} />
@@ -199,8 +199,13 @@ export function CustomThemesSettings() {
               </SettingRow>
             )
         ))}
+      </SettingsRows>}
+    </SettingsGroup>
+    {/* Resetting undoes every look choice, not only a theme of your own, so it is not one of the themes' rows. */}
+    <SettingsGroup block="reset-look">
+      <SettingsRows>
         <SettingRow title={t("settings.customThemes.reset")} subtitle={t("settings.customThemes.resetHint", { keys })}>
-          <button type="button" className="ui-button" onClick={() => { resetLook(); void refresh(); }}>{t("settings.customThemes.reset")}</button>
+          <button type="button" className="ui-button" aria-label={t("settings.customThemes.reset")} onClick={() => { resetLook(); void refresh(); }}>{t("engines.reset")}</button>
         </SettingRow>
       </SettingsRows>
     </SettingsGroup>

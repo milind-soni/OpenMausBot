@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Automation } from "@/lib/automations";
+import type { RoutineRun } from "@/lib/routines";
 
 const fixture = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
@@ -19,6 +20,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => false }));
 
 const { useAllAutomationActions } = await import("./app-actions");
+const { ApiError } = await import("@/state/api");
 
 const schedule = { kind: "schedule", id: "routine-1", enabled: true } as Automation;
 const hook = { kind: "webhook", id: "hook-1", enabled: true } as Automation;
@@ -50,6 +52,18 @@ beforeEach(() => {
 afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("the automation actions with app events added", () => {
+  it.each([false, true])("opens a scheduled room message in its room with room feed %s instead of the anchor bot's private chat", (roomFeed) => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+    fixture.state = { bots: [], groups: [{ id: "room", threadId: "main", tasks: [{ threadId: "scheduled" }] }], config: { features: { roomFeed } } };
+    flushSync(() => root!.render(createElement(Probe)));
+    actions.openRun(schedule, { target: "room-message", groupId: "room", threadId: "scheduled" } as RoutineRun);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual(roomFeed ? [
+      { type: "select", id: "room" }, { type: "openForkPanel", kind: "group", ownerId: "room", threadId: "scheduled" },
+    ] : [
+      { type: "switchGroupTask", groupId: "room", threadId: "scheduled" }, { type: "select", id: "room" },
+    ]);
+  });
+
   it("lets an app's action replace a schedule switch's refusal, and its own refusal is not shown beside the schedule", async () => {
     refuseWith("The assigned bot no longer exists");
     flushSync(() => { void actions.toggle(schedule); });
@@ -86,6 +100,20 @@ describe("the automation actions with app events added", () => {
     fixture.api.mockRejectedValue(new Error("The webhook is gone"));
     flushSync(() => { void actions.copyAddress("hook-1"); });
     expect(await shown()).toEqual({ error: "The webhook is gone", errorFor: "copy:hook-1" });
+  });
+
+  it("shows a team's layout the server's refusal or its own words, and never the browser's", async () => {
+    fixture.state = { ...fixture.state, config: { team: { id: "acme", name: "Acme" }, features: { teamLayout: true } } };
+    flushSync(() => root!.render(createElement(Probe)));
+    const offline = new TypeError("Failed to fetch"), after = async (failure: Error, act: () => void) => {
+      fixture.api.mockRejectedValueOnce(failure);
+      flushSync(act);
+      return (await shown()).error;
+    };
+    expect(await after(offline, () => void actions.toggle(schedule))).toBe("That didn't work. Try again.");
+    expect(await after(offline, () => void actions.runNow(app))).toBe("That didn't work. Try again.");
+    expect(await after(offline, () => void actions.copyAddress("hook-1"))).toBe("Couldn't copy the address");
+    expect(await after(new ApiError("Gmail needs reconnecting", 409), () => void actions.runNow(app))).toBe("Gmail needs reconnecting");
   });
 
   it("drops a refused switch's refusal once the person confirms deleting a schedule", async () => {

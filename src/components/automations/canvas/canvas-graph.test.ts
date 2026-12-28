@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { runLine } from "@/lib/automations";
-import type { RoutineRun } from "@/lib/routines";
+import { ROUTINE_HANDOFF_WAIT, type RoutineRun } from "@/lib/routines";
 import { matchingSteps, pickableRuns, runStates, shownRun, STEP_EDGES, STEP_WIDTH, tidyPositions } from "./canvas-graph";
 
 const run = (patch: Partial<RoutineRun>): RoutineRun => ({
@@ -30,8 +30,18 @@ describe("the canvas of an automation", () => {
     expect(runStates(run({ status: "failed" }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
     expect(runStates(run({ status: "failed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "failed", result: "done" });
     expect(runStates(run({ status: "cancelled" }))).toEqual({ trigger: "done", bot: "skipped", result: "skipped" });
-    expect(runStates(run({ status: "waiting" }))).toEqual({ trigger: "done", bot: "running" });
     expect(runStates(run({ status: "missed" }))).toEqual({ trigger: "skipped" });
+  });
+
+  it("asks for the person only when the run waits on them, not on a teammate's work", () => {
+    expect(runStates(run({ status: "waiting" }))).toEqual({ trigger: "done", bot: "needsYou" });
+    expect(runStates(run({ status: "waiting", attention: ROUTINE_HANDOFF_WAIT }))).toEqual({ trigger: "done", bot: "running" });
+  });
+
+  it("shows a run whose reply came back before a step failed as partly done, with its results delivered", () => {
+    for (const status of ["completed", "failed"] as const) {
+      expect(runStates(run({ status, partial: true, output: "Two of three", error: "The third source was down" }))).toEqual({ trigger: "done", bot: "partial", result: "done" });
+    }
   });
 
   it("offers every run that started, never a row that only counts skipped occurrences", () => {

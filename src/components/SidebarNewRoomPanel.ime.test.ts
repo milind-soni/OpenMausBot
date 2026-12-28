@@ -5,13 +5,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn(), team: false }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return {
     ...original,
     api: fixture.api,
-    useStore: () => ({ state: { ...original.initialState, bots: [bot], sections: ["Research"] }, dispatch: fixture.dispatch }),
+    useStore: () => ({ state: { ...original.initialState, bots: [bot], sections: ["Research"], ...(fixture.team ? { config: { team: { id: "acme", name: "Acme" } } } : {}) }, dispatch: fixture.dispatch }),
   };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
@@ -41,6 +41,7 @@ afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  fixture.team = false;
   vi.clearAllMocks();
 });
 
@@ -63,6 +64,36 @@ describe("New group chat panel", () => {
     const atlas = document.querySelector<HTMLButtonElement>('[role="checkbox"][aria-label="Atlas"]')!;
     return { onClose, atlas };
   }
+
+  it("starts a team conversation with just a name and no bots", () => {
+    fixture.team = true;
+    open();
+    const name = document.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(document.activeElement).toBe(name);
+    const create = [...document.querySelectorAll("button")].find(b => b.textContent === "Create group chat")!;
+    expect(create.disabled).toBe(true);
+    expect(document.querySelector("details")?.open).toBe(false);
+    type(name, "Design");
+    for (const { init } of composing) press(name, "Enter", init);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    press(name, "Enter");
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Design", memberIds: [], peopleOnly: true, setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
+    }));
+  });
+
+  it("keeps added team bots quiet until mentioned without a routing setting", () => {
+    fixture.team = true;
+    const { atlas } = open();
+    flushSync(() => document.querySelector("summary")!.click());
+    type(document.querySelector('input[type="text"]')!, "  Launch  ");
+    flushSync(() => atlas.click());
+    expect(document.querySelector('input[type="checkbox"]')).toBeNull();
+    flushSync(() => [...document.querySelectorAll("button")].find(b => b.textContent?.startsWith("Create group chat"))!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Launch", setup: { bulletin: "", defaultResponder: { kind: "mentions" } },
+    }));
+  });
 
   it("asks only for the bots, starting on the first one", () => {
     const { atlas } = open();

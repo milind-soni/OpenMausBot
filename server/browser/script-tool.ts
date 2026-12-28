@@ -43,7 +43,7 @@ type Args = Record<string, unknown>;
 type Call = { tool: string; args: Args } | { urlIncludes: string; timeoutMs: number };
 
 /** One page function's arguments, as the program gave them. */
-interface Ask {
+export interface Ask {
   target?: string;
   url?: string;
   text?: string;
@@ -291,7 +291,7 @@ export function isScriptCall(params: unknown): boolean {
 const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
 const clip = (text: string, chars: number) => (text.length > chars ? `${text.slice(0, chars)}… (${text.length - chars} more characters)` : text);
 
-function textParts(result: unknown): string[] {
+export function textParts(result: unknown): string[] {
   const content = (result as { content?: unknown } | null)?.content;
   if (!Array.isArray(content)) return [];
   return content.flatMap((part) => (part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string" ? [(part as { text: string }).text] : []));
@@ -360,7 +360,7 @@ function snapshotOf(parts: string[], chrome: boolean): string {
 }
 
 /** What a page function gives the program, from its last tool call's text parts. */
-function answerOf(name: string, parts: string[], chrome: boolean): unknown {
+export function answerOf(name: string, parts: string[], chrome: boolean): unknown {
   switch (name) {
     case "text": {
       if (!chrome) return parts[0] ?? "";
@@ -385,7 +385,7 @@ const number = (value: unknown): number | undefined => (typeof value === "number
 const record = (value: unknown): Args => (value && typeof value === "object" && !Array.isArray(value) ? value as Args : {});
 
 /** A page function's arguments read into one shape; `left` is what the script still has before it runs out of time. */
-function askOf(name: string, args: readonly unknown[], left: number): Ask {
+export function askOf(name: string, args: readonly unknown[], left: number): Ask {
   const [first, second, third] = args;
   switch (name) {
     case "open": return { url: text(first) };

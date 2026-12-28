@@ -3,7 +3,7 @@
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
 // So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ModelCatalog } from "../../contracts.ts";
@@ -11,6 +11,7 @@ import { execCliProbe } from "../../cli-probe-cache.ts";
 import { userHome } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
+import { discoverAcpModels } from "./custom-model-catalog.ts";
 import { parseDroidHelpModels } from "./droid-catalog.ts";
 
 // FACTORY_HOME_OVERRIDE replaces the HOME the CLI resolves, not the data root: paths are
@@ -114,8 +115,12 @@ export function applyDroidLocalAuthEnv(
   env.FACTORY_API_KEY = "openmausbot-local";
 }
 
+function settingsPath(env: Record<string, string | undefined>) {
+  return join(env.FACTORY_HOME_OVERRIDE || userHome(env), ".factory", "settings.json");
+}
+
 function readSettings(env: Record<string, string | undefined>): FactorySettings {
-  return JSON.parse(readFileSync(join(env.FACTORY_HOME_OVERRIDE || userHome(env), ".factory", "settings.json"), "utf8")) as FactorySettings;
+  return JSON.parse(readFileSync(settingsPath(env), "utf8")) as FactorySettings;
 }
 
 /** The installed CLI's own catalog; the curated list when its help names no models (older CLI). A CLI that cannot
@@ -129,8 +134,27 @@ function builtInModels(env: Record<string, string | undefined>, config: AcpConfi
   });
 }
 
-async function resolveModels(env: Record<string, string | undefined>, config: AcpConfig) {
-  const builtIn = await builtInModels(env, config);
+const spawnArgs = () => ["exec", "-o", "acp"];
+const isAuthenticated = (env: Record<string, string | undefined>) =>
+  authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY);
+
+async function resolveModels(
+  env: Record<string, string | undefined>, config: AcpConfig,
+  _instanceId: string, _fresh?: boolean, allowEnv?: readonly string[],
+) {
+  let builtIn = await builtInModels(env, config);
+  // Session discovery can list newer models than help. Keep help's effort levels and order.
+  if (isAuthenticated(env)) {
+    const session = await discoverAcpModels(env, config.cli, spawnArgs(), {
+      engine: "droidAgent", allowEnv, variants: false, timeoutMs: 10_000,
+    }).catch(() => undefined);
+    const options = [...builtIn.options];
+    for (const model of session?.options ?? []) {
+      if (model.id.startsWith("custom:") || decodeInjectId(model.id)) continue;
+      if (!options.some((o) => o.id === model.id)) options.push(model);
+    }
+    builtIn = { ...builtIn, options };
+  }
   let catalog = builtIn;
   try {
     const settings = readSettings(env);
@@ -151,7 +175,10 @@ async function resolveModels(env: Record<string, string | undefined>, config: Ac
       default: configured && options.some((o) => o.id === configured) ? configured : fallback,
       options,
     };
-  } catch {}
+  } catch (error) {
+    // No settings file means the built-in list; an unreadable or malformed one is a failed read, so the saved list stays.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   return mergeLocalInject(catalog, env);
 }
 
@@ -212,14 +239,22 @@ const support: AcpSupport = {
     signInCommand: "droid",
   },
 
-  spawnArgs: () => ["exec", "-o", "acp"],
+  spawnArgs,
   credentialEnv: ["FACTORY_API_KEY"],
 
   // device-pairing is a browser flow ACP cannot drive; factory-api-key is read from the env.
   pickAuthMethod: () => null,
   authFailure: "continue",
-  isAuthenticated: (env) => authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY),
+  isAuthenticated,
   resolveModels,
+  // A settings.json saved after the list was saved refreshes it at the next start; otherwise the saved list is used.
+  modelConfigMtimeMs: (env) => {
+    try {
+      return statSync(settingsPath(env)).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  },
   // Each model's effort levels from the help; core sends the picked one as the session's `reasoning_effort`.
   modelVariants: true,
   resolveTurnModel: (model, env) => (model ? ensureDroidInjectModel(model, env) : model),

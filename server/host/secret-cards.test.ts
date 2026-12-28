@@ -1,3 +1,4 @@
+import { restingOnPerson } from "../../shared/person-wait.ts";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,14 +47,17 @@ function fixture(language?: string, linked?: (vaultStore: VaultStore) => SecretC
   const bot = { id: "ledger", name: "Ledger" } as BotRecord;
   const vaultStore = new VaultStore({ dataDir });
   const resumed: string[] = [];
+  const retireCard = vi.fn((_threadId: string, _messageId: string, retire: () => void) => retire());
+  const submitting = vi.fn(() => false);
   const cards = createSecretCards({
+    retireCard,
     store: store as never, cfg: {} as never, vaultStore, vaultReader: (threadId) => ({ person: privateTo[threadId] ?? null, team: true }),
     botLogins: linked?.(vaultStore) ?? { credentialConfig: (config) => ({ ...config, onePassword: { connected: false } }), linkedSecret: async () => null },
-    phoneSecrets: { provide: async () => {}, open: () => {} } as never, phoneSecretSubmissions: { has: () => false } as never,
+    phoneSecrets: { provide: async () => {}, open: () => {} } as never, phoneSecretSubmissions: { has: submitting } as never,
     connectorThread: () => ({ bot, group: undefined }), answerCardNode: (_thread, _id, text) => { resumed.push(text); return true; }, followCard: () => {}, dataDir, providerKeysRefused: false,
     layerFolder: () => dataDir, turnVm: () => undefined, ...(language ? { threadLanguage: () => language } : {}),
   });
-  return { cards, lines, bot, vaultStore, resumed, dataDir };
+  return { cards, lines, bot, vaultStore, resumed, dataDir, retireCard, submitting };
 }
 
 describe("the card a bot asks for a key or secret with", () => {
@@ -187,6 +191,29 @@ describe("a secret a card saves to the Vault", () => {
     rmSync(file);
     await ask(one, "t1", { delivery: "file" });
     expect(readFileSync(file, "utf8")).toBe(KEY);
+  });
+
+  it.each(["file", "ref"])("clears the waiting status after a matching %s handoff from Settings", async (delivery) => {
+    const one = fixture();
+    expect((await ask(one, "t1", { delivery })).status).toBe(201);
+    one.vaultStore.saveSecret({ name: "Stripe secret key", value: KEY, source: "settings", bots: "all" });
+    expect((await ask(one, "t1", { delivery })).status).toBe(200);
+    expect(restingOnPerson(one.lines)?.kind).toBeUndefined();
+  });
+
+  it.each(["replacement", "older card", "file", "handoff", "phone", "another label"])("keeps a pending %s request", async (kind) => {
+    const one = fixture();
+    await ask(one, "t1", {
+      replace: kind === "replacement",
+      delivery: kind === "file" ? "file" : "ref",
+      ...(kind === "another label" ? { label: "Webhook key" } : {}),
+    });
+    if (kind === "older card") delete one.lines[0]!.acceptsSavedSecret;
+    if (kind === "handoff") one.retireCard.mockImplementation(() => {});
+    one.submitting.mockReturnValue(kind === "phone");
+    one.vaultStore.saveSecret({ name: "Stripe secret key", value: KEY, source: "settings", bots: "all" });
+    expect((await ask(one, "t1")).status).toBe(200);
+    expect(restingOnPerson(one.lines)?.kind).toBe("password");
   });
 
   it("is asked for again when the bot says the saved one is wrong, and the new value replaces it", async () => {
@@ -327,6 +354,7 @@ describe("the mailbox card", () => {
     const resumed: string[] = [];
     const bot = { id: "ledger", name: "Ledger" } as BotRecord;
     const cards = createSecretCards({
+      retireCard: (_threadId, _messageId, retire) => retire(),
       store: store as never, cfg: {} as never, botLogins: { credentialConfig: (config) => ({ ...config, onePassword: { connected: false } }), linkedSecret: async () => null }, vaultStore: new VaultStore({ dataDir }), vaultReader: () => TEAM_READER,
       phoneSecrets: { provide: async () => {}, open: async () => PASSWORD } as never, phoneSecretSubmissions: { has: () => false, run: async (_card: unknown, _op: unknown, work: () => Promise<void>) => work() } as never,
       connectorThread: () => ({ bot, group: undefined }), answerCardNode: (_thread, _id, text) => { resumed.push(text); return true; }, followCard: () => {}, dataDir, providerKeysRefused: false,

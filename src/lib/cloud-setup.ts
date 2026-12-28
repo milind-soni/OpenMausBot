@@ -26,6 +26,8 @@ export interface CloudSetupFacts {
   connected: boolean;
   enginesKnown: boolean;
   engineReady: boolean;
+  /** A bot here runs on an AI that is signed out on this Cloud: connecting the AI is not done while it is. */
+  signInWanted?: boolean;
   onboarding: OnboardingStatus | undefined;
   planned?: boolean;
   /** The welcome fills the main pane right now. */
@@ -65,7 +67,7 @@ export function cloudSetupStage(facts: CloudSetupFacts): "none" | "waiting" | "h
   if (welcome === "pending") return facts.welcomeShown ? "welcome" : "shown";
   const given = hintSeen(facts.onboarding, CLOUD_INTENT_GIVEN);
   const worked = given ? Boolean(facts.planned) : welcome === "ended" || Boolean(facts.onboarding.firstTurnAt);
-  if (facts.engineReady && worked) return "done";
+  if (facts.engineReady && !facts.signInWanted && worked) return "done";
   return "shown";
 }
 
@@ -82,14 +84,14 @@ export function cloudSetupItems(facts: CloudSetupFacts): CloudSetupItem[] {
     return [
       { id: "cloud", status: "done" },
       { id: "move", status: welcomeBringStatus(facts.onboarding) ?? "todo" },
-      { id: "engine", status: !welcomeStepFinished(facts.onboarding, "engine") ? "todo" : facts.engineReady ? "done" : "skipped" },
+      { id: "engine", status: !welcomeStepFinished(facts.onboarding, "engine") || facts.signInWanted ? "todo" : facts.engineReady ? "done" : "skipped" },
       { id: "files", status: welcomeStepFinished(facts.onboarding, "files") ? "done" : "todo" },
     ];
   }
   const items: CloudSetupItem[] = [{ id: "cloud", status: "done" }];
   if (welcome !== "ended") items.push({ id: "job", status: given || facts.onboarding?.firstTurnAt ? "done" : "todo" });
   else if (given) items.push({ id: "job", status: "done" });
-  items.push({ id: "engine", status: facts.engineReady ? "done" : "todo" });
+  items.push({ id: "engine", status: facts.engineReady && !facts.signInWanted ? "done" : "todo" });
   if (given) items.push({ id: "plan", status: facts.planned ? "done" : "todo" });
   const move = welcome === "ended" ? welcomeBringStatus(facts.onboarding) : null;
   if (move) items.push({ id: "move", status: move });

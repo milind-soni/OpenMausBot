@@ -23,11 +23,11 @@ export function agentsToolList(env: NodeJS.ProcessEnv) {
   return { available, bridge, listed: toolsForShareProfile(listed as readonly ListedTool[], env[TOOL_SCHEMA_PROFILE_ENV], (line) => console.warn(`[agents] ${line}`)) as typeof listed };
 }
 
-export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json | undefined> {
+export function agentsMcp(env: NodeJS.ProcessEnv, signal?: AbortSignal): (msg: Json) => Promise<Json | undefined> {
   const { available, bridge, listed } = agentsToolList(env);
   const limit = toolLimitFromEnv(env);
   const schemaProfile = toolSchemaProfileFromEnv(env);
-  const context = toolCallContextFromEnv(env);
+  const context = toolCallContextFromEnv(env, signal);
   const ok = (id: unknown, result: unknown): Json => ({ jsonrpc: "2.0", id, result } as Json);
   const rpcErr = (id: unknown, code: number, message: string): Json => ({ jsonrpc: "2.0", id, error: { code, message } } as Json);
   const textResult = (id: unknown, text: string, isError = false) => ok(id, { content: [{ type: "text", text }], isError });
@@ -66,10 +66,12 @@ export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json |
         const startedAt = Date.now();
         try {
           const { text, isError, passthrough } = await callTool(name, args, context);
+          if (signal?.aborted) return undefined;
           await sendToolReceipt(context, name, args, startedAt, { ok: !isError, error: text });
           if (passthrough) return ok(id, passthrough);
           return textResult(id, name === "tool_result_read" ? text : await capResult(text, context), isError);
         } catch (e) {
+          if (signal?.aborted) return undefined;
           await sendToolReceipt(context, name, args, startedAt, { ok: false, error: (e as Error).message });
           return textResult(id, await capResult((e as Error).message, context), true);
         }

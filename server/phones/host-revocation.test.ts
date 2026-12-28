@@ -19,7 +19,7 @@ const registration: PhoneRegistration = {
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 
-function fixture() {
+function fixture(desktopLocation?: (name: string) => Promise<Record<string, number> | null>) {
   const dir = mkdtempSync(join(tmpdir(), "phone-host-revocation-"));
   const registry = new PhoneRegistry(join(dir, "phones.json"));
   const jobs = new PhoneJobs();
@@ -31,11 +31,11 @@ function fixture() {
   };
   const messages: unknown[] = [];
   const host = createPhoneHost({
-    registry, jobs, dataDir: dir, bot: () => state.bot, turnOwner: () => state.owner, owner: () => "owner",
+    registry, jobs, desktopLocation, dataDir: dir, bot: () => state.bot, turnOwner: () => state.owner, owner: () => "owner",
     inRoom: () => false, appendMessage: (_thread, message) => { messages.push(message); }, active: () => true,
   });
   const request = () => host.handle({ method: "tools/call", params: { name: "PHONE_DELETE_EVENT", arguments: { id: "event-1" } } }, TURN, () => {});
-  return { registry, jobs, state, messages, request };
+  return { host, registry, jobs, state, messages, request };
 }
 
 type Fixture = ReturnType<typeof fixture>;
@@ -88,5 +88,58 @@ describe.each(changes)("phone job revocation when %s", (_name, revoke) => {
     expect(await pending).toMatchObject({ isError: true });
     expect(h.messages).toEqual([]);
     expect(h.registry.get(KEY)?.lastUsedAt ?? null).toBeNull();
+  });
+});
+
+describe("desktop location", () => {
+  const name = "DESKTOP_GET_LOCATION";
+  const point = { latitude: 12, longitude: 30, accuracy: 80 };
+  const ask = (h: Fixture, args = {}) => h.host.handle({ method: "tools/call", params: { name, arguments: args } }, TURN, () => {});
+
+  it("offers a one-shot request without a paired phone only on a desktop", async () => {
+    const prompts: string[] = [];
+    const h = fixture(async bot => { prompts.push(bot); return point; });
+    h.registry.remove(KEY);
+    const bot = h.state.bot!;
+    bot.phoneApps = { location: "read" };
+    expect(h.host.mounts(bot, "owner")).toBe(true);
+    expect(await h.host.handle({ method: "tools/list" }, TURN, () => {})).toMatchObject({ tools: [{ name }] });
+    expect(prompts).toEqual([]);
+    expect(await ask(h)).toMatchObject({ structuredContent: point });
+    expect(prompts).toEqual(["Helper"]);
+    expect(await ask(fixture())).toMatchObject({ isError: true });
+  });
+
+  it("never shares by default and asks again for a new request", async () => {
+    let calls = 0;
+    const h = fixture(async () => ++calls === 1 ? point : null);
+    delete h.state.bot!.phoneApps;
+    expect(await ask(h)).toMatchObject({ structuredContent: point });
+    expect(await ask(h)).toMatchObject({ isError: true });
+    expect(calls).toBe(2);
+  });
+
+  it("refuses disabled grants, spoofed inputs and other people's turns before asking", async () => {
+    let calls = 0;
+    const h = fixture(async () => { calls++; return point; });
+    expect(await ask(h)).toMatchObject({ isError: true });
+    h.state.bot!.phoneApps = { location: "read" };
+    expect(await ask(h, { bot: "Other" })).toMatchObject({ isError: true });
+    h.state.owner = null;
+    expect(await ask(h)).toMatchObject({ isError: true });
+    expect(calls).toBe(0);
+  });
+
+  it.each(["owner", "grant", "name", "denial"])("drops the result on %s changes", async reason => {
+    const h = fixture(async () => {
+      if (reason === "grant") h.state.bot!.phoneApps = {};
+      if (reason === "name") h.state.bot!.name = "Renamed";
+      if (reason === "owner") h.state.owner = "other";
+      return reason === "denial" ? null : point;
+    });
+    h.state.bot!.phoneApps = { location: "read" };
+    const result = await ask(h);
+    expect(result).toMatchObject({ isError: true });
+    expect(JSON.stringify(result)).not.toContain("latitude");
   });
 });

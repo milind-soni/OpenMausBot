@@ -31,6 +31,19 @@ describe("the words a canvas search reads", () => {
     expect(matchingSteps("morning brief", texts(automation({}), undefined))).toEqual([]);
   });
 
+  it("finds the bot's step by any part of the reply it shows, and by nothing it hides", () => {
+    const reply = run({ output: "Summary\n\n**Zebra** figures" });
+    expect(matchingSteps("zebra figures", texts(automation({}), reply))).toEqual(["bot"]);
+    expect(matchingSteps("zebra", texts(automation({}), { ...reply, status: "failed", partial: true, error: "One source was down" }))).toEqual(["bot"]);
+    expect(matchingSteps("zebra", texts(automation({}), { ...reply, report: { state: "quiet" } }))).toEqual([]);
+  });
+
+  it("reads a scripted schedule's last check on its trigger", () => {
+    const scripted = automation({ script: { code: "return 1", uses: [] } as never, scriptRun: { at: 1, outcome: "failed", failures: 2 } as never });
+    expect(matchingSteps("script", texts(scripted, undefined))).toEqual(["trigger"]);
+    expect(matchingSteps("script", texts(automation({}), undefined))).toEqual([]);
+  });
+
   it("finds the results step by where its results go", () => {
     expect(matchingSteps("last time", texts(automation({}), undefined))).toEqual(["result"]);
   });

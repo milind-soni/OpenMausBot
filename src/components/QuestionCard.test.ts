@@ -142,14 +142,6 @@ describe("QuestionCard", () => {
     expect(markup).toMatch(/<button type="button" disabled=""[^>]*>Submit answers</);
   });
 
-  it("offers no free text on an options-only question", () => {
-    const markup = render(message({
-      questionRequest: { version: 1, questions: [{ question: "Which article?", custom: false, options: [{ label: "Machines of Loving Grace" }, { label: "Reasoning models" }] }] },
-    }));
-    expect(markup).toContain("Machines of Loving Grace");
-    expect(markup).not.toContain("Something else");
-  });
-
   it("is a radio group per question, and a checkbox group with a Done button when several may be picked", () => {
     expect(render(message())).toContain('role="radiogroup"');
     const multi = render(message({ questionRequest: { version: 1, questions: [{ question: "Which stores?", multiSelect: true, options: [{ label: "Instamart" }] }] } }));

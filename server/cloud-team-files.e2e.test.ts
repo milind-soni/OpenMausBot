@@ -12,6 +12,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import type { TeamFilesListing } from "../shared/team-files.ts";
 import { detectBox } from "./bot-box/detect.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
 
@@ -48,6 +49,7 @@ async function turn(token: string, botId: string, threadId: string, command: str
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
     await expect.poll(async () => await idle(token) && (await messages(token, threadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")),
       { timeout: 60_000, interval: 100 }).toBe(true);
+    expect(failedTurns((await messages(token, threadId)).slice(before))).toEqual([]);
   } finally {
     rmSync(join(team.home, "tool-calls.json"), { force: true });
   }
@@ -65,6 +67,8 @@ const list = async (token: string, path = "") => {
 };
 const upload = (token: string, path: string, name: string, text: string) =>
   team.as(token, "PUT", `/api/team-files/file?path=${encodeURIComponent(path)}&name=${encodeURIComponent(name)}`, new TextEncoder().encode(text), { "content-type": "application/octet-stream" });
+/** What people and bots added: where turns are boxed, the server also makes the template library's empty folder. */
+const added = <T extends { name: string }>(entries: T[]): T[] => entries.filter(({ name }) => !(boxed && name === "templates"));
 
 beforeAll(async () => {
   if (!posix) return;
@@ -124,7 +128,10 @@ it.runIf(posix)("Payroll writes a record from Mira's private chat, and the page 
   expect(record).toMatchObject({ kind: "file", canDelete: false, last: { action: "added", bot: "Payroll" } });
   expect(record.last?.person).toMatch(/mira/i);
   // The conversation itself never goes there.
-  expect((await list(olive, "")).entries.map((entry) => entry.name).sort()).toEqual(["handbook.md", "payroll"]);
+  const top = added((await list(olive, "")).entries);
+  expect(top.map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
+  expect(top.map((entry) => entry.last), "a folder says what happened in it, and that it was not to the folder").toMatchObject([{ action: "added", bot: "Payroll", inside: true }, { action: "uploaded" }]);
+  expect(top[1]!.last).not.toHaveProperty("inside");
 }, hostTimeout(120_000));
 
 it.runIf(posix)("a bot nobody let edit is told the folder is read-only for it", async () => {
@@ -148,7 +155,7 @@ it.runIf(posix)("a member deletes only what they uploaded; an admin deletes anyt
   expect((await list(olive)).entries.find((entry) => entry.name === "handbook.md")?.canDelete).toBe(true);
   expect((await upload(mira, "", "old.md", "old")).status).toBe(201);
   expect((await team.as(olive, "POST", "/api/team-files/delete", { path: "old.md" })).status).toBe(200);
-  expect((await list(mira)).entries.map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
+  expect(added((await list(mira)).entries).map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
 }, hostTimeout(60_000));
 
 it.runIf(posix)("the Owner's export carries the team's files and who changed them", async () => {
@@ -174,7 +181,7 @@ it.runIf(posix)("Mira leaving takes nothing of team files: what she wrote stays 
   const left = await team.signed("POST", "/api/cloud/team/member-left", { email: MIRA.email });
   expect(left.status, JSON.stringify(left.body)).toBe(200);
   const listed = await list(olive);
-  expect(listed.entries.map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
+  expect(added(listed.entries).map((entry) => entry.name)).toEqual(["payroll", "handbook.md"]);
   expect((await list(olive, "payroll")).entries.map((entry) => entry.name)).toEqual(["nov.csv"]);
 }, hostTimeout(60_000));
 

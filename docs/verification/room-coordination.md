@@ -1,5 +1,44 @@
 # In-chat team coordination
 
+## Shared room plan pages
+
+Room turns receive a bounded shared summary and page index, and can read or
+update pages through `room_plan`. Direct chats and DMs do not mount this tool,
+and a guest-driven turn gets neither the section nor the tool. An empty plan
+contributes no prompt unless a handoff is due. Page writes use the revision
+read as `base_revision`; a stale write returns the current text for merging.
+Appends need no revision. Plan pages cap at 4,096 UTF-8 bytes, handoffs at
+2,048, with linked continuations and a separately versioned summary.
+
+The store commits revision-specific page content before publishing its
+manifest, so a failed manifest write leaves the previous content readable and
+removes the revision it never published. Titles and content are redacted, a
+slug that redaction would change is refused rather than rewritten, and a
+deleted room's files are removed. A room at its 24 plan pages still takes a
+handoff: it replaces the least recently updated handoff page, or takes the one
+reserved slot when there is none. An explicitly requested room reset waits for
+one turn's handoff write when the turn has the agents tool, then resets whether
+or not that handoff was written. Automatic threshold resets retain their
+existing behavior, and their handoff instruction follows the configured
+`roomCompactAt`. This server-side feature adds no room-header interface.
+
+```sh
+pnpm exec vitest run server/room-plan-store.test.ts server/routes/room-plan.test.ts server/drivers/agents-room-plan-tool.test.ts
+pnpm exec vitest run server/room-plan.e2e.test.ts server/room-context.e2e.test.ts
+pnpm exec vitest run server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts
+pnpm exec vitest run server/index-webhook-port.e2e.test.ts server/index-14.test.ts
+```
+
+The room-plan fixture uses `launchVerificationServer` and the mapped
+`runControlOmb` commands to create a room on a fake engine, write through its
+mounted agents MCP, and inspect the next turn's prompt. The compaction fixture
+checks that a handoff precedes a requested reset. The HTTP fixture probes the
+harness and webhook ports together, checks its own child PID and receiver
+availability, and restarts on a receiver port collision without contacting
+the user's app.
+
+## Coordination and restart recovery
+
 Independent bot conversations now dispatch as soon as a handoff is accepted;
 speakers in the same group chat still serialize (and say so); room jobs sent to several members run side by side by default, see below. A Chief waiting for returned
 results exposes `waitingForTeammates: true`, not a fake active `busy` turn.
@@ -8,6 +47,18 @@ retains Stop. Explicit command-line `wait` still waits for the whole result.
 Accepted handoffs survive a failed source provider turn; explicit Stop,
 deleted conversations and revoked routes keep their existing cancellation
 behavior. This does not remove task capacity limits.
+
+On a phone in Simple mode, open the bot list from the Chief's main conversation.
+Each delegated request appears once under Activity with the title already
+generated for its work and its current state. Ordinary chat and one-way notices do not
+make topics. Recent finished work is folded. Open a topic to return to its
+original request in the same conversation without opening the worker's thread.
+A request made before its chat anchor was saved opens the Chief conversation
+without guessing a message to jump to.
+
+The scripted Chief fixture sends twenty Chinese messages with mixed questions,
+updates and independent work. It verifies ordering and that the chosen updates
+reach only their intended assignments, not a live model's interpretation.
 
 A restart (quit, update, Cloud rollout or crash) never ends a job silently.
 At the next start (the runtime's restart policy, `server/runtime/runtime.ts` `open()`, docs/runtime-contract.md §5):
@@ -175,7 +226,7 @@ unless the result itself is withheld. Image-capable receivers also get up to
 five handoff pictures totaling 20 MB as native input in rooms; receivers without
 native image input keep the inbox path. A bot may attach or pass on a file from
 its own inbox; that read follows no link. One assignment carries at most 20
-files and 200 MB in all, one bot passes or returns at most 100 files and 500 MB
+files and 200 MB in all, one bot passes or returns at most 1,000 files and 500 MB
 a day, and `files` does not travel with `answers`. Inbox copies are removed
 when their record ages out (30 days) and when the conversation or the bot is
 deleted; the rest of a conversation's folder stays, as before.
@@ -198,7 +249,9 @@ runs straight away — it is not queued behind them — and the assignments stay
 out: they keep running and each result still returns to this conversation and
 resumes it. That turn's context names what is still outstanding, so the bot
 answers the new instruction without assuming its fan-out died or sending the
-same work again.
+same work again. A resumed report is anchored to the original person message,
+not to an intervening message in the same conversation. Check that the
+intervening reply and the original report are each attributed to their own request.
 
 Direct-chat parking is a per-bot opt-in. When it is on, a message that arrives
 while teammates are still working waits in the composer queue — the same
@@ -433,6 +486,20 @@ hands work on; the run's root names the run as its requester
 Thread checks also cover self-owned jobs, queued provenance and the transition
 from a completed routine back to a normal user conversation.
 
+The direct-chat fixture also holds one independent Chief job while another
+finishes. The Chief reviews the first result while the second is still
+running, then reviews and returns the second without repeating the first.
+The jobs use separate new-thread calls; no additional setting is needed.
+Work sent in a single fan-out keeps its
+joined review.
+
+A second isolated direct-chat fixture sends twenty messages while the Chief
+turn is busy. It checks that all twenty reach the Chief in order, an independent
+job overlaps the one already running, each amendment reaches only its intended
+assignment, an ordinary answer and one clarification return in the same chat,
+and a rejected draft is withheld until corrected. The scripted fixture tests
+delivery and routing contracts, not any model's natural-language accuracy.
+
 ## Real-model and UI checks
 
 Use an isolated home and data directory, never the running app. Create Maya,
@@ -475,7 +542,7 @@ requester (see the top of this page).
 Limits (docs/runtime-contract.md §6; `DEFAULT_LIMITS` in `server/runtime/types.ts`
 and the coordinator's overrides): depth 4; per root, 24 requests, 48 executions
 and 48 wakes since its last durable progress; a queued assignment that never
-started within 24 hours expires; four hours without durable progress fails the
+started within two hours expires; four hours without durable progress fails the
 tree; a turn with no activity for 24 hours is stalled; a question to the person
 waits 30 minutes, then the assignment expires, never approved. Failures return
 to the sender, not a false success. Model quality and

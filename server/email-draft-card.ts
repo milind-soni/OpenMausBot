@@ -7,7 +7,8 @@ import { z } from "zod";
 
 import { EMAIL_DRAFT_LIMITS, EMAIL_DRAFT_PATH, type EmailDraftCardData, type EmailDraftEdit } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
-import { ToolAnswerError, toolData } from "./connected-reads.ts";
+import { RelayResponseTooLarge } from "./composio-relay-body.ts";
+import { ShortenedAnswerError, ToolAnswerError, toolData } from "./connected-reads.ts";
 import { parseMcpResponse } from "./connector-tools-list.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
@@ -230,18 +231,21 @@ const sameAddresses = (a: readonly string[], b: readonly string[]) =>
 const bodyText = (value: string) => value.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
 
 /** The draft as Gmail holds it now, from GMAIL_GET_DRAFT's answer (addresses without display names; the body only when
- *  Gmail gives its text), or undefined when the answer doesn't carry the message's headers. */
-export function gmailDraftOf(data: unknown): (Omit<EmailDraftEdit, "body"> & { body?: string }) | undefined {
+ *  Gmail gives its text; `html` when Gmail holds the body as HTML, as it does for a reply it adds the quoted thread to),
+ *  or undefined when the answer doesn't carry the message's headers. */
+export function gmailDraftOf(data: unknown): (Omit<EmailDraftEdit, "body"> & { body?: string; html: boolean }) | undefined {
   const message = record(answerOf(data)?.message);
   const headers = record(message?.payload)?.headers;
   if (!message || !Array.isArray(headers)) return undefined;
   const values = (name: string) => headers.map(record).filter((one) => typeof one?.name === "string" && one.name.toLowerCase() === name)
     .map((one) => (typeof one!.value === "string" ? one!.value : ""));
   const addresses = (name: string) => entriesIn(values(name)).map(addressOf).filter(Boolean);
+  const type = text(record(message.payload)?.mimeType) ?? values("content-type")[0] ?? "";
   return {
     to: addresses("to"), cc: addresses("cc"), bcc: addresses("bcc"),
     subject: values("subject")[0] ?? "",
     ...(typeof message.messageText === "string" ? { body: message.messageText } : {}),
+    html: type.toLowerCase().startsWith("text/html"),
   };
 }
 
@@ -282,6 +286,11 @@ export function draftCall(card: EmailDraftCardData, draft: EmailDraftEdit): Conn
 }
 
 const unreachable = (status: number) => userErrorThrown("serverError.emailDraft.unreachable", { status });
+
+function draftTooLarge(error: unknown): boolean {
+  return error instanceof RelayResponseTooLarge || error instanceof ShortenedAnswerError ||
+    (error instanceof ToolAnswerError && /\b(?:message|response|payload)[ _-]+(?:is[ _-]+)?too[ _-]+large\b/i.test(error.message));
+}
 
 type RunCall = (call: ConnectorCall, dispatch: () => void) => Promise<unknown>;
 
@@ -342,6 +351,8 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
         if (asked.action === "send" && (seen.html || now.html)) return json(res, 409, userError("serverError.emailDraft.htmlUnsendable"));
         if (asked.action === "send" && asked.draftId !== now.draftId) return json(res, 409, userError(copy.changed));
         const skipBody = asked.action === "save" && now.html === true;
+        // An editor opened while the card was plain can't save over the HTML draft the card has shown since.
+        if (skipBody && asked.base.body !== now.body) return json(res, 409, userError(copy.changed));
         const call = asked.action === "send" ? sendCall(now) : draftCall(now, asked.draft);
         const read: ConnectorCall = { slug: GMAIL_GET_DRAFT, arguments: { user_id: "me", draft_id: now.draftId, format: "full" }, ...(now.account ? { account: now.account } : {}) };
         const connection = await deps.connection(auth, now.botId, [read, call]);
@@ -359,12 +370,18 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           const run = await openSession(connection);
           // Gmail first: another card, the bot or Gmail itself may have changed the draft since the card showed it, and
           // saving or sending every field would undo that change. Then the card shows what Gmail holds, and nothing goes out.
-          const held = gmailDraftOf(await run(read, stillHere));
+          const held = gmailDraftOf(await run(read, stillHere).catch((error: unknown) => {
+            if (asked.action === "send" && draftTooLarge(error)) throw userErrorThrown("serverError.emailDraft.sendTooLarge");
+            throw error;
+          }));
           if (!held || (held.body === undefined && !skipBody)) return json(res, 502, userError(copy.unreadable));
-          if (!draftUnchanged(asked.base, held, skipBody)) {
+          // A plain card whose draft Gmail now holds as HTML can't be checked or sent from here: it shows as HTML instead.
+          const turnedHtml = held.html && !now.html;
+          if (turnedHtml || !draftUnchanged(asked.base, held, skipBody)) {
             const latest = card();
-            if (latest) show({ ...latest, to: held.to, cc: held.cc, bcc: held.bcc, subject: held.subject, ...(held.body !== undefined && !latest.html ? { body: held.body } : {}) });
-            return json(res, 409, userError(copy.changed));
+            const body = held.body !== undefined && !latest?.html ? { body: held.body, ...(held.html ? { html: true as const } : {}) } : {};
+            if (latest) show({ ...latest, to: held.to, cc: held.cc, bcc: held.bcc, subject: held.subject, ...body });
+            return json(res, 409, userError(turnedHtml && asked.action === "send" ? "serverError.emailDraft.htmlUnsendable" : copy.changed));
           }
           data = await run(call, () => { stillHere(); if (asked.action === "send") sendWentOut = true; });
         } catch (error) {

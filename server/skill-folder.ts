@@ -5,14 +5,14 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { planSkillFolder, SKILL_FOLDER_LIMITS, SKILL_IMPORT_SKIP_REPORT_MAX, skillFilePathProblem } from "../electron/skill-folder-plan.mjs";
+import { planSkillFolder, SKILL_FOLDER_LIMITS, SKILL_IMPORT_SKIP_REPORT_MAX, storedSkillFilePathProblem, unsafeStoredFileNameProblem } from "../electron/skill-folder-plan.mjs";
 import type { SkillImportSummary, SkippedSkillFile } from "../shared/skill-import.ts";
 import {
   formatSkillScanWarning, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill,
 } from "../shared/skill-md.ts";
 import { directoryEntryState } from "./skill-storage.ts";
 
-export { planSkillFolder, SKILL_FOLDER_LIMITS, skillFilePathProblem, unsafeFileNameProblem, type FolderEntry } from "../electron/skill-folder-plan.mjs";
+export { planSkillFolder, SKILL_FOLDER_LIMITS, skillFilePathProblem, unsafeFileNameProblem, unsafeStoredFileNameProblem, unsafeConversationFileNameProblem, storedSkillFilePathProblem, type FolderEntry } from "../electron/skill-folder-plan.mjs";
 export type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 
 const MAX_WARNINGS = 20;
@@ -36,18 +36,8 @@ export interface PreparedSkillFolder {
   skipped: SkippedSkillFile[];
 }
 
-const decoder = new TextDecoder("utf-8", { fatal: true });
-
-/** The text of a file, or null for one that is not UTF-8 text. */
-export function skillFileText(content: string | Uint8Array): string | null {
-  if (typeof content === "string") return content;
-  try {
-    const text = decoder.decode(content);
-    return text.includes("\u0000") ? null : text;
-  } catch {
-    return null;
-  }
-}
+import { readableText, skillFileText } from "../shared/skill-files.ts";
+export { skillFileText };
 
 /** The scan over SKILL.md and every text file beside it (scripts included), which can hold the same instructions. */
 export function scanSkillFolder(skillMd: string, files: ReadonlyArray<{ path: string; content: string }>): string[] {
@@ -73,7 +63,7 @@ export function prepareSkillFolder(files: readonly SkillFolderFile[]): PreparedS
   const beside = take.filter((file) => file !== skillMdFile)
     .map((file) => ({ path: file.path, content: Buffer.from(file.content), executable: Boolean(file.executable) }));
   const texts = beside.flatMap((file) => {
-    const text = skillFileText(file.content);
+    const text = readableText(file.content);
     return text === null ? [] : [{ path: file.path, content: text }];
   });
   return { skillMd, parsed, files: beside, warnings: scanSkillFolder(skillMd, texts), skipped };
@@ -107,7 +97,7 @@ export function writeSkillFolder(
   for (const file of files) {
     const target = resolve(folder, file.path);
     // Security: refused here too, whatever the caller checked, so no path can leave the folder.
-    if (skillFilePathProblem(file.path) || relative(folder, target).split(/[\\/]/)[0] === "..") {
+    if (storedSkillFilePathProblem(file.path) || relative(folder, target).split(/[\\/]/)[0] === "..") {
       throw new Error(`refusing to write ${JSON.stringify(file.path)} outside the skill folder`);
     }
     const parts = file.path.split("/");
@@ -151,7 +141,7 @@ export function skillFolderDigest(dir: string, paths: readonly string[], options
   const files: Array<{ path: string; full: string; executable: boolean }> = [];
   const stats: string[] = [];
   for (const path of [...paths].sort()) {
-    if (skillFilePathProblem(path)) return null;
+    if (path.split("/").some((part) => unsafeStoredFileNameProblem(part) !== null) || path.startsWith("/") || path.includes("\\")) return null;
     const parts = path.split("/");
     for (let depth = 1; depth < parts.length; depth++) {
       const folder = join(dir, ...parts.slice(0, depth));

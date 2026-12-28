@@ -242,6 +242,15 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
   switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
   while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
+- **The upgrade prompts have a file of their own**, `announcements/prompts.json` (server/announcements/prompts.ts), kept the
+  same way and asked for with the cards: `{"updatedAt": "…", "off": []}`. A name in `off` (`upgrade-cards`: the card in a
+  chat at a limit; `cloud-popup`: the MausBot Cloud popup coming back, and its upgrade form) stops that prompt on every
+  server at its pages' next ask after it merges with a newer `updatedAt` (they ask at launch and hourly, and this one
+  file is waited for when the server's copy is past its hour); it can only turn a prompt off, and a server that can't
+  fetch it keeps the copy it has. An operator stops
+  both with **`OMB_UPGRADE_PROMPTS=off`** in the server's environment, and `OMB_DISABLE_ANNOUNCEMENTS=1` stops them too.
+  A person stops them in Settings → Features → Promotional messages. See [docs/cloud-pro.md](cloud-pro.md), "Upgrade
+  prompts".
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
   never sees that card again.
@@ -270,6 +279,31 @@ whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, e
 messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
 means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
 `modelgo-offer-2026-12` as that card's seen id.
+
+## The MausBot for Chrome card
+
+MausBot for Chrome ([browser-extension.md](browser-extension.md)) is announced with a feed card, not a release popup, so
+it can go up the day the store listing is public and come down on its own. Add it to `announcements/announcements.json`
+once the listing is public, with the listing's address as its `open_url` in place of the guide's below, and set
+`minVersion` to the first release whose server has MausBot's sign-in routes, so nobody is sent to an extension their
+app can't connect to. It goes to the desktop app's own page only: that is where **Connect with the OpenMausBot app**
+works.
+
+```json
+{
+  "id": "mausbot-chrome-2026-12",
+  "kind": "product",
+  "label": "New",
+  "title": "Your bots in Chrome's side panel",
+  "body": "MausBot for Chrome lets you chat with your bots from every place, ask them about the page you're on, and hand a bot a tab to work in.",
+  "primary": { "label": "Get MausBot", "action": { "open_url": "https://github.com/milind-soni/OpenMausBot/blob/main/docs/browser-extension.md" } },
+  "ends": "2027-03-01T00:00:00Z",
+  "audience": { "minVersion": "0.1.196", "surfaces": ["desktop"] }
+}
+```
+
+`node scripts/check-announcements.mjs` accepts this card as it stands. Move `ends` forward if the listing goes public
+later than December 2026, and keep it within 180 days of the day it merges.
 
 ## Design notes
 

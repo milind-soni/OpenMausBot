@@ -6,6 +6,24 @@ export declare const ASLEEP_HOLD_MS: number;
 export declare const SIGNED_IN_MS: number;
 export declare const WAKING_SIGNED_IN_MS: number;
 export declare const WAKING_SHOWN_AFTER_MS: number;
+export declare const CONFIRM_FRESH_MS: number;
+export declare const CONFIRM_READ_MS: number;
+export declare const CONFIRM_RETRY_MS: number;
+/** The Admin session as the gate reads it: when it was last verified, and a read again. */
+export interface CloudSessionRead { verifiedAt(): number | null | undefined; refresh(): Promise<unknown> | unknown; failingUntil?(): number }
+export declare function asleepResponse(): Response;
+export declare function unconfirmedResponse(): Response;
+export declare function knownAwake(options: { word: () => CloudPower | null; read?: CloudSessionRead | null; proved?: boolean; now?: () => number; freshMs?: number }): boolean;
+export declare function confirmedAwake(options: {
+  word: () => CloudPower | null;
+  read?: CloudSessionRead | null;
+  proved?: boolean;
+  now?: () => number;
+  freshMs?: number;
+  readMs?: number;
+  setTimer?: (work: () => void, ms: number) => unknown;
+  clearTimer?: (timer: unknown) => void;
+}): Promise<boolean>;
 export declare class CloudAsleepError extends Error {}
 export declare function asleepAnswer(response: { status: number; headers?: { get(name: string): string | null } } | null | undefined): boolean;
 export interface CloudPowerGate {
@@ -18,6 +36,18 @@ export interface CloudPowerGate {
   hold(): void;
   woke(): void;
   wait(signal?: AbortSignal): Promise<void>;
+  /** The session this gate reads, if any. */
+  read: CloudSessionRead | null;
+  /** My Cloud answered a call (not "going to sleep"). */
+  answered(): void;
+  /** A call to My Cloud is open: proof it is awake until the returned end is called. */
+  opened(): () => void;
+  /** Known awake this moment, with nothing read. */
+  vouched(): boolean;
+  /** Background work may call My Cloud now: not held, and awake on a fresh word. */
+  awakeNow(): Promise<boolean>;
+  /** Resolves once `awakeNow` would, or `signal` aborts. */
+  waitAwake(signal?: AbortSignal): Promise<void>;
 }
 export declare function createCloudPowerGate(options?: {
   power?: () => CloudPower | null;
@@ -26,6 +56,7 @@ export declare function createCloudPowerGate(options?: {
   holdMs?: number;
   setTimer?: (work: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
+  read?: CloudSessionRead | null;
 }): CloudPowerGate;
 export declare function openSleepingCloud(options: {
   power: CloudPower | null;

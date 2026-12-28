@@ -4,8 +4,8 @@ import test from "node:test";
 import { openStartPlace } from "./start-place.mjs";
 
 /** A launch: the home window's word on each place (`opens`), the workspaces that open (`workspaces`), the servers that answer. */
-function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["default", "work"], servers = [], declined = {}, profiles = true } = {}) {
-  const w = { remembered, steps: [], forgot: 0 };
+function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["default", "work"], servers = [], declined = {}, profiles = true, stayed = null } = {}) {
+  const w = { remembered, steps: [], forgot: 0, windows: 0 };
   const args = {
     home: {
       refresh: async () => { w.steps.push("refresh"); return { kind }; },
@@ -13,7 +13,8 @@ function launch({ remembered = null, kind = "cloud", opens = {}, workspaces = ["
       opensNow: (ask) => { const key = ask === "cloud" ? "cloud" : ask.team ?? ask.cloud; return key in opens ? opens[key] : true; },
     },
     places: { remembered: () => w.remembered, remember: (place) => { w.remembered = place; w.forgot++; } },
-    profiles: profiles ? { open: async (id) => { w.steps.push(`profile:${id}`); return workspaces.includes(id); } } : null,
+    profiles: profiles ? { open: async (id) => { w.steps.push(`profile:${id}`); return workspaces.includes(id); }, stayed: () => stayed } : null,
+    ensureWindow: () => { w.windows++; },
     server: async (id) => { w.steps.push(`server:${id}`); if (id === "throws") throw new Error("boom"); return declined[id] ?? servers.includes(id); },
   };
   w.run = () => openStartPlace(args);
@@ -99,4 +100,32 @@ test("a saved server that is this computer's own under another address: home as 
     assert.deepEqual(w.steps, ["refresh", "server:me", "show"]);
     assert.equal(w.remembered, null, "never a place of its own");
   }
+});
+
+test("bots taken as home in a profile (one-home-stayed.mjs): that profile opens with nothing remembered, and signed out too", async () => {
+  const none = launch({ kind: "computer", stayed: "default" });
+  assert.equal(await none.run(), "remembered");
+  assert.deepEqual(none.steps, ["refresh", "profile:default"]);
+  const signedOut = launch({ kind: "computer", stayed: "default", remembered: { profile: "default" }, opens: { cloud: null } });
+  assert.equal(await signedOut.run(), "remembered", "it needs no sign-in, as This Mac never does");
+  assert.deepEqual(signedOut.steps, ["refresh", "profile:default"]);
+  const elsewhere = launch({ kind: "computer", stayed: "default", remembered: { cloud: "c-b" } });
+  assert.equal(await elsewhere.run(), "remembered", "another place remembered still opens");
+  assert.deepEqual(elsewhere.steps, ["refresh", "show"]);
+});
+
+test("a workspace that opens at launch gets a window; one that can't open leaves the window to home", async () => {
+  for (const [options, place] of [
+    [{ kind: "computer", remembered: { profile: "work" }, opens: { cloud: false } }, "remembered"],
+    [{ kind: "computer", stayed: "default" }, "remembered"],
+    [{ remembered: { profile: "gone" }, opens: { cloud: false } }, "this-mac"],
+  ]) {
+    const w = launch(options);
+    assert.equal(await w.run(), place, JSON.stringify(options));
+    assert.equal(w.windows, 1, JSON.stringify(options));
+  }
+  const gone = launch({ remembered: { profile: "gone" } });
+  assert.equal(await gone.run(), "cloud");
+  assert.equal(gone.windows, 0);
+  assert.equal(gone.steps.at(-1), "show");
 });

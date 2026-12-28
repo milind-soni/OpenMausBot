@@ -7,6 +7,7 @@ import type { BurgerLayer } from "../../../shared/skill-burger/layers";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { imeComposing } from "@/lib/send-key";
 import { rememberSavedRun, removeBurger, saveBurger, savedRun, type DraftView, type SavedWorkflow } from "@/lib/skill-burger";
 import { ServiceIcon } from "../ServiceIcon";
 import { DraftInputs, DraftSteps, replayLine, type InputChoices } from "./DraftSteps";
@@ -107,6 +108,10 @@ export function SkillBurger({ run, layers, draft, summary: initialSummary, canSa
     if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) endEdit(true);
   };
   const editKeys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (imeComposing(event.nativeEvent)) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter") { event.preventDefault(); endEdit(true); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); endEdit(false); }
   };

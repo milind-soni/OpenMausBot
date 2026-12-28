@@ -13,7 +13,8 @@ export interface WatchedTurn {
   botId: string;
   startedAt: number;
   lastEventAt: number;
-  waitingOnHuman: boolean;
+  /** The requests this turn has open with the person, by id: an engine may send the same one twice. */
+  openRequests: Set<string>;
   waitingOnComputer: boolean;
   runningTools: Map<string, RunningTool>;
 }
@@ -90,7 +91,7 @@ export async function engineCommandCpuMs(adapter: Pick<ProviderAdapter, "engineP
 
 const SUSPENDED_SWEEPS = 3;
 
-const parked = (turn: WatchedTurn): boolean => turn.waitingOnHuman || turn.waitingOnComputer;
+const parked = (turn: WatchedTurn): boolean => turn.openRequests.size > 0 || turn.waitingOnComputer;
 
 export interface TurnWatchdogOptions {
   stallMs: number;
@@ -158,7 +159,7 @@ export class TurnWatchdog {
 
   watch(threadId: string, botId: string): void {
     const at = this.now();
-    this.turns.set(threadId, { threadId, botId, startedAt: at, lastEventAt: at, waitingOnHuman: false, waitingOnComputer: false,
+    this.turns.set(threadId, { threadId, botId, startedAt: at, lastEventAt: at, openRequests: new Set(), waitingOnComputer: false,
       runningTools: new Map() });
   }
 
@@ -171,11 +172,29 @@ export class TurnWatchdog {
     else turn.runningTools.set(event.itemId, { startedAt: turn.lastEventAt, ...(event.summary ? { command: event.summary } : {}) });
   }
 
-  setWaitingOnHuman(threadId: string, waiting: boolean): void {
+  /** True when the event starts or ends a wait on a person or a computer, which this then counts. */
+  noteWait(event: RuntimeEvent): boolean {
+    if ((event.type === "request.opened" || event.type === "request.resolved") && event.blocking === false) return false;
+    switch (event.type) {
+      case "request.opened": this.requestOpened(event.threadId, event.requestId); return true;
+      case "request.resolved": this.requestSettled(event.threadId, event.requestId); return true;
+      case "turn.wait_started": this.setWaitingOnComputer(event.threadId, true); return true;
+      case "turn.wait_ended": this.setWaitingOnComputer(event.threadId, false); return true;
+      default: return false;
+    }
+  }
+
+  private requestOpened(threadId: string, requestId = ""): void {
     const turn = this.turns.get(threadId);
     if (!turn) return;
-    turn.waitingOnHuman = waiting;
+    turn.openRequests.add(requestId);
     turn.lastEventAt = this.now();
+  }
+
+  /** The engine no longer waits for this request: answered, refused, timed out or withdrawn, or it can't take an answer. */
+  requestSettled(threadId: string, requestId = ""): void {
+    const turn = this.turns.get(threadId);
+    if (turn?.openRequests.delete(requestId)) turn.lastEventAt = this.now();
   }
 
   setWaitingOnComputer(threadId: string, waiting: boolean): void {

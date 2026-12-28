@@ -1,4 +1,6 @@
 import { liveSavePatch } from "../live-config.ts";
+import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
+import { ABOUT_ME_MAX, normalizeAboutMe } from "../people-about.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
@@ -6,8 +8,9 @@ import { BOAT_SIGN_IN_MARK } from "../../shared/boat-sign-in.ts";
 import { boatSignIn } from "../boat-sign-in-use.ts";
 import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-create-idempotency.ts";
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
+import { newlyChoosesOwnChrome, OWN_CHROME_REFUSAL } from "../bot-browser-profile.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
-import { browserEngineKind } from "../browser/config.ts";
+import { botBrowser, browserEngineKind } from "../browser/config.ts";
 import type { BrowserCleanupCoordinator, BrowserCleanupRequest } from "../browser-lifecycle-cleanup.ts";
 import { finalizeBrowserCleanupMutation, requireBrowserCleanupAcknowledged } from "../browser-lifecycle-cleanup.ts";
 import type { BrowserLive } from "../browser-live.ts";
@@ -41,7 +44,8 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
 import { forgetKey } from "../key-rejections.ts";
 import type { ComputerIdleTimer } from "../computer-idle.ts";
-import { isPhoneKeyPatch, PROVIDER_KEY_KINDS } from "../provider-key-check.ts";
+import { isPhoneKeyPatch, isPhoneSettingsPatch } from "../../shared/phone-writes.ts";
+import { PROVIDER_KEY_KINDS } from "../provider-key-check.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { SharedComputerControl } from "../shared-computer-control.ts";
 import type { SharedComputers } from "../shared-computers.ts";
@@ -54,6 +58,7 @@ import { vpsHostLimitProblem } from "../vps-host-limits.ts";
 import { refusalBody, userError, userErrorFields } from "../user-errors.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import type { Postiz } from "../postiz/service.ts";
+import { checkHindsightKey } from "../hindsight/hindsight.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -69,7 +74,9 @@ export type ModelSelectionCheck = { ok: true; selection: ModelSelection } | ({ o
 export type ConfigStatus = Record<string, unknown>;
 
 export interface ConfigRouteDeps {
-  store: Pick<Store, "bots" | "patchBot" | "clearVoiceSelections">;
+  /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
+  mausbotAvailable?(): boolean;
+  store: Pick<Store, "bots" | "botsUnreadable" | "patchBot" | "clearVoiceSelections">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
   sessions: Pick<SessionRegistry, "revalidateEmailSessions">;
@@ -78,7 +85,7 @@ export interface ConfigRouteDeps {
   browserRuntime: Pick<BrowserRuntime, "heldBy">;
   usedBrowserSessions: Pick<Map<string, { command: string; env: Record<string, string> }>, "get" | "delete">;
   closeBrowser(session: string, spec: { command: string; env: Record<string, string> }): Promise<boolean>;
-  /** After browserEngine.engine changed: closes the viewers and the browsers the other engine ran. */
+  /** After browserEngine.engine or .browser changed: closes the viewers and the browsers the other engine ran. */
   browserEngineSwitched(): void;
   decider: Pick<Decider, "testKey">;
   sharedComputers: Pick<SharedComputers, "close">;
@@ -116,9 +123,12 @@ export interface ConfigRouteDeps {
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
-  /** A Team Cloud only: Settings → Profile saves the signed-in person's own profile, never the server's. False: nobody
-   * signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean;
+  /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
+   * a member of a self-hosted server. A function: the profile is this caller's own, and calling it saves it, which the
+   * route does only once the rest of the patch has passed. `"server"`: this caller is the server's owner, so the patch
+   * goes on to the one profile. `"bad-name"`: the name given is not one a person may go by. False: nobody signed in to
+   * save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): (() => void) | false | "server" | "bad-name";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -129,16 +139,6 @@ export interface ConfigRouteDeps {
   drainQueuedSends(): void;
   /** Postiz: a key is checked at its address before it is saved, and the `postiz` server follows the saved key. */
   postiz?: Pick<Postiz, "configCheck" | "configSaved">;
-}
-
-/** True when `body` is exactly `{ profile: { avatarUrl: string } }`: the owner's own photo, the one setting besides keys a paired phone may change. */
-function isPhoneProfilePhotoPatch(body: unknown): boolean {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return false;
-  const keys = Object.keys(body);
-  if (keys.length !== 1 || keys[0] !== "profile") return false;
-  const profile = (body as { profile: unknown }).profile;
-  return typeof profile === "object" && profile !== null && !Array.isArray(profile)
-    && Object.keys(profile).length === 1 && typeof (profile as { avatarUrl?: unknown }).avatarUrl === "string";
 }
 
 /** The label that lists only this installation's VPS computers, or null when its ID can't be read. */
@@ -164,8 +164,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       const pairedDevice = fromPairedDevice(req, auth);
-      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneProfilePhotoPatch(body)) {
-        return json(res, 403, { error: "From a phone, only API keys and your profile photo can be changed. Change other settings on your computer." });
+      if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneSettingsPatch(body)) {
+        return json(res, 403, { error: "From a phone, only API keys and the settings your phone shows can be changed. Change other settings on your computer." });
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
@@ -184,14 +184,29 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         if (model?.orgBlocked || model?.needsCliUpdate) return json(res, 400, { error: "This model is unavailable for thread titles." });
         patch.threadTitles.model = checked.selection;
       }
+      // Set when the profile in this patch is the caller's own: held until the rest of the patch has passed, so a
+      // refused patch saves no part of the profile it asked for. Telling whose profile it is does write one field of
+      // its own, the address of the caller's verified claim (host/cloud-team-host.ts selfHostedPerson), which the
+      // Settings read writes anyway and which the patch does not name.
+      let saveOwnProfile: (() => void) | null = null;
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
-        if (!ownProfile(auth, own)) return json(res, 403, { error: "Sign in to this team to have a profile." });
-        delete patch.profile;
-        if (!Object.keys(patch).length) {
-          broadcast({ kind: "config", ...configStatus() });
-          return json(res, 200, configForAccess(configStatus(), auth));
+        const taken = ownProfile(auth, own);
+        if (taken === "bad-name") return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
+        if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
+        if (taken !== "server") {
+          // As the writer will keep it (people-about.ts), so the length refused here is the length that reaches disk.
+          if (own.aboutMe !== undefined && normalizeAboutMe(own.aboutMe).length > ABOUT_ME_MAX) {
+            return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+          }
+          saveOwnProfile = taken;
+          delete patch.profile;
+          if (!Object.keys(patch).length) {
+            saveOwnProfile();
+            broadcast({ kind: "config", ...configStatus() });
+            return json(res, 200, configForAccess(configStatus(), auth));
+          }
         }
       }
       if (patch.onboarding?.hintsSeen && ownHints) {
@@ -211,6 +226,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       const seatsFull = seatInviteRefusal(patch.signIn);
       if (seatsFull) return json(res, 409, { ...userError("serverError.seats.full", { seats: String(seatsFull.seats), used: String(seatsFull.used) }), code: "seats_full" });
       if (patch.newBotDefaults) {
+        if (pairedDevice && newlyChoosesOwnChrome(patch.newBotDefaults.profile.browserProfile, cfg.newBotDefaults?.profile.browserProfile, cfg.browserProfiles)) return json(res, 403, { error: OWN_CHROME_REFUSAL });
         if (patch.newBotDefaults.profile.modelSelection) {
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
@@ -260,12 +276,21 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
-      const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      const switchingBrowserEngine = (patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg))
+        || (patch.browserEngine?.browser !== undefined && patch.browserEngine.browser !== botBrowser(cfg));
+      // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
+      const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
+      if (mausbotNow && deps.mausbotAvailable?.() !== true) {
+        return json(res, 400, { error: `My Chrome (MausBot) isn't available here, so "${mausbotNow.name}" can't use it. Bots on a Team Cloud or in a hosted workspace never use the person's Chrome, and elsewhere MausBot must be allowed on this place.`, code: "mausbot_unavailable" });
+      }
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])
             .map((profile) => profile.id)
             .filter((id) => !patch.browserProfiles!.some((profile) => profile.id === id));
+      if (removedBrowserProfileIds.length && store.botsUnreadable) {
+        return json(res, 409, { error: "The bot list could not be read at startup, so a browser profile cannot be removed yet: a bot that uses it may only be hidden by that. Repair or restore bots.json and restart first." });
+      }
       const browserChoiceChanged = (patch.browserProfiles ?? []).filter((profile) => {
         const current = cfg.browserProfiles?.find((candidate) => candidate.id === profile.id);
         return current !== undefined && (current.browser ?? null) !== (profile.browser ?? null);
@@ -480,6 +505,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const postizRefusal = await postiz?.configCheck(patch);
       if (postizRefusal) return json(res, postizRefusal.status, { error: postizRefusal.error, code: postizRefusal.code, ...userErrorFields(postizRefusal) });
+      const hindsightKey = patch.hindsight?.key?.trim();
+      if (hindsightKey) {
+        const check = await checkHindsightKey(hindsightKey);
+        if (!check.ok) return json(res, 400, { error: check.message, code: check.reason === "rejected" ? "key_rejected" : "hindsight_unreachable" });
+      }
       const newBoatToken = patch.box?.token;
       if (newBoatToken?.trim()) {
         const check = await boat.verifyToken(newBoatToken);
@@ -641,6 +671,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Only the desktop's own save has put the key in the encrypted store; a phone's must land in config.json.
       const externalSecretStorage = !pairedDevice && url.searchParams.get("secretStorage") === "external";
       try {
+        // Every check on the rest of the patch has passed, so the profile goes first. A failure after it leaves the
+        // profile saved and the settings beside it unsaved: a member's own two fields, never a setting of this server's.
+        saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
         if (changingVoiceProvider) store.clearVoiceSelections();
@@ -677,6 +710,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.live?.key !== undefined) persisted.live.key = "";
           if (persisted.treg?.key !== undefined) persisted.treg.key = "";
           if (persisted.postiz?.key !== undefined) persisted.postiz.key = "";
+          if (persisted.hindsight?.key !== undefined) persisted.hindsight.key = "";
           saveConfig(persisted);
           configWriteCommitted = true;
           savedVpsNotice = vpsNotice;
@@ -709,9 +743,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       for (const key of resetKeys) if (key) forgetKey(key);
       // null took the key out of the file; Object.assign above cannot take it out of the running config.
-      for (const key of ["teammateSkills", "maxTurnToolCalls"] as const) if (patch[key] === null) delete cfg[key];
+      for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
+      if (patch.composio) composio.connectionsChanged(cfg);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
       if (changingVpsAlias) {

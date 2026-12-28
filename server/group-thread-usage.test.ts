@@ -132,6 +132,58 @@ describe("group thread accounting", () => {
     expect(load(dir).forThread("room")).toEqual(reader.forThread("room"));
   });
 
+  it("counts a turn the ledger split into one row per model as one turn, with its rows added up", () => {
+    write("2026-09", [
+      row("2026-09-01", { turnId: "turn-1", input: 7, output: 1 }),
+      row("2026-09-02", { turnId: "turn-2", input: 100, output: 10, cachedInput: 80, costUsd: 0.01 }),
+      row("2026-09-02", { turnId: "turn-2", input: 50, output: 5, cachedInput: 20, costUsd: 0.005 }),
+    ]);
+    expect(load(dir).forThread("room")).toMatchObject({
+      input: 157, output: 16, turns: 2, costUsd: 0.025,
+      lastTurn: { input: 150, output: 15, cachedInput: 100, costUsd: 0.015 },
+      lastSpeaker: { botId: "one", name: "One" },
+    });
+  });
+
+  it("adds the rows of a split turn that arrive after a read on into the same turn", () => {
+    const file = join(dir, "usage", "2026-09.jsonl");
+    write("2026-09", [row("2026-09-01", { turnId: "turn-1", input: 100, output: 10 })]);
+    const reader = load(dir);
+    expect(reader.forThread("room")).toMatchObject({ turns: 1, lastTurn: { input: 100, output: 10 } });
+    appendFileSync(file, JSON.stringify(row("2026-09-01", { turnId: "turn-1", input: 50, output: 5 })) + "\n");
+    reader.refresh();
+    expect(reader.forThread("room")).toMatchObject({ turns: 1, lastTurn: { input: 150, output: 15 } });
+    expect(reader.forThread("room")).toEqual(load(dir).forThread("room"));
+  });
+
+  it("keeps a split turn whole when the clock steps back between turns", () => {
+    const file = join(dir, "usage", "2026-09.jsonl");
+    write("2026-09", [row("2026-09-01T12:00:00Z", { turnId: "turn-1", input: 7, output: 1 })]);
+    const reader = load(dir);
+    const later = [row("2026-09-01T11:59:00Z", { turnId: "turn-2", input: 100, output: 10 }), row("2026-09-01T11:59:00Z", { turnId: "turn-2", input: 50, output: 5 })];
+    appendFileSync(file, later.map((one) => JSON.stringify(one)).join("\n") + "\n");
+    reader.refresh();
+    expect(reader.forThread("room")).toMatchObject({ turns: 2, lastTurn: { input: 7, output: 1 } });
+    const whole = new GroupUsageReader(dir);
+    rmSync(join(dir, ROOM_USAGE_FILE));
+    whole.refresh();
+    expect(reader.forThread("room")).toEqual(whole.forThread("room"));
+  });
+
+  it("adds the rows of a continuing turn to it when the appended read ends on another turn", () => {
+    const file = join(dir, "usage", "2026-09.jsonl");
+    write("2026-09", [row("2026-09-01T12:00:00.002Z", { turnId: "turn-1", input: 100, output: 10 })]);
+    const reader = load(dir);
+    const later = [row("2026-09-01T12:00:00.000Z", { turnId: "turn-1", input: 50, output: 5 }), row("2026-09-01T12:00:00.001Z", { turnId: "turn-2", input: 7, output: 1 })];
+    appendFileSync(file, later.map((one) => JSON.stringify(one)).join("\n") + "\n");
+    reader.refresh();
+    expect(reader.forThread("room")).toMatchObject({ input: 157, turns: 2, lastTurn: { input: 150, output: 15 } });
+    const whole = new GroupUsageReader(dir);
+    rmSync(join(dir, ROOM_USAGE_FILE));
+    whole.refresh();
+    expect(reader.forThread("room")).toEqual(whole.forThread("room"));
+  });
+
   it("refreshes after appends and truncation and ignores damaged rows", () => {
     write("2026-09", [row("2026-09-01"), null, row("bad"), row("2026-09-02", { input: -1 })]);
     const reader = load(dir);

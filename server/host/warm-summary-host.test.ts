@@ -20,8 +20,8 @@ describe("what a summary keeps", () => {
   it("keeps the person's last two messages and everything since word for word, and hands the session the rest", () => {
     const messages = [line("user", "first ask"), line("bot", "first answer"), activity("Bash"), line("user", "second ask"),
       line("bot", "second answer"), line("user", "third ask, port 9001 not 9000"), line("bot", "third answer")];
-    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", ids: ["x"] });
-    expect(state).toEqual({ session: "fork-1", config: "cfg", through: messages[1]!.id, ids: [] });
+    const { state, exchanges } = keptAfterSummary(messages, "fork-1", { session: "old", config: "cfg", model: "gw::model-a", ids: ["x"] });
+    expect(state).toEqual({ session: "fork-1", config: "cfg", model: "gw::model-a", through: messages[1]!.id, ids: [] });
     expect(exchanges).toBe(2);
   });
 
@@ -92,7 +92,7 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
     queued: () => false,
     coordinator: { activeDirect: () => false, awaitingTeammateThreads: () => new Set() },
     waits: () => ({ all: () => [] }),
-    routines: () => ({ listRoutines: () => [], listRuns: () => [] }),
+    routines: () => null,
     fold,
     book,
     bookEngineCompact,
@@ -340,10 +340,11 @@ describe("warm summaries for a Claude conversation", () => {
 
   it("waits for a routine due soon, a busy bot or short memory, then summarizes", async () => {
     let due = true;
-    const routine = { id: "r", botId: "b1", enabled: true, nextRunAt: 0 } as never;
-    const f = setup({ routines: () => ({ listRoutines: () => (due ? [{ ...(routine as object), nextRunAt: f.now() + 60_000 }] : []) as never, listRuns: () => [] }) });
+    const holdsSummary = vi.fn(() => due);
+    const f = setup({ routines: () => ({ holdsSummary }) });
     f.finishTurn();
-    await f.advance(WARM_SUMMARY_IDLE_MS);
+    await f.advance(WARM_SUMMARY_SOON_MS);
+    expect(holdsSummary).toHaveBeenCalledWith("b1", f.now(), WARM_SUMMARY_RETRY_MS);
     expect(f.compactCalls).toEqual([]);
     due = false;
     await f.advance(WARM_SUMMARY_RETRY_MS);

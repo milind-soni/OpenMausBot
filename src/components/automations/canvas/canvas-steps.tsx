@@ -1,13 +1,15 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { AlertCircle, Bot as BotIcon, CalendarClock, Check, Inbox, Loader2, Send, Webhook, Zap } from "lucide-react";
+import { AlertCircle, Bot as BotIcon, CalendarClock, Check, Inbox, Loader2, Send, TriangleAlert, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 import { appWhen } from "@/lib/app-automations";
-import { capital, doesPhrase, lastWhen, nextWhen, plainWhen, runLine, sourcePhrase, type Automation } from "@/lib/automations";
+import { capital, doesPhrase, isDue, lastWhen, nextWhen, plainWhen, runLine, scriptRunText, sourcePhrase, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { modelLabel } from "@/lib/model-label";
+import { plainPreviewText } from "@/lib/plain-preview";
 import { partlyDone } from "@/lib/routine-display";
 import type { RoutineRun } from "@/lib/routines";
+import type { LocaleKey } from "@/locales";
 import type { Bot, InstanceInfo, ModelSelection } from "@/state/store";
 import { BotAvatar } from "../../Avatar";
 import { ChatMarkdown } from "../../ChatMarkdown";
@@ -40,28 +42,48 @@ export function useCanvas(): CanvasView {
 const STATE_RING: Record<StepState, string> = {
   waiting: "border-hairline",
   running: "border-accent",
+  needsYou: "border-warning",
   done: "border-success",
+  partial: "border-warning",
   failed: "border-danger",
   skipped: "border-hairline",
 };
 
+/** The word of each state; a run partly done names itself in its line, with what went wrong. */
 const STATE_WORD = {
   waiting: "automations.canvas.state.waiting",
   running: "automations.canvas.state.running",
+  needsYou: "automations.status.needsYou",
   done: "automations.canvas.state.done",
   failed: "automations.canvas.state.failed",
   skipped: "automations.canvas.state.skipped",
-} as const;
+} as const satisfies Record<Exclude<StepState, "partial">, LocaleKey>;
+
+const stateWord = (state: StepState | undefined) => (!state || state === "partial" ? "" : t(STATE_WORD[state]));
+
+const STATE_TONE: Record<StepState, string> = {
+  waiting: "text-ink-tertiary",
+  running: "text-accent-text",
+  needsYou: "text-warning",
+  done: "text-success",
+  partial: "text-warning",
+  failed: "text-danger",
+  skipped: "text-ink-tertiary",
+};
+
+const STATE_ICON: Partial<Record<StepState, LucideIcon>> = {
+  running: Loader2, needsYou: TriangleAlert, done: Check, partial: TriangleAlert, failed: AlertCircle,
+};
 
 function StateLine({ state, text }: { state: StepState | undefined; text?: string }) {
   if (!state) return null;
-  const Icon = state === "done" ? Check : state === "failed" ? AlertCircle : state === "running" ? Loader2 : null;
+  const Icon = STATE_ICON[state];
+  const word = stateWord(state);
   return (
-    <p data-step-state={state} className={cn("flex min-w-0 items-center gap-1.5 text-[12px]",
-      state === "done" ? "text-success" : state === "failed" ? "text-danger" : state === "running" ? "text-accent-text" : "text-ink-tertiary")}>
+    <p data-step-state={state} className={cn("flex min-w-0 items-center gap-1.5 text-[12px]", STATE_TONE[state])}>
       {Icon && <Icon size={14} aria-hidden="true" className={cn("shrink-0", state === "running" && "animate-spin motion-reduce:animate-none")} />}
-      <span className="shrink-0 font-medium">{t(STATE_WORD[state])}</span>
-      {text && <span className="min-w-0 truncate text-ink-secondary">{text}</span>}
+      {word && <span className="shrink-0 font-medium">{word}</span>}
+      {text && <span title={text} className={cn("min-w-0 truncate", word ? "text-ink-secondary" : "font-medium")}>{text}</span>}
     </p>
   );
 }
@@ -91,17 +113,24 @@ function triggerKind(automation: Automation): { icon: ReactNode; label: string; 
   return { icon: <Webhook size={16} aria-hidden="true" />, label: t("automations.canvas.trigger.webhook"), when: t("automations.canvas.trigger.webhookWhen", { source: sourcePhrase(automation.name) }) };
 }
 
+/** What the program of a scripted schedule did at its last check: it runs first and decides whether the bot starts. */
+function scriptText(automation: Automation): string | undefined {
+  return automation.script && `${t("automations.script.title")} · ${scriptRunText(automation.scriptRun)}`;
+}
+
 export function TriggerStep({ when, footer }: { when?: ReactNode; footer?: ReactNode }) {
   const { automation, run, states } = useCanvas();
   const kind = triggerKind(automation);
   const started = run?.startedAt ?? run?.scheduledFor;
+  const script = scriptText(automation);
   return (
     <StepFrame id="trigger" caption={t("automations.canvas.trigger.caption")} icon={<Zap size={14} aria-hidden="true" />}>
       <div className="flex items-center gap-2 font-medium">{kind.icon}<span className="min-w-0 truncate">{kind.label}</span></div>
       {when ?? <p data-canvas-when="" className="mt-2 rounded-lg bg-inset px-2.5 py-2 text-ink">{kind.when}</p>}
+      {script && <p data-canvas-script="" title={t("automations.script.help")} className="mt-2 text-[12px] text-ink-secondary">{script}</p>}
       <div className="mt-2 space-y-1">
         <StateLine state={states.trigger} text={started ? capital(lastWhen(started)) : undefined} />
-        {!run && automation.nextRunAt != null && <p className="text-[12px] text-ink-secondary">{capital(t("automations.next", { when: nextWhen(automation.nextRunAt) }))}</p>}
+        {!run && automation.nextRunAt != null && !isDue(automation) && <p className="text-[12px] text-ink-secondary">{capital(t("automations.next", { when: nextWhen(automation.nextRunAt) }))}</p>}
       </div>
       {footer}
     </StepFrame>
@@ -115,12 +144,18 @@ function modelText(view: Pick<CanvasView, "routineModel" | "bot" | "instances">)
   return modelLabel(instance, selection.model);
 }
 
+/** The reply a run came back with, unless it only said there was nothing new. */
+function shownOutput(run: RoutineRun | undefined): string | undefined {
+  if (!run || run.report?.state === "quiet" || (run.status !== "completed" && !partlyDone(run))) return undefined;
+  return run.output?.trim() || undefined;
+}
+
 export function BotStep({ task, botPicker, footer }: { task?: ReactNode; botPicker?: ReactNode; footer?: ReactNode }) {
   const view = useCanvas();
   const { automation, bot, run, states } = view;
   const instructions = automation.instructions.trim();
   const outputLine = run ? runLine(run).text : undefined;
-  const output = run?.status === "completed" && run.report?.state !== "quiet" ? run.output?.trim() : undefined;
+  const output = shownOutput(run);
   return (
     <StepFrame id="bot" caption={t("automations.canvas.bot.caption")} icon={<BotIcon size={14} aria-hidden="true" />}>
       {task ?? <p data-canvas-task="" title={instructions} className="line-clamp-5 whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 leading-relaxed">{instructions || capital(doesPhrase(instructions))}</p>}
@@ -146,7 +181,7 @@ export function BotStep({ task, botPicker, footer }: { task?: ReactNode; botPick
 
 function reportText(run: RoutineRun | undefined): string | undefined {
   const report = run?.report;
-  const failed = run?.status === "failed" || run?.status === "cancelled";
+  const failed = run && !partlyDone(run) && (run.status === "failed" || run.status === "cancelled");
   return report?.state === "quiet" ? t("automations.run.nothingNew")
     : report?.state === "posted" ? t(failed ? "automations.canvas.result.postedFailure" : "automations.canvas.result.posted") : undefined;
 }
@@ -155,11 +190,11 @@ function reportText(run: RoutineRun | undefined): string | undefined {
 export function stepTexts(view: Omit<CanvasView, "found">): Record<StepId, string> {
   const { automation, bot, run, states } = view;
   const kind = triggerKind(automation);
-  const said = (id: StepId) => (states[id] ? t(STATE_WORD[states[id]]) : "");
+  const said = (id: StepId) => stateWord(states[id]);
   const instructions = automation.instructions.trim() || capital(doesPhrase(automation.instructions));
   return {
-    trigger: [t("automations.canvas.trigger.caption"), kind.label, kind.when, said("trigger")].join(" "),
-    bot: [t("automations.canvas.bot.caption"), instructions, bot?.name ?? t("routines.unavailableBot"), modelText(view), said("bot"), run ? runLine(run).text : ""].join(" "),
+    trigger: [t("automations.canvas.trigger.caption"), kind.label, kind.when, scriptText(automation) ?? "", said("trigger")].join(" "),
+    bot: [t("automations.canvas.bot.caption"), instructions, bot?.name ?? t("routines.unavailableBot"), modelText(view), said("bot"), run ? runLine(run).text : "", plainPreviewText(shownOutput(run) ?? "")].join(" "),
     result: [t("automations.canvas.result.caption"), view.resultPlace, said("result"), reportText(run) ?? ""].join(" "),
   };
 }

@@ -82,6 +82,17 @@ describe("Settings → Import & export: MausBot MCP", () => {
     expect(calls[0]).toBe(`GET /api/setup-import/grok/connector?after=${Number.MAX_SAFE_INTEGER}`);
   });
 
+  it("asks once for the person, then keeps asking in the background", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(createElement(SettingsLook.Provider, { value: true }, createElement(GrokConnectorPart))));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(f.api.mock.calls.map(([, init]) => (init as { background?: boolean }).background ?? false)).toEqual([false, true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists the last tasks handed off by title and state, and a click opens that chat", async () => {
     await render();
     const rows = [...host.querySelectorAll<HTMLButtonElement>("[data-grok-handoff]")];
@@ -131,8 +142,22 @@ describe("Settings → Import & export: MausBot MCP", () => {
   });
 
   it.each([
+    ["inside the app", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
+    ["in a browser", () => vi.stubGlobal("ogb", undefined)],
+  ])("on My Cloud's page %s, makes the link on My Cloud itself", async (_where, place) => {
+    place();
+    f.state = { ...f.state, config: { cloudHome: true } };
+    await render();
+    await act(async () => button("Get the link")!.click());
+    await tick();
+    expect(calls.at(-1)).toBe("POST /api/setup-import/grok/connector");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Your MCP link"]')!.value).toBe(LINK);
+    expect(host.querySelector("[data-settings-inert]")).toBeNull();
+  });
+
+  it.each([
     ["a browser", () => vi.stubGlobal("ogb", undefined)],
-    ["My Cloud's page", () => { f.state = { ...f.state, config: { cloudHome: true } }; }],
+    ["a team's Cloud", () => { f.state = { ...f.state, config: { cloudHome: true, team: { name: "Acme" } } }; }],
     ["another computer it drives", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
   ])("on %s, keeps the row and says where to get the link, without asking this server", async (_where, place) => {
     place();

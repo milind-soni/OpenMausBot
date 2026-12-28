@@ -1,12 +1,6 @@
 export const TURN_ENDED_REFUSAL = "This bot turn has already ended (it finished or was stopped), so this call was refused. " +
   "Anything the call started before the turn ended may still have run.";
 
-/** Admission failures that can resume once a slot frees; never matched on error wording. */
-export function isTurnAdmissionBlocked(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error &&
-    (error.code === "thread_busy" || error.code === "thread_limit");
-}
-
 /** An adapter may publish its process only after sendTurn resolves, so a Stop during that await can be a no-op: re-check and interrupt again. */
 export async function guardTurnDispatch<T>(
   started: Promise<T>,
@@ -17,6 +11,12 @@ export async function guardTurnDispatch<T>(
   if (!cancelled()) return { value, cancelled: false };
   await stopAfterSetup();
   return { value, cancelled: true };
+}
+
+/** An engine says what a stopped turn used only as it winds down, and some never do. */
+export async function stoppedTurnsReported(running: () => boolean, withinMs = 5_000): Promise<void> {
+  const deadline = Date.now() + withinMs;
+  while (running() && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 25));
 }
 
 /** Turns cancelled during async startup: their late events must not settle a newer turn on the same thread. */

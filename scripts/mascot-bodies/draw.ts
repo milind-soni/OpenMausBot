@@ -15,14 +15,14 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 
-export const circle = (cx: number, cy: number, r: number): Field => (x, y) => Math.hypot(x - cx, y - cy) - r
+export const circle = (cx: number, cy: number, r: number): Field => (x, y) => Math.sqrt((x - cx) ** 2 + (y - cy) ** 2) - r
 
 /** Approximate ellipse distance; its zero set is exact, which is all the tracer reads. */
 export const ellipse = (cx: number, cy: number, rx: number, ry: number): Field => (x, y) => {
   const dx = x - cx
   const dy = y - cy
-  const k0 = Math.hypot(dx / rx, dy / ry)
-  const k1 = Math.hypot(dx / (rx * rx), dy / (ry * ry))
+  const k0 = Math.sqrt((dx / rx) ** 2 + (dy / ry) ** 2)
+  const k1 = Math.sqrt((dx / (rx * rx)) ** 2 + (dy / (ry * ry)) ** 2)
   return k1 === 0 ? -Math.min(rx, ry) : (k0 * (k0 - 1)) / k1
 }
 
@@ -53,19 +53,25 @@ export const polygon = (pts: Point[]): Field => (x, y) => {
 }
 
 /** A round-jointed stroke through `[x, y, radius]` points. */
-export const polyStroke = (pts: Array<[number, number, number]>): Field => (x, y) => {
-  let best = Infinity
-  for (let i = 0; i + 1 < pts.length; i++) {
+export const polyStroke = (pts: Array<[number, number, number]>): Field => {
+  const segments = pts.slice(1).map(([bx, by, br], i) => {
     const [ax, ay, ar] = pts[i]
-    const [bx, by, br] = pts[i + 1]
     const ex = bx - ax
     const ey = by - ay
-    const wx = x - ax
-    const wy = y - ay
-    const t = clamp((wx * ex + wy * ey) / (ex * ex + ey * ey || 1), 0, 1)
-    best = Math.min(best, Math.hypot(wx - ex * t, wy - ey * t) - lerp(ar, br, t))
+    return { ax, ay, ar, br, ex, ey, length2: ex * ex + ey * ey || 1 }
+  })
+  return (x, y) => {
+    let best = Infinity
+    for (const { ax, ay, ar, br, ex, ey, length2 } of segments) {
+      const wx = x - ax
+      const wy = y - ay
+      const t = clamp((wx * ex + wy * ey) / length2, 0, 1)
+      const dx = wx - ex * t
+      const dy = wy - ey * t
+      best = Math.min(best, Math.sqrt(dx * dx + dy * dy) - lerp(ar, br, t))
+    }
+    return best
   }
-  return best
 }
 
 /** A stroke along a cubic Bézier whose radius runs from r0 to r1. */
@@ -84,7 +90,11 @@ export function stroke(p0: Point, p1: Point, p2: Point, p3: Point, r0: number, r
 }
 
 
-export const union = (...fs: Field[]): Field => (x, y) => Math.min(...fs.map((f) => f(x, y)))
+export const union = (...fs: Field[]): Field => (x, y) => {
+  let best = Infinity
+  for (const f of fs) best = Math.min(best, f(x, y))
+  return best
+}
 
 /** Polynomial smooth union with blend radius k. */
 export const smooth = (k: number, ...fs: Field[]): Field => (x, y) => {

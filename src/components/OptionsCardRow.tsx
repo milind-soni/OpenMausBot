@@ -36,7 +36,7 @@ export function optionsCardRow({ message: m, transcript, botId, botName, botColo
   ) : isQuestionCard(m.card) ? (
     <QuestionCard threadId={threadId} asker={asker ?? (botColor ? { name: botName, color: botColor } : undefined)} message={m} typedPast={typedPast(m, transcript)} />
   ) : m.card?.requestId && m.card.tool ? (
-    <ApprovalCard bot={{ name: botName }} message={m} threadId={threadId} />
+    <ApprovalCard bot={{ name: m.inbox?.from.botId ? m.inbox.from.name : botName }} message={m} threadId={threadId} />
   ) : shouldHideOnboardingCard(m, transcript) ? null : (
     <OptionCard botId={botId} threadId={threadId} message={m} />
   );

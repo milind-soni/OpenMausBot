@@ -13,7 +13,7 @@ import { rebuiltSessionNotice } from "./resume-recovery.ts";
 const weekly = (resetsAt: number) => ({
   FAKE_CLAUDE_RATE_LIMIT: JSON.stringify({ status: "rejected", resetsAt, rateLimitType: "seven_day", overageStatus: "rejected", isUsingOverage: false }),
 });
-const LIMIT_WITH_RESET = /This Claude account has reached its weekly limit, which resets /;
+const LIMIT_WITH_RESET = /Your Claude weekly limit is used up\. It resets /;
 
 /** A verification server whose Claude runs each turn in the fake mode
  * `modes` (a JSON file of "<thread>:<bot>", thread or bot id → {mode, env})
@@ -118,7 +118,7 @@ it("reports an account's weekly limit with its reset to the person and the Chief
     const thread = await messages(pesto.activeTaskId);
     const failed = thread.filter((m) => m.kind === "activity" && m.tool?.ok === false);
     expect(failed).toHaveLength(1);
-    expect(failed[0].tool.name).toMatch(/^error: This Claude account has reached its weekly limit, which resets .+\. Until then, switch this bot to another AI or Claude account\.$/);
+    expect(failed[0].tool.name).toMatch(/^error: Your Claude weekly limit is used up\. It resets .+\. For now, switch this bot to another AI or Claude account\.$/); // a server its operator runs has no plan of ours to set the limit apart from;
     expect(failed[0].tool).not.toHaveProperty("setup");
     expect(failed[0].tool).not.toHaveProperty("claudeUpdate");
     expect(thread.some((m) => m.role === "bot" && m.kind === "text" && /hit your weekly limit/.test(m.text ?? ""))).toBe(false);
@@ -126,7 +126,7 @@ it("reports an account's weekly limit with its reset to the person and the Chief
     await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((b: any) => b.id === chief.id)?.tasks?.some((t: any) => t.title === "Problems to look at"), { timeout: 20_000 }).toBe(true);
     const incidents = (await api("GET", "/api/bots")).bots.find((b: any) => b.id === chief.id).tasks.find((t: any) => t.title === "Problems to look at");
     await expect.poll(async () => (await messages(incidents.threadId)).find((m) => m.kind === "activity" && (m.tool?.name ?? "").includes(" hit a problem: "))?.tool.name, { timeout: 20_000 })
-      .toMatch(/^Pesto hit a problem: its run .+ failed: "This Claude account has reached its weekly limit, which resets /);
+      .toMatch(/^Pesto hit a problem: its run .+ failed: "Your Claude weekly limit is used up\. It resets /);
     await expect.poll(() => told(incidents.threadId, chief.id), { timeout: 20_000 }).toMatch(LIMIT_WITH_RESET);
     expect(told(incidents.threadId, chief.id)).not.toMatch(/stop_sequence|update_required|"quota"/);
   } finally {

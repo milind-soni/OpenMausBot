@@ -450,6 +450,92 @@ describe("a deleted bot's profile in a sandbox that sleeps", () => {
     expect(cloud.active("bot-writer")).not.toBeNull();
   });
 
+  it("deletes the sandbox when the last bot with a profile in it is deleted while its browser is open", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    urlOf(await cloud.open(request("scout")));
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased, "erased in place first").toEqual([profileKey("scout")]);
+    expect(deletes()).toHaveLength(1);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("deletes the sandbox when its bots are deleted one after another, though the first deletion woke it", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.resumes(), "woken once for the first erase").toBe(1);
+    expect(deletes()).toEqual([]);
+    // Still awake from that erase when the second deletion comes.
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(1);
+  });
+
+  it("deletes an awake sandbox an earlier run left once its last bot's profile goes, and keeps one other bots still have profiles in", async () => {
+    const cloud = browser({ signIns: memorySignIns(null).store });
+    await profiles(cloud, ["scout", "writer"]);
+    fake.state = "ready";
+    await cloud.erase("scout");
+    await cloud.erased();
+    expect(fake.erased).toEqual([profileKey("scout")]);
+    expect(deletes(), "the writer's profile is still in it").toEqual([]);
+    await cloud.erase("writer");
+    await cloud.erased();
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes(), "never woken").toBe(0);
+  });
+
+  it("at a server start with no live bot, a sandbox left with only deleted bots' profiles is deleted without waking it", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    // The next run: scout was deleted while this server was down, so its erase never ran here.
+    const next = browser({ signIns: memorySignIns(null).store });
+    await next.checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+    expect(lines).toContain("browser sandbox: deleted: no bot with a browser profile is left in it");
+  });
+
+  it("at a server start, a sandbox a live bot has a profile in is kept", async () => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout", "writer"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.resumes()).toBe(0);
+  });
+
+  it.each([["missing", null], ["unreadable", "{\"carried\": "], ["empty", "{}"]])("at a server start with the home's records %s, nothing is checked or deleted, and the log says why", async (_name, contents) => {
+    await profiles(browser({ signIns: memorySignIns(null).store }), ["scout"]);
+    const file = join(dir, "cloud-browser", "rails.json");
+    if (contents === null) rmSync(file); else writeFileSync(file, contents);
+    const asked = fake.requests.length;
+    await browser({ signIns: memorySignIns(null).store }).checkLeftover(() => ["scout"]);
+    expect(deletes()).toEqual([]);
+    expect(fake.requests, "no call to the provider").toHaveLength(asked);
+    expect(lines).toContain("browser sandbox: not checked for a sandbox no bot uses: the home has no readable record of the profiles in it");
+  });
+
+  it("a deletion whose provider read failed leaves the sandbox for the next start, which deletes it", async () => {
+    const real = providerOps(() => ({}) as AppConfig);
+    let down = false;
+    const ops = { ...real, find: async () => { if (down) throw new Error("provider down"); return real.find(); } };
+    const first = browser({ signIns: memorySignIns(null).store, ops: () => ops });
+    await profiles(first, ["scout"]);
+    down = true;
+    await first.erase("scout");
+    await first.erased();
+    expect(deletes()).toEqual([]);
+    first.closeAll();
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes(), "still down at the next start: kept for the one after").toEqual([]);
+    expect(lines).toContain("browser sandbox: could not check for a sandbox no bot uses (Error); checked again at the next start");
+    down = false;
+    await browser({ signIns: memorySignIns(null).store, ops: () => ops }).checkLeftover(() => []);
+    expect(deletes()).toHaveLength(1);
+    expect(fake.resumes()).toBe(0);
+  });
+
   it("a bot that never had a profile there wakes nothing and deletes nothing", async () => {
     const cloud = browser({ signIns: memorySignIns(null).store });
     await profiles(cloud, ["scout"]);
@@ -533,27 +619,37 @@ describe("files of a sandbox that takes no direct connections", () => {
     fake.emit(profileKey("scout"), "Browser.downloadWillBegin", { guid, suggestedFilename: name, url: "https://files.example/x" });
     fake.emit(profileKey("scout"), "Browser.downloadProgress", { guid, totalBytes: bytes.length, receivedBytes: bytes.length, state: "completed" });
   };
+  /** A browser, and the end of the download it brings over: removing the sandbox's copy is the last of several requests,
+   * and the note for the bot follows its answer at once. */
+  const bringing = () => {
+    const ops = providerOps(() => ({}) as AppConfig);
+    let end = () => {};
+    const brought = new Promise<void>((resolve) => { end = resolve; });
+    const removeDownload: typeof ops.removeDownload = (...of) => ops.removeDownload(...of).finally(() => { setImmediate(end); });
+    return { cloud: browser({ folder: () => folder, ops: () => ({ ...ops, removeDownload }) }), brought };
+  };
   const fileCalls = () => fake.requests.filter((one) => one.path.endsWith("/files")).map((one) => one.method);
   const tooLarge = (name: string, size: string) => `${name} (${size}) is too large to copy: this browser's sandbox takes no direct connections, so a file moves to it in one piece of at most about 1.5 MiB.`;
 
   it("brings a download over through the provider's JSON file read, byte for byte, and removes it from the sandbox", async () => {
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     const bytes = Buffer.from(Array.from({ length: 70_000 }, (_, i) => i % 256));
     finish("0f3e2a1b-guid", "report.pdf", bytes);
-    await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
+    await brought;
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
+    expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false);
     expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
     expect(fileCalls()).toEqual(["GET"]);
   });
 
   it("says plainly that a download over 5 MiB can't be brought over, and neither keeps it nor tries it again", async () => {
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("big-guid", "video.mp4", Buffer.alloc(INLINE_READ_MAX_BYTES + 1));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`"video.mp4" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("big-guid")} is too large to copy: this browser's sandbox takes no direct connections, so a file moves from it in one piece of at most 5 MiB.`]));
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("big-guid")), "removed from the sandbox").toBe(false));
+    await brought;
+    expect(cloud.takeNotes("bot-scout")).toEqual([`"video.mp4" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("big-guid")} is too large to copy: this browser's sandbox takes no direct connections, so a file moves from it in one piece of at most 5 MiB.`]);
+    expect(fake.files.has(downloadPath("big-guid")), "removed from the sandbox").toBe(false);
     const before = fake.requests.length;
     await cloud.close("bot-scout");
     expect(fake.requests.slice(before).filter((one) => one.path.includes("/files")), "not tried again at close").toEqual([]);
@@ -563,10 +659,14 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("a failure that may pass is kept and tried again at close, as before", async () => {
     let available = false;
-    const cloud = browser({ folder: () => (available ? folder : null) });
+    let ask = () => {};
+    const askedForFolder = new Promise<void>((resolve) => { ask = resolve; });
+    // The note is written in the same step as this answer.
+    const cloud = browser({ folder: () => { ask(); return available ? folder : null; } });
     urlOf(await cloud.open(request()));
     finish("retry-guid", "data.csv", Buffer.from("a,b\n1,2\n"));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([expect.stringContaining("It is kept in the browser sandbox for a day and is tried again when this browser closes.")]));
+    await askedForFolder;
+    expect(cloud.takeNotes("bot-scout")).toEqual([expect.stringContaining("It is kept in the browser sandbox for a day and is tried again when this browser closes.")]);
     available = true;
     await cloud.close("bot-scout");
     expect(readFileSync(join(folder, "downloads", "data.csv"), "utf8")).toBe("a,b\n1,2\n");
@@ -604,10 +704,11 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("while the relay does not open the JSON file calls to it, a download is refused plainly once and never tried again", async () => {
     fake.jsonFiles = false;
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("closed-guid", "report.pdf", Buffer.from("x"));
-    await vi.waitFor(() => expect(cloud.takeNotes("bot-scout")).toEqual([`"report.pdf" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("closed-guid")} could not be copied from this browser's sandbox (it answered 404): the sandbox takes no direct connections, and its files can't be copied another way here.`]));
+    await brought;
+    expect(cloud.takeNotes("bot-scout")).toEqual([`"report.pdf" was downloaded in the browser but could not be brought to your working folder: ${downloadPath("closed-guid")} could not be copied from this browser's sandbox (it answered 404): the sandbox takes no direct connections, and its files can't be copied another way here.`]);
     const before = fake.requests.length;
     await cloud.close("bot-scout");
     expect(fake.requests.slice(before).filter((one) => one.path.includes("/files")), "not tried again at close").toEqual([]);
@@ -619,10 +720,11 @@ describe("files of a sandbox that takes no direct connections", () => {
 
   it("a sandbox that takes direct connections copies through its links only, as before", async () => {
     fake.inbound = "open";
-    const cloud = browser({ folder: () => folder });
+    const { cloud, brought } = bringing();
     urlOf(await cloud.open(request()));
     finish("link-guid", "a.txt", Buffer.from("x"));
-    await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "a.txt"))).toBe(true));
+    await brought;
+    expect(existsSync(join(folder, "downloads", "a.txt"))).toBe(true);
     mkdirSync(join(folder, "in"), { recursive: true });
     writeFileSync(join(folder, "in", "b.txt"), "y");
     await cloud.upload("bot-scout", join(folder, "in", "b.txt"), null, 1);

@@ -56,5 +56,3 @@ export function createTeamFilesHost(deps: TeamFilesHostDeps) {
     },
   };
 }
-
-export type TeamFilesHost = ReturnType<typeof createTeamFilesHost>;

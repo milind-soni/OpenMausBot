@@ -29,6 +29,10 @@ export function manifestProblems(text, { previous = null, now = Date.now() } = {
   if (!parsed.ok) return [parsed.error];
   const problems = MANIFEST_ENGINES.filter((engine) => !doc.engines[engine]).map((engine) => `engines.${engine} is missing`);
   if (!parsed.manifest.prices || Object.keys(parsed.manifest.prices).length === 0) problems.push("prices is empty");
+  const today = new Date(now).toISOString().slice(0, 10);
+  for (const row of parsed.manifest.retired ?? []) {
+    if (row.on >= today) problems.push(`retired: ${row.models[0]} still works on ${row.on}; add its row once that day has passed`);
+  }
   if (previous !== null && text !== previous) {
     let before;
     try {

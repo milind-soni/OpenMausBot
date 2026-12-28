@@ -4,7 +4,7 @@
 // cap. A single lost race still retries, and the goal finishes on the done marker.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { HostTurnResult } from "../coordinator.ts";
+import type { HandoffView, HostTurnResult } from "../coordinator.ts";
 import { GROUP_GOAL_CONTROL_CLOSE, GROUP_GOAL_CONTROL_OPEN, GROUP_GOAL_MAX_TURNS, GROUP_GOAL_WAIT_MAX_MS, type GoalRunEnd } from "../group-goal-run.ts";
 import type { BotRecord, Message, TaskRecord } from "../store.ts";
 import type { LiveGoalRun } from "./goal-cards.ts";
@@ -18,10 +18,11 @@ vi.mock("../group-goal-run.ts", async (importOriginal) => ({
 }));
 
 const DONE = `${GROUP_GOAL_CONTROL_OPEN}{"status":"completed","detail":"Done."}${GROUP_GOAL_CONTROL_CLOSE}`;
+const NEXT = `${GROUP_GOAL_CONTROL_OPEN}{"status":"continue","next":"b","instruction":"Try again"}${GROUP_GOAL_CONTROL_CLOSE}`;
 const refused = (code: string) => Object.assign(new Error("this thread is already working"), { code });
 
 /** A goal in a chat whose startTurn is scripted; the real goal-turns hold the lead, so a reply can be filled in. */
-function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome: HostTurnResult) => void) => Promise<unknown>, canStart: () => boolean = () => true) {
+function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome: HostTurnResult) => void) => Promise<unknown>, canStart: () => boolean = () => true, root?: HandoffView) {
   const run: LiveGoalRun = {
     runId: "r",
     cardMessageId: "card",
@@ -39,7 +40,8 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
   let lead!: GoalLeadTurn;
   let starts = 0;
   let botChanged: ((change: { type: "bot"; botId: string }) => void) | undefined;
-  createOneOnOneGoals({
+  const goals = createOneOnOneGoals({
+    node: () => root,
     store: {
       bot: () => ({ id: "b", name: "Solo" } as BotRecord),
       taskByThread: () => ({} as TaskRecord),
@@ -67,10 +69,14 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
     },
     canStart,
     isUnattended: () => false,
-    startTurn: (_botId, _text, opts) => startTurn(++starts, lead, opts.onSettled),
-  }).start("b", "t", "Fix the build");
+    startTurn: (_botId, _text, opts) => {
+      if (root) opts.onGoalRoot(root.id);
+      return startTurn(++starts, lead, opts.onSettled);
+    },
+  });
+  goals.start("b", "t", "Fix the build");
   // The store's change event for the bot, as the real store fires it when the bot's turn ends.
-  return { run, finished, ends, starts: () => starts, botChanged: () => botChanged?.({ type: "bot", botId: "b" }) };
+  return { run, finished, ends, goals, lead: () => lead, starts: () => starts, botChanged: () => botChanged?.({ type: "bot", botId: "b" }) };
 }
 
 describe("a one-on-one goal whose turn keeps losing its slot", () => {
@@ -132,5 +138,35 @@ describe("a one-on-one goal whose turn keeps losing its slot", () => {
     expect(chat.starts()).toBe(2);
     expect(chat.run.turnCount).toBe(1);
     expect(chat.finished).toEqual([{ status: "completed", detail: "Done." }]);
+  });
+
+  it.each(["timeout", "failed", "unsettled", "wrong provider turn"] as const)("ignores a resumed completion after %s", async (mode) => {
+    vi.useFakeTimers();
+    const root = { id: "root", goalRunId: "r", botId: "b", threadId: "t", executions: 2, status: "waiting" } as HandoffView;
+    const chat = goalChat(async (call, lead, settle) => {
+      lead.assistantItems.push(call === 1 ? NEXT : DONE.replace("Done.", "Fallback."));
+      settle({ ok: true, text: "" });
+    }, () => true, root);
+    await vi.advanceTimersByTimeAsync(0);
+    if (mode === "timeout") await vi.advanceTimersByTimeAsync(GROUP_GOAL_WAIT_MAX_MS);
+    await chat.goals.resume(root, async () => {
+      chat.lead().assistantItems.push(DONE);
+      chat.lead().turnId = "resume";
+      return { ok: mode !== "failed", text: "", turnId: mode === "wrong provider turn" ? "other" : "resume" };
+    });
+    if (mode === "unsettled") {
+      chat.goals.changed("t");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chat.finished).toEqual([]);
+      expect(chat.starts()).toBe(1);
+      root.executions += 1;
+    }
+    root.status = mode === "failed" ? "failed" : "completed";
+    chat.goals.changed("t");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.finished).toEqual(mode === "timeout"
+      ? [{ status: "blocked", detail: expect.stringMatching(/^Solo stayed busy/) }]
+      : [{ status: "completed", detail: "Fallback." }]);
+    expect(chat.starts()).toBe(mode === "timeout" ? 1 : 2);
   });
 });

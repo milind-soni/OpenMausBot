@@ -79,7 +79,7 @@ describe("MessageActions", () => {
       expect(source, file).toContain("has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9");
     }
     expect(readFileSync(join(here, "ReplyBlocks.tsx"), "utf8")).toContain("has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9");
-    expect(readFileSync(join(here, "ChatView.tsx"), "utf8")).toContain('user ? "order-first me-2" : "ms-2"');
+    expect(readFileSync(join(here, "ChatView.tsx"), "utf8")).toContain('mine ? "order-first me-2" : "order-2 ms-2"');
   });
 });
 

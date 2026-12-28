@@ -1,3 +1,4 @@
+import { vmDiscovery } from "./local-vm-discovery.ts";
 // A stdio bridge into Cua Driver's MCP server in the Local VM.
 import { cuaExecArgs } from "./container-computer.ts";
 import { runMcpBridge } from "./mcp-bridge.ts";
@@ -39,6 +40,7 @@ function textInputResultLine(line: string): string {
 }
 
 runMcpBridge({
+  ...(process.env.OMB_VM_DISCOVERY ? { discovery: vmDiscovery(process.env.OMB_VM_DISCOVERY) } : {}),
   command: runtime,
   args: cuaExecArgs(["mcp", "--socket", socket], { container, interactive: true }),
   label: "Cua Driver",

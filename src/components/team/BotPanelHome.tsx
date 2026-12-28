@@ -1,0 +1,137 @@
+import { useRef, useState, type ReactNode } from "react";
+
+import { useBackLayer } from "@/hooks/use-back-layer";
+import { t } from "@/lib/i18n";
+import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
+import type { Bot } from "@/state/store";
+import { ownerOf, useTeamPeople } from "@/state/team-people";
+import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
+import { BotAvatar } from "../Avatar";
+import { AvatarEditorCard } from "../bot-panel/AvatarEditorCard";
+import { usePlaceChoices } from "../bot-panel/ComputerTab";
+import { rememberedCount } from "../bot-panel/memory-notes";
+import { useMemoryDoc } from "../bot-panel/use-memory-doc";
+import { useBotApps } from "../bot-settings/useBotApps";
+import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
+import { approvalWords } from "./BotApprovals";
+import { FaceToEdit } from "./BotFace";
+import { useMadeByBot } from "./BotFiles";
+import { useModelName, useModelOf } from "./BotModel";
+import { homeRows, type BotPage, type BotReach } from "./BotPages";
+import { PanelRow } from "./PanelRows";
+import { hasOlderConversations } from "./conversations";
+import { InlineText } from "./InlineText";
+
+export interface BotPageContext {
+  bot: Bot;
+  derived: ReturnType<typeof useBotSettingsDerived>;
+  reach: BotReach;
+  /** Something outside the app already talks to the bot. */
+  connected: boolean;
+}
+type RowProps = BotPageContext & { onOpen: () => void };
+
+function MemoryRow({ bot, reach, onOpen }: RowProps) {
+  const memory = useMemoryDoc(bot);
+  const notes = memory.docs && rememberedCount(memory.docs);
+  const value = bot.memoryEnabled === false ? t("botPanel.memory.off") : notes === null ? undefined : notes || t("botPanel.memory.nothingYet");
+  return <PanelRow data-bot-page="memory" label={t(reach.level === "edit" ? "botPanel.page.memory" : "botPanel.memory.aboutYou")} value={value} onClick={onOpen} />;
+}
+
+function ModelRow({ bot, reach, onOpen }: RowProps) {
+  const subject = useModelOf(bot, reach), name = useModelName((subject?.shown ?? bot).modelSelection);
+  return subject && <PanelRow data-bot-page="model" label={t("model.simple.model")} line={subject.threadId ? t("botPanel.thisConversation") : undefined} value={name} onClick={onOpen} />;
+}
+
+function AppsRow({ bot, onOpen }: RowProps) {
+  const apps = useBotApps(bot);
+  const { servers } = useMcpServers(true);
+  const on = apps.apps.filter((app) => app.scope !== null).length + (servers ? mcpServersForBot(servers, bot.mcpServers, bot.id).length : 0);
+  return <PanelRow data-bot-page="apps" label={t("botPanel.page.apps")} value={apps.phase === "loading" || !servers ? undefined : on || t("botPanel.none")} onClick={onOpen} />;
+}
+
+function ComputerRow({ bot, onOpen }: RowProps) {
+  const { options, current } = usePlaceChoices(bot);
+  if (current === "auto" && !options.some((option) => option.value !== "auto" && !option.disabled)) return null;
+  return <PanelRow data-bot-page="computer" label={t("botPanel.tab.computer")} value={options.find((option) => option.value === current)?.label} onClick={onOpen} />;
+}
+
+function FilesRow({ bot, reach, onOpen }: RowProps) {
+  const { pages, apps, shared, unshared } = useMadeByBot(bot);
+  const count = pages.length + apps.length + shared.length + unshared.length;
+  if (!count && !(reach.admin && bot.cwd)) return null;
+  return <PanelRow data-bot-page="files" label={t("botPanel.library.files")} value={count || undefined} onClick={onOpen} />;
+}
+
+const ROWS: Partial<Record<BotPage, (props: RowProps) => ReactNode>> = {
+  instructions: ({ bot, onOpen }) => <PanelRow data-bot-page="instructions" label={t("botSettings.simple.instructions")} value={bot.soul?.trim() ? undefined : t("botPanel.memory.nothingYet")} onClick={onOpen} />,
+  memory: MemoryRow,
+  model: ModelRow,
+  apps: AppsRow,
+  automations: ({ derived, onOpen }) => <PanelRow data-bot-page="automations" label={t("botPanel.page.automations")} value={derived.activeBotRoutines || t(derived.botRoutines.length ? "botPanel.off" : "botPanel.none")} onClick={onOpen} />,
+  computer: ComputerRow,
+  files: FilesRow,
+  approvals: ({ derived, onOpen }) => <PanelRow data-bot-page="approvals" label={t("botPanel.page.approvals")} value={approvalWords(derived.approvalMode)} onClick={onOpen} />,
+  conversations: ({ bot, onOpen }) => (hasOlderConversations(bot) ? <PanelRow data-bot-page="conversations" label={t("botPanel.conversations.title")} onClick={onOpen} /> : null),
+  more: ({ onOpen }) => <PanelRow data-bot-page="more" label={t("botPanel.page.more")} onClick={onOpen} />,
+};
+
+function MadeBy({ bot }: { bot: Bot }) {
+  const team = useTeamPeople();
+  const maker = bot.defaultBot ? null : ownerOf({ createdBy: bot.createdBy }, team);
+  if (!maker) return null;
+  return <p data-bot-made-by="" className="px-2 text-center text-[13px] leading-5 text-ink-tertiary">{maker.email === team?.me?.email ? t("botPanel.madeByYou") : t("botPanel.madeBy", { name: maker.name })}</p>;
+}
+
+function Hero({ bot, derived, reach }: BotPageContext) {
+  const [looks, setLooks] = useState(false);
+  const face = useRef<HTMLButtonElement>(null);
+  const edits = reach.level === "edit";
+  const field = !bot.description.trim() && bot.title.trim() ? "title" : "description";
+  const line = bot[field].trim();
+  const close = () => { setLooks(false); face.current?.focus(); };
+  useBackLayer(looks ? 1 : 0, close);
+  return (
+    <div data-bot-hero="" className="relative flex flex-col items-center px-2 text-center">
+      {edits ? (
+        <button ref={face} type="button" data-bot-face="" aria-label={t("botPanel.avatar.edit")} aria-haspopup="dialog" aria-expanded={looks} onClick={() => setLooks(!looks)}
+          className="flex rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+          <FaceToEdit bot={bot} state={derived.activeState} />
+        </button>
+      ) : <BotAvatar bot={bot} size={72} state={derived.activeState} label="" />}
+      {looks && <>
+        <div className="fixed inset-0 z-20" aria-hidden="true" onClick={close} />
+        <AvatarEditorCard bot={bot} activeState={derived.activeState} onPatch={derived.patch} onClose={close} />
+      </>}
+      <h2 className="mt-2 flex w-full justify-center">
+        {edits
+          ? <InlineText data-edit="name" value={bot.name} name={t("botSettings.simple.name")} required maxLength={BOT_PROFILE_LIMITS.name} clamp="line-clamp-2" className="text-center text-[17px] font-medium leading-6 text-ink" onSave={(name) => derived.patch({ name })} />
+          : <span dir="auto" className="px-2 py-0.5 text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]">{bot.name}</span>}
+      </h2>
+      {edits
+        ? <InlineText key={field} data-edit="about" value={line} name={t("botPanel.about.name")} placeholder={t("botPanel.about.add")} maxLength={BOT_PROFILE_LIMITS[field]} className="text-center text-[14px] leading-5 text-ink-tertiary" onSave={(next) => derived.patch({ [field]: next })} />
+        : line && <p dir="auto" className="px-2 py-0.5 text-[14px] leading-5 text-ink-tertiary text-pretty [overflow-wrap:anywhere]">{line}</p>}
+      {!edits && <MadeBy bot={bot} />}
+    </div>
+  );
+}
+
+export function BotPanelHome({ onOpen, ...context }: BotPageContext & { onOpen: (page: BotPage) => void }) {
+  const { bot, reach } = context;
+  return (
+    <>
+      <Hero {...context} />
+      <div className="mt-6 flex flex-col gap-6">
+        {homeRows(reach).map((group) => (
+          <div key={group[0]} className="flex flex-col empty:hidden">
+            {group.map((page) => {
+              const Row = ROWS[page];
+              return Row && <Row key={page} {...context} onOpen={() => onOpen(page)} />;
+            })}
+          </div>
+        ))}
+        {reach.level === "edit" && <MadeBy bot={bot} />}
+      </div>
+    </>
+  );
+}

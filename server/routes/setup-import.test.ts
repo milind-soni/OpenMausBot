@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { jsxFolderPageHtml } from "../../shared/app-frame/jsx-page.ts";
 import { createChatApps, type ChatApps } from "../chat-apps.ts";
@@ -13,8 +13,10 @@ import type { GrokConnector, GrokMove } from "../grok-link.ts";
 import { createMoveLink, moveAssetsFor, moveMcp } from "../grok-move-mcp.ts";
 import { json, readBody } from "../harness/http.ts";
 import { IMPORTED_SKILLS_DIR, importedSkillsFor } from "../imported-skills.ts";
+import { mcpLinkPlace } from "../mcp-link-place.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { thisMachine } from "../setup-import.ts";
+import { SessionRegistry, type SessionRecord } from "../sessions.ts";
 import { Store } from "../store.ts";
 import { grokSlice } from "../testing/grok-cache.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -32,11 +34,28 @@ afterEach(async () => {
   rmSync(join(DATA_DIR, "skill-state", "imported-skills.json"), { force: true });
 });
 
+/** Sessions as the server keeps them: the owner's own, and a guest a share link let in. */
+const sessionsDir = mkdtempSync(join(tmpdir(), "omb-setup-route-sessions-"));
+afterAll(() => rmSync(sessionsDir, { recursive: true, force: true }));
+const sessions = new SessionRegistry({ file: join(sessionsDir, "sessions.json") });
+const signedIn = (pairing: Parameters<SessionRegistry["openPairing"]>[0], label: string): SessionRecord => {
+  const paired = sessions.exchange({ code: sessions.openPairing(pairing).code, label, source: label });
+  if (!paired.ok) throw new Error("pairing failed");
+  return sessions.authenticate(paired.token)!;
+};
+const asSession = (session: SessionRecord): RequestAuth => ({ kind: "session", via: "bearer", scopes: session.scopes, session });
 const AUTH: Record<string, RequestAuth> = {
   owner: { kind: "loopback", scopes: ["admin", "client"] },
   service: { kind: "loopback", scopes: ["client"], trust: "service" },
-  paired: { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: "s1" } } as unknown as RequestAuth,
+  cloudOwner: asSession(signedIn({}, "owner's browser")),
+  guest: asSession(signedIn({ audience: "guest", scopes: ["client"] }, "a friend's phone")),
 };
+/** The link where index.ts puts it: on the desktop app's own server, on a personal My Cloud, or nowhere. */
+const linkOn = (place: { desktopManaged?: boolean; cloudHome?: boolean; cloudPersonal?: boolean; hosted?: boolean }) => mcpLinkPlace({
+  desktopManaged: false, cloudHome: false, cloudPersonal: false, hosted: false, ...place, hold: (start) => start(), brokerUrl: () => "https://broker.test",
+});
+const DESKTOP_LINK = linkOn({ desktopManaged: true });
+const CLOUD_LINK = linkOn({ cloudHome: true, cloudPersonal: true });
 
 /** A fixture home with one skill and one MCP server; never the real one. */
 function fixtureHome() {
@@ -60,6 +79,13 @@ function fakeGrokMove(available = true) {
     connect: async () => { calls.push("connect"); open = available; return state(); },
     look: (after) => { calls.push(`look ${after}`); return state(open && after < 1 ? [{ seq: 1, at: 5, text: "{}" }] : []); },
     taken: (seq) => { calls.push(`taken ${seq}`); return state(); },
+    adopt: async (secret) => {
+      calls.push(`adopt ${secret.slice(0, 3)}`);
+      const outcome = !available ? "unavailable" as const : secret.startsWith("x") ? "ended" as const : open && secret.startsWith("o") ? "kept" as const : "adopted" as const;
+      if (outcome === "adopted") open = true;
+      return { outcome, connector: state() };
+    },
+    release: async (url) => { calls.push(`release ${url}`); const was = open && url.endsWith("/key"); open &&= !was; return was ? "released" : url.endsWith("/gone") ? "ended" : "none"; },
     assetsFor: () => [],
     dropAssets: () => {},
     end: async () => { calls.push("end"); open = false; return state(); },
@@ -67,7 +93,7 @@ function fakeGrokMove(available = true) {
   return { move, calls };
 }
 
-async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = fakeGrokMove(false).move }: { local?: boolean; home?: string; dataDir?: string; grokMove?: GrokMove } = {}) {
+async function serve({ local = true, link = local ? DESKTOP_LINK : undefined, home = fixtureHome(), dataDir, grokMove = fakeGrokMove(false).move }: { local?: boolean; link?: ReturnType<typeof linkOn>; home?: string; dataDir?: string; grokMove?: GrokMove } = {}) {
   const cfg = { mcpServers: {} } as Pick<AppConfig, "mcpServers" | "features">;
   const bot = { id: `bot-${randomUUID().slice(0, 8)}` };
   const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
@@ -79,6 +105,7 @@ async function serve({ local = true, home = fixtureHome(), dataDir, grokMove = f
   const workspace = (botId: string) => join(data, "workspaces", botId);
   const routes = [createSetupImportRoutes({
     local,
+    ...(link ? { link } : {}),
     cfg,
     mcpConfigBusy: { get: () => busy, set: (value) => { busy = value; } },
     mcpPolicyRefusal: () => undefined,
@@ -113,7 +140,7 @@ describe("the setup import routes", () => {
     mkdirSync(join(home, "Downloads"));
     writeFileSync(join(home, "Downloads", "grok-bot-export-drew.json"), "reply");
     const local = await serve({ home });
-    for (const auth of ["paired", "service"]) expect((await local.call("GET", "/api/setup-import/grok", { auth })).status, auth).toBe(403);
+    for (const auth of ["cloudOwner", "guest", "service"]) expect((await local.call("GET", "/api/setup-import/grok", { auth })).status, auth).toBe(403);
     expect((await (await serve({ local: false, home })).call("GET", "/api/setup-import/grok")).status).toBe(403);
     expect((await local.call("POST", "/api/setup-import/grok", { body: {} })).status).toBe(405);
     const found = await local.call("GET", "/api/setup-import/grok");
@@ -141,11 +168,53 @@ describe("the setup import routes", () => {
     expect(calls).toEqual(["look 0", "connect", "look 0", "look 1", "taken 1", "end"]);
   });
 
+  it("keeps a link only on the desktop app's own server and a personal My Cloud, as index.ts places it", () => {
+    expect(linkOn({ cloudHome: true }), "a team's Cloud").toBeUndefined();
+    expect(linkOn({ cloudHome: true, cloudPersonal: true, hosted: true }), "a hosted server").toBeUndefined();
+    expect(linkOn({ desktopManaged: true, hosted: true }), "a hosted desktop").toBeUndefined();
+    expect(linkOn({}), "openmausbot serve").toBeUndefined();
+    expect(linkOn({ desktopManaged: true, cloudHome: true }), "a Cloud the desktop app started").toBeUndefined();
+    let held = 0;
+    for (const place of [{ desktopManaged: true }, { cloudHome: true, cloudPersonal: true }]) {
+      mcpLinkPlace({ desktopManaged: false, cloudHome: false, cloudPersonal: false, hosted: false, ...place, hold: () => { held += 1; }, brokerUrl: () => "" })?.hold?.(() => {}, () => {});
+    }
+    expect(held, "both go quiet while a move freezes them").toBe(2);
+  });
+
+  it("on My Cloud, gives the link to the owner's session only and takes over a moved computer's link, or says why not", async () => {
+    const { move, calls } = fakeGrokMove();
+    const cloud = await serve({ local: false, link: CLOUD_LINK, grokMove: move });
+    const connector = "/api/setup-import/grok/connector";
+    for (const auth of ["owner", "service", "guest"]) {
+      for (const method of ["GET", "POST", "DELETE"]) expect((await cloud.call(method, connector, { auth, ...(method === "POST" ? { body: { adopt: "a".repeat(43) } } : {}) })).status, `${auth} ${method}`).toBe(403);
+    }
+    expect((await cloud.call("GET", "/api/setup-import/grok", { auth: "cloudOwner" })).status).toBe(403);
+    for (const adopt of ["short", 7, null]) expect((await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt } })).status, String(adopt)).toBe(400);
+    const adopted = await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt: "a".repeat(43) } });
+    expect(adopted.status).toBe(200);
+    expect(((await adopted.json()) as GrokConnector).link).toEqual({ url: "https://broker.test/mcp/move/key", reach: "connected" });
+    const kept = await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt: "o".repeat(43) } });
+    expect([kept.status, await kept.json()]).toEqual([409, { error: "This server already has an MCP link of its own.", code: "kept" }]);
+    const ended = await cloud.call("POST", connector, { auth: "cloudOwner", body: { adopt: "x".repeat(43) } });
+    expect([ended.status, ((await ended.json()) as { code: string }).code]).toEqual([410, "ended"]);
+    expect(calls).toEqual(["adopt aaa", "adopt ooo", "adopt xxx"]);
+
+    for (const release of [7, "x".repeat(2_049)]) expect((await cloud.call("POST", connector, { auth: "cloudOwner", body: { release } })).status).toBe(400);
+    const released = await cloud.call("POST", connector, { auth: "cloudOwner", body: { release: "https://broker.test/mcp/move/key" } });
+    expect([released.status, await released.json()]).toEqual([200, { released: true }]);
+    expect(await (await cloud.call("POST", connector, { auth: "cloudOwner", body: { release: "https://broker.test/mcp/move/key" } })).json()).toEqual({ released: false });
+    expect((await cloud.call("POST", connector, { auth: "cloudOwner", body: { release: "https://broker.test/mcp/move/gone" } })).status).toBe(410);
+    expect((await cloud.call("POST", connector, { auth: "guest", body: { release: "https://broker.test/mcp/move/key" } })).status).toBe(403);
+
+    const nowhere = await serve({ local: false, link: CLOUD_LINK, grokMove: fakeGrokMove(false).move });
+    expect((await nowhere.call("POST", connector, { auth: "cloudOwner", body: { adopt: "a".repeat(43) } })).status).toBe(503);
+  });
+
   it("keeps the Grok Bot link to the owner's own loopback, and says plainly when no link can be made", async () => {
     const { move, calls } = fakeGrokMove();
     const local = await serve({ grokMove: move });
     const connector = "/api/setup-import/grok/connector";
-    for (const auth of ["paired", "service"]) {
+    for (const auth of ["cloudOwner", "guest", "service"]) {
       for (const method of ["GET", "POST", "DELETE"]) expect((await local.call(method, connector, { auth, ...(method === "POST" ? { body: {} } : {}) })).status, `${auth} ${method}`).toBe(403);
     }
     for (const method of ["GET", "POST", "DELETE"]) expect((await (await serve({ local: false, grokMove: move })).call(method, connector, method === "POST" ? { body: {} } : {})).status, method).toBe(403);
@@ -168,7 +237,7 @@ describe("the setup import routes", () => {
 
   it("answers only the owner's own loopback on a computer of their own", async () => {
     const local = await serve();
-    for (const auth of ["paired", "service"]) {
+    for (const auth of ["cloudOwner", "guest", "service"]) {
       for (const method of ["GET", "POST"]) {
         const response = await local.call(method, "/api/setup-import", { auth, ...(method === "POST" ? { body: { skills: true, tools: true } } : {}) });
         expect(response.status, `${auth} ${method}`).toBe(403);
@@ -273,7 +342,7 @@ describe("a moved Bot's chat from the Grok Bot app", () => {
     const local = await serve({ home: grokHome() });
     const bot = local.store.createBot({ name: "Drew" }, { seedMessages: false });
     const body = { botId: bot.id, grokName: "Drew" };
-    for (const auth of ["paired", "service"]) expect((await local.call("POST", HISTORY, { auth, body })).status, auth).toBe(403);
+    for (const auth of ["cloudOwner", "guest", "service"]) expect((await local.call("POST", HISTORY, { auth, body })).status, auth).toBe(403);
     const hosted = await serve({ local: false, home: grokHome() });
     const hostedBot = hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
     expect((await hosted.call("POST", HISTORY, { body: { ...body, botId: hostedBot.id } })).status).toBe(403);
@@ -375,7 +444,7 @@ describe("a moved Bot's pages and files, sent through the link", () => {
     const bot = local.store.createBot({ name: "Drew" }, { seedMessages: false });
     await send("send_page", { bot: "Drew", title: "Sales", page: PAGE });
     const body = { botId: bot.id, grokName: "Drew" };
-    for (const auth of ["paired", "service"]) expect((await local.call("POST", ASSETS, { auth, body })).status, auth).toBe(403);
+    for (const auth of ["cloudOwner", "guest", "service"]) expect((await local.call("POST", ASSETS, { auth, body })).status, auth).toBe(403);
     const hosted = await serve({ local: false, grokMove: move });
     const hostedBot = hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
     expect((await hosted.call("POST", ASSETS, { body: { ...body, botId: hostedBot.id } })).status).toBe(403);

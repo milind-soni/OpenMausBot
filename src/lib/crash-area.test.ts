@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { crashArea } from "./crash-area";
+import { crashArea, crashComponent } from "./crash-area";
 
 describe("the area a page crash came from", () => {
   it("names the built file of the component that threw, never the minified component name", () => {
@@ -20,5 +20,23 @@ describe("the area a page crash came from", () => {
     expect(crashArea("\n    at Something (http://localhost:5173/src/components/Not-A-Known-File.tsx:1:2)")).toBe("other");
     expect(crashArea(undefined)).toBe("other");
     expect(crashArea("")).toBe("other");
+  });
+});
+
+describe("the component a page crash came from", () => {
+  it("is the first frame's name alone, in either stack format, never its address", () => {
+    expect(crashComponent("\n    at WindowFrameBar (http://127.0.0.1:8799/assets/App-BM6OOWwA.js:12:345)\n    at div")).toBe("WindowFrameBar");
+    expect(crashComponent("\n    at Xt (http://127.0.0.1:8799/assets/SettingsModal-Bq3x_9aZ.js:3:1204)")).toBe("Xt");
+    expect(crashComponent("WindowFrameBar@http://127.0.0.1:8799/assets/App-BM6OOWwA.js:12:345\ndiv@")).toBe("WindowFrameBar");
+    expect(crashComponent("\n    at div\n    at App")).toBe("div");
+    expect(crashComponent("\n    at Context.Provider")).toBe("Context.Provider");
+  });
+
+  it("is nothing for a frame without a plain name, or no stack", () => {
+    expect(crashComponent("\n    at http://127.0.0.1:8799/assets/App-BM6OOWwA.js:12:345")).toBeNull();
+    expect(crashComponent("\n    at /Users/someone/secret/file.js:1:2")).toBeNull();
+    expect(crashComponent(`\n    at ${"A".repeat(60)} (http://x/y.js:1:2)`)).toBeNull();
+    expect(crashComponent(undefined)).toBeNull();
+    expect(crashComponent("")).toBeNull();
   });
 });

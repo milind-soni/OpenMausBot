@@ -138,7 +138,7 @@ export function createMcpChat(deps: McpChatDeps) {
       const managedBy = mcpManagedBy(server.name, server);
       return managedBy ? { ...server, managedBy } : server;
     });
-    return { servers, ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
+    return { servers, ...(mcpOAuth.signInsLock ? { signInsLocked: mcpOAuth.signInsLock } : {}), ...(policy && !policy.mcp.allowCustom ? { managed: { organizationName: policy.organizationName, allowlist: policy.mcp.allowlist } } : {}) };
   }
   function mcpPolicyRefusal(name: string, server: object): string | undefined {
     return managedPolicy.mcpRefusal(name, mcpServerUrl(server));

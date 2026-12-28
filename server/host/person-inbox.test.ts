@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as atomic from "../atomic.ts";
 import type { Notification } from "../../shared/notification.ts";
-import { ADA, key, BEN, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
+import { ADA, key, BEN, CARL, CLEO, session, teamInbox } from "../testing/team-inbox-fixture.ts";
 import { PERSON_INBOX_FILE } from "./person-inbox.ts";
 
 const fixtures: Array<ReturnType<typeof teamInbox>> = [];
@@ -31,6 +32,16 @@ describe("pending assistant answers", () => {
     };
     return { f, inbox, row, complete };
   };
+
+  it("keeps a pending answer when its source is marked read on archive", async () => {
+    const { f, inbox, complete } = await pending();
+    const ben = key(BEN.email);
+    const ids = f.team.inbox.archiveItems(ben, "cleo-private");
+    expect(ids).toHaveLength(1);
+    f.team.inbox.archiveSeen(ben, "cleo-private", ids);
+    await complete();
+    expect(f.lines(inbox)[0]!.inbox!.answers).toEqual([expect.objectContaining({ by: "assistant", text: "Ben is free tomorrow." })]);
+  });
 
   it.each(['{"answer":"Ben is free tomorrow."}', '{"wait":true}'])("silently drops a result after the person replied (%s)", async (answer) => {
     const { f, inbox, row, complete } = await pending();
@@ -127,7 +138,7 @@ describe("asks routed to a person", () => {
     const f = fixture();
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
-    const sent = f.team.route(ask("reporter", "Reporter", "rep-shared"));
+    const sent = f.team.route({ ...ask("reporter", "Reporter", "rep-shared"), denial: { threadId: "rep-shared", requestId: "req-1", messageId: asked.id } });
     const inbox = f.inboxOf(BEN);
     expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
     const copy = f.lines(inbox.threadId)[0]!;
@@ -139,6 +150,12 @@ describe("asks routed to a person", () => {
     f.store.patchMessage("rep-shared", asked.id, { card: { ...card("req-1"), answered: "allow" } });
     expect(f.lines(inbox.threadId)[0]!.card).toMatchObject({ answered: "allow" });
     expect(f.notified).toEqual([]);
+  });
+
+  it("names the group for an ask a bot made there", () => {
+    const f = fixture();
+    f.team.route(ask("reporter", "Reporter", "room-thread", "question"));
+    expect(f.lines(f.inboxOf(BEN).threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Reporter" }, origin: { threadId: "room-thread", title: "Launch" } } });
   });
 
   it("leaves an ask in the person's own chat where they are, an Admins' ask and anything not an ask as they are", () => {
@@ -174,10 +191,13 @@ describe("asks routed to a person", () => {
     expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
-  it("does nothing off a team", () => {
+  it("keeps the approval and its Deny action outside a team", () => {
     const f = fixture({ team: false });
-    const one = ask("reporter", "Reporter", "rep-main");
-    expect(f.team.route(one)).toBe(one);
+    const denial = { threadId: "rep-main", requestId: "req", messageId: "card" };
+    const one = { ...ask("reporter", "Reporter", "rep-main"), denial };
+    const routed = f.team.route(one);
+    expect(routed).toBe(one);
+    expect(routed?.denial).toEqual(denial);
   });
 });
 
@@ -233,6 +253,19 @@ describe("what still waits on the person", () => {
     expect(f.team.inbox.wire(inbox)).toEqual({ inbox: true, inboxChangedAt: expect.any(Number) });
     expect(f.lines(inbox).map((row) => row.card)).toEqual([expect.objectContaining({ answered: "allow" }), expect.objectContaining({ dismissed: true })]);
     expect(f.team.inbox.wire("rep-shared"), "only the inbox says it is one").toEqual({});
+  });
+
+  it("sends an answer to the conversation whose ask is still open when one request reached two", () => {
+    const f = fixture();
+    const settled = asked(f, "rep-shared", "req-1");
+    asked(f, "rep-weekly", "req-1");
+    asked(f, "rep-q4", "req-2");
+    const inbox = f.inboxOf(BEN).threadId;
+    expect(f.team.inbox.openAsks(inbox)).toBe(3);
+    f.store.patchMessage("rep-shared", settled.id, { card: { ...card("req-1"), answered: "unavailable", dismissed: true } });
+    expect(f.team.inbox.openAsks(inbox), "the settled copy waits no longer; the rest still do").toBe(2);
+    expect(f.team.inbox.answeredIn(inbox, "req-1"), "the answer goes where the ask is still open").toBe("rep-weekly");
+    expect(f.team.inbox.answeredIn(inbox, "req-2"), "a different pending ask still waits").toBe("rep-q4");
   });
 
   it("never counts what is only news: a message, a routine's report or a failure", () => {
@@ -297,6 +330,16 @@ describe("the inbox as its panel lists it", () => {
     return asked;
   };
   const tabs = (f: ReturnType<typeof fixture>) => Object.fromEntries((f.team.inbox.view(key(BEN.email))?.rows ?? []).map((row) => [row.text, row.tab]));
+
+  it("is there at a teammate's first look, with a MausBot made once for whoever has none, and never for someone who left", () => {
+    const f = fixture({ noChiefFor: [BEN.email], makesOwnBots: true });
+    const made = f.bots.length;
+    const first = f.team.inbox.view(key(BEN.email));
+    expect(first).toEqual({ botId: `own-${BEN.email}`, threadId: null, rows: [], anchor: null });
+    expect(f.team.inbox.view(key(BEN.email))).toEqual(first);
+    expect(f.team.inbox.view(key(CARL.email))).toBeNull();
+    expect(f.bots).toHaveLength(made + 1);
+  });
 
   it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", () => {
     const f = fixture();
@@ -373,6 +416,26 @@ describe("the inbox itself", () => {
     expect(JSON.parse(readFileSync(join(f.dataDir, PERSON_INBOX_FILE), "utf8")).homes[key(BEN.email)].botId).toBe("reporter");
   });
 
+  it("forgets that a bot was shared once its reader no longer sees it, and never counts it again", () => {
+    let taken = false;
+    const f = fixture({ hidden: (email, botId) => taken && email === BEN.email && botId === "scout" }), ben = key(BEN.email);
+    const tell = () => f.team.inbox.deliver(ben, { kind: "notice", reason: "shared", from: { name: "Cleo", email: CLEO.email }, origin: { botId: "scout", threadId: "scout-main" }, text: "Cleo shared Scout with you.", title: "Scout is shared with you", notify: "done" });
+    tell();
+    f.team.inbox.deliver(ben, { kind: "notice", from: { name: "Scout", botId: "scout" }, origin: { botId: "scout", threadId: "scout-main" }, text: "Scout could not finish.", title: "Scout", notify: "turn-failed" });
+    f.team.inbox.dropUnshared();
+    const lines = () => f.team.inbox.view(ben)!.rows.map((row) => row.text), changes = f.changed.length;
+    expect(lines()).toEqual(["Scout could not finish.", "Cleo shared Scout with you."]);
+    taken = true;
+    f.team.inbox.dropUnshared();
+    expect([lines(), f.team.inbox.unseen(ben).length, f.changed.length]).toEqual([["Scout could not finish."], 1, changes + 1]);
+    taken = false;
+    f.restart();
+    expect([lines(), f.team.inbox.unseen(ben).length], "even when they get the bot back").toEqual([["Scout could not finish."], 1]);
+    tell();
+    taken = true;
+    expect(f.team.inbox.unseen(ben), "whoever took it away").toHaveLength(1);
+  });
+
   it("forgets a person who left, and a deleted inbox", () => {
     const f = fixture();
     f.team.pass("scout", "scout-main", "Ben", "Hi");
@@ -406,4 +469,50 @@ describe("why a line is here", () => {
     expect(row).toMatchObject({ text: "Cleo wrote in “Launch”." });
     expect(row!.reason).toBeUndefined();
   });
+});
+
+it("archives only the reader's original room copies and preserves them on a failed save", () => {
+  const f = fixture();
+  const ben = key(BEN.email), cleo = key(CLEO.email);
+  const post = (person: string, text: string) => f.team.inbox.deliver(person, {
+    kind: "message", from: { name: "Scout", botId: "scout" }, text, title: text, notify: "mention",
+    origin: { botId: "scout", threadId: "room-thread", groupId: "room" },
+  });
+  post(ben, "first");
+  post(cleo, "other reader");
+  const ids = f.team.inbox.archiveItems(ben, "room-thread");
+  expect(ids).toHaveLength(1);
+  post(ben, "later");
+  const apply = () => f.team.inbox.archiveSeen(ben, "room-thread", ids);
+  const file = join(f.dataDir, PERSON_INBOX_FILE);
+  const before = readFileSync(file);
+  const write = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+  try {
+    expect(apply).toThrow();
+    expect(f.team.inbox.unseen(ben)).toHaveLength(2);
+    expect(readFileSync(file)).toEqual(before);
+  } finally {
+    write.mockRestore();
+  }
+  apply();
+  f.restart();
+  apply();
+  expect(f.team.inbox.unseen(ben).map((item) => item.text)).toEqual(["later"]);
+  expect(f.team.inbox.unseen(cleo).map((item) => item.text)).toEqual(["other reader"]);
+});
+
+it("keeps a later manual unread across archive recovery", () => {
+  const f = fixture();
+  const ben = key(BEN.email);
+  f.team.inbox.deliver(ben, {
+    kind: "message", from: { name: "Scout", botId: "scout" }, text: "first", title: "first", notify: "mention",
+    origin: { botId: "scout", threadId: "room-thread", groupId: "room" },
+  });
+  const ids = f.team.inbox.archiveItems(ben, "room-thread");
+  const { id } = f.team.inbox.unseen(ben)[0]!;
+  f.team.inbox.markRead(ben, id);
+  f.team.inbox.markRead(ben, id, false);
+  f.restart();
+  f.team.inbox.archiveSeen(ben, "room-thread", ids);
+  expect(f.team.inbox.unseen(ben)).toHaveLength(1);
 });

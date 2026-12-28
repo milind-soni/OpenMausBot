@@ -41,7 +41,7 @@ export function summaryPrompt(history: readonly ReplayEntry[]): string {
 }
 
 interface SummaryOptions {
-  generateText?: (prompt: string, options?: { signal?: AbortSignal; threadId?: string }) => Promise<string>;
+  generateText?: (prompt: string, options?: { signal?: AbortSignal; threadId?: string; timeoutMs?: number }) => Promise<string>;
   signal: AbortSignal;
   timeoutMs?: number;
   threadId?: string;
@@ -72,7 +72,7 @@ async function summarize(history: readonly ReplayEntry[], options: SummaryOption
     model = await new Promise<string>((resolve, reject) => {
       abort = () => reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });
-      Promise.resolve().then(() => options.generateText!(summaryPrompt(history), { signal, ...(options.threadId ? { threadId: options.threadId } : {}) }))
+      Promise.resolve().then(() => options.generateText!(summaryPrompt(history), { signal, ...(options.threadId ? { threadId: options.threadId } : {}), ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }))
         .then(resolve, reject);
     });
   } catch {}

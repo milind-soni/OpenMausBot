@@ -68,8 +68,8 @@ export function createTalkSession({ speech, server, panel, voiceInUse, release, 
   }
 
   function cancel(ask) {
-    if (ask.state === "listening") speech.stop(ask.sink);
     closeBox(ask);
+    if (ask.state === "listening") speech.stop(ask.sink);
   }
 
   function hovered() {
@@ -119,6 +119,7 @@ export function createTalkSession({ speech, server, panel, voiceInUse, release, 
 
   function answered(ask, outcome) {
     if (!live(ask)) return;
+    if (outcome === "cancelled") return closeBox(ask);
     if (outcome === "done") settle(ask, "reply", ask.reply, TALK_TIMING.replyHideMs);
     else if (outcome === "needs-you") settle(ask, "needs-you", ask.reply, TALK_TIMING.replyHideMs);
     else settle(ask, "error", TALK_TEXT.failed, TALK_TIMING.replyHideMs, "native.talk.failed");

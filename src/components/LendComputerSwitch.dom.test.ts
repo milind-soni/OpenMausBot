@@ -98,6 +98,54 @@ it("Screen panel on a server it can't be lent to: the reason in one line, no swi
   expect(lendLine({ name: "box", lendable: false, why: "unreachable" })).toBe("Can’t reach box to check whether its bots can use this computer.");
 });
 
+it("a place lent by the Cloud rules gets a Pause button under its line, and Resume once paused", async () => {
+  const lent = (paused: boolean, home = true): DesktopLendView => ({ name: "box", lendable: false, why: "cloud", paused, ...(home ? { home: true } : {}) });
+  const bridge = { ...lendComputer, pause: vi.fn(async () => { view = lent(true); return view; }), resume: vi.fn(async () => { view = lent(false); return view; }) };
+  Object.assign(window, { ogb: { lendComputer: bridge } });
+  view = lent(false);
+  await show(createElement(LendComputerSwitch, { id: null }));
+  expect(host.querySelector("[data-lend-reason]")?.textContent).toBe("box is your home, so this computer works for it by itself while MausBot is open.");
+  expect(host.textContent).toContain("Pause stops every server and Cloud from using this computer until you resume.");
+  const button = () => host.querySelector("[data-lend-pause] button");
+  expect(button()?.textContent).toBe("Pause");
+  expect(toggle(), "the rules decide what is lent, so there is no switch").toBeNull();
+  await click(button());
+  expect(bridge.pause).toHaveBeenCalledWith(null);
+  expect(host.querySelector("[data-lend-reason]")?.textContent).toBe("Paused: no server or Cloud can use this computer until you resume.");
+  expect(button()?.textContent).toBe("Resume");
+  await click(button());
+  expect(bridge.resume).toHaveBeenCalledWith(null);
+  expect(button()?.textContent).toBe("Pause");
+
+  expect(lendLine(lent(false, false)), "beside a button, nothing about the icon's menu or a switch").toBe("box uses this computer by its own Cloud rules.");
+});
+
+it("in a Settings row the Pause line has no box of its own, and the button waits for its answer", async () => {
+  let answer!: () => void;
+  const lent: DesktopLendView = { name: "box", lendable: false, why: "cloud", paused: false, home: true };
+  const pause = vi.fn(() => new Promise<DesktopLendView>((resolve) => { answer = () => resolve(lent); }));
+  Object.assign(window, { ogb: { lendComputer: { ...lendComputer, pause, resume: vi.fn() } } });
+  view = lent;
+  await show(createElement(LendComputerSwitch, { id: "vps", look: "setting" }));
+  expect(host.querySelector("[data-lend-pause]")?.className).not.toContain("bg-inset");
+  const button = () => host.querySelector<HTMLButtonElement>("[data-lend-pause] button")!;
+  await click(button());
+  expect(button().disabled).toBe(true);
+  await act(async () => { answer(); await Promise.resolve(); });
+  expect(button().disabled).toBe(false);
+});
+
+it("an app without Pause on the bridge, or a place it is not lent to, shows the sentence only", async () => {
+  view = { name: "box", lendable: false, why: "cloud", paused: false };
+  await show(createElement(LendComputerSwitch, { id: null }));
+  expect(host.querySelector("button")).toBeNull();
+  await act(async () => root!.unmount()); root = null;
+  Object.assign(window, { ogb: { lendComputer: { ...lendComputer, pause: vi.fn(), resume: vi.fn() } } });
+  view = { name: "box", lendable: false, why: "cloud" };
+  await show(createElement(LendComputerSwitch, { id: null }));
+  expect(host.querySelector("button")).toBeNull();
+});
+
 it("in a browser, for a bot set to This computer: only the app on a computer can lend it, with where to get the app", async () => {
   Object.assign(window, { ogb: undefined });
   capabilities = { host: { label: "Browser", platform: "unknown" }, localComputer: { available: false } };

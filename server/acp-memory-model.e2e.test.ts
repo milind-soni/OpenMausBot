@@ -1,18 +1,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 
 // The engine starts every session on its default; the bot runs on the other model.
 const ENGINE_DEFAULT = "fixture/default";
 const BOT_MODEL = "fixture/bot";
 
-const jsonLines = <T>(path: string): T[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as T)
-  : [];
 
 it("runs a bot's memory capture on the bot's own model when the engine picks the model in the session", async () => {
   const fixture = await launchVerificationServer();

@@ -15,6 +15,11 @@ import { explain, type HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { applyEngine, ENGINE_KINDS, readSecret } from "./engine.ts";
 import { everyTool, loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
+import { exportRoutines, reconcileRoutines, routinePatch } from "./team-routines.ts";
+import { changed, view } from "./view.ts";
+import { planLines, type PlanKind, type PlanStep } from "./views.ts";
+
+export { routinePatch };
 
 type Rec = Record<string, any>;
 const enc = encodeURIComponent;
@@ -27,11 +32,15 @@ export interface ApplyOptions {
   rotateSecrets: boolean;
   waitIdleMs: number;
   env: NodeJS.ProcessEnv;
-  progress?(event: Rec): void;
+  progress?(event: Rec, words?: string): void;
+  /** What a person who waits is shown meanwhile. */
+  working?(words: string): void;
 }
 
 export interface Tally {
   lines: string[];
+  /** What each of `lines` is. */
+  kinds: PlanKind[];
   created: number;
   changed: number;
   unchanged: number;
@@ -111,9 +120,12 @@ const describeNew = (bot: DesiredBot) => [
 ].filter(Boolean).join(" · ");
 
 export async function reconcile(client: HeadlessClient, file: TeamFile, options: ApplyOptions): Promise<Tally> {
-  const tally: Tally = { lines: [], created: 0, changed: 0, unchanged: 0, deleted: 0, writes: 0 };
-  const note = (line: string, kind: "created" | "changed" | "unchanged" | "deleted" | "kept") => {
-    if (kind !== "unchanged") tally.lines.push(line);
+  const tally: Tally = { lines: [], kinds: [], created: 0, changed: 0, unchanged: 0, deleted: 0, writes: 0 };
+  const note = (line: string, kind: PlanKind | "unchanged") => {
+    if (kind !== "unchanged") {
+      tally.lines.push(line);
+      tally.kinds.push(kind);
+    }
     if (kind !== "kept") tally[kind] += 1;
   };
   const write = async (path: string, init: RequestInit): Promise<any> => { tally.writes += 1; return client.json(path, init); };
@@ -240,7 +252,11 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (!changes.length) { note("", "unchanged"); continue; }
     note(`bot "${desired.name}": update ${changes.join("; ")}`, "changed");
     if (!options.apply) continue;
-    if (existing.busy) await waitIdle(client, existing, options.waitIdleMs);
+    if (existing.busy) {
+      options.working?.(`Waiting for ${existing.name} to finish its work…`);
+      await waitIdle(client, existing, options.waitIdleMs);
+      options.working?.("Making the changes…");
+    }
     await write(`/api/bots/${enc(existing.id)}`, { method: "PATCH", body: JSON.stringify(patch) });
   }
   if (options.apply) current = await fleet();
@@ -320,12 +336,14 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (options.apply) await tool("update_channel", { channel_id: existing.id, ...change });
   }
 
+  const deletedBotIds = new Set<string>();
   for (const team of file.teams) {
     const section = sectionNamed(team.name);
     if (!section) continue;
     const listed = new Set(file.bots.flatMap((bot) => [key(bot.name), ...(bot.was ? [key(bot.was)] : [])]));
     for (const bot of (current.bots ?? []).filter((candidate: Rec) => !candidate.hidden && key(candidate.section) === key(section) && !listed.has(key(candidate.name)))) {
       if (!options.prune || !team.prune) { note(`bot "${bot.name}": not in file (kept${team.prune ? "; --prune deletes it" : ""})`, "kept"); continue; }
+      deletedBotIds.add(bot.id);
       note(`bot "${bot.name}": delete (not in file)`, "deleted");
       if (options.apply) await write(`/api/bots/${enc(bot.id)}`, { method: "DELETE" });
     }
@@ -336,6 +354,28 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
       if (options.apply) await write(`/api/groups/${enc(group.id)}`, { method: "DELETE" });
     }
   }
+
+  const effectiveBots = options.apply ? (current.bots ?? []) : (current.bots ?? []).map((bot: Rec) => {
+    const desired = file.bots.find((candidate) => existingFor(candidate)?.id === bot.id);
+    if (!desired) return bot;
+    const section = teamOf(desired);
+    return { ...bot, name: desired.name, ...(section !== undefined ? { section } : {}) };
+  });
+
+  await reconcileRoutines({
+    client,
+    routines: file.routines,
+    teams: file.teams,
+    currentBots: effectiveBots,
+    createdBots: created,
+    botId,
+    sectionNamed,
+    deletedBotIds,
+    apply: options.apply,
+    prune: options.prune,
+    note,
+    write,
+  });
   return tally;
 }
 
@@ -351,6 +391,7 @@ async function waitIdle(client: HeadlessClient, bot: Rec, waitMs: number): Promi
 }
 
 const summary = (tally: Tally) => `${tally.created} to create, ${tally.changed} to change, ${tally.unchanged} unchanged, ${tally.deleted} to delete`;
+const stepsOf = (plan: Tally): PlanStep[] => plan.lines.map((line, at) => ({ line, kind: plan.kinds[at]! }));
 
 export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const path = ctx.positionals[0];
@@ -360,10 +401,11 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (check && dryRun) throw usageError("choose one of --dry-run and --check");
   const file = loadTeamFile(path);
   const options = {
-    prune: ctx.flags.prune === true, rotateSecrets: ctx.flags["rotate-secrets"] === true, env: ctx.env, progress: (event: Rec) => ctx.output.progress(event),
+    prune: ctx.flags.prune === true, rotateSecrets: ctx.flags["rotate-secrets"] === true, env: ctx.env, progress: (event: Rec, words?: string) => ctx.output.progress(event, words),
+    working: (words: string) => ctx.output.working(words),
     waitIdleMs: flag(ctx.flags, "wait-idle") ? parseDuration(flag(ctx.flags, "wait-idle")!, "--wait-idle", { min: 0 }) : 120_000,
   };
-  for (const warning of file.warnings) ctx.output.progress({ event: "warning", warning });
+  for (const warning of file.warnings) ctx.output.notice({ event: "warning", warning }, `warning: ${warning}`);
   const client = await ctx.client();
   const plan = await reconcile(client, file, { ...options, apply: false });
   const changes = plan.created + plan.changed + plan.deleted;
@@ -372,9 +414,11 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
     return {
       result: { ok: !check || !changes, file: file.path, plan: plan.lines, ...countsOf(plan), applied: false, writes: 0, warnings: file.warnings },
       exitCode: check && changes ? EXIT.changes : EXIT.done, human: planText,
+      view: view({ steps: stepsOf(plan), ...(changes ? { ahead: countsOf(plan), next: `openmausbot team apply ${JSON.stringify(path)} makes these changes` } : {}) }, planLines),
     };
   }
   let applied: Tally | undefined;
+  ctx.output.working("Making the changes…");
   try {
     applied = await reconcile(client, file, { ...options, apply: true });
   } catch (error) {
@@ -385,6 +429,7 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: { ok: true, file: file.path, plan: plan.lines, ...countsOf(plan), applied: true, writes: applied.writes, warnings: file.warnings },
     exitCode: EXIT.done,
     human: [...planText, `Applied: ${applied.created} created, ${applied.changed} changed, ${applied.deleted} deleted.`],
+    view: view({ steps: stepsOf(plan), done: countsOf(applied) }, planLines),
   };
 }
 
@@ -453,15 +498,23 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     if (bot.browser === false || bot.browserProfile) entry.browser = { enabled: bot.browser !== false, ...(bot.browserProfile ? { profile: bot.browserProfile } : {}) };
     if (!everyTool(bot.toolScope)) entry.tools = bot.toolScope;
     const listing: Rec[] = (await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills`)).skills ?? [];
-    if (listing.length) entry.skills = [];
+    const exportedSkills: Rec[] = [];
     for (const skill of listing) {
-      const text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      let text: string;
+      try {
+        text = clean(String((await client.json<Rec>(`/api/bots/${enc(bot.id)}/skills/${enc(skill.name)}`)).text ?? ""), `bot "${bot.name}" skill ${skill.name}`);
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status !== 404) throw error;
+        skipped.push(`skill "${skill.name}" for "${bot.name}": the server can't read its text (changed after review, or gone)`);
+        continue;
+      }
       const relativePath = skillFilePath(skillDirs[index]!, skill.name);
       mkdirSync(dirname(join(dir, relativePath)), { recursive: true });
       writeFileSync(join(dir, relativePath), text);
-      entry.skills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
+      exportedSkills.push({ file: relativePath, ...(skill.enabled ? {} : { enabled: false }) });
       skills += 1;
     }
+    if (exportedSkills.length) entry.skills = exportedSkills;
     botEntries.push(entry);
   }
   const byId = new Map((fleet.bots ?? []).map((bot: Rec) => [bot.id, bot.name]));
@@ -474,6 +527,8 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
         : responder.kind === "member" && byId.has(responder.botId) ? { responder: byId.get(responder.botId) } : {}),
     };
   });
+  const allRoutines: Rec[] = (await client.json<Rec>("/api/routines")).routines ?? [];
+  const routineEntries = exportRoutines(allRoutines, bots, clean, skipped);
   const config = await client.json<Rec>("/api/config");
   const engines: Rec = {};
   for (const [kind, spec] of Object.entries(ENGINE_KINDS)) {
@@ -482,19 +537,25 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     engines[name] = { key: { env: "SET_ME" }, ...(kind === "openai-compatible" && config.openaiCompat?.url ? { baseUrl: config.openaiCompat.url } : {}),
       ...(kind === "claude" && config.anthropic?.everyClaudeBot === false ? { everyClaudeBot: false } : {}) };
   }
-  const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
-    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}) };
+  const document = { version: 1, ...(skipped.length ? { notExported: skipped } : {}), ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
+    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
   writeFileSync(resolve(out), serialized);
   return {
-    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
+    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
-    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills.`,
+    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills${routineEntries.length ? `, ${routineEntries.length} routines` : ""}.`,
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],
+    view: changed(`Saved the workspace to ${out}`, [
+      [[teamEntries.length, "team"], [botEntries.length, "bot"], [roomEntries.length, "room"], [skills, "skill"], [routineEntries.length, "routine"]].filter(([count]) => count)
+        .map(([count, what]) => `${count} ${what}${count === 1 ? "" : "s"}`).join(", "),
+      ...(Object.keys(engines).length ? ["The AI keys are placeholders (SET_ME): fill them in before you apply it elsewhere"] : []),
+      ...(redacted.length ? [`Left out a secret in ${redacted.join(", ")}`] : []),
+      ...skipped.map((line) => `Not exported: ${line}`)]),
   };
 }

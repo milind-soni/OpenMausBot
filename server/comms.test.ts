@@ -96,6 +96,11 @@ describe("roomResponders", () => {
     expect(roomResponders("@everyone hello", members, { kind: "mentions" })).toEqual(members);
   });
 
+  it("leaves the bots alone when everyone means the people, and still hears a bot's name", () => {
+    expect(roomResponders("@everyone lunch at 12", members, { kind: "mentions" }, [], false)).toEqual([]);
+    expect(roomResponders("@everyone and @Milind", members, { kind: "mentions" }, [], false)).toEqual([members[1]]);
+  });
+
   it("reads @all as @everyone, unless a member has that name", () => {
     const mentionsOnly = { kind: "mentions" } as const;
     expect(roomResponders("@all hello", members, mentionsOnly)).toEqual(members);
@@ -146,7 +151,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         const rows = readHandoffs(join(home, ".openmausbot")).map(({ id, parentId, botId, status, outcome, mode, result }) => ({ id, parentId, botId, status, outcome, mode, result: result.slice(0, 200) }));
         throw new Error(`${what}.\nbots: ${JSON.stringify(tails)}\nrows: ${JSON.stringify(rows)}\nstderr: ${stderr.slice(-1500)}`);
       }
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 100));
     }
   };
   const api = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
@@ -268,6 +273,9 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       join(home, ".openmausbot", "config.json"),
       JSON.stringify({
         threads: { maxConcurrentPerBot: 3 },
+        maxTurnToolCalls: 20,
+        // A model server on this machine gets one call at a time: a setup card's call left hanging would hold the next turn 6 s.
+        features: { smartSetupChoices: false },
         openaiCompat: { key: "comms-compat-key", url: compatUrl },
         instances: {
           // the asker: consults the first visible teammate and answers a resume carrying the result with a fixed line
@@ -391,6 +399,10 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       USERPROFILE: home,
       OMB_PORT: String(PORT),
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      // The suite's shared compile cache (server/testing/setup.ts).
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
+      // A rate-limited answer is retried with backoff first: at the suite's scale (server/testing/setup.ts), not real seconds.
+      ...(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ? { FAKE_OPENAI_COMPAT_RETRY_SCALE: process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE } : {}),
       ...noHostContainerEnv(home),
     };
     if (process.env.PATH) env.PATH = process.env.PATH;
@@ -1037,14 +1049,14 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
           failed = askerBot.messages.find((m: any) => m.kind === "activity" && m.tool?.ok === false && m.from?.botId === helper.id);
           return Boolean(failed) && lastText(askerBot.messages)?.text === WOKE_WITH_FAILURE && !askerBot.busy;
         }, 90_000, "the stall never reached the delegator");
-        expect(failed.tool.name).toMatch(/^CapHelper — failed: Stopped after 200 tool calls without a final answer\./);
+        expect(failed.tool.name).toMatch(/^CapHelper — failed: Stopped after 20 tool calls without a final answer\./);
         expect(failed.tool.name).not.toContain("\n");
         const tasks = (await bot(helper.id)).tasks;
         expect(tasks.map((task: any) => task.title).filter((title: string) => title?.startsWith("Continue:"))).toEqual([]);
         const handed = assignments(helper.id, asker.id);
         expect(handed).toHaveLength(1);
         expect(handed[0]).toMatchObject({ status: "failed", outcome: "stalled", executions: 2 });
-        expect(handed[0]!.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: Stopped after 200 tool calls/);
+        expect(handed[0]!.outcomeDetail).toMatch(/^Stopped after 2 continuations without progress: Stopped after 20 tool calls/);
       } finally {
         compatAnswer = "hang";
       }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { ModelCatalog } from "../contracts.ts";
 import { userHome } from "../env-path.ts";
+import { carryUnconfirmedModelCatalog } from "../startup-model-catalog.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { topLevelJsonMember } from "../setup-import.ts";
 
@@ -55,7 +56,7 @@ export function withOrgBlocks(catalog: ModelCatalog, blocked: ReadonlySet<string
     !option.custom && blocked.has(claudeModelKey(option.id)) ? { ...option, orgBlocked: true as const } : option);
   const usable = (id: string) => options.some((option) => option.id === id && !option.orgBlocked && !option.needsCliUpdate);
   const fallback = options.find((option) => !option.orgBlocked && !option.needsCliUpdate && !option.custom)?.id;
-  return { ...catalog, default: usable(catalog.default) ? catalog.default : fallback ?? catalog.default, options };
+  return carryUnconfirmedModelCatalog(catalog, { ...catalog, default: usable(catalog.default) ? catalog.default : fallback ?? catalog.default, options });
 }
 
 type AccountEnv = Record<string, string | undefined>;

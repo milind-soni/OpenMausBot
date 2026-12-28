@@ -1,11 +1,12 @@
 // An automation as three connected steps: what starts it, the bot that does the work, and where its results go.
-import type { Automation } from "@/lib/automations";
+import { waitsOnTeammates, type Automation } from "@/lib/automations";
+import { partlyDone } from "@/lib/routine-display";
 import type { RoutineRun } from "@/lib/routines";
 
 export type StepId = "trigger" | "bot" | "result";
 export const STEP_IDS: readonly StepId[] = ["trigger", "bot", "result"];
 
-export type StepState = "waiting" | "running" | "done" | "failed" | "skipped";
+export type StepState = "waiting" | "running" | "needsYou" | "done" | "partial" | "failed" | "skipped";
 
 export interface Point { x: number; y: number }
 export type StepPositions = Record<StepId, Point>;
@@ -28,21 +29,27 @@ export const STEP_EDGES: ReadonlyArray<{ id: string; source: StepId; target: Ste
 ];
 
 const BOT_STATE: Record<RoutineRun["status"], StepState> = {
-  queued: "waiting", running: "running", waiting: "running", completed: "done", failed: "failed", cancelled: "skipped", missed: "skipped",
+  queued: "waiting", running: "running", waiting: "needsYou", completed: "done", failed: "failed", cancelled: "skipped", missed: "skipped",
 };
+
+function botState(run: RoutineRun): StepState {
+  if (partlyDone(run)) return "partial";
+  if (run.status === "waiting" && waitsOnTeammates(run)) return "running";
+  return BOT_STATE[run.status];
+}
 
 /** What one run did at each step. A run that never started leaves the bot and its results untouched; a report that is
  * still waiting for a turn in its chat to end counts as running; a report posted to its chat counts as delivered even
  * when the run failed, and a failed run with no report delivered nothing. */
 export function runStates(run: RoutineRun | undefined): Partial<Record<StepId, StepState>> {
   if (!run) return {};
-  const bot = BOT_STATE[run.status];
+  const bot = botState(run);
   if (run.status === "queued") return { trigger: "waiting" };
   if (run.status === "missed") return { trigger: "skipped" };
   const result: StepState | undefined = run.report?.state === "pending" ? "running"
     : run.report?.state === "posted" ? "done"
       : bot === "failed" || bot === "skipped" ? "skipped"
-        : run.report || bot === "done" ? "done"
+        : run.report || bot === "done" || bot === "partial" ? "done"
           : undefined;
   return { trigger: "done", bot, ...(result ? { result } : {}) };
 }
