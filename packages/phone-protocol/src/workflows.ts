@@ -17,6 +17,7 @@ export interface WorkflowSummary {
 }
 export interface WorkflowResults {results:WorkflowResult[];summary:WorkflowSummary;total:number}
 export interface WorkflowView extends WorkflowResults {
+  lessons?: LessonView[];
   id:string; revision:number; canEdit:boolean; origin:WorkflowOrigin;
 }
 
@@ -27,6 +28,7 @@ export interface RuleDraft {
   reason: string;
 }
 export interface LessonInput {
+  deliveryAt?: number;
   draft: RuleDraft;
   mode: "preview" | "save" | "once";
   shared?: boolean;
