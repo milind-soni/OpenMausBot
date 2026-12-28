@@ -6,7 +6,7 @@ import {
 } from "../../shared/workflows.ts";
 import type { Routine, RoutineInput } from "../routines.ts";
 import { leadTemplate } from "./lead-sample.ts";
-import { WorkflowError, type WorkflowStore } from "./store.ts";
+import { requestUsed, WorkflowError, type WorkflowStore } from "./store.ts";
 
 export interface ExampleAccess extends Pick<SampleView, "team" | "bots" | "groups"> {
   actor: string;
@@ -68,10 +68,9 @@ export function reserveDraft(store: WorkflowStore, access: ExampleAccess,
     .update(JSON.stringify([selection, access.audiences[draft.input.groupId]])).digest("hex") : null;
   return store.transaction((sql, now) => {
     const key = [tenant, actor, requestId] as const;
-    if (sql.prepare("SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
-    if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
     const prior = sql.prepare("SELECT exampleId,digest FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
       .get(...key);
+    if (!prior && requestUsed(sql, ...key)) stale();
     const found = "render" in draft
       ? sql.prepare(`SELECT id,status,job,selection FROM workflow_examples WHERE tenant=? AND
           json_extract(selection,'$.copyDigest')=? AND json_extract(selection,'$.groupId')=?`)

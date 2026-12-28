@@ -20,6 +20,7 @@ import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { findingAccess, type FindingHost } from "./workflow-findings.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { beginReviewRun } from "../workflows/review-policy.ts";
+import { campaignAccess } from "./workflow-campaigns.ts";
 import { batchAccess, type BatchHost } from "./workflow-batches.ts";
 import { modelAccess, type ModelHost } from "./workflow-models.ts";
 import { reviewSource } from "./workflow-review.ts";
@@ -409,6 +410,12 @@ export function workflowState(dataDir:string, team:boolean) {
     };
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      campaigns(auth,target) {
+        const actor=deps.actor(auth);
+        if (!actor || !humanSession(auth) || deps.routineRoutes.moveFrozen() ||
+            (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+        return campaignAccess(deps,auth,tenant,team,actor,target);
+      },
       batches(auth,origin) {
         if(!humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
         return batchAccess(deps,team,auth,origin,resolve(auth,origin));

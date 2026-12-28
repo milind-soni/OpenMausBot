@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BoardItem } from "../../shared/board.ts";
 import type { DecisionRow, SnoozeDecision } from "../../shared/workflows.ts";
-import { WorkflowError, type WorkflowStore } from "./store.ts";
+import { requestUsed, WorkflowError, type WorkflowStore } from "./store.ts";
 
 export type WeeklyLine={
   title:string; accepted:number; minutes:number; review:boolean; botId:string; threadId:string;
@@ -74,10 +74,7 @@ export function snoozeDecision(store:WorkflowStore, access:DecisionAccess, reque
     const prior=db.prepare("SELECT * FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key);
     if (row.version!==version) throw new WorkflowError(409,"Decision changed. Refresh and try again.");
     if (prior?.decision===id && prior.version===version && prior.until===until) return;
-    if (prior || db.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key) ||
-      db.prepare("SELECT 1 FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?").get(...key)) {
-      throw new WorkflowError(409,"Request already used.");
-    }
+    if (requestUsed(db,...key)) throw new WorkflowError(409,"Request already used.");
     if (until<=now) throw new WorkflowError(422,"Choose a future time.");
     db.prepare("INSERT INTO workflow_snoozes(tenant,actor,requestId,decision,version,until) VALUES(?,?,?,?,?,?)")
       .run(...key,id,version,until);

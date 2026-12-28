@@ -20,7 +20,7 @@ function stale(): never {
   throw new WorkflowError(409, "The finding changed. Review it again.");
 }
 
-function safeExcerpt(text: string, restricted: readonly string[]) {
+export function safeExcerpt(text: string, restricted: readonly string[]) {
   if (!text || scrubText(text).text !== text || holdsHeldCredential(text) || redactSecretsInText(text) !== text) return false;
   const normalized = text.normalize("NFKC").toLowerCase();
   if (/@|:\/\/|\b(?:data|file|mailto):|\/[\w-]+\/|[\p{L}\p{N}_-]\.[a-z][a-z0-9]{0,14}\b|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/u.test(normalized)) return false;

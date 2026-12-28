@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { campaignReport, type CampaignAccess } from "../workflows/campaigns.ts";
 import { batch, type BatchAccess } from "../workflows/batches.ts";
 import { evaluateModels, useModel, type ModelAccess } from "../workflows/models.ts";
-import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
+import type { CampaignTarget, WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineSchedule } from "../routines.ts";
 import type { UsageRow } from "../usage-ledger.ts";
@@ -49,6 +50,15 @@ const install = mutation(z.union([
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const campaignRead=z.strictObject({target:z.union([z.strictObject({botId:key}),z.strictObject({groupId:key,threadId:key})])});
+const campaignCommand=campaignRead.extend({requestId:key,fingerprint});
+const briefText=z.string().trim().min(1).max(500).regex(/^[^\p{Cc}]+$/u);
+const proposeExperiment=z.union([
+  campaignCommand.extend({problem:briefText,outcome:briefText,budget:z.number().positive().max(1e9),currency:z.string().regex(/^[A-Z]{3}$/)}),
+  campaignCommand.extend({assignments:z.array(z.strictObject({id:key,creative:z.string().trim().min(1).max(128)})).min(1).max(3)}),
+]);
+const csv=z.string().min(1).max(400000);
+const importCohort=campaignCommand.extend({spendCsv:csv,outcomesCsv:csv,asOf:z.iso.date()});
 const batchOrigin=z.discriminatedUnion("kind",[
   z.strictObject({kind:z.literal("routine"),routineId:key}),
   z.strictObject({kind:z.literal("work"),groupId:key,threadId:key}),
@@ -128,6 +138,7 @@ export interface WorkflowDeps {
   decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
+  campaigns?(auth:RequestAuth,target:CampaignTarget):CampaignAccess|undefined;
   batches?(auth:RequestAuth,origin:WorkflowOrigin):BatchAccess|undefined;
   models?(auth:RequestAuth,id:string):ModelAccess|undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
@@ -143,9 +154,10 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const campaignAction=!action && (id==="compare-campaigns" || id==="import-cohort" || id==="propose-experiment");
     const batchAction=!action && (id==="batch" || id==="start-batch" || id==="retry-failed" || id==="stop-batch");
     const modelAction=!action && (id==="compare-models" || id==="use-model");
-    if((modelAction || batchAction) && !post) return PASS;
+    if((campaignAction || modelAction || batchAction) && !post) return PASS;
     const portfolio=!action && (id==="weekly" || id==="keep-weekly" || id==="preview-merge" || id==="merge");
     if (portfolio && (id==="weekly" ? method!=="GET" : !post)) return PASS;
     const decision=!action && (id==="decisions" || id==="snooze-decision");
@@ -159,9 +171,15 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const choosing = action === "resolve-source" || action === "clear-source";
     const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
     const reviewing = reviewAction || action==="review-policy";
-    if (post ? (id && !batchAction && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !campaignAction && !batchAction && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if(campaignAction) {
+        if(url.search) throw new WorkflowError(422,"Invalid campaign request");
+        const input=(id==="compare-campaigns"?campaignRead:id==="import-cohort"?importCohort:proposeExperiment).parse(raw);
+        const access=deps.campaigns?.(auth,input.target) ?? missing();
+        return json(res,200,campaignReport(deps.store(),access,input));
+      }
       if(batchAction) {
         if(url.search) throw new WorkflowError(422,"Invalid batch request");
         const {origin,...input}=(id==="batch"?batchRead:id==="start-batch"?batchStart:batchControl).parse(raw);

@@ -201,6 +201,30 @@ const modelSchema = `
   PRAGMA user_version = 14;
 `;
 
+const campaignSchema = `
+  CREATE TABLE workflow_campaigns (
+    id TEXT PRIMARY KEY, tenant TEXT NOT NULL, audience TEXT NOT NULL, target TEXT NOT NULL,
+    source TEXT NOT NULL, reviewer TEXT NOT NULL, bots TEXT NOT NULL, version TEXT NOT NULL,
+    report TEXT NOT NULL, UNIQUE(tenant,audience,target)
+  );
+  CREATE TABLE workflow_campaign_requests (
+    tenant TEXT NOT NULL, actor TEXT NOT NULL, requestId TEXT NOT NULL, digest TEXT NOT NULL,
+    campaignId TEXT NOT NULL REFERENCES workflow_campaigns(id) ON DELETE CASCADE,
+    version TEXT NOT NULL, createdAt INTEGER NOT NULL, PRIMARY KEY(tenant,actor,requestId)
+  );
+  CREATE INDEX campaign_requests_by_id ON workflow_campaign_requests(campaignId);
+  PRAGMA user_version = 16;
+`;
+
+export function requestUsed(db: DatabaseSync, tenant: string, actor: string, requestId: string) {
+  const key = [tenant, actor, requestId] as const;
+  return !!db.prepare(`SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?
+    UNION ALL SELECT 1 FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?
+    UNION ALL SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?
+    UNION ALL SELECT 1 FROM workflow_campaign_requests WHERE tenant=? AND actor=? AND requestId=?`)
+    .get(...key, ...key, ...key, ...key);
+}
+
 const batchSchema = `
   CREATE TABLE workflow_batches (
     id TEXT PRIMARY KEY, tenant TEXT NOT NULL, actor TEXT NOT NULL, botId TEXT NOT NULL,
@@ -293,11 +317,13 @@ function open(path: string, now: number) {
       if (typeof version === "number" && version >= 0 && version < 13) db.exec(reviewSchema);
       if (typeof version === "number" && version >= 0 && version < 14) db.exec(modelSchema);
       if (typeof version === "number" && version >= 0 && version < 15) db.exec(batchSchema);
-      else if (version !== 15) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 16) db.exec(campaignSchema);
+      else if (version !== 16) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("DELETE FROM workflow_snoozes WHERE until<?").run(cutoff);
+      db.prepare("DELETE FROM workflow_campaign_requests WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_batches WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_model_reports WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_review_runs WHERE createdAt<?").run(cutoff);
@@ -411,10 +437,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
       if (prior.workflowId !== id || prior.audience !== audience || prior.operation !== operation || prior.digest !== digest) conflict();
       return prior.status === "complete" ? { status: "complete", resultRef: String(prior.resultRef) } : { status: "pending" };
     }
-    if (!create || binding.revision !== expectedRevision || db().prepare(
-      `SELECT 1 FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?
-       UNION ALL SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?`
-    ).get(tenant, actor, requestId, tenant, actor, requestId)) conflict();
+    if (!create || binding.revision !== expectedRevision || requestUsed(db(), tenant, actor, requestId)) conflict();
     db().prepare(`INSERT INTO workflow_commands
       (tenant,actor,audience,workflowId,requestId,operation,digest,status,createdAt) VALUES (?,?,?,?,?,?,?,'pending',?)`)
       .run(tenant, actor, audience, id, requestId, operation, digest, time);
@@ -498,6 +521,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
   function forget(tenant: string, source: Source) {
     transaction((sql, time) => {
       if ("personKey" in source) {
+        sql.prepare("DELETE FROM workflow_campaigns WHERE tenant=? AND reviewer=?").run(tenant,source.personKey);
+        sql.prepare("DELETE FROM workflow_campaign_requests WHERE tenant=? AND actor=?").run(tenant,source.personKey);
         sql.prepare(`UPDATE workflow_findings SET actor=NULL,requestId='',reason=NULL
           WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)`).run(source.personKey,tenant);
         sql.prepare("DELETE FROM workflow_batches WHERE tenant=? AND actor=?").run(tenant, source.personKey);
@@ -528,6 +553,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
           (SELECT r.id FROM workflow_results r JOIN workflows w ON w.id=r.workflowId WHERE w.tenant=?)`)
           .run(source.personKey, tenant);
       } else if ("groupId" in source) {
+        sql.prepare("DELETE FROM workflow_campaigns WHERE tenant=? AND json_extract(target,'$.groupId')=?")
+          .run(tenant,source.groupId);
         sql.prepare("DELETE FROM workflow_examples WHERE tenant=? AND json_extract(selection,'$.groupId')=?")
           .run(tenant, source.groupId);
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND (audience=? OR json_extract(origin,'$.groupId')=?)")
@@ -541,6 +568,9 @@ export function createWorkflowStore(path: string, now = Date.now) {
       } else {
         const bot = "botId" in source;
         const id = bot ? source.botId : source.threadId;
+        sql.prepare(bot
+          ? "DELETE FROM workflow_campaigns WHERE tenant=? AND EXISTS(SELECT 1 FROM json_each(bots) WHERE value=?)"
+          : "DELETE FROM workflow_campaigns WHERE tenant=? AND json_extract(target,'$.threadId')=?").run(tenant,id);
         if (bot) sql.prepare("DELETE FROM workflow_batches WHERE tenant=? AND botId=?").run(tenant,id);
         if (bot) sql.prepare(`DELETE FROM workflow_examples WHERE tenant=? AND
           (json_extract(selection,'$.botId')=? OR EXISTS(SELECT 1 FROM json_each(selection,'$.assignments') WHERE value=?))`)
