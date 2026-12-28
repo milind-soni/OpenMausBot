@@ -302,4 +302,50 @@ describe("a check's reads", () => {
     expect(outlookReads.length).toBeGreaterThan(0);
     expect(outlookReads.every((one) => (one.args!.select as string[]).includes("webLink"))).toBe(true);
   });
+
+  it("reads a whole message with its headers, and one without text or headers as empty", async () => {
+    const encoded = Buffer.from("See you Friday").toString("base64url");
+    const headers = [{ name: "List-Id", value: "<news>" }];
+    const { deps, frames } = relay({
+      GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: ({ message_id: id }) => (id === "gone" ? { successful: false, error: "Requested entity was not found." }
+        : { successful: true, data: id === "picture" ? { messageId: "picture" } : { messageId: "m1", payload: { mimeType: "text/plain", body: { data: encoded }, headers } } }),
+      OUTLOOK_GET_MESSAGE: ({ message_id: id }) => (id === "gone" ? { successful: false, error: "Requested entity was not found." }
+        : { successful: true, data: { id, body: { content: "<p>Hi</p>" }, internetMessageHeaders: headers } }),
+    });
+    const session = createConnectedReads(deps).session();
+    expect(await session.gmailMail("m1")).toEqual({ body: "See you Friday", headers });
+    expect(await session.gmailMail("picture")).toEqual({ body: "", headers: [] });
+    expect(await session.outlookMail("o1")).toEqual({ body: "<p>Hi</p>", headers });
+    expect(frames.at(-1)!.args!.select).toContain("internetMessageHeaders");
+    expect([await session.gmailMail("gone"), await session.outlookMail("gone")]).toEqual([null, null]);
+  });
+
+  it("reads mail up to a time, and Outlook's sent folder, saying when more may wait", async () => {
+    const { deps, frames } = relay({
+      GMAIL_FETCH_EMAILS: () => ({ successful: true, data: { messages: [] } }),
+      OUTLOOK_LIST_MESSAGES: () => ({ successful: true, data: { value: [{ id: "o1", receivedDateTime: "2026-10-22T08:00:00Z" }] } }),
+    });
+    const session = createConnectedReads(deps).session();
+    await session.emails(10_000, 5, 20_500);
+    expect(frames.at(-1)!.args!.query).toBe("in:inbox after:10 before:21 -category:promotions -category:social");
+    expect((await session.outlookFolder("sentitems", 0, 1, 5_000)).more).toBe(true);
+    expect(frames.at(-1)!.args).toMatchObject({ folder: "sentitems", received_date_time_le: "1970-01-01T00:00:05.000Z" });
+    expect((await session.outlookFolder("inbox", 0, 2)).more).toBe(false);
+    expect(frames.at(-1)!.args).not.toHaveProperty("received_date_time_le");
+  });
+
+  it("marks a draft in a thread, and of a thread too long to come back whole reads what the person sent", async () => {
+    let long = false;
+    const { deps, frames } = relay({
+      GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => (long ? { successful: true, data_preview: {} }
+        : { successful: true, data: { messages: [{ messageId: "a", labelIds: ["SENT"], sender: "me@x.test" }, { messageId: "b", labelIds: ["DRAFT"], sender: "me@x.test" }] } }),
+      GMAIL_FETCH_EMAILS: () => ({ successful: true, data: { messages: [{ messageId: "s1", threadId: "t1" }, { messageId: "s2", threadId: "t2" }] } }),
+    });
+    const session = createConnectedReads(deps).session();
+    expect((await session.gmailThread("t1", 9_000)).messages.map((message) => message.draft)).toEqual([undefined, true]);
+    long = true;
+    const { messages, sent } = await session.gmailThread("t1", 9_000);
+    expect([messages, sent.map((email) => email.id)]).toEqual([[], ["s1"]]);
+    expect(frames.at(-1)!.args!.query).toBe("in:sent after:9");
+  });
 });
