@@ -1,6 +1,8 @@
 // The connected-apps service's app-event routes (cloudflare/composio-broker), called with this installation's token.
 import { z } from "zod";
 
+import { linkFailed, retryAfterSeconds } from "./retry-after.ts";
+
 export interface BrokerAccess {
   url: string;
   token: string;
@@ -9,11 +11,14 @@ export interface BrokerAccess {
 export class BrokerError extends Error {
   readonly status: number;
   readonly retryAfterS?: number;
+  /** The link refused or dropped the request: it had no answer, and did not run into its time limit. */
+  readonly linkFailed: boolean;
 
-  constructor(message: string, status: number, retryAfterS?: number) {
+  constructor(message: string, status: number, retryAfterS?: number, linkFailed = false) {
     super(message);
     this.status = status;
     this.retryAfterS = retryAfterS;
+    this.linkFailed = linkFailed;
   }
 
   /** The service or the network failed; the same call can work later. */
@@ -111,13 +116,11 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
         signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? 30_000)]) : AbortSignal.timeout(init.timeoutMs ?? 30_000),
       });
     } catch (error) {
-      throw new BrokerError(error instanceof Error ? error.message : String(error), 0);
+      throw new BrokerError(error instanceof Error ? error.message : String(error), 0, undefined, linkFailed(error));
     }
     if (!response.ok) {
-      const header = response.headers.get("retry-after") ?? "";
-      const seconds = Number(header);
-      const retryAfter = Number.isFinite(seconds) ? seconds : (Date.parse(header) - Date.now()) / 1000;
-      throw new BrokerError(await errorText(response), response.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
+      const retryAfter = retryAfterSeconds(response.headers);
+      throw new BrokerError(await errorText(response), response.status, retryAfter);
     }
     return response;
   }
