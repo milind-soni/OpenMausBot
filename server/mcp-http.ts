@@ -300,6 +300,15 @@ async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Pr
   }
 }
 
+function waitUnlessAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new McpHttpError("network", "aborted"));
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new McpHttpError("network", "aborted"));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 /** Every request this client sends carries the server's configured headers, so a redirect is never followed: the
  * headers would go to whatever address the server names. A 3xx answer is read as a plain HTTP status. */
 export class RemoteMcpClient {
@@ -311,6 +320,9 @@ export class RemoteMcpClient {
   private protocolVersion: string | null = null;
   private nextId = 1;
   private closed = false;
+  private reopen: ((signal: AbortSignal) => Promise<void>) | null = null;
+  private reopening: Promise<void> | null = null;
+  private readonly recoveryAbort = new AbortController();
   private readonly pending = new Map<number, Pending>();
   private sseEndpoint: Promise<string> | null = null;
   private sseFailure: Error | undefined;
@@ -328,6 +340,13 @@ export class RemoteMcpClient {
   /** A strict server refuses an initialize field it does not know (HTTP 400 or a JSON-RPC error), so a
    * refused handshake with `extensions` is sent once more without them. */
   async initialize(clientName: string, signal: AbortSignal, options: { extensions?: Record<string, unknown> } = {}): Promise<unknown> {
+    const result = await this.handshake(clientName, signal, options);
+    this.reopen = (nextSignal) => this.handshake(clientName, nextSignal, options).then(() => undefined);
+    return result;
+  }
+
+  private async handshake(clientName: string, signal: AbortSignal, options: { extensions?: Record<string, unknown> }): Promise<unknown> {
+    this.protocolVersion = null;
     const params = { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: clientName, version: "1" } };
     let result: unknown;
     if (options.extensions && Object.keys(options.extensions).length) {
@@ -367,8 +386,54 @@ export class RemoteMcpClient {
       void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
     };
     if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
-    const reply = this.target.type === "sse" ? this.sseRequest(id, frame, signal) : this.streamableRequest(id, frame, signal);
+    const send = (): Promise<unknown> => this.target.type === "sse" ? this.sseRequest(id, frame, signal) : this.streamableRequest(id, frame, signal);
+    const reply = (async () => {
+      if (this.target.type === "http" && method !== "initialize" && this.reopening) {
+        await waitUnlessAborted(this.reopening, signal);
+      }
+      const sessionSent = this.target.type === "http" ? this.sessionId : null;
+      try {
+        const result = await send();
+        if (this.target.type === "http" && method !== "initialize" && sessionSent === null && this.sessionId) {
+          // A request other than initialize (server/discover) opened this session; reopen the same way.
+          this.reopen = (nextSignal) => this.replayRequest(method, params, nextSignal);
+        }
+        return result;
+      } catch (error) {
+        // HTTP 404 to a request that carried a session id means the server no longer has that session and
+        // refused the request before any tool ran, so reopening and sending it once more cannot repeat a
+        // write. A network failure or a 5xx after sending may have run a write already and is never retried.
+        if (this.target.type !== "http" || sessionSent === null || method === "initialize" || this.closed || signal.aborted) throw error;
+        if (!(error instanceof McpHttpError) || error.kind !== "status" || error.status !== 404) throw error;
+        await this.reopenSession(sessionSent, signal);
+        if (!this.sessionId || this.sessionId === sessionSent) throw error;
+        return await send();
+      }
+    })();
     return reply.finally(() => signal.removeEventListener("abort", onAbort));
+  }
+
+  private async replayRequest(method: string, params: unknown, signal: AbortSignal): Promise<void> {
+    const id = this.nextId++;
+    const frame = { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
+    await this.streamableRequest(id, frame, signal);
+  }
+
+  private async reopenSession(expiredSessionId: string, signal: AbortSignal): Promise<void> {
+    if (!this.reopening && this.sessionId !== null && this.sessionId !== expiredSessionId) return;
+    if (!this.reopening) {
+      if (!this.reopen || this.closed) return;
+      const reopen = this.reopen;
+      this.sessionId = null;
+      const recoverySignal = AbortSignal.any([this.recoveryAbort.signal, AbortSignal.timeout(30_000)]);
+      const attempt = reopen(recoverySignal).catch((error) => {
+        if (this.sessionId === null && !this.closed) this.sessionId = expiredSessionId;
+        throw error;
+      }).finally(() => { this.reopening = null; });
+      this.reopening = attempt;
+      void attempt.catch(() => {});
+    }
+    await waitUnlessAborted(this.reopening, signal);
   }
 
   async notify(method: string, params: unknown, signal: AbortSignal): Promise<void> {
@@ -386,6 +451,7 @@ export class RemoteMcpClient {
     if (this.closed) return;
     this.closed = true;
     this.sseAbort.abort();
+    this.recoveryAbort.abort();
     for (const entry of this.pending.values()) entry.reject(new McpHttpError("network", "client closed"));
     this.pending.clear();
     // Streamable HTTP: end the session. Many servers answer 405 here.
