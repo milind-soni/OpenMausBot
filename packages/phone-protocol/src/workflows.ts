@@ -278,3 +278,35 @@ export function parseLeadBatch(text:string,limit:number):BatchItem[]|undefined {
   }
   return items.length?items:undefined;
 }
+
+export type CampaignTarget={botId:string}|{groupId:string;threadId:string};
+export interface CampaignConcept {
+  id:string;title:string;hypothesis:string;conversion:string;stop:string;creative?:string;
+}
+export interface CampaignRow {
+  campaign:string;creative:string;currency:string;spend:number;signups:number;activated:number;
+  retained:number;cac:number|null;recommendation:string;
+}
+export interface CampaignReport {
+  fingerprint:string;canEdit:boolean;concepts:CampaignConcept[];rows:CampaignRow[];warnings:string[];
+  coverage:number|null;unmatched:number;multiTouch:number;immature:number;
+  problem?:string;outcome?:string;budget?:number;currency?:string;asOf?:string;
+}
+export type CampaignAction="compare-campaigns"|"propose-experiment"|"import-cohort";
+export interface CampaignRequest {
+  target:CampaignTarget;requestId?:string;fingerprint?:string;problem?:string;outcome?:string;budget?:number;
+  currency?:string;assignments?:{id:string;creative:string}[];spendCsv?:string;outcomesCsv?:string;asOf?:string;
+}
+export const campaignHeaders={
+  spendCsv:"snapshot,campaign,creative,date,currency,spend",
+  outcomesCsv:"customer,campaign,creative,signup,accepted,paid,retained",
+};
+export function campaignFields(view?:CampaignReport){
+  return {problem:view?.problem??"",outcome:view?.outcome??"",budget:view?.budget?.toString()??"",
+    currency:view?.currency??"USD",asOf:new Date().toISOString().slice(0,10),spendCsv:"",outcomesCsv:"",
+    creatives:Object.fromEntries((view?.concepts??[]).map(c=>[c.id,c.creative??""]))};
+}
+export function reviewBrief(view:CampaignReport){
+  return [view.problem,view.outcome,...view.concepts.filter(c=>!view.concepts.some(item=>item.creative)||c.creative)
+    .map(c=>[c.title,c.hypothesis,c.conversion,view.currency+" "+view.budget,c.stop,c.creative].filter(Boolean).join(" · "))].filter(Boolean).join("\n");
+}
