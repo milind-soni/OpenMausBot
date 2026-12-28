@@ -135,6 +135,34 @@ describe("thread tab strip", () => {
     act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     expect(sent()).toEqual([{ type: "renameTask", botId: "kiwi", threadId: "notes", title: "Call with Dana" }]);
   });
+
+  it("offers Rename and Hide on right-click, leaves the rename field's native menu alone, and skips view-only bots", () => {
+    const typeValue = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      act(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
+    };
+    render(kiwi(FIVE, "launch"));
+    const menuEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 20 });
+    act(() => { tab("Call notes").dispatchEvent(menuEvent); });
+    expect(menuEvent.defaultPrevented).toBe(true);
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Rename", "Hide"]);
+    act(() => { items[0]!.click(); });
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    const inputCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => { input.dispatchEvent(inputCtx); });
+    expect(inputCtx.defaultPrevented).toBe(false);
+    typeValue(input, "Renamed from menu");
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(sent()).toEqual([{ type: "renameTask", botId: "kiwi", threadId: "notes", title: "Renamed from menu" }]);
+
+    act(() => root!.unmount());
+    render({ ...kiwi(FIVE, "launch"), yourAccess: "view" });
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => { tab("Call notes").dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
 });
 
 describe("whether the header shows tabs, and Simple's pill switcher", () => {

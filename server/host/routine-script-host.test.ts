@@ -65,3 +65,16 @@ describe("a routine script's run on this server", () => {
     expect(cleanScript({ code: "return;" })).toMatchObject({ uses: [] });
   });
 });
+
+it("allows isolated Team Cloud event state without minting capabilities or sending AI work", async () => {
+  const h = host({ team: true });
+  const checks = routineScriptChecks(undefined, h);
+  expect(() => cleanScript({ code: "await fetch('https://example.com');" }, true)).toThrow(TEAM_CLOUD_SCRIPTS);
+  const script = cleanScript({ code: "return {state:event.data};" }, true);
+  const routine = { id: "r1", botId: "b", prompt: "Record", schedule: { type: "event" }, script } as Routine;
+  const context = { manual: false, event: { id: "one", type: "test", data: 123, receivedAt: 10 } };
+  expect(await checks.check(routine, context)).toMatchObject({ script: { state: 123, outcome: "quiet" } });
+  routine.script = cleanScript({ code: "return {send:{prompt:'wake'}};" }, true);
+  expect(await checks.check(routine, context)).toMatchObject({ script: { outcome: "failed" }, trouble: expect.stringContaining("Team Cloud") });
+  expect(h.minted).toEqual([]);
+});

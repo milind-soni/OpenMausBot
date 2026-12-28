@@ -145,13 +145,14 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
         if (!decision && !room.memberIds.length && !assigned) throw new BoardError(400, "board_bad_input", "Assign this work to someone.");
         if (body.forBotId !== undefined && !assigned) targetFor(groupId, body);
         const target = assigned ? targetFor(groupId, body) : undefined;
+        const opening = typeof text === "string" ? text.trim() : "";
         const item = deps.board.create({
           ...(decision ? { decision: boardResult(text) ?? boardResult(body.title) } : {}),
           ...(target ? { handoff: { target, phase: "assigned", review: body.review === true, dueAt: deadline(body.dueAt), deliveries: [] },
             ...(target.kind === "person" ? { forPerson: target } : {}) } : {}),
-          groupId, title: body.title, needs: body.needs, labels: body.labels, forBotId: body.forBotId, threadId,
+          groupId, title: body.title, text: opening, needs: body.needs, labels: body.labels, forBotId: body.forBotId, threadId,
           createdBy: { kind: "person", id: person.person, name: person.name },
-        }, (title) => deps.openThread(auth, groupId, title, typeof text === "string" && text.trim() ? text.trim() : title));
+        }, (title) => deps.openThread(auth, groupId, title, opening || title));
         return json(res, 201, { item });
       }
       const m = ITEM.exec(path);

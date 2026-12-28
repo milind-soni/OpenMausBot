@@ -1,6 +1,6 @@
 // Guided setup stays outside server/index: no server, store, or bot is started
 // until the user has saved a connection and explicitly starts the application.
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -14,6 +14,7 @@ import { augmentedPath, resetPathCache } from "./env-path.ts";
 import { resolveCli } from "./procs.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
+import { commandFor } from "./cli-invocation.ts";
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { API_ENDPOINTS, fetchSetupModels, normalizeApiUrl, verifySetupCompletion } from "./cli-api-setup.ts";
 
@@ -46,15 +47,27 @@ export async function runSetupCli(cli: string, args: string[], environment: Reco
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
   const command = resolveCli(cli, args);
-  await new Promise<void>((done, reject) => {
-    const child = spawn(command.command, command.args, { env, stdio: "inherit", windowsHide: true });
-    child.once("error", () => reject(new Error(`Could not start ${cli}. Check that it is installed and on PATH.`)));
-    child.once("exit", (code, signal) => {
-      if (code === 0) done();
-      else if (signal === "SIGINT" || code === 130) reject(new SetupCancelled());
-      else reject(new Error(`${cli} did not finish successfully. Fix the error shown above, then try again.`));
+  // A terminal sends Ctrl+C to both programs. This one outlives the other to say what became of setup.
+  let interrupted = false;
+  let child: ChildProcess | undefined;
+  const interrupt = () => {
+    if (interrupted) child?.kill();
+    interrupted = true;
+  };
+  process.on("SIGINT", interrupt);
+  try {
+    await new Promise<void>((done, reject) => {
+      child = spawn(command.command, command.args, { env, stdio: "inherit", windowsHide: true });
+      child.once("error", () => reject(new Error(`Could not start ${cli}. Check that it is installed and on PATH.`)));
+      child.once("exit", (code, signal) => {
+        if (interrupted || signal === "SIGINT" || code === 130) reject(new SetupCancelled());
+        else if (code === 0) done();
+        else reject(new Error(`${cli} did not finish successfully. Fix the error shown above, then try again.`));
+      });
     });
-  });
+  } finally {
+    process.removeListener("SIGINT", interrupt);
+  }
   resetPathCache();
 }
 
@@ -104,7 +117,7 @@ function rawObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-async function chooseModel(io: SetupIo, models: ModelCatalog): Promise<string> {
+async function chooseModel(io: SetupIo, models: ModelCatalog): Promise<ModelCatalog["options"][number]> {
   if (!models.options.length) throw new Error("This connection returned no models. Check the provider and try again.");
   let query = "";
   for (;;) {
@@ -112,11 +125,11 @@ async function chooseModel(io: SetupIo, models: ModelCatalog): Promise<string> {
     const preferred = matches.find((m) => m.id === models.default);
     const visible = (preferred ? [preferred, ...matches.filter((m) => m !== preferred)] : matches).slice(0, 20);
     const defaultIndex = visible.findIndex((m) => m.id === models.default);
-    const selected = await io.choose("Choose your model", [
+    const selected = await io.choose("Which model?", [
       ...visible.map((m) => m.label.trim() || m.id),
       "Search models…",
     ], defaultIndex < 0 ? undefined : defaultIndex);
-    if (selected < visible.length) return visible[selected]!.id;
+    if (selected < visible.length) return visible[selected]!;
     query = (await io.ask("Model name or part of its ID (Enter shows all): ")).trim();
   }
 }
@@ -152,52 +165,51 @@ const NATIVE: readonly NativeChoice[] = [
 ];
 
 const NATIVE_DRIVERS = new Set(NATIVE.map((n) => n.driver));
+const KEY_KEPT = `The key is kept as plaintext in this folder's config.json${process.platform === "win32" ? "" : ", which only you can read"}. Never share that file.`;
 
 async function connectNative(
   choice: NativeChoice, id: string, entry: InstanceConfig, io: SetupIo, deps: SetupDependencies,
 ): Promise<ModelCatalog> {
   const cli = typeof rawObject(entry.config).cli === "string" ? rawObject(entry.config).cli as string : choice.cli;
-  io.log("Connecting your account…");
-  io.log(choice.key
-    ? "Your API key goes only to this engine. Usage is billed to your API account."
-    : "Sign-in stays with your provider. Its account limits apply; OpenMausBot never asks for your password.");
-  if (choice.note) io.log(choice.note);
-  let state = await deps.inspect(id, entry);
+  const [name] = choice.label.split(" — ");
+  const look = () => io.working(`Looking for ${name}…`, () => deps.inspect(id, entry));
+  let state = await look();
   if (state.snapshot.state !== "available") {
     if (cli !== choice.cli) throw new Error("Your custom CLI path is unavailable. Fix that path in Settings before running setup again.");
-    if (!await io.confirm(`Install ${choice.cli} with npm install -g ${choice.pkg}?`, true)) throw new SetupCancelled();
+    if (!await io.confirm(`${name} is not on this computer. Install it with npm install -g ${choice.pkg}?`, true)) throw new SetupCancelled();
     await deps.runCli("npm", ["install", "-g", choice.pkg]);
-    state = await deps.inspect(id, entry);
-    if (state.snapshot.state !== "available") throw new Error(`${choice.cli} is still unavailable. Check the installation output and try again.`);
+    state = await look();
+    if (state.snapshot.state !== "available") throw new Error(`${name} is still unavailable. Check the installation output and try again.`);
   }
-  if (!state.snapshot.authenticated) {
+  const before = state.snapshot.authenticated;
+  if (!before) {
+    if (choice.note) io.log(choice.note);
     if (choice.key) {
-      io.log(`Create a key: ${choice.key.url}`);
+      io.log(`Its use is billed to your API account. Create a key: ${choice.key.url}`);
       const key = (await io.secret(`${choice.key.env} (hidden): `)).trim();
-      if (!key) throw new Error("An API key is required. Nothing was saved.");
+      if (!key) throw new Error("An API key is required.");
       entry.environment = { ...entry.environment, [choice.key.env]: key };
-      io.log("The key will be stored in your private config.json (plaintext, owner-only permissions on Unix). Never share this file.");
+      io.log(KEY_KEPT);
     } else {
       let args = [...(choice.login ?? [])];
       if (choice.id === "codex") {
-        const method = await io.choose("How would you like to sign in?", [
-          "Open a browser on this computer", "Use a device code (SSH / remote server)",
+        const method = await io.choose("How do you want to sign in?", [
+          "In a browser on this computer", "With a code, on another device — for SSH and servers",
         ], process.env.SSH_CONNECTION ? 1 : 0);
         if (method === 1) args = ["login", "--device-auth"];
       }
       if (args.includes("--device-auth")) io.log("Enable device-code login in ChatGPT security settings if your account requests it.");
+      io.log("You sign in with your provider, whose limits apply. MausBot never sees your password.");
       await deps.runCli(cli, args, entry.environment);
     }
-    state = await deps.inspect(id, entry);
+    state = await look();
     if (state.snapshot.state !== "available" || !state.snapshot.authenticated) {
-      throw new Error("Sign-in was not confirmed. Your OpenMausBot settings are unchanged; complete provider sign-in and try again.");
+      throw new Error(`Sign-in was not confirmed. Finish signing in to ${name}, then try again.`);
     }
-  } else {
-    io.log("Existing sign-in found — you do not need to sign in again.");
   }
   const update = state.snapshot.update;
   if (update) io.log(`${update.title}: ${update.command ?? update.message}`);
-  io.log("Sign-in confirmed. Model access is checked by the provider when you send your first message.");
+  io.log(`${before ? "You're signed in already" : "Signed in"}. The model itself is first used when you send a message.`);
   return state.models;
 }
 
@@ -208,30 +220,35 @@ export async function runSetup(
 ): Promise<boolean> {
   assertDataDir(options.dataDir);
   const lease = acquireDataDirLease(options.dataDir);
+  /** Something outside MausBot changed, and stays when setup is cancelled. */
+  let elsewhere = false;
+  const { runCli } = deps;
+  deps = { ...deps, runCli: async (...args) => {
+    await io.outside(() => runCli(...args));
+    elsewhere = true;
+  } };
   try {
     checkStoredConfig(options.dataDir);
     const cfg = loadConfig();
     const runtime = instanceConfigs(cfg);
     const existing = Object.entries(runtime).filter(([id, entry]) =>
       !!cfg.instances?.[id] && (NATIVE_DRIVERS.has(entry.driver) || entry.driver === "openai-compat") && entry.enabled !== false);
-    io.log("\nWelcome to OpenMausBot\n");
-    io.log("Let's connect your AI. Choose a provider, then a model.");
-    io.log("Existing bots and conversations stay untouched. Ctrl-C cancels.");
-    io.log("You can add integrations and change settings later.\n");
+    io.open(cfg.defaultModelSelection ? "MausBot setup" : "Welcome to MausBot");
+    if (cfg.defaultModelSelection) io.log("Your bots and conversations stay as they are.");
     const existingStart = NATIVE.length + 1;
     const existingDefault = existing.findIndex(([id]) => id === cfg.defaultModelSelection?.instanceId);
     const providerOptions = [
       ...NATIVE.map((n) => n.label),
-      "API key — OpenAI, OpenRouter, Groq or a compatible service (chat only)",
+      "API key — OpenAI, OpenRouter, Groq or compatible (chat only)",
       ...existing.map(([id, entry]) => `Use existing: ${entry.displayName ?? id}${id === cfg.defaultModelSelection?.instanceId ? " — current" : ""}`),
     ];
     let pick: number | undefined;
 
     let id: string;
     let entry: InstanceConfig;
-    let model: string;
+    let model: ModelCatalog["options"][number];
     for (;;) {
-      pick ??= await io.choose("Choose your AI connection", providerOptions, existingDefault < 0 ? 0 : existingDefault + existingStart);
+      pick ??= await io.choose("Which AI should your bots use?", providerOptions, existingDefault < 0 ? 0 : existingDefault + existingStart);
       const prior = pick >= existingStart ? existing[pick - existingStart] : undefined;
       const native = pick < NATIVE.length ? NATIVE[pick] : NATIVE.find((n) => n.driver === prior?.[1].driver);
       try {
@@ -247,9 +264,7 @@ export async function runSetup(
             default: saved?.instanceId === id ? saved.model : models.default,
           });
         } else {
-          io.log("Connect an API key");
-          io.log("API usage is billed separately from ChatGPT/Claude subscriptions.");
-          io.log("This connection supports chat and approved MCP tools when the model supports tool calling. Native computer use requires another engine.");
+          io.log("API use is billed separately from a ChatGPT or Claude subscription. Your bots can chat and use the tools you connect; working on a computer needs one of the other choices.");
           let url: string;
           let key: string;
           let label: string;
@@ -274,57 +289,53 @@ export async function runSetup(
             if (preset) io.log(`Create a key: ${preset.keyUrl}`);
             key = (await io.secret(`API key for ${url} (hidden): `)).trim();
           }
-          if (!key) throw new Error("An API key is required. Nothing was saved.");
-          io.log("Checking the model catalog…");
+          if (!key) throw new Error("An API key is required.");
           let models: ModelCatalog["options"];
-          try { models = await deps.models(url, key); }
+          try { models = await io.working("Reading the list of models…", () => deps.models(url, key)); }
           catch (error) {
             if (error instanceof SetupCancelled) throw error;
-            io.log(error instanceof Error ? error.message : "Could not load this model catalog.");
-            if (!await io.confirm("Enter an exact chat model ID and check it directly instead?", false)) throw error;
+            io.log(error instanceof Error ? error.message : "Could not load this model catalog.", "problem");
+            if (!await io.confirm("Type the ID of a chat model instead?", false)) throw error;
             const manual = (await io.ask("Chat model ID: ")).trim();
-            if (!manual) throw new Error("A model ID is required. Nothing was saved.");
+            if (!manual) throw new Error("A model ID is required.");
             models = [{ id: manual, label: manual }];
           }
           const previousModel = prior ? rawObject(prior[1].config).model : undefined;
           const preferredModel = cfg.defaultModelSelection?.instanceId === prior?.[0]
             ? cfg.defaultModelSelection?.model : previousModel;
-          io.log("Choose a chat model; image, audio and embedding-only models cannot reply here.");
+          io.log("Pick a chat model. Ones for images, audio or embeddings can't reply here.");
           model = await chooseModel(io, { default: typeof preferredModel === "string" ? preferredModel : "", options: models });
           if (!await io.confirm("Send one short test message? Your API provider may charge for this request.", true)) throw new SetupCancelled();
-          if (routingProvider) await deps.verify(url, key, model, routingProvider);
-          else await deps.verify(url, key, model);
+          await io.working("Waiting for the test reply…", () => (routingProvider ? deps.verify(url, key, model.id, routingProvider) : deps.verify(url, key, model.id)));
           io.log("Test reply received.");
           // API additions never change the URL or key behind an existing bot, and a new instance inherits no global overrides.
           id = reuse && prior ? prior[0] : `api-${randomUUID().slice(0, 8)}`;
           entry = reuse && prior
-            ? { ...cfg.instances![id]!, config: { ...rawObject(cfg.instances![id]!.config), model } }
-            : { driver: "openai-compat", displayName: label, config: { url, key, model, provider: routingProvider ?? "" } };
-          if (!reuse) io.log("The key will be stored in your private config.json (plaintext, owner-only permissions on Unix). Never share this file.");
+            ? { ...cfg.instances![id]!, config: { ...rawObject(cfg.instances![id]!.config), model: model.id } }
+            : { driver: "openai-compat", displayName: label, config: { url, key, model: model.id, provider: routingProvider ?? "" } };
+          if (!reuse) io.log(KEY_KEPT);
         }
         break;
       } catch (error) {
         if (error instanceof SetupCancelled) throw error;
-        io.log(error instanceof Error ? error.message : "This connection could not be set up.");
-        io.log("Your saved connection and model have not changed.");
-        const recovery = await io.choose("What would you like to do?", [
-          "Try this connection again", "Choose another connection or API key", "Cancel setup",
-        ], 0);
+        io.log(error instanceof Error ? error.message : "This connection could not be set up.", "problem");
+        io.log("Nothing was saved or changed.");
+        const recovery = await io.choose("What next?", ["Try again", "Choose another AI or key", "Cancel setup"], 0);
         if (recovery === 2) throw new SetupCancelled();
         if (recovery === 1) pick = undefined;
       }
     }
 
-    io.log(`\nDefault for new bots: ${entry.displayName ?? id} / ${model}`);
-    if (!await io.confirm("Save this setup?", true)) throw new SetupCancelled();
+    const using = `${entry.displayName ?? NATIVE.find((n) => n.driver === entry.driver)?.label.split(" — ")[0] ?? id} with ${model.label.trim() || model.id}`;
+    if (!await io.confirm(`Save ${using} for new bots?`, true)) throw new SetupCancelled();
     // An explicit fleet starts from an empty config's defaults, not instanceConfigs(cfg), whose env holds secrets.
     const instances = { ...(cfg.instances && Object.keys(cfg.instances).length ? cfg.instances : instanceConfigs({})), [id]: entry };
-    saveConfig({ instances, defaultModelSelection: { instanceId: id, model } });
-    io.log("\nSetup saved. Existing bots and conversations were not changed.");
+    saveConfig({ instances, defaultModelSelection: { instanceId: id, model: model.id } });
+    io.log(`Saved. New bots use ${using}.`);
     return true;
   } catch (error) {
     if (!(error instanceof SetupCancelled)) throw error;
-    io.log("\nSetup cancelled. No OpenMausBot settings were changed. Provider sign-ins or installs already completed are kept.");
+    io.close(`Setup cancelled. Nothing in MausBot was changed${elsewhere ? "; what you installed or signed in to stays" : ""}. ${commandFor(options)(loadConfig().defaultModelSelection ? "setup" : undefined)} starts it again.`);
     return false;
   } finally {
     lease.release();

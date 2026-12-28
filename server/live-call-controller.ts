@@ -5,6 +5,7 @@ import { LIVE_COPY, liveCardKind, liveStepLabel } from "../shared/live-approval.
 import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
+import { chatNotice } from "./chat-notices.ts";
 import { FISH_AGENT_VOICE } from "./live-fish.ts";
 import { cardPrompt, setupPrompt, VERBATIM_COPY } from "./live-call-copy.ts";
 import { closeOrphanSession } from "./live-call-parts.ts";
@@ -688,6 +689,9 @@ export class LiveCallController {
       if (started === "call") {
         if (message.queueId) call.queuedIds.delete(message.queueId);
         call.pendingCall.add(message.id);
+        if (message.steerUnconfirmed && message.callId === call.state.callId && !call.goodbye) {
+          this.append(call, "commentary", chatNotice("chat.notice.steerUnconfirmed"));
+        }
       } else if (started === "typed") call.typedTexts.set(message.id, message.text ?? "");
       this.noteStarted(call, message.id, started);
       return;

@@ -119,7 +119,7 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
   }
 
   function narrate(session) {
-    if (!speech || speech.busy() || voiceInUse()) return;
+    if (!speech || speech.busy() || voiceInUse() || voice?.missingExternal?.()) return;
     const file = path.join(session.dir, "narration.pcm");
     const narration = { file, recorded: null, ended: false, owner: null };
     narration.owner = {
@@ -132,7 +132,7 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
     session.narration = narration;
     void Promise.resolve(speech.micStatus?.()).then((mic) => {
       if (current !== session || state !== "recording" || narration.ended) { narration.ended = true; return; }
-      if (mic === "denied" || mic === "restricted" || speech.busy() || voiceInUse()) { narration.ended = true; return; }
+      if (mic === "denied" || mic === "restricted" || speech.busy() || voiceInUse() || voice?.missingExternal?.()) { narration.ended = true; return; }
       narration.started = true;
       speech.start(narration.owner, { record: file, recordOnly: true, recordLong: true });
     }, () => { narration.ended = true; });

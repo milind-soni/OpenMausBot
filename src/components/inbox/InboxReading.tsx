@@ -48,7 +48,7 @@ export function InboxReading({ view, row, now, position, onStep }: {
   const context = useAskContext(row);
   const kind = answerKindOf(row);
   const headline = headlineOf(row);
-  const words = ownWords(row);
+  const words = context.some((message) => message.id === row.origin?.messageId) ? null : ownWords(row);
   const said = context.filter((message) => message.text?.trim() !== words?.trim());
   const menu: SidebarMenuItem[] = [
     ...(row.origin || view.threadId ? [{ key: "open", label: t("inbox.action.openInChat"), icon: <ExternalLink size={16} />, onSelect: () => openInChat(row) }] : []),

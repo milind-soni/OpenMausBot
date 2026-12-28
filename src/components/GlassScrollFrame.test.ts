@@ -167,8 +167,12 @@ describe("Simple mode's floating chat header", () => {
   });
 
   it("frees the header's band while the header has faded, so the transcript runs up to the top edge", () => {
-    const freed = rule("[data-glass-frame]:has([data-chathead-faded]) .glass-scroller[data-top-fade]");
+    const freed = rule("[data-glass-frame][data-chathead-faded] .glass-scroller[data-top-fade]");
     expect(freed).toContain("--scroller-top-mask: linear-gradient(to bottom, transparent, #000 var(--top-fade))");
+  });
+
+  it("keeps the mask's variable off the rows, so freeing the band restyles the scroller alone", () => {
+    expect(rule("@property --scroller-top-mask")).toContain("inherits: false");
   });
 
   it("lets clicks between its controls through to the transcript", () => {

@@ -8,6 +8,7 @@ import {
   shownApprovalMode,
   simpleApprovalName,
 } from "@/lib/approval-mode-options";
+import { useBackLayer } from "@/hooks/use-back-layer";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { CALL_MODES, effectiveCallMode, useCallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
@@ -210,7 +211,7 @@ export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, c
     <span
       data-composer-plus
       className={cn(
-        "flex size-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-control hover:text-ink",
+        "flex size-8 items-center justify-center rounded-full bg-ink/[0.06] text-ink-secondary transition-colors hover:bg-ink/[0.1] hover:text-ink aria-expanded:text-ink touch:size-10 motion-reduce:transition-none",
         open && "bg-control text-ink",
       )}
     >
@@ -270,6 +271,7 @@ function ComposerMenu({ items, renderTrigger }: { items: SidebarMenuItem[]; rend
     setOpen(false);
     if (refocus) returnMenuFocus(triggerRef.current, press.last.current, menuRef.current);
   };
+  useBackLayer(open ? 1 : 0, () => close(true));
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {

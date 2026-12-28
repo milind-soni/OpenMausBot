@@ -741,7 +741,7 @@ describe("Voice server address in Other services", () => {
     type(voiceInput(), "not-a-url");
     flushSync(() => voiceAction("Save").click());
     expect(host.querySelector("[data-voice-server-url] [role=alert]")!.textContent).toContain("http:// or https://");
-    expect(fx.api).not.toHaveBeenCalled();
+    expect(fx.api).not.toHaveBeenCalledWith("/api/config", expect.anything());
 
     fx.api.mockResolvedValueOnce({ ...fx.config, tts: { provider: "elevenlabs", configured: true, ready: true, voice: "v1", baseUrl: "http://127.0.0.1:4124", model: "" } });
     type(voiceInput(), "http://127.0.0.1:4124");

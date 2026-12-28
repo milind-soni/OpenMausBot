@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PANE_TABS_PER_BROWSER } from "../../../electron/browser-pane-wire.mjs";
 import type { Backend, BackendCaps, OpenedBrowser, OpenRequest } from "../backends.ts";
 import { CdpBrowser } from "../cdp/browser.ts";
-import { browserRoot, profileHash, profileKind, workspaceId } from "../chrome/profile.ts";
+import { BRAVE_PROFILE, browserRoot, profileHash, profileKind, workspaceId } from "../chrome/profile.ts";
 import type { CookieSink } from "../cookies/importer.ts";
 import { paneSink } from "../cookies/sinks.ts";
 import { PaneUnavailable, type OpenedPanes, type PaneLink } from "./link.ts";
@@ -18,9 +18,14 @@ function marksDir(dataDir: string): string {
   return join(browserRoot(dataDir), "panes");
 }
 
+/** Panes are the app's own Chromium whichever browser is chosen, so a profile has one partition for both of its keys. */
+function paneHash(dataDir: string, key: string): string {
+  return profileHash(workspaceId(dataDir), key.endsWith(BRAVE_PROFILE) ? key.slice(0, -BRAVE_PROFILE.length) : key);
+}
+
 /** Sign-ins are the profile's own and never shared between data folders; a temporary profile's die with the app. */
 export function panePartition(dataDir: string, key: string, nonce = () => randomBytes(4).toString("hex")): string {
-  const hash = profileHash(workspaceId(dataDir), key);
+  const hash = paneHash(dataDir, key);
   return profileKind(key) === "temp" ? `omb-pane-${hash}-${nonce()}` : `persist:omb-pane-${hash}`;
 }
 
@@ -59,7 +64,7 @@ export class PaneBackend implements Backend {
   /** Whether this profile's panes ever opened in this data folder; reads only, so a never-used one writes nothing. */
   used(key: string): boolean {
     if (profileKind(key) === "temp" || !existsSync(marksDir(this.#dataDir))) return false;
-    return existsSync(join(marksDir(this.#dataDir), profileHash(workspaceId(this.#dataDir), key)));
+    return existsSync(join(marksDir(this.#dataDir), paneHash(this.#dataDir, key)));
   }
 
   async open(request: OpenRequest): Promise<OpenedBrowser> {
@@ -112,7 +117,7 @@ export class PaneBackend implements Backend {
   #mark(key: string): void {
     if (profileKind(key) === "temp") return;
     mkdirSync(marksDir(this.#dataDir), { recursive: true, mode: 0o700 });
-    writeFileSync(join(marksDir(this.#dataDir), profileHash(workspaceId(this.#dataDir), key)), "");
+    writeFileSync(join(marksDir(this.#dataDir), paneHash(this.#dataDir, key)), "");
   }
 
   /** An imported sign-in, into the profile's partition; marked, so deleting the bot erases it as well. */
@@ -127,6 +132,6 @@ export class PaneBackend implements Backend {
   erase(key: string): void {
     if (!this.used(key)) return;
     this.#link.erase(panePartition(this.#dataDir, key));
-    rmSync(join(marksDir(this.#dataDir), profileHash(workspaceId(this.#dataDir), key)), { force: true });
+    rmSync(join(marksDir(this.#dataDir), paneHash(this.#dataDir, key)), { force: true });
   }
 }

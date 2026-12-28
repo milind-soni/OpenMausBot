@@ -47,7 +47,8 @@ function place(call: Call, home: () => string) {
   const count = async () => (await call("GET", "/api/inbox/count")).body.count as number;
   const listed = async () => (await inbox()).rows.filter((row) => row.tab !== "done");
   const notes = async () => ((await call("GET", "/api/notifications")).body.notifications ?? []) as Note[];
-  const messages = async (threadId: string) => ((await call("GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages ?? []) as Array<{ id: string; role: string; kind: string; text?: string; at: number; card?: Card; inbox?: unknown }>;
+  const messages = async (threadId: string) => ((await call("GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages ?? []) as Array<{ id: string; role: string; kind: string; text?: string; at: number; card?: Card; inbox?: unknown;
+    tool?: { name: string }; threadRef?: { botId: string; threadId: string; questionRequestId?: string } }>;
   const bot = async (name: string) => {
     const created = await call("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -175,6 +176,8 @@ describe.each([
     const h = here();
     const mira = await h.bot(`Mira ${role}`);
     const eli = await h.bot(`Ori ${role}`);
+    const call = role === "desktop" ? fx.local : fx.onCloud;
+    expect((await call("PATCH", `/api/bots/${mira.id}`, { chiefOfStaff: true })).status).toBe(200);
     h.script(mira.id,
       { key: "W1", match: ["W1-GO"], steps: [{ arguments: { bot_ids: [eli.id], message: "W1-BRIEF: pick the page." } }], reply: "W1: handed on" },
       { key: "W1-DONE", match: ["Your downstream room requests have settled.", "W1-GO"], reply: "W1-DONE" });
@@ -184,10 +187,12 @@ describe.each([
     const row = (await h.listed()).find((one) => one.from.name === eli.name && one.kind === "ask")!;
     expect(row.workingFor?.name).toBe(mira.name);
     expect(row.origin?.botId).toBe(eli.id);
-    const call = role === "desktop" ? fx.local : fx.onCloud;
+    const link = async () => (await h.messages(mira.threadId)).find((line) => line.threadRef?.questionRequestId !== undefined);
+    expect((await link())?.threadRef, "a Chief's chat names the question, so the person can answer it there").toMatchObject({ botId: eli.id, threadId: row.origin!.threadId, questionRequestId: row.card!.requestId });
     expect((await call("POST", `/api/threads/${row.origin!.threadId}/respond`, { requestId: row.card!.requestId, behavior: "answer", message: "Home" })).status).toBe(200);
     await until(async () => (await h.messages(row.origin!.threadId)).some((line) => line.text === "W1-E: Home"), "the work to go on");
     expect((await h.listed()).some((one) => one.id === row.id)).toBe(false);
+    expect((await link())?.tool?.name, "its line there no longer waits").not.toContain("Waiting on");
     // Eli's finished work for Mira files no line of its own: Mira's summary to the person is the one news line; reading it clears it.
     const results = async () => (await h.listed()).filter((one) => one.kind === "result" && (one.from.name === mira.name || one.from.name === eli.name));
     await until(async () => (await results()).some((one) => one.from.name === mira.name), "Mira's summary in the inbox");
@@ -197,6 +202,7 @@ describe.each([
     expect(news[0]!.unread).toBe(true);
     expect((await call("POST", `/api/inbox/${news[0]!.id}/read`)).status).toBe(200);
     expect(await h.count()).toBe(0);
+    expect((await call("PATCH", `/api/bots/${mira.id}`, { chiefOfStaff: false })).status).toBe(200);
   }, hostTimeout(180_000));
 
   it("clears news once it is read, and keeps it listed until it is done", async () => {

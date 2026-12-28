@@ -176,7 +176,7 @@ function ConversationTaskPicker({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (e.target instanceof Element && e.target.closest("[data-thread-overlay]")) return;
       if (renaming) return;
       if (dismissTimer.current) {

@@ -242,7 +242,7 @@ export function prepareWidgetPress(
     settle: (queueId) => {
       // Read again: two requests for one press can both get here, and the bot may have replaced the tree meanwhile.
       const current = stored();
-      if (retry || !tone || !current || current.settled) return;
+      if (retry || !tone || !current || current.settled || (current.rev ?? 0) !== (payload.rev ?? 0)) return;
       const settled: WidgetSettled = { ref, label, tone, at: Date.now(), ...(sendId ? { sendId } : {}), ...sent, ...(queueId ? { queueId } : {}) };
       store.patchMessage(threadId, messageId, { widget: { ...current, settled } });
     },

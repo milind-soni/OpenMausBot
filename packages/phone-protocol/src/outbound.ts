@@ -58,6 +58,17 @@ export const KNOWN_READ_SLUGS: ReadonlySet<string> = new Set([
   "GOOGLECALENDAR_LIST_CALENDARS",
 ]);
 
+/** The words of an action, as upper-case tokens: the camel-case break, the upper case, and the words themselves.
+ * A `mcp__<server>__<tool>` name's action is its tool part, tokenized whole — the bare-name branch below drops a
+ * leading word only for a built-in's own name, where that word names the family and not the verb. */
+function actionWords(action: string): string[] {
+  return action
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toUpperCase()
+    .split(/[^A-Z0-9]+/)
+    .filter(Boolean);
+}
+
 /** The action part of a tool name, as upper-case word tokens. Composio's
  * TOOLKIT_ACTION drops its toolkit; an MCP server's mcp__server__action
  * drops its server; a bare built-in like Bash stays as it is. */
@@ -80,11 +91,7 @@ function actionTokens(name: string): string[] {
     const start = name.startsWith("_") ? 1 : 0;
     action = name.slice(name.indexOf("_", start) + 1);
   }
-  return action
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .toUpperCase()
-    .split(/[^A-Z0-9]+/)
-    .filter(Boolean);
+  return actionWords(action);
 }
 
 /** Does the tool name describe a read-only action? This is deliberately
@@ -122,6 +129,25 @@ export function isOutboundTool(name: string, summary?: string): boolean {
   const tokens = actionTokens(resolved);
   if (tokens.length === 0) return false;
   if (isReadOnlyTool(resolved)) return false;
+  if (tokens.some((token) => SEND_VERBS.has(token))) return true;
+  if (tokens.includes("DRAFT")) return false;
+  return tokens.some((token) => CREATE_VERBS.has(token)) && tokens.some((token) => SENT_NOUNS.has(token));
+}
+
+/** The same check as `isOutboundTool` for a tool whose MCP server boundary is already known — a flattened or
+ * summary-resolved report matched against the turn's mountable inventory. The boundary is never re-derived, so a
+ * `__` inside the server name (a legal MCP_NAME character pair) cannot leak its verbs into the action. */
+export function isOutboundMcpTool(server: string, tool: string): boolean {
+  if (tool === "COMPOSIO_PROXY_EXECUTE" || tool.endsWith("_COMPOSIO_PROXY_EXECUTE")
+    || tool === "invoke_api_endpoint" || tool.endsWith("_invoke_api_endpoint")) return true;
+  if (server === "agents" && /^x_(?:search|user_posts|post|profile)$/.test(tool)) return false;
+  // The action of an `mcp__<server>__<tool>` name is its tool part: the server's own `__` is never re-derived from
+  // it, and the tool keeps every word of its own name — a bare ALL-CAPS tool name would lose its leading word.
+  const action = tool.split("__").join("_");
+  const tokens = isConnectedAppsServer(server) ? actionTokens(action) : actionWords(action);
+  if (tokens.length === 0) return false;
+  if (isConnectedAppsServer(server) && KNOWN_READ_SLUGS.has(tool)) return false;
+  if (READ_VERBS.has(tokens[0]!)) return false;
   if (tokens.some((token) => SEND_VERBS.has(token))) return true;
   if (tokens.includes("DRAFT")) return false;
   return tokens.some((token) => CREATE_VERBS.has(token)) && tokens.some((token) => SENT_NOUNS.has(token));

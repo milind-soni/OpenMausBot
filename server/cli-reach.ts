@@ -1,11 +1,22 @@
 // How other devices reach a server `openmausbot serve` started, and the lines that say so. A route is chosen by a flag
 // (or the saved setup); the link always uses the first one in ROUTE_ORDER.
 import { allowedServerOrigin, isLoopbackHost } from "../electron/server-address.mjs";
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 import { reachableAddresses, type ReachableAddresses } from "./lan-address.ts";
 
 export type Route = "public-url" | "domain" | "tunnel" | "tailscale" | "lan";
 
 const DESCRIPTOR = "/.well-known/openmausbot/environment";
+const MAX_DESCRIPTOR_BYTES = 64 * 1024;
+
+/** A descriptor is a few hundred bytes: a failed answer, one that announces more, or one that is no JSON reads as null. */
+async function descriptorOf(response: Response): Promise<{ environmentId?: unknown } | null> {
+  if (!response.ok || Number(response.headers.get("content-length")) > MAX_DESCRIPTOR_BYTES) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
+  return await readBoundedJson(response, MAX_DESCRIPTOR_BYTES).catch(() => null) as { environmentId?: unknown } | null;
+}
 
 /** `--public-url`: https anywhere, or http on a private network; never plain http on the open internet. */
 export function publicUrlProblem(url: string): string | null {
@@ -33,10 +44,10 @@ export type ReachCheck = { ok: true; at: number } | { ok: false; kind: "other-se
 /** Whether `origin` answers with this server's own descriptor; never sends a code or a credential. */
 export async function checkReach(port: number, origin: string, fetchImpl: typeof fetch = fetch, now = Date.now): Promise<ReachCheck> {
   try {
-    const local = await (await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) })).json() as { environmentId?: unknown };
+    const local = await descriptorOf(await fetchImpl(`http://127.0.0.1:${port}${DESCRIPTOR}`, { signal: AbortSignal.timeout(3_000) }));
+    if (typeof local?.environmentId !== "string") return { ok: false, kind: "unreachable", reason: "this server didn't answer" };
     const response = await fetchImpl(`${origin}${DESCRIPTOR}`, { signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store" });
-    const remote = await response.json().catch(() => null) as { environmentId?: unknown } | null;
-    if (typeof local.environmentId !== "string") return { ok: false, kind: "unreachable", reason: "this server didn't answer" };
+    const remote = await descriptorOf(response);
     if (remote?.environmentId === local.environmentId) return { ok: true, at: now() };
     return remote?.environmentId ? { ok: false, kind: "other-server" } : { ok: false, kind: "unreachable", reason: `HTTP ${response.status}` };
   } catch (error) {

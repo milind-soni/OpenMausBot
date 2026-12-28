@@ -39,6 +39,7 @@ const BOT: ReadonlyArray<readonly [family: string, methods: readonly Method[], r
   ["conversations", ALL, `/(?:tasks/${ID}/(?:title|forks|share)|tasks/delete|threads/follow-model|projects/order|prepared-tasks/${ID})`],
   ["conversations", ["POST"], `/(?:messages|messages/${ID}/edit|active-branch|always-allow|read|interrupt|queue/${ID}/steer|cards/${ID})`],
   ["conversations", ["DELETE"], `/queue/${ID}`],
+  ["conversations", ["PATCH"], "/queue/reorder"],
   ["conversations", ALL, `/(?:apps/${ID}/${ID}|connector-cards/${ID}(?:/(?:dismiss|status))?|secret-cards/${ID}(?:/save)?|sign-in-cards/${ID}/${ID}|saved-steps(?:/${NAME})?)`],
   // Its memory and skills, and the library of everything it made.
   ["memory", ALL, `/memory(?:/(?:mine|capacity|file|journal|journal/${ID}/revert|reviewed|team|team/${ID}|thread/${ID}|tidy|upkeep|topics/${NAME}))?`],

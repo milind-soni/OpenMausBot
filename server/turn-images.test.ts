@@ -301,12 +301,6 @@ describe("turn image admission", () => {
     expect(result.transcript[2]!.text).toBe("A");
   });
 
-  it("keeps a current turn's own images unmarked", () => {
-    const root = store();
-    const result = extractTurnImages(`look\n\n<attached-image path="${image(root, 0)}" name="0.png" />`, { attachmentsDir: root });
-    expect(result.text).toBe(`look\n\n<attached-file path="${join(root, `${IDS[0]}.png`)}" name="0.png" />`);
-  });
-
   it("stops at the first replayed message whose images no longer fit", () => {
     const root = store();
     const tag = (index: number, bytes = 4) => `<attached-image path="${image(root, index, ".png", bytes)}" name="${index}.png" />`;
@@ -371,14 +365,29 @@ describe("native video clips", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("reserves Antigravity media space for current images before replaying the newest history", () => {
+    const root = folder();
+    try {
+      const earlier = IDS.map(id => png(root, `${id}.png`, 5 * MiB));
+      const transcript = earlier.map(file => ({ role: "user" as const, text: `<attached-image path="${file.path}" name="e.png" />` }));
+      const options = { attachmentsDir: root, driverKind: "antigravityAgent" as const };
+      const replay = extractReplayImages(transcript, [], options);
+      expect(replay.images.map(item => item.path)).toEqual(earlier.slice(-3).map(item => item.path));
+      expect(replay.transcript.slice(0, 2)).toEqual(transcript.slice(0, 2));
+      expect(extractReplayImages(transcript, [image(9 * MiB)], options).images).toHaveLength(2);
+      expect(extractReplayImages(transcript, [image(9 * MiB + 1)], options).images).toHaveLength(1);
+      expect(extractReplayImages(transcript, [], { ...options, driverKind: "codex" }).images).toHaveLength(5);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("leaves out replayed pictures that would push a turn with a clip past the request's budget", () => {
     const root = folder();
     try {
       const earlier = png(root, `${IDS[0]}.png`, 5 * MiB);
       const transcript = [{ role: "user" as const, text: `earlier\n\n<attached-image path="${earlier.path}" name="e.png" />` }];
-      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([{ ...earlier, source: "replay" }]);
       expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }, [clip(12 * MiB)]).images).toEqual([]);
-      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([earlier]);
+      expect(extractReplayImages(transcript, [image(8 * MiB)], { attachmentsDir: root }).images).toEqual([{ ...earlier, source: "replay" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

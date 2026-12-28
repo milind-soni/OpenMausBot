@@ -155,6 +155,13 @@ describe("buildTurnDigest", () => {
     expect(renderDigest(d)).not.toMatch(loneSurrogate);
   });
 
+  it("drops a teammate-report envelope the reply opens with", () => {
+    const envelope = '{"bot":"Atlas","task":"Check the export","status":"completed","result":"3 rows. Then stop."}';
+    const d = buildTurnDigest({ ...base, activities: [], memory: [], reply: `${envelope}\nThe export looks fine.` });
+    expect(d.reply).toBe("The export looks fine.");
+    expect(renderDigest(d)).not.toContain(envelope);
+  });
+
   it("masks a credential the reply repeats, as the stored reply is masked", () => {
     const secret = `${"whsec" + "_"}${"a1B2c3D4".repeat(5)}`;
     const d = buildTurnDigest({ ...base, activities: [], memory: [], reply: `Connected the watcher to http://127.0.0.1:8800/hooks/wh_abc/${secret}. Done.` });
@@ -236,6 +243,12 @@ describe("digestPromptLine", () => {
     expect(line.startsWith("[What Dev did in an earlier turn:")).toBe(true);
     expect(line.endsWith("]")).toBe(true);
     expect(line).not.toContain("\n");
+  });
+
+  it("tells the bot that a turn failed, but not why where an outside caller could have it repeated", () => {
+    const failed: TurnDigest = { ...base, tools: [], memory: [], reply: "", error: "OpenAI HTTP 401: Incorrect API key provided: sk-fixt**-key" };
+    expect(digestPromptLine(failed, "Dev")).toContain("turn failed: OpenAI HTTP 401: Incorrect API key");
+    expect(digestPromptLine(failed, "Dev", true)).toMatch(/^\[What Dev did in an earlier turn: · turn failed: the cause is not shown here · /);
   });
 });
 

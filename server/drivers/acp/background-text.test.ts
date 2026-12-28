@@ -15,7 +15,7 @@ import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
+const ENV_KEYS = ["FAKE_ACP_MODE", "FAKE_ACP_DUMP", "FAKE_ACP_TEXT_REPLY", "FAKE_ACP_TEXT_USAGE", "FAKE_ACP_MODELS", "FAKE_ACP_SESSION_MODELS", "FAKE_ACP_MODEL_STICKS", "FAKE_ACP_VARIANTS", "FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_CONFIG_UPDATES", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_EXPECTED_API_KEY"];
 
 describe("ACP memory one-shot (generateMemoryText)", () => {
   let instance: ProviderInstance | undefined;
@@ -56,6 +56,20 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
     expect(session.cwd).toMatch(/omb-acp-memory-/);
     expect(existsSync(session.cwd)).toBe(false);
     expect(usage).toEqual([expect.objectContaining({ input: 12, output: 4 })]);
+  });
+
+  it.each([
+    ["beside the input", { inputTokens: 5030, outputTokens: 3, cachedReadTokens: 152960, totalTokens: 157993 }, { input: 157990, output: 3, cachedInput: 152960 }],
+    ["inside the input", { inputTokens: 1000, outputTokens: 10, cachedReadTokens: 800, totalTokens: 1010 }, { input: 1000, output: 10, cachedInput: 800 }],
+    ["not at all", { inputTokens: 900, outputTokens: 20, totalTokens: 920 }, { input: 900, output: 20 }],
+    ["with overflowing cache reads", { inputTokens: 1e308, outputTokens: 10, cachedReadTokens: 1e308 }, { input: 1e308, output: 10 }],
+    ["with no input count", { outputTokens: 20, cachedReadTokens: 800 }, { output: 20 }],
+  ])("books cache reads the agent reports %s", async (_name, reported, booked) => {
+    process.env.FAKE_ACP_TEXT_REPLY = "[]";
+    process.env.FAKE_ACP_TEXT_USAGE = JSON.stringify(reported);
+    const usage: TextGenerationUsage[] = [];
+    await (await create(GeminiAgentDriver)).generateMemoryText!("prompt", { onUsage: (row) => usage.push(row) });
+    expect(usage).toEqual([{ model: usage[0]?.model, ...booked }]);
   });
 
   it("runs in the interactive mode even on an instance set to full auto", async () => {
@@ -157,11 +171,91 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       expect(promptedModels()).toEqual(["m-default"]);
     });
 
+    it("declines a meeting before sending it to an unselected model", async () => {
+      const engine = await create(createAcpDriver(support));
+      await expect(engine.generateMemoryText!("private meeting", { model: "m-gone", requireModel: true })).rejects.toThrow(/m-gone/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    it("does not silently substitute the default if a meeting model can no longer be resolved", async () => {
+      const engine = await create(createAcpDriver({ ...support, resolveTurnModel: () => { throw new Error("removed"); } }));
+      await expect(engine.generateMemoryText!("private meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/m-bot/);
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
     it("stops before the prompt when the session stays on another model after the switch", async () => {
       process.env.FAKE_ACP_MODEL_STICKS = "1";
       const engine = await create(createAcpDriver(support));
       await expect(engine.generateMemoryText!("prompt", { fallback: { model: "m-bot", refused: new Set<string>(), onRefused: () => {} } })).rejects.toThrow("did not switch to m-bot (still m-default)");
       expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+    });
+
+    describe("from ACP's older models list", () => {
+      const legacy = { ...support, selectModel: { configId: "model", allowLegacy: true } };
+      const switches = () => JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, "utf8")).map((call: { method: string; params: { modelId?: string } }) => [call.method, call.params.modelId]);
+      beforeEach(() => {
+        delete process.env.FAKE_ACP_MODELS;
+        process.env.FAKE_ACP_SESSION_MODELS = "m-default,m-bot";
+      });
+
+      it("switches a meeting to the bot's model and books it there", async () => {
+        const usage: TextGenerationUsage[] = [];
+        await (await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true, onUsage: (row) => usage.push(row) });
+        expect(switches()).toEqual([["session/set_model", "m-bot"]]);
+        expect(usage).toEqual([expect.objectContaining({ model: "m-bot" })]);
+      });
+
+      it("declines a meeting when the model is not listed, or the engine refuses the switch or takes no such request", async () => {
+        await expect((await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-gone", requireModel: true })).rejects.toThrow(/m-gone is unavailable/);
+        await instance!.dispose();
+        await expect((await create(createAcpDriver(support))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/m-bot is unavailable/);
+        expect(existsSync(`${process.env.FAKE_ACP_DUMP}.config.json`)).toBe(false);
+        await instance!.dispose();
+        process.env.FAKE_ACP_MODE = "set-model-internal-error";
+        await expect((await create(createAcpDriver(legacy))).generateMemoryText!("meeting", { model: "m-bot", requireModel: true })).rejects.toThrow(/model switch failed/);
+      });
+    });
+
+    describe("with reasoning levels per model", () => {
+      const levels = { ...support, modelVariants: true };
+      const ranOn = () => JSON.parse(readFileSync(`${process.env.FAKE_ACP_DUMP}.selection.json`, "utf8"));
+      beforeEach(() => {
+        process.env.FAKE_ACP_VARIANTS = JSON.stringify({ "m-bot": { id: "effort", currentValue: "high", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] } });
+      });
+
+      it("runs on the level picked for the bot's model", async () => {
+        const engine = await create(createAcpDriver(levels));
+        await engine.generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "low" });
+      });
+
+      it.each([["session/new", "m-default"], ["model", "m-bot"]])("goes by the levels sent right behind the answer to %s, not the ones in it", async (after, model) => {
+        const effort = (...ids: string[]) => ({ id: "effort", currentValue: "low", options: ids.map((value) => ({ value, name: value })) });
+        process.env.FAKE_ACP_VARIANTS = JSON.stringify({ [model]: effort("low", "high") });
+        process.env.FAKE_ACP_CONFIG_UPDATES = JSON.stringify([{ after, configOptions: [{ type: "select", ...effort("low") }] }]);
+        const engine = await create(createAcpDriver(levels));
+        await expect(engine.generateMemoryText!("meeting", { model, variant: "high", requireModel: true })).rejects.toThrow(`${model} (high) is unavailable`);
+      });
+
+      it("picks the level once the engine's own setup has picked the model", async () => {
+        const engine = await create(createAcpDriver({
+          ...levels, selectModel: undefined,
+          configureSession: async ({ request, sessionId, turn }) => { await request("session/set_config_option", { sessionId, configId: "model", value: turn.model }); },
+        }));
+        await engine.generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "low" });
+      });
+
+      it("declines a meeting when the level is gone or does not take, and leaves other work on the model's own", async () => {
+        const engine = await create(createAcpDriver(levels));
+        await expect(engine.generateMemoryText!("meeting", { model: "m-bot", variant: "max", requireModel: true })).rejects.toThrow(/m-bot \(max\) is unavailable/);
+        process.env.FAKE_ACP_VARIANT_STICKS = "1";
+        await engine.dispose();
+        await expect((await create(createAcpDriver(levels))).generateMemoryText!("meeting", { model: "m-bot", variant: "low", requireModel: true })).rejects.toThrow("did not switch to low (still high)");
+        expect(existsSync(`${process.env.FAKE_ACP_DUMP}.prompts.jsonl`)).toBe(false);
+        await instance!.generateMemoryText!("memory", { model: "m-bot", variant: "max" });
+        expect(ranOn()).toMatchObject({ model: "m-bot", variant: "high" });
+      });
     });
 
     it("sends authenticate with its _meta before the one-shot session/new", async () => {
@@ -269,6 +363,28 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       await (await create(GeminiAgentDriver)).generateMemoryText!("prompt", { model: "omni-combo-fast", fallback: botModel("omni-combo-fast") });
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).not.toContain("-m");
+    });
+
+    it("passes the chosen Gemini model on the same command line as a normal turn for meetings", async () => {
+      await (await create(GeminiAgentDriver)).generateMemoryText!("prompt", { model: "gemini-2.5-pro", requireModel: true });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv.slice(-2)).toEqual(["-m", "gemini-2.5-pro"]);
+    });
+
+    it("gives a meeting the engine's own id for its model, and declines when there is none", async () => {
+      const support = (resolveTurnModel: AcpSupport["resolveTurnModel"]): AcpSupport => ({
+        driverKind: "resolved-model-test", displayName: "Resolved model", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },
+        defaultCli: FAKE_CLI, nativeSource: "resolved-model-test.acp", loginNote: "sign in",
+        spawnArgs: (_c, turn) => (turn.model ? ["-m", turn.model] : []),
+        pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true, resolveTurnModel,
+      });
+      const engine = await create(createAcpDriver(support((model) => model?.replace("omlx::", "custom:"))));
+      await engine.generateMemoryText!("meeting", { model: "omlx::local-model", requireModel: true });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv.slice(-2)).toEqual(["-m", "custom:local-model"]);
+      await engine.dispose();
+      await expect((await create(createAcpDriver(support(() => { throw new Error("removed"); })))).generateMemoryText!("meeting", { model: "omlx::gone", requireModel: true }))
+        .rejects.toThrow(/omlx::gone is unavailable/);
     });
 
     it("ignores a throwing oneShotModel hook and falls back to the stock turn", async () => {

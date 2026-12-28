@@ -55,7 +55,7 @@ export const FAKE_MCP_SERVER = join(SERVER_DIR, "testing", "fake-mcp-server.ts")
 // Picked, not reserved: useIndexServer() picks again when another process already listens there.
 export let PORT = workerPort(18800, 10_000);
 export let BASE = `http://127.0.0.1:${PORT}`;
-export let WEBHOOK_PORT = workerPort(39000, 10_000);
+export let WEBHOOK_PORT = workerPort(28800, 3_900);
 export let WEBHOOK_BASE = `http://127.0.0.1:${WEBHOOK_PORT}`;
 export const TEST_CAPABILITY_KEY = "index-fixture-internal-capability";
 
@@ -405,7 +405,7 @@ export const statusWithHeaders = (headers: Record<string, string>): Promise<numb
  * adopts every new section. When this suite was one file, an early test (a team-goal lead in index.test.ts) moved the
  * Chief role to a bot it then deleted, and every later test ran with no Chief. Each file starts that way too, unless it
  * asks for the starter as it comes (`starterChief`), as index.test.ts does since that test is its own. */
-export function useIndexServer(options: { starterChief?: boolean } = {}): void {
+export function useIndexServer(options: { starterChief?: boolean; hooks?: string[] } = {}): void {
   beforeAll(async () => {
     home = mkdtempSync(join(tmpdir(), "omb-api-test-"));
     writeFileSync(join(home, "fake-agent-browser"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -1282,7 +1282,7 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
       }, Object.getOwnPropertyDescriptors(read));
       syncBuiltinESMExports();
     `)}`;
-    const start = () => spawn(process.execPath, ["--import", browserPrelude, join(SERVER_DIR, "index.ts")], {
+    const start = () => spawn(process.execPath, ["--import", browserPrelude, ...["exit-with-parent.mjs", ...(options.hooks ?? [])].flatMap((hook) => ["--import", pathToFileURL(join(SERVER_DIR, "testing", hook)).href]), join(SERVER_DIR, "index.ts")], {
       cwd: ROOT,
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
@@ -1332,7 +1332,7 @@ export function useIndexServer(options: { starterChief?: boolean } = {}): void {
       child = start();
       child.stderr!.on("data", (c) => (stderr += c));
       // A guard against a hung boot (one that crashed exits and is seen at once): a cold Windows start can pass 20 s.
-      const deadline = Date.now() + hostTimeout(20_000);
+      const deadline = Date.now() + hostTimeout(options.hooks?.length ? 60_000 : 20_000);
       let up = false;
       while (!up) {
         try {

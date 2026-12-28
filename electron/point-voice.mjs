@@ -68,7 +68,7 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
   /** A trail began: record from now, unless the mic is someone else's or there is no model to hear it. */
   function trailStarted(at, startedAt) {
     if (closed || !voice.available() || hold || speech.busy() || voiceInUse()) return;
-    if (!voice.ref() && voice.models.chosen()) return;
+    if (voice.missingExternal?.() || (!voice.ref() && voice.models.chosen())) return;
     const current = { file: voice.newFile(), startedAt, recorded: null, capture: undefined, ended: false, dropped: false, installing: null, settled: false };
     current.owner = {
       transcript: () => {},
@@ -91,7 +91,7 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
         return;
       }
       // The wait for the answer may have let dictation or a call take the mic.
-      if (speech.busy() || voiceInUse()) { drop(); return; }
+      if (speech.busy() || voiceInUse() || voice.missingExternal?.()) { drop(); return; }
       if (!voice.ref() && mic === "authorized") current.installing = firstUse();
       voice.warm();
       // The helper that owns the mic also closes it when the keys are let go, whatever Electron hears.

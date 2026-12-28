@@ -226,6 +226,10 @@ export const BROWSER_ROOTS = ["/opt/openmausbot-browser", "/opt/google/chrome"] 
 /** Folders the box always has its own copy of, so no setting may put the host's back. */
 const PRIVATE_INSIDE = ["/tmp", "/var/tmp", "/run", "/dev", "/proc"];
 
+export function privateBoxPath(path: string): boolean {
+  return PRIVATE_INSIDE.some((base) => under(path, base));
+}
+
 function assertReadOnlySource(source: string): void {
   try {
     const stat = statSync(source);
@@ -318,7 +322,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   for (const name of PATH_ENV_NAMES) {
     const value = request.env[name];
     // A temp folder stays the box's own private one; anything else the engine writes is put back.
-    if (!value || !isAbsolute(value) || covered(resolve(value)) || PRIVATE_INSIDE.some((base) => under(resolve(value), base))) continue;
+    if (!value || !isAbsolute(value) || covered(resolve(value)) || privateBoxPath(resolve(value))) continue;
     if (request.configured && (under(resolve(value), dataDir) || under(dataDir, resolve(value))) && !ownFolders.some((folder) => under(resolve(value), folder))) continue;
     rw(resolve(value));
   }

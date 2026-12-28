@@ -43,6 +43,9 @@ type Stdio = Extract<AcpMcpServer, { command: string }>;
 const valueOf = (env: Env, name: string) => env.find((entry) => entry.name === name)?.value;
 
 export interface SessionBudgetOptions {
+  /** The turn owns the estimates even when no descriptor advertises a bot ID. */
+  botId?: string;
+  selection?: string;
   env?: NodeJS.ProcessEnv;
   /** Where relays record the lists they relay. */
   recordsDir?: string;
@@ -82,12 +85,15 @@ export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, o
   const log = options.log ?? ((line: string) => console.warn(line));
   if (env[SESSION_TOOL_BUDGET_ENV] === "0") return withSessionToolShares(servers, budget, log);
   const recordsDir = options.recordsDir ?? join(DATA_DIR, "tool-list-records");
-  const botId = servers.map((server) => ("command" in server ? valueOf(server.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
+  const botId = options.botId ?? servers.map((server) => ("command" in server ? valueOf(server.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
   const planned: Planned[] = servers.map((server) => {
     const own = ownServerToolList(server);
     if (own) return { server, kind: "own", tools: own };
     if (!("command" in server) || !server.args.some((arg) => RELAY.test(arg))) return { server, kind: "other" };
-    const record = toolListRecordPath(recordsDir, botId, server.name);
+    // Size the catalog this session can actually see. Never reuse a capped or restricted estimate after lifting
+    // the restriction, or an old unscoped estimate left by an earlier planner.
+    const key = JSON.stringify([server.name, options.selection, valueOf(server.env, "OMB_TOOL_LIMIT"), valueOf(server.env, "OMB_TOOL_SCHEMA_PROFILE")]);
+    const record = toolListRecordPath(recordsDir, botId, key);
     const gated = gatedOwnList(server);
     return { server, kind: "relay", tools: readRecordedToolList(record) ?? gated ?? UNKNOWN_LIST_RESERVE, record, gatedOwn: gated !== null };
   });

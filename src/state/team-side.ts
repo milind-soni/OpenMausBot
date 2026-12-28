@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { accessFromVisibility, type BotAccess } from "../../shared/bot-access";
 import { botOwner } from "../../shared/bot-owner";
 import type { BotVisibility } from "../../shared/wire";
+import { isNewChatThread } from "./new-chat";
 import { onTeamChats, ownChatOf, ownChatStarted, teamChats, type TeamChats } from "./team-chats";
 
 export type TeamSide = "me" | "team";
@@ -21,7 +22,8 @@ type SideGroup = { id: string; unread?: boolean };
  * "only you" over a composer whose words others can read.
  */
 export function sideOfThread(bot: Pick<SideBot, "tasks" | "defaultBot">, threadId: string): TeamSide {
-  if (bot.defaultBot?.person) return "me";
+  // A blank new chat becomes a conversation through the private new-conversation route at its first send.
+  if (bot.defaultBot?.person || isNewChatThread(threadId)) return "me";
   const task = bot.tasks?.find((candidate) => candidate.threadId === threadId);
   return task?.sharedChat !== true && (task?.private === true || (ownChatStarted(threadId) && task?.shared !== true)) ? "me" : "team";
 }
@@ -125,20 +127,20 @@ export function savedTeamSide(team: TeamChats | null = teamChats(), storage: Sid
 
 /** The side the sidebar shows: the one this page moved to, else the one the person last chose. */
 export function teamSide(team: TeamChats | null = teamChats(), storage: SideStorage | null = deviceStorage()): TeamSide {
-  if (!team) return "me";
+  if (!team || team.oneList) return "me";
   return shown?.page === pageOf(team) ? shown.side : savedTeamSide(team, storage);
 }
 
 /** Shows a side without keeping it: for a conversation that came on screen without the person asking for it. */
 export function showTeamSide(side: TeamSide, team: TeamChats | null = teamChats()): void {
-  if (!team || teamSide(team) === side) return;
+  if (!team || team.oneList || teamSide(team) === side) return;
   shown = { page: pageOf(team), side };
   changed();
 }
 
 /** The person's own choice, kept for next time: they pressed the switch, or opened a conversation of that side. */
 export function setTeamSide(side: TeamSide, team: TeamChats | null = teamChats(), storage: SideStorage | null = deviceStorage()): void {
-  if (!team) return;
+  if (!team || team.oneList) return;
   const key = keyOf(team), moves = teamSide(team, storage) !== side;
   try { if (key && storage && savedTeamSide(team, storage) !== side) storage.setItem(key, side); } catch {}
   if (!moves) return;

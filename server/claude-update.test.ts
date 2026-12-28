@@ -1,14 +1,14 @@
 import type { ExecFileOptions } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
-import { CLAUDE_CODE_PACKAGE, isAppInstalledClaude, updateClaudeCli, type AppCopy } from "./claude-update.ts";
+import { CLAUDE_CODE_PACKAGE, isAppInstalledClaude, isReadOnlyImageClaude, updateClaudeCli, type AppCopy } from "./claude-update.ts";
 import { ClaudeDriver } from "./drivers/claude.ts";
 import { npmPackageOf } from "./engine-install.ts";
-import { registerPathDir, resetPathCacheForTests } from "./env-path.ts";
+import { augmentedPath, registerPathDir, resetPathCache, resetPathCacheForTests } from "./env-path.ts";
 
 type Callback = (error: Error | null, stdout: string, stderr?: string) => void;
 
@@ -110,5 +110,65 @@ describe("isAppInstalledClaude", () => {
 
   it("names the same package ClaudeDriver installs", () => {
     expect(npmPackageOf(ClaudeDriver.install)).toBe(CLAUDE_CODE_PACKAGE);
+  });
+});
+
+// Root may write anywhere, and Windows servers have no image copy.
+describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("the Claude Code a server image carries", () => {
+  const program = (version: string) => `#!/bin/sh\n[ "$1" = update ] && { echo "No permission to install the update" >&2; exit 1; }\necho "${version} (Claude Code)"\n`;
+
+  /** `prefix` laid out as `npm install -g` leaves it, its bin on PATH and its packages read-only unless `writable`. */
+  async function withImageCopy(test: (paths: { root: string; prefix: string; bin: string }) => Promise<void> | void, writable = false) {
+    const root = mkdtempSync(join(tmpdir(), "omb-image-claude-"));
+    const prefix = join(root, "usr-local");
+    const modules = join(prefix, "lib", "node_modules");
+    const folder = join(modules, ...CLAUDE_CODE_PACKAGE.split("/"));
+    const bin = join(prefix, "bin");
+    const path = process.env.OMB_EXTRA_PATH;
+    try {
+      mkdirSync(folder, { recursive: true });
+      mkdirSync(bin);
+      writeFileSync(join(folder, "claude.sh"), program("2.1.353"), { mode: 0o755 });
+      symlinkSync(join("..", "lib", "node_modules", CLAUDE_CODE_PACKAGE, "claude.sh"), join(bin, "claude"));
+      if (!writable) for (const dir of [folder, join(folder, ".."), modules]) chmodSync(dir, 0o555);
+      resetPathCacheForTests();
+      process.env.OMB_EXTRA_PATH = bin;
+      await test({ root, prefix, bin });
+    } finally {
+      if (path === undefined) delete process.env.OMB_EXTRA_PATH;
+      else process.env.OMB_EXTRA_PATH = path;
+      resetPathCacheForTests();
+      for (const dir of [modules, join(folder, ".."), folder]) chmodSync(dir, 0o755);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("is told apart from a copy this user may update and from a configured path", async () => {
+    await withImageCopy(({ root, prefix, bin }) => {
+      expect(isReadOnlyImageClaude("claude", prefix)).toBe(true);
+      expect(isReadOnlyImageClaude(join(bin, "claude"), prefix)).toBe(false);
+      expect(isReadOnlyImageClaude("claude", join(root, "another"))).toBe(false);
+      expect(isReadOnlyImageClaude("claude", prefix, "win32")).toBe(false);
+    });
+    await withImageCopy(({ prefix }) => expect(isReadOnlyImageClaude("claude", prefix)).toBe(false), true);
+  });
+
+  it("gets a newer copy in the app's folder, and the version reported is that copy's", async () => {
+    await withImageCopy(async ({ root, prefix }) => {
+      const engines = join(root, "data", "tools", "npm", "bin");
+      const own: AppCopy = {
+        owns: (cli) => isReadOnlyImageClaude(cli, prefix),
+        reinstall: async () => {
+          mkdirSync(engines, { recursive: true });
+          writeFileSync(join(engines, "claude"), program("2.1.357"), { mode: 0o755 });
+          registerPathDir(engines);
+          resetPathCache();
+        },
+      };
+      const env = { PATH: augmentedPath() };
+      expect(env.PATH.split(delimiter)).not.toContain(engines);
+      await expect(updateClaudeCli("claude", env, undefined, own)).resolves.toEqual({ version: "2.1.357 (Claude Code)" });
+      expect(isReadOnlyImageClaude("claude", prefix)).toBe(false);
+    });
   });
 });

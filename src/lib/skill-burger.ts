@@ -12,8 +12,6 @@ export type { DraftChoices, DraftView, SavedWorkflow };
 export interface BurgerWorkflowSnapshot { workflow: Workflow; fileTargets?: FileTargetBindings }
 
 const CHANGED = "omb:skill-burgers-changed";
-/** A browser where someone switched the run list off starts each burger folded to its top bun. */
-export const RUN_CARD_KEY = "omb-show-run-card";
 
 function changed(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));

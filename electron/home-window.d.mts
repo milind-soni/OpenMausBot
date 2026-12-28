@@ -4,6 +4,8 @@
  * or the server of the person's own a frozen copy goes back to (absent for My Cloud). */
 export type HomeView = { name?: string } & (
   | { screen: "opening" | "waking" | "moving" }
+  /** My Cloud sleeps and nobody asked for it just now: the person wakes it from here. */
+  | { screen: "asleep" }
   /** The Admin is setting it up (or a brand-new one's name isn't found yet, at `checking`): the step it reports. */
   | { screen: "setup"; step?: import("./cloud-home.mjs").CloudSetupStep; slow?: true }
   /** `network`: My Cloud's page has failed to connect from this computer to its address (`host`) for about a minute while the
@@ -28,7 +30,7 @@ export interface HomeBridge {
   onState(callback: (view: HomeView) => void): () => void;
   /** This computer's screen only: look again now. `pressed`: the person pressed Try again, which no wait for the next
    * sign-in code holds except the Admin's own 429. */
-  retry(pressed?: boolean): Promise<HomeView>;
+  retry(pressed?: boolean | "focus"): Promise<HomeView>;
   /** This computer's screen only, once the person said yes there: the Cloud it shows leaves their list (absent: an older app). */
   remove?(): Promise<import("./cloud-account.mjs").CloudRemoveOutcome>;
   /** This computer's screen only, once the person said yes there: this computer's own copy opens again instead of the server
@@ -46,6 +48,9 @@ export interface HomeBridge {
   /** My Cloud's own page, from the person's click: this computer's folder picker and main's question, then the folder
    * is shared as Files shares one. Null when the person cancels; `refusal` as Files' FolderCheck names it. */
   shareFolder?(): Promise<{ name: string } | { refusal: string } | null>;
+  /** My Cloud's own page only (absent elsewhere, and in an app before it): whether this app knows My Cloud is asleep, by the
+   * Admin's word read fresh or My Cloud's own "going to sleep". The page asks before reconnecting by itself. */
+  power?(recent?: boolean): Promise<{ asleep: boolean }>;
 }
 
 export type Home = ({ kind: "computer" } | { kind: "cloud"; origin: string } | { kind: "signin"; other?: true })
@@ -115,7 +120,7 @@ export interface HomeWindow {
   placeOrigin(): string | null;
   current(): Home;
   shown(): HomePlace | null;
-  retry(input?: { pressed?: boolean }): Promise<unknown>;
+  retry(input?: { pressed?: boolean; focus?: boolean }): Promise<unknown>;
   signIn(): Promise<void>;
   repair(): Promise<void>;
   changed(): Promise<void>;
@@ -124,6 +129,8 @@ export interface HomeWindow {
   failed(url: string, code?: number): boolean;
   homePage(event: unknown): boolean;
   operation(): Promise<(import("./cloud-operation.mjs").CloudOperation & { name?: string }) | null>;
+  /** My Cloud sleeps by a confirmed word (its page's reconnects ask before they would wake it). */
+  sleeping(recent?: boolean): Promise<boolean>;
   /** Asked once by the home page as it loads: the window reloaded it just now for its newer version. */
   updating(event: unknown): boolean;
   screenPage(event: unknown): boolean;

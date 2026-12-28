@@ -46,7 +46,7 @@ describe("the widget tools in the catalog", () => {
     expect(show.description).not.toContain("markdown table");
     expect(show.description).toContain("if they type something else instead, that is their answer");
     expect(show.description).not.toMatch(/without being asked/);
-    expect(show.description).toMatch(/Never ask for passwords here\. In rooms it is view-only: ask in text there\.$/);
+    expect(show.description).toMatch(/Never ask for passwords here\. In rooms answers are visible to everyone in the thread\.$/);
     expect(show.description).toContain("Call again with its widget_id to replace it in place, until it is answered.");
     for (const name of ["attach_file", "show_widget"]) expect(tools.get(name), name).not.toHaveProperty("annotations");
   });

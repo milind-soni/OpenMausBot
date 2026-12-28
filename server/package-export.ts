@@ -139,9 +139,10 @@ function requiredApps(bots: readonly BotRecord[]) {
 }
 
 /** A limit-reset schedule waits for this computer's engine sign-in, so it never travels in a package. */
-const portable = (routine: Routine) => routine.schedule.type !== "limit_reset";
+const portable = (routine: Routine) => routine.schedule.type !== "limit_reset" && routine.schedule.type !== "event";
 
 function portableSchedule(schedule: Routine["schedule"]): PackageRoutineSchedule {
+  if (schedule.type === "event") throw new Error("Event automations must be set up and approved at their destination");
   if (schedule.type === "limit_reset") throw new Error("A limit-reset schedule is not portable");
   if (schedule.type === "once") return { type: "once", at: schedule.at };
   if (schedule.type === "cron") return { ...schedule };

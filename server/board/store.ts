@@ -13,6 +13,7 @@ const id = z.string().min(1).max(200);
 const itemSchema = z.looseObject({
   threadId: id, groupId: id,
   title: z.string().min(1).max(BOARD_LIMITS.titleMax),
+  details: z.string().optional(),
   state: z.enum(["waiting", "ready", "working", "needs_person", "done", "failed", "cancelled"]),
   needs: z.array(id).max(BOARD_LIMITS.needsMax),
   labels: z.record(z.string().regex(BOARD_LABEL_KEY), z.string().max(BOARD_LIMITS.labelValueMax))

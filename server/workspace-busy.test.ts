@@ -3,7 +3,7 @@ import { busyReasonsSeenBy, workspaceBusyReasons, type WorkspaceBusyProbe } from
 
 const QUIET: WorkspaceBusyProbe = {
   providerFleetReloading: false, providerSignIn: false, browserEngineInstall: false,
-  routinesTicking: false, calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false,
+  routinesTicking: false, routinesChecking: false, calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false,
   localVmImageBusy: false, localVmProvisionBusy: false, localVmModeChangeBusy: false,
   localVmLifecycleBusy: 0, boatLifecycleBusy: 0, computerPreviews: 0, orphanBoatLifecycleBusy: 0, computerProviderConfigTransitions: 0,
   teamComputerInUse: false,
@@ -14,7 +14,7 @@ const QUIET: WorkspaceBusyProbe = {
 /** The gate's quiet check as it was written before it was told why (server/index.ts), over the same conditions. */
 function idleBefore(probe: WorkspaceBusyProbe): boolean {
   return !probe.providerFleetReloading && !probe.providerSignIn && !probe.browserEngineInstall &&
-    !probe.routinesTicking && !probe.calendarCallsTicking && !probe.botWaitsTicking && !probe.checkBacksTicking && !probe.teamBoardTicking &&
+    !probe.routinesTicking && !probe.routinesChecking && !probe.calendarCallsTicking && !probe.botWaitsTicking && !probe.checkBacksTicking && !probe.teamBoardTicking &&
     !probe.localVmImageBusy && !probe.localVmProvisionBusy && !probe.localVmModeChangeBusy &&
     !probe.localVmLifecycleBusy && !probe.boatLifecycleBusy && !probe.computerPreviews && !probe.orphanBoatLifecycleBusy &&
     !probe.computerProviderConfigTransitions && !probe.teamComputerInUse &&
@@ -24,7 +24,7 @@ function idleBefore(probe: WorkspaceBusyProbe): boolean {
 
 /** Each condition the check tests, alone, with what it is told as. */
 const CONDITIONS: Array<[string, WorkspaceBusyProbe, unknown[]]> = [
-  ...(["providerFleetReloading", "browserEngineInstall", "routinesTicking", "calendarCallsTicking", "botWaitsTicking", "checkBacksTicking",
+  ...(["providerFleetReloading", "browserEngineInstall", "routinesTicking", "routinesChecking", "calendarCallsTicking", "botWaitsTicking", "checkBacksTicking",
     "teamBoardTicking", "localVmImageBusy", "localVmProvisionBusy", "localVmModeChangeBusy"] as const)
     .map((key): [string, WorkspaceBusyProbe, unknown[]] => [key, { ...QUIET, [key]: true }, [{ kind: "background" }]]),
   ...(["localVmLifecycleBusy", "boatLifecycleBusy", "computerPreviews", "orphanBoatLifecycleBusy", "computerProviderConfigTransitions"] as const)

@@ -33,6 +33,8 @@ describe("OpenRouter image input", () => {
     });
     try {
       await instance.refreshModels?.();
+      expect(instance.models.options.filter((model) => model.imageInput === false).map((model) => model.id))
+        .toEqual(["text/free:free"]);
       for (const [index, { model, sees }] of [
         { model: "text/free:free", sees: false },
         { model: "vision/model", sees: true },

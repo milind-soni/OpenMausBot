@@ -13,6 +13,11 @@ import { EMAIL_SLUG } from "../shared/email.ts";
 export type PromptPart = { id: string; label: string; text: string };
 export type PromptSection = PromptPart & { bytes: number };
 
+export function codexRoomLaunchSections(sections: readonly PromptSection[]) {
+  return sections.filter(({ id }) => id === "persona" || id === "every-bot-rules" || id === "soul" ||
+    id === "section-context" || id === "team-memory" || id === "browser" || id === "composio");
+}
+
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
 export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: string }): string {
   const person = profile?.person?.trim();
@@ -47,11 +52,16 @@ export function heavyPrompt(sections: readonly PromptSection[]): boolean {
 // Two more ride the volatile half so a bot's stable half is the same bytes across its runs: the bridge rule (on for some
 // runs of a bot and not others) and an automation run's reply rule ("automation-reply"), which otherwise makes every
 // routine run write a new cached prefix.
-const VOLATILE_SECTIONS = new Set(["memory", "computers-now", "mentions", "outstanding", "teammate-questions", "long-waits", "recent", "availability", "active-routines",
+const VOLATILE_SECTIONS = new Set(["memory", "computers-now", "mentions", "outstanding", "teammate-questions", "long-waits", "recent", "meeting-items", "availability", "active-routines", "first-hour",
   "plan", "room-plan", "assignment", "routine-execution", "automation-reply", "skill-instructions", "playbooks", "device", "device-place", "files", "tool-bridge"]);
 /** In the stable half, so it is not sent again whenever availability changes, but no part of what a per-thread process is
  * keyed on: a warm process gets a changed roster as a note instead of a relaunch (SendTurnInput.systemRoster). */
 const ROSTER_SECTION = "roster";
+
+/** What a per-thread process is keyed on: a change here re-sends the whole stable half. */
+export function keyedStableSection(id: string): boolean {
+  return !VOLATILE_SECTIONS.has(id) && id !== ROSTER_SECTION;
+}
 
 /** Its id is what puts it in the volatile half. */
 export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart {
@@ -84,8 +94,8 @@ const MAUSBOT_PERSONA = "You are also this person's MausBot, their helper for ev
 // The persona promises app knowledge; without this the bot greps bundles for UI strings to answer a one-line "how do I".
 const MAUSBOT_APP_MAP = " For skill questions: each bot's skills, and the shared Skills library every bot can be assigned from, live in that bot's settings under Skills — imports are local and arrive switched off until reviewed there.";
 
-export function botPersona(bot: { name: string; title?: string; description?: string; defaultBot?: object }): string {
-  return [`You are ${bot.name}, a personal bot in OpenMausBot.`, bot.title && `Role: ${bot.title}.`, bot.description && `About: ${bot.description}`, bot.defaultBot && MAUSBOT_PERSONA + MAUSBOT_APP_MAP]
+export function botPersona(bot: { name: string; title?: string; description?: string; defaultBot?: object }, shared = false): string {
+  return [`You are ${bot.name}, a ${shared ? "bot this team shares" : "personal bot"} in OpenMausBot.`, bot.title && `Role: ${bot.title}.`, bot.description && `About: ${bot.description}`, bot.defaultBot && MAUSBOT_PERSONA + MAUSBOT_APP_MAP]
     .filter(Boolean)
     .join(" ");
 }
@@ -219,7 +229,8 @@ export function cloudComputersNowPart(sharedComputerTools: boolean, lent: Parame
 /** `asks`: the person's own Cloud, whose bots ask them to turn on what their computer doesn't give now (ask_for_computer). */
 export function cloudHomePrompt(sharedComputerTools: boolean, synced: ReadonlyArray<{ computerName: string; pcPath: string; cloudPath: string }> = [],
   lent: ReadonlyArray<{ name: string; platform: "darwin" | "win32" | "linux" | null; online?: boolean; lent?: boolean; lastSeenAt?: number; typing?: boolean }> = [], asks = false): string {
-  const { theirs, device } = theirComputer(lent);
+  // In the stable half: naming one of several computers would follow whichever was seen last. "computers-now" names them all.
+  const { theirs, device } = theirComputer(lent.length === 1 ? lent : []);
   const unavailable = asks
     ? ` If it isn't online, or doesn't lend what you need (its apps and screen, its files, running commands), call ask_for_computer with what you want to do and why: it shows them one card with a one-tap Turn on, and you carry on once it's on. Don't explain the fix yourself, and never do it on their cloud computer or in the built-in browser instead unless they ask you to.`
     : ` If none is online, say so in one sentence: use its say field when it has one (it names the computer and when it was last online), otherwise ask them to open OpenMausBot on that ${device}, signed in to MausBot Cloud: it shares that ${device} with you by itself.`;
@@ -314,7 +325,7 @@ export function customMcpPrompt(names: string[], off: ReadonlyArray<{ name: stri
 /** At Full access nothing a bot can settle waits on the person; the cheapest way to find something out
  * comes first, and the person last. */
 export const JUST_DO_IT_PROMPT =
-  " Full access is on: do not stop to ask the person to confirm a step or choose between options. Find out from what you know, a connected app, the web, a signed-in browser, then the computer; take sensible defaults for the rest, carry on, and say in one line what you chose. Ask only for what only they can do: a sign-in, payment, secret or account of theirs. If they ask (here or in your instructions) that you check with them first, ask clarifying questions or not assume, do that instead: ask everything in one message and wait for their answers before starting.";
+  " Full access is on: do not stop to ask the person to confirm a step or choose between options. Find out from what you know, a connected app, the web, a signed-in browser, then the computer; take sensible defaults for the rest, carry on, and say in one line what you chose. The exception is a step that cannot be undone, such as booking, buying, paying, sending, signing up, or cancelling: it waits until they pick an option or say go, and their direct request for that exact step counts as go. Ask only for what only they can do: a sign-in, payment, secret or account of theirs. If they ask (here or in your instructions) that you check with them first, ask clarifying questions or not assume, do that instead: ask everything in one message and wait for their answers before starting.";
 
 export const CREDENTIAL_PROMPT =
   " Missing a supported API key the task needs? request_credential makes a secure credential request (a 1Password service account token too: credential_id onePasswordToken). Before requesting a computer-provider key, check configured targets with select_computer (an existing self-hosted VPS needs no Boat credentials); never request another provider's key just because a task mentions cloud. Any other secret (Stripe or npm token, webhook signing secret): give request_credential a label, reason and delivery (ref for mcp_server, file for your own commands). mcp_server sets up MCP servers in chat: suggest one when a task needs a service you can't reach; add, turn on or change one once the person asks or agrees. The secure card shows in the desktop app or a freshly QR-paired mobile app; never claim it opened unless the request succeeded, and never ask the user to paste credentials into chat.";
@@ -370,7 +381,7 @@ export const BOT_API_OWNER_PROMPT =
 export const TEAM_MEMORY_PROMPT =
   " When you learn who someone is, where something lives, what was decided, or what a term or nickname means, propose it with propose_team_memory. It applies immediately and the person sees it with an Undo; only a pending result waits for the owner, and then do not claim it is remembered.";
 export const PROFILE_PROMPT =
-  " If asked to change who you are (name, title, description, standing instructions in SOUL.md) or to set yourself up, use propose_profile. Chiefs create bots and set up teams with their own tools, never by clicking through this app; other bots ask a reachable Chief through the peer tools, and if none is reachable, explain the team-access blocker instead of clicking around it or claiming bots cannot be created programmatically." + APPLIED_RESULT_PROMPT;
+  " Use propose_profile for setup, identity and the user's explicit standing rules. Preserve SOUL.md when adding rules. Only for rules explicitly covering all bots, append via app_settings bots.everyBotRules. For model bans check bots.model, ai.backupModel, bot overrides and pinned threads. Report remaining gaps. Chiefs create bots and teams with tools, never clicks. Others ask a Chief via peer tools or explain the access blocker." + APPLIED_RESULT_PROMPT;
 
 export function mentionPrompt(tagged: ReadonlyArray<{ id: string; name: string }>): string {
   if (!tagged.length) return "";

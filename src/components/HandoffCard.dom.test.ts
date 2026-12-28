@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The card loads this on demand: loaded here, a slow first load cannot outlast the wait after a render.
+import "../../shared/app-sites";
 import type { SignInRequestCardData } from "../../shared/wire";
 import { initialState, StoreContext, type AppState, type Bot, type Message } from "@/state/store";
 import { HandoffSuggestion } from "./HandoffSuggestion";
@@ -53,6 +55,16 @@ describe("a step the bot handed to the person", () => {
     expect(container.querySelector("[data-preview-phase]")?.getAttribute("aria-label")).toBe("Take over Scout's Browser");
     expect([...card.querySelectorAll("button")].map((one) => one.textContent?.trim()).slice(-3)).toEqual(["Skip", "I'm done", "Take over"]);
     expect(button("Take over")!.className).toContain("ui-button-primary");
+  });
+
+  it("warns about shared network restrictions only during a pending browser CAPTCHA", async () => {
+    const warning = "If the site blocks access, stop trying. Other devices on this network may also be affected.";
+    await show([row("m1", handoff())]);
+    expect(container.textContent).toContain(warning);
+    for (const fields of [{ place: "cloud" }, { place: "local" }, { need: "sign_in" }, { done: true }] as const) {
+      await show([row("m1", handoff(fields))]);
+      expect(container.textContent).not.toContain(warning);
+    }
   });
 
   it("Take over opens the place full size, on its request", async () => {

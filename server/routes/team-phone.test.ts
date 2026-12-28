@@ -67,6 +67,8 @@ describe("Open on your phone, on a Team Cloud", () => {
 
   it("reads a member only from a session the Admin's claim opened", () => {
     expect(sessionMember(session())).toEqual({ member: { email: "ada@acme.test", role: "member" }, checkedAt: 1_000 });
+    expect(sessionMember(session({ vouchedAt: 4_000 })), "the roster check's word is the Admin's last check too").toMatchObject({ checkedAt: 4_000 });
+    expect(sessionMember(session({ memberCheckedAt: 5_000, vouchedAt: 4_000 }))).toMatchObject({ checkedAt: 5_000 });
     expect(sessionMember(session({ membershipAuthority: "portal" }))).toBeNull();
     expect(sessionMember(session({ email: undefined }))).toBeNull();
   });

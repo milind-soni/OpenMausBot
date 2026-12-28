@@ -96,6 +96,23 @@ describe("beginning a move-in", () => {
     expect((await call(plain.moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: "fresh-0003", name: "Quill" } })).answer?.body.name).toBe("Quill");
   });
 
+  it("follows the team's rule on who makes bots, and still finishes a move whose bot is already here", async () => {
+    const refused = { error: "Only admins of Acme can make bots. Ask Ada to make one for you.", code: "team_rule" as const, rule: "makeBots" as const };
+    const { moveIn, issued, bots } = setup({ makeRefusal: () => refused });
+    const begin = () => call(moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: SCOUT, name: "Scout" } });
+    expect((await begin()).answer).toEqual({ status: 403, body: refused });
+    expect([issued, moveIn.list()]).toEqual([[], {}]);
+    let held = false;
+    const later = setup({ makeRefusal: () => (held ? refused : null) });
+    const again = () => call(later.moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: SCOUT, name: "Scout" } });
+    expect((await again()).answer?.status).toBe(200);
+    held = true;
+    expect((await again()).answer?.status, "begun, but its bot was never made").toBe(403);
+    later.bots.push({ id: SCOUT, name: "Scout", threadId: "scout-main" });
+    expect((await again()).answer?.status).toBe(200);
+    expect(bots.some((bot) => bot.id === SCOUT)).toBe(false);
+  });
+
   it("refuses a bot the team already has, one someone else is moving, a sign-in that is not a member's own, and says done once it arrived", async () => {
     const { moveIn } = setup();
     expect((await call(moveIn.routes, "POST", "/api/team-move-in", session(), { v: 1, bot: { id: OTHER, name: "Inbox" } })).answer).toEqual({ status: 409, body: { error: "Acme already has this bot." } });

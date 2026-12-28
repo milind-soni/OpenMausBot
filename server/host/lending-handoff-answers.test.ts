@@ -37,7 +37,7 @@ function world({ parked = true, opener = "a", card = true } = {}) {
   });
   const routing = createQuestionRouting({
     store: store as unknown as QuestionRoutingDeps["store"], active: () => [requester, node], node: (id: string) => [requester, node].find((one) => one.id === id), parkedFor: (botId: string) => parked && botId === "b" ? [node] : [],
-    answerNode, live: (_threadId: string, requestId: string) => requestId === "live-1", hasLive: () => true, unattended: () => false, answerLive, settleSignIns: () => {}, keptPrivate: () => false, steer: async () => true, mayReach: () => true,
+    answerNode, live: (_threadId: string, requestId: string) => requestId === "live-1", hasLive: () => true, unattended: () => false, answerLive, settleSignIns: () => {}, keptPrivate: () => false, steer: async () => "steered", mayReach: () => true,
     answeredByBot: () => false, wentToPerson: () => undefined, recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "ask",
     handedInUnproven: gate.handedInUnproven,
   });

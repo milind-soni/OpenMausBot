@@ -8,6 +8,8 @@ import { VaultStore } from "../vault-store.ts";
 import type { OnePasswordLogins } from "../onepassword.ts";
 
 import type { Surface } from "../../shared/wire.ts";
+import { CODE_FROM_PERSON } from "../browser/extension/fill-login.ts";
+import { CODE_FROM_INBOX } from "../login-fill.ts";
 import type { BotRecord } from "../store.ts";
 import { createFillLoginTurn, type FillLoginTurnDeps } from "./fill-login-turn.ts";
 
@@ -191,5 +193,34 @@ describe("fill_login and a missing mailbox", () => {
     const { fill, moveToBrowser } = harness({ logins: { sitesFor: () => [], candidates: async () => [], markUsed: () => {} } });
     await fill(bot, turn, undefined, undefined, "ada@acme.test");
     expect(moveToBrowser).toHaveBeenCalledOnce();
+  });
+});
+
+describe("fill_login in a turn whose browser is the person's Chrome through MausBot", () => {
+  it("fills and holds that Chrome's session, never the bot's own browser elsewhere (a side-panel turn)", async () => {
+    const claim = vi.fn(() => true);
+    const chromeFill = vi.fn(async () => ({ ok: true, text: "Filled the login." }));
+    const { fill, target } = harness({ at: "browser", claim, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(answer).toEqual({ ok: true, text: "Filled the login." });
+    expect(target, "the bot's own browser isn't looked up").not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledWith(turn, "browser:bot-b1-mausbot");
+    expect(chromeFill).toHaveBeenCalledOnce();
+  });
+
+  it("waits when another conversation holds that Chrome's session", async () => {
+    const chromeFill = vi.fn(async () => ({ ok: true, text: "Filled the login." }));
+    const { fill } = harness({ at: "browser", claim: () => false, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    expect((await fill(bot, turn, undefined, undefined)).text).toContain("Another conversation is using this browser");
+    expect(chromeFill).not.toHaveBeenCalled();
+  });
+
+  it("falls back to asking the person when no card is shown, since MausBot refuses a code the bot types there", async () => {
+    const chromeFill = vi.fn(async () => ({ ok: false, text: "This page asks for a one-time code.", wantsMailbox: true }));
+    const mailCodes = { find: async () => ({ kind: "skip" as const }), offerConnect: async () => ({ shown: false }) };
+    const { fill } = harness({ at: "browser", mailCodes, inChrome: () => ({ session: "bot-b1-mausbot", fill: chromeFill }) });
+    const answer = await fill(bot, turn, undefined, undefined);
+    expect(answer.text, "MausBot refuses a code the bot types in the person's Chrome").not.toContain(CODE_FROM_INBOX);
+    expect(answer).toEqual({ ok: false, text: `This page asks for a one-time code. ${CODE_FROM_PERSON}` });
   });
 });

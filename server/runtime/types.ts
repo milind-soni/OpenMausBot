@@ -111,6 +111,8 @@ export interface Assignment {
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
+  /** The originating direct-chat message, only on its host-created root. */
+  sourceMessageId?: string;
   status: Status;
   outcome?: Outcome;
   outcomeDetail?: string;
@@ -174,6 +176,9 @@ export interface Assignment {
   /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
    * with no successful tool call; `errors` holds the last three tool error texts. */
   guard?: { stale: number; errors: string[] };
+  /** The question this work last asked, unclipped, when its requester or its default was to settle it, and how many times in a row it
+   * was asked with only the default for an answer. */
+  asks?: { question: string; count: number };
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];

@@ -22,6 +22,7 @@ import {
   PUSH_KINDS,
   PUSH_MUTED_BOTS_MAX,
   PUSH_NAME_MAX,
+  PUSH_REGISTRATION_KINDS,
   PUSH_RELAY_ERRORS,
   PUSH_TITLE_MAX,
   isPushKind,
@@ -31,6 +32,7 @@ import {
   type PhonePushNotification,
   type PhonePushRegistration,
   type PhonePushState,
+  type PhoneRing,
   type PublicPushDevice,
   type PushKind,
 } from "../shared/phone-push.ts";
@@ -84,12 +86,12 @@ export function phonePushEnabled(cfg: { features?: { phonePush?: boolean } }, en
   return cfg.features?.phonePush !== false;
 }
 
-const kindsSchema = z.array(z.enum(PUSH_KINDS)).max(PUSH_KINDS.length);
+const kindsSchema = z.array(z.enum(PUSH_REGISTRATION_KINDS)).max(PUSH_REGISTRATION_KINDS.length);
 const botChannelsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_BOT_CHANNELS_MAX);
 const mutedBotsSchema = z.array(z.string().regex(PUSH_ID)).max(PUSH_MUTED_BOTS_MAX);
 
 export const registrationSchema = z.discriminatedUnion("platform", [
-  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
+  z.object({ platform: z.literal("apns"), token: z.string().trim().toLowerCase().regex(APNS_TOKEN), environment: z.enum(["production", "sandbox"]).default("production"), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional(), ringToken: z.string().trim().toLowerCase().regex(APNS_TOKEN).optional() }).strict(),
   z.object({ platform: z.literal("fcm"), token: z.string().trim().regex(FCM_TOKEN), environment: z.literal("production").optional(), pairing: z.string().regex(PAIRING_TAG).optional(), kinds: kindsSchema.optional(), botChannels: botChannelsSchema.optional(), mutedBots: mutedBotsSchema.optional(), routineReports: z.boolean().optional() }).strict(),
 ]);
 
@@ -103,6 +105,8 @@ const storedDevice = z.object({
   botChannels: botChannelsSchema.optional(),
   mutedBots: mutedBotsSchema.optional(),
   routineReports: z.literal(false).optional(),
+  /** iPhone: the PushKit VoIP token, kept only while `call` is in `kinds` (Let bots call me). */
+  ringToken: z.string().regex(APNS_TOKEN).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 }).refine((device) => validPushToken(device.platform, device.token));
@@ -151,6 +155,7 @@ interface Job {
   push: PhonePushNotification;
   routine?: true;
   collapseId?: string;
+  preview?: string;
   queuedAt: number;
   notBefore: number;
   attempts: number;
@@ -174,7 +179,8 @@ function pushableOf(value: unknown): PushableNotification | null {
   return { kind, botId, botName, threadId, ...(typeof groupId === "string" ? { groupId } : {}), ...(routine === true ? { routine: true } : {}), ...(typeof pushLine === "string" ? { pushLine } : {}) };
 }
 
-function silenced(device: StoredDevice, job: { push: { botId: string }; routine?: true }): boolean {
+function silenced(device: StoredDevice, job: Pick<Job, "push" | "routine">): boolean {
+  if (!device.kinds.some(kind => kind === job.push.kind)) return true;
   return Boolean(device.mutedBots?.includes(job.push.botId) || (job.routine && device.routineReports === false));
 }
 
@@ -257,7 +263,35 @@ export class PhonePush {
   private publicDevice(key: string): PublicPushDevice | null {
     const device = this.devices.find((candidate) => candidate.key === key);
     if (!device) return null;
-    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, updatedAt: device.updatedAt };
+    return { platform: device.platform, environment: device.environment, ...(device.pairing ? { pairing: device.pairing } : {}), kinds: [...device.kinds], ...(device.platform === "fcm" ? { botChannels: [...(device.botChannels ?? [])] } : {}), mutedBots: [...(device.mutedBots ?? [])], routineReports: device.routineReports !== false, ring: this.canRing(device), updatedAt: device.updatedAt };
+  }
+
+  /** Whether a bot can ring this phone now: it listed `call`, an iPhone gave its VoIP token, and the relay is the control
+   * plane itself (a Cloud home's Admin has no ring route). */
+  private canRing(device: StoredDevice): boolean {
+    return device.kinds.includes("call") && (device.platform === "fcm" || Boolean(device.ringToken)) && this.status() === "on" && this.viaInstallation();
+  }
+
+  /** The phones a bot can ring now, the one whose registration changed last first. */
+  ringable(): string[] {
+    return this.devices.filter((device) => this.canRing(device)).sort((a, b) => b.updatedAt - a.updatedAt).map((device) => device.key);
+  }
+
+  /** Rings the phone behind `key` through the relay, under its hourly cap as an ask; true when the relay took it. */
+  async sendRing(key: string, ring: Omit<PhoneRing, "pairing">): Promise<boolean> {
+    const device = this.devices.find((candidate) => candidate.key === key);
+    if (!device || !this.canRing(device) || !this.roomFor(key, "ask", this.now())) return false;
+    const token = device.platform === "apns" ? device.ringToken! : device.token;
+    const body = { v: PHONE_PUSH_WIRE_VERSION, token, platform: device.platform, ring: { ...ring, ...(device.pairing ? { pairing: device.pairing } : {}) } };
+    let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.ring, body);
+    if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
+      const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, device.platform === "apns" ? this.ringRegisterBody(device) : this.registerBody(device));
+      if (registered && registered.status < 300) answer = await this.relay(PHONE_PUSH_RELAY_PATHS.ring, body);
+    }
+    if (answer?.status === 429) this.throttle(key, answer.retryAfterMs);
+    if (!answer || answer.status >= 300) return false;
+    this.noteSent(key, this.now());
+    return true;
   }
 
   /** The device token a phone registered, for the Live Activity and ongoing-notification pushes that share its relay. */
@@ -333,6 +367,8 @@ export class PhonePush {
       ...(input.platform === "fcm" && input.botChannels?.length ? { botChannels: [...new Set(input.botChannels)] } : {}),
       ...(input.mutedBots?.length ? { mutedBots: [...new Set(input.mutedBots)] } : {}),
       ...(input.routineReports === false ? { routineReports: false as const } : {}),
+      // A ring token only beside `call`: a phone that said no is never sent a VoIP push it would have to show.
+      ...(input.platform === "apns" && input.ringToken && input.kinds?.includes("call") ? { ringToken: input.ringToken } : {}),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
     };
@@ -340,8 +376,10 @@ export class PhonePush {
     this.persist();
     for (const [slot, job] of this.outbox) if (job.key === key && silenced(next, job)) this.outbox.delete(slot);
     if (previous && previous.token !== next.token) this.dropFromRelay(previous);
+    if (previous?.ringToken && previous.ringToken !== next.ringToken) await this.dropRingFromRelay(previous);
     if (this.status() !== "on") return { ...this.answer(key), relay: "off" };
     const answer = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(next));
+    if (next.ringToken && this.viaInstallation()) await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.ringRegisterBody(next));
     // A Cloud home's Admin that refused makes the answer `off`, so the phone says so and registers again at its next sync.
     return { ...this.answer(key), relay: answer && answer.status < 300 ? "registered" : "pending" };
   }
@@ -354,6 +392,7 @@ export class PhonePush {
     this.persist();
     for (const [slot, job] of this.outbox) if (job.key === key) this.outbox.delete(slot);
     await this.dropFromRelay(device);
+    await this.dropRingFromRelay(device);
     return true;
   }
 
@@ -365,6 +404,15 @@ export class PhonePush {
   private async dropFromRelay(device: StoredDevice): Promise<void> {
     if (this.devices.some((other) => other.token === device.token)) return;
     await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: device.platform, token: device.token });
+  }
+
+  private async dropRingFromRelay(device: StoredDevice): Promise<void> {
+    if (!device.ringToken || this.devices.some((other) => other.ringToken === device.ringToken)) return;
+    await this.relay(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", token: device.ringToken });
+  }
+
+  private ringRegisterBody(device: StoredDevice) {
+    return { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", purpose: "call", token: device.ringToken, environment: device.environment };
   }
 
   private registerBody(device: StoredDevice) {
@@ -387,14 +435,19 @@ export class PhonePush {
       const push = phonePushNotification(notification, this.options.room(notification));
       if (!push) return;
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
+      // A sequence restarts with the process. A reply uses its unique notification log id
+      // so a delayed alert can never fetch a later message from the same thread.
+      const id = (frame.notification as { id?: unknown }).id;
+      const reply = push.kind === "done" && !notification.routine && !notification.pushLine
+        && typeof id === "string" && z.uuidv4().safeParse(id).success ? id : undefined;
       const routine = push.kind === "done" && notification.routine ? { routine: true as const } : {};
       const now = this.now();
       for (const device of this.devices) {
-        if (!device.kinds.includes(notification.kind) || silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        if (silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
-        this.outbox.set(slot, { key: device.key, slot, push, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
+        this.outbox.set(slot, { key: device.key, slot, push, preview: reply, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
       this.kick();
     } catch (error) {
@@ -454,6 +507,19 @@ export class PhonePush {
     }
   }
 
+  private sendNotification(device: StoredDevice, job: Job) {
+    const body = {
+      v: PHONE_PUSH_WIRE_VERSION,
+      token: device.token,
+      ...(device.pairing ? { pairing: device.pairing } : {}),
+      ...(job.collapseId ? { collapseId: job.collapseId } : {}),
+      ...(device.botChannels?.includes(job.push.botId) && this.viaInstallation() ? { botChannel: true } : {}),
+      notification: job.push,
+    };
+    const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
+    return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);
+  }
+
   private async attempt(job: Job, now: number): Promise<PushOutcome> {
     const device = this.devices.find((candidate) => candidate.key === job.key);
     if (!device || !this.options.enabled()) return "gone";
@@ -464,23 +530,17 @@ export class PhonePush {
     if (this.options.live(job.key)) return "live";
     // Near the hour's cap a finished reply gives way, so the asks still get through.
     if (!this.roomFor(job.key, job.push.kind === "done" ? "other" : "ask", now)) return "dropped";
-    const body = {
-      v: PHONE_PUSH_WIRE_VERSION,
-      token: device.token,
-      ...(device.pairing ? { pairing: device.pairing } : {}),
-      ...(job.collapseId ? { collapseId: job.collapseId } : {}),
-      ...(device.botChannels?.includes(job.push.botId) && this.viaInstallation() ? { botChannel: true } : {}),
-      notification: job.push,
-    };
-    let answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+    let answer = await this.sendNotification(device, job);
     if (answer?.status === 404 && answer.code === PUSH_RELAY_ERRORS.unknownDevice) {
       const registered = await this.relay(PHONE_PUSH_RELAY_PATHS.register, this.registerBody(device));
       if (registered && registered.status < 300) {
         // The phone may have gone, or switched this alert off, while it registered again.
         const current = this.devices.find((candidate) => candidate.key === job.key);
-        if (!current) return "gone";
+        if (!current || !this.options.enabled()) return "gone";
         if (silenced(current, job)) return "dropped";
-        answer = await this.relay(PHONE_PUSH_RELAY_PATHS.send, body);
+        if (this.options.live(job.key)) return "live";
+        if (current.token !== device.token) return "retry";
+        answer = await this.sendNotification(current, job);
       }
     }
     if (!answer) return "retry";
@@ -491,7 +551,8 @@ export class PhonePush {
       return "sent";
     }
     if (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered) {
-      this.devices = this.devices.filter((candidate) => candidate.token !== device.token);
+      const token = device.token;
+      this.devices = this.devices.filter((candidate) => candidate.token !== token);
       this.persist();
       return "gone";
     }
@@ -520,11 +581,11 @@ export class PhonePush {
   /** One POST to the relay; null when it could not be reached. The credential travels only in the Authorization header,
    * to the control plane's own origin, and is never logged. A Cloud home's goes to its Admin, signed with its bootstrap
    * secret, which never leaves this process: the same body, the same answers. */
-  private async relay(path: string, body: unknown): Promise<RelayAnswer | null> {
+  private async relay(path: string, body: unknown, preview?: string): Promise<RelayAnswer | null> {
     const access = this.options.access();
     if (!access) return null;
     const request = "credential" in access
-      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json" }, body: JSON.stringify(body) } }
+      ? { url: `${access.controlPlane}${path}`, init: { method: "POST", headers: { authorization: `Bearer ${access.credential}`, "content-type": "application/json", ...(preview ? { "x-omb-reply-preview": preview } : {}) }, body: JSON.stringify(body) } }
       : cloudHomePushRequest(access, path, body, this.now());
     if (!request) return null;
     try {

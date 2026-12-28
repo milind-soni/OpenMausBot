@@ -388,7 +388,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
               {placed ? overview.workspacePath : shortPath(overview.workspacePath, home)}
             </span>
             {/* A bot of another place keeps its notes on that place's own disk, which no app here opens. */}
-            {!placed && <>
+            {!placed && overview.canOpenHere === true && <>
               <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
                 {t("memory.openObsidian")}
               </button>

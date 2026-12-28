@@ -21,7 +21,7 @@ export interface AcpCommandSteer {
   steerImagePaths?: true;
 }
 
-/** OpenCode 2.3: an ACP extension request that `initialize` reports in `_meta.steering.supported`. The turn's own prompt stays open. */
+/** An ACP extension request that leaves the turn's own prompt open. */
 export interface AcpRequestSteer {
   kind: "request";
   method: string;
@@ -29,6 +29,13 @@ export interface AcpRequestSteer {
   supported(initializeResult: unknown): boolean;
   steerImagePaths?: true;
 }
+
+/** OpenCode 2.3+ and compatible DeepSeek Harness ACP profiles advertise this extension in `initialize`. */
+export const SESSION_STEERING: AcpRequestSteer = {
+  kind: "request",
+  method: "_session/steering",
+  supported: (init) => (init as { _meta?: { steering?: { supported?: unknown } } } | null)?._meta?.steering?.supported === true,
+};
 
 /** A second `session/prompt` joins the running turn: Devin, for a CLI whose `initialize` sets `agentCapabilities._meta[capability]`
  * (both prompts end together; their replies carry the same usage and the same `run`), and Grok, whose config opts in (`enabled`). */
@@ -59,6 +66,8 @@ export interface AcpTurnSteering {
   replies?: unknown[];
   /** A steer prompt that failed after it was reported as steered. */
   failure?: unknown;
+  /** Every steer prompt that failed, in the order they failed. */
+  failures?: unknown[];
   /** True once a steer was dispatched and not conclusively refused. */
   steered?: boolean;
 }
@@ -188,7 +197,7 @@ export function acpPromptSteering(running: () => boolean, send: (text: string, i
       steering.steered = true;
       const sent = send(guidance, images).then(
         (reply) => { steering.replies!.push(reply); },
-        (error) => { steering.failure ??= error; },
+        (error) => { steering.failure ??= error; (steering.failures ??= []).push(error); },
       ).finally(() => pending.delete(sent));
       pending.add(sent);
       return "steered";

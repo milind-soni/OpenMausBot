@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { FakeDataDatabase } from "../testing/fake-data-database.ts";
+import { hostTimeout } from "../testing/host-timeout.ts";
 import { createDataRoutes, dataErrorStatus, type DataRouteDeps } from "./routes.ts";
 import { createDataEngine } from "./engine.ts";
 import { DataSheetRegistry } from "./sheet.ts";
@@ -251,7 +252,7 @@ describe("the Data routes", () => {
     } finally {
       await engine.closeAll();
     }
-  }, 15_000);
+  }, hostTimeout(15_000));
 
   it("serves the explorer's stats and histograms by resolved table", async () => {
     const { call, database } = await serve();

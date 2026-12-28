@@ -6,7 +6,7 @@ import { takeOffTheme } from "@/lib/theme/runtime";
 import { cn } from "@/lib/cn";
 import { t, tFromServer } from "@/lib/i18n";
 import { setDressUp, useDressUp } from "@/lib/festival-dress";
-import { FESTIVALS, isFestival, type CostumeColor, type FestivalId } from "../../shared/bot-body";
+import { FESTIVALS, festivalOf, type CostumeColor, type FestivalId } from "../../shared/bot-body";
 import { MausAvatar } from "./Avatar";
 import { useContext } from "react";
 import { SettingsLook, Switch } from "./SettingsPrimitives";
@@ -58,6 +58,7 @@ function Miniature({ skin }: { skin: SkinId }) {
 const DRESS_UP_PREVIEW: Record<FestivalId, readonly CostumeColor[]> = {
   halloween: ["orange", "purple", "teal", "red"],
   diwali: ["red", "orange", "pink", "coral"],
+  christmas: ["red", "orange", "cyan", "green"],
 };
 
 export function DressUpRow({ festival }: { festival: FestivalId }) {
@@ -81,6 +82,7 @@ export function DressUpRow({ festival }: { festival: FestivalId }) {
 
 export function SkinPicker() {
   const active = resolveSkin(useSkinChoice());
+  const festival = festivalOf(active);
   const settings = useContext(SettingsLook);
   if (settings) {
     // Settings: no tile borders; an 80 px preview, the name under it, and the chosen one ringed in ink.
@@ -105,7 +107,7 @@ export function SkinPicker() {
             );
           })}
         </div>
-        {isFestival(active) && <DressUpRow festival={active} />}
+        {festival && <DressUpRow festival={festival} />}
       </>
     );
   }
@@ -145,7 +147,7 @@ export function SkinPicker() {
           );
         })}
       </div>
-      {isFestival(active) && <DressUpRow festival={active} />}
+      {festival && <DressUpRow festival={festival} />}
     </>
   );
 }

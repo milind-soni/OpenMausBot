@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CADDY_ASSETS, CADDY_VERSION, caddyfileFor, ensureCaddy, normalizeDomainOption, pinnedCaddyPath, portPermissionRefused, resolveCaddyBinary, startCaddy } from "./caddy.ts";
+import { CADDY_ASSETS, CADDY_VERSION, caddyfileFor, cleanupCaddyTempDir, ensureCaddy, normalizeDomainOption, pinnedCaddyPath, portPermissionRefused, resolveCaddyBinary, startCaddy } from "./caddy.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -123,5 +123,26 @@ describe("the managed Caddy", () => {
     await expect(startCaddy({ binary: refusing, dataDir: join(dir, "d2"), domain: "maus.example.com", appPort: 1, webhookPort: 2, settleMs: 2000 })).rejects.toThrow(/ports 80 and 443/);
     expect(portPermissionRefused("listen tcp :443: bind: permission denied")).toBe(true);
     expect(portPermissionRefused("some other error")).toBe(false);
+  });
+
+  it("cleans up caddy temp dirs with Windows retries and swallows removal failures", async () => {
+    const calls: Array<{ dir: string; options: unknown }> = [];
+    await cleanupCaddyTempDir("/tmp/omb-caddy-1", (async (dir, options) => {
+      calls.push({ dir: String(dir), options });
+    }) as typeof import("node:fs/promises").rm);
+    expect(calls).toEqual([{
+      dir: "/tmp/omb-caddy-1",
+      options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
+    }]);
+
+    const warnings: Array<{ message: string; error: unknown }> = [];
+    await expect(cleanupCaddyTempDir(
+      "/tmp/omb-caddy-2",
+      (async () => { throw new Error("EPERM"); }) as typeof import("node:fs/promises").rm,
+      (message, error) => warnings.push({ message, error }),
+    )).resolves.toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain("/tmp/omb-caddy-2");
+    expect((warnings[0]!.error as Error).message).toBe("EPERM");
   });
 });

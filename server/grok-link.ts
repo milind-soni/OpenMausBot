@@ -7,6 +7,7 @@
 // has the address can call its tools and can never attach in this app's place.
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
 
@@ -29,6 +30,19 @@ import {
 } from "../shared/grok-link.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { createMoveLink, moveAssetsFor, moveBusy, moveManifest, moveMcp, moveRpcError, type HandoffState, type MoveAsset, type MoveHost, type MoveLink, type MoveMcpAnswer } from "./grok-move-mcp.ts";
+
+export async function cleanupGrokInboxDir(
+  dir: string,
+  remove: typeof rm = rm,
+  warn: (message: string, error: unknown) => void = console.warn,
+): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    warn(`[grok-link] failed to remove inbox dir ${dir}:`, error);
+    throw error;
+  }
+}
 
 /** In the data folder while the link is on: its secret. */
 export const GROK_CONNECTOR_KEY_FILE = "grok-connector-key";
@@ -109,14 +123,36 @@ export function grokLinkBrokerUrl(env: NodeJS.ProcessEnv = process.env): string 
   return managedComposioBrokerOff(env) ? "" : normalizeManagedComposioBrokerUrl(env.OMB_COMPOSIO_BROKER_URL);
 }
 
+interface EndedState {
+  keys: string[];
+  dirtyInbox: boolean;
+}
+
 /** The addresses of links turned off here, newest last. */
-function endedKeys(file: string | undefined): string[] {
-  if (!file) return [];
+function readEndedState(file: string | undefined): EndedState {
+  if (!file) return { keys: [], dirtyInbox: false };
   try {
-    const keys: unknown = Reflect.get(Object(JSON.parse(readFileSync(file, "utf8"))), "keys");
-    return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [];
+    const parsed = Object(JSON.parse(readFileSync(file, "utf8")));
+    const keys: unknown = Reflect.get(parsed, "keys");
+    return {
+      keys: Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : [],
+      dirtyInbox: Reflect.get(parsed, "dirtyInbox") === true,
+    };
   } catch {
-    return [];
+    return { keys: [], dirtyInbox: false };
+  }
+}
+
+function writeEndedState(file: string | undefined, state: EndedState, context: string): void {
+  if (!file) return;
+  try {
+    writeFileAtomic(
+      file,
+      JSON.stringify({ v: 1, keys: state.keys.slice(-ENDED_KEPT), ...(state.dirtyInbox ? { dirtyInbox: true } : {}) }),
+      { mode: 0o600 },
+    );
+  } catch (error) {
+    console.error(`Grok Bot connector: ${context}: ${(error as Error).message}`);
   }
 }
 
@@ -163,13 +199,16 @@ export function createGrokMove(options: {
   hold?: (start: () => void, stop: () => void) => void;
   dial?: LinkDial;
   fetch?: typeof fetch;
+  cleanupInbox?: (dir: string) => Promise<void>;
 } = {}): GrokMove {
   const now = options.now ?? Date.now;
   const brokerUrl = options.brokerUrl ?? grokLinkBrokerUrl;
   const dial = options.dial ?? dialWs;
+  const cleanupInbox = options.cleanupInbox ?? cleanupGrokInboxDir;
   const endedFile = options.keyFile ? join(dirname(options.keyFile), GROK_CONNECTOR_ENDED_FILE) : undefined;
-  const ended = async (secret: LinkSecret) => endedKeys(endedFile).includes(await linkKey(secret));
+  const ended = async (secret: LinkSecret) => readEndedState(endedFile).keys.includes(await linkKey(secret));
   const inboxDir = options.keyFile ? join(dirname(options.keyFile), GROK_CONNECTOR_INBOX_DIR) : undefined;
+  let inboxDirty = readEndedState(endedFile).dirtyInbox;
   let on: On | null = null;
   let seq = 0;
   /** connect() and end() take turns, so a link is never turned on and off at once. */
@@ -178,6 +217,20 @@ export function createGrokMove(options: {
     const next = turn.then(run);
     turn = next.catch(() => {});
     return next;
+  };
+  const clearInbox = async () => {
+    if (!inboxDir) return;
+    inboxDirty = true;
+    try {
+      await cleanupInbox(inboxDir);
+      inboxDirty = false;
+      const saved = readEndedState(endedFile);
+      if (saved.dirtyInbox) writeEndedState(endedFile, { keys: saved.keys, dirtyInbox: false }, "could not clear dirty inbox state");
+    } catch (error) {
+      const saved = readEndedState(endedFile);
+      if (!saved.dirtyInbox) writeEndedState(endedFile, { keys: saved.keys, dirtyInbox: true }, "could not note dirty inbox");
+      throw error;
+    }
   };
 
   const state = (after = 0): GrokConnector => ({
@@ -295,7 +348,11 @@ export function createGrokMove(options: {
     const kept = options.keyFile ? keptSecret(options.keyFile) : null, base = brokerUrl();
     if (on || !kept || !base) return;
     // Turned off where its bots lived meanwhile (a restore brought that word here): the address stays off.
-    if (await ended(kept)) return rmSync(options.keyFile!, { force: true });
+    if (await ended(kept)) {
+      rmSync(options.keyFile!, { force: true });
+      if (inboxDirty) await clearInbox().catch(() => {});
+      return;
+    }
     await turnOn(kept, base);
   });
   /** Closes the link here, keeping nothing of it running; its address is not ended. */
@@ -321,6 +378,7 @@ export function createGrokMove(options: {
           if (on.reach === "elsewhere") open(on);
           return on;
         }
+        if (inboxDirty) await clearInbox();
         const secret = randomBytes(32).toString("base64url") as LinkSecret;
         if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
         return turnOn(secret, base);
@@ -340,6 +398,7 @@ export function createGrokMove(options: {
           if (on.reach === "elsewhere") open(on);
           return on;
         }
+        if (inboxDirty) await clearInbox();
         if (options.keyFile) writeFileAtomic(options.keyFile, `${secret}\n`, { mode: 0o600 });
         return turnOn(secret, base);
       });
@@ -356,7 +415,7 @@ export function createGrokMove(options: {
         if (options.keyFile) rmSync(options.keyFile, { force: true });
         return "released";
       }
-      return endedKeys(endedFile).some((key) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${key}`)) ? "ended" : "none";
+      return readEndedState(endedFile).keys.some((key) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${key}`)) ? "ended" : "none";
     }),
     taken(through) {
       on?.move.inbox.take(through);
@@ -367,19 +426,37 @@ export function createGrokMove(options: {
     async end() {
       await inTurn(async () => {
         const link = on;
-        if (options.keyFile) rmSync(options.keyFile, { force: true });
-        if (inboxDir) rmSync(inboxDir, { recursive: true, force: true });
-        if (!link) return;
-        drop(link);
-        try {
-          if (endedFile) writeFileAtomic(endedFile, JSON.stringify({ v: 1, keys: [...endedKeys(endedFile), await linkKey(link.secret)].slice(-ENDED_KEPT) }), { mode: 0o600 });
-        } catch (error) {
-          console.error(`Grok Bot connector: could not note that the link is off: ${(error as Error).message}`);
+        if (endedFile && (link || inboxDir)) {
+          const key = link ? await linkKey(link.secret) : null;
+          const saved = readEndedState(endedFile);
+          if (key || (inboxDir && !saved.dirtyInbox)) {
+            writeEndedState(
+              endedFile,
+              {
+                keys: key ? [...saved.keys.filter((existing) => existing !== key), key] : saved.keys,
+                dirtyInbox: Boolean(inboxDir) || saved.dirtyInbox,
+              },
+              "could not note that the link is off",
+            );
+          }
         }
-        // The secret is gone, so nothing can attach to the old address again even when this never arrives.
-        await (options.fetch ?? fetch)(`${link.base}${GROK_LINK_ATTACH_PATH}`, {
-          method: "DELETE", headers: { [GROK_LINK_SECRET_HEADER]: link.secret }, signal: AbortSignal.timeout(TURN_OFF_TIMEOUT_MS),
-        }).catch((error: Error) => console.error(`Grok Bot connector: the service was not told the link is off: ${error.message}`));
+        if (options.keyFile) rmSync(options.keyFile, { force: true });
+        if (link) drop(link);
+        let cleanupError: unknown;
+        if (inboxDir) {
+          try {
+            await clearInbox();
+          } catch (error) {
+            cleanupError = error;
+          }
+        }
+        if (link) {
+          // The secret is gone, so nothing can attach to the old address again even when this never arrives.
+          await (options.fetch ?? fetch)(`${link.base}${GROK_LINK_ATTACH_PATH}`, {
+            method: "DELETE", headers: { [GROK_LINK_SECRET_HEADER]: link.secret }, signal: AbortSignal.timeout(TURN_OFF_TIMEOUT_MS),
+          }).catch((error: Error) => console.error(`Grok Bot connector: the service was not told the link is off: ${error.message}`));
+        }
+        if (cleanupError !== undefined) throw cleanupError;
       });
       return state();
     },

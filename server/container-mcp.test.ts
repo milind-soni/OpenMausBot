@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CONTAINER, CUA_EXECUTABLE, CUA_SOCKET } from "./container-computer.ts";
+import { CONTAINER, CUA_DRIVER_VERSION, CUA_EXECUTABLE, CUA_SOCKET } from "./container-computer.ts";
 import { omittedFromErrorNote } from "./mcp-error-result.ts";
 
 const temporary: string[] = [];
@@ -19,6 +21,86 @@ afterEach(async () => {
 const posixOnly = describe.skipIf(process.platform === "win32");
 
 posixOnly("Local VM Cua MCP bridge", () => {
+  it.each(["ready", "version", "schema", "takeover"])("validates the live driver before acting (%s)", async (mode) => {
+    const bin = await mkdtemp(join(tmpdir(), "openmausbot-verify-"));
+    temporary.push(bin);
+    const marker = join(bin, "acted");
+    await writeFile(join(bin, "docker"), `#!/usr/bin/env node
+const fs = require("node:fs");
+const data = JSON.parse(fs.readFileSync(process.env.MANIFEST, "utf8"));
+if (process.env.MODE === "version") data.initialize.serverInfo.version = "wrong";
+if (process.env.MODE === "schema") data.list.tools[0].inputSchema = {};
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  const { id, method } = JSON.parse(line);
+  if (method === "tools/call") fs.appendFileSync(process.env.MARKER, "call");
+  if (id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id,
+    result: method === "initialize" ? data.initialize : method === "tools/list" ? data.list : { content: [] } }));
+});\n`, { mode: 0o700 });
+    let checks = 0;
+    const control = createServer((_req, res) => {
+      checks++;
+      res.end(JSON.stringify({ held: false, helpOpen: false, takeSequence: mode === "takeover" ? checks : 0 }));
+    });
+    try {
+      await new Promise<void>((resolve) => control.listen(0, "127.0.0.1", resolve));
+      const address = control.address();
+      if (!address || typeof address === "string") throw new Error("No control endpoint");
+      const child = spawn(process.execPath, [
+        fileURLToPath(new URL("./container-mcp.ts", import.meta.url)), "docker", CONTAINER, CUA_SOCKET,
+      ], { env: { ...process.env, OMB_EXTRA_PATH: bin, MODE: mode, MARKER: marker, OMB_VM_DISCOVERY: CUA_DRIVER_VERSION,
+        MANIFEST: fileURLToPath(new URL("./local-vm-discovery.json", import.meta.url)),
+        OMB_CONTROL_URL: "http://127.0.0.1:" + address.port, OMB_CONTROL_TOKEN: "fixture" } });
+      const lines: string[] = [];
+      child.stdout.on("data", (chunk) => lines.push(String(chunk)));
+      const closed = new Promise((resolve, reject) => {
+        child.once("close", resolve);
+        child.once("error", reject);
+      });
+      child.stdin.end([
+        { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
+        { method: "notifications/initialized" },
+        { id: 2, method: "tools/list" },
+        { id: 3, method: "tools/call", params: { name: "list_windows", arguments: {} } },
+      ].map((frame) => JSON.stringify({ jsonrpc: "2.0", ...frame })).join("\n") + "\n");
+      expect(await closed).toBe(0);
+      expect(existsSync(marker)).toBe(mode === "ready");
+      const response = JSON.parse(lines.join("").trim().split("\n").at(-1)!);
+      expect(response.id).toBe(3);
+      expect(Boolean(response.result.isError)).toBe(mode !== "ready");
+      expect(checks).toBe(mode === "version" || mode === "schema" ? 1 : 2);
+    } finally {
+      control.close();
+    }
+  });
+  it("lists the pinned driver without spawning the stopped runtime", async () => {
+    const bin = await mkdtemp(join(tmpdir(), "openmausbot-cold-"));
+    temporary.push(bin);
+    const marker = join(bin, "started");
+    await writeFile(join(bin, "docker"), '#!/bin/sh\ntouch "$MARKER"\nexit 1\n', { mode: 0o700 });
+    const child = spawn(process.execPath, [
+      fileURLToPath(new URL("./container-mcp.ts", import.meta.url)), "docker", CONTAINER, CUA_SOCKET,
+    ], { env: { ...process.env, OMB_EXTRA_PATH: bin, MARKER: marker, OMB_VM_DISCOVERY: CUA_DRIVER_VERSION,
+      OMB_CONTROL_URL: "http://127.0.0.1:9", OMB_CONTROL_TOKEN: "fixture" } });
+    const lines: string[] = [];
+    child.stdout.on("data", (chunk) => lines.push(String(chunk)));
+    const closed = new Promise((resolve, reject) => {
+      child.once("close", resolve);
+      child.once("error", reject);
+    });
+    child.stdin.end([
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/list" },
+      { id: 3, method: "tools/call", params: { name: "list_windows", arguments: {} } },
+    ].map((frame) => JSON.stringify({ jsonrpc: "2.0", ...frame })).join("\n") + "\n");
+    expect(await closed).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    const [init, list, blocked] = lines.join("").trim().split("\n").map((line) => JSON.parse(line));
+    expect(init.result.serverInfo.version).toBe(CUA_DRIVER_VERSION);
+    expect(list.result.tools.some((tool: {name: string}) => tool.name === "list_windows")).toBe(true);
+    expect(blocked.result.isError).toBe(true);
+  });
+
   it("passes MCP bytes unchanged to cua-driver mcp over the container runtime", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openmausbot-container-mcp-"));
     temporary.push(bin);

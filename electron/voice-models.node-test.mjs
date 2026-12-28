@@ -75,15 +75,36 @@ test("a file that does not match its checksum is thrown away", async () => {
   }
 });
 
+function whisperBaseHub() {
+  return hub({
+    "openai_whisper-base/AudioEncoder.mlmodelc/weights/weight.bin": Buffer.from("encoder weights"),
+    "openai_whisper-base/config.json": Buffer.from("{}"),
+    "tokenizer.json": Buffer.from("{\"tok\":1}"),
+    "tokenizer_config.json": Buffer.from("{}"),
+  });
+}
+
+test("install with use preserves a restored link until explicit selection", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "voice-models-"));
+  try {
+    const { fetch } = whisperBaseHub();
+    const models = createVoiceModels({ dir, fetch });
+    const file = join(dir, "voice.json");
+    const selected = { external: { engine: "parakeet", folder: dir } };
+    writeFileSync(file, JSON.stringify(selected));
+    assert.equal(await models.install("whisper-base", { use: true }), true);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), selected);
+    models.use("whisper-base");
+    assert.equal(models.state().inUse, "whisper-base");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("install fetches the model and its tokenizer into its own folder, uses it, and Delete takes it away", async () => {
   const dir = mkdtempSync(join(tmpdir(), "voice-models-"));
   try {
-    const { fetch } = hub({
-      "openai_whisper-base/AudioEncoder.mlmodelc/weights/weight.bin": Buffer.from("encoder weights"),
-      "openai_whisper-base/config.json": Buffer.from("{}"),
-      "tokenizer.json": Buffer.from("{\"tok\":1}"),
-      "tokenizer_config.json": Buffer.from("{}"),
-    });
+    const { fetch } = whisperBaseHub();
     const models = createVoiceModels({ dir, fetch });
     assert.equal(models.chosen(), false);
     assert.equal(models.state().inUse, null);

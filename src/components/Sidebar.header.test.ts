@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initialDesktopCapabilities } from "@/lib/desktop";
 import { setLocale } from "@/lib/i18n";
+import { DEFAULT_SIDEBAR_VIEW, setSidebarView } from "@/lib/sidebar-view";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import type { UpdaterState } from "@/lib/updater";
 import { StoreProvider } from "@/state/store";
@@ -35,6 +36,10 @@ vi.mock("@/lib/edge-pull", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/edge-pull")>(),
   useEdgePull: () => ({ open: { top: false, left: false, right: false }, pinned: { top: false, left: fixture.density === "comfortable", right: false }, arming: null }),
 }));
+vi.mock("@/lib/sidebar-view", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/sidebar-view")>();
+  return { ...original, useSidebarView: original.readSidebarView };
+});
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, railTabsSupported: () => false }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -132,7 +137,8 @@ describe("sidebar top row", () => {
     expect(spacer).toBeGreaterThan(slot);
     expect(switcher).toBeGreaterThan(spacer);
     expect(buttons).toBeGreaterThan(switcher);
-    expect(row.slice(buttons).match(/<button/g)).toHaveLength(1);
+    expect(row.slice(buttons).match(/<button/g), "Sidebar view, then +").toHaveLength(2);
+    expect(row.slice(buttons)).toContain('aria-label="Sidebar view"');
     const rowClasses = classesOf(row, "data-sidebar-top-row");
     expect(rowClasses).toEqual(expect.arrayContaining(["relative", "pl-4", "pr-2"]));
     expect(rowClasses).not.toContain("px-4");
@@ -158,14 +164,15 @@ describe("sidebar top row", () => {
     expect(row, "the window frame's bar drags the window: no drag region here").toMatch(/^data-sidebar-top-row="corner" class="[^"]*\bh-12\b[^"]*">/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["items-center", "ps-5", "pe-3"]));
     expect(classesOf(row, "data-sidebar-top-slot")).toEqual(expect.arrayContaining(["me-2", "min-w-0", "flex-1"]));
-    expect(row).toMatch(/data-sidebar-top-slot="true"[^>]*><div data-sidebar-search-pill="true" class="[^"]*\bh-9\b[^"]*\brounded-full\b[^"]*\bbg-ink\/\[0\.06\][^"]*\bfocus-within:ring-focus\b[^"]*"><svg[^>]*width="16"[\s\S]*?<\/svg><input placeholder="Search" aria-label="Search bots and messages"/);
+    expect(row).toMatch(/data-sidebar-top-slot="true"[^>]*><div data-sidebar-search-pill="true" class="[^"]*\bh-9\b[^"]*\brounded-full\b[^"]*\bbg-ink\/\[0\.06\][^"]*\bfocus-within:ring-focus\b[^"]*"><svg[^>]*width="16"[\s\S]*?<\/svg><input[^>]*placeholder="Search" aria-label="Search bots and messages"/);
     expect(row).not.toContain("data-workspace-switcher");
     expect(html).not.toContain("Switch server:");
     const { lights, slot, buttons } = order(row);
     expect(lights).toBe(-1);
     expect(buttons).toBeGreaterThan(slot);
-    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "gap-2"]));
-    expect(row.slice(buttons).match(/<button(?![^>]*data-keep-open)/g), "Keep open, then Inbox and +").toHaveLength(2);
+    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "gap-1"]));
+    expect(row.slice(buttons).match(/<button(?![^>]*data-keep-open)/g), "Keep open, then Inbox, Sidebar view and +").toHaveLength(3);
+    expect(row.slice(buttons)).toContain('aria-label="Sidebar view"');
     expect(row.slice(buttons)).toMatch(/^[^>]*>\s*<button type="button" data-keep-open="left"/);
     expect(row).toMatch(/data-sidebar-inbox="0"[^>]*aria-label="Inbox"[^>]*class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
     expect(html.match(/data-sidebar-inbox/g), "the round button stands in for the Inbox row").toHaveLength(1);
@@ -225,9 +232,10 @@ describe("sidebar top row", () => {
     expect(row).toMatch(/^data-sidebar-top-row="simple"/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-center", "py-3"]));
     const round = [...row.matchAll(/<button(?![^>]*data-keep-open)[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
-    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Inbox and +").toEqual(["size-9", "size-8", "size-8"]);
+    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Back, Forward, Inbox and +").toEqual(["size-9", "size-8", "size-8", "size-8", "size-8"]);
     expect(row, "no room beside the traffic lights: the pill takes its own line under the row").not.toContain("data-sidebar-search-pill");
-    expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div data-sidebar-search-pill="true"/);
+    expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div class="flex items-center gap-1"><div class="min-w-0 flex-1"><div data-sidebar-search-pill="true"/);
+    expect(html, "the view button sits beside the pill, clear of the traffic lights").toContain('aria-label="Sidebar view"');
     expect(row).toMatch(/data-rail-toggle/);
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
     const beside = ':root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"]';
@@ -434,5 +442,18 @@ describe("sidebar foot in Simple mode", () => {
     expect(html.match(/data-sidebar-nav="automations"/g)).toHaveLength(1);
     expect(html.indexOf('data-sidebar-nav="automations"')).toBeGreaterThan(html.indexOf('data-glass-bar="bottom"'));
     expect(html.match(/data-sidebar-nav="apps"/g)).toHaveLength(1);
+  });
+});
+
+describe("sidebar view choices", () => {
+  afterEach(() => setSidebarView(DEFAULT_SIDEBAR_VIEW));
+
+  it("narrows a hidden sidebar to the button that brings it back, keeping the same root", () => {
+    expect(render()).not.toContain("data-sidebar-hidden");
+    setSidebarView({ hidden: true });
+    const html = render();
+    expect(html).toMatch(/^<aside [^>]*class="[^"]*md:w-11!/);
+    expect(html).toContain('aria-label="Show sidebar"');
+    expect(html).toContain('aria-label="Sidebar view"');
   });
 });

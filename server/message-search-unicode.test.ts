@@ -48,6 +48,25 @@ describe("case-insensitive message search outside ASCII", () => {
     }
   });
 
+  it("uses the current literal query on repeated searches of the same database", async () => {
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text: "ÉCOLE 10%" });
+    insertMessage("tools", { id: "m2", at: 2, role: "bot", kind: "activity", tool: { name: "find_file", ok: true } });
+    for (const [query, id] of [["10%", "m1"], ["_file", "m2"], ["école", "m1"]] as const) {
+      const hits = searchMessages(query);
+      expect(hits.map((hit) => hit.messageId)).toEqual([id]);
+      expect(await searchMessagesAsync(query)).toEqual(hits);
+    }
+  });
+
+  it("treats embedded NULs literally in messages and queries", async () => {
+    insertMessage("text", { id: "m1", at: 1, role: "user", kind: "text", text: "before\0ÉCOLE" });
+    insertMessage("text", { id: "m2", at: 2, role: "user", kind: "text", text: "before" });
+    expect(searchMessages("before\0other")).toEqual([]);
+    const hits = await searchMessagesAsync("école");
+    expect(hits.map((hit) => hit.messageId)).toEqual(["m1"]);
+    expect(hits[0]?.matchStart).toBe(7);
+  });
+
   it("preserves literal wildcard matching and limits for non-ASCII text", async () => {
     insertMessage("text", { id: "literal", at: 1, role: "user", kind: "text", text: "ÉCOLE 10%_\\ fee" });
     insertMessage("text", { id: "decoy", at: 2, role: "user", kind: "text", text: "ÉCOLE 100xx fee" });

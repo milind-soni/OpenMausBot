@@ -498,6 +498,35 @@ describe("post_to_room", () => {
     expect(after?.unread).toBe(true);
   }, hostTimeout(40_000));
 
+  it("returns the thread it posted into, records the poster as its opener, and appends to a thread it names", async () => {
+    const poster = await makeBot("Feed Poster", "Feed");
+    const listener = await makeBot("Feed Listener", "Feed");
+    const room = await makeRoom("Feed", [poster.id, listener.id], "Feed");
+
+    const first = await post(poster.id, poster.threadId, room.id, "build 1 is green");
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const feed = str(first.body.threadId);
+    expect(feed).not.toBe(room.threadId);
+    expect((await roomNow(room.id))?.tasks?.find((task) => task.threadId === feed)).toMatchObject({ openedByBotId: poster.id });
+
+    const second = await internal("POST", "/api/internal/post-to-room", { fromBotId: poster.id, fromThreadId: poster.threadId, groupId: room.id, message: "build 2 is green", roomThreadId: feed });
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+    expect(str(second.body.threadId)).toBe(feed);
+    expect((await messagesOf(feed)).map((message) => message.text)).toEqual(["build 1 is green", "build 2 is green"]);
+    expect((await roomNow(room.id))?.tasks?.filter((task) => task.threadId !== room.threadId)).toHaveLength(1);
+
+    const nowhere = await internal("POST", "/api/internal/post-to-room", { fromBotId: poster.id, fromThreadId: poster.threadId, groupId: room.id, message: "build 3", roomThreadId: "t-not-in-this-room" });
+    expect(nowhere.status).toBe(404);
+
+    const other = await makeRoom("Archived feed", [poster.id, listener.id], "Feed");
+    const made = await post(poster.id, poster.threadId, other.id, "first notice");
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const archived = await api("PATCH", `/api/groups/${other.id}/tasks/${str(made.body.threadId)}`, { archivedAt: Date.now() });
+    expect(archived.status).toBe(200);
+    const intoArchived = await internal("POST", "/api/internal/post-to-room", { fromBotId: poster.id, fromThreadId: poster.threadId, groupId: other.id, message: "second notice", roomThreadId: str(made.body.threadId) });
+    expect(intoArchived.status).toBe(409);
+  }, hostTimeout(60_000));
+
   it("titles the post's thread from the masked post, never with a secret in it", async () => {
     const poster = await makeBot("Key Poster", "Masked title");
     const listener = await makeBot("Key Reader", "Masked title");

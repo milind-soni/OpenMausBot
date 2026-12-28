@@ -138,11 +138,11 @@ describe("what is for sale, as the Admin says", () => {
 
   it("one card per plan on sale, in the Admin's order: name, price, promise, its own button and the money in one line; Most popular is the Admin's recommended plan", () => {
     expect(planCards(OFFER).map(({ rows: _rows, ...card }) => card)).toEqual([
-      { tier: "starter", name: "Starter", price: "$15", popular: false, current: false, promise: "Your bots keep working with your laptop closed, at the lowest price.",
+      { tier: "starter", name: "Starter", price: "$15", popular: false, current: false, promise: "For daily briefings, reminders and light browsing.",
         action: "Start free trial", terms: "Free for 7 days, then $15/month + tax" },
-      { tier: "pro", name: "Pro", price: "$49", popular: true, current: false, promise: "Your bots keep working 24/7, even when your laptop is closed.",
+      { tier: "pro", name: "Pro", price: "$49", popular: true, current: false, promise: "For regular research and browser routines throughout the day.",
         action: "Start free trial", terms: "Free for 7 days, then $49/month + tax" },
-      { tier: "max", name: "Max", price: "$99", popular: false, current: false, promise: "The biggest cloud machine, for bots that use computers all day.",
+      { tier: "max", name: "Max", price: "$99", popular: false, current: false, promise: "For long jobs and bots working across several desktops.",
         action: "Start free trial", terms: "Free for 7 days, then $99/month + tax" },
     ]);
     expect(planCards({ ...OFFER, recommended: "max" }).map(card => card.popular), "never Pro by itself").toEqual([false, false, true]);
@@ -227,7 +227,7 @@ describe("what is for sale, as the Admin says", () => {
     expect(promise(5)).not.toMatch(/\d/);
     expect(promise()).toBeNull();
     const pro = planCards({ plans: [{ tier: "pro", amount: 4900, allowances: { ...allowances, seats: 5 } }], recommended: "pro" })[0]!.promise;
-    expect(pro, "a plan with its own words keeps them").toBe("Your bots keep working 24/7, even when your laptop is closed.");
+    expect(pro, "a plan with its own words keeps them").toBe("For regular research and browser routines throughout the day.");
   });
 
   it("says a 1-day trial in the singular, in English and every language, and leaves other lengths as they read", () => {

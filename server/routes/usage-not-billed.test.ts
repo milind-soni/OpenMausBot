@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { UsageRow } from "../usage-ledger.ts";
-import { notBilledShare } from "./usage.ts";
+import { summarizeUsage, type UsageRow } from "../usage-ledger.ts";
 
 const row = (instanceId: string, costUsd: number | null): UsageRow => ({
   at: "2026-09-15T08:00:00.000Z", botId: "b", botName: "B", threadId: "t", instanceId, driverKind: "claudeAgent", model: "m", input: 10, output: 5, costUsd, trigger: { kind: "owner" },
 });
+
+const notBilledShare = (rows: UsageRow[], onPlan: (instanceId: string) => boolean) => summarizeUsage(rows, "bot", null, null, onPlan).notBilled;
 
 describe("the part of a period's dollars nobody is billed", () => {
   it("adds up only priced turns on engines signed in with a subscription, asking about each engine once", () => {

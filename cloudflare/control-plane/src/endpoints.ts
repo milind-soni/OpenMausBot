@@ -306,8 +306,7 @@ async function enforceEndpointRateLimit(
        attempts = CASE
          WHEN window_started_at <= ? THEN 1
          ELSE attempts + 1
-       END,
-       updated_at = excluded.updated_at
+       END
      WHERE window_started_at <= ? OR attempts < ?`,
   ).bind(installationId, action, now, now, cutoff, cutoff, cutoff, limit).run();
   if (result.meta.changes === 0) throw new HTTPError(429, "rate_limited");

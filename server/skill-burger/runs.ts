@@ -211,4 +211,3 @@ export function createSkillBurgerRuns(deps: {
 
   return { internalRoutes, routesFor, history, waitingNote };
 }
-export type SkillBurgerRuns = ReturnType<typeof createSkillBurgerRuns>;

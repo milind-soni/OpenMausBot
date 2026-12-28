@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const server = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; method: string; body?: unknown }>,
   context: [] as unknown[],
+  pages: {} as Record<string, unknown[]>,
   failPath: null as string | null,
   holdPath: null as { path: string; resolve?: () => void; reject?: (error: Error) => void } | null,
   savedChoices: [] as Array<{ id: string; name: string }>,
@@ -23,7 +24,7 @@ vi.mock("../../state/api", () => ({
       });
     }
     if (server.failPath && path === server.failPath) throw new Error("Card is locked");
-    if (/^\/api\/threads\/[\w-]+\/messages\?/.test(path)) return { messages: server.context };
+    if (/^\/api\/threads\/[\w-]+\/messages\?/.test(path)) return { messages: server.pages[path] ?? server.context };
     if (/^\/api\/bots\/[\w-]+\/secret-cards\/[\w-]+\/saved\?/.test(path)) return { choices: server.savedChoices };
     return null;
   }),
@@ -79,6 +80,7 @@ beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   server.calls.length = 0;
   server.context = [];
+  server.pages = {};
   server.failPath = null;
   server.holdPath = null;
   server.savedChoices = [];
@@ -170,6 +172,31 @@ describe("a line read in full", () => {
     expect(currentInboxPanel().reading).toBe("q1");
     await click('[aria-label="Back to the list"]');
     expect(currentInboxPanel().reading).toBeNull();
+  });
+
+  it("shows a routine's question in the report that asked it, not the report before it, and alone when that report can't be read", async () => {
+    const asked = (id: string, at: number): InboxRow => ({
+      id, kind: "ask", tab: "needs-you", unread: true, at, from: { name: "Scout", botId: "scout" },
+      origin: { botId: "scout", threadId: "scout-results", title: "Results", messageId: id }, text: "Which day should we ask Maya to hold?",
+    });
+    const report = { id: "north", role: "bot", kind: "text", at: AT, text: "North Hall: Maya can hold Tuesday or Thursday until noon.\n\nWhich day should we ask Maya to hold?" };
+    server.pages = {
+      "/api/threads/scout-results/messages?limit=8&before=north": [{ id: "south", role: "bot", kind: "text", text: "South Hall is booked for Wednesday.", at: AT - 60_000 }],
+      "/api/threads/scout-results/messages?limit=1&around=north": [report],
+    };
+    server.failPath = "/api/threads/scout-results/messages?limit=1&around=gone";
+    setInboxView(placeView([asked("north", AT), asked("gone", AT - 1)]));
+    await act(async () => { readInboxLine("north"); });
+    await mount();
+    const words = () => document.querySelector("[data-inbox-words]")!.textContent!;
+    expect(words()).toContain("Maya can hold Tuesday or Thursday until noon.");
+    expect(words()).not.toContain("South Hall");
+    expect(words().split("Which day should we ask Maya to hold?").length - 1, "the question once").toBe(1);
+    expect(server.calls.map((call) => call.path)).not.toContain("/api/threads/scout-results/messages?limit=8&before=north");
+
+    await click('[aria-label="Next"]');
+    expect(currentInboxPanel().reading).toBe("gone");
+    expect(words()).toBe("Which day should we ask Maya to hold?");
   });
 
   it("answers a question with its choices as cards, a number key and a note, where it was asked, then moves to the next line", async () => {

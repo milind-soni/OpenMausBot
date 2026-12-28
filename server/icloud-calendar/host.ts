@@ -123,5 +123,3 @@ export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
     },
   };
 }
-
-export type ICloudCalendarHost = ReturnType<typeof createICloudCalendarHost>;

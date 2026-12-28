@@ -42,7 +42,7 @@ export function threadTabs(bot: TabsBot): ThreadTab[] {
     return {
       threadId: task.threadId, title: task.title, pinned: task.pinned === true, working, draft: false,
       closable: real > 1 && task.threadId !== main && !task.sharedChat && !working,
-      renamable: !task.sharedChat,
+      renamable: !task.sharedChat && !task.routineRunId,
     };
   });
   if (isNewChatThread(open)) {

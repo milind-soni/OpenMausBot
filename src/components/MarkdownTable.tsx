@@ -40,5 +40,7 @@ export function MarkdownTable({ children, direction }: { children?: ReactNode; d
     const rows = elements(body?.props.children).map((row) => elements(row.props.children).map(cell));
     return { columns, rows };
   }, [children]);
-  return <RichTable {...data} direction={direction} />;
+  const header = data.columns[0]?.text.replace(/\s+/g, " ").trim() ?? "";
+  const name = Array.from(header).slice(0, 80).join("") || undefined;
+  return <RichTable {...data} name={name} direction={direction} />;
 }

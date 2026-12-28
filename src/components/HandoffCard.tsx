@@ -109,7 +109,12 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
         ariaLabel={t("handoff.cardLabel", { name: botName, instruction })}
         kicker={{ icon: placeIcon(card.place), label: placeLabel, meta: minutesLeft !== null && minutesLeft <= 30 ? t("handoff.minutesLeft", { minutes: minutesLeft }) : undefined }}
         title={handoffTitle(card.need)}
-        subtitle={<bdi dir="auto">{instruction}</bdi>}
+        subtitle={<>
+          <bdi dir="auto">{instruction}</bdi>
+          {card.place === "browser" && card.need === "captcha" && (
+            <p className="mt-2 font-medium text-ink">{t("handoff.captchaWarning")}</p>
+          )}
+        </>}
         media={preview && card.place !== "local" ? (
           <HandoffPreview botId={botId} threadId={threadId} place={card.place} onOpen={takeOver} disabled={pending !== null}
             label={t("handoff.previewLabel", { name: botName, place: placeLabel })} />

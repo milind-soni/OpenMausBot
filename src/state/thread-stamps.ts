@@ -34,9 +34,11 @@ export function bumpThreadUpdatedAt(state: AppState, threadId: string, at: numbe
   };
 }
 
-export function rewindThreadUpdatedAt(state: AppState, threadId: string, messages: Pick<Message, "at" | "role" | "kind" | "peerAsk" | "turnId" | "turnTerminal" | "turnCompletedAt">[], createdAt: number, orderFloor = createdAt): AppState {
+export function rewindThreadUpdatedAt(state: AppState, threadId: string, messages: Pick<Message, "at" | "role" | "kind" | "peerAsk" | "turnId" | "turnTerminal" | "turnCompletedAt">[], createdAt: number, orderFloor?: number): AppState {
   const at = messages.reduce((max, message) => Math.max(max, message.at || 0), createdAt);
-  const orderAt = messages.reduce((max, message) => movesThreadToTop(message) ? Math.max(max, message.turnCompletedAt ?? message.at ?? 0) : max, orderFloor);
+  const said = messages.filter((message) => movesThreadToTop(message));
+  // A thread nothing was said in has no such time, as before the line that is taken back.
+  const orderAt = said.length ? said.reduce((max, message) => Math.max(max, message.turnCompletedAt ?? message.at ?? 0), orderFloor ?? createdAt) : orderFloor;
   const apply = <T extends { threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>(tasks: T[] | undefined) =>
     tasks?.map((task) => task.threadId === threadId ? { ...task, updatedAt: at, lastThreadOrderAt: orderAt } : task);
   return {

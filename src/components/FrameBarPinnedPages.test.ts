@@ -87,7 +87,7 @@ describe("pinned pages in the window's top bar", () => {
   it("draws nothing until a page is pinned, so the bar is the official one", async () => {
     await mount(createElement(WindowFrameBar));
     expect(host.querySelector("[data-frame-bar-pages]")).toBeNull();
-    expect([...host.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Hide your computers", "Settings"]);
+    expect([...host.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Hide your computers", "Back", "Forward", "Settings"]);
   });
 
   it("fits every name in the bar's free half and opens the page its name belongs to", async () => {

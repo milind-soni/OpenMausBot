@@ -812,6 +812,24 @@ describe("MCP sign-in from another computer", () => {
     expect(oauth.counts.token).toBe(1);
   });
 
+  it("accepts provider codes through the shared limit and rejects longer ones before exchange", async () => {
+    await setup();
+    const accepted = await manager.start("docs", mcp.url);
+    const acceptedCallback = new URL(await redirect(accepted));
+    acceptedCallback.searchParams.set("code", "x".repeat(8_192));
+    const acceptedResult = await manager.completeCallback("docs", accepted.flowId, acceptedCallback.href);
+    // The fake provider does not know the synthetic code, but reaching token exchange proves
+    // the callback validator accepted the full boundary-length code.
+    expect(acceptedResult.phase).toBe("failed");
+    expect(oauth.counts.token).toBe(1);
+
+    const rejected = await manager.start("docs", mcp.url);
+    const rejectedCallback = new URL(await redirect(rejected));
+    rejectedCallback.searchParams.set("code", "x".repeat(8_193));
+    await expect(manager.completeCallback("docs", rejected.flowId, rejectedCallback.href)).rejects.toMatchObject({ status: 400 });
+    expect(oauth.counts.token).toBe(1);
+  });
+
   it("isolates starts, status, cancellation and completion by owner", async () => {
     await setup();
     const starting = manager.start("docs", mcp.url, undefined, "alice");

@@ -73,6 +73,11 @@ export const cloudComputerSetAsideNotice = (date: string): string =>
   `This bot's cloud computer stopped responding, so MausBot set it aside and gave this bot a new one. The old computer is kept, stopped and with its files, until ${date}; `
   + "the person finds it in Settings → Desktops & browser → Desktops. Files, programs and sign-ins that were only on the old computer are not on the new one: "
   + "clone, download or install again, and sign in again, as this task needs.";
+/** Told once, on the bot's first computer call after the person took back a computer set aside from it (Settings → Desktops):
+ * the one it used until then is kept until `date`. */
+export const cloudComputerSwappedNotice = (date: string): string =>
+  `The person made an earlier cloud computer of this bot its computer again, with that computer's own files, programs and sign-ins. The one this bot used until now is kept, stopped and with its files, until ${date}; `
+  + "the person finds it in Settings → Desktops & browser → Desktops. Check what is on this computer before relying on earlier work.";
 export const CLOUD_COMPUTER_REPLACED_BY_PERSON =
   "This bot's cloud computer was replaced with a new one. Files that were only on the old computer are gone.";
 export const CLOUD_COMPUTER_RESTARTED =
@@ -120,6 +125,17 @@ export const RUN_COMPUTER_LINES = {
   diskStillFull: "This run started with its cloud computer's disk still almost full, after MausBot removed what it safely could. Check that what the run did is complete, and free space on the computer.",
   lastCallUnanswered: "This run finished, but its last cloud computer call got no answer, so check that what it did on the computer is complete. It was not run again.",
 } as const;
+
+/** A run whose computer's wake was turned away by one of the plan's own limits (its hours, its computers at once, use it
+ * cannot check): that limit, worded as the bot hears it (cloudLimitSentence), after the line's start. Not tried again by
+ * itself. Wording pending the owner's approval. */
+export const runWakeLimitedLine = (limit: string): string => `The cloud computer did not wake, so this run did not start. ${limit}`;
+/** The two plan limits that lift in minutes (the plan's computers all in use, its use not checkable for now), as the run
+ * says them (cloudLimitSentence has no numbers for either): such a run is tried again, as one that did not wake is. */
+export const RUN_WAKE_PASSING_LIMITS = [
+  runWakeLimitedLine("This Cloud already has as many cloud computers running as its plan allows."),
+  runWakeLimitedLine("Cloud computer use can't be checked right now."),
+] as const;
 
 /** The person's one line in the chat and the Inbox, by its language pack key; each takes the bot's `{name}`. */
 export const CLOUD_COMPUTER_PERSON_LINES = {

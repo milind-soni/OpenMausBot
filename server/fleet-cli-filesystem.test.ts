@@ -156,7 +156,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
     return join(directory, "2026-09.jsonl");
   }
 
-  it("summarizes the current month inside the actual helper without returning raw ledger rows", () => {
+  it("summarizes the current month inside the actual helper without returning raw ledger rows", async () => {
     const monthly = usageFile();
     const rows = [
       usageRow({ at: "2026-09-01T00:00:00.000Z", costUsd: 0 }),
@@ -165,7 +165,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
       usageRow({ at: now.toISOString(), costUsd: 0.25 }),
     ];
     writeFileSync(monthly, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
-    const reference = summarizeUsage(readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
+    const reference = summarizeUsage(await readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
     const result = deps.usage(data, "omb-acme", now);
     expect(result).toEqual({ turns: reference.turns, costUsd: reference.costUsd, billableUsd: reference.billableUsd });
     expect(result).toEqual({ turns: 4, costUsd: 1.75, billableUsd: null });
@@ -176,7 +176,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
     expect(String(child.options.input)).not.toContain("fixture-private");
   });
 
-  it("counts a turn split into a row per model once, as the server's own summary does", () => {
+  it("counts a turn split into a row per model once, as the server's own summary does", async () => {
     const monthly = usageFile();
     const rows = [
       usageRow({ turnId: "turn-1", costUsd: 0.5 }),
@@ -185,12 +185,12 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
       usageRow({ costUsd: 0.25 }),
     ];
     writeFileSync(monthly, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
-    const reference = summarizeUsage(readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
+    const reference = summarizeUsage(await readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
     expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: reference.turns, costUsd: reference.costUsd, billableUsd: reference.billableUsd });
     expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: 3, costUsd: 1.25, billableUsd: null });
   });
 
-  it("ignores malformed, torn and out-of-date records, with inclusive UTC month/start and now boundaries", () => {
+  it("ignores malformed, torn and out-of-date records, with inclusive UTC month/start and now boundaries", async () => {
     const monthly = usageFile();
     const valid = usageRow({ at: now.toISOString(), costUsd: 0.5 });
     const records: unknown[] = [
@@ -206,7 +206,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("fleet
     // Adjacent months must never be opened by a current-month summary.
     symlinkSync("/dev/zero", join(data, "usage", "2026-08.jsonl"));
     symlinkSync("/dev/zero", join(data, "usage", "2026-10.jsonl"));
-    const reference = summarizeUsage(readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
+    const reference = summarizeUsage(await readUsage(data, { from: new Date("2026-09-01T00:00:00Z"), to: now }), "bot").total;
     expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: reference.turns, costUsd: reference.costUsd, billableUsd: null });
     expect(deps.usage(data, "omb-acme", now)).toEqual({ turns: 2, costUsd: 0.75, billableUsd: null });
   });

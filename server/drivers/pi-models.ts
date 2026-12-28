@@ -21,7 +21,7 @@ const PI_MODEL_UPDATE_ARGS = ["update", "--models", "--no-approve"];
 export const PI_NEGOTIATE_FRAME = { id: "negotiate", type: "negotiate_protocol", protocolVersion: 2 };
 
 export function piThinkingLevel(effort: EffortLevel): (typeof PI_EFFORT_LEVELS)[number] | "off" {
-  return effort === "none" ? "off" : effort === "ultra" ? "max" : effort;
+  return effort === "none" ? "off" : effort === "ultra" || effort === "persistent" ? "max" : effort;
 }
 
 export function splitPiModel(id: string): { provider: string; modelId: string } | null {

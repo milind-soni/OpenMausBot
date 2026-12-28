@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronLeft, Copy, Link2, Loader2, RotateCw } from "lucide-react";
+import { Check, ChevronLeft, Copy, Loader2, RotateCw } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
@@ -11,7 +11,7 @@ import { customOrigin, customProblem, optionKey, shareOptions, type ShareAddress
 import { api } from "@/state/api";
 import { Segmented } from "../bot-panel/rows";
 import { Select } from "../Select";
-import { SETTINGS_INPUT, SettingsMark } from "../SettingsPrimitives";
+import { SETTINGS_INPUT } from "../SettingsPrimitives";
 import type { SettingsShell } from "../settings/settings-shell";
 import { lastInputWasKeys, withinPage } from "./AddDevicePanel";
 import { Waiting } from "./CodeCard";
@@ -31,22 +31,6 @@ const CUSTOM = "custom";
 const TAILNET_TRIES = 5;
 const TAILNET_WAIT_MS = 600;
 const TYPED_PROBLEM = { loopback: "devices.share.custom.loopback", "public-http": "devices.share.custom.publicHttp", invalid: "devices.share.custom.invalid" } as const;
-
-/** On This computer's row: the one way to let another computer or a browser in. */
-export function ShareRow({ onShare }: { onShare: () => void }) {
-  return (
-    <div data-share-row="" className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-      <div className="flex min-w-[min(100%,14rem)] flex-1 gap-3">
-        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center"><SettingsMark><Link2 /></SettingsMark></span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-[14px] leading-5 text-ink">{t("devices.share.rowTitle")}</span>
-          <span className={BODY}>{t("devices.share.rowLine")}</span>
-        </div>
-      </div>
-      <button type="button" data-share-open="" onClick={onShare} className="ui-button ui-button-sm ms-auto shrink-0">{t("devices.share.open")}</button>
-    </div>
-  );
-}
 
 function LinkBox({ link }: { link: string }) {
   const { state, copy } = useCopyFeedback(link);

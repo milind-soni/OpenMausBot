@@ -175,3 +175,44 @@ describe("an Advanced setting found from Simple", () => {
     expect(body().querySelector('[data-settings-block="automation"]')?.textContent).toContain("Repeat computer tasks without AI");
   });
 });
+
+
+describe("Settings search keyboard navigation", () => {
+  it("returns focus to search when cleared and reaches key results with arrows", () => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("OpenAI");
+    const results = [...document.querySelectorAll<HTMLButtonElement>("[data-settings-hit], [data-settings-key-result]")];
+    expect(results.some((result) => result.hasAttribute("data-settings-key-result"))).toBe(true);
+    field().focus();
+    const press = (key: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(results[0]);
+    for (const result of results.slice(1)) {
+      press("ArrowDown");
+      expect(document.activeElement).toBe(result);
+    }
+    press("Home");
+    expect(document.activeElement).toBe(results[0]);
+    press("End");
+    expect(document.activeElement).toBe(results.at(-1));
+    const clear = document.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')!;
+    clear.focus();
+    flushSync(() => clear.click());
+    expect(field().value).toBe("");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])("leaves composition keys to the text input: %j", (composition) => {
+    flushSync(() => root.render(createElement(SettingsModal)));
+    search("OpenAI");
+    field().focus();
+    for (const key of ["ArrowDown", "Escape"]) {
+      const event = new KeyboardEvent("keydown", { key, ...composition, bubbles: true, cancelable: true });
+      flushSync(() => field().dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(field());
+      expect(field().value).toBe("OpenAI");
+    }
+    expect(fx.dispatch).not.toHaveBeenCalledWith({ type: "toggleAppSettings", open: false });
+  });
+});

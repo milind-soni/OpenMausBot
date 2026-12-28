@@ -69,6 +69,16 @@ describe("the board", () => {
     expect(createBoard({ dataDir: h.dir, alive: () => true, roomBots: () => [] }).get("new1")).toEqual(item);
   });
 
+  it("keeps what was written beyond the title, for whoever gets the work", () => {
+    const { h, board, add } = harness();
+    const item = add({ title: "Book the photographer", text: "Book the photographer\nBudget 400 euro, Friday 10:00.\n\nBring the banner." });
+    expect(item.details).toBe("Budget 400 euro, Friday 10:00.\n\nBring the banner.");
+    expect(createBoard({ dataDir: h.dir, alive: () => true, roomBots: () => [] }).get(item.threadId)).toEqual(item);
+    expect(board.move(item.threadId, { move: "done" }, PERSON).details).toBe(item.details);
+    expect("details" in add({ title: "Book the photographer", text: "Book the photographer" })).toBe(false);
+    expect("details" in add({ threadId: "t1", text: "Not what that thread opens with" })).toBe(false);
+  });
+
   it("makes an item of a thread the room has, once", () => {
     const { board, add } = harness();
     expect(add({ threadId: "t1" }).threadId).toBe("t1");

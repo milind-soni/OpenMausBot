@@ -56,11 +56,15 @@ const record = (botId: string, folder: string, value: unknown) => {
   return join(dir, SITE_FILE);
 };
 
+/** Every bot with each conversation in its own folder. `shared`: one more conversation of each bot, in this folder. */
+const working = (shared?: string) => bots.map((bot) => ({
+  ...bot, tasks: [...bot.tasks.map((task) => ({ ...task, cwd: ownFolder(bot.id, task.threadId) })), ...(shared ? [{ threadId: `${bot.id}-shared`, cwd: shared }] : [])],
+}));
+
 function apps(over: Partial<PublishedAppsDeps> = {}) {
   return createPublishedApps({
-    bots: () => bots, rooms: () => rooms, messages: (threadId) => messages[threadId] ?? [],
-    folders: (bot) => [workspace(bot.id), ...[bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].map((threadId) => ownFolder(bot.id, threadId))],
-    ownFolder,
+    bots: () => working(), rooms: () => rooms, messages: (threadId) => messages[threadId] ?? [],
+    workspace, attachments: join(dataDir, "attachments"), ownFolder,
     pages: () => pages,
     unpublishPage: async (pageId) => { pages = pages.filter((one) => one.pageId !== pageId); return { status: 200, text: "Unpublished." }; },
     netlifyToken: (botId, auth, threadId) => { tokenAsks.push({ botId, email: emailOf(auth), ...(threadId ? { threadId } : {}) }); return TOKEN; },
@@ -131,19 +135,28 @@ describe("the list on a person's own server", () => {
   });
 
   it("reads each bot's folders once for requests that come together", async () => {
-    const folders = vi.fn((bot: { id: string }) => [workspace(bot.id)]);
-    const made = apps({ folders });
+    const asked = vi.fn(workspace);
+    const made = apps({ workspace: asked });
     await Promise.all([made.list(visibleFor(OWNER, false), OWNER), made.list(visibleFor(OWNER, false), OWNER), made.lists(visibleFor(OWNER, false), OWNER, "https://adas-shop.netlify.app/")]);
-    expect(folders).toHaveBeenCalledTimes(bots.length);
+    expect(asked).toHaveBeenCalledTimes(bots.length);
+  });
+
+  it("finds a bot's folders in steps that grow with its conversations, not with their square", async () => {
+    const reads = async (conversations: number) => {
+      let count = 0;
+      const tasks = Array.from({ length: conversations }, (_, at) => ({ get threadId() { count += 1; return `t${at}`; }, cwd: ownFolder("mira", `t${at % 3}`) }));
+      const listed = await apps({ bots: () => [{ id: "mira", name: "Mira", threadId: "t0", tasks }], rooms: () => [] }).list(visibleFor(OWNER, false), OWNER);
+      expect(listed.map((app) => app.title)).toContain("team-site site");
+      return count;
+    };
+    expect(await reads(400)).toBeLessThanOrEqual(4 * await reads(100) + 10);
   });
 
   it("lists a site once when several bots' folders hold its record, under the bot whose conversation holds it", async () => {
     const shared = join(ownFolder("mira", "ada-chat"), "plan");
     mkdirSync(shared, { recursive: true });
     writeFileSync(join(shared, SITE_FILE), JSON.stringify(site("plan")));
-    const folders = (bot: { id: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }) =>
-      [workspace(bot.id), ...[bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].map((threadId) => ownFolder(bot.id, threadId)), shared];
-    const listed = (await apps({ folders }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.title === "plan site");
+    const listed = (await apps({ bots: () => working(shared) }).list(visibleFor(OWNER, false), OWNER)).filter((app) => app.title === "plan site");
     expect(listed).toEqual([expect.objectContaining({ id: "netlify-mira-id-plan", bot: { id: "mira", name: "Mira" }, threadId: "ada-chat" })]);
   });
 
@@ -247,11 +260,19 @@ describe("deleting a published app", () => {
 
   it("deletes a site several bots' folders hold once, and no other bot's card for it stays behind", async () => {
     const shared = join(workspace("mira"), "adas-shop");
-    const made = apps({ folders: (bot) => [workspace(bot.id), shared] });
+    const made = apps({ bots: () => working(shared) });
     expect((await made.list(visibleFor(OWNER, false), OWNER)).filter((app) => app.title === "adas-shop site")).toHaveLength(1);
     expect((await made.remove(visibleFor(OWNER, false), OWNER, "netlify-mira-id-adas-shop")).status).toBe(200);
     expect(calls).toHaveLength(1);
     expect((await made.list(visibleFor(OWNER, false), OWNER)).map((app) => app.title)).not.toContain("adas-shop site");
+  });
+
+  it("removes the record of a site that a conversation's own folder holds", async () => {
+    const folder = join(ownFolder("mira", "ada-chat"), "portfolio");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, SITE_FILE), JSON.stringify(site("portfolio")));
+    expect((await apps().remove(visibleFor(OWNER, false), OWNER, "netlify-mira-id-portfolio")).status).toBe(200);
+    expect(existsSync(join(folder, SITE_FILE))).toBe(false);
   });
 
   it("counts a site Netlify no longer has as deleted", async () => {

@@ -6,7 +6,7 @@ import { DEFAULT_BOT_COLOR, DEFAULT_BOT_NAME, defaultBotPerson } from "../shared
 import { takeImportName } from "../shared/import-name.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
-export type DefaultBotStore = Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "appendMessage" | "messagesFor" | "createTask" | "setChiefOfStaff">;
+export type DefaultBotStore = Pick<Store, "bots" | "botsUnreadable" | "bot" | "createBot" | "patchBot" | "appendMessage" | "messagesFor" | "createTask" | "setChiefOfStaff">;
 
 /** Where each place (key "") and Team Cloud member (their email) is recorded as having had its MausBot, so one that is
  * gone is never made twice. */
@@ -98,13 +98,13 @@ export type DefaultBotIntro = (bot: BotRecord) => Omit<Message, "id" | "at">;
 export function createDefaultBot(store: DefaultBotStore, options: { person?: string; team?: string | null; chief?: (id: string) => void; intro?: DefaultBotIntro; opened?: (bot: BotRecord) => void } = {}): BotRecord {
   const person = options.person?.trim().toLowerCase() ?? "";
   const taken = new Set(person ? [] : store.bots.map((bot) => bot.name.trim().toLowerCase()));
-  const created = store.createBot({
+  const mark = person ? { person } : {};
+  const bot = store.createBot({
     name: takeImportName(DEFAULT_BOT_NAME, taken),
     color: DEFAULT_BOT_COLOR,
     ...(person ? { visibility: { people: [person] } } : {}),
-  }, { seedMessages: false, beforeShown: (made) => options.opened?.({ ...made, defaultBot: person ? { person } : {} }) });
-  options.chief?.(created.id);
-  const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {} }) ?? created;
+  }, { seedMessages: false, settle: (made) => { made.defaultBot = mark; }, beforeShown: (made) => options.opened?.(made) });
+  options.chief?.(bot.id);
   store.appendMessage(bot.threadId, options.intro?.(bot) ?? helperIntroMessage(bot, options.team));
   return bot;
 }
@@ -115,6 +115,7 @@ export function createDefaultBot(store: DefaultBotStore, options: { person?: str
  * Chief keeps it. */
 /** `opened`: a new one, before anyone is told of it, so its person's main chat is theirs from its first frame. */
 export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: string; person?: string; team?: string | null; opened?: (bot: BotRecord) => void }): BotRecord | null {
+  if (store.botsUnreadable) return null; // an unreadable roster is not an empty one: no MausBot is made over it
   const person = options.person?.trim().toLowerCase() ?? "";
   const marked = store.bots.filter((bot) => bot.defaultBot && defaultBotPerson(bot) === person)
     .sort((a, b) => a.createdAt - b.createdAt);

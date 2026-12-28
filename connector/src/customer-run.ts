@@ -394,9 +394,14 @@ export function licenceFingerprint(licence: string): string {
  * be written (`check` only). */
 export const LICENCE_EXIT = { written: 0, failed: 1, same: 3, recent: 4, differs: 5 } as const;
 
+/** The exec environment variable `licenceCommand` reads the licence from. It is sent in the command's environment,
+ * never in its arguments: a process list on the server (`ps`) shows every argument, not the environment. */
+export const LICENCE_ENV = "OMB_CONNECTOR_LICENCE";
+
 /**
  * Run inside the home's container, as the user it runs as. `check` only compares; `write` compares and then writes.
- * `licence` has passed `checkLicence`; it and the mode are the two arguments after the fixed script.
+ * `licence` has passed `checkLicence`; the licence itself arrives in the `LICENCE_ENV` environment variable
+ * (`licenceEnv`), never as an argument.
  */
 export function licenceCommand(mode: "check" | "write", licence: string): string[] {
   if (!checkLicence(licence)) throw new Error("not a licence");
@@ -404,11 +409,18 @@ export function licenceCommand(mode: "check" | "write", licence: string): string
   return [
     "sh", "-c",
     `umask 077; set -C; dir="\${OMB_DATA_DIR:-/data/.openmausbot}"; file="$dir/${LICENCE_FILE}"; tmp="$dir/.${LICENCE_FILE}.connector.tmp"; `
+      + `licence="\${${LICENCE_ENV}:-}"; [ -n "$licence" ] || exit ${failed}; `
       + `[ -d "$dir" ] || exit ${failed}; [ -d "$file" ] && exit ${failed}; `
-      + `if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(cat "$file")" = "$2" ]; then exit ${same}; fi; `
+      + `if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(cat "$file")" = "$licence" ]; then exit ${same}; fi; `
       + `if { [ -e "$file" ] || [ -L "$file" ]; } && [ -n "$(find "$file" -prune -mmin -${LICENCE_PASTE_MINUTES} 2>/dev/null)" ]; then exit ${recent}; fi; `
       + `[ "$1" = write ] || exit ${differs}; rm -f "$tmp"; `
-      + `if printf '%s\\n' "$2" > "$tmp" && mv -f "$tmp" "$file"; then exit ${written}; fi; rm -f "$tmp"; exit ${failed}`,
-    "sh", mode, licence,
+      + `if printf '%s\\n' "$licence" > "$tmp" && mv -f "$tmp" "$file"; then exit ${written}; fi; rm -f "$tmp"; exit ${failed}`,
+    "sh", mode,
   ];
+}
+
+/** The exec environment that carries `licence` to `licenceCommand`; throws for anything that is not a licence. */
+export function licenceEnv(licence: string): Record<string, string> {
+  if (!checkLicence(licence)) throw new Error("not a licence");
+  return { [LICENCE_ENV]: licence };
 }

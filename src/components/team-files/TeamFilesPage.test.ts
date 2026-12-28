@@ -15,7 +15,8 @@ class FakeApiError extends Error {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
 
-const { TeamFilesPage, changedLine, formatSize, refusalText, uploadFile } = await import("./TeamFilesPage");
+const { TeamFilesPage } = await import("./TeamFilesPage");
+const { changedLine, formatSize, refusalText, uploadFile } = await import("@/lib/team-files");
 
 const NOW = Date.parse("2026-11-17T12:00:00Z");
 const GB = 1024 ** 3;
@@ -168,6 +169,21 @@ describe("the Team files page", () => {
     await act(async () => {});
     expect(fetches.find((one) => one.method === "PUT")?.url).toBe("/api/team-files/file?path=&name=archive.zip");
     expect(host.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it("keeps an unfinished folder name through IME cancellation and dismisses on Escape", async () => {
+    await render();
+    await act(async () => button("New folder").click());
+    const input = host.querySelector<HTMLInputElement>("form input")!;
+    expect(host.querySelector<HTMLButtonElement>("form button")!.disabled).toBe(true);
+    const escape = (isComposing: boolean) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing }));
+    });
+    await escape(true);
+    expect(host.querySelector("form input")).toBe(input);
+    await escape(false);
+    expect(host.querySelector("form")).toBeNull();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
   });
 
   it("makes a folder and deletes after asking", async () => {

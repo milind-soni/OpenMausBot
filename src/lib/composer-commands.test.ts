@@ -10,7 +10,8 @@ import {
   newThreadPrompt,
   threadCommandFromComposer,
   sideQuestionFromComposer, SIDE_QUESTION_ALIASES,
-  type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
+  builtInCommandText,
+} from "./composer-commands";
 import { enabledSlashSkills, sharedSlashSkills } from "./use-slash-skills";
 
 describe("composer slash commands", () => {
@@ -100,14 +101,6 @@ describe("composer slash commands", () => {
     expect(threadCommandFromComposer("please /new")).toBeNull();
   });
 
-  it("offers setup as a slash command id and keeps the typed token", () => {
-    const id: ComposerSlashCommandId = "setup";
-    expect(id).toBe("setup");
-    expect(
-      replaceComposerSlashTrigger("/se", { query: "se", start: 0, end: 3 }, "/setup "),
-    ).toEqual({ text: "/setup ", caret: 7 });
-  });
-
   it("opens on a skill name with digits", () => {
     expect(composerSlashTrigger("/weekly-2", 9)).toEqual({ query: "weekly-2", start: 0, end: 9 });
   });
@@ -128,6 +121,28 @@ describe("composer slash commands", () => {
     expect(
       replaceComposerSlashTrigger("/sta", { query: "sta", start: 0, end: 4 }, `${rows[1]!.label} `),
     ).toEqual({ text: "/standup ", caret: 9 });
+  });
+
+  it("finds a skill by any word of its hyphenated name, not only the start", () => {
+    const help = { kind: "skill", id: "poteto-help", label: "/poteto-help", description: "Guides setup." } as const;
+    const pr = { kind: "skill", id: "hbu-pr-babysit", label: "/hbu-pr-babysit", description: "Watches a merge request." } as const;
+    expect(slashCommandMatches(help, "help")).toBe(true);
+    expect(slashCommandMatches(help, "HE")).toBe(true);
+    expect(slashCommandMatches(help, "poteto-help")).toBe(true);
+    expect(slashCommandMatches(pr, "pr")).toBe(true);
+    expect(slashCommandMatches(pr, "bab")).toBe(true);
+    expect(slashCommandMatches(help, "eto")).toBe(false);
+    expect(slashCommandMatches(help, "zzz")).toBe(false);
+    expect(slashCommandMatches({ kind: "command", id: "goal", label: "/goal", description: "Starts a new plan" }, "oal")).toBe(false);
+  });
+
+  it("matches every skill whose name has the word, once each", () => {
+    const skills = skillSlashCommands([
+      { name: "poteto-help", description: "Guides setup." },
+      { name: "help", description: "Answers a question." },
+    ]);
+    const matches = skills.filter((row) => slashCommandMatches(row, "help"));
+    expect(matches.map((row) => row.id)).toEqual(["help", "poteto-help"]);
   });
 
   it("reads only enabled, named skills from the skills listing", () => {

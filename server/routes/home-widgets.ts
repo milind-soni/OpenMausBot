@@ -13,7 +13,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 const TOOL_PATH = "/api/internal/home-widgets";
 const HOW_TO_ADD = (title: string) =>
-  `To add it: on iPhone, touch and hold the home screen, tap Edit, then Add Widget, and choose MausBot "Pinned widget"; then touch and hold that widget, tap Edit Widget and pick "${title}". On Android, add the MausBot "Pinned widget": it shows the newest pinned widget.`;
+  `To add it: on iPhone, touch and hold the home screen, tap Edit, then Add Widget, and choose MausBot "Pinned widget"; then touch and hold that widget, tap Edit Widget and pick "${title}". On Android, add the MausBot "Pinned widget": it shows the newest pinned widget. On a Mac with the desktop app, right-click the desktop, choose Edit Widgets and add the OpenMausBot "Pinned widget"; right-click it and choose Edit Widget to pick "${title}".`;
 
 const pinSchema = z.object({
   widget_id: z.string().regex(HOME_WIDGET_ID).optional(),

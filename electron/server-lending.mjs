@@ -3,6 +3,7 @@
 // on its row in Settings, on its card in Devices and in its Screen panel. Any other server only while that flag is on, as
 // before. Security: only this app's own page turns it on with no question; a server's own page (its Screen panel) gets
 // main's own popup first, which no page can draw or answer and which defaults to Not now. Stopping is one tap anywhere.
+// A place the Cloud rules lend to has no switch of its own: its page gets Pause, and Resume behind the same popup.
 import nativeText from "./native-text.cjs";
 import { pageOf } from "./place-page.mjs";
 
@@ -19,7 +20,7 @@ const OWN_CHECK_MS = 30_000;
  * asks the system for what computer control lacks (macOS's Accessibility and Screen Recording).
  */
 export function installServerLending({ ipcMain, guard, sharing, dialogs, validate, dialog, window, saved, candidate, flag, environments, active = () => null,
-  openSettings = () => {}, now = Date.now, t = nativeText.englishText.t, log = () => {}, local = () => false, page = () => null, screen = async () => null,
+  openSettings = () => {}, isOwnHome = () => false, now = Date.now, t = nativeText.englishText.t, log = () => {}, local = () => false, page = () => null, screen = async () => null,
   allowScreen = async () => {} }) {
   const checked = new Map();
   /** A server of the person's own: one lent to before as theirs, else asked of the server, at most every 30 s. */
@@ -93,7 +94,11 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
    * shape everywhere (src/lib/use-lend-computer.ts). Never a folder or anything else this computer lends. */
   const refusals = new Map();
   const view = async env => {
-    if (!candidate(env)) return { name: env.name, lendable: false, why: env.team ? "team" : "cloud" };
+    if (!candidate(env)) {
+      const lent = env.team ? null : sharing().ruled(env);
+      return { name: env.name, lendable: false, why: env.team ? "team" : "cloud",
+        ...(lent ? { paused: lent.paused, ...(isOwnHome(env) ? { home: true } : {}) } : {}) };
+    }
     if (!(await own(env))) {
       // Asked of the server at most every 30 s, as `own` is: each open switch reads this every few seconds.
       const kept = refusals.get(env.id);
@@ -124,6 +129,35 @@ export function installServerLending({ ipcMain, guard, sharing, dialogs, validat
     if (on !== true) { sharing().revoke(env); return view(env); }
     if (fromPage && !(await allows(env))) return view(env);
     await sharing().lendOwn(env, firstGrant);
+    return view(env);
+  });
+  // Pause and Resume of a place the Cloud rules lend to. Both act on every Cloud and server, as the icon's menu does.
+  ipcMain.handle("lend:pause", async (event, id) => {
+    const { env } = target(event, id);
+    if (env.team || !sharing().ruled(env)) return view(env);
+    sharing().pause();
+    if (sharing().ruled(env)?.unsaved) throw new Error(t("native.lend.pauseUnsaved"));
+    return view(env);
+  });
+  // Security: a server's own page could press Resume itself, so from there main's popup asks first, one at a time, and the
+  // page must still be the one on screen once it is answered.
+  let resuming = false;
+  ipcMain.handle("lend:resume", async (event, id) => {
+    const { env, fromPage } = target(event, id);
+    if (env.team || !sharing().ruled(env)?.paused || resuming) return view(env);
+    if (fromPage) {
+      resuming = true;
+      try {
+        const options = { type: "warning", message: t("native.lend.resume.title", { name: env.name }), detail: t("native.lend.resume.detail"),
+          buttons: [t("native.lend.resume.button"), t("native.dialog.share.notNow")], defaultId: 1, cancelId: 1 };
+        const parent = window();
+        const { response } = await (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options));
+        if (response !== 0 || page(event)?.id !== env.id) return view(env);
+      } finally { resuming = false; }
+    }
+    await sharing().resume();
+    const lent = sharing().ruled(env);
+    if (lent?.paused && lent.unsaved) throw new Error(t("native.lend.resumeUnsaved"));
     return view(env);
   });
   /** Choose what it can use: This computer's Settings with that server's folders and terminal open, once it is lent. On a

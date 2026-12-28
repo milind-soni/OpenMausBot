@@ -1053,8 +1053,14 @@ describe("downloads and uploads of a browser in the sandbox", () => {
     await finish("0f3e2a1b-guid", "report.pdf", bytes);
     await vi.waitFor(() => expect(existsSync(join(folder, "downloads", "report.pdf"))).toBe(true));
     expect(readFileSync(join(folder, "downloads", "report.pdf"))).toEqual(bytes);
-    await vi.waitFor(() => expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false));
-    expect(cloud.takeNotes("bot-scout")).toEqual([`Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`]);
+    const notes: string[] = [];
+    const expected = `Downloaded "report.pdf" into your working folder as ${join("downloads", "report.pdf")} (${bytes.length} bytes).`;
+    await vi.waitFor(() => {
+      notes.push(...cloud.takeNotes("bot-scout"));
+      expect(notes).toContain(expected);
+    });
+    expect(notes).toEqual([expected]);
+    expect(fake.files.has(downloadPath("0f3e2a1b-guid"))).toBe(false);
     expect(cloud.takeNotes("bot-scout")).toEqual([]);
     // A second file of the same name is kept beside it, as a browser names a second copy.
     await finish("1a2b3c4d-guid", "report.pdf", Buffer.from("second"));

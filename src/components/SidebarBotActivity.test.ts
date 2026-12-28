@@ -202,7 +202,7 @@ describe("group attention", () => {
     expect(attentionJumpAction(side)).toEqual({ type: "switchGroupTask", groupId: "g", threadId: "g1" });
   });
 
-  it("where the server has the room feed, shows the room and opens its thread beside the feed, its current one too; on an older server, as before", () => {
+  it("selects the room for each jump and opens threads beside the feed only when enabled", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     const room = group("g", "Crew", "g0", { messages: [{ id: "m" }], tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }, { threadId: "g1", title: "Side", createdAt: 0 }] } as never);
     const entries = crossBotAttentionThreads([], { g0: [{}], g1: [{}] }, undefined, [room]);
@@ -215,8 +215,11 @@ describe("group attention", () => {
     ]);
     sent.length = 0;
     const off = { config: { features: {} } as AppState["config"], groups: [room] };
-    for (const entry of entries) attentionJump((action) => sent.push(action), entry, off);
-    expect(sent).toEqual([{ type: "select", id: "g" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
+    attentionJump((action) => sent.push(action), entries[0], off);
+    expect(sent).toEqual([{ type: "select", id: "g" }]);
+    sent.length = 0;
+    attentionJump((action) => sent.push(action), entries[1], off);
+    expect(sent).toEqual([{ type: "switchGroupTask", groupId: "g", threadId: "g1", selectOnSuccess: true }]);
     vi.unstubAllGlobals();
   });
 

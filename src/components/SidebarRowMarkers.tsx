@@ -38,6 +38,17 @@ export function AvatarCornerDot({ activity, large }: { activity: Exclude<RowActi
     className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", tone, large ? "size-3" : "size-2.5")} />;
 }
 
+/** Working, on a full row's avatar or a room's mark. No live region: turns come and go. */
+export function AvatarWorkingDot({ large }: { large: boolean }) {
+  return <span data-testid="working-dot" className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", ACTIVITY.working.tone, large ? "size-3" : "size-2.5")} />;
+}
+
+/** The unread dot on a collapsed row, kept off the corners the Live call badge and the Chief's crown hold. Physical
+ * sides, like those badges, which do not mirror right to left. */
+export function IconsUnreadDot({ onLiveCall = false, chief = false }: { onLiveCall?: boolean; chief?: boolean }) {
+  return <span className={cn("pointer-events-none absolute size-2 rounded-full border border-panel bg-accent", !onLiveCall ? "right-1 top-1" : chief ? "left-1 top-1/2 -translate-y-1/2" : "left-1 top-1")} />;
+}
+
 export type RowDotState = "waiting" | "working" | "failed" | "unread";
 
 /** `phone`: the states a phone's row says here too; it keeps working and failed on the avatar, and waiting amber. */
@@ -55,7 +66,7 @@ export function RowDot({ state = "unread" }: { state?: RowDotState }) {
   const tone = cn("size-2 shrink-0 rounded-full", ROW_DOT[state].tone);
   return (
     <>
-      <span aria-hidden="true" data-row-dot="" className="pointer-events-none absolute right-[3px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0 max-md:hidden">
+      <span aria-hidden="true" data-row-dot="" className="pointer-events-none absolute right-[3px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center transition-opacity group-hover:opacity-0 group-has-[:focus-visible]:opacity-0 touch:opacity-0 max-md:hidden">
         <span data-testid={testId} title={label()} className={tone} />
       </span>
       <span aria-hidden="true" title={label()} className={cn(tone, "hidden self-center", phone ? "max-md:block touch:block" : "md:touch:block")} />
@@ -64,15 +75,15 @@ export function RowDot({ state = "unread" }: { state?: RowDotState }) {
 }
 
 /** Room at a Simple row's end on a computer for its dot, and for the actions that take its place on hover. */
-const ROW_END_ROOM = "md:pe-7 md:group-hover:pe-[3.25rem] md:group-focus-within:pe-[3.25rem] md:touch:pe-[3.25rem]";
+const ROW_END_ROOM = "md:pe-7 md:group-hover:pe-[3.25rem] md:group-has-[:focus-visible]:pe-[3.25rem] md:touch:pe-[3.25rem]";
 
-/** A Simple row's second line on a computer: what the bot is doing, or else its role. */
+/** A Simple row shows its activity or message preview when the second line is free. */
 export function rowSecondLine(doing: boolean): string {
   return doing ? ROW_END_ROOM : "md:sr-only";
 }
 
 export function RowRole({ role }: { role: string }) {
-  return <div data-bot-role="" title={role} className={cn("truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden", ROW_END_ROOM)}>{role}</div>;
+  return <div data-bot-role="" title={role} className="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden">{role}</div>;
 }
 
 /** What the row's markers show, said once for a screen reader; a waiting row's preview already says it. */

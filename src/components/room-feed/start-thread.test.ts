@@ -21,6 +21,15 @@ describe("a line sent from the room feed", () => {
     expect(dispatch.mock.calls.some(([action]) => action.type === "switchGroupTask" || action.type === "newGroupTask")).toBe(false);
   });
 
+  it("stays in the feed when nobody but people will answer", async () => {
+    const dispatch = vi.fn();
+    const line = send();
+    expect(await startFeedThread(line, dispatch, (async () => ({ task: { threadId: "new" } })) as never, { quiet: true })).toBe("new");
+    expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ ...line, threadId: "new" }]);
+    await startFeedThread(send(), dispatch, (async () => { throw new Error("offline"); }) as never, { failed: "Your message wasn't sent." });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "error", message: "Your message wasn't sent." });
+  });
+
   it("writes a retried send to the thread it already started", async () => {
     const request = vi.fn(async () => ({ task: { threadId: "made-once" } }));
     const line = send();

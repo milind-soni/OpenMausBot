@@ -6,15 +6,11 @@ import { join } from "node:path";
 
 import {
   DEFAULT_HTTPS_SERVE_PORTS,
-  parseTailscaleProfiles,
   pickAvailableServePort,
-  readTailscaleNetworkJson,
   readTailscaleStatusJson,
   tailnetInterfaceAddresses,
   tailnetOrigin,
   tailscaleEnvironment,
-  type TailscaleNetworkJson,
-  type TailscaleProfile,
 } from "../electron/tailnet.mjs";
 
 export { DEFAULT_HTTPS_SERVE_PORTS };
@@ -138,20 +134,6 @@ export async function tailscaleStatus(): Promise<{ status: TailscaleStatus } | {
     if (result.stderr) return { failure: classifyTailscaleStderr(result.stderr) };
   }
   return { failure: sawCli ? "unknown" : "not-installed" };
-}
-
-/** Reads the active tailnet identity, peers, and available Tailscale profiles (`tailscale switch --list`) for headless multi-tailnet workflows. */
-export async function tailscaleNetwork(): Promise<{ cli: string; network: TailscaleNetworkJson; profiles: TailscaleProfile[] } | null> {
-  for (const cli of tailscaleCandidates()) {
-    const result = await run(cli, ["status", "--json"], 5_000);
-    if (!result.ok && !result.stdout && result.code === null) continue;
-    const network = readTailscaleNetworkJson(result.stdout);
-    if (!network) return null;
-    const profileResult = await run(cli, ["switch", "--list"], 5_000);
-    const profiles = profileResult.ok ? parseTailscaleProfiles(profileResult.stdout) : [];
-    return { cli, network, profiles };
-  }
-  return null;
 }
 
 /** What keeps `tailscale serve` from fronting this server, while the tailnet itself still reaches it. */

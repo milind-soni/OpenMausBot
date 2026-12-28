@@ -67,22 +67,23 @@ pub fn log_line(msg: &str) {
     println!("{secs}.{millis:03} {msg}");
 }
 
-/// Validates a Cloud base URL: `https://...`, or loopback `http://127.0.0.1|localhost|[::1][:port]`.
+/// Validates a Cloud base URL: `https://...`, or loopback `http://127.0.0.1|localhost|[::1][:port]`. Returns the
+/// origin, as the Node connector's `adminOrigin` does: credentials, a path, a query or a fragment never survive.
 pub fn validate_cloud_url(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim_end_matches('/');
-    let parsed = Url::parse(trimmed)
+    let parsed = Url::parse(raw.trim())
         .map_err(|_| "Give your Cloud's https address: --cloud https://…".to_owned())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Give your Cloud's address without a user name or password.".to_owned());
+    }
     match parsed.scheme() {
-        "https" => Ok(trimmed.to_owned()),
+        "https" => Ok(parsed.origin().ascii_serialization()),
         "http" => {
             let is_loopback = matches!(
                 parsed.host_str(),
                 Some("127.0.0.1") | Some("localhost") | Some("[::1]") | Some("::1")
             );
-            let clean_path = parsed.path() == "/" || parsed.path().is_empty();
-            if is_loopback && clean_path && parsed.query().is_none() && parsed.fragment().is_none()
-            {
-                Ok(trimmed.to_owned())
+            if is_loopback {
+                Ok(parsed.origin().ascii_serialization())
             } else {
                 Err("Give your Cloud's https address: --cloud https://…".to_owned())
             }
@@ -368,6 +369,14 @@ mod tests {
         );
         assert!(validate_cloud_url("http://evil.example.com").is_err());
         assert!(validate_cloud_url("ftp://acme.mausbot.cloud").is_err());
+        // Credentials in the address are refused, as the Node connector and the Admin refuse them.
+        assert!(validate_cloud_url("https://user:pass@acme.mausbot.cloud").is_err());
+        assert!(validate_cloud_url("http://user:pass@127.0.0.1:4100").is_err());
+        // A path, query or fragment is dropped: the origin is the Cloud, never a path under it.
+        assert_eq!(
+            validate_cloud_url("https://acme.mausbot.cloud/base?x=1#y"),
+            Ok("https://acme.mausbot.cloud".to_owned())
+        );
     }
 
     #[test]

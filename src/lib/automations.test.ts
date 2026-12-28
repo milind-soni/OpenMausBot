@@ -26,6 +26,17 @@ const run = (status: RoutineRun["status"], startedAt: number, extra: Partial<Rou
 });
 const automation = (runs: RoutineRun[], overrides: Partial<Routine> = {}): Automation => automationsFrom({ routines: [routine(overrides)], webhooks: [], runs })[0]!;
 
+it("keeps each automation's runs newest first without reordering the store or breaking ties", () => {
+  const early = run("completed", NOW - 1);
+  const hook = run("completed", NOW, { routineId: "hook" });
+  const first = run("completed", NOW);
+  const second = run("queued", NOW, { startedAt: undefined });
+  const runs = [early, hook, first, second];
+  const list = automationsFrom({ routines: [routine(), routine({ id: "empty" })], webhooks: [webhook()], runs });
+  expect(list.map((item) => item.runs)).toEqual([[first, second, early], [], [hook]]);
+  expect(runs).toEqual([early, hook, first, second]);
+});
+
 describe("the plain sentence", () => {
   it("says when, who and what for a schedule, turning the instructions into a short phrase addressed to the person", () => {
     expect(automationSentence(automation([]), "Scout")).toBe("Every weekday at 9 AM, Scout sends you a summary of your inbox");
@@ -133,6 +144,7 @@ describe("status: Working, Paused, Needs you", () => {
     expect(statusWord(automationStatus(failedOnce, NOW))).toBe("Didn't finish");
     expect(statusLine(failedOnce, NOW)).toBe("Didn't finish · last ran today 9:00 AM ✗");
     expect(statusLine(failedOnce, NOW, false), "a card with a status chip leaves the word out of its line").toBe("last ran today 9:00 AM ✗");
+    expect(statusWord(automationStatus({ ...failedOnce, runs: [run("cancelled", at(0, 9))] }, NOW)), "one that was stopped did not finish either").toBe("Didn't finish");
     expect(orderAutomations([once(at(-1, 9)), automation([], { id: "p", enabled: false })]).map((item) => item.id)).toEqual(["p", `once-${at(-1, 9)}`]);
   });
 
@@ -223,6 +235,7 @@ describe("order and the grey line", () => {
     expect(statusLine(automation([]), NOW)).toBe("First run Monday 9:00 AM");
     expect(statusLine(automation([], { nextRunAt: at(1, 9) }), NOW)).toBe("First run tomorrow 9:00 AM");
     expect(statusLine(automation([], { enabled: false }), NOW)).toBe("Paused · hasn't run yet");
+    expect(statusLine(automation([], { schedule: { type: "once", at: at(0, 9) }, nextRunAt: at(0, 9) }), NOW), "one that waits for its bot has no next time").toBe("On · hasn't run yet");
     expect(statusLine(automation([run("completed", at(-1, 9))], { enabled: false }), NOW)).toBe("Paused · last ran yesterday");
   });
 

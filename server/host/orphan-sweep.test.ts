@@ -296,6 +296,15 @@ describe("failing closed", () => {
     expect(allThere(h)).toBe(true);
   });
 
+  it("does nothing while a roster file could not be read", async () => {
+    const f = fixture({ rosterUnreadable: () => true });
+    f.setMode("remove");
+    const report = await f.daily(8);
+    expect(report.skipped).toMatch(/roster file could not be read/);
+    expect(report.removed).toBe(false);
+    expect(allThere(f)).toBe(true);
+  });
+
   it("checks an event log again just before removing it: come back, or no longer a plain file", async () => {
     let step = 0, armed = false;
     const f = fixture({

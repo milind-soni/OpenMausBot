@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { t } from "@/lib/i18n";
@@ -57,7 +58,7 @@ export function MissedRunsLine(facts: RunsFacts) {
   if (!visible) return null;
   return <p data-missed-runs-line="" className="mt-3 px-1 text-[11px] leading-relaxed text-ink-secondary">
     {count === 1 ? t("automations.missedRuns.one") : t("automations.missedRuns.many", { count })} {t("automations.missedRuns.cloud")}{" "}
-    <button type="button" data-missed-runs-add="" className={LINK} onClick={() => { reportMissedRuns("clicked"); addCloud(MISSED_RUNS_SOURCE); }}>{t("automations.missedRuns.addCloud")}</button>
+    <button type="button" ref={cloudEntry.missedRuns} data-missed-runs-add="" className={LINK} onClick={() => { reportMissedRuns("clicked"); addCloud(MISSED_RUNS_SOURCE); }}>{t("automations.missedRuns.addCloud")}</button>
     {" "}<button type="button" data-missed-runs-not-now="" className={`${LINK} ml-2`} onClick={() => { reportMissedRuns("dismissed"); notNow(); }}>{t("automations.missedRuns.notNow")}</button>
   </p>;
 }
@@ -70,6 +71,6 @@ export function KeepAwakeCloudLine(facts: RunsFacts) {
   if (!open || missed > 0) return null;
   return <p data-keep-awake-cloud-line="" className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
     {t("automations.wakeCloud")}{" "}
-    <button type="button" data-keep-awake-cloud-add="" className={LINK} onClick={() => addCloud("app_routines")}>{t("automations.missedRuns.addCloud")}</button>
+    <button type="button" ref={cloudEntry.routines} data-keep-awake-cloud-add="" className={LINK} onClick={() => addCloud("app_routines")}>{t("automations.missedRuns.addCloud")}</button>
   </p>;
 }

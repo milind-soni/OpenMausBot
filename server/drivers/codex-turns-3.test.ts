@@ -917,4 +917,54 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(token).toHaveBeenCalledTimes("authMode" in opts ? selections.length : 0);
     expect(catalog).toHaveBeenCalledTimes("authMode" in opts ? 1 : 0);
   });
+
+  it("marks a resumed session invalid after invalid_encrypted_content without replaying the turn", async () => {
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const dump = join(fx.scratch, "invalid-encrypted-async.json");
+    vi.stubEnv("FAKE_CODEX_DUMP", dump);
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-enc-async",
+      text: "continue",
+      resumeCursor: "stale-thread",
+      recoveryText: "History\nUser: continue",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({
+      ok: false,
+      stopReason: "invalid_encrypted_content",
+      invalidatedSessionId: "stale-thread",
+    });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.filter((call: { method: string }) => call.method === "thread/resume")).toHaveLength(1);
+    expect(calls.filter((call: { method: string }) => call.method === "turn/start")).toHaveLength(1);
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
+
+  it("marks a resumed session invalid when turn/start rejects with invalid_encrypted_content on a warm process", async () => {
+    vi.stubEnv("FAKE_CODEX_INVALID_ENCRYPTED", "reuse-rpc");
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const first = await fx.instance.adapter.sendTurn({ threadId: "t-enc-warm", text: "first" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    const started = fx.recorder.events.find((event) => event.type === "session.started" && event.turnId === first.turnId) as { sessionId: string };
+    const second = await fx.instance.adapter.sendTurn({
+      threadId: "t-enc-warm",
+      text: "second",
+      resumeCursor: started.sessionId,
+      recoveryText: "History\nUser: second",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).resolves.toMatchObject({
+      ok: false,
+      stopReason: "invalid_encrypted_content",
+      invalidatedSessionId: started.sessionId,
+    });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying" && event.turnId === second.turnId)).toBe(false);
+  });
+
+  it("leaves invalidatedSessionId off when a fresh thread fails with invalid_encrypted_content", async () => {
+    vi.stubEnv("FAKE_CODEX_INVALID_ENCRYPTED", "always");
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-enc-fresh", text: "hello" });
+    const completed = await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(completed).toMatchObject({ ok: false, stopReason: "invalid_encrypted_content" });
+    expect(completed).not.toHaveProperty("invalidatedSessionId");
+  });
 });

@@ -184,6 +184,45 @@ export function limitResetTime(epochMs: number, timeZone = hostTimeZone()): stri
  * body, and omp's ` retry-after-ms=<n>` when the provider named a wait. */
 const ERROR_REPLY = /^([45]\d\d) (\{[\s\S]*\})(?: retry-after-ms=(\d+))?$/;
 
+/** The wait a refusal names in its own words: omp's `retry-after-ms=3600000` (milliseconds), or a plain
+ * `retry-after: 60` (seconds). */
+const RETRY_AFTER = /\bretry[-_ ]?after[-_ ]?ms\s*[=:]\s*(\d+)|\bretry[-_ ]?after\s*[=:]\s*(\d+)\b/i;
+
+/** When a refusal that names a wait resets, from the words the engine gave; undefined when it names none. */
+export function refusalResetsAt(text: string, now = Date.now()): number | undefined {
+  const match = RETRY_AFTER.exec(text);
+  const ms = Number(match?.[1]);
+  if (Number.isFinite(ms) && ms > 0) return now + ms;
+  const seconds = Number(match?.[2]);
+  return Number.isFinite(seconds) && seconds > 0 ? now + seconds * 1000 : undefined;
+}
+
+/** What a driver knows about a failure besides its words: what kind of refusal it is, how far a usage limit reaches, and
+ * when it resets. Every path that holds an engine, moves a turn to a backup or schedules a retry reads these facts, so a
+ * driver fills them once at its boundary instead of each path re-reading the message. */
+export interface FailureFacts {
+  kind: EngineFailureKind;
+  provider: string;
+  /** A usage limit's reach: the engine's whole account, or one model's own allowance. */
+  scope?: "engine" | "model";
+  /** The models a "model" limit holds, when one allowance is shared. */
+  limitModels?: string[];
+  /** Epoch ms when the limit resets, when the engine named it. */
+  resetsAt?: number;
+  model?: string;
+}
+
+/** A failure's facts from its words, for a driver whose engine reports nothing more; null when the words are no failure
+ * this app knows. A usage limit reaches the whole engine unless the driver narrows it. */
+export function failureFacts(provider: string, text: string, options: { model?: string; status?: number | null; now?: number } = {}): FailureFacts | null {
+  const kind = engineFailureKind(text, options.status ?? httpStatusOf(text));
+  if (!kind) return null;
+  const model = options.model ? { model: options.model } : {};
+  if (kind !== "usage_limit") return { kind, provider, ...model };
+  const resetsAt = refusalResetsAt(text, options.now);
+  return { kind, provider, scope: "engine", ...model, ...(resetsAt ? { resetsAt } : {}) };
+}
+
 function isErrorBody(body: string): boolean {
   try {
     const value = JSON.parse(body);

@@ -261,6 +261,26 @@ describe("importing a plugin folder", () => {
     expect(await send("/import", "POST", asZip({ "tagger/SKILL.md": skill("tagger") }))).toMatchObject({ status: 201 });
     expect(names()).toEqual(["changelog", "tagger"]);
   });
+
+  it("reads a manifest whose text holds a replacement character", async () => {
+    const answer = await send("/import", "POST", asFiles({ ...PLUGIN, ".claude-plugin/plugin.json": '{"name":"release-kit","description":"Ships � releases"}' }));
+    expect(answer.status).toBe(200);
+    expect(answer.plugin).toMatchObject({ name: "release-kit" });
+  });
+
+  it("refuses a manifest that is not UTF-8 rather than reading a mangled path", async () => {
+    // Latin-1 "café" is not UTF-8. Read leniently it becomes "caf�", which matches no uploaded skill, so the
+    // skill would vanish with no reason. Refusing the manifest is the honest answer.
+    const manifestBytes = Buffer.from([...Buffer.from('{"name":"release-kit","skills":["caf'), 0xE9, ...Buffer.from('"]}')]);
+    const files = Object.entries({ ...PLUGIN, ".claude-plugin/plugin.json": "" })
+      .map(([path, text]) => ({ path: `release-kit/${path}`, base64: Buffer.from(text).toString("base64") }));
+    const latin = files.map((file) => file.path.endsWith("plugin.json")
+      ? { ...file, base64: manifestBytes.toString("base64") }
+      : file);
+    const answer = await send("/import", "POST", { files: latin });
+    expect(answer.status).toBe(422);
+    expect(JSON.stringify(answer)).toContain("cannot be read");
+  });
 });
 
 describe("an added plugin", () => {

@@ -67,6 +67,22 @@ export function serializeWorktree<T>(worktree: string, signal: AbortSignal | und
   );
 }
 
+const leftCollections = new Map<string, number>();
+
+/** Whether a turn's end may leave `shadow`'s due collection to the release of its pin. The next message stops a
+ * collection that starts there, so without this limit messages with no pause between them would put it off for ever:
+ * one turn end in `most` says no, and the collection runs before that turn ends. */
+export function leaveCollection(shadow: string, most: number): boolean {
+  const left = (leftCollections.get(shadow) ?? 0) + 1;
+  leftCollections.set(shadow, left % most);
+  return left < most;
+}
+
+/** `shadow` was collected: the count of turn ends that left it starts again. */
+export function forgetLeftCollection(shadow: string): void {
+  leftCollections.delete(shadow);
+}
+
 const collectingWorktrees = new Map<string, string>();
 const yieldedBySibling = new Map<string, Set<string>>();
 const activeForeground = new Map<string, number>();

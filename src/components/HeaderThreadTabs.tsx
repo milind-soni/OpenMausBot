@@ -5,12 +5,15 @@ import { t } from "@/lib/i18n";
 import { sameDrawnBot } from "@/lib/drawn-bots";
 import { useActiveLocale } from "@/lib/use-active-locale";
 import { nextRename } from "@/lib/rename";
+import { imeComposing } from "@/lib/send-key";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useFeature } from "@/lib/use-feature";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
 import { reducedMotion } from "./MenuMotion";
+import { MENU_ICON } from "./menu-recipe";
+import { contextMenuFromKey, contextMenuFromMouse, renameMenuItem, ThreadContextMenu, type ContextMenuAt, type ContextMenuItem } from "./ThreadContextMenu";
 import { botShowsTabs, neighbourOf, openTabId, sameTabs, stripTabs, type ThreadTab } from "./thread-tabs";
 import { useSlidingIndicator, useTabMotion } from "./thread-tab-motion";
 import { UndoToast, useUndoToast } from "./UndoToast";
@@ -65,10 +68,11 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
   const indicator = useSlidingIndicator(scroller, active);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [menu, setMenu] = useState<{ threadId: string; at: ContextMenuAt } | null>(null);
   const finishing = useRef(false);
   const [toast, setToast] = useUndoToast();
   const [fade, setFade] = useState<string | undefined>();
-  const canWrite = bot.yourAccess !== "view";
+  const canWrite = bot.yourAccess !== "view" && bot.yourAccess !== "none";
   const behindDraft = useStoreSelector((state) => state.bots.find((each) => each.id === bot.id)?.threadId);
 
   const measure = useCallback(() => {
@@ -106,11 +110,19 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
   };
   const focusTab = (threadId: string) =>
     requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(threadId)}"]`)?.focus());
-  const startRename = (tab: ThreadTab) => {
-    if (!tab.renamable || !canWrite) return;
+  const startRename = (tab: ThreadTab & { leaving?: boolean }) => {
+    if (!tab.renamable || !canWrite || tab.leaving) return;
+    setMenu(null);
     finishing.current = false;
     setDraft(tab.title);
     setRenaming(tab.threadId);
+  };
+  const menuItemsFor = (tab: ThreadTab & { leaving?: boolean }): ContextMenuItem[] => {
+    if (!canWrite || tab.leaving) return [];
+    return [
+      ...(tab.renamable ? [renameMenuItem(() => startRename(tab))] : []),
+      ...(tab.closable ? [{ key: "hide", label: t("sidebar.threads.hideShort"), icon: <X size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => { const next = neighbourOf(tabs, tab.threadId); close(tab); if (next) focusTab(next); } }] : []),
+    ];
   };
   const finishRename = (tab: ThreadTab, save: boolean, refocus: boolean) => {
     if (finishing.current) return;
@@ -130,6 +142,10 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
     if (to !== null) { event.preventDefault(); focusTab(tabs[to].threadId); return; }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(tabs[at]); return; }
     if (event.key === "F2") { event.preventDefault(); startRename(tabs[at]); return; }
+    if (menuItemsFor(tabs[at]).length > 0) {
+      const keyMenu = contextMenuFromKey(event, event.target as HTMLElement);
+      if (keyMenu) { setMenu({ threadId: tabs[at].threadId, at: keyMenu }); return; }
+    }
     if (event.key === "Delete" && canWrite) {
       event.preventDefault();
       const next = neighbourOf(tabs, tabs[at].threadId);
@@ -146,6 +162,17 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
     event.preventDefault();
     close(tab);
   };
+
+  const activeMenuTab = menu ? shown.find((tab) => tab.threadId === menu.threadId && !tab.leaving) : undefined;
+  const activeMenuItems = activeMenuTab ? menuItemsFor(activeMenuTab) : [];
+  const activeMenuTitle = activeMenuTab ? (activeMenuTab.draft ? t("task.newShort") : localizedTaskTitle(activeMenuTab.title)) : "";
+  const renamingValid = !renaming || shown.some((tab) => tab.threadId === renaming && tab.renamable && canWrite && !tab.leaving);
+  useEffect(() => {
+    if (menu && activeMenuItems.length === 0) setMenu(null);
+  }, [menu, activeMenuItems.length]);
+  useEffect(() => {
+    if (!renamingValid) setRenaming(null);
+  }, [renamingValid]);
 
   return (
     <div data-thread-tabs={bot.id} data-panel-beside={panelBeside ? "" : undefined} className="flex h-full min-w-0 flex-1 items-end max-md:hidden">
@@ -168,6 +195,10 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
             <div key={tab.threadId} role="tab" data-tab-id={tab.threadId} aria-selected={selected} tabIndex={selected ? 0 : -1} title={title}
               data-entering={entering.has(tab.threadId) ? "" : undefined} data-leaving={tab.leaving ? "" : undefined} aria-hidden={tab.leaving || undefined}
               onClick={() => { if (renaming !== tab.threadId) open(tab); }} onDoubleClick={() => startRename(tab)}
+              onContextMenu={(event) => {
+                if (renaming === tab.threadId || event.target instanceof HTMLInputElement || menuItemsFor(tab).length === 0) return;
+                setMenu({ threadId: tab.threadId, at: contextMenuFromMouse(event) });
+              }}
               onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }} onAuxClick={(event) => onAuxClick(event, tab)}
               className={cn(TAB, selected ? "font-medium text-ink" : "cursor-default text-ink-secondary hover:text-ink")}>
               {renaming === tab.threadId ? (
@@ -175,7 +206,8 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
                   onFocus={(event) => event.currentTarget.select()} onChange={(event) => setDraft(event.target.value)}
                   onBlur={() => finishRename(tab, true, false)} onClick={(event) => event.stopPropagation()}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); finishRename(tab, true, true); }
+                    if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+                    if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); finishRename(tab, true, true); }
                     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finishRename(tab, false, true); }
                   }}
                   className="-ms-1.5 h-6 w-32 min-w-0 rounded-md border border-focus bg-transparent px-1.5 text-[13px] text-ink outline-none" />
@@ -206,6 +238,7 @@ const Strip = memo(function Strip({ bot, tabs, active }: StripProps) {
           <Plus size={16} aria-hidden="true" />
         </button>
       )}
+      <ThreadContextMenu menu={activeMenuTab ? menu?.at ?? null : null} label={t("task.actions", { title: activeMenuTitle })} items={activeMenuItems} onClose={() => setMenu(null)} />
       <UndoToast toast={toast} onDone={() => setToast(null)} />
     </div>
   );

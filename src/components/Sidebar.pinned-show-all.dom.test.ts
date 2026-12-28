@@ -213,6 +213,10 @@ describe("a collapsed folder", () => {
   it("keeps showing its pinned threads and hides the rest", async () => {
     await mount();
     expect(host.textContent).toContain("Filed plain");
+    const folder = host.querySelector('[data-sidebar-project="folder"]')!;
+    const fold = folder.querySelector("[data-sidebar-fold]")!;
+    expect(fold.textContent).toContain("Filed plain");
+    expect(fold.textContent).not.toContain("Filed pinned");
     await click("Collapse Taxes threads");
     expect(host.textContent).toContain("Filed pinned");
     expect(host.textContent).not.toContain("Filed plain");

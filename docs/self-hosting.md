@@ -207,7 +207,11 @@ When several licences are on offer (`license.key`, `OMB_LICENSE_KEY`, and the
 copy the server keeps of the last one it accepted, `license.last-good`), the
 one issued last wins. A file that is broken, missing or older never takes away
 the licence in force, not even across a restart: it is logged once, and the
-licence stays until its 14-day grace ends. To remove a licence, delete
+licence stays until its 14-day grace ends. When a licence renews itself, the
+new one is saved in `license.last-good`, not in `license.key`: after the first
+renewal that is your current licence, so back up or move both files. If
+`license.last-good` is lost, download the licence again from your MausBot
+account and put it in as above. To remove a licence, delete
 `license.key` and `license.last-good`, unset `OMB_LICENSE_KEY`, and restart.
 
 By hand, on any system with Docker:
@@ -398,7 +402,7 @@ image and opening a desktop through it have not been run there yet.
 | `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
 | `No MausBot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
-| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), or pair from a signed-in admin's Settings. |
+| "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
 
 ## Reference
 
@@ -430,11 +434,26 @@ Desktop-only for now (needs the Mac/Linux app):
 
 - dictation/voice, controlling the host desktop
 
+### Show and tell on a Mac connected to a Linux server
+
+If **Show and tell** is missing from Settings, check the Mac app version
+first. Version 0.1.216 doesn't offer it for self-hosted servers. Update
+the Mac app to 0.1.217 or later.
+
+1. In the Mac app, select your server using its HTTPS address at the site
+   root (for example, `https://bots.example.com/`).
+2. Sign in to the server. A public page or a guest session won't work.
+3. Check with the server administrator that `features.pointAndAsk` is
+   `true` in the server's configuration.
+4. Turn on **Show and tell** in the Mac app's Settings. If macOS asks
+   for Accessibility access, grant it to the app on your Mac.
+
 ## Ways in, in detail
 
 `npx openmausbot start` (or plain `npx openmausbot`) is the guided start. It
 asks for AI access, an account or API key, and the default model, then opens
-the workspace in this machine's browser. `setup` only configures, and `serve`
+the workspace in this machine's browser, and runs until Ctrl-C or until its
+window closes or its SSH connection ends. `setup` only configures, and `serve`
 starts without questions from the saved configuration and the flags you give
 it (for services and scripts). The [setup guide](cli-onboarding.md) explains
 the choices. The npm package does not include engine CLIs (`claude`,
@@ -775,8 +794,16 @@ The worked-out number is the smaller of two: the memory limit less a tenth
 (at least 320 MB), divided by 700 MB for an engine; and the process limit
 less a tenth (at least 32) and 40 for the server, divided by 60. A 4 GB
 container runs 5 turns at once, an 8 GB one 10; a process limit of 512 allows
-7, 1,024 allows 14, 4,096 allows 60. The desktop app never uses this setting,
-and a MausBot Cloud keeps its own rules.
+7, 1,024 allows 14, 4,096 allows 60. A MausBot Cloud keeps its own rules.
+
+**Desktop app.** Set `OMB_TURNS_MAX_RUNNING` to a positive whole number
+before launching the app to limit simultaneous turns across bots. Drivers
+that use the turn queue, including Claude, wait for a place even on a warm
+session or in a burst. A turn waiting on a hand-off gives up its place so
+the other bot can run even with a limit of one. These drivers skip starting
+engines ahead of a turn. Idle engines and browsers can still use memory.
+Desktop memory checks and idle settings stay the same. Unset, `auto`,
+`off`, zero and invalid values leave the limit off.
 
 On Kubernetes a pod's process limit (`podPidsLimit`) is set above the
 container, where the server cannot read it. The server then learns it from
@@ -881,6 +908,56 @@ Only a self-hosted server reads this setting. A MausBot Cloud (a Cloud home or
 a Cloud team machine) and a hosted workspace (any of `OMB_ADMIN_URL`,
 `OMB_ADMIN_WORKSPACE` or `OMB_ADMIN_MEMBERSHIP` set) keep 100 and log one line
 that they ignored it.
+
+## Your own welcome
+
+MausBot greets whoever first opens a new workspace, and asks someone with no
+AI yet to sign in to one, such as Claude or ChatGPT. If you run the server for
+other people, it can say both in your words. Put a `welcome.json` in the data
+folder (`/data/.openmausbot` in the Docker image), or name a file anywhere else
+with `OMB_WELCOME_FILE`, such as one your platform mounts, and restart:
+
+```json
+{
+  "en": {
+    "intro": [
+      "Hi! I'm the assistant for your Acme team.",
+      "I think with Acme AI. To switch models, open the model menu at the top right of this chat."
+    ],
+    "followup": {
+      "none": "I still need an AI to think with. Choose Connect in the bar above this chat to use Acme AI."
+    }
+  },
+  "id": {
+    "intro": ["Halo! Saya asisten untuk tim Acme kamu."]
+  }
+}
+```
+
+| Key | What it replaces |
+| --- | --- |
+| `intro` | MausBot's first messages, with one to three of yours. |
+| `followup.none` | The message after them, while no AI works. |
+| `followup.backup` | The same message, while only the free backup model works. |
+| `followup.own` | The same message, once an AI works: what MausBot found among your bots, routines and apps. |
+
+Advanced mode shows the intro alone, as it does with MausBot's own words.
+
+- **By language.** Name each by the app's lowercase tag (`en`, `id`, `pt-br`).
+  Someone whose language is not in the file reads your English. Anything a
+  language leaves out, and everything when there is no English to fall back
+  on, stays in MausBot's own words.
+- **Plain text**, at most 600 characters a message. Markup shows as you typed
+  it, and a line break becomes a space. The buttons under the messages stay
+  MausBot's.
+- **No secrets.** Everyone who can open the chat can read the file's text.
+
+The server reads the file when it starts and logs one line: the languages it
+found, or what is wrong. With a mistake anywhere in the file, MausBot keeps its
+own words. You can add, change or remove the file until an owner or admin first
+opens the chat, someone answers the **Meet MausBot** popup (**Not now** and
+Escape count too), or anyone writes in the chat. After that, the conversation
+keeps the words it began with.
 
 ## From source
 
@@ -1026,6 +1103,12 @@ On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
   configuration directory, confirmed with `claude auth status`, so a different
   person can sign in with their own subscription. Stop running Claude tasks
   before switching accounts: signing out does not cancel them.
+- **Mistral Vibe**: the built-in provider opens the browser on the computer
+  running OpenMausBot, not on a paired phone or remote computer. If the
+  server has no browser, ask the workspace owner about configuring a
+  **Mistral API key** in **Settings → AI**. API usage may be billed separately
+  from a personal Vibe subscription. The workspace key also applies to
+  other built-in Vibe instances without a key of their own.
 
 ## Using it from your computer
 
@@ -1078,7 +1161,7 @@ a Mac, macOS asks for Accessibility and Screen Recording the first time; on
 Windows there is nothing more. Folders and the terminal are added with
 **Choose what it can use**; the switch turns it off at once, and the menu bar's
 or tray's MausBot item pauses it with your Clouds. See
-`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
+`apps/docs/content/docs/self-hosting/this-computer.mdx`. The server needs nothing turned on:
 it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
@@ -1102,8 +1185,11 @@ computer stops for good, the rest goes, both sides are checked, and the server
 switches on what was on here, so no routine ever runs twice. The account area
 says how it goes, and after a day of failing it says the move needs you, with
 Try again. Afterwards the server is what the window opens, and this computer
-works for it by itself as it does for My Cloud: no access dialog, only the
-menu bar's item with Pause.
+works for it by itself as it does for My Cloud: no access dialog, only Pause.
+**Pause** is in the menu bar's or tray's MausBot item, and under the server's row
+in **Settings → This app → Your computers**; it stops every server and Cloud
+until you resume. **Resume** pressed on the server's own page asks first in a
+native window.
 
 Until then, a bot that asks for a teammate living in your other place says where
 that teammate lives and how to bring them together, instead of only that it
@@ -1272,12 +1358,16 @@ With `service` on a self-hosted server:
   the server refuses one anyway, `serve` says why and keeps running. Not in
   a terminal (a service), it prints no code and points at email sign-in.
 - `openmausbot pair` and `openmausbot devices`, run later from another
-  terminal, are refused like any other admin change and say so. Pair from
-  the server's Settings while signed in as an admin, or let people sign
-  in with their email (`openmausbot access add you@example.com`, which edits
-  the sign-in list on disk).
+  terminal, are refused like any other admin change and say so. Give them an
+  admin's token (`openmausbot pair --token-file FILE`), pair from the
+  server's Settings while signed in as an admin, or let people sign in with
+  their email (`openmausbot access add you@example.com`, which edits the
+  sign-in list on disk).
 - A browser on an SSH tunnel gets the sign-in page instead of the app.
 - The MCP server script works with `OPENMAUSBOT_TOKEN` set to a paired session.
+- It closes the server's routes to a bot's shell, not its files. Without the
+  bots' sandbox ([bot-box.md](bot-box.md)) that shell runs as the server's own
+  user, so it can still read the settings and add a sign-in of its own.
 
 **Slack worker relay token.** The worker's five mutation routes (POST
 `/api/bots/:id/tasks`, POST `/api/bots/:id/messages/guarded`, POST
@@ -1412,11 +1502,13 @@ their messages, images, exports, reactions, cards, sends, routines, runs and
 attachments exactly as it answers an id that does not exist (404), and leaves
 the bot out of the bot list, search results, routines, webhooks, the team map
 and the live event stream. Every bot a user is sent, by any route, comes
-without its audience list or the ids of teammates they cannot see. When an
-admin changes a bot's audience, every user's open app reconnects and
-reloads exactly what that person may now see (a user who was away and
-resumes from an older point gets the same fresh load); admins' apps are left
-alone.
+without its audience list or the ids of teammates they cannot see. When a
+bot's audience changes, the open apps of everyone it changes something for
+reconnect and reload exactly what that person may now see: whoever gains or
+loses the bot or a room with it, or may do something else with it. Everyone
+else's app stays connected and keeps what it shows; when the server cannot
+tell, every user's app reloads. A user who was away and resumes from an older
+point gets the same fresh load, and admins' apps are left alone.
 
 - **Rooms.** A room is one shared transcript, so its bots must be visible
   to the same people: creating a room, adding a bot to one, or scheduling a
@@ -1480,11 +1572,23 @@ your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 ## Attachment storage
 
 Files people attach, and pictures a bot shows inline, live in the
-`attachments` folder of the data directory. Nothing there is deleted, since
-old messages still point at it, so the server stops taking new files once the
-folder holds 512 MB. A team fills that sooner: set
-`OMB_ATTACHMENTS_MAX_BYTES` in the server's environment and restart, for
-example `OMB_ATTACHMENTS_MAX_BYTES=4294967296` for 4 GB.
+`attachments` folder of the data directory. The default limit on a self-hosted
+server is 4 GiB. If an upload would exceed the limit, the server refuses it
+and keeps the files that older messages reference.
+
+To change the limit, set `OMB_ATTACHMENTS_MAX_BYTES` in the server's
+environment to a positive whole number of bytes and restart the server.
+For example, `OMB_ATTACHMENTS_MAX_BYTES=8589934592` sets an 8 GiB limit.
+Leave disk space for the message database and other files on the same volume.
+Settings includes retained originals in storage usage, but they do not count
+toward the upload limit. Lowering the limit does not free disk space.
+
+The owner or an admin can also choose a limit, from 1 GB to 64 GB, under
+Settings → Data → Storage → Attachment storage limit. It applies to the next
+upload without a restart and is saved in `config.json` as
+`attachmentsMaxBytes` (a whole number from 268435456 to 1099511627776 bytes, or 256 MiB to 1 TiB). When
+`OMB_ATTACHMENTS_MAX_BYTES` is set it wins, and the picker shows that value
+without letting it change.
 
 One file can be up to 100 MB, whether a person sends it or a bot attaches it;
 that setting does not change it. It matches Cloudflare's upload ceiling, so a
@@ -1601,6 +1705,8 @@ engine reports none), and who asked: the email a person signed in with, the
 device label otherwise, a routine, another bot, or this computer. No message
 text is stored. **Settings → Usage → History** shows a period grouped by bot,
 model, person, day or engine, and **Export CSV** downloads one line per turn.
+From 0.1.218, a server that runs bots for customers through the SDK
+also shows [what each customer costs](platform-admin.md#what-each-customer-costs-you).
 Owners can read the same over the API:
 
 ```sh
@@ -1754,8 +1860,11 @@ answers one. The safety floor is a short never-list that neither can answer:
 a recursive delete of the filesystem root, of the home directory or of a
 top-level system directory (`rm -rf /`, `rm -rf ~`, `rm -rf /etc`);
 formatting or overwriting a disk (`mkfs` on a device, `diskutil eraseDisk`,
-`dd of=/dev/sda`, a redirection into a disk device); and a fork bomb. Making
-a filesystem in an image file or on a loop device is not on it.
+`dd of=/dev/sda`, a redirection into a disk device); a fork bomb; and
+executing a downloaded script directly (`curl … | sh`, `wget -qO- … | bash`,
+`sh <(curl …)`, `irm … | iex`). Making a filesystem in an image file or on a
+loop device, or downloading a script to a file before inspecting it, is not on
+it.
 
 It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
 `config.json` (or through `PUT /api/config`), or start the server with
@@ -1863,8 +1972,9 @@ tokens but no price, so the server books an **estimate** from a built-in list
 of vendor list prices (`server/model-prices.ts`, each entry with its source
 and the date it was read) and marks the row `costSource: "estimated"`. A model
 that is not in the list is unpriced and not counted; Usage says how many
-turns that was. Estimates use each vendor's standard short-context rate, so
-long prompts, cache writes and priority tiers cost more than estimated.
+turns that was, and the limit's card says it for this month. Estimates use
+each vendor's standard short-context rate, so long prompts, cache writes and
+priority tiers cost more than estimated.
 DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
 rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
 MausBot reads the tokens for each model call, including subagent calls, from
@@ -1875,11 +1985,27 @@ own price page lists are priced; the same model through another provider
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
-CSV export gain a **billable** column next to the provider's cost. For an
-engine that reports no cost, a price you set for that exact model also
-replaces the list price in its estimate; `default` is used only for models
-the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`.
+CSV export gain a **billable** column next to the provider's cost. In the CSV
+that column is always called `billable_usd`, so that imports keep working; the
+last column, `billable_currency`, says which currency it is in. For an
+engine that reports no cost, the cost stays the estimate from the vendor's
+list price, so you can compare what you pay with what you charge. A price you
+set for a model at or below its list price counts as the cost instead, because
+nobody charges less than they pay: use it for a negotiated rate, or `0` for a
+model on your own server. If only its input or only its output rate is below
+the list, the list price counts. For a model the list does not know, your
+price for it, or `default`, is the cost. Both are plain settings in
+`config.json` (`budgets`, `billing`) and through `PUT /api/config`.
+`billing.currency` is a three-letter code such as `INR`; without it, your
+prices are in US dollars.
+
+Costs, the spend limit and the usage caps are in US dollars. So sell prices
+in another currency only fill the billable column: estimates keep to the list
+prices, and a model that is not in the list is unpriced and not counted. If
+you use such a model, set a [token cap](usage-caps.md) as well. The same goes
+for a `billing.currency` in `config.json` that is no such code, also a blank
+one or `null`: Settings asks for the currency, and until you save one the
+usage API and the CSV report it as `XXX`, the code for no currency.
 
 ## A bot that also runs outside the server
 
@@ -2029,6 +2155,10 @@ call. Set `teammateSkills` in `config.json` to decide how:
 Any other value leaves `"apply"`, with one line in the log. The refusal and
 the card apply from the lead bot's next call, without a restart; the lead bot's
 list of tools drops the action from its next conversation or engine restart.
+Approved skills from the shared Skills Library follow the same setting one at
+a time: a lead bot can turn one on or off for a teammate who has it assigned
+or opted out, without replacing the rest of the teammate's assignments. A
+later change by the person in that bot's Skills settings takes precedence.
 In Advanced mode, the owner or an admin also finds it as "Lead bot can change
 teammates' skills" under Settings → You and your bots → Limits, and can ask a
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
@@ -2235,6 +2365,14 @@ whole `/data` volume includes the CLI homes. See the
 [backup and restore instructions](deploy-vps.md#back-up) for the exact scope
 and stop/start commands.
 
+The supported way back after an update is that copy, together with the old
+version: `update.sh --rollback` on Docker and Podman, or restore the copy and
+start the old version. Do not start the older version on data the newer one
+has already written. An older version may not read it. If the server refuses
+and says the data "was written by a newer OpenMausBot", nothing was changed:
+install the version the message names, or restore the copy from before the
+update.
+
 ### The doctor: checking and repairing the data
 
 The doctor checks a server's data folder and repairs what can be repaired
@@ -2269,7 +2407,7 @@ macOS).
 | Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
 | Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
+| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). On Windows run `openmausbot doctor --data` explicitly to inspect read grants. With `--fix`, the owner, current account, SYSTEM and local administrators retain access and deny rules are preserved. Startup skips Windows ACL checks. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
 | Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
 

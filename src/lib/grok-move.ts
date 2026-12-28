@@ -66,10 +66,10 @@ const REACHES: readonly string[] = ["connecting", "connected", "elsewhere"] sati
 
 /** POST turns the link on (or gives the one already on, or takes it back from another copy of the app) or, with `taken`,
  * lets go of what was imported up to that number; GET looks for what arrived after `after`; DELETE turns the link off. */
-export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0, taken?: number): Promise<GrokConnector> {
+export async function grokConnector(method: "GET" | "POST" | "DELETE", after = 0, taken?: number, { background = false } = {}): Promise<GrokConnector> {
   const answer = await api<{ available?: boolean; link?: { url?: unknown; reach?: unknown }; arrived?: Array<{ seq: number; at: number; text: string }>; assets?: GrokAsset[]; handoffs?: GrokHandoff[] } | null>(
     `/api/setup-import/grok/connector${method === "GET" && after ? `?after=${after}` : ""}`,
-    { method, timeoutMs: 60_000, ...(method === "POST" ? { body: JSON.stringify(taken === undefined ? {} : { taken }) } : {}) },
+    { method, timeoutMs: 60_000, ...(background ? { background } : {}), ...(method === "POST" ? { body: JSON.stringify(taken === undefined ? {} : { taken }) } : {}) },
   );
   const arrived = Array.isArray(answer?.arrived) ? answer.arrived : [];
   const link = answer?.link;

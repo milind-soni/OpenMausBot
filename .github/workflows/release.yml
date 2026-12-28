@@ -283,33 +283,11 @@ jobs:
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        # All four at once: nearly all of each one's two and a half minutes is waiting for Apple.
         run: |
           trap 'rm -f "$RUNNER_TEMP/notary.p8"' EXIT
           echo "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-          notary() {
-            xcrun notarytool "$@" \
-              --key "$RUNNER_TEMP/notary.p8" \
-              --key-id "$APPLE_API_KEY_ID" \
-              --issuer "$APPLE_API_ISSUER_ID"
-          }
-          for f in release/*.dmg release/*.zip; do
-            # notarytool exits non-zero when Apple refuses the request (an agreement to accept, a bad key): keep its
-            # output and exit code so the step says why instead of ending in silence
-            rc=0
-            out=$(notary submit "$f" --wait 2>&1) || rc=$?
-            if [ "$rc" -eq 0 ] && echo "$out" | grep -q "status: Accepted"; then
-              echo "$out" | tail -2
-              continue
-            fi
-            echo "$out"
-            echo "::error::notarization not Accepted for $f (notarytool exit code $rc)"
-            id=$(echo "$out" | sed -n 's/^ *id: *\([0-9A-Fa-f-]\{1,\}\) *$/\1/p' | head -1)
-            if [ -n "$id" ]; then
-              echo "notarytool log $id:"
-              notary log "$id" 2>&1 || echo "could not fetch the notarization log for $id"
-            fi
-            exit 1
-          done
+          node scripts/notarize-mac.mjs release/*.dmg release/*.zip
 
       - name: Staple, re-zip, regenerate blockmaps and the feed
         run: |
@@ -643,9 +621,8 @@ jobs:
             echo "::error::$tag draft targets $target_sha, not pinned release commit $SHA"
             exit 1
           }
-          for file in assets/*; do
-            gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY" --clobber
-          done
+          # One command, so gh uploads several files at a time.
+          gh release upload "$tag" assets/* --repo "$GITHUB_REPOSITORY" --clobber
           # A rerun preserves human edits made while reviewing the canonical
           # draft, and mirrors that exact body into the compatibility release.
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-notes.md"
@@ -680,9 +657,8 @@ jobs:
             --draft --title "OpenMausBot $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
           gh release edit "$tag" --repo milind-soni/openmausbot-releases \
             --title "OpenMausBot $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
-          for file in assets/*; do
-            gh release upload "$tag" "$file" --repo milind-soni/openmausbot-releases --clobber
-          done
+          # One command, so gh uploads several files at a time.
+          gh release upload "$tag" assets/* --repo milind-soni/openmausbot-releases --clobber
           echo "legacy asset count: $(gh release view "$tag" --repo milind-soni/openmausbot-releases --json assets --jq '.assets | length')"
 
       - name: Prove both drafts contain the exact staged bytes

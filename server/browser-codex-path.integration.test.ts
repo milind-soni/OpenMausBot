@@ -114,7 +114,7 @@ describe.skipIf(process.platform === "win32")("Codex browser turns with a minima
     expect(dump.env.PATH.split(":")).toContain(bin);
     expect(dump.env.PATH).toContain(FINDER_PATH);
     expect(dump.argv).toContain(`mcp_servers.browser.command=${JSON.stringify(process.execPath)}`);
-    expect(dump.argv.some((arg: string) => arg.startsWith("mcp_servers.browser.args=") && arg.includes("harness-mcp-proxy.ts") && arg.includes('"browser"'))).toBe(true);
+    expect(dump.argv.some((arg: string) => arg.startsWith("mcp_servers.browser.args=") && arg.includes("harness-mcp-proxy.") && arg.includes('"browser"'))).toBe(true);
     // Codex starts every MCP server from one shared environment and passes
     // each only the names in its env_vars. A token name two servers share
     // holds the last mount's value, and the browser was refused.

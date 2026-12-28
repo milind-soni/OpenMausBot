@@ -1,9 +1,12 @@
-import type { CloudAccountState, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
+import type { CloudAccountState, CloudCheckoutOutcome, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import type { CloudSignInBlocked } from "../../electron/cloud-signin.mjs";
 import type { CloudCredit, CloudOffer, CloudOfferPlan, CloudPlanAllowances, CloudSetupStep, CloudTrial, CloudTrialState } from "../../electron/cloud-home.mjs";
 import { CLOUD_TEAM_TIERS, planTeam, teamPlan } from "../../electron/cloud-team-plan.mjs";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+
+/** The Cloud account as main reports it and what a checkout request came to, for modules that only need the types. */
+export type { CloudAccountState, CloudCheckoutOutcome };
 
 const PLAN_LABEL: Record<string, string> = { starter: "Starter", personal: "Personal", pro: "Pro", max: "Max" };
 const CHEAPEST_FIRST: readonly string[] = ["starter", "personal", "pro", "max"];

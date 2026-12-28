@@ -36,7 +36,7 @@ The request names an audience; the Cloud checks it against the conversation and 
 
 | `audience` | From | The conversation |
 |---|---|---|
-| `team` | a Slack channel thread | A conversation the member opens and shares with the team at once: audience `team`, on the Team side for everyone who sees the bot. Its turns read the bot's team notes and the team's connected apps only, never the member's private layer, About you, own connections or own secrets. |
+| `team` | a Slack channel thread | A conversation the member opens and shares with the team at once: audience `team`, readable by everyone who sees the bot. Its turns read the bot's team notes and the team's connected apps only, never the member's private layer, About you, own connections or own secrets. |
 | `member` | a Slack direct message | The member's private chat with that bot, `member:<person>`: theirs alone, as any conversation they open in the app. No other member and no admin reads it. |
 
 - A bot private to its owner, and a member's own MausBot, is refused for the `team` audience (`bot_private`): nobody
@@ -53,8 +53,10 @@ The request names an audience; the Cloud checks it against the conversation and 
 
 A conversation started from Slack is named for it, in the language of the person it is for: *"Slack #sales: What ships
 on Friday?"* for a channel whose name the Admin sent (`slack.channelName`, optional), *"Slack channel: …"* without one,
-*"Slack DM: …"* for a direct message. It is an ordinary title: its person can rename it. It is listed under Just me or
-Team by the same answer as every conversation.
+*"Slack DM: …"* for a direct message. It is an ordinary title: its person can rename it. In Advanced
+mode, or with the team layout off, it is listed under Just me or Team by the same answer as every conversation. The
+[team layout](team-cloud.md#the-team-layout) lists it in the menu behind the bot's name, a channel's marked as shared;
+older ones are under *Conversations* in the bot's settings.
 
 A channel's conversation is also recorded as from Slack where its sharing is (`conversation-shares.json`, `from:
 "slack"`). It is never the chat its bot opens to: the bot's shared chat stays the shared chat, however often Slack

@@ -82,5 +82,3 @@ export function createPersonLanguages(deps: PersonLanguagesDeps) {
     forPlace: (): string => forLine() ?? Intl.DateTimeFormat().resolvedOptions().locale,
   };
 }
-
-export type PersonLanguages = ReturnType<typeof createPersonLanguages>;

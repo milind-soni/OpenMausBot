@@ -43,6 +43,8 @@ export type RuntimeEvent = RuntimeEventBase &
   (
     | {
         type: "session.started"; sessionId: string | null; model?: string | null;
+        /** Selected catalog ID after any account fallback, including tier qualifiers. */
+        selectedModel?: string;
         /** the provider refused the turn's resumeCursor and this new session
          * was started from the turn's recoveryText */
         rebuilt?: boolean;
@@ -73,6 +75,8 @@ export type RuntimeEvent = RuntimeEventBase &
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it
          * again repeats nothing. */
         unsent?: true;
+        /** With ok: false: a resumed session id the provider refused to continue, cleared before the next turn. */
+        invalidatedSessionId?: string;
         cost?: number | null;
         denials?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
@@ -175,6 +179,8 @@ export type RuntimeEvent = RuntimeEventBase &
     | {
         type: "request.opened";
         requestType: "permission" | "question";
+        /** The engine keeps working while this is open, so the turn does not wait on the person. */
+        blocking?: false;
         tool: string;
         summary: string;
         /** Fixed `chat.notice.*` summary words beside their English fallback; absent for provider-authored text. */
@@ -221,6 +227,8 @@ export type RuntimeEvent = RuntimeEventBase &
     | {
         type: "request.resolved";
         behavior: "allow" | "deny" | "answer";
+        /** As on the request it settles. */
+        blocking?: false;
         /** who decided: a person, auto mode, the ask's own timeout, the
          * harness (turn ended / settings changed), or nobody — the answerer
          * was already gone and the action never ran */

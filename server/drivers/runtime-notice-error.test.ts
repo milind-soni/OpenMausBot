@@ -18,7 +18,7 @@ describe("runtime notice provenance", () => {
     expect(acpRuntimeFailure(new Error("Provider's own words"), "Grok", { text: account.text })).toEqual({ message: "Provider's own words", text: account.text });
     expect(acpRuntimeFailure(new Error(message), "Grok", {})).toEqual(engineFailure("Grok", message));
     const limited = quietVerdict({ name: "Custom ACP", next: { kind: "provider-error", message: "HTTP 429" }, logged: { signal: { kind: "provider-error", message: "HTTP 429" }, at: 0 }, now: 600_000, quietMs: 600_000, noSignsSince: null, stuckAfterMs: 600_000 }).stop!;
-    expect(acpRuntimeFailure(limited, "Custom ACP")).toEqual({ ...engineFailure("Custom ACP", limited.message), text: runtimeErrorText(limited) });
+    expect(acpRuntimeFailure(limited, "Custom ACP")).toEqual({ ...engineFailure("Custom ACP", limited.message), limit: "engine", text: runtimeErrorText(limited) });
   });
 
   it("keeps only an app-owned error's code and redacts its params centrally", () => {

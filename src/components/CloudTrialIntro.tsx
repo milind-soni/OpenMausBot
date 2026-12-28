@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { Check, Cloud } from "lucide-react";
 import type { CloudOffer } from "../../electron/cloud-home.mjs";
 import { cn } from "@/lib/cn";
@@ -25,8 +26,8 @@ export function CloudTrialIntroCard({ offer, botsHere = false, onStart, onHowTo,
     <p className="mt-2.5 text-[12px] text-ink-secondary">{view.price}</p>
     {view.moneyBack && <p className="text-[12px] text-ink-secondary">{view.moneyBack}</p>}
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <button type="button" className={PRIMARY_BUTTON} onClick={onStart}>{t("cloudIntro.start")}</button>
-      <button type="button" className="ui-button" onClick={onHowTo}>{t("cloudIntro.howTo")}</button>
+      <button type="button" className={PRIMARY_BUTTON} ref={cloudEntry.card} onClick={onStart}>{t("cloudIntro.start")}</button>
+      <button type="button" className="ui-button" ref={cloudEntry.howTo} onClick={onHowTo}>{t("cloudIntro.howTo")}</button>
     </div>
     <div className="mt-1 flex items-center justify-between gap-3">
       {onSignIn ? <button type="button" className={cn(LINK, "py-2 text-left text-[12px]")} onClick={onSignIn}>{t("cloudAccount.signIn")}</button> : <span />}

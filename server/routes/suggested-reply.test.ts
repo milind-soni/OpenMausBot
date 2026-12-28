@@ -82,6 +82,19 @@ describe("POST /api/suggested-reply", () => {
     expect(codex.calls[0]).toMatchObject({ via: "background", options: { model: "gpt-6-luna", fallback: { model: "gpt-6-luna" } } });
   });
 
+  it("generates Antigravity suggestions on Hydrogen from a Gemini 4 catalog", async () => {
+    const ids = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"];
+    const antigravity = engine("antigravity", "antigravityAgent", { default: ids[0]!, options: ids.map((id) => ({ id, label: id })) });
+    const helper = engine("helper", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] });
+    const { jobs } = sideJobs([antigravity.instance, helper.instance]);
+    const { context, sent } = request({ botId: "antigravity", threadId: "t", after: "b1" });
+    await createSuggestedReplyRoutes(deps(jobs))(context);
+    expect(sent.body).toEqual({ text: "Send it to Priya too", texts: ["Send it to Priya too"] });
+    expect(antigravity.calls).toHaveLength(1);
+    expect(antigravity.calls[0]).toMatchObject({ via: "background", options: { model: "gemini-4-hydrogen", fallback: { model: "gemini-4-hydrogen" } } });
+    expect(helper.calls).toHaveLength(0);
+  });
+
   it("is off, with no call and no helper, for an engine without a small model", async () => {
     const big = engine("claude", "claudeAgent", { default: "claude-opus-5-5", options: [{ id: "claude-opus-5-5", label: "Opus" }] });
     const helper = engine("helper", "claudeAgent", { default: "claude-haiku-5-5", options: [{ id: "claude-haiku-5-5", label: "Haiku" }] });

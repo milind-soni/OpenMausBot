@@ -1,5 +1,5 @@
 import type { CalendarCall } from "./calendar-calls";
-import type { Routine, RoutineRun, RoutineSchedule } from "./routines";
+import { runsByRoutine, type Routine, type RoutineRun, type RoutineSchedule } from "./routines";
 import { nextCronRuns } from "../../shared/routine-schedule";
 import { intlLocale, t } from "@/lib/i18n";
 import { atLocalTime } from "@/lib/schedule-label";
@@ -166,6 +166,7 @@ export function slotAt(day: number, clientY: number, top: number, hourHeight: nu
 export function scheduleAt(schedule: Exclude<RoutineSchedule, { type: "interval" | "cron" }>, occurrenceAt: number, nextAt: number): Exclude<RoutineSchedule, { type: "interval" | "cron" }>;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule;
 export function scheduleAt(schedule: RoutineSchedule, occurrenceAt: number, nextAt: number): RoutineSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "cron") throw new Error(t("routines.cron.editToMove"));
   if (schedule.type === "once" || schedule.type === "limit_reset") return { type: "once", at: nextAt };
   if (schedule.type === "interval") {
@@ -211,8 +212,9 @@ export function projectedRoutineItems(
       run,
     }));
 
+  const receipts = runsByRoutine(runs);
   const hasReceipt = (routineId: string, at: number) =>
-    runs.some((run) => run.routineId === routineId && Math.abs(run.scheduledFor - at) < 60_000);
+    receipts.get(routineId)?.some((run) => Math.abs(run.scheduledFor - at) < 60_000);
 
   for (const routine of routines) {
     if (!routine.enabled) continue;
@@ -234,6 +236,7 @@ export function projectedRoutineItems(
       }
       continue;
     }
+    if (routine.schedule.type === "event") continue;
     if (routine.schedule.type === "once") {
       const at = routine.schedule.at;
       if (at >= from && at < to && !hasReceipt(routine.id, at)) {

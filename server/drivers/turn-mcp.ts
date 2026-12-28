@@ -36,7 +36,7 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
   add("email", turn.integrations?.email);
   add("icloudcalendar", turn.integrations?.icloudcalendar);
   add("device", turn.integrations?.device);
-  // Cua connections expose Cua Driver's own MCP server; a cloud turn runs on its boat, so none is mounted.
+  // Cua connections expose Cua Driver's own MCP server; a cloud computer's tools are a harness proxy on this server.
   add("computer", turn.integrations?.localComputer);
   // The person's own servers before the connected-apps aggregation: an engine lists tools in mount order, so a dedicated
   // server's tools come ahead of composio's pack, and a tool budget's remainder reaches them first. A residual name

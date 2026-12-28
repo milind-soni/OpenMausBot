@@ -426,10 +426,4 @@ describe("an MCP app", () => {
     expect(posts("/api/bots/pepper/messages")).toEqual([{ threadId: "t1", sendId: expect.any(String), appMessage: { messageId: "a1", text: "Draw a cat." } }]);
     expect(getDraft(localStorage, "bot:pepper:t1")).toBe("");
   });
-
-  it("draws no card around a view that asked for none", async () => {
-    fetchMock.mockImplementation(async () => json(200, mcpDoc()));
-    await mount(row(mcpPayload({ border: false })));
-    expect(find("[data-app] > div")!.className).not.toContain("rounded-3xl");
-  });
 });

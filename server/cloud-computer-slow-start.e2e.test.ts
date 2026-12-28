@@ -17,7 +17,7 @@ const INCLUDED = `box_omb_${randomUUID()}`;
 const FRAME = Buffer.from("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
 /** One computer call waits this long on a start; the whole start, this long. */
 const CALL_WAIT_MS = 1_500;
-const START_BUDGET_MS = 20_000;
+const START_BUDGET_MS = 8_000;
 const STILL_STARTING = "The cloud computer is still starting. This call was not performed. Take a fresh screenshot in a moment.";
 
 describe("a slow cloud computer start", () => {
@@ -114,9 +114,8 @@ describe("a slow cloud computer start", () => {
           return send(200, { ok: true, box: row });
         }
         if (!verb && req.method === "GET") {
-          const seen = { ...row };
           if (row.state === "provisioning" && !hold.provisioning) row.state = "ready";
-          return send(200, { ok: true, box: seen });
+          return send(200, { ok: true, box: row });
         }
         if (verb === "desktop" && req.method === "POST") {
           // Accepted, never answered: a relay that stalls.

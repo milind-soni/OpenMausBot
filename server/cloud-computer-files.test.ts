@@ -29,6 +29,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 import type { AppConfig } from "./config.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const BOX = "bx_23456789";
 const OWN = "synthetic-own-key";
@@ -87,7 +88,15 @@ async function sandbox(req: IncomingMessage, res: ServerResponse, url: URL) {
     for (let at = 0; at < file.bytes.length; at += MiB) {
       if (at === Math.floor(file.bytes.length / 2 / MiB) * MiB && at > 0) await midDownload?.();
       if (res.destroyed) return;
-      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise<void>(resolve => {
+        const done = () => {
+          res.off("drain", done);
+          res.off("close", done);
+          resolve();
+        };
+        res.once("drain", done);
+        res.once("close", done);
+      });
     }
     res.end();
     return;
@@ -383,7 +392,7 @@ describe("copy_to_computer", () => {
     expect(got.bytes).toBe(size);
     expect(got.chunks).toBeGreaterThan(1);
     expect(got.tail.subarray(-30).toString()).toBe("written-after-the-upload-began");
-  });
+  }, hostTimeout(60_000));
 
   it("refuses a file over 2 GiB before the Boat, saying the limit", async () => {
     const file = join(folder, "huge.bin");

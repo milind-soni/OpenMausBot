@@ -126,7 +126,7 @@ export function startCloudConnectedApps(options: CloudConnectedAppsOptions): Clo
     try {
       const response = await (options.fetchImpl ?? globalThis.fetch)(`${access.url}/v1/installation/cloud`, {
         method: "PUT",
-        headers: { authorization: `Bearer ${access.token}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${access.token}`, "content-type": "application/json", connection: "close" },
         body: JSON.stringify({ grant }),
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
