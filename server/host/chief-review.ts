@@ -69,7 +69,8 @@ export function decideReviewVisibility(
 }
 
 export function isPrivateChiefResult(child: HandoffView, parent: HandoffView, isChief: () => boolean): boolean {
-  return child.independent === true && child.reply === "resume" && child.mode === "work"
+  const endedWithoutAnswer = parent.status === "failed" || parent.status === "cancelled";
+  return !endedWithoutAnswer && child.independent === true && child.reply === "resume" && child.mode === "work"
     && !parent.groupId && !parent.parentId && parent.origin?.kind === "user" && isChief();
 }
 

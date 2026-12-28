@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
-import { createChiefReviews } from "./chief-review.ts";
+import type { HandoffStatus, HandoffView } from "../coordinator.ts";
+import { createChiefReviews, isPrivateChiefResult } from "./chief-review.ts";
 
 it("buffers private final text only for the active review generation", () => {
   const host = createChiefReviews(vi.fn());
@@ -44,4 +45,11 @@ it("discards rejected or retired review files instead of publishing them", () =>
   host.discardFiles("retired");
   host.discardFiles("retired");
   expect(discard.mock.calls).toEqual([[file.path], [file.path]]);
+});
+
+it("keeps a report private until the request ends without an answer", () => {
+  const report = { independent: true, reply: "resume", mode: "work" } as HandoffView;
+  const isPrivate = (status: HandoffStatus) => isPrivateChiefResult(report, { status, origin: { kind: "user" } } as HandoffView, () => true);
+  const statuses: HandoffStatus[] = ["source", "queued", "running", "waiting", "resume", "completed", "failed", "cancelled"];
+  expect(statuses.filter(status => !isPrivate(status))).toEqual(["failed", "cancelled"]);
 });

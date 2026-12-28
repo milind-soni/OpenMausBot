@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { TRANSIENT_RETRY_TEXT } from "./host/chief-notices.ts";
 import { rebuiltSessionNotice } from "./resume-recovery.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
@@ -1513,6 +1514,18 @@ it("reviews independent direct jobs by default as each report arrives", () => fi
     expect(told(final)).not.toContain("CATALOG_REPORT_READY");
   } finally { writeFileSync(later, "ready"); }
 }), 60_000);
+
+// The CLI ends between turns here, so the second start reads the chat's history instead of its session.
+it("gives the Chief's second start the report whose review failed", () => fixture(async f => {
+  f.plan[f.chief.id] = { turns: [
+    { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } }], reply: "Check started." },
+    { expectContextIncludes: ["CATALOG_REPORT_READY"], failWith: "Scripted failure of the review" },
+    { expectContextIncludes: [TRANSIENT_RETRY_TEXT, "CATALOG_REPORT_READY"], reply: "Catalog verified." },
+  ] };
+  f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
+  await f.start();
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).map((line: any) => line.text), { timeout: 60_000 }).toContain("Catalog verified.");
+}, { FAKE_CLAUDE_MODE: "dead-session", FAKE_CLAUDE_EXIT_AFTER_TURN: "1" }), 90_000);
 
 it("drains twenty Chief chat messages together without stopping, losing, or duplicating background work", () => fixture(async f => {
   const chiefGate = join(f.session.info.dataDir, "chief-inbox-after-dispatch");
