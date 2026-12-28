@@ -50,9 +50,9 @@ function setup(options: { bots?: SeedBot[]; chatOnly?: string[]; ownRoots?: stri
     seeds,
     reads,
     bots,
-    set(bot: SeedBot, threadId?: string) {
+    set(bot: SeedBot, thread?: string | string[]) {
       bots.set(bot.id, bot);
-      listener({ type: "bot", botId: bot.id, ...(threadId ? { threadId } : {}) });
+      listener({ type: "bot", botId: bot.id, ...(Array.isArray(thread) ? { threadIds: thread } : thread ? { threadId: thread } : {}) });
     },
     remove(botId: string) {
       bots.delete(botId);
@@ -84,6 +84,17 @@ describe("checkpoint seeds", () => {
     const project = folder("project");
     const host = setup();
     host.set({ id: "bob", tasks: [{ threadId: "thread-1", cwd: project }, { threadId: "thread-2", cwd: null }] }, "thread-1");
+    expect(read(host.reads)).toEqual([`bob:${project}`]);
+  });
+
+  it("reads the folder a new conversation is made with, and once for more of them there", async () => {
+    const project = folder("project");
+    const host = setup({ bots: [{ id: "bob" }] });
+    const first = { threadId: "thread-1", cwd: project }, second = { threadId: "thread-2", cwd: project };
+    host.set({ id: "bob", tasks: [first] }, ["thread-1"]);
+    host.set({ id: "bob", tasks: [second, first] }, ["thread-2"]);
+    host.reads[0]!.end();
+    await host.seeds.settled();
     expect(read(host.reads)).toEqual([`bob:${project}`]);
   });
 

@@ -17,7 +17,7 @@ export interface SeedBot {
   tasks?: readonly SeedTask[];
 }
 
-export type SeedChange = { type: "bot"; botId: string; threadId?: string } | { type: "bot.deleted"; botId: string } | { type: string };
+export type SeedChange = { type: "bot"; botId: string; threadId?: string; threadIds?: readonly string[] } | { type: "bot.deleted"; botId: string } | { type: string };
 
 export interface CheckpointSeedsDeps<Bot extends SeedBot = SeedBot> {
   bots(): readonly Bot[];
@@ -139,9 +139,12 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
     }
     forget(bot.id, (folder) => worksIn(bot, folder));
     if (moved(bot.id, bot.cwd)) consider(bot, bot.cwd);
-    const task = "threadId" in change && change.threadId ? bot.tasks?.find((one) => one.threadId === change.threadId) : undefined;
-    // A conversation pinned to its bot's own folder is pinned as its turn starts: that turn reads the folder itself.
-    if (task && moved(`${bot.id}\0${task.threadId}`, task.cwd) && task.cwd !== bot.cwd) consider(bot, task.cwd);
+    const one = "threadId" in change ? change.threadId : undefined, several = "threadIds" in change ? change.threadIds : undefined;
+    for (const id of several ?? (one ? [one] : [])) {
+      const task = bot.tasks?.find((each) => each.threadId === id);
+      // A conversation pinned to its bot's own folder is pinned as its turn starts: that turn reads the folder itself.
+      if (task && moved(`${bot.id}\0${id}`, task.cwd) && task.cwd !== bot.cwd) consider(bot, task.cwd);
+    }
   });
 
   return {
