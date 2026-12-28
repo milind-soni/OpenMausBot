@@ -4,8 +4,9 @@ import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { McpChangeRequest } from "../../shared/mcp-request.ts";
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { SkillRequestCardData } from "../../shared/skill-request.ts";
+import type { Coordinator } from "../coordinator.ts";
 import type { Store } from "../store.ts";
-import { anyCardLive, resumableCards } from "./resumable-cards.ts";
+import { anyCardLive, resumableCards, retireCard } from "./resumable-cards.ts";
 
 const request: McpChangeRequest = { requestId: "r1", botId: "kiwi", threadId: "t1", action: "enable", name: "linear", targetHash: "0".repeat(64) };
 const card = (extra: Partial<OptionCardData> = {}, mcp: Partial<McpChangeRequest> = {}): OptionCardData => ({
@@ -77,5 +78,37 @@ describe("resumableCards", () => {
     expect(anyCardLive(oneRow(secret({ superseded: true })), "t1", ["s1"])).toBe(false);
     expect(anyCardLive(oneRow(secret({ stopped: true })), "t1", ["s1"])).toBe(false);
     expect(anyCardLive(oneRow(secret({})), "t1", ["gone"]), "a card that no longer exists").toBe(false);
+  });
+
+  describe("a card whose answer the bot got another way", () => {
+    const asked = { id: "asked", status: "waiting", cards: ["s1"], sourceMessageId: "line-1" };
+    const nextLine = { id: "next", status: "source", sourceMessageId: "line-2" };
+    const retire = (nodes: object[], { children = [], others = [] }: { children?: object[]; others?: object[] } = {}) => {
+      const row = secret({});
+      const released: string[] = [];
+      const store = { messagesFor: () => [row, ...others] } as unknown as Pick<Store, "messagesFor">;
+      const coordinator = { inThread: () => nodes, children: () => children, releaseParked: (id: string) => { released.push(id); } } as unknown as Pick<Coordinator, "inThread" | "children" | "releaseParked">;
+      retireCard(store, coordinator, "t1", "s1", () => { Object.assign(row.secret, { superseded: true }); });
+      return { retired: "superseded" in row.secret, released };
+    };
+
+    it("ends the person's own request that waited on it while their next line runs", () => {
+      expect(retire([asked, nextLine])).toEqual({ retired: true, released: ["asked"] });
+      expect(retire([asked, { ...nextLine, status: "running" }]), "that line's turn runs again").toEqual({ retired: true, released: ["asked"] });
+      expect(retire([nextLine]), "nothing waits on it").toEqual({ retired: true, released: [] });
+    });
+
+    it("leaves a request that waits on another card too waiting on that one", () => {
+      expect(retire([{ ...asked, cards: ["s1", "s2"] }, nextLine], { others: [signIn({})] })).toEqual({ retired: true, released: [] });
+    });
+
+    it("stays while a turn still needs its answer", () => {
+      const kept = { retired: false, released: [] };
+      expect(retire([{ ...asked, parentId: "chief", sourceMessageId: undefined }, nextLine]), "work a bot handed on").toEqual(kept);
+      expect(retire([asked, nextLine], { children: [{ id: "handed" }] }), "a request with work handed on").toEqual(kept);
+      expect(retire([asked, { id: "routine", status: "source" }]), "a routine's turn").toEqual(kept);
+      expect(retire([asked, { id: "work", status: "running", parentId: "chief" }]), "handed-on work's turn").toEqual(kept);
+      expect(retire([{ ...asked, sourceMessageId: undefined }, { id: "room", status: "source" }]), "a room").toEqual(kept);
+    });
   });
 });

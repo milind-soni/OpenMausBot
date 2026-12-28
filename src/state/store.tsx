@@ -27,7 +27,7 @@ import type { EngineInstall } from "./engine-install"; import { holdRestoredUnre
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
 import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
-import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
+import { readSavedState, type SavedOwner } from "./saved-state";
 import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
@@ -2053,11 +2053,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const showError = (e: unknown) => { if (isBotLimitRefusal(e)) return; if (isNoAiRefusal(e)) wrapped({ type: "notice", notice: { kind: "note", botName: null, text: e.message } }); else rawDispatch({ type: "error", message: e instanceof Error ? e.message : String(e) }); };
     const showSavedState = (owner: SavedOwner) => (error: unknown) => {
       showError(error);
-      void api<SavedSnapshot>("/api/bots?messages=0").then((snapshot) => {
-        const saved = savedStateAction(owner, snapshot);
-        if (saved?.type === "botPatched") rawDispatch({ ...saved, bot: withUnsaved(saved.bot) });
-        else if (saved) rawDispatch(saved);
-      }).catch(() => {});
+      readSavedState(owner, (saved) => rawDispatch(saved.type === "botPatched" ? { ...saved, bot: withUnsaved(saved.bot) } : saved));
     };
     const cardTarget = (action: { botId: string; messageId: string; threadId?: string; groupId?: string }) => {
       const host = action.groupId

@@ -44,6 +44,7 @@ import { NOTICES } from "../../src/lib/notices.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
 import type { CloudSendFixture } from "./cloud-send-fixture.ts";
 import { REPO_ROOT } from "./preview-fixture.ts";
+import { NO_SEARCH_ICON } from "../../server/browser/chrome/flags.ts";
 
 const PRELOAD = readFileSync(join(REPO_ROOT, "electron", "preload.cjs"), "utf8");
 const MAIN = readFileSync(join(REPO_ROOT, "electron", "main.mjs"), "utf8").replace(/\r\n/g, "\n");
@@ -219,6 +220,7 @@ function preloadStandIn(ipcBase: string, localOrigin: string, tab = "window"): s
   (function (require, process) {
 ${PRELOAD}
   })(() => electron, process);
+  if (${JSON.stringify(tab)} === "rail") for (const tell of listeners.get("rail:tabs") ?? []) tell({}, { x: 80, width: 520, height: 40 });
 })();`;
 }
 
@@ -304,9 +306,22 @@ async function vite(cacheDir: string, port: number, host: string, plugin: (serve
   return server;
 }
 
-export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEveryMs = 1_000, quietMs = 1_500, profiles = false }: {
+interface HomeWorldOptions {
   chrome: string; versionEveryMs?: number; quietMs?: number; profiles?: boolean;
-}): Promise<HomeWorld> {
+}
+
+type CleanupStep = () => Promise<unknown> | unknown;
+
+const runCleanup = async (steps: CleanupStep[]) => { for (const step of steps) await Promise.resolve().then(step).catch(() => {}); };
+
+/** A launch that fails partway has no world to close, so what it already started is closed here. */
+export async function launchHomeWorld(fx: CloudSendFixture, options: HomeWorldOptions): Promise<HomeWorld> {
+  const cleanup: CleanupStep[] = [];
+  try { return await openHomeWorld(fx, options, cleanup); }
+  catch (error) { await runCleanup(cleanup); throw error; }
+}
+
+async function openHomeWorld(fx: CloudSendFixture, { chrome, versionEveryMs = 1_000, quietMs = 1_500, profiles = false }: HomeWorldOptions, cleanup: CleanupStep[]): Promise<HomeWorld> {
   const [cloudPort, localPort, ipcPort, teamPort] = await Promise.all([
     freePortBlock([0, 1], 19_616, 768),
     freePortBlock([0, 1], 20_384, 768),
@@ -330,7 +345,6 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       machine: { status: "ready", origin: cloudOrigin } },
     power: null, wakeMs: 1_500, wakes: 0, signIns: [],
   };
-  const cleanup: Array<() => Promise<unknown> | unknown> = [];
   let windowRef: TabWindow | null = null, homeRef: ReturnType<typeof createHomeWindow> | null = null, responded: ((details: any) => void) | null = null;
   let railRef: TabWindow | null = null, railHandlers: ReturnType<typeof installCloudRail> | null = null;
   let railCovers = false;
@@ -436,14 +450,12 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       ...(clean?.profile() && new URL(event.senderFrame.url).origin === localOrigin ? { profile: clean.profile(), ...(localProfiles?.name(clean.profile()!) ? { profileName: localProfiles.name(clean.profile()!) } : {}) } : {}) }),
     "workspaces:menu": () => null,
     "workspaces:line": (event) => (clean?.active() && new URL(event.senderFrame.url).origin === localOrigin ? (clean.profile() ? { kind: "profile", ...(localProfiles?.name(clean.profile()!) ? { name: localProfiles.name(clean.profile()!) } : {}) } : { kind: "clean" }) : homePlaces.line()),
-    "rail:offer": () => ({ available: true, hidden: false }),
     // chrome-rail.mjs: while a sheet of the rail's is open, its view covers the window, see-through but for the sheet.
     "rail:expand": async (_event, covering) => {
       railCovers = covering === true;
-      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? size.width : 36, height: size.height, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? size.width : 520, height: railCovers ? size.height : 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     },
     "rail:draws-frame": () => null,
-    // This harness keeps the rail at the window's edge (36px above): it lays no tabs in the page's top bar.
     "rail:tabs": () => null,
     "desktop-notices:state": () => ({ seen: [...NOTICES], cloud: false }),
     "desktop-notices:seen": () => null,
@@ -456,7 +468,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   // Chrome, its two tabs' worth of windows.
   const profile = mkdtempSync(join(tmpdir(), "omb-one-workspace-chrome-"));
   cleanup.push(() => rmSync(profile, { recursive: true, force: true }));
-  const browser: ChildProcess = spawn(chrome, ["--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+  const browser: ChildProcess = spawn(chrome, ["--headless=new", NO_SEARCH_ICON, "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--password-store=basic", "--use-mock-keychain", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
     env: { PATH: process.env.PATH, HOME: profile, USERPROFILE: profile }, stdio: "ignore",
   });
@@ -652,10 +664,10 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let lending: ReturnType<typeof createComputerSharing> | null = null;
   if (profiles) {
     railRef = await TabWindow.open(cdp, preloadStandIn(ipcBase, localOrigin, "rail"));
-    await cdp.request("Emulation.setDeviceMetricsOverride", { width: 36, height: 800, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+    await cdp.request("Emulation.setDeviceMetricsOverride", { width: 520, height: 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     await cdp.request("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }, railRef.sessionId);
     railHandlers = installCloudRail({
-      ipcMain, guard: (handler: any) => handler, trusted: () => true, lists: (event: any) => event.sender === railRef!.webContents, beside: () => true,
+      ipcMain, guard: (handler: any) => handler, trusted: () => true, lists: (event: any) => event.sender === railRef!.webContents, beside: () => true, tabs: () => true,
       places: railList, account: () => null, clipboard: { writeText: () => {} }, openCloud: async () => {},
       add: { choices: () => ({ cloud: false, link: true, address: false }), run: () => {} },
       targets: () => [win.webContents, railRef!.webContents],
@@ -699,7 +711,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     async setSize(width: number, height: number) {
       Object.assign(size, { width, height });
       await cdp.request("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }, win.sessionId);
-      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? width : 36, height, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
+      if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? width : 520, height: railCovers ? height : 40, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     },
     async theme(dark: boolean) {
       for (const tab of [win, railRef].filter(Boolean) as TabWindow[]) {
@@ -742,7 +754,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     },
     openLink: (link) => linkContext.queueChatLink(link),
     async cloudCookies() { return (await cdp.request("Network.getCookies", { urls: [cloudOrigin] }, win.sessionId)).cookies; },
-    async close() { for (const step of cleanup) await Promise.resolve().then(step).catch(() => {}); },
+    close: () => runCleanup(cleanup),
   };
 }
 

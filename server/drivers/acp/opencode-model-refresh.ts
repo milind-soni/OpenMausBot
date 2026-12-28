@@ -191,8 +191,8 @@ function catalogConfirmed(instance: ProviderInstance): boolean {
 
 /** Reads the instance's models again past every cache once they are `everyMs` old, and when `configMtimeMs` is newer
  * than the list already saved. Checked once its start-up read is done and every `checkMs` after, on the wall clock,
- * which keeps counting while a Cloud is suspended. Returns the check a model list runs, so an unchanged file does not
- * discover again. */
+ * which keeps counting while a Cloud is suspended; those later checks also read again while no models are listed.
+ * Returns the check a model list runs, so an unchanged file does not discover again. */
 export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): () => Promise<void> {
   const now = schedule.now ?? Date.now;
   const everyMs = schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS;
@@ -306,9 +306,9 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     return followUpIfEdited(refreshCatalog(mtime()), allowFollowUp);
   };
 
-  const refreshWhenDue = () => {
+  const refreshWhenDue = (retryEmpty: boolean) => {
     if (disposed) return;
-    if (now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
+    if ((retryEmpty && !instance.models.options.length) || now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
       if (inflight) return;
       void refreshCatalog(mtime());
       return;
@@ -316,9 +316,9 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     void refreshIfEdited();
   };
 
-  const timer = setInterval(refreshWhenDue, schedule.checkMs ?? REFRESH_CHECK_MS);
+  const timer = setInterval(() => refreshWhenDue(true), schedule.checkMs ?? REFRESH_CHECK_MS);
   timer.unref?.();
-  void (instance.startupModelRefresh ?? Promise.resolve()).then(refreshWhenDue, refreshWhenDue);
+  void (instance.startupModelRefresh ?? Promise.resolve()).finally(() => refreshWhenDue(false)).catch(() => {});
   const dispose = instance.dispose.bind(instance);
   instance.dispose = async () => {
     disposed = true;

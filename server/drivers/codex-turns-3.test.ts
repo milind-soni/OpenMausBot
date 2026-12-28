@@ -391,12 +391,9 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.bundled.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toContain("ELECTRON_RUN_AS_NODE");
-    // The shared environment keeps the harness's value, and the agent's shell
-    // never inherits it.
-    expect(seen.env.ELECTRON_RUN_AS_NODE).toBe("1");
-    const thread = seen.calls.find((call: { method: string }) => call.method === "thread/start");
-    expect(thread.params.config["shell_environment_policy.exclude"]).toContain("ELECTRON_RUN_AS_NODE");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_ELECTRON_RUN_AS_NODE$/)]);
+    expect(seen.env[envVars[0]]).toBe("1");
+    expect(seen.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
   it("runs a turn for a restarted custom server, leaving the host's restart count out of its environment", async () => {
@@ -417,8 +414,8 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.health.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toEqual(["HEALTH_REGION"]);
-    expect(seen.env.HEALTH_REGION).toBe("eu");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_HEALTH_REGION$/)]);
+    expect([seen.env[envVars[0]], seen.env.HEALTH_REGION]).toEqual(["eu", "inherited"]);
   });
 
   it.each([["ask", "0"], ["auto", "0"], ["ask", "1"], ["auto", "1"]] as const)("pre-allows peer-agent comms without exposing its token in %s mode (OMB_OWN_MCP_HTTP=%s)", async (approvalMode, http) => {

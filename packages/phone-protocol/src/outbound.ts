@@ -249,7 +249,9 @@ const FILE_FETCH_READS = new Set(["GET", "FETCH", "READ", "RETRIEVE"]);
  * with a link to a copy on its storage that opens without signing in, so the person approves each one below Full access
  * on their own Composio key. Names only: a tool not caught here still has its link withheld (server/connector-file-links.ts). */
 export function returnsFileLink(name: string): boolean {
-  const tokens = actionTokens(canonicalToolName(name));
+  const slug = canonicalToolName(name);
+  if (slug === "FISH_AUDIO_SYNTHESIZE_SPEECH") return true;
+  const tokens = actionTokens(slug);
   if (tokens.includes("DOWNLOAD") || tokens.includes("EXPORT")) return true;
   return FILE_FETCH_READS.has(tokens[0] ?? "") && tokens.some((token) => token === "ATTACHMENT" || token === "ATTACHMENTS");
 }

@@ -37,6 +37,7 @@ import { piMessageUsage, PiRunUsage, type TurnUsage } from "./pi-usage.ts";
 import { piWarmProcesses } from "./pi-warm.ts";
 import { appendNative } from "./native.ts";
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
+import { redactSecretsInText } from "../../shared/redact.ts";
 import { PRESTART_IDLE_MS } from "./session-idle.ts";
 export { decodePiFrame, PiRpcChunks, piLineReader } from "./pi-rpc.ts";
 export { parsePiCatalog } from "./pi-catalog.ts";
@@ -56,7 +57,7 @@ const PRESTART_OPEN_MS = 30_000;
 function launchFailure(proc: PiProcess): Error {
   if (/model .* not found/i.test(proc.stderr)) return new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
   const said = proc.stderr.split("\n").find((line) => line.startsWith("Error: "));
-  return new Error(said ? `pi exited before replying: ${said.slice(7, 300)}` : "pi process exited before replying");
+  return new Error(said ? `pi exited before replying: ${redactSecretsInText(said).slice(7, 300)}` : "pi process exited before replying");
 }
 
 export interface PiConfig {

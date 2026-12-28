@@ -59,6 +59,16 @@ describe("the plain sentence", () => {
     expect(doesPhrase("Summarize the inbox and post the three priorities")).toBe("summarizes the inbox and posts the three priorities");
   });
 
+  it("reads a web address, a time or a version as part of the sentence", () => {
+    expect(doesPhrase("Check https://news.example.com and send me the top five")).toBe("checks https://news.example.com and sends you the top five");
+    expect(doesPhrase("Summarize new posts on my.example.com. Then post them")).toBe("summarizes new posts on my.example.com");
+    expect(doesPhrase("Send me the 9:30 standup notes")).toBe("sends you the 9:30 standup notes");
+    expect(doesPhrase("Compare Node.js 22.4 with my version: be brief")).toBe("compares Node.js 22.4 with your version");
+    expect(doesPhrase("Check my.中国 for updates")).toBe("checks my.中国 for updates");
+    expect(doesPhrase("Notify me/my team when the build fails")).toBe("notifies you/your team when the build fails");
+    expect(doesPhrase("Check the inbox... then post a summary"), "a run of dots ends it like one").toBe("checks the inbox");
+  });
+
   it("keeps a first word that is a name or an acronym as it is: no lowercase letter put in, no verb made of it", () => {
     expect(doesPhrase("SMS the team when a deal closes")).toBe("SMS the team when a deal closes");
     expect(doesPhrase("HubSpot deals over $10k go to Ana")).toBe("HubSpot deals over $10k go to Ana");

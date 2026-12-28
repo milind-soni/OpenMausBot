@@ -88,22 +88,6 @@ const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(roo
 let railTabs = null;
 if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
-// The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
-// beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
-// page reads how far in `--rail-beside`, which changes with the move itself. The room it leaves shows the page's own
-// frame colour (its sidebar's while it draws no frame), so the rail, which paints nothing of its own, is one surface
-// with that page: an inset shadow, which leaves the page's own background as it was.
-let railBeside = 0, railFramed = true, railRoom = null;
-function leaveRailRoom() {
-  if (typeof document === "undefined" || !document.documentElement) return;
-  const zoom = Number(webFrame?.getZoomFactor?.()) || 1;
-  if (!railBeside) { railRoom?.remove(); railRoom = null; return; }
-  railRoom ??= document.createElement("style");
-  const room = `${Math.round((railBeside / zoom) * 100) / 100}px`;
-  const ground = railFramed ? "var(--color-frame, var(--color-panel))" : "var(--color-panel)";
-  railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; box-shadow: inset ${room} 0 0 0 ${ground} !important; }`;
-  if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
-}
 // Electron's did-stop-loading can precede the first React commit while the new place reads its session.
 let cancelPaint;
 ipcRenderer.on("rail:check-paint", (_event, ticket) => {
@@ -134,12 +118,6 @@ ipcRenderer.on("rail:check-paint", (_event, ticket) => {
   } else ready();
 });
 const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
-const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
-ipcRenderer.on("rail:beside", (_event, width, framed) => {
-  railBeside = Math.max(0, Math.min(200, Number(width) || 0));
-  railFramed = framed !== false;
-  leaveRailRoom();
-});
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
 // zoom, the rail's included, so the rail takes it back out and stays as wide as its strip.
 function railKeepsItsSize() {
@@ -148,7 +126,7 @@ function railKeepsItsSize() {
   document.documentElement.style.zoom = zoom === 1 ? "" : String(Math.round((1 / zoom) * 10000) / 10000);
 }
 if (typeof window !== "undefined") {
-  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, () => { leaveRailRoom(); railKeepsItsSize(); });
+  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, railKeepsItsSize);
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
@@ -308,15 +286,13 @@ const bridge = {
   },
   // The window's own rail (this app's page at /rail, beside every place's page): while a sheet of its own is open it
   // covers the window; the look of the page beside it comes from main, and whether that page draws the window's frame.
-  // The page beside it, from whichever server, offers the button that hides and shows it, and learns only whether there
-  // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
-    state: () => ipcRenderer.invoke("rail:offer").then(railState),
+    // Older Cloud pages still query the desktop for the visibility control.
+    state: async () => ({ available: false, hidden: false }),
+    setHidden: async () => ({ available: false, hidden: false }),
+    onState: () => () => {},
     drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
     tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
-    setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
-    onState: hear("rail:state", railState),
     // "Switch to This computer" on a Cloud's settings: only from the person's click, and only a settings page's name.
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
