@@ -27,16 +27,16 @@ export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<Ins
   return !ACCOUNT_ONLY_DRIVERS.has(to.driverKind) && (billsEachUse(toConfig) || billsEachUse(fromConfig));
 }
 
-export type RecoveryLimit = Engine & { engineWide: boolean };
+export type RecoveryLimit = Engine & { scope: "engine" | "model" | "credits" | "signed-out" };
 
-export function recoveryPolicy(previous: RecoveryLimit[] = [], failed: Engine, scope: "engine" | "model" | "credits" | "signed-out" | undefined,
+export function recoveryPolicy(previous: RecoveryLimit[] = [], failed: Engine, scope: RecoveryLimit["scope"] | undefined,
   configs: Record<string, InstanceConfig | undefined>) {
-  const limits = !scope || scope === "signed-out" ? previous
-    : [...previous, { instanceId: failed.instanceId, driverKind: failed.driverKind, engineWide: scope === "engine" }];
-  const allows = (target: Engine | null) => Boolean(target && !(scope === "signed-out" && target.instanceId === failed.instanceId)
-    && limits.every(source => source.instanceId === target.instanceId
-      ? !source.engineWide
-      : limitBackupAllowed(source, target, configs[target.instanceId], configs[source.instanceId])));
+  const limits = scope ? [...previous, { instanceId: failed.instanceId, driverKind: failed.driverKind, scope }] : previous;
+  const allows = (target: Engine | null) => Boolean(target && limits.every(source => {
+    if (source.scope === "signed-out") return source.instanceId !== target.instanceId;
+    if (source.instanceId === target.instanceId) return source.scope !== "engine";
+    return limitBackupAllowed(source, target, configs[target.instanceId], configs[source.instanceId]);
+  }));
   return { limits, allows };
 }
 

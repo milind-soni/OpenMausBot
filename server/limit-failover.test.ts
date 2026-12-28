@@ -29,6 +29,10 @@ it("keeps earlier subscription exclusions after a different backup refuses sign-
   expect(retry.allows(codex)).toBe(false);
   expect(retry.allows(claude)).toBe(false);
   expect(retry.allows({ ...codex, instanceId: "third" })).toBe(true);
+  const later = recoveryPolicy(retry.limits, { ...codex, instanceId: "third" }, undefined, {});
+  expect(later.allows(codex)).toBe(false);
+  expect(later.allows({ ...codex, instanceId: "fourth" })).toBe(true);
+  expect(later.allows(claude)).toBe(false);
   expect(recoveryPolicy(undefined, claude, "model", {}).allows(claude)).toBe(true);
 });
 
