@@ -198,6 +198,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/threads/:/job": UNREVIEWED,
   "/api/threads/:/job/:/stop": UNREVIEWED,
   "/api/threads/:/messages/:/:": UNREVIEWED,
+  "/api/threads/:/messages/:/app/edit": "Hand editing of a bot's page is on the desktop and in a browser; a phone shows the edited page",
   "/api/threads/:/messages/:/app/publish": UNREVIEWED,
   "/api/threads/:/share-skill": UNREVIEWED,
   "/api/threads/:/undo": UNREVIEWED,
