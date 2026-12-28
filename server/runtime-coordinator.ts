@@ -804,11 +804,12 @@ export class RuntimeCoordinator implements Coordinator {
         : input.continuation ? `${continuationLine(input.continuation)}\n${input.envelope}` : input.envelope;
     const note = resumed || root ? body : envelopeNote(body);
     const evidence = (result: HostTurnResult) => result.evidence ? { evidence: result.evidence } : {};
+    const verified = (result: HostTurnResult) => !signal.aborted && !handoffQuestion(result) &&
+      this.readRecovery?.verified(a, result) === true && !this.store.hasOtherRootInThreadSince(node.threadId, a.createdAt, a.id);
     const result = await this.host.run(node, resumed, signal,
-      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...(retry ? { retryRead: true } : {}) });
+      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...(retry ? { retryRead: verified } : {}) });
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
-    if (retry && !result.cards && (!this.readRecovery?.verified(a, result) || handoffQuestion(result) ||
-        this.store.hasOtherRootInThreadSince(node.threadId, a.createdAt, a.id))) {
+    if (retry && !verified(result)) {
       return { kind: "failed", outcome: "stalled", text: "The retry did not produce a verified read." };
     }
     if (result.cap) return { kind: "continue", text: result.text, note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}), ...evidence(result) };

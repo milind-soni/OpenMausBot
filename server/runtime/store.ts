@@ -220,6 +220,11 @@ function readAssignment(row: Row): Assignment {
   }
   const result = assignmentSchema.safeParse(parsed);
   if (!result.success) throw new Error(`runtime.db: assignment ${String(row.id)} does not match the record schema: ${result.error.message}`);
+  const assignment = result.data;
+  if (assignment.evidence?.pendingRead && assignment.status === "running" && assignment.restart === "rerun") {
+    if (assignment.continuation) assignment.status = "queued";
+    delete assignment.restart;
+  }
   if (memoKey.length > ASSIGNMENT_MEMO_CHARS / 64) return result.data;
   assignmentMemo.set(memoKey, structuredClone(result.data));
   assignmentMemoChars += memoKey.length;
@@ -231,7 +236,10 @@ function readAssignment(row: Row): Assignment {
   return result.data;
 }
 
-const toJson = (a: Assignment): string => JSON.stringify(a);
+function forStorage(assignment: Assignment): Assignment {
+  if (!assignment.evidence?.pendingRead || (assignment.status !== "queued" && assignment.status !== "running")) return assignment;
+  return { ...assignment, status: "running", restart: "rerun" };
+}
 
 function readInbox(row: Row): InboxItem {
   const item: InboxItem = {
@@ -345,7 +353,7 @@ export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { fr
 
   const columns = (a: Assignment): SQLInputValue[] => [
     a.rootId, a.parentId ?? null, a.status, a.requester.threadId ?? null, a.requester.runId ?? null,
-    a.assignee.botId, a.assignee.destination.threadId, a.createdAt, a.finishedAt ?? null, toJson(a),
+    a.assignee.botId, a.assignee.destination.threadId, a.createdAt, a.finishedAt ?? null, JSON.stringify(a),
   ];
   const writeEvent = (id: string, event: { kind: EventKind; detail?: string; at?: number }) => {
     statements.event.run(id, event.at ?? Date.now(), event.kind, event.detail ?? null);
@@ -398,14 +406,14 @@ export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { fr
     insert(a, event) {
       transaction(() => {
         revision += 1;
-        statements.insert.run(a.id, ...columns(a));
+        statements.insert.run(a.id, ...columns(forStorage(a)));
         writeEvent(a.id, event);
       });
     },
     update(a, event) {
       transaction(() => {
         revision += 1;
-        const changes = statements.update.run(...columns(a), a.id).changes;
+        const changes = statements.update.run(...columns(forStorage(a)), a.id).changes;
         if (changes === 0) throw new Error(`runtime.db: assignment ${a.id} does not exist`);
         if (event) writeEvent(a.id, event);
       });

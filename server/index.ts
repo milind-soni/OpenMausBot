@@ -1,6 +1,6 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
-import { createComputerCallGate } from "./host/computer-call-gate.ts"; import { localReadRecovery } from "./host/read-recovery.ts";
+import { createComputerCallGate } from "./host/computer-call-gate.ts"; import { checkedReadEvents, localReadRecovery } from "./host/read-recovery.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { releaseGmailDrafts, reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
 import { createGmailDrafts } from "./host/gmail-drafts.ts"; import { endParkedRoot } from "./host/computer-park.ts";
@@ -264,7 +264,7 @@ import {
   directSendKey, sendFingerprint,
   SendSequencer,
 } from "./send-idempotency.ts";
-import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent } from "./harness/public-reply.ts";
+import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent, savedReplyText } from "./harness/public-reply.ts";
 import { watchSelectedModelVariants } from "./model-variant-discovery.ts"; import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
@@ -1866,7 +1866,7 @@ const directTurnGenerationByThread = new Map<string, string>();
 // Latest direct request per thread, kept past Stop until completion or failure cleanup; unknown continuations deliberately lose proof.
 const directRequestOwners = new Map<string, {
   generation: string; dispatchedSelection?: ModelSelection; messageId?: string; reportAnchor?: ReportAnchor; generations: Set<string>; turnId: string | null; stopped?: boolean; autoEffort?: ModelSelection;
-  automation?: RoutineRunTrigger; automationRunId?: string; retryRead?: true;
+  automation?: RoutineRunTrigger; automationRunId?: string; retryRead?: boolean;
   origin?: WorkOrigin; personLine?: true; kind?: TurnKind;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 }>();
@@ -3806,7 +3806,7 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
     if (signal.aborted) { abort(); return; }
     void startTurn(bot.id, composed.text, {
       threadId: node.threadId, cardContinuation: true, continuesRun: composed.turn !== "first",
-      ...(composed.retryRead ? { retryRead: true, requestMessageId: node.sourceMessageId } : ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
+      ...(composed.retryRead ? { retryRead: checkedReadEvents(text => composed.retryRead!({ ok: true, ...handoffReply(savedReplyText(text, bot.id)), evidence: turnEvidence(turnRows(node)) })), requestMessageId: node.sourceMessageId } : ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
       ...(ownRequest ? {} : { origin: actingPeople.handedOrigin(node.origin ?? OUTSIDE, node.id) }),
       unattended: isUnattended(bot.id, node.threadId),
       coordination: { id: node.id, resumed: false, settle: finish },
@@ -7255,7 +7255,7 @@ async function beginTurn(
     /** The prompt is control-plane context, never a message authored by the user. */
     cardContinuation?: boolean;
     /** Harness-only provenance: never a client option, never inferred from the latest user line. */
-    retryRead?: true; requestMessageId?: string; reportAnchor?: ReportAnchor; // Output correlation only; never turn ownership.
+    retryRead?: SendTurnInput["retryRead"]; requestMessageId?: string; reportAnchor?: ReportAnchor; // Output correlation only; never turn ownership.
     origin?: WorkOrigin; /** A check-back's wake (host/check-backs.ts), null when it has none: harness-only, like requestMessageId. */ checkBack?: CheckBackWake | null;
     computerSelectionContinuation?: boolean;
     replyTo?: ReplyTarget;
@@ -7445,7 +7445,7 @@ async function beginTurn(
   const continued = continuedOrigin(previousRequest, requestMessageId, opts?.cardContinuation);
   const requestOrigin = requestWorkOrigin({ trigger: opts?.automationSource, guest: guestConfined, event: outsideLineage.eventRun(threadId), handed: opts?.origin, continued,
     line: !continuation && requestMessageId === userMessage.id ? userMessage : undefined });
-  directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, messageId: requestMessageId, reportAnchor: opts?.reportAnchor, retryRead: opts?.retryRead,
+  directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, messageId: requestMessageId, reportAnchor: opts?.reportAnchor, retryRead: !!opts?.retryRead,
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
@@ -8158,7 +8158,7 @@ async function beginTurn(
         images: dispatchContext.images, videos: dispatchContext.videos,
         approvalMode: approvalModeForTurn(bot, commsDepth > 0, threadId),
         approvalModeNow: () => liveApprovalMode(bot, threadId, commsDepth > 0),
-        ...(opts?.retryRead ? { retryRead: true, toolScope: { allow: ["native:*"] }, noEngineImages: true } : { toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff) }),
+        ...(opts?.retryRead ? { retryRead: opts.retryRead, toolScope: { allow: ["native:*"] }, noEngineImages: true } : { toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff) }),
         ...(guestConfined ? { guestConfined: true, confinedWhy: botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.confinedWhy") : confinedWhy(threadId) } : {}),
         model,
         effort,

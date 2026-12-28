@@ -307,7 +307,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     type Carried = { initialized: { userAgent?: unknown }; approvalParams: CodexApprovalParams; rolloutPath: unknown; legacySkills?: string };
     const warm = codexWarmSessions<Carried>(instanceId);
 
-    const emit = (event: RuntimeEvent) => {
+    const publish = (event: RuntimeEvent) => {
       for (const l of Array.from(listeners)) l(event);
     };
     const base = (threadId: string, turnId: string) => ({
@@ -317,8 +317,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       turnId,
       createdAt: new Date().toISOString(),
     });
-
     const sendTurn = async (turn: SendTurnInput) => {
+      const emit = turn.retryRead?.(publish) ?? publish;
       if (startupModelRefresh && !routed) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const generation = planGeneration;
@@ -373,7 +373,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
       turn = perTurnCustomMcp(turn);
-      let autoAcceptPermissions = approvalMode === "full";
+      const autoAcceptPermissions = !turn.retryRead && approvalMode === "full";
       const chatgptTurn = ownLogin &&
         decodeCodexSelection(turn.model || models.default).modelProvider === OFFICIAL_CODEX_PROVIDER;
       const route: CodexRoute = plan ? "plan" : chatgptTurn ? "own" : "other";
@@ -697,6 +697,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
       const handleServerRequest = (msg: any) => {
+        if (turn.retryRead) return send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Interactive requests are disabled during a read retry." } });
         const method = msg.method as string;
         const params = msg.params ?? {};
         const legacy = method === "execCommandApproval" || method === "applyPatchApproval";
@@ -989,7 +990,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 state.sawStreamDelta = false;
                 emit({ ...base(threadId, turnId), ...messageItem(item), type: "item.completed", itemType: "assistant_text", text: item.text });
               }
-              openAsyncQuestion(item, asks, steerActiveTurn, (event) => emit({ ...base(threadId, turnId), ...event }));
+              if (!turn.retryRead) openAsyncQuestion(item, asks, steerActiveTurn, (event) => emit({ ...base(threadId, turnId), ...event }));
             } else if (item.type === "imageGeneration" && item.status !== "failed") {
               // The app-server returns the generated raster as base64 `result` and may expose a local
               // `savedPath`; use the bytes, never the provider-owned path.
@@ -1220,8 +1221,6 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
         instructionsFor(approvalParams);
-        // `never` means no escalation requests. Only Full may synthesize approvals.
-        autoAcceptPermissions = !turn.retryRead && approvalMode === "full";
         const selection = codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, turn.model);
         const cursor = !droppedSession && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
         let startedModel: string | null = null; const coldEphemeral = !reused && cursor !== null && turn.ephemeral === true && Boolean(turn.recoveryText?.trim());

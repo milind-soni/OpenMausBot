@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute, normalize } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isClientCancellation } from "../../shared/client-cancel.ts";
 import { narrowsNativeTools } from "../../shared/tool-scope.ts";
+import type { RuntimeEvent, RuntimeEventListener } from "../contracts.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { Decider } from "../decider/index.ts";
 import type { Assignment } from "../runtime/types.ts";
@@ -28,6 +30,28 @@ function readOf(tool: NonNullable<Message["tool"]>, context: Context, source: Me
 }
 
 export const READ_AGAIN = "Resume the original request once. Retry only the failed read with the same input. Use its result to answer the original question. Do not write, send, or delegate.";
+
+export function checkedReadEvents(verify: (text: string) => boolean) {
+  return (publish: RuntimeEventListener): RuntimeEventListener => {
+    let reply: Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }> | undefined;
+    let ended = false;
+    return event => {
+      if (ended || (event.type === "content.delta" && event.streamKind === "assistant_text") ||
+          (event.type === "item.completed" && event.itemType === "assistant_image")) return;
+      if (event.type === "item.completed" && event.itemType === "assistant_text") { reply = event; return; }
+      if (event.type === "turn.completed") {
+        ended = true;
+        if (event.ok) {
+          let valid = false;
+          try { valid = !!reply && reply.threadId === event.threadId && reply.turnId === event.turnId && !isClientCancellation(reply.text) && verify(reply.text); } catch {}
+          if (!valid || !reply) return publish({ ...event, ok: false, stopReason: "The retry did not produce a verified read." });
+          publish(reply);
+        }
+      }
+      publish(event);
+    };
+  };
+}
 
 type Advisor = () => Pick<Decider, "choose"> | undefined;
 

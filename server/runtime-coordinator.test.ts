@@ -12,7 +12,7 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
 import type { Message, TaskRecord } from "./store.ts";
-import { readRecovery } from "./host/read-recovery.ts";
+import { checkedReadEvents, readRecovery } from "./host/read-recovery.ts";
 import { toolDetailPreview } from "./tool-summary.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -140,17 +140,37 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     } finally { coordinator.close(); await removeTempDir(cwd); }
   });
 
-  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "interrupted"])("rechecks one queued read after restart: %s", async scenario => {
+  it.each([true, false])("publishes a retry reply and success only after verification: %s", accepted => {
+    const publish = vi.fn(), emit = checkedReadEvents(() => accepted)(publish);
+    const event = { provider: "codex", threadId: "chat", turnId: "retry", eventId: "1", createdAt: "" } as const;
+    emit({ ...event, type: "content.delta", streamKind: "assistant_text", delta: "4" });
+    emit({ ...event, type: "item.completed", itemType: "assistant_text", text: "42" });
+    expect(publish).not.toHaveBeenCalled();
+    emit({ ...event, type: "turn.completed", ok: true });
+    emit({ ...event, type: "turn.completed", ok: true });
+    expect(publish.mock.calls.map(([row]) => row.text ?? row.ok)).toEqual(accepted ? ["42", true] : [false]);
+  });
+
+  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "interrupted", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, open, host, file, read } = fixture(cwd);
     coordinator.endTurn("root", read(false));
     expect(coordinator.node("root")?.status).toBe("queued");
     coordinator.close();
+    if (scenario === "downgrade") {
+      const db = new DatabaseSync(join(cwd, "runtime.db"));
+      db.exec("UPDATE assignments SET json = json_remove(json, '$.evidence.pendingRead')");
+      db.close();
+    }
     writeFileSync(file, "42");
     const after = open();
     try {
       after.tick();
-      await vi.waitFor(() => expect(host.runs[0]?.composed.retryRead).toBe(true));
+      if (scenario === "downgrade") {
+        expect(after.node("root")?.outcome).toBe("interrupted");
+        return expect(host.runs).toHaveLength(0);
+      }
+      await vi.waitFor(() => expect(host.runs[0]?.composed.retryRead).toBeTypeOf("function"));
       after.endTurn("root", { ok: true, text: "late" });
       if (scenario === "interrupted") {
         after.close();
