@@ -399,19 +399,23 @@ describe("Fish Audio delivery", () => {
   });
 
   it("keeps the first path when a slow download exhausts the batch budget", async () => {
-    const held = setup({ limits: { callMs: 200 } });
+    const held = setup();
+    // The budget runs out while the second file downloads, whatever the speed of this machine.
+    const budget = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(budget.signal);
     held.fetchFile.mockImplementationOnce(async (_, target) => {
       writeFileSync(target, "audio");
       return { ok: true, bytes: 5, contentType: "audio/mpeg", sha256: "a".repeat(64) };
-    }).mockImplementationOnce(async (_, __, { signal }) => {
-      if (!signal?.aborted) await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+    }).mockImplementationOnce(async () => {
+      budget.abort();
       return { ok: false, why: "aborted" };
     });
     const out = text(await held.saver.save(speech(["one.mp3", "two.mp3", "three.mp3"]), {
       ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000,
-    }));
+    }).finally(() => timeout.mockRestore()));
     expect(savedPaths(out)).toHaveLength(1);
     expect(held.fetchFile).toHaveBeenCalledTimes(2);
+    expect(held.fetchFile.mock.calls[1]![2].signal?.aborted).toBe(true);
     expect(out.match(/Fish Audio returned audio/g)).toHaveLength(2);
     expect(out).not.toContain(CANARY);
   });
