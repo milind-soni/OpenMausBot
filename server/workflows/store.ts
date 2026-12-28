@@ -101,6 +101,23 @@ function atomic<T>(db: DatabaseSync, action: () => T): T {
   }
 }
 
+function revokeMissingLessons(sql: DatabaseSync, now: number, tenant: string | null) {
+  // Purge every copy, including revisions created by Undo. Keep revision numbers for past results.
+  const lost = sql.prepare(`DELETE FROM workflow_rules AS r
+    WHERE (? IS NULL OR workflowId IN (SELECT id FROM workflows WHERE tenant=?))
+      AND NOT EXISTS (SELECT 1 FROM workflow_lessons l
+        WHERE l.workflowId=r.workflowId AND l.id=r.lessonId AND l.draft IS NOT NULL)
+    RETURNING workflowId, revision`).all(tenant, tenant);
+  for (const { workflowId, revision } of lost) {
+    sql.prepare(`UPDATE workflow_revisions SET ruleFingerprint=NULL, modelFingerprint=NULL
+      WHERE workflowId=? AND revision=?`).run(workflowId, revision);
+    const active = sql.prepare("UPDATE workflows SET revision=revision+1 WHERE id=? AND revision=?")
+      .run(workflowId, revision);
+    if (active.changes) sql.prepare("INSERT INTO workflow_revisions(workflowId,revision,createdAt) VALUES(?,?,?)")
+      .run(workflowId, Number(revision) + 1, now);
+  }
+}
+
 function open(path: string, now: number) {
   closeSync(openSync(path, "a", 0o600));
   const db = new DatabaseSync(path);
@@ -112,6 +129,7 @@ function open(path: string, now: number) {
       if (version === 0 || version === 1) db.exec(lessonSchema);
       if (version === 0 || version === 1 || version === 2) db.exec(ruleSchema);
       else if (version !== 3) throw new WorkflowError(503, "Unsupported workflow schema");
+      revokeMissingLessons(db, now, null);
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("DELETE FROM workflow_comparisons WHERE createdAt<?").run(cutoff);
       db.prepare("UPDATE workflows SET hasGaps=1 WHERE id IN (SELECT workflowId FROM workflow_results WHERE at<?)").run(cutoff);
@@ -271,7 +289,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
   }
 
   function forget(tenant: string, source: Source) {
-    transaction(sql => {
+    transaction((sql, time) => {
       if ("personKey" in source) {
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
           .run(tenant, canonical({ kind: "private", personKey: source.personKey }));
@@ -279,6 +297,7 @@ export function createWorkflowStore(path: string, now = Date.now) {
           .run(source.personKey, tenant);
         sql.prepare("DELETE FROM workflow_lessons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(source.personKey, tenant);
+        revokeMissingLessons(sql, time, tenant);
         sql.prepare("UPDATE workflows SET owner=NULL WHERE tenant=? AND owner=?").run(tenant, source.personKey);
         sql.prepare("DELETE FROM workflow_commands WHERE tenant=? AND actor=?").run(tenant, source.personKey);
         sql.prepare(`UPDATE workflow_outcomes SET actor=NULL WHERE actor=? AND resultId IN

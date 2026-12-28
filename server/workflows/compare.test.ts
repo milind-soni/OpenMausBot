@@ -28,7 +28,7 @@ async function fixture(shared = false) {
     : { kind: "message", threadId: "t", botId: "b", messageId: "m" };
   const { id } = store.bind(scope, origin, { owner: "me" });
   const skill = { name: "agency-leads", description: "agency recruiting", sha256: "a".repeat(64), mustList: [] as string[] };
-  const generate = vi.fn(async (_prompt: string, _signal: AbortSignal): Promise<string> => generate.mock.calls.length % 2 ? before : after);
+  const generate = vi.fn(async (_prompt: string, _signal: AbortSignal, _verify: () => void): Promise<string> => generate.mock.calls.length % 2 ? before : after);
   const routes = createWorkflowRoutes({ tenant: "t", store: () => store, usage: async () => [],
     compareModel: () => ({ fingerprint: state.model, costUsd: 0.02, generate }),
     resolve: () => state.visible ? {
@@ -190,4 +190,50 @@ it("expires comparisons before apply, including in a long-running process", asyn
   expect((await f.apply(result.body.id)).status).toBe(404);
   f.store.close();
   expect(f.store.db.prepare("SELECT count(*) n FROM workflow_comparisons").get()).toEqual({ n: 0 });
+});
+
+it("rechecks edit permission at the queued provider boundary before disclosing a case", async () => {
+  const f = await fixture(true);
+  const sent = vi.fn();
+  f.generate.mockImplementationOnce(async (prompt, _signal, verify) => {
+    f.state.edit = false;
+    try {
+      verify();
+      sent(prompt);
+      return before;
+    } finally {
+      f.state.edit = true;
+    }
+  });
+  expect((await f.compare()).status).toBe(403);
+  expect(sent).not.toHaveBeenCalled();
+  expect(f.generate).toHaveBeenCalledTimes(1);
+});
+
+it("revokes an active room rule when its author leaves and preserves revision history without the draft", async () => {
+  const f = await fixture(true);
+  expect((await f.apply((await f.compare()).body.id)).status).toBe(200);
+  f.state.actor = "other";
+  f.store.forget("t", { personKey: "me" });
+  f.store.close();
+  expect(f.store.rule(f.scope, f.id)).toMatchObject({ revision: 3, draft: null, activeLessonId: null });
+  expect(f.store.rule(f.scope, f.id, 2).draft).toBeNull();
+  expect(f.store.db.prepare("SELECT count(*) n FROM workflow_rules").get()).toEqual({ n: 0 });
+  expect((await f.post("undo-lesson", { lessonId: f.lessonId }, "undo", 2)).status).toBe(409);
+  f.store.forget("t", { personKey: "me" });
+  expect(f.store.rule(f.scope, f.id).revision).toBe(3);
+});
+
+it("cannot restore a forgotten draft through undo of another editor's later rule", async () => {
+  const f = await fixture(true);
+  expect((await f.apply((await f.compare()).body.id)).status).toBe(200);
+  f.state.actor = "other";
+  const lessonId = await f.save(2, "second rule");
+  const next = await f.post("compare", { lessonId, cases: workflowReviewCases }, "next", 2);
+  expect((await f.post("apply-lesson", { lessonId, comparisonId: next.body.id }, "next-apply", 2)).status).toBe(200);
+  f.store.forget("t", { personKey: "me" });
+  expect(f.store.rule(f.scope, f.id).draft?.reason).toBe("second rule");
+  const undo = await f.post("undo-lesson", { lessonId }, "undo", 3);
+  expect(undo.body).toEqual({ revision: 4, activeLessonId: null });
+  expect(f.store.rule(f.scope, f.id, 2).draft).toBeNull();
 });

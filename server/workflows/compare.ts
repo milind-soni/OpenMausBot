@@ -11,7 +11,7 @@ import { REVIEW_RETENTION_MS, WorkflowError, type WorkflowStore } from "./store.
 export interface ComparisonModel {
   fingerprint: string;
   readonly costUsd?: number | null;
-  generate(prompt: string, signal: AbortSignal): Promise<string>;
+  generate(prompt: string, signal: AbortSignal, verify: () => void): Promise<string>;
 }
 
 type Context = {
@@ -66,7 +66,7 @@ function validateCases(access: Access, cases: ReviewCase[]) {
   }
 }
 
-async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDraft | null, must: readonly string[]) {
+async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDraft | null, must: readonly string[], verify: () => void) {
   const prompt = [
     "Classify each hiring lead. Keep hiring opportunities by default. Downrank poor fits, ask if ambiguous.",
     "Always exclude accounts on the exclusion list or marked 'Excluded account:'.",
@@ -78,7 +78,7 @@ async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDra
   const deadline = setTimeout(() => controller.abort(), 30_000);
   try {
     const response = await Promise.race([
-      model.generate(prompt, controller.signal),
+      model.generate(prompt, controller.signal, verify),
       new Promise<null>(resolve => controller.signal.addEventListener("abort", () => resolve(null), { once: true })),
     ]);
     if (!response || response.length > 4096) return [];
@@ -87,6 +87,7 @@ async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDra
     return values.map((value): CaseLabel | null =>
       value === "keep" || value === "ask" || value === "downrank" || value === "exclude" ? value : null);
   } catch (error) {
+    if (error instanceof WorkflowError) throw error;
     if (error && typeof error === "object" && "status" in error) {
       if (error.status === 409) stale();
       if (error.status === 402 || error.status === 429) throw new WorkflowError(error.status, "Comparison budget unavailable");
@@ -135,9 +136,9 @@ export async function compareRules(ctx: Context, mutation: Compare): Promise<Com
   const verify = () => {
     if (candidate(ctx, lessonId, ctx.refresh()).snapshot !== base.snapshot) stale();
   };
-  const before = await labels(base.model, cases, base.current.draft, base.must);
+  const before = await labels(base.model, cases, base.current.draft, base.must, verify);
   verify();
-  const after = before.length ? await labels(base.model, cases, base.draft, base.must) : [];
+  const after = before.length ? await labels(base.model, cases, base.draft, base.must, verify) : [];
   const results = cases.map((test, i) => grade(test, before[i] ?? null, after[i] ?? null));
   const complete = results.every(r => r.before !== null && r.after !== null);
   const checks = parseMustList(base.must);
