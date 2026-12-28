@@ -9280,6 +9280,8 @@
   "serverError.draftBlock.notHere": "Dat concept staat niet in dit gesprek.",
   "chat.emailDraft.title": "Gmail-concept",
   "chat.emailDraft.sent": "Verstuurd via Gmail",
+  "chat.emailDraft.from": "Van",
+  "chat.emailDraft.oldStays": "Het oude concept staat nog in {account}. Je kunt het daar verwijderen.",
   "chat.emailDraft.to": "Aan",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -11101,6 +11103,10 @@
   "serverError.emailDraft.unreadable": "Gmail gaf niet aan wat dit concept nu bevat, dus er is niets opgeslagen. Probeer het over een paar minuten opnieuw.",
   "serverError.emailDraft.sendUnreadable": "Gmail gaf niet aan wat er nu in dit concept staat, dus er is niets verstuurd. Probeer het over een paar minuten opnieuw.",
   "serverError.emailDraft.sendUnknown": "Gmail reageerde niet op het versturen, dus het bericht is mogelijk al verzonden. Kijk in Gmail voordat je het opnieuw probeert.",
+  "serverError.emailDraft.moveFixed": "Dit concept kan alleen vanaf {account} weg.",
+  "serverError.emailDraft.moveAttachment": "Dit concept heeft een bijlage en kan daarom niet naar een ander adres. Het staat nog in {account}.",
+  "serverError.emailDraft.moveGone": "Dit concept kan niet meer vanaf dat adres weg. Het staat nog in {account}.",
+  "serverError.emailDraft.moveUnknown": "Het concept kon niet worden verplaatst. Het staat nog in {account}.",
   "serverError.emailDraft.htmlUnsendable": "Dit concept heeft een HTML-inhoud, die de kaart niet kan vergelijken met de versie in Gmail. Open het in Gmail om het te versturen.",
   "serverError.chat.busyVersion": "het gesprek is bezig — stop het voordat je van versie wisselt",
   "serverError.chat.notLatestStep": "alleen de laatste stap kan opnieuw worden uitgevoerd",
@@ -15151,5 +15157,8 @@
   "watch.card.offerPaused": "{bot} is gepauzeerd of werkt nu op een andere computer.",
   "watch.card.offerNoAccount": "{app} is niet meer verbonden. Verbind het in Apps.",
   "watch.card.offerNoChat": "{bot} meldt zich alleen in een chat die alleen van jou is. Begin er eerst een.",
+  "watch.card.sendFrom": "Vanaf welk adres zal ik versturen?",
+  "watch.card.sendFromChosen": "In deze chat verstuur ik vanaf {account}.",
+  "watch.card.sendFromGone": "Ik kan niet meer versturen vanaf {account}.",
   "watch.card.offerUnchecked": "Je apps konden niet worden gecontroleerd. Probeer het over een minuut opnieuw."
 }

@@ -19,6 +19,8 @@
   "serverError.draftBlock.notHere": "Ese borrador no está en esta conversación.",
   "chat.emailDraft.title": "Borrador de Gmail",
   "chat.emailDraft.sent": "Enviado desde Gmail",
+  "chat.emailDraft.from": "De",
+  "chat.emailDraft.oldStays": "El borrador anterior sigue en {account}. Puedes borrarlo allí.",
   "chat.emailDraft.to": "Para",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Cco",
@@ -52,6 +54,10 @@
   "serverError.emailDraft.sendTooLarge": "El borrador es demasiado grande para revisarlo aquí. No se envió nada. Elige «Abrir en Gmail» para revisarlo y enviarlo.",
   "serverError.emailDraft.sendUnreadable": "Gmail no dijo qué contiene ahora este borrador, así que no se envió nada. Inténtalo de nuevo en unos minutos.",
   "serverError.emailDraft.sendUnknown": "Gmail no respondió al envío, así que puede que se haya enviado. Revisa Gmail antes de intentarlo de nuevo.",
+  "serverError.emailDraft.moveFixed": "Este borrador solo puede salir de {account}.",
+  "serverError.emailDraft.moveAttachment": "Este borrador tiene un archivo adjunto, así que no se puede pasar a otra dirección. Sigue en {account}.",
+  "serverError.emailDraft.moveGone": "Este borrador ya no puede salir de esa dirección. Sigue en {account}.",
+  "serverError.emailDraft.moveUnknown": "No se pudo mover el borrador. Sigue en {account}.",
   "serverError.emailDraft.htmlUnsendable": "Este borrador tiene un cuerpo HTML, que la tarjeta no puede comparar con la copia de Gmail. Ábrelo en Gmail para enviarlo.",
   "voice.gemini.keyPlaceholder": "Pega tu clave de API de Google AI Studio",
   "voice.gemini.model": "Modelo de voz de Gemini",
@@ -8536,5 +8542,8 @@
   "watch.card.offerPaused": "{bot} está en pausa o ahora trabaja en otro ordenador.",
   "watch.card.offerNoAccount": "{app} ya no está conectado. Conéctalo en Apps.",
   "watch.card.offerNoChat": "{bot} te avisa solo en un chat que sea únicamente tuyo. Inicia uno primero.",
+  "watch.card.sendFrom": "¿Desde qué dirección envío?",
+  "watch.card.sendFromChosen": "En este chat envío desde {account}.",
+  "watch.card.sendFromGone": "Ya no puedo enviar desde {account}.",
   "watch.card.offerUnchecked": "No se han podido comprobar tus apps. Inténtalo de nuevo en un minuto."
 }

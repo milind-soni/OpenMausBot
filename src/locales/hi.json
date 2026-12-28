@@ -20,6 +20,8 @@
   "settings.threads.saving": "सहेजा जा रहा है…",
   "chat.emailDraft.title": "Gmail ड्राफ़्ट",
   "chat.emailDraft.sent": "Gmail से भेजा गया",
+  "chat.emailDraft.from": "प्रेषक",
+  "chat.emailDraft.oldStays": "पुराना ड्राफ़्ट अब भी {account} में है। आप उसे वहाँ हटा सकते हैं।",
   "chat.emailDraft.to": "प्रति",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -53,6 +55,10 @@
   "serverError.emailDraft.sendTooLarge": "यह ड्राफ़्ट यहाँ जाँचने के लिए बहुत बड़ा है। कुछ नहीं भेजा गया। इसे जाँचने और भेजने के लिए “Gmail में खोलें” चुनें।",
   "serverError.emailDraft.sendUnreadable": "Gmail ने नहीं बताया कि इस ड्राफ़्ट में अब क्या है, इसलिए कुछ नहीं भेजा गया। कुछ मिनट बाद फिर कोशिश करें।",
   "serverError.emailDraft.sendUnknown": "Gmail ने भेजने का जवाब नहीं दिया, इसलिए हो सकता है यह चला गया हो। फिर से कोशिश करने से पहले Gmail देखें।",
+  "serverError.emailDraft.moveFixed": "यह ड्राफ़्ट सिर्फ़ {account} से जा सकता है।",
+  "serverError.emailDraft.moveAttachment": "इस ड्राफ़्ट में अटैचमेंट है, इसलिए इसे दूसरे पते पर नहीं ले जाया जा सकता। यह अब भी {account} में है।",
+  "serverError.emailDraft.moveGone": "यह ड्राफ़्ट अब उस पते से नहीं जा सकता। यह अब भी {account} में है।",
+  "serverError.emailDraft.moveUnknown": "ड्राफ़्ट को ले जाया नहीं जा सका। यह अब भी {account} में है।",
   "serverError.emailDraft.htmlUnsendable": "इस ड्राफ़्ट का मुख्य भाग HTML है, जिसे कार्ड Gmail की कॉपी से नहीं मिला सकता। भेजने के लिए इसे Gmail में खोलें।",
   "voice.gemini.keyPlaceholder": "अपनी Google AI Studio API कुंजी पेस्ट करें",
   "voice.gemini.model": "Gemini वाक् मॉडल",
@@ -5950,5 +5956,8 @@
   "watch.card.offerPaused": "{bot} रुका हुआ है या अब किसी और कंप्यूटर पर काम करता है।",
   "watch.card.offerNoAccount": "{app} अब जुड़ा नहीं है। उसे ऐप में जोड़ें।",
   "watch.card.offerNoChat": "{bot} आपको केवल उसी चैट में बताता है जो सिर्फ़ आपकी हो। पहले एक शुरू करें।",
+  "watch.card.sendFrom": "मैं किस पते से भेजूँ?",
+  "watch.card.sendFromChosen": "इस चैट में मैं {account} से भेजता हूँ।",
+  "watch.card.sendFromGone": "अब मैं {account} से नहीं भेज सकता।",
   "watch.card.offerUnchecked": "आपके ऐप जाँचे नहीं जा सके। एक मिनट में फिर से कोशिश करें।"
 }

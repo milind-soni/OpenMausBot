@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
-import { WATCH_SEND } from "../app-watch/card.ts";
+import { EMAIL_FROM, WATCH_SEND } from "../app-watch/card.ts";
 import type { AppConfig } from "../config.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
@@ -417,7 +417,7 @@ describe("the apps bots watch", () => {
     const s = setup({ ...more, configured: () => false, appWatch: {
       features: () => ({ appWatch: "on" }), personal: false, memoryBots: () => [], workingBots: () => s.store.bots, confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
       provenOwner: () => false, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
-      sideJobs: { text: () => null }, notify: () => {}, wrote: () => {}, appAllowed: () => true, watchesChanged: changed,
+      sideJobs: { text: () => null }, notify: () => {}, wrote: () => {}, appAllowed: () => true, watchesChanged: changed, held: () => undefined,
       connected: async () => ({ services: { gmail: { accounts: [{ id: "ca_1", status: "ACTIVE" }] } }, complete: true }),
     } });
     const thread = s.store.createTask(s.chief.id, "Offer")!.threadId;
@@ -443,8 +443,10 @@ describe("the apps bots watch", () => {
     const { proactive, store, chief, thread } = watching({ team: true });
     const { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "Dana says yes", watchCard: "c1" });
     const other = store.appendMessage(thread, { role: "bot", kind: "text", text: "Another card" });
-    const press = (messageId: string) => proactive.appWatchPress(chief, thread, messageId, { type: WATCH_SEND, payload: { row: 0 } }, { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth);
+    const press = (messageId: string, type = WATCH_SEND) => proactive.appWatchPress(chief, thread, messageId, { type, payload: { row: 0 } }, { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth);
     expect([press(id), press(other.id)]).toEqual(["handled", null]);
+    const question = store.appendMessage(thread, { role: "bot", kind: "text", text: "Which address?", serverCard: true });
+    expect([press(question.id, EMAIL_FROM), press(other.id, EMAIL_FROM)]).toEqual(["handled", null]);
   });
 
   it("are told of a deleted chat and a deleted bot", async () => {

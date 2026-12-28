@@ -15,6 +15,8 @@
   "serverError.draftBlock.notHere": "这份草稿不在此对话中。",
   "chat.emailDraft.title": "Gmail 草稿",
   "chat.emailDraft.sent": "已从 Gmail 发送",
+  "chat.emailDraft.from": "发件人",
+  "chat.emailDraft.oldStays": "旧草稿仍在 {account} 中，你可以在那里删除。",
   "chat.emailDraft.to": "收件人",
   "chat.emailDraft.cc": "抄送",
   "chat.emailDraft.bcc": "密送",
@@ -48,6 +50,10 @@
   "serverError.emailDraft.sendTooLarge": "这封草稿太大，无法在这里核对。邮件未发送。请选择“在 Gmail 中打开”核对并发送。",
   "serverError.emailDraft.sendUnreadable": "Gmail 没有说明这份草稿现在的内容，所以没有发送任何内容。请几分钟后再试。",
   "serverError.emailDraft.sendUnknown": "Gmail 没有回应这次发送，邮件可能已经发出。请先查看 Gmail 再重试。",
+  "serverError.emailDraft.moveFixed": "这份草稿只能从 {account} 发送。",
+  "serverError.emailDraft.moveAttachment": "这份草稿带有附件，无法移到其他地址。它仍在 {account} 中。",
+  "serverError.emailDraft.moveGone": "这份草稿无法再从那个地址发送。它仍在 {account} 中。",
+  "serverError.emailDraft.moveUnknown": "无法移动草稿。它仍在 {account} 中。",
   "serverError.emailDraft.htmlUnsendable": "这份草稿的正文是 HTML，卡片无法与 Gmail 中的副本核对。请在 Gmail 中打开它来发送。",
   "connectedWorkspaces.localTitle": "这台电脑上的环境",
   "connectedWorkspaces.missing": "不存在",
@@ -14199,5 +14205,8 @@
   "watch.card.offerPaused": "{bot} 已暂停，或目前在另一台电脑上工作。",
   "watch.card.offerNoAccount": "{app} 已断开连接。请在「应用」中连接。",
   "watch.card.offerNoChat": "{bot} 只会在专属于你的聊天中告诉你。请先开始一个。",
+  "watch.card.sendFrom": "我应该从哪个地址发送？",
+  "watch.card.sendFromChosen": "在此聊天中，我从 {account} 发送。",
+  "watch.card.sendFromGone": "我无法再从 {account} 发送。",
   "watch.card.offerUnchecked": "无法检查你的应用。请一分钟后重试。"
 }

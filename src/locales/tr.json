@@ -98,6 +98,8 @@
   "serverError.draftBlock.notHere": "Bu taslak bu konuşmada yok.",
   "chat.emailDraft.title": "Gmail taslağı",
   "chat.emailDraft.sent": "Gmail'den gönderildi",
+  "chat.emailDraft.from": "Kimden",
+  "chat.emailDraft.oldStays": "Eski taslak hâlâ {account} hesabında. Oradan silebilirsin.",
   "chat.emailDraft.to": "Kime",
   "chat.emailDraft.cc": "Bilgi",
   "chat.emailDraft.bcc": "Gizli",
@@ -138,6 +140,10 @@
   "serverError.emailDraft.sendTooLarge": "Bu taslak burada kontrol edilemeyecek kadar büyük. Hiçbir şey gönderilmedi. Kontrol edip göndermek için “Gmail'de aç” seçeneğini belirleyin.",
   "serverError.emailDraft.sendUnreadable": "Gmail bu taslağın şu anda ne içerdiğini söylemedi, bu yüzden hiçbir şey gönderilmedi. Birkaç dakika sonra tekrar deneyin.",
   "serverError.emailDraft.sendUnknown": "Gmail gönderime yanıt vermedi, bu yüzden e-posta gitmiş olabilir. Tekrar denemeden önce Gmail'i kontrol edin.",
+  "serverError.emailDraft.moveFixed": "Bu taslak yalnızca {account} adresinden gidebilir.",
+  "serverError.emailDraft.moveAttachment": "Bu taslakta bir ek var, bu yüzden başka bir adrese taşınamaz. Hâlâ {account} hesabında.",
+  "serverError.emailDraft.moveGone": "Bu taslak artık o adresten gidemez. Hâlâ {account} hesabında.",
+  "serverError.emailDraft.moveUnknown": "Taslak taşınamadı. Hâlâ {account} hesabında.",
   "serverError.emailDraft.htmlUnsendable": "Bu taslağın gövdesi HTML; kart bunu Gmail'deki kopyayla karşılaştıramaz. Göndermek için Gmail'de açın.",
   "serverError.chat.busyVersion": "konu çalışıyor; sürümleri değiştirmeden önce onu durdurun",
   "serverError.chat.busyFresh": "konu çalışıyor - yeni bir başlangıç yapmadan önce durdurun",
@@ -14691,5 +14697,8 @@
   "watch.card.offerPaused": "{bot} duraklatıldı ya da şu anda başka bir bilgisayarda çalışıyor.",
   "watch.card.offerNoAccount": "{app} artık bağlı değil. Uygulamalar'dan bağlayın.",
   "watch.card.offerNoChat": "{bot} size yalnızca sadece size ait bir sohbette haber verir. Önce bir tane başlatın.",
+  "watch.card.sendFrom": "Hangi adresten göndereyim?",
+  "watch.card.sendFromChosen": "Bu sohbette {account} adresinden gönderiyorum.",
+  "watch.card.sendFromGone": "Artık {account} adresinden gönderemiyorum.",
   "watch.card.offerUnchecked": "Uygulamalarınız denetlenemedi. Bir dakika sonra tekrar deneyin."
 }

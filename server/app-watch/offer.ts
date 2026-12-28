@@ -49,7 +49,11 @@ export function createOffers(ctx: Context, begin: () => void) {
       if (!whole && !accounts.length) throw new Error("the accounts are not known");
       return accounts.map(({ id, name }) => ({ app, accountId: id, name }));
     }));
-    const all = lists.flat().filter(which);
+    return named(botId, lists.flat().filter(which));
+  }
+
+  /** The names a person knows these accounts by, no two alike. `name`: what the service calls it. */
+  async function named(botId: string, all: (Omit<Account, "name"> & { name?: string })[]): Promise<Account[]> {
     const names = await Promise.all(all.map(async (one) => (await ctx.own({ ...one, botId, threadId: "" }).catch(() => []))[0] ?? one.name ?? watchedApp(one.app)!.name(one.app)));
     return all.map((one, i) => ({ ...one, name: names.indexOf(names[i]!) === names.lastIndexOf(names[i]!) ? names[i]! : `${names[i]} ${names.slice(0, i + 1).filter((name) => name === names[i]).length}` }));
   }
@@ -138,7 +142,7 @@ export function createOffers(ctx: Context, begin: () => void) {
   }
 
   return {
-    start, nameOf, accountsOf, holderOf, mayOffer, post, showAgain,
+    start, nameOf, named, accountsOf, holderOf, mayOffer, post, showAgain,
 
     /** The person's own turn with this bot is over: the one moment an offer comes by itself, once per bot and app. */
     turnDone(botId: string, threadId: string): void {

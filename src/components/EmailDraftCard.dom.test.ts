@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { Message } from "@/state/store";
+import { menuOptions, openSelect, pickOption, selectBehind } from "../testing/select";
 
 const posted = vi.hoisted(() => [] as Array<{ path: string; body: unknown }>);
 /** What a press waits for before the server answers. */
@@ -193,5 +194,62 @@ describe("the Gmail draft card", () => {
     await click("Edit");
     await click("Save");
     expect(container.querySelectorAll("input")).toHaveLength(4);
+  });
+
+  const base = { to: ["ana@example.com"], cc: ["cy@example.com"], bcc: [], subject: "Launch", body: "Ready to go." };
+  const withFrom = (from: NonNullable<Message["emailDraft"]>["from"], more: Partial<NonNullable<Message["emailDraft"]>> = {}): Message => ({ ...draft, emailDraft: { ...draft.emailDraft!, account: "ca_work", from, ...more } });
+  const WORK = "me@work.com", others = [{ account: "ca_home", name: "me@home.com" }];
+  const trigger = () => container.querySelector<HTMLButtonElement>("[data-select-trigger]");
+
+  it("says where it goes from only where there is a choice of accounts, and lets the person change it", async () => {
+    await shown();
+    expect(container.textContent).not.toContain("From");
+    await shown(withFrom({ name: WORK, others }));
+    expect(container.textContent).toContain("From");
+    expect(trigger()!.getAttribute("aria-label")).toContain("From");
+    await openSelect(trigger()!);
+    expect(menuOptions().map((one) => one.textContent)).toEqual([WORK, "me@home.com"]);
+    await pickOption(trigger()!, "ca_home");
+    expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "from", account: "ca_home", base, draft: base } }]);
+  });
+
+  it("does not say Sending while the draft moves, and waits", async () => {
+    let open!: () => void;
+    answered.when = new Promise((done) => { open = done; });
+    await shown(withFrom({ name: WORK, others }));
+    await pickOption(trigger()!, "ca_home");
+    expect([buttonNamed("Send")!.disabled, trigger()!.disabled, buttonNamed("Sending…")]).toEqual([true, true, undefined]);
+    await act(async () => { open(); });
+    expect([buttonNamed("Send")!.disabled, trigger()!.disabled]).toEqual([false, false]);
+  });
+
+  it("takes what the person is editing along, and keeps the editor open when it did not move", async () => {
+    await shown(withFrom({ name: WORK, others }));
+    await click("Edit");
+    await act(async () => { type(container.querySelectorAll<HTMLInputElement>("form input")[3]!, "Launch day"); });
+    answered.fail = new Error("The draft could not be moved.");
+    await pickOption(trigger()!, "ca_home");
+    expect(posted[0]!.body).toMatchObject({ action: "from", base, draft: { ...base, subject: "Launch day" } });
+    expect(container.querySelector("[role=alert]")!.textContent).toBe("The draft could not be moved.");
+    expect(container.querySelectorAll<HTMLInputElement>("form input")[3]!.value).toBe("Launch day");
+    answered.fail = undefined;
+    await pickOption(trigger()!, "ca_home");
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it.each([
+    ["an answer", withFrom({ name: WORK, reply: true }), false],
+    ["an HTML draft", withFrom({ name: WORK, others }, { html: true }), false],
+    ["a draft with no other account", withFrom({ name: WORK, others: [] }), false],
+    ["a view-only copy", withFrom({ name: WORK, others }), true],
+  ])("only names the address of %s", async (_what, message, viewOnly) => {
+    await shown(message, viewOnly);
+    expect(container.textContent).toContain(WORK);
+    expect(selectBehind(container.firstElementChild)).toBeNull();
+  });
+
+  it("says that the old draft is still in the other account", async () => {
+    await shown(withFrom({ name: "me@home.com", others: [], left: WORK }));
+    expect(container.textContent).toContain(`The old draft is still in ${WORK}.`);
   });
 });

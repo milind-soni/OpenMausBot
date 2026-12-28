@@ -15,6 +15,8 @@
   "serverError.draftBlock.notHere": "Quella bozza non è in questa conversazione.",
   "chat.emailDraft.title": "Bozza di Gmail",
   "chat.emailDraft.sent": "Inviata da Gmail",
+  "chat.emailDraft.from": "Da",
+  "chat.emailDraft.oldStays": "La vecchia bozza è ancora in {account}. Puoi eliminarla lì.",
   "chat.emailDraft.to": "A",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Ccn",
@@ -48,6 +50,10 @@
   "serverError.emailDraft.sendTooLarge": "La bozza è troppo grande per essere verificata qui. Non è stato inviato nulla. Seleziona «Apri in Gmail» per controllarla e inviarla.",
   "serverError.emailDraft.sendUnreadable": "Gmail non ha detto cosa contiene ora questa bozza, quindi non è stato inviato nulla. Riprova tra qualche minuto.",
   "serverError.emailDraft.sendUnknown": "Gmail non ha risposto all'invio, quindi potrebbe essere partita. Controlla Gmail prima di riprovare.",
+  "serverError.emailDraft.moveFixed": "Questa bozza può partire solo da {account}.",
+  "serverError.emailDraft.moveAttachment": "Questa bozza ha un allegato, quindi non può passare a un altro indirizzo. È ancora in {account}.",
+  "serverError.emailDraft.moveGone": "Questa bozza non può più partire da quell'indirizzo. È ancora in {account}.",
+  "serverError.emailDraft.moveUnknown": "Non è stato possibile spostare la bozza. È ancora in {account}.",
   "serverError.emailDraft.htmlUnsendable": "Questa bozza ha un corpo HTML, che la scheda non può confrontare con la copia di Gmail. Aprila in Gmail per inviarla.",
   "connectedWorkspaces.localTitle": "Ambienti su questo computer",
   "connectedWorkspaces.missing": "mancante",
@@ -14485,5 +14491,8 @@
   "watch.card.offerPaused": "{bot} è in pausa o ora lavora su un altro computer.",
   "watch.card.offerNoAccount": "{app} non è più connesso. Connettilo in App.",
   "watch.card.offerNoChat": "{bot} ti avvisa solo in una chat che è soltanto tua. Prima avviane una.",
+  "watch.card.sendFrom": "Da quale indirizzo devo inviare?",
+  "watch.card.sendFromChosen": "In questa chat invio da {account}.",
+  "watch.card.sendFromGone": "Non posso più inviare da {account}.",
   "watch.card.offerUnchecked": "Non è stato possibile controllare le tue app. Riprova tra un minuto."
 }

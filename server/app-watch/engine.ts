@@ -27,7 +27,7 @@ const WORDS_MAX = 300;
 const PENDING_MS = 24 * 60 * 60_000;
 const UNSAVED_AWAKE_MS = 10 * 60_000;
 
-export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPress" | "pressRecords">, Pick<Offers, "start" | "turnDone" | "list"> {
+export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPress" | "pressRecords">, Pick<Offers, "start" | "turnDone" | "list" | "named"> {
   readonly state: WatchState;
   /** Saved at once, and followed as soon as `accountId` knows the account. */
   sent(botId: string, threadId: string, mails: SentMail[]): void;
@@ -418,7 +418,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),
-    start: offers.start, turnDone: offers.turnDone, list: offers.list, stop, tool,
+    start: offers.start, turnDone: offers.turnDone, list: offers.list, named: offers.named, stop, tool,
     watched(app, accountId) {
       const account = { app, accountId }, watch = offers.holderOf(account);
       const waits = Math.min(...state.get().items.filter((item) => sameAccount(item.happening, account)).map((item) => item.happening.at));

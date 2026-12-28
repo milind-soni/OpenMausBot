@@ -18,6 +18,8 @@
   "serverError.draftBlock.notHere": "그 초안은 이 대화에 없어요.",
   "chat.emailDraft.title": "Gmail 임시보관 메일",
   "chat.emailDraft.sent": "Gmail에서 보냄",
+  "chat.emailDraft.from": "보낸 사람",
+  "chat.emailDraft.oldStays": "이전 초안이 아직 {account}에 있습니다. 거기에서 삭제할 수 있습니다.",
   "chat.emailDraft.to": "받는 사람",
   "chat.emailDraft.cc": "참조",
   "chat.emailDraft.bcc": "숨은참조",
@@ -51,6 +53,10 @@
   "serverError.emailDraft.sendTooLarge": "초안이 너무 커서 여기서 확인할 수 없습니다. 아무것도 전송되지 않았습니다. ‘Gmail에서 열기’를 선택해 확인 후 보내세요.",
   "serverError.emailDraft.sendUnreadable": "Gmail이 이 임시보관 메일의 현재 내용을 알려주지 않아 아무것도 보내지 않았습니다. 몇 분 후에 다시 시도하세요.",
   "serverError.emailDraft.sendUnknown": "Gmail이 전송에 응답하지 않아 메일이 이미 보내졌을 수 있습니다. 다시 시도하기 전에 Gmail을 확인하세요.",
+  "serverError.emailDraft.moveFixed": "이 초안은 {account}에서만 보낼 수 있습니다.",
+  "serverError.emailDraft.moveAttachment": "이 초안에는 첨부 파일이 있어 다른 주소로 옮길 수 없습니다. 초안은 아직 {account}에 있습니다.",
+  "serverError.emailDraft.moveGone": "이 초안은 더 이상 그 주소에서 보낼 수 없습니다. 초안은 아직 {account}에 있습니다.",
+  "serverError.emailDraft.moveUnknown": "초안을 옮기지 못했습니다. 초안은 아직 {account}에 있습니다.",
   "serverError.emailDraft.htmlUnsendable": "이 임시보관 메일은 본문이 HTML이라 카드에서 Gmail의 사본과 비교할 수 없습니다. 보내려면 Gmail에서 여세요.",
   "voice.gemini.keyPlaceholder": "Google AI Studio API 키를 붙여넣으세요",
   "voice.gemini.model": "Gemini 음성 합성 모델",
@@ -15689,5 +15695,8 @@
   "watch.card.offerPaused": "{bot}이(가) 일시 중지되었거나 지금 다른 컴퓨터에서 일하고 있어요.",
   "watch.card.offerNoAccount": "{app} 연결이 끊겼어요. 앱에서 연결하세요.",
   "watch.card.offerNoChat": "{bot}은(는) 나만의 채팅에서만 알려 줘요. 먼저 채팅을 시작하세요.",
+  "watch.card.sendFrom": "어느 주소로 보낼까요?",
+  "watch.card.sendFromChosen": "이 채팅에서는 {account}에서 보냅니다.",
+  "watch.card.sendFromGone": "더 이상 {account}에서 보낼 수 없습니다.",
   "watch.card.offerUnchecked": "앱을 확인하지 못했어요. 1분 뒤에 다시 시도하세요."
 }

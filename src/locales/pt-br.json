@@ -22,6 +22,8 @@
   "voice.callPause.seconds": "{seconds} s",
   "chat.emailDraft.title": "Rascunho do Gmail",
   "chat.emailDraft.sent": "Enviado pelo Gmail",
+  "chat.emailDraft.from": "De",
+  "chat.emailDraft.oldStays": "O rascunho antigo ainda está em {account}. Você pode apagá-lo lá.",
   "chat.emailDraft.to": "Para",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Cco",
@@ -55,6 +57,10 @@
   "serverError.emailDraft.sendTooLarge": "O rascunho é grande demais para conferir aqui. Nada foi enviado. Selecione “Abrir no Gmail” para conferir e enviar.",
   "serverError.emailDraft.sendUnreadable": "O Gmail não informou o que este rascunho contém agora, então nada foi enviado. Tente de novo em alguns minutos.",
   "serverError.emailDraft.sendUnknown": "O Gmail não respondeu ao envio, então o e-mail pode ter saído. Confira o Gmail antes de tentar de novo.",
+  "serverError.emailDraft.moveFixed": "Este rascunho só pode sair de {account}.",
+  "serverError.emailDraft.moveAttachment": "Este rascunho tem um anexo, então não pode passar para outro endereço. Ele ainda está em {account}.",
+  "serverError.emailDraft.moveGone": "Este rascunho não pode mais sair desse endereço. Ele ainda está em {account}.",
+  "serverError.emailDraft.moveUnknown": "Não foi possível mover o rascunho. Ele ainda está em {account}.",
   "serverError.emailDraft.htmlUnsendable": "Este rascunho tem corpo HTML, que o cartão não consegue comparar com a cópia do Gmail. Abra-o no Gmail para enviá-lo.",
   "voice.gemini.keyPlaceholder": "Cole sua chave de API do Google AI Studio",
   "voice.cartesia.keyPlaceholder": "Cole sua chave de API da Cartesia",
@@ -15147,5 +15153,8 @@
   "watch.card.offerPaused": "{bot} está em pausa ou agora trabalha em outro computador.",
   "watch.card.offerNoAccount": "{app} não está mais conectado. Conecte em Apps.",
   "watch.card.offerNoChat": "{bot} avisa você só em um chat que seja apenas seu. Inicie um primeiro.",
+  "watch.card.sendFrom": "De qual endereço devo enviar?",
+  "watch.card.sendFromChosen": "Neste chat, envio de {account}.",
+  "watch.card.sendFromGone": "Não posso mais enviar de {account}.",
   "watch.card.offerUnchecked": "Não foi possível verificar seus apps. Tente de novo em um minuto."
 }

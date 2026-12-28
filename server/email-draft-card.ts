@@ -3,9 +3,10 @@
 // Rules and app permissions as the bot's own calls; no model sees or runs it.
 //   POST /api/email-draft  {threadId, messageId, action: "save", base, draft}  →  {ok: true}
 //                          {threadId, messageId, action: "send"}              →  {ok: true}
+//                          {threadId, messageId, action: "from", account, base, draft}  →  {ok: true}: it goes from another account
 import { z } from "zod";
 
-import { EMAIL_DRAFT_LIMITS, EMAIL_DRAFT_PATH, type EmailDraftCardData, type EmailDraftEdit } from "../shared/email-draft.ts";
+import { EMAIL_DRAFT_LIMITS, EMAIL_DRAFT_PATH, type EmailDraftCardData, type EmailDraftEdit, type EmailDraftFrom } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
 import { RelayResponseTooLarge } from "./composio-relay-body.ts";
 import { gmailRefused, ShortenedAnswerError, ToolAnswerError, toolData } from "./connected-reads.ts";
@@ -20,6 +21,7 @@ export const GMAIL_CREATE_DRAFT = "GMAIL_CREATE_EMAIL_DRAFT";
 export const GMAIL_UPDATE_DRAFT = "GMAIL_UPDATE_DRAFT";
 export const GMAIL_SEND_DRAFT = "GMAIL_SEND_DRAFT";
 export const GMAIL_GET_DRAFT = "GMAIL_GET_DRAFT";
+const GMAIL_DELETE_DRAFT = "GMAIL_DELETE_DRAFT";
 const DRAFT_TOOLS = [GMAIL_CREATE_DRAFT, GMAIL_UPDATE_DRAFT];
 export const isDraftTool = (slug: string): boolean => DRAFT_TOOLS.includes(slug);
 const MULTI_EXECUTE = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -157,8 +159,8 @@ export function createDraftGuard(): DraftGuard {
 }
 
 /** After the bot's relayed Gmail call succeeds (raw JSON or event-stream bytes): a saved draft shows or updates its card,
- *  a draft the bot sent turns its card into what was sent. Never throws: the card only shows the call, which already ran. */
-export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, language?: string): void {
+ *  a draft the bot sent turns its card into what was sent. `from`: where the draft is, when the person has a choice. Never throws: the card only shows the call, which already ran. */
+export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, language?: string, from?: EmailDraftFrom): void {
   if (!calls.some((call) => isDraftTool(call.slug) || call.slug === GMAIL_SEND_DRAFT)) return;
   let frame: Row | null;
   try {
@@ -168,7 +170,11 @@ export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: 
   }
   try {
     const card = draftCardFrom(calls, frame, botId, (draftId) => draftShown(store, threadId, draftId, botId));
-    if (card) showDraftCard(store, threadId, card, language);
+    if (card) {
+      const before = draftShown(store, threadId, card.draftId, botId), left = before?.from?.left;
+      const now = from ? { ...from, ...(left ? { left } : {}) } : before?.from;
+      showDraftCard(store, threadId, { ...card, ...(now ? { from: now } : {}), ...(before?.moved ? { moved: before.moved } : {}) }, language);
+    }
     const sent = sentDraftFrom(calls, frame);
     const shown = sent ? cardOf(store, threadId, sent, botId) : undefined;
     if (shown?.emailDraft && !shown.emailDraft.sentAt) {
@@ -213,6 +219,10 @@ export interface EmailDraftRouteDeps {
   connection(auth: RequestAuth, botId: string, calls: ConnectorCall[]): Promise<DraftConnection>;
   /** The conversation's language for the card's line. */
   language?(threadId: string): string | undefined;
+  /** The accounts this person may have a draft here go from now. */
+  accounts?(auth: RequestAuth, botId: string, threadId: string): Promise<{ account: string; name: string }[]>;
+  /** The person moved a draft to this account. */
+  chosen?(botId: string, threadId: string, account: string): void;
   /** A Send went through; `answer` is Gmail's. */
   sent?(botId: string, threadId: string, card: EmailDraftCardData, answer: unknown): void;
 }
@@ -254,6 +264,14 @@ export function gmailDraftOf(data: unknown): (Omit<EmailDraftEdit, "body"> & { b
   };
 }
 
+/** Whether the draft in GMAIL_GET_DRAFT's answer holds more than text: a file, or a picture in it. */
+function holdsFiles(data: unknown): boolean {
+  const message = record(answerOf(data)?.message);
+  const has = (part: Row | undefined): boolean => Boolean(part) && (text(part!.filename) !== undefined || text(record(part!.body)?.attachmentId) !== undefined
+    || /^multipart\/(?:mixed|related)/i.test(text(part!.mimeType) ?? "") || (Array.isArray(part!.parts) && part!.parts.map(record).some(has)));
+  return [message?.attachmentList, message?.attachments].some((files) => Array.isArray(files) && files.length > 0) || has(record(message?.payload));
+}
+
 /** Whether Gmail still holds `base`, the draft the person started editing from. `skipBody` leaves the body uncompared
  *  (an HTML draft the card does not edit); a plain one is compared line by line, so a blank line or a space added in
  *  Gmail counts. */
@@ -266,7 +284,8 @@ const where = { threadId: z.string().min(1).max(200), messageId: z.string().min(
 // `base`: the draft as the card showed it when the person started editing, so Save can tell whether Gmail changed since.
 const savePress = z.object({ ...where, action: z.literal("save"), base: edit, draft: edit }).strict();
 const sendPress = z.object({ ...where, action: z.literal("send"), draftId: z.string().min(1).max(200), base: edit }).strict();
-const press = z.discriminatedUnion("action", [savePress, sendPress]);
+const fromPress = z.object({ ...where, action: z.literal("from"), account: z.string().min(1).max(200), base: edit, draft: edit }).strict();
+const press = z.discriminatedUnion("action", [savePress, sendPress, fromPress]);
 
 /** The Composio call Send makes: Gmail sends the draft it holds, checked against the card first, so only its id goes out. */
 const sendCall = (card: EmailDraftCardData): ConnectorCall => ({
@@ -288,6 +307,11 @@ export function draftCall(card: EmailDraftCardData, draft: EmailDraftEdit): Conn
     },
     ...account,
   };
+}
+
+/** The Composio call that makes the same new email in another `account`. */
+function copyCall({ to: [first, ...rest], cc, bcc, subject, body }: EmailDraftEdit, account: string): ConnectorCall {
+  return { slug: GMAIL_CREATE_DRAFT, arguments: { user_id: "me", ...(first ? { recipient_email: first } : {}), extra_recipients: rest, cc, bcc, subject, body, is_html: false }, account };
 }
 
 const unreachable = (status: number) => userErrorThrown("serverError.emailDraft.unreachable", { status });
@@ -323,7 +347,7 @@ export async function openSession(connection: Extract<DraftConnection, { ok: tru
 
 export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler {
   // One press per card at a time, so a double tap saves or sends once.
-  const pressing = new Map<string, "send" | "save">();
+  const pressing = new Map<string, "send" | "save" | "from">();
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== EMAIL_DRAFT_PATH) return PASS;
     if (method !== "POST") return json(res, 405, { error: "Use POST." });
@@ -355,12 +379,22 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
         // Gmail would send.
         if (asked.action === "send" && (seen.html || now.html)) return json(res, 409, userError("serverError.emailDraft.htmlUnsendable"));
         if (asked.action === "send" && asked.draftId !== now.draftId) return json(res, 409, userError(copy.changed));
+        // Where it is, for what the person reads when it stays there.
+        const place = { account: now.from?.name ?? now.account ?? "Gmail" };
+        const accounts = asked.action === "from" && now.from?.others && !now.from.reply && !now.html ? await deps.accounts?.(auth, now.botId, threadId) ?? [] : undefined;
+        const target = asked.action === "from" ? accounts?.find((one) => one.account === asked.account) : undefined;
+        if (asked.action === "from") {
+          if (!accounts) return json(res, 409, userError("serverError.emailDraft.moveFixed", place));
+          if (!target) return json(res, 409, userError("serverError.emailDraft.moveGone", place));
+          if (target.name === now.from!.name) return json(res, 200, { ok: true });
+        }
         const skipBody = asked.action === "save" && now.html === true;
         // An editor opened while the card was plain can't save over the HTML draft the card has shown since.
         if (skipBody && asked.base.body !== now.body) return json(res, 409, userError(copy.changed));
         const call = asked.action === "send" ? sendCall(now) : draftCall(now, asked.draft);
         const read: ConnectorCall = { slug: GMAIL_GET_DRAFT, arguments: { user_id: "me", draft_id: now.draftId, format: "full" }, ...(now.account ? { account: now.account } : {}) };
-        const connection = await deps.connection(auth, now.botId, [read, call]);
+        const edited = target !== undefined && asked.action === "from" && JSON.stringify(asked.draft) !== JSON.stringify(asked.base);
+        const connection = await deps.connection(auth, now.botId, target ? [read, ...(edited ? [call] : []), copyCall(asked.base, target.account)] : [read, call]);
         if (!connection.ok) return json(res, 403, connection.refusal);
         // The person may have lost the conversation or the bot while the call waited for the draft or was set up.
         const stillHere = () => {
@@ -375,10 +409,11 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           const run = await openSession(connection);
           // Gmail first: another card, the bot or Gmail itself may have changed the draft since the card showed it, and
           // saving or sending every field would undo that change. Then the card shows what Gmail holds, and nothing goes out.
-          const held = gmailDraftOf(await run(read, stillHere).catch((error: unknown) => {
+          const got = await run(read, stillHere).catch((error: unknown) => {
             if (asked.action === "send" && draftTooLarge(error)) throw userErrorThrown("serverError.emailDraft.sendTooLarge");
             throw error;
-          }));
+          });
+          const held = gmailDraftOf(got);
           if (!held || (held.body === undefined && !skipBody)) return json(res, 502, userError(copy.unreadable));
           // A plain card whose draft Gmail now holds as HTML can't be checked or sent from here: it shows as HTML instead.
           const turnedHtml = held.html && !now.html;
@@ -387,6 +422,38 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
             const body = held.body !== undefined && !latest?.html ? { body: held.body, ...(held.html ? { html: true as const } : {}) } : {};
             if (latest) show({ ...latest, to: held.to, cc: held.cc, bcc: held.bcc, subject: held.subject, ...body });
             return json(res, 409, userError(turnedHtml && asked.action === "send" ? "serverError.emailDraft.htmlUnsendable" : copy.changed));
+          }
+          if (asked.action === "from" && target) {
+            // Nothing is lost: what the card cannot make again in the other account stays where it is.
+            if (holdsFiles(got)) return json(res, 409, userError("serverError.emailDraft.moveAttachment", place));
+            if (edited) {
+              await run(call, stillHere);
+              const latest = card();
+              if (latest) show({ ...latest, ...asked.draft });
+            }
+            const made = answerOf(await run(copyCall(asked.draft, target.account), stillHere).catch((error: unknown) => {
+              if (error instanceof DraftRefused) throw error;
+              throw userErrorThrown("serverError.emailDraft.moveUnknown", place);
+            }));
+            const draftId = text(made?.id), latest = card();
+            if (!draftId || !latest?.from) throw userErrorThrown("serverError.emailDraft.moveUnknown", place);
+            const { threadId: _thread, url: _url, ...rest } = latest, message = record(made?.message);
+            const newThread = text(message?.threadId), url = httpsUrl(made?.display_url) ?? httpsUrl(message?.display_url);
+            const moved: EmailDraftCardData = { ...rest, ...asked.draft, draftId, account: target.account, ...(newThread ? { threadId: newThread } : {}), ...(url ? { url } : {}),
+              from: { name: target.name, others: accounts!.filter((one) => one !== target), ...(latest.from.left ? { left: latest.from.left } : {}) }, moved: [...latest.moved ?? [], now.draftId] };
+            // From here on the card sends the new one, whatever becomes of the old.
+            show(moved);
+            deps.chosen?.(now.botId, threadId, target.account);
+            const remove: ConnectorCall = { slug: GMAIL_DELETE_DRAFT, arguments: { user_id: "me", draft_id: now.draftId }, ...(now.account ? { account: now.account } : {}) };
+            try {
+              const allowed = await deps.connection(auth, now.botId, [remove]);
+              if (!allowed.ok) throw new DraftRefused(allowed.refusal);
+              await (await openSession(allowed))(remove, stillHere);
+            } catch (error) {
+              console.warn("email draft card: a moved draft is still in the old account", error instanceof Error ? error.name : "");
+              show({ ...moved, from: { ...moved.from!, left: place.account } });
+            }
+            return json(res, 200, { ok: true });
           }
           data = await run(call, () => { stillHere(); if (asked.action === "send") sendWentOut = true; });
         } catch (error) {

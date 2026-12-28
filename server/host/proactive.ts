@@ -30,6 +30,7 @@ import { deciderEnabled, type Decider } from "../decider/index.ts";
 import type { Extractor } from "../extractor/index.ts";
 import { createAppWatchHost, type AppWatchHost, type AppWatchHostDeps } from "./app-watch-host.ts";
 import { watchPressed } from "../app-watch/press.ts";
+import { fromPressed } from "../app-watch/send-from.ts";
 import { createBrief, type BriefDeps, type MorningDeps } from "./brief.ts";
 import { WATCH_EVERY_MINUTES, WATCH_INSTRUCTIONS, WATCH_NAME } from "./default-watch.ts";
 import { createHelperSuggestion } from "./helper-suggestion.ts";
@@ -327,7 +328,7 @@ export function createProactive(deps: ProactiveDeps) {
     checks: routineChecks, fence, brief, suggestions, appWatch,
     /** A team's place watches nothing: a press on a message that came along from another place does nothing there. */
     appWatchPress: ((bot, threadId, messageId, action, auth) => (appWatch ? appWatch.serverPress(bot, threadId, messageId, action, auth)
-      : watchPressed(store, threadId, messageId, action) ? "handled" : null)) satisfies AppWatchHost["serverPress"],
+      : watchPressed(store, threadId, messageId, action) || fromPressed(store, threadId, messageId, action) ? "handled" : null)) satisfies AppWatchHost["serverPress"],
     /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
     suggestionStatus: () => ({ ...(suggestions ? { suggestions: deps.suggestions!.level() } : {}), ...(appWatch ? { appWatch: appWatchOn(deps.appWatch!.features()) ? "on" as const : "off" as const } : {}) }),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the

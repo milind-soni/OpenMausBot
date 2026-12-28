@@ -8,6 +8,7 @@ import type { TurnKind } from "../agents-turn.ts";
 import type { AppWatchDeps } from "../app-watch/context.ts";
 import { watchedApp } from "../app-watch/apps/index.ts";
 import { createAppWatch } from "../app-watch/engine.ts";
+import { createSendFrom, type Services } from "../app-watch/send-from.ts";
 import { sentDraft, sentMailFrom } from "../app-watch/sent-mail.ts";
 import { errorName } from "../app-watch/state.ts";
 import type { SentMail } from "../app-watch/types.ts";
@@ -23,7 +24,7 @@ import { ownerJudge, ownersOwnChat, type SuggestionsHostDeps } from "./suggestio
 
 const MINUTE = 60_000;
 
-type Connected = { services: Record<string, { accounts?: readonly { id: string; alias?: string; status: string }[] }>; complete: boolean };
+type Connected = { services: Services; complete: boolean };
 /** Who asked for a turn. */
 type TurnRequest = { kind?: TurnKind; personLine?: true; messageId?: string; stopped?: boolean };
 const active = (one: { status: string }) => /^active$/i.test(one.status);
@@ -37,6 +38,8 @@ export interface AppWatchHostDeps extends SuggestionsHostDeps {
   appAllowed(app: string): boolean;
   /** The connected accounts; `complete`: none are missing from the answer. */
   connected(): Promise<Connected>;
+  /** The accounts as last read, without a read; undefined: not known. */
+  held(): Services | undefined;
   /** The connected-apps service as this place reaches it, also with a Composio key of the person's own. */
   relay: Extract<DraftConnection, { ok: true }>["relay"];
   watchesChanged(): void;
@@ -78,9 +81,12 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   /** Security invariant: a bot's Access and the owner's Rules hold for what is read for it, with nobody there to ask, and
    *  for what the person sends from its message with `tool`. */
   function mayUse(botId: string, app: string, account: string, tool?: string): boolean {
-    const bot = store.bot(botId), reads = watchedApp(app)?.tools(app);
-    if (!bot || !reads || bot.composio === false || !deps.appAllowed(app)) return false;
-    const tools = [...reads, ...(tool ? [tool] : [])];
+    const reads = watchedApp(app)?.tools(app);
+    return reads !== undefined && mayCall(botId, app, account, [...reads, ...(tool ? [tool] : [])]);
+  }
+  function mayCall(botId: string, app: string, account: string, tools: string[]): boolean {
+    const bot = store.bot(botId);
+    if (!bot || bot.composio === false || !deps.appAllowed(app)) return false;
     return connectorAccessDecision(bot.connectorScopes, tools.map((slug) => ({ slug, account })), [app]).ok && evaluateConnectorTools(tools, bot.connectorTools, [app]).allowed;
   }
 
@@ -136,6 +142,12 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     schedule: place.schedule ?? ((ms, run) => { setTimeout(() => { if (!stopped()) void run(); }, ms).unref(); }),
   });
 
+  const from = createSendFrom({
+    store, held: deps.held, connected: deps.connected, mayUse: mayCall, named: engine.named, language: place.language,
+    ownChat: (botId, threadId) => !place.confines(threadId) && ownChat(botId, threadId) && !store.messagesFor(threadId).some((line) => isOthersLine(line, isOwner)),
+    isOwners: (message) => isOwnersLine(message, isOwner),
+  });
+
   /** Follows these emails once it is known which accounts they went out from. */
   function sent(botId: string, threadId: string, mails: SentMail[]): void {
     if (!mails.length) return;
@@ -164,7 +176,17 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     relayed: (botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown) =>
       quietly(() => sent(botId, threadId, sentMailFrom(calls, bytes, id, (draftId) => draftShown(store, threadId, draftId, botId)))),
     /** The person pressed Send on a draft card, and Gmail sent it. Never throws. */
-    draftSent: (botId: string, threadId: string, card: EmailDraftCardData, data: unknown) => quietly(() => sent(botId, threadId, [sentDraft(card, data)])),
+    draftSent(botId: string, threadId: string, card: EmailDraftCardData, data: unknown): void {
+      if (card.from && !card.from.reply) void from.chosen(botId, threadId, card.account);
+      quietly(() => sent(botId, threadId, [sentDraft(card, data)]));
+    },
+    sendRefusal: from.refusal, draftFrom: from.draftFrom, sendAccounts: from.accounts, sendChosen: from.chosen,
+    serverPress: ((bot, threadId, messageId, action, auth) => engine.serverPress(bot, threadId, messageId, action, auth) ?? from.serverPress(bot, threadId, messageId, action, auth)) satisfies typeof engine.serverPress,
+    pressRecords: ((bot, action) => engine.pressRecords(bot, action) ?? from.pressRecords(bot, action)) satisfies typeof engine.pressRecords,
+    forgetAccount(app: string, accountId?: string): void {
+      from.forgetAccount(app, accountId);
+      engine.forgetAccount(app, accountId);
+    },
     async tick(): Promise<void> {
       if (stopped()) return;
       // Whatever changed it: the setting, a bot's Access, a move, or time.

@@ -19,6 +19,8 @@
   "serverError.draftBlock.notHere": "Tego szkicu nie ma w tej rozmowie.",
   "chat.emailDraft.title": "Wersja robocza Gmaila",
   "chat.emailDraft.sent": "Wysłano z Gmaila",
+  "chat.emailDraft.from": "Od",
+  "chat.emailDraft.oldStays": "Stara wersja robocza jest nadal w {account}. Możesz ją tam usunąć.",
   "chat.emailDraft.to": "Do",
   "chat.emailDraft.cc": "DW",
   "chat.emailDraft.bcc": "UDW",
@@ -52,6 +54,10 @@
   "serverError.emailDraft.sendTooLarge": "Ta wersja robocza jest za duża, aby ją tutaj sprawdzić. Nic nie wysłano. Wybierz „Otwórz w Gmailu”, aby ją sprawdzić i wysłać.",
   "serverError.emailDraft.sendUnreadable": "Gmail nie podał, co teraz zawiera ta wersja robocza, więc nic nie wysłano. Spróbuj ponownie za kilka minut.",
   "serverError.emailDraft.sendUnknown": "Gmail nie odpowiedział na wysłanie, więc wiadomość mogła już wyjść. Sprawdź Gmaila, zanim spróbujesz ponownie.",
+  "serverError.emailDraft.moveFixed": "Ta wersja robocza może wyjść tylko z {account}.",
+  "serverError.emailDraft.moveAttachment": "Ta wersja robocza ma załącznik, więc nie można jej przenieść na inny adres. Nadal jest w {account}.",
+  "serverError.emailDraft.moveGone": "Ta wersja robocza nie może już wyjść z tego adresu. Nadal jest w {account}.",
+  "serverError.emailDraft.moveUnknown": "Nie udało się przenieść wersji roboczej. Nadal jest w {account}.",
   "serverError.emailDraft.htmlUnsendable": "Ta wersja robocza ma treść w HTML, której karta nie może porównać z kopią w Gmailu. Otwórz ją w Gmailu, aby ją wysłać.",
   "voice.gemini.keyPlaceholder": "Wklej swój klucz API Google AI Studio",
   "voice.gemini.model": "Model syntezy mowy Gemini",
@@ -9171,5 +9177,8 @@
   "watch.card.offerPaused": "{bot} jest wstrzymany lub działa teraz na innym komputerze.",
   "watch.card.offerNoAccount": "Aplikacja {app} nie jest już połączona. Połącz ją w sekcji Aplikacje.",
   "watch.card.offerNoChat": "{bot} informuje tylko na czacie, który należy wyłącznie do Ciebie. Najpierw go rozpocznij.",
+  "watch.card.sendFrom": "Z którego adresu mam wysłać?",
+  "watch.card.sendFromChosen": "W tym czacie wysyłam z {account}.",
+  "watch.card.sendFromGone": "Nie mogę już wysyłać z {account}.",
   "watch.card.offerUnchecked": "Nie udało się sprawdzić Twoich aplikacji. Spróbuj ponownie za minutę."
 }

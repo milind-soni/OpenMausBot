@@ -39,6 +39,8 @@ export const WATCH_EDIT = "watch.edit";
 export const WATCH_LATER = "watch.later";
 export const WATCH_NOT_USEFUL = "watch.notUseful";
 export const WATCH_START = "watch.start";
+/** Not a message of a watched app: the question which address an email goes from. */
+export const EMAIL_FROM = "email.from";
 
 /** No two alike, and none that reads as a call for the MausBot team: a card with such a button is refused, and `who` is the other side's own word. */
 function sendLabels(rows: readonly CardRow[]): string[] {
@@ -117,6 +119,16 @@ export function offerCard({ botId, accounts, closed }: Offer, holders: readonly 
       ...free.map(({ account, row }) => (one ? press("watch.card.offerStart", WATCH_START, row, true) : press("watch.card.offerStartOn", WATCH_START, row, false, { account: account.name }))),
       press("watch.card.later", WATCH_LATER, 0),
     ]) : []),
+  ] as WidgetNode[] } };
+}
+
+/** The question which address to send from: a button per account, or what became of it. */
+export function sendFromCard(accounts: readonly { app: string; accountId: string; name: string }[], note: Note | undefined, language?: string): BuiltCard {
+  const line = plainCard({ key: "watch.card.sendFrom", language });
+  return { ...line, card: { ...line.card, children: [
+    ...(line.card.children ?? []),
+    ...(note ? [text(serverLine(language, note.key, note.params), words(note.key, note.params))] : []),
+    ...(accounts.length ? buttons(accounts.map(({ app, accountId, name }) => button(name, { type: EMAIL_FROM, payload: { app, accountId, name } }))) : []),
   ] as WidgetNode[] } };
 }
 

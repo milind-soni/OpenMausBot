@@ -9811,6 +9811,8 @@
   "serverError.draftBlock.notHere": "That draft is not in this conversation.",
   "chat.emailDraft.title": "Gmail draft",
   "chat.emailDraft.sent": "Sent from Gmail",
+  "chat.emailDraft.from": "From",
+  "chat.emailDraft.oldStays": "The old draft is still in {account}. You can delete it there.",
   "chat.emailDraft.to": "To",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -11692,6 +11694,10 @@
   "serverError.emailDraft.sendTooLarge": "This draft is too large to check here. Nothing was sent. Choose “Open in Gmail” to review and send it.",
   "serverError.emailDraft.sendUnreadable": "Gmail didn't say what this draft holds now, so nothing was sent. Try again in a few minutes.",
   "serverError.emailDraft.sendUnknown": "Gmail did not answer the send, so it may have gone out. Check Gmail before trying again.",
+  "serverError.emailDraft.moveFixed": "This draft can only go from {account}.",
+  "serverError.emailDraft.moveAttachment": "This draft has an attachment, so it can't be moved to another address. It is still in {account}.",
+  "serverError.emailDraft.moveGone": "This draft can't go from that address any more. It is still in {account}.",
+  "serverError.emailDraft.moveUnknown": "The draft could not be moved. It is still in {account}.",
   "serverError.emailDraft.htmlUnsendable": "This draft has an HTML body, which the card can't check against Gmail's copy. Open it in Gmail to send it.",
   "serverError.chat.busyVersion": "the thread is working — stop it before switching versions",
   "serverError.chat.notLatestStep": "only the latest step can be redone",
@@ -16110,5 +16116,8 @@
   "watch.card.offerPaused": "{bot} is paused or works on another computer now.",
   "watch.card.offerNoAccount": "{app} is not connected any more. Connect it in Apps.",
   "watch.card.offerNoChat": "{bot} tells you only in a chat that is yours alone. Start one first.",
+  "watch.card.sendFrom": "Which address should I send from?",
+  "watch.card.sendFromChosen": "I send from {account} in this chat.",
+  "watch.card.sendFromGone": "I can't send from {account} any more.",
   "watch.card.offerUnchecked": "Your apps could not be checked. Try again in a minute."
 }

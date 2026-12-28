@@ -1,7 +1,13 @@
 {
   "settings.remoteShortcut.unavailable": "Mac เครื่องนี้ไม่สามารถเปลี่ยนปุ่มลัดนี้ผ่านการเชื่อมต่อปัจจุบันได้",
   "native.update.restartDeferred": "พักการเริ่มใหม่ไว้ รอให้แชตเสร็จก่อนเริ่มแอปใหม่เพื่อลองอีกครั้ง",
+  "chat.emailDraft.from": "จาก",
+  "chat.emailDraft.oldStays": "ฉบับร่างเดิมยังอยู่ใน {account} คุณลบได้ที่นั่น",
   "chat.emailDraft.openInGmail": "เปิดใน Gmail",
+  "serverError.emailDraft.moveFixed": "ฉบับร่างนี้ส่งได้จาก {account} เท่านั้น",
+  "serverError.emailDraft.moveAttachment": "ฉบับร่างนี้มีไฟล์แนบ จึงย้ายไปที่อยู่อื่นไม่ได้ ฉบับร่างยังอยู่ใน {account}",
+  "serverError.emailDraft.moveGone": "ฉบับร่างนี้ส่งจากที่อยู่นั้นไม่ได้แล้ว ฉบับร่างยังอยู่ใน {account}",
+  "serverError.emailDraft.moveUnknown": "ย้ายฉบับร่างไม่ได้ ฉบับร่างยังอยู่ใน {account}",
   "serverError.emailDraft.sendTooLarge": "ฉบับร่างนี้ใหญ่เกินกว่าจะตรวจสอบที่นี่ ยังไม่ได้ส่งอีเมล เลือก “เปิดใน Gmail” เพื่อตรวจสอบและส่ง",
   "native.voice.missing": "หยุดการป้อนตามคำบอกแล้ว เปิดโหมดขั้นสูงในการตั้งค่า จากนั้นเปิดการตั้งค่าเสียงเพื่อเลือกตัวรู้จำอื่น",
   "settings.voice.external": "{engine} (โฟลเดอร์ที่เชื่อมโยง)",
@@ -13857,5 +13863,8 @@
   "watch.card.offerPaused": "{bot} หยุดชั่วคราวหรือตอนนี้ทำงานบนคอมพิวเตอร์เครื่องอื่น",
   "watch.card.offerNoAccount": "{app} ไม่ได้เชื่อมต่อแล้ว เชื่อมต่อได้ในแอป",
   "watch.card.offerNoChat": "{bot} จะแจ้งคุณเฉพาะในแชทที่เป็นของคุณคนเดียว เริ่มแชทก่อน",
+  "watch.card.sendFrom": "ให้ส่งจากที่อยู่ไหน",
+  "watch.card.sendFromChosen": "ในแชทนี้ฉันส่งจาก {account}",
+  "watch.card.sendFromGone": "ฉันส่งจาก {account} ไม่ได้แล้ว",
   "watch.card.offerUnchecked": "ตรวจสอบแอปของคุณไม่ได้ ลองอีกครั้งในหนึ่งนาที"
 }

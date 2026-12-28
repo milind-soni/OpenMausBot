@@ -8741,6 +8741,8 @@
   "serverError.draftBlock.notHere": "その下書きはこの会話にありません。",
   "chat.emailDraft.title": "Gmail の下書き",
   "chat.emailDraft.sent": "Gmail から送信済み",
+  "chat.emailDraft.from": "差出人",
+  "chat.emailDraft.oldStays": "元の下書きはまだ {account} にあります。そちらで削除できます。",
   "chat.emailDraft.to": "宛先",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -10521,6 +10523,10 @@
   "serverError.emailDraft.sendTooLarge": "この下書きはサイズが大きすぎるため、ここでは確認できません。何も送信されていません。「Gmail で開く」を選んで内容を確認し、送信してください。",
   "serverError.emailDraft.sendUnreadable": "Gmail がこの下書きの現在の内容を返さなかったため、何も送信されませんでした。数分後にもう一度お試しください。",
   "serverError.emailDraft.sendUnknown": "Gmail から送信の応答がなかったため、送信済みの可能性があります。もう一度試す前に Gmail を確認してください。",
+  "serverError.emailDraft.moveFixed": "この下書きは {account} からのみ送れます。",
+  "serverError.emailDraft.moveAttachment": "この下書きには添付ファイルがあるため、別のアドレスに移せません。下書きはまだ {account} にあります。",
+  "serverError.emailDraft.moveGone": "この下書きはもうそのアドレスから送れません。下書きはまだ {account} にあります。",
+  "serverError.emailDraft.moveUnknown": "下書きを移せませんでした。下書きはまだ {account} にあります。",
   "serverError.emailDraft.htmlUnsendable": "この下書きの本文は HTML のため、カードで Gmail のコピーと照合できません。送信するには Gmail で開いてください。",
   "serverError.chat.busyVersion": "スレッドが作業中です。バージョンを切り替える前に停止してください",
   "serverError.chat.busyFresh": "スレッドが作業中です。新しく始める前に停止してください",
@@ -14309,5 +14315,8 @@
   "watch.card.offerPaused": "{bot} は一時停止中か、今は別のコンピューターで動いています。",
   "watch.card.offerNoAccount": "{app} の接続が切れています。「アプリ」で接続してください。",
   "watch.card.offerNoChat": "{bot}は、あなただけのチャットでのみお知らせします。先にチャットを始めてください。",
+  "watch.card.sendFrom": "どのアドレスから送りますか？",
+  "watch.card.sendFromChosen": "このチャットでは {account} から送ります。",
+  "watch.card.sendFromGone": "{account} からはもう送れません。",
   "watch.card.offerUnchecked": "アプリを確認できませんでした。1分後にもう一度お試しください。"
 }

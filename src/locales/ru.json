@@ -19,6 +19,8 @@
   "serverError.draftBlock.notHere": "Этого черновика нет в этом разговоре.",
   "chat.emailDraft.title": "Черновик Gmail",
   "chat.emailDraft.sent": "Отправлено из Gmail",
+  "chat.emailDraft.from": "От",
+  "chat.emailDraft.oldStays": "Старый черновик остался в {account}. Его можно удалить там.",
   "chat.emailDraft.to": "Кому",
   "chat.emailDraft.cc": "Копия",
   "chat.emailDraft.bcc": "Скрытая копия",
@@ -52,6 +54,10 @@
   "serverError.emailDraft.sendTooLarge": "Черновик слишком большой для проверки здесь. Ничего не отправлено. Выберите «Открыть в Gmail», чтобы проверить и отправить его.",
   "serverError.emailDraft.sendUnreadable": "Gmail не сообщил, что сейчас в этом черновике, поэтому ничего не отправлено. Попробуйте снова через несколько минут.",
   "serverError.emailDraft.sendUnknown": "Gmail не ответил на отправку, поэтому письмо могло уйти. Проверьте Gmail, прежде чем пробовать снова.",
+  "serverError.emailDraft.moveFixed": "Этот черновик можно отправить только с {account}.",
+  "serverError.emailDraft.moveAttachment": "В этом черновике есть вложение, поэтому его нельзя перенести на другой адрес. Он остался в {account}.",
+  "serverError.emailDraft.moveGone": "Этот черновик больше нельзя отправить с того адреса. Он остался в {account}.",
+  "serverError.emailDraft.moveUnknown": "Не удалось перенести черновик. Он остался в {account}.",
   "serverError.emailDraft.htmlUnsendable": "У этого черновика HTML-текст, который карточка не может сверить с копией в Gmail. Откройте его в Gmail, чтобы отправить.",
   "voice.gemini.keyPlaceholder": "Вставьте свой API-ключ Google AI Studio",
   "voice.gemini.model": "Модель синтеза речи Gemini",
@@ -9221,5 +9227,8 @@
   "watch.card.offerPaused": "{bot} на паузе или сейчас работает на другом компьютере.",
   "watch.card.offerNoAccount": "{app} больше не подключено. Подключите его в разделе «Приложения».",
   "watch.card.offerNoChat": "{bot} сообщает только в чате, который принадлежит лишь вам. Сначала начните такой чат.",
+  "watch.card.sendFrom": "С какого адреса отправлять?",
+  "watch.card.sendFromChosen": "В этом чате я отправляю с {account}.",
+  "watch.card.sendFromGone": "Я больше не могу отправлять с {account}.",
   "watch.card.offerUnchecked": "Не удалось проверить ваши приложения. Попробуйте ещё раз через минуту."
 }

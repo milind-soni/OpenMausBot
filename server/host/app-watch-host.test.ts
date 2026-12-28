@@ -50,6 +50,8 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     beforeSend: () => {},
     /** Gmail's own error to a send, which the service also says for the whole call. */
     refuses: undefined as string | undefined,
+    /** An account's own address, where it is not me@x.com. */
+    addresses: {} as Record<string, string>,
     prompts: [] as string[],
     notify: vi.fn(),
     changed: vi.fn(),
@@ -74,6 +76,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     store, features: () => w.features, personal: false, memoryBots: () => store.bots, workingBots: () => w.working(), confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
     provenOwner: (person) => person === ME.id, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
     sideJobs: { text: () => writer }, notify: w.notify, wrote: () => {}, appAllowed: () => true, watchesChanged: w.changed,
+    held: () => Object.fromEntries(Object.entries(w.accounts).map(([app, accounts]) => [app, { accounts }])),
     connected: async () => {
       w.looks += 1;
       if (w.look === "fails") throw new Error("not now");
@@ -92,7 +95,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
         const said = JSON.stringify({ successful: false, error: "1 of 1 tools failed", data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: false, data: {}, error: w.refuses } }] } });
         return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { isError: true, content: [{ type: "text", text: said }] } })) };
       }
-      const text = tool && JSON.stringify({ successful: true, data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: true, data: answers[tool.tool_slug] } }] } });
+      const text = tool && JSON.stringify({ successful: true, data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: true, data: tool.tool_slug === "GMAIL_GET_PROFILE" ? { emailAddress: w.addresses[tool.account ?? ""] ?? "me@x.com" } : answers[tool.tool_slug] } }] } });
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
     ...more,
@@ -572,5 +575,68 @@ describe("the offer to watch", () => {
     const w = setup();
     expect(await start(w)).toBeNull();
     expect(w.host.state.get().watches).toMatchObject([{ threadId: store.bot(scout.id)!.threadId, state: "on" }]);
+  });
+});
+
+describe("which address an email goes from", () => {
+  const two = (more: Partial<AppWatchHostDeps> = {}, given: Parameters<typeof setup>[1] = {}) => {
+    const w = setup(more, given);
+    w.features = { appWatch: "off" };
+    w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE", alias: "Home" });
+    w.addresses = { ca_1: "me@work.com", ca_2: "me@home.com" };
+    return w;
+  };
+  const sends = (w: ReturnType<typeof two>, more: Partial<Message> = {}, threadId = thread, call: ConnectorCall = { slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "dana@x.com" }, account: "ca_1" }) =>
+    w.host.sendRefusal({ botId: scout.id, threadId, calls: [call], turn: "t", active: () => true, request: { kind: "person", messageId: store.appendMessage(threadId, { role: "user", kind: "text", text: "Write to Dana", ...more }).id } });
+  const cards = (threadId = thread) => store.messagesFor(threadId).filter((message) => message.kind === "widget");
+  const pressed = (w: ReturnType<typeof two>, label: string) => {
+    const card = cards().at(-1)!, action = widgetActions(card.widget!.root).find((one) => one.label === label)!.action;
+    return w.host.serverPress(scout, thread, card.id, action, { kind: "loopback", trust: "owner" } as unknown as RequestAuth) ?? w.host.pressRecords(scout, action);
+  };
+
+  it("is asked with the accounts' own addresses, also with watching off, and the press answers", async () => {
+    const w = two();
+    expect(await sends(w)).toContain("not sent");
+    expect(cards().flatMap((card) => widgetActions(card.widget!.root).map((one) => one.label))).toEqual(["me@work.com", "me@home.com"]);
+    expect(pressed(w, "me@home.com")).toContain('"ca_2"');
+    expect(await sends(w, {}, thread, { slug: "GMAIL_SEND_EMAIL", account: "ca_2" })).toBeNull();
+    w.host.forgetAccount("gmail", "ca_2");
+    expect(await sends(w)).toContain("not sent");
+  });
+
+  it("is not asked, and no address is read, when the bot may use only one of them", async () => {
+    const w = two();
+    store.patchBot(scout.id, { connectorScopes: { apps: { gmail: "write" }, accounts: { gmail: ["ca_1"] } } } as unknown as Partial<BotRecord>);
+    expect([await sends(w), w.calls, cards()]).toEqual([null, [], []]);
+    store.patchBot(scout.id, { connectorScopes: undefined } as Partial<BotRecord>);
+    expect([await sends(two({ appAllowed: () => false })), cards()]).toEqual([null, []]);
+  });
+
+  it("is asked of a bot that may send but not read", async () => {
+    store.patchBot(scout.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL"] } } } as Partial<BotRecord>);
+    const w = two();
+    expect(await sends(w)).toContain("Work, Home");
+    expect(w.calls).toEqual([]);
+  });
+
+  it("stays as it was in a guest's chat, a chat a guest wrote in, a run that may only draft, and a teammate's ask", async () => {
+    expect(await sends(two({ ownerOnlyThread: () => false, personal: true }), { sender: ME } as never)).toBeNull();
+    expect(await sends(two({}, { confines: () => true }))).toBeNull();
+    expect(await sends(two({ confinedWork: () => true }))).toBeNull();
+    expect(await sends(two({ botApiThread: () => true }))).toBeNull();
+    expect(await sends(two(), { peerAsk: { fromBotId: "b", fromName: "B" } } as never)).toBeNull();
+    const other = store.createTask(scout.id, "Mixed")!.threadId;
+    store.appendMessage(other, { role: "user", kind: "text", text: "Use me@home.com", sender: GUEST } as never);
+    expect(await sends(two({ personal: true }), { sender: ME } as never, other)).toBeNull();
+    expect([cards(), cards(other)]).toEqual([[], []]);
+  });
+
+  it("is chosen by a draft card the person sent, also with watching off, but not by an answer", async () => {
+    const w = two(), card = { app: "gmail" as const, draftId: "d1", botId: scout.id, to: ["dana@x.com"], cc: [], bcc: [], subject: "Offer", body: "Hi", account: "ca_2" };
+    w.host.draftSent(scout.id, thread, { ...card, from: { name: "me@home.com", reply: true } }, {});
+    expect(store.taskByThread(scout.id, thread)?.sendFrom).toBeUndefined();
+    w.host.draftSent(scout.id, thread, { ...card, from: { name: "me@home.com", others: [] } }, {});
+    expect(store.taskByThread(scout.id, thread)?.sendFrom).toMatchObject({ accountId: "ca_2" });
+    expect(await sends(w)).toContain('"ca_2"');
   });
 });

@@ -28,7 +28,7 @@ export interface FakeConnectedApps {
   /** While set, every Gmail tool answers with this error, as Composio passes Google's on. */
   gmailError?: string;
   /** Tools a test answers itself, by slug; a `ToolFailure` thrown there is the tool's own error. */
-  answers: Record<string, (args: unknown) => unknown>;
+  answers: Record<string, (args: unknown, item: Record<string, unknown>) => unknown>;
   /** Every tool call that reached the service, with its arguments and the whole multi-execute item. */
   calls: Array<{ tool: string; arguments: unknown; item: Record<string, unknown> }>;
   /** Each file a tool call was to read: the upload request, then the bytes put to its link. */
@@ -57,8 +57,8 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
     calendars: [{ id: "me@example.test", primary: true, accessRole: "owner", selected: true }],
   };
 
-  function answer(slug: string, args: unknown): unknown {
-    if (fake.answers[slug]) return fake.answers[slug](args);
+  function answer(slug: string, args: unknown, item: Record<string, unknown>): unknown {
+    if (fake.answers[slug]) return fake.answers[slug](args, item);
     if (slug.startsWith("GMAIL_") && fake.gmailError) throw new ToolFailure(fake.gmailError);
     if (slug === CALENDAR_LIST_TOOL) return { items: fake.events };
     if (slug === CALENDARS_TOOL) return { items: fake.calendars };
@@ -154,7 +154,7 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
           fake.calls.push({ tool: slug, arguments: item.arguments, item });
           let response: { successful: boolean; data: unknown; error: string | null };
           try {
-            response = { successful: true, data: answer(slug, item.arguments), error: null };
+            response = { successful: true, data: answer(slug, item.arguments, item), error: null };
           } catch (error) {
             if (!(error instanceof ToolFailure)) throw error;
             response = { successful: false, data: null, error: error.message };

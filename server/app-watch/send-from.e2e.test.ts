@@ -1,0 +1,163 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { widgetActions } from "../../shared/widget.ts";
+import { startBrokerFake, type BrokerFake } from "../testing/broker-fake.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
+import { startFakeConnectedApps, type FakeConnectedApps } from "../testing/fake-connected-apps.ts";
+import { launchRestartableServer, type RestartableServer } from "../testing/restartable-server.ts";
+
+// Two Gmail accounts on a real server (temporary home, the fake Claude CLI, a stand-in for Gmail): the bot's own tool calls
+// go through the bridge and the relay, and what counts is which emails reached Gmail, and from which account.
+const WAIT = { timeout: 30_000 };
+const SEND = "GMAIL_SEND_EMAIL";
+const scratch = mkdtempSync(join(tmpdir(), "omb-send-from-")), toolCalls = join(scratch, "tool-calls.json");
+const addresses: Record<string, string> = {};
+let server: RestartableServer, apps: FakeConnectedApps, broker: BrokerFake, work: string, home: string;
+
+async function api(method: string, path: string, body?: unknown): Promise<any> {
+  const response = await fetch(`${server.url}${path}`, {
+    method, headers: { origin: server.url, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const value = await response.json();
+  expect(response.status, `${method} ${path}: ${JSON.stringify(value)}`).toBeLessThan(300);
+  return value;
+}
+type Chat = { id: string; threadId: string };
+const messages = async (chat: Chat) => (await api("GET", `/api/threads/${chat.threadId}/messages?limit=200`)).messages as any[];
+const cards = async (chat: Chat) => (await messages(chat)).filter((message) => message.widget);
+const idle = () => expect.poll(async () => (await api("GET", "/api/bots")).bots.some((bot: any) => bot.busy), WAIT).toBe(false);
+async function newBot(name: string): Promise<Chat> {
+  const { bot } = await api("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+  await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" });
+  return { id: bot.id, threadId: bot.threadId };
+}
+type Call = { account?: string; slug?: string; args?: object };
+/** What the bot calls in a turn that says `text`, each on its own. */
+const answersWith = (text: string, calls: Call[]) => writeFileSync(toolCalls, JSON.stringify({ [text]: calls.map(({ account, slug = SEND, args }) => ({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: {
+  tools: [{ tool_slug: slug, arguments: { recipient_email: "dana@acme.test", subject: text, body: "Hello", ...args }, ...(account ? { account } : {}) }],
+} })) }));
+async function turn(chat: Chat, body: object): Promise<void> {
+  const before = (await messages(chat)).length;
+  await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, ...body });
+  await expect.poll(async () => (await messages(chat)).slice(before).some((message) => message.role === "bot" && message.kind === "text" && !message.serverCard), WAIT).toBe(true);
+  await idle();
+}
+async function says(chat: Chat, text: string, ...calls: Call[]): Promise<void> {
+  answersWith(text, calls);
+  await turn(chat, { text });
+}
+async function press(chat: Chat, label: string, ...calls: Call[]): Promise<void> {
+  const card = (await cards(chat)).at(-1)!, button = widgetActions(card.widget.root).find((one) => one.label === label)!;
+  answersWith(label, calls);
+  await turn(chat, { sendId: randomBytes(8).toString("hex"), widgetAction: { messageId: card.id, ref: button.ref, rev: card.widget.rev } });
+}
+const wentOut = () => apps.calls.filter(({ tool }) => /SEND|REPLY/.test(tool) && tool !== "GMAIL_LIST_SEND_AS").map(({ item }) => item.account);
+const buttons = async (chat: Chat) => (await cards(chat)).map((card) => widgetActions(card.widget.root).map((one) => one.label));
+
+beforeAll(async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  apps = await startFakeConnectedApps();
+  apps.answers[SEND] = () => ({ id: `sent-${randomBytes(4).toString("hex")}`, threadId: "t1", labelIds: ["SENT"] });
+  apps.answers.GMAIL_GET_PROFILE = (_args, item) => ({ emailAddress: addresses[String(item.account)] });
+  broker = await startBrokerFake();
+  broker.toolsFrom = apps.url;
+  const owner = await broker.install();
+  work = broker.account(owner.userId, "gmail", "Work");
+  home = broker.account(owner.userId, "gmail", "Home");
+  Object.assign(addresses, { [work]: "me@work.test", [home]: "me@home.test" });
+  server = await launchRestartableServer({
+    env: { ...process.env, FAKE_CLAUDE_TOOL_CALLS_FILE: toolCalls, OMB_COMPOSIO_BROKER_URL: broker.url, OMB_COMPOSIO_BROKER_TOKEN: owner.token },
+    configure: (config) => { config.features = { smartSetupChoices: false }; },
+  });
+  for (const { id } of (await api("GET", "/api/routines")).routines) await api("PATCH", `/api/routines/${id}`, { enabled: false });
+}, 60_000);
+
+afterEach(() => { apps.calls.length = 0; });
+
+afterAll(async () => {
+  await server?.close();
+  await broker?.close();
+  await apps?.close();
+  await removeTempDir(scratch);
+  vi.restoreAllMocks();
+});
+
+describe("a person with two Gmail accounts", () => {
+  it("is asked once per chat which address to send from: nothing goes out before, one email after the press, the next at once", async () => {
+    const chat = await newBot("Writer");
+    await says(chat, "Write to Dana", { account: work }, { account: home });
+    expect(wentOut()).toEqual([]);
+    expect(await buttons(chat)).toEqual([["me@work.test", "me@home.test"]]);
+
+    await press(chat, "me@home.test", { account: home });
+    expect(wentOut()).toEqual([home]);
+    expect(await buttons(chat)).toEqual([[]]);
+
+    await says(chat, "Now one to Eve", { account: home });
+    expect(wentOut()).toEqual([home, home]);
+    expect(await cards(chat)).toHaveLength(1);
+
+    const { task } = await api("POST", `/api/bots/${chat.id}/tasks`, { title: "Another chat" }), other = { id: chat.id, threadId: task.threadId };
+    await says(other, "Write to Finn", { account: home });
+    expect(wentOut()).toEqual([home, home]);
+    expect(await buttons(other)).toEqual([["me@work.test", "me@home.test"]]);
+
+    await server.stop();
+    await server.start();
+    await says(chat, "One more to Gus", { account: home });
+    expect(wentOut()).toEqual([home, home, home]);
+  }, 120_000);
+
+  it("is not asked when they named it: the bot that took another is told, and sends once from the right one", async () => {
+    const chat = await newBot("Named");
+    await says(chat, "Write to Hal from me@work.test", { account: home }, { account: work });
+    expect(wentOut()).toEqual([work]);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
+
+  it("changes where a draft goes from on its card, and Send there is the choice for the chat", async () => {
+    const chat = await newBot("Drafts"), written: Record<string, object> = {};
+    apps.answers.GMAIL_CREATE_EMAIL_DRAFT = (args, item) => {
+      const id = `draft-of-${item.account}`;
+      written[id] = args as object;
+      return { id, message: { id: `m-${id}`, threadId: `t-${id}` } };
+    };
+    apps.answers.GMAIL_GET_DRAFT = (args) => {
+      const { recipient_email: to, subject, body } = written[(args as { draft_id: string }).draft_id] as Record<string, string>;
+      return { message: { messageText: body, payload: { mimeType: "text/plain", headers: [{ name: "To", value: to }, { name: "Subject", value: subject }] } } };
+    };
+    await says(chat, "Draft a note to Jo", { account: work, slug: "GMAIL_CREATE_EMAIL_DRAFT" });
+    const draft = async () => (await messages(chat)).find((message) => message.emailDraft)!;
+    const { id: messageId, emailDraft: { to, cc, bcc, subject, body, from } } = await draft(), base = { to, cc, bcc, subject, body };
+    expect(from).toEqual({ name: "me@work.test", others: [{ account: home, name: "me@home.test" }] });
+    await api("POST", "/api/email-draft", { threadId: chat.threadId, messageId, action: "from", account: home, base, draft: base });
+    expect(apps.calls.filter(({ tool }) => /CREATE|DELETE/.test(tool)).map(({ tool, item }) => [tool, item.account])).toEqual([["GMAIL_CREATE_EMAIL_DRAFT", work], ["GMAIL_CREATE_EMAIL_DRAFT", home], ["GMAIL_DELETE_DRAFT", work]]);
+    expect((await draft()).emailDraft).toMatchObject({ draftId: `draft-of-${home}`, account: home, from: { name: "me@home.test" } });
+    await api("POST", "/api/email-draft", { threadId: chat.threadId, messageId, action: "send", draftId: `draft-of-${home}`, base });
+    expect(wentOut()).toEqual([home]);
+    await says(chat, "Now write to Kay", { account: home });
+    expect(wentOut()).toEqual([home, home]);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
+
+  it("is asked nothing for an answer to an email", async () => {
+    const chat = await newBot("Answers");
+    await says(chat, "Answer Ida", { account: work, slug: "GMAIL_REPLY_TO_THREAD", args: { thread_id: "t9", message_body: "Yes" } });
+    expect(wentOut()).toEqual([work]);
+    expect(await cards(chat)).toEqual([]);
+  }, 60_000);
+
+  it("is asked nothing by a routine, which sends as it always did", async () => {
+    const bot = await newBot("Routine"), prompt = "Send the weekly report";
+    answersWith(prompt, [{ account: work }]);
+    const { routine } = await api("POST", "/api/routines", { name: "Weekly", prompt, botId: bot.id, schedule: { type: "daily", time: "03:00", weekdays: [1] }, enabled: true });
+    const { run } = await api("POST", `/api/routines/${routine.id}/run`);
+    await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((one: any) => one.id === run.id)?.status, WAIT).toBe("completed");
+    expect(wentOut()).toEqual([work]);
+  }, 60_000);
+});

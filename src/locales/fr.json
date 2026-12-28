@@ -20,6 +20,8 @@
   "settings.threads.saving": "Enregistrement…",
   "chat.emailDraft.title": "Brouillon Gmail",
   "chat.emailDraft.sent": "Envoyé depuis Gmail",
+  "chat.emailDraft.from": "De",
+  "chat.emailDraft.oldStays": "L'ancien brouillon est toujours dans {account}. Vous pouvez le supprimer là-bas.",
   "chat.emailDraft.to": "À",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Cci",
@@ -53,6 +55,10 @@
   "serverError.emailDraft.sendTooLarge": "Ce brouillon est trop volumineux pour être vérifié ici. Rien n’a été envoyé. Choisissez « Ouvrir dans Gmail » pour le vérifier et l’envoyer.",
   "serverError.emailDraft.sendUnreadable": "Gmail n'a pas indiqué ce que contient ce brouillon maintenant, donc rien n'a été envoyé. Réessayez dans quelques minutes.",
   "serverError.emailDraft.sendUnknown": "Gmail n'a pas répondu à l'envoi, il est donc peut-être parti. Vérifiez Gmail avant de réessayer.",
+  "serverError.emailDraft.moveFixed": "Ce brouillon ne peut partir que de {account}.",
+  "serverError.emailDraft.moveAttachment": "Ce brouillon a une pièce jointe, il ne peut donc pas passer à une autre adresse. Il est toujours dans {account}.",
+  "serverError.emailDraft.moveGone": "Ce brouillon ne peut plus partir de cette adresse. Il est toujours dans {account}.",
+  "serverError.emailDraft.moveUnknown": "Le brouillon n'a pas pu être déplacé. Il est toujours dans {account}.",
   "serverError.emailDraft.htmlUnsendable": "Ce brouillon a un corps HTML, que la carte ne peut pas comparer à la copie de Gmail. Ouvrez-le dans Gmail pour l'envoyer.",
   "voice.gemini.keyPlaceholder": "Collez votre clé API Google AI Studio",
   "voice.gemini.model": "Modèle de synthèse vocale Gemini",
@@ -6090,5 +6096,8 @@
   "watch.card.offerPaused": "{bot} est en pause ou travaille maintenant sur un autre ordinateur.",
   "watch.card.offerNoAccount": "{app} n'est plus connecté. Connectez-le dans Apps.",
   "watch.card.offerNoChat": "{bot} vous prévient seulement dans une discussion qui n'est qu'à vous. Commencez par en ouvrir une.",
+  "watch.card.sendFrom": "Depuis quelle adresse dois-je envoyer ?",
+  "watch.card.sendFromChosen": "Dans ce chat, j'envoie depuis {account}.",
+  "watch.card.sendFromGone": "Je ne peux plus envoyer depuis {account}.",
   "watch.card.offerUnchecked": "Vos apps n'ont pas pu être vérifiées. Réessayez dans une minute."
 }

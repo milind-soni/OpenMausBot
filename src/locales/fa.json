@@ -1,6 +1,10 @@
 {
   "settings.remoteShortcut.unavailable": "این مک نمی‌تواند این میانبر را از طریق اتصال فعلی تغییر دهد.",
   "native.update.restartDeferred": "راه‌اندازی مجدد متوقف شد. پیش از راه‌اندازی مجدد برنامه برای تلاش دوباره، صبر کنید تا گفت‌وگوها تمام شوند.",
+  "serverError.emailDraft.moveFixed": "این پیش‌نویس فقط از {account} فرستاده می‌شود.",
+  "serverError.emailDraft.moveAttachment": "این پیش‌نویس پیوست دارد، پس نمی‌توان آن را به نشانی دیگری برد. هنوز در {account} است.",
+  "serverError.emailDraft.moveGone": "این پیش‌نویس دیگر از آن نشانی فرستاده نمی‌شود. هنوز در {account} است.",
+  "serverError.emailDraft.moveUnknown": "پیش‌نویس جابه‌جا نشد. هنوز در {account} است.",
   "serverError.secret.conversationOwnerOnly": "این حساب اجازه وارد کردن اطلاعات محرمانه را ندارد. با حسابی وارد شوید که درخواست برای آن است. هرگز اطلاعات محرمانه را در چت قرار ندهید.",
   "native.voice.missing": "دیکته متوقف شد. حالت پیشرفته را در تنظیمات فعال کنید. سپس در بخش صدا موتور تشخیص دیگری انتخاب کنید.",
   "settings.voice.external": "{engine} (پوشهٔ پیوندشده)",
@@ -28,6 +32,8 @@
   "botPanel.conversations.search": "جستجو در گفتگوها",
   "botAccess.foldersHint": "پوشه‌ها پس از بازسازی در /mnt/shared می‌مانند. با اجازهٔ ویرایش، ربات می‌تواند فایل‌های این رایانه را هم حذف کند.",
   "botAccess.foldersLocked": "برای تغییر پوشه‌ها، ابتدا این دسکتاپ را در تنظیمات حذف کنید. انتخاب‌ها پس از بازسازی حفظ می‌شوند.",
+  "chat.emailDraft.from": "از",
+  "chat.emailDraft.oldStays": "پیش‌نویس قدیمی هنوز در {account} است. می‌توانید آن را همان‌جا حذف کنید.",
   "chat.markDone": "علامت‌گذاری به‌عنوان انجام‌شده",
   "chat.stop": "توقف",
   "chat.stopTurn": "توقف این نوبت",
@@ -3994,5 +4000,8 @@
   "watch.card.offerPaused": "{bot} متوقف است یا الان روی رایانه دیگری کار می‌کند.",
   "watch.card.offerNoAccount": "{app} دیگر متصل نیست. در برنامه‌ها وصلش کنید.",
   "watch.card.offerNoChat": "{bot} فقط در گفتگویی که تنها مال شماست به شما خبر می‌دهد. اول یکی شروع کنید.",
+  "watch.card.sendFrom": "از کدام نشانی بفرستم؟",
+  "watch.card.sendFromChosen": "در این گفتگو از {account} می‌فرستم.",
+  "watch.card.sendFromGone": "دیگر نمی‌توانم از {account} بفرستم.",
   "watch.card.offerUnchecked": "بررسی برنامه‌های شما ممکن نشد. یک دقیقه دیگر دوباره امتحان کنید."
 }

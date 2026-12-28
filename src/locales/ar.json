@@ -9287,6 +9287,8 @@
   "serverError.draftBlock.notHere": "هذه المسودة غير موجودة في هذه المحادثة.",
   "chat.emailDraft.title": "مسودة Gmail",
   "chat.emailDraft.sent": "أُرسلت من Gmail",
+  "chat.emailDraft.from": "من",
+  "chat.emailDraft.oldStays": "المسودة القديمة ما زالت في {account}. يمكنك حذفها هناك.",
   "chat.emailDraft.to": "إلى",
   "chat.emailDraft.cc": "نسخة",
   "chat.emailDraft.bcc": "نسخة مخفية",
@@ -11108,6 +11110,10 @@
   "serverError.emailDraft.unreadable": "لم يُبيّن Gmail محتوى هذه المسودة حاليًا، لذا لم يُحفظ شيء. حاول مرة أخرى بعد بضع دقائق.",
   "serverError.emailDraft.sendUnreadable": "لم يُبيّن Gmail محتوى هذه المسودة حاليًا، لذا لم يُرسَل شيء. حاول مجددًا بعد بضع دقائق.",
   "serverError.emailDraft.sendUnknown": "لم يستجب Gmail لطلب الإرسال، لذا ربما أُرسلت الرسالة. تحقّق من Gmail قبل المحاولة مجددًا.",
+  "serverError.emailDraft.moveFixed": "لا يمكن إرسال هذه المسودة إلا من {account}.",
+  "serverError.emailDraft.moveAttachment": "تحتوي هذه المسودة على مرفق، لذلك لا يمكن نقلها إلى عنوان آخر. ما زالت في {account}.",
+  "serverError.emailDraft.moveGone": "لم يعد بالإمكان إرسال هذه المسودة من ذلك العنوان. ما زالت في {account}.",
+  "serverError.emailDraft.moveUnknown": "تعذّر نقل المسودة. ما زالت في {account}.",
   "serverError.emailDraft.htmlUnsendable": "تحتوي هذه المسودة على نص بتنسيق HTML، ولا يمكن للبطاقة مطابقته مع نسخة Gmail. افتحها في Gmail لإرسالها.",
   "serverError.chat.busyVersion": "المحادثة قيد العمل — أوقفها قبل التبديل بين الإصدارات",
   "serverError.chat.notLatestStep": "يمكن إعادة تنفيذ الخطوة الأخيرة فقط",
@@ -15151,5 +15157,8 @@
   "watch.card.offerPaused": "{bot} متوقف مؤقتًا أو يعمل الآن على جهاز آخر.",
   "watch.card.offerNoAccount": "لم يعد {app} متصلًا. أعد توصيله من التطبيقات.",
   "watch.card.offerNoChat": "لا يخبرك {bot} إلا في محادثة خاصة بك وحدك. ابدأ واحدة أولًا.",
+  "watch.card.sendFrom": "من أي عنوان أرسل؟",
+  "watch.card.sendFromChosen": "في هذه الدردشة أرسل من {account}.",
+  "watch.card.sendFromGone": "لم يعد بإمكاني الإرسال من {account}.",
   "watch.card.offerUnchecked": "تعذّر التحقق من تطبيقاتك. حاول مرة أخرى بعد دقيقة."
 }

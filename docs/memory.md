@@ -163,6 +163,9 @@ prepared. Nothing goes out until the person presses **Send**.
     sender. For a followed email it ends that one follow. **Not now** ends the message and nothing else.
   - **Don't** on the line "I'll tell you when they answer." ends every follow of that bot in that chat (`POST /api/threads/<chat>/app-follows/<id>/stop`).
   - Outlook has no Send: its reply tool names no recipients, so it cannot be told who would get the answer.
+- **Which address an email goes from.** Also with the setting off. When the bot may send from several of the person's
+  email accounts, Gmail and Outlook together, it may not pick one itself: a new email it wants to send is refused, and the
+  chat asks once with a button per address ([how it is checked](verification/gmail-drafts.md#which-address-an-email-goes-from)).
 - **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
   30 days. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
 - **A move or a restored backup.** In a restored copy, and on a computer that goes on after its bots moved away,

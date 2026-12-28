@@ -18,6 +18,8 @@
   "settings.threads.saving": "Wird gespeichert …",
   "chat.emailDraft.title": "Gmail-Entwurf",
   "chat.emailDraft.sent": "Aus Gmail gesendet",
+  "chat.emailDraft.from": "Von",
+  "chat.emailDraft.oldStays": "Der alte Entwurf liegt noch in {account}. Du kannst ihn dort löschen.",
   "chat.emailDraft.to": "An",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -46,6 +48,10 @@
   "serverError.emailDraft.sendTooLarge": "Dieser Entwurf ist zu groß, um ihn hier zu prüfen. Es wurde nichts gesendet. Wähle „In Gmail öffnen“, um ihn zu prüfen und zu senden.",
   "serverError.emailDraft.sendUnreadable": "Gmail hat nicht gesagt, was dieser Entwurf jetzt enthält, darum wurde nichts gesendet. Versuch es in ein paar Minuten noch einmal.",
   "serverError.emailDraft.sendUnknown": "Gmail hat auf das Senden nicht geantwortet, darum kann die E-Mail rausgegangen sein. Prüfe Gmail, bevor du es noch einmal versuchst.",
+  "serverError.emailDraft.moveFixed": "Dieser Entwurf kann nur von {account} gesendet werden.",
+  "serverError.emailDraft.moveAttachment": "Dieser Entwurf hat einen Anhang und kann deshalb nicht zu einer anderen Adresse umziehen. Er liegt noch in {account}.",
+  "serverError.emailDraft.moveGone": "Dieser Entwurf kann nicht mehr von dieser Adresse gesendet werden. Er liegt noch in {account}.",
+  "serverError.emailDraft.moveUnknown": "Der Entwurf konnte nicht verschoben werden. Er liegt noch in {account}.",
   "serverError.emailDraft.htmlUnsendable": "Dieser Entwurf hat einen HTML-Text, den die Karte nicht mit Gmail abgleichen kann. Öffne ihn in Gmail, um ihn zu senden.",
   "voice.gemini.keyPlaceholder": "Google AI Studio API-Schlüssel einfügen",
   "voice.gemini.model": "Gemini-Sprachmodell",
@@ -6723,5 +6729,8 @@
   "watch.card.offerPaused": "{bot} ist pausiert oder arbeitet jetzt auf einem anderen Computer.",
   "watch.card.offerNoAccount": "{app} ist nicht mehr verbunden. Verbinde es in Apps.",
   "watch.card.offerNoChat": "{bot} meldet sich nur in einem Chat, der dir allein gehört. Beginne zuerst einen.",
+  "watch.card.sendFrom": "Von welcher Adresse soll ich senden?",
+  "watch.card.sendFromChosen": "In diesem Chat sende ich von {account}.",
+  "watch.card.sendFromGone": "Von {account} kann ich nicht mehr senden.",
   "watch.card.offerUnchecked": "Deine Apps ließen sich nicht prüfen. Versuch es in einer Minute noch einmal."
 }

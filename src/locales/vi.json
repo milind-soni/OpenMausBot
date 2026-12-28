@@ -19,6 +19,8 @@
   "serverError.draftBlock.notHere": "Bản nháp đó không có trong cuộc trò chuyện này.",
   "chat.emailDraft.title": "Thư nháp Gmail",
   "chat.emailDraft.sent": "Đã gửi từ Gmail",
+  "chat.emailDraft.from": "Từ",
+  "chat.emailDraft.oldStays": "Bản nháp cũ vẫn còn trong {account}. Bạn có thể xóa ở đó.",
   "chat.emailDraft.to": "Đến",
   "chat.emailDraft.cc": "Cc",
   "chat.emailDraft.bcc": "Bcc",
@@ -52,6 +54,10 @@
   "serverError.emailDraft.sendTooLarge": "Bản nháp quá lớn để kiểm tra tại đây. Chưa gửi gì cả. Chọn “Mở trong Gmail” để kiểm tra và gửi.",
   "serverError.emailDraft.sendUnreadable": "Gmail không cho biết thư nháp này hiện chứa gì, nên chưa gửi gì. Hãy thử lại sau vài phút.",
   "serverError.emailDraft.sendUnknown": "Gmail không phản hồi lệnh gửi, nên thư có thể đã đi. Hãy kiểm tra Gmail trước khi thử lại.",
+  "serverError.emailDraft.moveFixed": "Bản nháp này chỉ có thể gửi từ {account}.",
+  "serverError.emailDraft.moveAttachment": "Bản nháp này có tệp đính kèm nên không thể chuyển sang địa chỉ khác. Nó vẫn ở trong {account}.",
+  "serverError.emailDraft.moveGone": "Bản nháp này không thể gửi từ địa chỉ đó nữa. Nó vẫn ở trong {account}.",
+  "serverError.emailDraft.moveUnknown": "Không thể chuyển bản nháp. Nó vẫn ở trong {account}.",
   "serverError.emailDraft.htmlUnsendable": "Thư nháp này có nội dung HTML, thẻ không thể đối chiếu với bản trong Gmail. Hãy mở nó trong Gmail để gửi.",
   "voice.gemini.keyPlaceholder": "Dán khóa API Google AI Studio của bạn",
   "voice.gemini.model": "Mô hình giọng nói Gemini",
@@ -8195,5 +8201,8 @@
   "watch.card.offerPaused": "{bot} đang tạm dừng hoặc hiện làm việc trên máy tính khác.",
   "watch.card.offerNoAccount": "{app} không còn được kết nối. Hãy kết nối trong Ứng dụng.",
   "watch.card.offerNoChat": "{bot} chỉ báo cho bạn trong cuộc trò chuyện của riêng bạn. Hãy bắt đầu một cuộc trước.",
+  "watch.card.sendFrom": "Tôi nên gửi từ địa chỉ nào?",
+  "watch.card.sendFromChosen": "Trong cuộc trò chuyện này, tôi gửi từ {account}.",
+  "watch.card.sendFromGone": "Tôi không thể gửi từ {account} nữa.",
   "watch.card.offerUnchecked": "Không thể kiểm tra ứng dụng của bạn. Hãy thử lại sau một phút."
 }
