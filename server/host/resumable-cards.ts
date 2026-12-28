@@ -1,5 +1,7 @@
 import type { OptionCardData } from "../../shared/wire.ts";
+import type { Coordinator, HandoffView } from "../coordinator.ts";
 import type { Store } from "../store.ts";
+import { WAIT_CARD_CLOSED_REASON } from "./handoff-sent.ts";
 
 function decision(card: OptionCardData | undefined): { kind: string; request: { result?: unknown; resumed?: boolean } } | null {
   if (card?.teamSetupRequest) return { kind: "team setup decision", request: card.teamSetupRequest };
@@ -54,4 +56,18 @@ export function resumableCards(store: Pick<Store, "activePath">, threadId: strin
 export function anyCardLive(store: Pick<Store, "messagesFor">, threadId: string, ids: readonly string[]): boolean {
   const open = new Set(resumableCards({ activePath: (id) => store.messagesFor(id) as ReturnType<Store["activePath"]> }, threadId, 0).map((card) => card.id));
   return ids.some((id) => open.has(id));
+}
+
+/** Retires a card whose answer the bot got another way, and ends the turn that waited on it. That turn must be the
+ * person's own request with nothing handed on, while a later line of theirs runs: that line's turn has the conversation
+ * and goes on with the task. Any other turn hears only the card, so the card stays. */
+export function retireCard(store: Pick<Store, "messagesFor">, coordinator: Pick<Coordinator, "inThread" | "children" | "releaseParked">,
+  threadId: string, id: string, retire: () => void): void {
+  const open = coordinator.inThread(threadId, { open: true });
+  const theirs = (node: HandoffView) => node.parentId === undefined && node.sourceMessageId !== undefined;
+  const goesOn = open.some((node) => theirs(node) && (node.status === "source" || node.status === "running"));
+  const parked = open.filter((node) => node.status === "waiting" && node.cards?.includes(id));
+  if (parked.some((node) => !goesOn || !theirs(node) || coordinator.children(node.id).length > 0)) return;
+  retire();
+  for (const node of parked) if (!anyCardLive(store, threadId, node.cards ?? [])) coordinator.releaseParked(node.id, WAIT_CARD_CLOSED_REASON);
 }

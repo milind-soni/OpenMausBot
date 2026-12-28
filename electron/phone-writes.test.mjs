@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CREDENTIAL_PATCH } from "./credential-patch.mjs";
-import { isPhoneKeyPatch, isPhoneSettingsPatch, PHONE_KEYS, phoneBotPatchViolation, phoneKeyCredential, phoneWriteLists } from "./phone-writes.mjs";
+import { isPhoneKeyPatch, isPhoneSettingsPatch, isPlainPhoneSettings, PHONE_CONFIG, PHONE_KEYS, phoneBotPatchViolation, phoneKeyCredential, phoneWriteLists } from "./phone-writes.mjs";
 
 import { MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../server/config.ts";
 import { MAX_ATTACHMENTS_MAX_BYTES, MIN_ATTACHMENTS_MAX_BYTES } from "../server/config-switches.ts";
@@ -167,5 +167,26 @@ describe("AI behaviour from a paired phone", () => {
     expect(phoneKeyCredential({ decider: { customKey: "k" } })).toEqual({ name: "customDeciderKey", value: "k", options: undefined });
     expect(phoneKeyCredential({ decider: { key: "k", enabled: true } })).toBeNull();
     expect(isPhoneSettingsPatch({ decider: { enabled: true }, features: { continueAfterLimit: true } })).toBe(false);
+  });
+});
+
+describe("what a phone may save without an encrypted connection", () => {
+  it("is every listed setting but the ones that hold a key", () => {
+    // A new section belongs here only when a phone can read its value on the same connection anyway.
+    expect(Object.keys(PHONE_CONFIG).filter((section) => !PHONE_CONFIG[section].secret).sort()).toEqual([
+      "attachmentsMaxBytes", "automaticRecovery", "cacheKeepWarm", "computerName", "decider", "everyBotRules", "features", "hindsight", "imageGen",
+      "mcp", "newBotDefaults", "newBots", "privacy", "profile", "rooms", "teammateSkills", "threads", "tts", "videoGen",
+    ]);
+    expect(isPlainPhoneSettings({ features: { threadTabs: true } })).toBe(true);
+    expect(isPlainPhoneSettings({ opencodeGo: { providerKeys: { A_API_KEY: "a" } } })).toBe(false);
+  });
+
+  it("is never a key, nor a setting with one beside it", () => {
+    for (const path of Object.keys(PHONE_KEYS)) {
+      const [section, field] = path.split(".");
+      expect(isPlainPhoneSettings(nested(path, "k")), path).toBe(false);
+      expect(isPlainPhoneSettings({ features: { threadTabs: true }, ...nested(path, "k") }), path).toBe(false);
+      expect(isPlainPhoneSettings({ [section]: { enabled: true, [field]: "k" } }), path).toBe(false);
+    }
   });
 });

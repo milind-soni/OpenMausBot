@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
+import { messageFileDisposition } from "../message-file.ts";
 import { LONG_TEXT } from "../testing/slow-stream.ts";
 import { createPlaceProxy, frameForBot, listenPlacePort, parsePlaceSession, placedPath, placedRequest, relayFrames, type PlaceProxy } from "./place-proxy.ts";
 
@@ -375,6 +376,21 @@ describe("what the fix round closed", () => {
       expect(headers.get("x-content-type-options"), type).toBe("nosniff");
       expect(headers.get("content-security-policy"), type).toBe("sandbox; default-src 'none'");
     }
+  });
+
+  it("keeps the name of a file My Cloud serves when it is outside ASCII, and nothing else from its header", async () => {
+    const disposition = async (upstream: string) => {
+      answerWith = (_req, res) => void res.writeHead(200, { "content-type": "application/pdf", "content-disposition": upstream }).end("%PDF");
+      const answer = await ask("/api/threads/cloud%3At1/messages/m1/file", { method: "POST", body: JSON.stringify({ path: "/data/x" }) });
+      await answer.arrayBuffer();
+      return answer.headers.get("content-disposition");
+    };
+    for (const name of ["売上報告.pdf", "Résumé (final).pdf"]) expect(await disposition(messageFileDisposition(name)), name).toBe(messageFileDisposition(name));
+    for (const broken of ["a b<c>.pdf", "bad%ZZ.pdf", "bad%FF.pdf"]) expect(await disposition(`attachment; filename="x.pdf"; filename*=UTF-8''${broken}`), broken).toBe("attachment; filename=\"x.pdf\"");
+    // A name that spells a header parameter is still only a name.
+    const posing = "report; filename*=UTF-8''evil.exe; x.pdf";
+    expect(await disposition(messageFileDisposition(posing))).toBe("attachment; filename=\"report\"; filename*=UTF-8''report%3B%20filename%2A%3DUTF-8%27%27evil.exe%3B%20x.pdf");
+    expect(await disposition(`attachment; filename="${posing}"`)).not.toContain("evil.exe;");
   });
 
   it("answers neither a paired phone nor a shared server's loopback, and a header My Cloud's token can't match is a plain refusal", async () => {
