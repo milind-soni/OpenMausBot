@@ -1,0 +1,58 @@
+// @vitest-environment happy-dom
+import {act,createElement} from "react";
+import {createRoot} from "react-dom/client";
+import {afterAll,afterEach,expect,it,vi} from "vitest";
+import {TeachResult} from "./TeachResult";
+const api=vi.hoisted(()=>vi.fn());
+vi.mock("@/state/api",()=>({api}));
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+afterAll(()=>vi.unstubAllGlobals());
+const node=document.createElement("div");
+let root:ReturnType<typeof createRoot>;
+const origin={kind:"work",threadId:"thread",groupId:"g",deliveryAt:22} as const;
+const preview={draft:{when:"Screening",doThis:"Use direct buyers",reason:"Exclude agencies"},audience:{kind:"room",groupId:"g"},canApply:false,status:"preview",warnings:["redacted"]};
+async function click(label:string) {
+  const button=[...node.querySelectorAll("button")].find(b=>b.textContent===label);
+  expect(button).toBeDefined();
+  await act(async()=>button!.click());
+}
+async function mount(){
+  root=createRoot(node);
+  await act(async()=>root.render(createElement(TeachResult,{origin,feedback:"Avoid Alice's leads"})));
+}
+afterEach(async()=>{await act(async()=>root?.unmount());api.mockReset()});
+it("shows only the sanitized preview for confirmation, then submits a suggestion once",async()=>{
+  api.mockResolvedValueOnce({id:"job",revision:1}).mockResolvedValueOnce(preview).mockResolvedValueOnce({...preview,id:"lesson",status:"suggested"});
+  await mount();
+  await click("Use for future work");
+  await click("Preview rule");
+  expect(node.textContent).not.toContain("Alice");
+  expect(node.textContent).toContain("Use direct buyers");
+  await click("Suggest a rule");
+  expect(JSON.parse(api.mock.calls[2][1].body).input).toMatchObject({shared:true,mode:"save",deliveryAt:22,draft:preview.draft});
+  expect(node.textContent).toContain("Suggestion saved");
+});
+it("preserves the existing return when saving fails",async()=>{
+  api.mockRejectedValueOnce({status:409});
+  await mount();
+  await click("Use for future work");
+  await click("Preview rule");
+  expect(node.textContent).toContain("Feedback was sent");
+  expect(api).toHaveBeenCalledTimes(1);
+});
+it("opens a saved draft after reloading without sharing the source feedback",async()=>{
+  api.mockResolvedValueOnce({id:"job",revision:1,lessons:[{...preview,id:"saved",status:"suggested"}]});
+  await mount();
+  await click("Use for future work");
+  await click("Saved drafts");
+  await click("Use direct buyers");
+  expect(node.textContent).toContain("Suggestion saved");
+  expect(api).toHaveBeenCalledTimes(1);
+});
+it("keeps a one-time answer entirely local",async()=>{
+  root=createRoot(node);
+  await act(async()=>root.render(createElement(TeachResult,{origin:{kind:"message",botId:"b",threadId:"t",messageId:"m"},answer:"Draft"})));
+  await click("Just this time");
+  expect(node.querySelector("textarea")?.value).toBe("Draft");
+  expect(api).not.toHaveBeenCalled();
+});

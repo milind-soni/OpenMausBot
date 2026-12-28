@@ -1,0 +1,97 @@
+import { useRef, useState } from "react";
+import type { LessonInput, LessonView, RuleDraft, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
+import { t } from "@/lib/i18n";
+import { copyText } from "@/lib/copy-text";
+import { openWorkflow, workflowPost } from "@/lib/workflows";
+
+type Props = {origin:WorkflowOrigin;feedback?:string;answer?:string;onClose?:()=>void};
+const option="rounded-lg px-3 py-2 text-[13px] font-medium hover:bg-raised disabled:opacity-50";
+const field="mt-1 block w-full rounded-lg border border-hairline bg-inset px-3 py-2 text-[14px] text-ink";
+const fields=["when","doThis","except","reason"] as const;
+export function TeachResult({origin,feedback,answer,onClose}:Props) {
+  const work=origin.kind==="work";
+  const [open,setOpen]=useState(!work);
+  const [view,setView]=useState<WorkflowView>();
+  const [draft,setDraft]=useState<RuleDraft>({when:t("lesson.defaultWhen"),doThis:feedback??"",reason:feedback?t("lesson.defaultReason"):""});
+  const [history,setHistory]=useState(false);
+  const [lesson,setLesson]=useState<LessonView>();
+  const [replacement,setReplacement]=useState<string>();
+  const [notice,setNotice]=useState("");
+  const [busy,setBusy]=useState(false);
+  const request=useRef<{key:string;id:string}|undefined>(undefined);
+  const locked=useRef(false);
+  const close=()=>{setHistory(false);setLesson(undefined);setView(undefined);setNotice("");setOpen(false);onClose?.()};
+  async function submit(mode:"preview"|"save"|"discard") {
+    setHistory(false);
+    if (locked.current) return;
+    locked.current=true;
+    setBusy(true);
+    setNotice("");
+    try {
+      const bound=view??await openWorkflow(origin);
+      setView(bound);
+      const input:LessonInput|{lessonId:string}=mode==="discard"?{lessonId:lesson!.id!}:{
+        draft,mode,...(origin.kind==="work"?{deliveryAt:origin.deliveryAt,shared:mode==="save"}:{}),
+      };
+      const key=JSON.stringify(input);
+      if(request.current?.key!==key) request.current={key,id:crypto.randomUUID()};
+      const saved=await workflowPost<LessonView>("/"+bound.id+"/"+(mode==="discard"?"discard-lesson":"lessons"),{
+        expectedRevision:bound.revision,requestId:request.current.id,input,
+      });
+      request.current=undefined;
+      setDraft(saved.draft);
+      setLesson(saved);
+      if (saved.status==="discarded") setView(undefined);
+    } catch (error) {
+      const status=(error as {status?:number}).status;
+      if(status===403 || status===404){close();return}
+      if(status===409) {setView(undefined);setLesson(undefined);request.current=undefined}
+      setNotice(t(work?"lesson.returned":status===409?"lesson.stale":"lesson.failed"));
+    } finally {locked.current=false;setBusy(false)}
+  }
+  if(!open) return <button type="button" className={option} onClick={()=>setOpen(true)}>{t("lesson.future")}</button>;
+  return <section className="my-2 min-w-0 space-y-2 rounded-xl border border-hairline p-3 text-[13px] text-ink-secondary"
+    aria-label={t("lesson.teach")} onKeyDown={e=>{if(e.key==="Escape" && !e.nativeEvent.isComposing){e.stopPropagation();close()}}}>
+    <div className="flex items-center justify-between gap-2">
+      <strong className="font-medium text-ink">{t(work?"lesson.future":"lesson.teach")}</strong>
+      <button type="button" className={option} onClick={close}>{t("lesson.close")}</button>
+    </div>
+    {replacement!==undefined ? <>
+      <label>{t("lesson.replacement")}<textarea className={field} dir="auto" rows={5} value={replacement} onChange={e=>setReplacement(e.target.value)} /></label>
+      <button type="button" className={option} disabled={!replacement.trim()} onClick={async()=>setNotice(t(await copyText(replacement)==="copied"?"lesson.copied":"lesson.failed"))}>{t("lesson.copy")}</button>
+    </> : lesson?.status==="discarded" ? <p>{t("lesson.discarded")}</p> : <>
+      <p>{t(work?"lesson.room":"lesson.private")}</p>
+      {!lesson ? <fieldset disabled={busy} className="min-w-0 space-y-2">
+        <button type="button" className={option} onClick={async()=>{
+          setBusy(true);
+          try {
+            setView(await openWorkflow(origin));
+            setHistory(true);
+          } catch {setNotice(t("lesson.failed"))}
+          finally {setBusy(false)}
+        }}>{t("lesson.earlier")}</button>
+        {history && <div>{view?.lessons?.length ? view.lessons.map(saved=><button key={saved.id} type="button" className={option}
+          onClick={()=>{setLesson(saved);setDraft(saved.draft);setHistory(false)}}>{saved.draft.doThis}</button>) : t("lesson.none")}</div>}
+        {fields.map(key=><label className="block" key={key}>{t(`lesson.${key}`)}
+          <textarea rows={key==="doThis"?2:1} dir="auto" className={field} maxLength={2000} value={draft[key]??""}
+            onChange={event=>setDraft({...draft,[key]:event.target.value})}/>
+        </label>)}
+        <button type="button" className={option} disabled={!draft.when.trim()||!draft.reason.trim()||!draft.doThis.trim()} onClick={()=>void submit("preview")}>{t("lesson.preview")}</button>
+        {answer && <button type="button" className={option} onClick={()=>setReplacement(answer)}>{t("lesson.once")}</button>}
+      </fieldset> : <>
+        {lesson.warnings.includes("redacted") && <p>{t("lesson.redacted")}</p>}
+        <dl className="space-y-1">{fields.map(key=>lesson.draft[key] && <div key={key}>
+          <dt>{t(`lesson.${key}`)}</dt><dd dir="auto" className="whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{lesson.draft[key]}</dd>
+        </div>)}</dl>
+        {lesson.status==="preview" ? <>
+          <button type="button" className={option} disabled={busy} onClick={()=>setLesson(undefined)}>{t("lesson.edit")}</button>
+          <button type="button" className={option} disabled={busy} onClick={()=>void submit("save")}>{t(work&&!lesson.canApply?"lesson.suggest":"lesson.save")}</button>
+        </> : <>
+          <p>{t(lesson.status==="suggested"?"lesson.suggested":"lesson.saved")}</p>
+          {lesson.id && <button type="button" className={option} disabled={busy} onClick={()=>void submit("discard")}>{t("lesson.discard")}</button>}
+        </>}
+      </>}
+    </>}
+    <p role="status">{busy?t("workflow.saving"):notice}</p>
+  </section>;
+}

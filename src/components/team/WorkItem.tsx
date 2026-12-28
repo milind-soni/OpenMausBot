@@ -1,3 +1,4 @@
+import { TeachResult } from "@/components/workflows/TeachResult";
 import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -106,6 +107,7 @@ export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { i
       <div className="px-[9px]">
         <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
             {item.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: item.groupId, threadId: item.threadId }} updatedAt={item.updatedAt} /> : null}
+            {changes && last?.feedback && <TeachResult key={item.threadId+last.at} origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}} feedback={last.feedback} />}
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
         {item.details && <div className="mt-4"><WorkText text={item.details} /></div>}
       </div>

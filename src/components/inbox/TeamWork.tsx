@@ -1,3 +1,4 @@
+import { TeachResult } from "@/components/workflows/TeachResult";
 import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useRef, useState } from "react";
 import { closeInbox, readInboxLine, selectInboxWork, type TeamWorkView } from "@/state/inbox";
@@ -180,6 +181,7 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
           <div>
             <h3 dir="auto" className="text-[18px] font-semibold leading-snug">{selected.title}</h3>
             {selected.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: selected.groupId, threadId: selected.threadId }} updatedAt={selected.updatedAt} /> : null}
+            {changes && last?.feedback && <TeachResult key={selected.threadId+last.at} origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}} feedback={last.feedback} />}
             <p className="mt-1 text-[13px] text-ink-secondary">{[
               !personalReview && !changes && status(selected),
               !last && t("home.by", { name: selected.createdBy.name }),
