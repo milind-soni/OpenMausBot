@@ -164,6 +164,21 @@ export interface JobFact {
   text:string;at?:number;section?:string;document?:string;canCorrect:boolean;canForget:boolean;
 }
 export interface JobContext extends JobChoice {
+  authorities?:AuthorityResult[];
   always:JobFact[];previous:WorkflowResult[];lessons:JobFact[];truncated:boolean;memoryOff:boolean;
 }
 export type JobMemoryChange={id:string;revision:string;action:"correct"|"forget";text?:string};
+
+export interface AuthorityCandidate {
+  id:string; revision:string; value:string; source:string; at?:number;
+}
+export interface AuthorityResult {
+  field:string; status:"resolved"|"missing"|"disputed"|"expired";
+  candidates:AuthorityCandidate[]; steps:string[]; version:string;
+  winner?:string; scope?:"once"|"job"|"department"|"policy"; expiresAt?:number;
+  canEdit:boolean; canDepartment:boolean; canUndo:boolean; canFlag:boolean; flagged?:boolean;
+}
+export interface SourceChange {
+  field:string; version:string; action:"resolve"|"clear"|"flag";
+  scope?:"once"|"job"|"department"; id?:string; revision?:string; expiresAt?:number;
+}
