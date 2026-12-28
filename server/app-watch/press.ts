@@ -65,6 +65,9 @@ export function createPresses(ctx: Context, { sent, unfollow }: { sent(botId: st
   const placeOf = ({ botId, threadId }: Card, { app, accountId }: CardRow): Place => ({ botId, threadId, app, accountId });
   const messageOf = (card: Card) => store.messagesFor(card.threadId).find((message) => message.watchCard === card.id);
 
+  // The one a server stopped in may have gone out. Known from the start, as a press may come before `recover`.
+  for (const row of state.get().cards.flatMap((card) => card.rows)) if (row.claim === "calling") lastSent.set(talkOf(row, row.subjectId!), { at: ctx.now() });
+
   function change(id: string, next: (row: CardRow, index: number) => CardRow): void {
     ctx.change((data) => ({ ...data, cards: data.cards.map((card) => (card.id === id ? { ...card, rows: card.rows.map(next) } : card)) }));
   }

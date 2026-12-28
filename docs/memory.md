@@ -122,7 +122,9 @@ while it is off nothing is followed, read or asked of a model.
 - **How an answer is found.** By the connected-apps service's new-email event, and by a check once an hour that finds
   what no event told of. With a Composio key of the person's own there are no events, so only the check does.
 - **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
-  owner's Rules allow every read. An email whose account cannot be told is not followed.
+  owner's Rules allow every read. An email whose account cannot be told is not followed. Mail counts as the person's own
+  when their account sent it or it comes from the account's main address. Their other addresses only never get an answer:
+  a website's form may write from them, and that is news.
 - **The buttons** (`press.ts`). Only the owner or an admin can press them.
   - **Send** sends what the server saved with the message, in the same conversation, from the account the email came in.
     Who gets it comes only from the headers of that email (of a follow-up: from the bot's own email), read again at the
@@ -131,10 +133,11 @@ while it is off nothing is followed, read or asked of a model.
     Access and Rules that forbid it do, also right before the call.
   - Gmail quotes the last email of the conversation below the answer, and the card says so. So Send works only while the
     email the card is about is that last one: any newer one, from the person, a bot or anybody else and also an automatic
-    one, means that nothing is sent. The person's Gmail signature is not added, since the card does not show it.
+    one, means that nothing is sent. A long conversation is read to its end; when any of it may be missing, nothing is
+    sent. The person's Gmail signature is not added, since the card does not show it.
   - One press sends at most once, and Sends in one conversation run one after the other. The claim is saved before the call, so a second press, another device or a restart
     sends nothing. Only an error that is surely a refusal from before sending keeps Send. After any other the card
-    says that it may have gone out, and has no Send.
+    says that it may have gone out, and has no Send. The same after a restart in the middle of a call.
   - **Change it** starts a turn that knows the email and the prepared answer, and asks what to change. The new version
     comes as an email draft card.
   - **Not useful** gives the model that decides an example of what the person does not want to hear of. It blocks no

@@ -109,7 +109,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
 export class ToolAnswerError extends Error {}
-/** The whole call answered so, which says nothing sure about the one tool in it. */
+/** The whole call answered so without the tool's own failure, which says nothing sure about that tool. */
 export class BatchAnswerError extends ToolAnswerError {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 export class ShortenedAnswerError extends Error {}
@@ -142,21 +142,24 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
   const result = record(frame.result);
   const parts = Array.isArray(result?.content) ? result.content : [];
   const text = parts.map(record).find((part) => typeof part?.text === "string")?.text as string | undefined;
+  let json: unknown;
+  let readable = text !== undefined;
+  try {
+    json = JSON.parse(text ?? "");
+  } catch {
+    readable = false;
+  }
+  const body = record(json), results = record(body?.data)?.results;
+  const response = Array.isArray(results) ? record(results.map(record).find((item) => item?.tool_slug === slug)?.response) : undefined;
+  // First, as the service also says a tool's own failure at the top, for the whole call.
+  if (response?.successful === false) throw new ToolAnswerError(String(response.error ?? `${slug} failed`).slice(0, 300));
   if (result?.isError === true) throw new Error(text?.slice(0, 300) || `${slug} failed`);
   if (text === undefined) throw new Error(`${slug}: the answer had no text`);
-  let body: Record<string, unknown> | undefined;
-  try {
-    body = record(JSON.parse(text));
-  } catch {
-    throw new Error(`${slug}: the answer was not JSON`);
-  }
+  if (!readable) throw new Error(`${slug}: the answer was not JSON`);
   if (!body) throw new Error(`${slug}: the answer was not an object`);
   if (body.successful === false) throw new BatchAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
-  const results = record(body.data)?.results;
   if (Array.isArray(results)) {
-    const response = record(results.map(record).find((item) => item?.tool_slug === slug)?.response);
     if (!response) throw new Error(`${slug}: missing from the answer`);
-    if (response.successful === false) throw new ToolAnswerError(String(response.error ?? `${slug} failed`).slice(0, 300));
     if (!("data" in response)) {
       if ("data_preview" in response) throw new ShortenedAnswerError(`${slug}: the answer was too large and came back shortened; ask for fewer`);
       throw new Error(`${slug}: the answer had no data`);
@@ -336,8 +339,9 @@ function gmailText(item: Record<string, unknown> | undefined): string {
   return gmailPartText(payload, "text/plain") || gmailPartText(payload, "text/html") || (typeof item?.messageText === "string" ? item.messageText : "");
 }
 
-/** A whole message; `body` is "" when it has no text, such as a picture alone, and `headers` is empty when the answer named none. */
-export interface WholeMail { body: string; headers: unknown[] }
+/** A whole message; `body` is "" when it has no text, such as a picture alone, and `headers` is empty when the answer named none.
+ *  `sent`: this account sent it. */
+export interface WholeMail { body: string; headers: unknown[]; sent?: true }
 
 export function gmailMailFromData(data: unknown): WholeMail {
   const top = record(data);
@@ -347,6 +351,7 @@ export function gmailMailFromData(data: unknown): WholeMail {
   return {
     body: gmailText(item),
     headers: Array.isArray(headers) ? headers : [],
+    ...(Array.isArray(item?.labelIds) && item.labelIds.includes("SENT") ? { sent: true } : {}),
   };
 }
 
@@ -430,13 +435,15 @@ export function outlookMailFromData(data: unknown): WholeMail {
   return { body: typeof content === "string" ? content : "", headers: Array.isArray(item?.internetMessageHeaders) ? item.internetMessageHeaders : [] };
 }
 
+function threadMail(raw: unknown): ThreadMail | null {
+  const header = emailHeader(raw), item = record(raw), labels: unknown[] = Array.isArray(item?.labelIds) ? item.labelIds : [], headers = record(item?.payload)?.headers;
+  return header && { ...header, ...(labels.includes("SENT") ? { sent: true } : {}), ...(labels.includes("DRAFT") ? { draft: true } : {}), ...(Array.isArray(headers) ? { headers } : {}) };
+}
+
 export function threadMailFromData(data: unknown): ThreadMail[] {
   const list = listIn(data, ["messages"]);
   if (!list) throw new Error("the Gmail thread had no message list");
-  const messages = list.flatMap((raw): ThreadMail[] => {
-    const header = emailHeader(raw), item = record(raw), labels: unknown[] = Array.isArray(item?.labelIds) ? item.labelIds : [], headers = record(item?.payload)?.headers;
-    return header ? [{ ...header, ...(labels.includes("SENT") ? { sent: true } : {}), ...(labels.includes("DRAFT") ? { draft: true } : {}), ...(Array.isArray(headers) ? { headers } : {}) }] : [];
-  });
+  const messages = list.flatMap((raw) => threadMail(raw) ?? []);
   if (list.length > 0 && messages.length === 0) throw new Error("none of the thread's messages could be read");
   return messages;
 }
@@ -535,7 +542,7 @@ export interface MailWatchSession extends MailBodySession {
   gmailMail(messageId: string): Promise<WholeMail | null>;
   /** Null only when Gmail says the message is gone. */
   replyHeaders(messageId: string): Promise<ReplyHeaders | null>;
-  /** The thread's messages; of one too long to come back at once, those since `sinceMs`, `whole` when that is all of them. */
+  /** The thread's messages; of one too large to come back, those since `sinceMs`. `whole`: nothing of that is known to be missing. */
   gmailThread(threadId: string, sinceMs: number): Promise<{ messages: ThreadMail[]; whole: boolean }>;
   /** One Outlook folder between two times, newest first; `more` when there may be more than that. */
   outlookFolder(folder: "inbox" | "sentitems", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
@@ -555,6 +562,10 @@ export interface ConnectedReads {
 const GMAIL_PAGE = 20;
 const GMAIL_PAGE_MIN = 5;
 const GMAIL_PAGES = 6;
+// Ids alone are small, so Gmail's own limit fits.
+const GMAIL_IDS_PAGE = 500;
+const THREAD_PAGES = 20;
+const THREAD_READS_AT_ONCE = 4;
 
 /** The account lookup one multi-request read keeps for all its requests. */
 type AccountPin = { accounts?: Promise<AppAccounts> };
@@ -652,10 +663,10 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       throw new SourceError("googlecalendar", `${slug}: too many pages to read completely`);
     }
 
-    async function gmailSearch(folder: "in:inbox" | "in:sent" | "-in:drafts", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
+    async function gmailInbox(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
       requireFinite("gmail", sinceMs, untilMs ?? 0);
       // Gmail leaves out the second `before:` names.
-      const query = `${folder} after:${seconds(sinceMs)}${untilMs === undefined ? "" : ` before:${seconds(untilMs) + 1}`}${folder === "in:inbox" ? " -category:promotions -category:social" : ""}`;
+      const query = `in:inbox after:${seconds(sinceMs)}${untilMs === undefined ? "" : ` before:${seconds(untilMs) + 1}`} -category:promotions -category:social`;
       const found: EmailHeader[] = [];
       let page: string | undefined;
       let size = GMAIL_PAGE;
@@ -677,6 +688,44 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       }
       const newest = [...new Map(found.map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
       return { emails: newest.slice(0, limit), more: newest.length > limit || page !== undefined };
+    }
+
+    /** The messages of a thread the service cannot give, since `sinceMs`. A list with details leaves out what it could not
+     *  read without a word, so everything's ids are listed and the thread's own messages are read one by one. */
+    async function largeThread(threadId: string, sinceMs: number, pin: AccountPin): Promise<{ messages: ThreadMail[]; whole: boolean }> {
+      requireFinite("gmail", sinceMs);
+      const ids = new Set<string>();
+      let page: string | undefined, size = GMAIL_IDS_PAGE, whole = true;
+      for (let pages = 0; pages < THREAD_PAGES;) {
+        const data = await call(GMAIL_FETCH_TOOL, {
+          user_id: "me", query: `in:anywhere -in:drafts after:${seconds(sinceMs)}`, include_spam_trash: true, ids_only: true, max_results: size, ...(page ? { page_token: page } : {}),
+        }, { shortened: size > GMAIL_PAGE_MIN, pin });
+        if (data === SHORTENED) {
+          size = Math.max(GMAIL_PAGE_MIN, Math.floor(size / 2));
+          continue;
+        }
+        pages++;
+        const list = listIn(data, ["messages"]);
+        if (!list) throw new SourceError("gmail", "the Gmail answer had no message list");
+        for (const item of list.map(record)) {
+          const id = messageId(item);
+          if (!id || typeof item?.threadId !== "string") whole = false;
+          else if (item.threadId === threadId) ids.add(id);
+        }
+        page = nextPageOf(data);
+        if (!page) break;
+      }
+      const messages = await inParallel([...ids], THREAD_READS_AT_ONCE, async (id) => {
+        try {
+          const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "metadata" }, { gone: messageGone, pin });
+          if (data === GONE) return null;
+          const top = record(data), message = threadMail(record(top?.message) ?? record(top?.response_data) ?? top);
+          if (message) return message;
+        } catch { /* Known to be missing. */ }
+        whole = false;
+        return null;
+      });
+      return { messages: messages.filter((message) => message !== null), whole: whole && !page };
     }
 
     async function outlookFolder(folder: "inbox" | "sentitems", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
@@ -719,7 +768,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         });
         return perCalendar.flat();
       },
-      emails: (sinceMs, limit, untilMs) => gmailSearch("in:inbox", sinceMs, limit, untilMs),
+      emails: gmailInbox,
       async message(id) {
         const data = await call(GMAIL_MESSAGE_TOOL, { user_id: "me", message_id: id, format: "metadata" }, { gone: messageGone });
         return data === GONE ? null : parsed("gmail", () => messageFromData(data));
@@ -737,14 +786,24 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         return data === GONE ? null : parsed("gmail", () => replyHeadersFromData(data));
       },
       async gmailThread(threadId, sinceMs) {
-        const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId }, { shortened: true });
-        if (data !== SHORTENED) {
-          const messages = parsed("gmail", () => threadMailFromData(data));
-          return { messages, whole: messages.length === listIn(data, ["messages"])!.length };
+        const found = new Map<string, ThreadMail>(), seen = new Set<string>(), pin: AccountPin = {};
+        let whole = true;
+        for (let page: string | undefined; ;) {
+          let data: unknown;
+          try {
+            data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId, ...(page ? { page_token: page } : {}) }, { shortened: true, pin });
+            if (data === SHORTENED) return await largeThread(threadId, sinceMs, pin);
+            const messages = parsed("gmail", () => threadMailFromData(data));
+            whole &&= messages.length === listIn(data, ["messages"])!.length;
+            for (const message of messages) found.set(message.id, message);
+          } catch (error) {
+            if (!page) throw error;
+            return { messages: [...found.values()], whole: false };
+          }
+          page = nextPageOf(data);
+          if (!page || seen.has(page) || seen.size === THREAD_PAGES) return { messages: [...found.values()], whole: whole && !page };
+          seen.add(page);
         }
-        const [all, sent] = await Promise.all((["-in:drafts", "in:sent"] as const).map((folder) => gmailSearch(folder, sinceMs, GMAIL_PAGE * GMAIL_PAGES)));
-        const found = new Map<string, ThreadMail>([...all!.emails, ...sent!.emails.map((email): ThreadMail => ({ ...email, sent: true }))].map((email) => [email.id, email]));
-        return { messages: [...found.values()].filter((email) => email.threadId === threadId), whole: !all!.more && !sent!.more };
       },
       async thread(threadId) {
         const data = await call(GMAIL_THREAD_TOOL, { user_id: "me", thread_id: threadId });

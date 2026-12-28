@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-  addressEntries, BatchAnswerError, calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, outlookMessageFromData, outlookMessagesFromData, profileFromData, SourceError, threadFromData, toolData,
+  addressEntries, BatchAnswerError, calendarsFromData, createConnectedReads, emailsFromData, eventsFromData, messageFromData, outlookMessageFromData, outlookMessagesFromData, profileFromData, SourceError, threadFromData, ToolAnswerError, toolData,
 } from "./connected-reads.ts";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(`./testing/fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -348,6 +348,17 @@ describe("a check's reads", () => {
     const answer = (body: unknown) => () => toolData("T", { result: { content: [{ type: "text", text: JSON.stringify(body) }] } });
     expect(answer({ successful: false, error: "no" })).toThrow(BatchAnswerError);
     expect(answer({ successful: true, data: { results: [{ tool_slug: "T", response: { successful: false, error: "no" } }] } })).not.toThrow(BatchAnswerError);
+    // As a call with one tool really comes back: the failure of the tool is said at the top as well.
+    const failed = { successful: false, error: "1 of 1 tools failed", data: { results: [{ tool_slug: "T", response: { successful: false, error: "Invalid thread" } }] } };
+    for (const isError of [false, true]) {
+      const thrown = (() => { try { return toolData("T", { result: { isError, content: [{ type: "text", text: JSON.stringify(failed) }] } }); } catch (error) { return error; } })();
+      expect(thrown).toMatchObject({ message: "Invalid thread" });
+      expect(thrown).toBeInstanceOf(ToolAnswerError);
+      expect(thrown).not.toBeInstanceOf(BatchAnswerError);
+    }
+    // An error of the whole call that the tool's own result does not explain covers it too.
+    expect(answer({ successful: false, error: "no", data: { results: [{ tool_slug: "T", response: { successful: true, data: {} } }] } })).toThrow(BatchAnswerError);
+    expect(() => toolData("T", { result: { isError: true, content: [{ type: "text", text: "down" }] } })).toThrow("down");
   });
 
   it("does not take a thread with a message it cannot read for whole", async () => {
@@ -369,19 +380,77 @@ describe("a check's reads", () => {
     expect(frames.at(-1)!.args).not.toHaveProperty("received_date_time_le");
   });
 
-  it("says which messages of a thread are drafts or sent, with their headers, and looks for one too long to come back whole in the whole mailbox", async () => {
-    let long = false;
+  it("says which messages of a thread are drafts or sent, with their headers", async () => {
     const headers = [{ name: "Auto-Submitted", value: "auto-replied" }];
-    const { deps, frames } = relay({
-      GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => (long ? { successful: true, data_preview: {} }
-        : { successful: true, data: { messages: [{ messageId: "a", labelIds: ["SENT"], sender: "me@x.test", payload: { headers } }, { messageId: "b", labelIds: ["DRAFT"], sender: "me@x.test" }] } }),
-      GMAIL_FETCH_EMAILS: ({ query }: Record<string, unknown>) => ({ successful: true, data: { messages: [...(String(query).startsWith("in:sent") ? [] : [{ messageId: "archived", threadId: "t1" }]), { messageId: "s1", threadId: "t1" }, { messageId: "s2", threadId: "t2" }] } }),
+    const { deps } = relay({
+      GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ successful: true, data: { messages: [{ messageId: "a", labelIds: ["SENT"], sender: "me@x.test", payload: { headers } }, { messageId: "b", labelIds: ["DRAFT"], sender: "me@x.test" }] } }),
     });
-    const session = createConnectedReads(deps).session();
-    const facts = async () => { const { messages, whole } = await session.gmailThread("t1", 9_000); return [messages.map(({ id, sent, draft, headers: found }) => [id, sent, draft, found]), whole]; };
-    expect(await facts()).toEqual([[["a", true, undefined, headers], ["b", undefined, true, undefined]], true]);
-    long = true;
-    expect(await facts()).toEqual([[["archived", undefined, undefined, undefined], ["s1", true, undefined, undefined]], true]);
-    expect(frames.slice(-2).map((frame) => frame.args!.query).sort()).toEqual(["-in:drafts after:9", "in:sent after:9"]);
+    const { messages, whole } = await createConnectedReads(deps).session().gmailThread("t1", 9_000);
+    expect([messages.map(({ id, sent, draft, headers: found }) => [id, sent, draft, found]), whole]).toEqual([[["a", true, undefined, headers], ["b", undefined, true, undefined]], true]);
+  });
+
+  describe("a long Gmail thread", () => {
+    type Answer = ReturnType<Parameters<typeof relay>[0][string]>;
+    const page = (ids: string[], next?: string): Answer => ({ successful: true, data: { messages: ids.map((messageId) => ({ messageId, threadId: "t1" })), ...(next ? { nextPageToken: next } : {}) } });
+    async function thread(pages: (token: unknown) => Answer) {
+      const { deps, frames } = relay({ GMAIL_FETCH_MESSAGE_BY_THREAD_ID: ({ page_token: token }) => pages(token) });
+      const { messages, whole } = await createConnectedReads(deps).session("b", { gmail: "ca_1" }).gmailThread("t1", 9_000);
+      return { ids: messages.map((one) => one.id), whole, asked: frames.filter((frame) => frame.slug).map((frame) => frame.args!.page_token) };
+    }
+
+    it("is read page by page to its end", async () => {
+      expect(await thread((token) => (token === undefined ? page(["a", "b"], "2") : token === "2" ? page([], "3") : page(["b", "c"])))).toEqual({ ids: ["a", "b", "c"], whole: true, asked: [undefined, "2", "3"] });
+    });
+
+    it.each<[string, (token: unknown) => Answer]>([
+      ["a page failed", (token) => (token ? { successful: false, error: "503" } : page(["a"], "2"))],
+      ["a page came without its messages", (token) => (token ? { successful: true, data: {} } : page(["a"], "2"))],
+      ["a page repeats", () => page(["a"], "2")],
+      ["there is no end", (token) => page(["a"], `${Number(token ?? 0) + 1}`)],
+    ])("is not whole when %s", async (_what, pages) => {
+      const { ids, whole, asked } = await thread(pages);
+      expect([ids, whole]).toEqual([["a"], false]);
+      expect(asked.length).toBeLessThan(50);
+    });
+
+    it("fails when nothing of it could be read", async () => {
+      await expect(thread(() => ({ successful: false, error: "503" }))).rejects.toThrow("503");
+    });
+
+    /** One the service cannot give, in a mailbox with this many other messages since. */
+    async function large(others: number, more: { messages?: unknown[]; message?: (id: unknown) => Answer; size?: number } = {}) {
+      const box = [...Array.from({ length: others }, (_, i) => ({ messageId: `o${i}`, threadId: "t2" })), { messageId: "new", threadId: "t1" }, { messageId: "spam", threadId: "t1" }, ...more.messages ?? []];
+      const { deps, frames } = relay({
+        GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ successful: true, data_preview: {} }),
+        GMAIL_FETCH_EMAILS: ({ page_token: token, max_results: size }) => {
+          if (Number(size) > (more.size ?? 500)) return { successful: true, data_preview: {} };
+          const from = Number(token ?? 0), to = from + Number(size);
+          return { successful: true, data: { messages: box.slice(from, to), ...(to < box.length ? { nextPageToken: String(to) } : {}) } };
+        },
+        GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: ({ message_id: id }) => more.message?.(id) ?? { successful: true, data: { messageId: id, threadId: "t1", labelIds: [id === "spam" ? "SPAM" : "SENT"], sender: "a@x.test" } },
+      });
+      const { messages, whole } = await createConnectedReads(deps).session("b", { gmail: "ca_1" }).gmailThread("t1", 9_000);
+      return { found: messages.map(({ id, sent }) => [id, sent]), whole, frames };
+    }
+
+    it("that is too large to come back is looked up in the whole mailbox, Spam and Trash too, however much came since", async () => {
+      const { found, whole, frames } = await large(1_300);
+      expect([found, whole]).toEqual([[["new", true], ["spam", undefined]], true]);
+      const lists = frames.filter((frame) => frame.slug === "GMAIL_FETCH_EMAILS");
+      expect(lists).toHaveLength(3);
+      // Only a list of ids is sure to leave nothing out.
+      expect(lists[0]!.args).toMatchObject({ query: "in:anywhere -in:drafts after:9", ids_only: true, include_spam_trash: true });
+      expect(frames.at(-1)!.args).toMatchObject({ format: "metadata" });
+      expect((await large(1_300, { size: 200 })).whole).toBe(true);
+    });
+
+    it.each<[string, Parameters<typeof large>]>([
+      ["a listed message has no id", [0, { messages: [{ threadId: "t1" }] }]],
+      ["a listed message does not say its conversation", [0, { messages: [{ messageId: "x" }] }]],
+      ["one of its messages cannot be read", [0, { message: (id) => (id === "spam" ? { successful: false, error: "503" } : undefined!) }]],
+      ["more came since than can be looked through", [50_000]],
+    ])("that is too large to come back is not whole when %s", async (_what, given) => {
+      expect((await large(...given)).whole).toBe(false);
+    });
   });
 });

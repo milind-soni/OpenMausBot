@@ -23,8 +23,9 @@ export const MAX_CARDS = 100;
 export const MAX_NOT_USEFUL = 20;
 
 /** Something that happened in any app. `subjectId`: the conversation, pull request or payment it is about. `bulk`
- *  (sent to many) and `automatic` (an autoresponder's answer) are absent when the event does not say. */
-export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean }
+ *  (sent to many), `automatic` (an autoresponder's answer) and `sent` (by the person's own account) are absent when the
+ *  event does not say. */
+export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean; sent?: boolean }
 /** `notUseful`: what the person was told of and did not want, in the other side's own words. */
 export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number }
 /** `itemId`: the bot's own newest message in it. */
@@ -119,12 +120,13 @@ export interface WatchedApp {
   sender(app: string): Sender | null;
   /** How a bot leaves a changed answer for the person to send, for its prompt. */
   redraft(app: string): string;
-  /** The person's own addresses or logins, lower case, the one it sends from first. `whole`: there are no others. */
+  /** The person's own addresses or logins, lower case, the account's main one first: the others only say who gets
+   *  something, not who wrote it. `whole`: there are no others. */
   own(reads: AppReads, app: string): Promise<{ own: string[]; whole: boolean }>;
-  /** Whether this address or login is one of `own`. */
+  /** Whether what goes to this address or login goes to the person, one of `own`. It does not tell who wrote something. */
   mine(who: string, own: readonly string[]): boolean;
   /** The whole item as text, and what the event may not have said about it. Null when it is gone. */
-  read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean } | null>;
+  read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean; sent?: boolean } | null>;
   /** What was written in a conversation since `since`, and perhaps before, without drafts and the person's own automatic
    *  answers. `whole`: nothing since then is missing. */
   conversation(reads: AppReads, about: Pick<Happening, "app" | "accountId" | "subjectId">, since: number, own: readonly string[], round?: Round): Promise<{ said: Said[]; whole: boolean }>;

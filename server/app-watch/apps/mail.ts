@@ -1,5 +1,5 @@
 import { GMAIL_APP, GMAIL_NEW_MESSAGE } from "../../../shared/app-triggers.ts";
-import { addressesOf, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders, type ThreadMail } from "../../connected-reads.ts";
+import { addressesOf, addressIn, GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL, OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL, type EmailHeader, type ReplyHeaders } from "../../connected-reads.ts";
 import { bodyText } from "../../email-code.ts";
 import { automatedSender } from "../../host/check-plan.ts";
 import { clip } from "../../host/text-clip.ts";
@@ -60,10 +60,11 @@ export function replyRecipients({ from, replyTo, to, cc }: ReplyHeaders, own: re
   return people && { ...people, ...(asked.length && asked.join() !== sender.join() ? { replyTo: asked.join(", ") } : {}) };
 }
 
-const isMine = (message: ThreadMail, own: readonly string[]) => message.sent === true || isOneOf(addressIn(message.from), own);
+/** Whether the person's account wrote it. Their other addresses do not tell: a website's form may send from them. */
+const isMine = ({ from, sent }: { from: string; sent?: boolean }, own: readonly string[]) => sent === true || isOneOf(addressIn(from), own.slice(0, 1));
 
 /** An error that names one of these may have come after the email went out, whatever else it says. */
-const UNSURE = /time[ds]?[ -]?out|deadline|gateway|\b5\d\d\b|internal|unavailable|network|hang up|abort|\breset\b|ECONN/i;
+const UNSURE = /\b(?:sent|delivered|queued|accepted|created|successfully|but)\b|time[ds]?[ -]?out|deadline|gateway|\b5\d\d\b|internal|unavailable|network|hang up|abort|\breset\b|ECONN/i;
 const REFUSED = /\b(?:401|403|429)\b|\binvalid[ _](?:argument|request|parameter|value|thread|recipient|to header|cc header)|requested entity was not found|\bthread\b.*\bnot found|\binsufficient (?:permission|authentication scope)|\bpermission[ _]denied\b/i;
 
 const gmailSender: Sender = {
@@ -128,7 +129,7 @@ export const mail: WatchedApp = {
     const { conversationId, messageId } = mailIds(data);
     if (!messageId) return null;
     const preview = record(data.preview);
-    const headers = record(data.payload)?.headers;
+    const headers = record(data.payload)?.headers, labels = data.label_ids ?? data.labelIds;
     const sentAt = Date.parse(flat(data.message_timestamp ?? data.messageTimestamp));
     return {
       eventId: event.id, app, accountId,
@@ -139,11 +140,12 @@ export const mail: WatchedApp = {
       preview: clip(flat(preview?.body ?? data.snippet ?? data.message_text), PREVIEW_MAX),
       at: Number.isFinite(sentAt) ? sentAt : event.receivedAt,
       ...(Array.isArray(headers) && headers.length ? mailFacts(headers) : {}),
+      ...(Array.isArray(labels) && labels.includes("SENT") ? { sent: true } : {}),
     };
   },
   neverNews(happening, own, followed) {
     const from = addressIn(happening.from);
-    if (isOneOf(from, own)) return true;
+    if (isMine(happening, own)) return true;
     if (!BOUNCE_SENDER.test(from) && answersItself(happening)) return true;
     // A list or no-reply sender in a followed conversation can be the answer, or the bounce.
     return !followed && (happening.bulk === true || automatedSender(happening.from));
@@ -176,7 +178,7 @@ export const mail: WatchedApp = {
   mine: isOneOf,
   async read(reads, { app, itemId }) {
     const whole = await (app === GMAIL_APP ? reads.gmailMail(itemId) : reads.outlookMail(itemId));
-    return whole && { body: bodyText(whole.body), ...(whole.headers.length ? mailFacts(whole.headers) : {}) };
+    return whole && { body: bodyText(whole.body), ...(whole.headers.length ? mailFacts(whole.headers) : {}), ...(whole.sent ? { sent: true } : {}) };
   },
   async conversation(reads, { app, accountId, subjectId }, since, own, round = { since, lists: new Map() }) {
     const said = (email: EmailHeader, mine: boolean, headers: readonly unknown[] = []) => ({ happening: { ...listed(email, app, accountId), subjectId, ...(headers.length ? mailFacts(headers) : {}) }, mine });

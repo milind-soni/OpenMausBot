@@ -85,6 +85,14 @@ describe("the mail app", () => {
     expect(mail.neverNews(happening({ from: "me@x.com" }), ["Me@X.com"], true)).toBe(true);
   });
 
+  it("neverNews: another of the person's addresses is news, as a website's form may send from it, unless the account itself sent it", () => {
+    const own = ["me@x.com", "sales@x.com"], form = happening({ from: "Shop <sales@x.com>", title: "Web form: new customer" });
+    expect(mail.neverNews(form, own)).toBe(false);
+    expect(mail.neverNews({ ...form, sent: true }, own)).toBe(true);
+    expect(event({ message_id: "m1", label_ids: ["SENT", "INBOX"] })).toMatchObject({ sent: true });
+    expect(event({ message_id: "m1", label_ids: ["INBOX"] })).not.toHaveProperty("sent");
+  });
+
   it("neverNews: without headers, only a subject an autoresponder writes by itself", () => {
     for (const title of ["Automatic reply: Offer", "Automatische Antwort: Offer", "Réponse automatique : Offer", "Respuesta automática: Offer", "Resposta automática: Offer", "Risposta automatica: Offer"]) {
       expect(mail.neverNews(happening({ title }), []), title).toBe(true);
@@ -113,6 +121,7 @@ describe("the mail app", () => {
     const list = [{ name: "List-Id", value: "<news>" }];
     expect(await mail.read(reads({ gmailMail: async () => ({ body: "<p>Hi <b>you</b></p>", headers: list }) }), happening())).toMatchObject({ body: expect.stringMatching(/Hi\s+you/), bulk: true, automatic: false });
     expect(await mail.read(reads({ outlookMail: async () => ({ body: "Hi", headers: [] }) }), happening({ app: "outlook" }))).toEqual({ body: "Hi" });
+    expect(await mail.read(reads({ gmailMail: async () => ({ body: "Hi", headers: [], sent: true }) }), happening())).toEqual({ body: "Hi", sent: true });
     expect(await mail.read(reads({ gmailMail: async () => null }), happening())).toBeNull();
   });
 
@@ -129,6 +138,13 @@ describe("the mail app", () => {
     expect(await heard({ gmailThread: async () => ({ messages, whole: true }) })).toEqual({ said: ["a", "me b", "me d", "f"], whole: true });
     const { said } = await mail.conversation(reads({ gmailThread: async () => ({ messages, whole: true }) }), about("gmail"), 0, []);
     expect(said[0]!.happening).toEqual({ eventId: "check:a", ...about("gmail"), itemId: "a", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello", at: 5, bulk: false, automatic: false });
+  });
+
+  it("takes a mail from another of the person's addresses for theirs only when the account sent it", async () => {
+    const messages = [talk("form", { from: "Shop <sales@x.com>" }), talk("answer", { from: "sales@x.com", sent: true })], own = ["me@x.com", "sales@x.com"];
+    const session = reads({ gmailThread: async () => ({ messages, whole: true }) });
+    expect((await mail.conversation(session, about("gmail"), 0, own)).said.map((one) => one.mine)).toEqual([false, true]);
+    expect((await mail.sender("gmail")!.delivered(session, "t1", 0, own)).list.map((one) => one.mine)).toEqual([false, true]);
   });
 
   it("reads the headers of the person's own message when the thread came without them", async () => {
@@ -204,7 +220,7 @@ describe("who an answer goes to", () => {
   it("only what is surely refused before sending counts as refused", () => {
     const { refused } = mail.sender("gmail")!;
     for (const text of ["Invalid thread_id value", "400 INVALID_ARGUMENT", "Invalid argument: to", "Requested entity was not found.", "Thread abc not found", "403 Forbidden", "HTTP 401", "Error code: 429, rate limit", "Insufficient Permission", "PERMISSION_DENIED"]) expect(refused(text), text).toBe(true);
-    for (const text of ["Request timed out (504)", "500 Internal error", "Bad gateway: 403 from upstream", "Something went wrong", "", "socket hang up", "429 but the deadline was exceeded", "id 14290 failed"]) expect(refused(text), text).toBe(false);
+    for (const text of ["Request timed out (504)", "500 Internal error", "Bad gateway: 403 from upstream", "Something went wrong", "", "socket hang up", "429 but the deadline was exceeded", "id 14290 failed", "Message sent, but reading it back failed: 403", "The email was delivered. Labels: 403 Forbidden", "Reply created (id 9) but 401 on refresh", "Successfully queued; 429"]) expect(refused(text), text).toBe(false);
   });
 
   it("is nobody when an address cannot be read, none is left, or there are too many to show", () => {

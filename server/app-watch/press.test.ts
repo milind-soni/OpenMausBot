@@ -151,6 +151,39 @@ describe("Send", () => {
     expect([w.sends, last(), w.buttons(CHAT)]).toEqual([[], note, []]);
   });
 
+  it("a mail from another of the person's addresses that they did not send is no answer of theirs", async () => {
+    w.aliases = ["sales@x.com"];
+    await told();
+    w.time("10:20");
+    w.mail("Web form", { threadId: "t1", from: "Shop <sales@x.com>" });
+    await send();
+    expect([w.sends, last()]).toEqual([[], SINCE]);
+  });
+
+  describe.each([["comes in pages", { threadPage: 2 }], ["is too large to come back, in a busy mailbox", { large: true }]])("a conversation that %s", (_how, more) => {
+    beforeEach(() => { Object.assign(w, more); });
+    const older = () => { for (let i = 0; i < 5; i += 1) w.mail("Before", { threadId: "t1", at: at("09:00") + i }); };
+    const others = () => { for (let i = 0; i < 1_200; i += 1) w.mail("Other", { threadId: "t9" }); };
+
+    it("is not answered once anything newer is there", async () => {
+      await told();
+      older();
+      w.time("10:20");
+      w.mail("Private", { threadId: "t1", from: "Bo <bo@x.com>" });
+      others();
+      await send();
+      expect([w.sends, last()]).toEqual([[], SINCE]);
+    });
+
+    it("is answered when nothing newer is there", async () => {
+      older();
+      await told();
+      others();
+      await send();
+      expect([w.sends.length, last()]).toEqual([1, "Sent"]);
+    });
+  });
+
   it("a draft in the conversation does not stop it", async () => {
     await told();
     w.mail("Re: Offer", { threadId: "t1", from: ME, folder: "drafts", at: Date.now() + 1_000 });
@@ -322,6 +355,21 @@ describe("Send", () => {
     await w.until("10:20");
     await send();
     expect(w.sends).toHaveLength(2);
+  });
+
+  it.each([["before anything else ran", false], ["later", true]])("a server that stopped during the call does not send the other message, pressed %s", async (_when, ran) => {
+    await twins();
+    w.lag = true;
+    w.onSend = () => new Promise(() => {});
+    await send();
+    const first = w.cards(CHAT)[0]!.id;
+    w.restart();
+    if (ran) {
+      void w.engine.tick();
+      await w.settle();
+    }
+    await send();
+    expect([w.sends.length, said(first)]).toEqual([1, UNCHECKED]);
   });
 
   it("a message that could not be changed after the Send is put right later", async () => {

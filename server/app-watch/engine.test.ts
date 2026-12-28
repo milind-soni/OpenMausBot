@@ -174,6 +174,17 @@ describe("a reply to an email a bot sent", () => {
 });
 
 describe("what is read before the AI", () => {
+  it("is told when a website's form sent it from another of the person's addresses, but not when the person did", async () => {
+    w.aliases = ["sales@x.com"];
+    w.watcher();
+    for (const [i, bare] of [false, true].entries()) {
+      w.arrive(`Web form ${i}`, { from: "Shop <sales@x.com>" });
+      w.event(w.mail(`Offer ${i}`, { from: "sales@x.com", folder: "sent" }), { bare });
+      await w.seconds(10);
+    }
+    expect(w.said("mailer-main").map((text) => text.split("\n")[0])).toEqual(["About Web form 0", "About Web form 1"]);
+  });
+
   it("is the whole mail, and a newsletter whose event came without headers never reaches the AI", async () => {
     w.watcher();
     w.event(w.mail("Weekly news", { headers: [{ name: "List-Unsubscribe", value: "<x>" }] }), { bare: true });

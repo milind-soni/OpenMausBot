@@ -48,6 +48,8 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     /** What Gmail got to send, and what happens just before each of those calls goes out. */
     replies: [] as { account?: string; arguments: Record<string, unknown> }[],
     beforeSend: () => {},
+    /** Gmail's own error to a send, which the service also says for the whole call. */
+    refuses: undefined as string | undefined,
     prompts: [] as string[],
     notify: vi.fn(),
     changed: vi.fn(),
@@ -86,6 +88,10 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
         w.replies.push({ account: tool.account, arguments: tool.arguments });
       }
       if (tool) w.calls.push({ slug: tool.tool_slug, account: tool.account });
+      if (tool?.tool_slug === "GMAIL_REPLY_TO_THREAD" && w.refuses) {
+        const said = JSON.stringify({ successful: false, error: "1 of 1 tools failed", data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: false, data: {}, error: w.refuses } }] } });
+        return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { isError: true, content: [{ type: "text", text: said }] } })) };
+      }
       const text = tool && JSON.stringify({ successful: true, data: { results: [{ index: 0, tool_slug: tool.tool_slug, response: { successful: true, data: answers[tool.tool_slug] } }] } });
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
@@ -353,6 +359,15 @@ describe("the Send of an answer a bot prepared", () => {
     expect(w.replies).toEqual([{ account: "ca_2", arguments: { user_id: "me", thread_id: "t1", recipient_email: "dana@x.com", extra_recipients: ["eve@x.com"], cc: [], message_body: "Thank you, Dana.", is_html: false, include_signature: false, timezone: "UTC" } }]);
     expect(w.follows().at(-1)).toMatchObject({ accountId: "ca_2", threadId: thread, subjectId: "t1" });
     expect(labels()).toEqual([]);
+  });
+
+  it.each([["403 Forbidden", "refused it, so nothing was sent", true], ["Message sent, but reading it back failed: 403", "It may have gone out", false]])("Gmail's own answer %s is taken as it is", async (error, line, again) => {
+    const w = await answered();
+    w.refuses = error;
+    press(w);
+    await vi.waitFor(() => { expect(w.host.working()).toBe(false); });
+    expect(JSON.stringify(card().widget)).toContain(line);
+    expect(labels().includes("Send")).toBe(again);
   });
 
   const lost: [string, () => void][] = [

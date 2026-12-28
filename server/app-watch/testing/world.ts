@@ -7,7 +7,7 @@ import { vi } from "vitest";
 
 import { OwnedFile } from "../../atomic.ts";
 import { prepareWidgetPress } from "../../chat-widgets.ts";
-import type { EmailHeader, ReplyHeaders } from "../../connected-reads.ts";
+import { createConnectedReads, type EmailHeader, type ReplyHeaders } from "../../connected-reads.ts";
 import type { RequestAuth } from "../../request-auth.ts";
 import type { SideJobTextOptions } from "../../side-jobs.ts";
 import type { BotRecord, Message, TaskRecord } from "../../store.ts";
@@ -30,6 +30,7 @@ type Kind = "decide" | "write" | "quiet";
 
 /** Berlin's clock in December 2026; the 28th is a Monday. */
 export const at = (local: string) => Date.parse(`${local.includes("T") ? local : `2026-12-28T${local}`}:00+01:00`);
+const labels = ({ folder }: Mail) => (folder === "drafts" ? ["DRAFT"] : folder === "archive" ? [] : [folder.toUpperCase()]);
 const kindOf = (prompt: string): Kind => (prompt.includes('{"decisions"') ? "decide" : prompt.includes('{"followUps"') ? "quiet" : "write");
 /** The titles a decide prompt lists, in its order. */
 export const askedAbout = (prompt: string) => [...prompt.matchAll(/^Item \d+\nFrom: .*\nTitle: (.*)$/gm)].map((match) => match[1]!);
@@ -83,6 +84,9 @@ export function world(options: { start?: string; zone?: string } = {}) {
     lag: false,
     /** Other addresses the person sends from. */
     aliases: [] as string[],
+    /** How many messages of a conversation come at once, and whether it is too large for the service to give at all. */
+    threadPage: Infinity,
+    large: false,
     /** Every page of a list says that there is more. */
     crowded: false,
     verdict: (_title: string): Verdict => "now",
@@ -136,7 +140,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     event(mail: Mail, { accountId = "ca_1", bare = false, eventId = `e-${mail.id}` } = {}) {
       w.engine.receive({ botId: "any", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", accountId, config: {}, conversations: null }, {
         id: eventId, receivedAt: Date.now(),
-        data: { message_id: mail.id, thread_id: mail.threadId, sender: mail.from, subject: mail.subject, message_text: mail.body.slice(0, 200), message_timestamp: new Date(mail.at).toISOString(), ...(bare ? {} : { payload: { headers: mail.headers } }) },
+        data: { message_id: mail.id, thread_id: mail.threadId, sender: mail.from, subject: mail.subject, message_text: mail.body.slice(0, 200), message_timestamp: new Date(mail.at).toISOString(), ...(bare ? {} : { label_ids: labels(mail), payload: { headers: mail.headers } }) },
       });
     },
     arrive(subject: string, more: Partial<Mail> = {}, accountId = "ca_1") {
@@ -221,9 +225,26 @@ export function world(options: { start?: string; zone?: string } = {}) {
   };
 
   const header = (mail: Mail): EmailHeader => ({ id: mail.id, threadId: mail.threadId, at: mail.at, from: mail.from, subject: mail.subject, preview: mail.body.slice(0, 200) });
+  /** Gmail's own answers about a conversation, for the real reads. */
+  function gmail(box: Mail[], slug: string, args: Record<string, unknown>): Record<string, unknown> {
+    const full = (mail: Mail) => ({ messageId: mail.id, threadId: mail.threadId, messageTimestamp: new Date(mail.at).toISOString(), sender: mail.from, subject: mail.subject, preview: { body: mail.body.slice(0, 200) }, labelIds: labels(mail), payload: { headers: mail.headers } });
+    const from = Number(args.page_token ?? 0);
+    const page = (all: Mail[], size: number, show: (mail: Mail) => unknown) => ({ successful: true, data: { messages: all.slice(from, from + size).map(show), ...(from + size < all.length ? { nextPageToken: String(from + size) } : {}) } });
+    if (slug === "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID") return { successful: true, data: full(box.find((mail) => mail.id === args.message_id)!) };
+    if (slug === "GMAIL_FETCH_EMAILS") return page(box.filter((mail) => mail.folder !== "drafts" && mail.at >= Number(/after:(\d+)/.exec(String(args.query))![1]) * SECOND).sort((a, b) => b.at - a.at), Number(args.max_results), ({ id, threadId }) => ({ messageId: id, threadId }));
+    if (w.large) return { successful: true, data_preview: {} };
+    const thread = box.filter((mail) => mail.threadId === args.thread_id);
+    if (!w.down.has("older mail")) return page(thread, w.threadPage, full);
+    return from ? { successful: false, error: "503" } : { successful: true, data: { messages: thread.map(full), nextPageToken: "1" } };
+  }
   function readsOf(accountId: string): AppReads {
     const box = () => mailboxes.get(accountId) ?? [];
-    const read = async <T>(name: string, answer: () => T): Promise<T> => {
+    const session = createConnectedReads({ relay: async (payload) => {
+      const { id, params } = payload as { id?: string; params?: { arguments?: { tools: { tool_slug: string; arguments: Record<string, unknown> }[] } } }, tool = params?.arguments?.tools[0];
+      const text = tool && JSON.stringify({ successful: true, data: { results: [{ tool_slug: tool.tool_slug, response: gmail(box(), tool.tool_slug, tool.arguments) }] } });
+      return { status: 200, bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id, result: text ? { content: [{ type: "text", text }] } : {} })) };
+    } }).session("b", { gmail: accountId });
+    const read = async <T>(name: string, answer: () => T | Promise<T>): Promise<T> => {
       w.reads.push(`${accountId} ${name}`);
       await w.onRead(name);
       if (w.down.has(name) || w.down.has(accountId)) throw new Error(`${name} is down`);
@@ -235,17 +256,14 @@ export function world(options: { start?: string; zone?: string } = {}) {
     };
     const whole = (id: string) => {
       const mail = box().find((one) => one.id === id);
-      return mail ? { body: mail.body, headers: mail.headers } : null;
+      return mail ? { body: mail.body, headers: mail.headers, ...(mail.folder === "sent" ? { sent: true as const } : {}) } : null;
     };
     return {
       address: () => read("address", () => ME),
       sendAs: () => read("aliases", () => w.aliases),
       gmailMail: (id: string) => read("mail", () => whole(id)),
       outlookMail: (id: string) => read("mail", () => whole(id)),
-      gmailThread: (threadId: string) => read("thread", () => ({
-        whole: !w.down.has("older mail"),
-        messages: box().filter((mail) => mail.threadId === threadId).map((mail) => ({ ...header(mail), headers: mail.headers, ...(mail.folder === "drafts" ? { draft: true as const } : mail.folder === "sent" ? { sent: true as const } : {}) })),
-      })),
+      gmailThread: (threadId: string, since: number) => read("thread", () => session.gmailThread(threadId, since)),
       replyHeaders: (id: string) => read("headers", () => {
         const mail = box().find((one) => one.id === id);
         return mail ? { from: mail.from, to: [ME], cc: [], subject: mail.subject, ...mail.people } : null;

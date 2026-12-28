@@ -60,7 +60,7 @@ const stateSchema: z.ZodType<WatchData> = z.object({
   items: z.array(z.object({
     happening: z.object({
       eventId: z.string(), app: z.string(), accountId: z.string(), itemId: z.string(), subjectId: z.string(), from: z.string(), title: z.string(), preview: z.string(),
-      at: z.number(), bulk: z.boolean().optional(), automatic: z.boolean().optional(),
+      at: z.number(), bulk: z.boolean().optional(), automatic: z.boolean().optional(), sent: z.boolean().optional(),
     }),
     stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
   })),
