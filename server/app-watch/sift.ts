@@ -9,7 +9,8 @@ export function listenerFor(state: WatchData, happening: Happening): Listener | 
   const open = state.followed.filter((one) => same(one) && !one.closed && happening.at - one.startedAt <= FOLLOW_MS);
   const newest = (rows: Followed[]) => rows.sort((a, b) => b.startedAt - a.startedAt)[0];
   const followed = newest(open.filter((one) => one.subjectId === happening.subjectId))
-    ?? newest(open.filter((one) => one.subjectId === undefined && watchedApp(happening.app)?.answers?.(happening, one)));
+    // Known risk: without an id this trusts the sender's address, which can be forged.
+    ?? newest(open.filter((one) => one.subjectId === undefined && happening.at >= one.startedAt && watchedApp(happening.app)?.answers?.(happening, one)));
   if (followed) return { followed };
   const watch = state.watches.find((one) => same(one) && one.state === "on");
   return watch ? { watch } : null;

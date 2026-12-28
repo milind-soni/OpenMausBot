@@ -34,6 +34,17 @@ describe("listenerFor", () => {
     expect(listenerFor(data([], [sent]), { ...reply, accountId: "ca_2" })).toBeNull();
   });
 
+  it("without a conversation id, mail older than the bot's email is not its answer", () => {
+    const sent = followed({ subjectId: undefined });
+    expect(listenerFor(data([], [sent]), happening({ at: sent.startedAt - 1 }))).toBeNull();
+    expect(listenerFor(data([], [sent]), happening({ at: sent.startedAt }))).toEqual({ followed: sent });
+    expect(listenerFor(data([], [followed()]), happening({ at: 0 }))).toEqual({ followed: followed() });
+  });
+
+  it("blank subjects do not match each other", () => {
+    expect(listenerFor(data([], [followed({ subjectId: undefined, title: "" })]), happening({ title: "Re: " }))).toBeNull();
+  });
+
   it("does not guess by subject when the conversation is known to be another", () => {
     expect(listenerFor(data([], [followed()]), happening({ subjectId: "t2" }))).toBeNull();
   });

@@ -1,30 +1,32 @@
-// app-watch.json: what each bot watches, the conversations bots follow, the events already handled and the day's AI calls.
 import { readFileSync, renameSync } from "node:fs";
 import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
-import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Followed, type Watch } from "./types.ts";
+import { FOLLOW_MS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Followed, type Happening, type Watch } from "./types.ts";
 
 export interface WatchData {
   version: 1;
   watches: Watch[];
   followed: Followed[];
-  /** Item ids, oldest first. */
+  /** `seenKey`s of handled items, oldest first. */
   seen: string[];
   /** AI calls by bot, on `day` in the person's time zone. */
   counts: Record<string, { day: string; decide: number; write: number }>;
 }
 
+type SeenItem = Pick<Happening, "app" | "accountId" | "itemId">;
+export const seenKey = ({ app, accountId, itemId }: SeenItem): string => JSON.stringify([app, accountId, itemId]);
+
 export interface WatchState {
   get(): WatchData;
-  /** Saves `next`. When it gives a second bot an account one already watches, nothing is saved and that bot's id is
+  /** Saves `next`, and throws when it cannot, leaving what `get` returns as it was. When it gives a second bot an account one already watches, nothing is saved and that bot's id is
    *  returned. */
   set(next: WatchData): string | undefined;
   forgetBot(botId: string): void;
   forgetThread(threadId: string): void;
-  /** Whether this item was handled before; from now on it was. */
-  seen(itemId: string): boolean;
+  /** Whether this item was handled. Mark it by adding its `seenKey` to `seen` in the `set` that stores the outcome. */
+  seen(item: SeenItem): boolean;
   /** Counts one more call and returns how many that makes on `day`. */
   count(botId: string, kind: "decide" | "write", day: string): number;
 }
@@ -93,12 +95,10 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   }
 
   function save(next: WatchData): void {
-    state = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), seen: keepNewest(next.seen, MAX_SEEN) });
-    try {
-      disk?.write(textOf(state));
-    } catch (error) {
-      console.warn(`app watch: could not save ${file}: ${message(error)}`);
-    }
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), seen: keepNewest(next.seen, MAX_SEEN) });
+    if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
+    disk.write(textOf(saved));
+    state = saved;
   }
 
   const forget = (gone: (row: { botId: string; threadId: string }) => boolean, counts = state.counts) =>
@@ -116,11 +116,7 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
       forget((one) => one.botId === botId, counts);
     },
     forgetThread: (threadId) => forget((one) => one.threadId === threadId),
-    seen(itemId) {
-      if (state.seen.includes(itemId)) return true;
-      save({ ...state, seen: [...state.seen, itemId] });
-      return false;
-    },
+    seen: (item) => state.seen.includes(seenKey(item)),
     count(botId, kind, day) {
       const today = state.counts[botId]?.day === day ? state.counts[botId] : { day, decide: 0, write: 0 };
       const next = { ...today, [kind]: today[kind] + 1 };

@@ -39,11 +39,38 @@ describe("sentMailFrom", () => {
       { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "a@x.com" } },
       { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "b@x.com" } },
     );
-    const bytes = answer({ successful: false, data: { results: [
+    const bytes = answer({ successful: false, error: "1 out of 2 tools failed", data: { results: [
       { tool_slug: "GMAIL_SEND_EMAIL", response: { successful: false, error: "bad address" } },
       { tool_slug: "GMAIL_SEND_EMAIL", response: ok({ threadId: "t2" }) },
     ] } });
     expect(sentMailFrom(calls, bytes, 7).map((one) => one.to)).toEqual([["b@x.com"]]);
+  });
+
+  const two = () => batch(
+    { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "a@x.com" } },
+    { tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "b@x.com" } },
+  );
+  const indexed = (...items: [index: number | undefined, thread: string][]) => answer({ successful: true, data: { results: items.map(([index, threadId]) => ({ tool_slug: "GMAIL_SEND_EMAIL", index, response: ok({ threadId }) })) } });
+
+  it("pairs a reordered answer by index, and a short one only by index", () => {
+    const pairs = (bytes: Uint8Array) => sentMailFrom(two(), bytes, 7).map((one) => [one.to[0], one.conversationId]);
+    expect(pairs(indexed([1, "tb"], [0, "ta"]))).toEqual([["a@x.com", "ta"], ["b@x.com", "tb"]]);
+    expect(pairs(indexed([1, "tb"]))).toEqual([["b@x.com", "tb"]]);
+    expect(pairs(indexed([undefined, "tb"]))).toEqual([]);
+  });
+
+  it("counts a send only when the app says it succeeded", () => {
+    const send = connectorCallsIn("GMAIL_SEND_EMAIL", { recipient_email: "a@x.com" });
+    for (const body of [{ data: { threadId: "t" } }, { successful: true, error: "quota", data: { threadId: "t" } }]) {
+      expect(sentMailFrom(send, answer(body), 7)).toEqual([]);
+    }
+    const one = batch({ tool_slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "a@x.com" } });
+    const item = { tool_slug: "GMAIL_SEND_EMAIL", response: ok({ threadId: "t" }) };
+    for (const broken of [{ ...item, response: { data: {} } }, { ...item, error: "quota" }, { ...item, response: { ...item.response, error: "quota" } }]) {
+      expect(sentMailFrom(one, answer({ successful: true, data: { results: [broken] } }), 7)).toEqual([]);
+    }
+    expect(sentMailFrom(one, answer({ successful: false, error: "quota", data: { results: [item] } }), 7)).toEqual([]);
+    expect(sentMailFrom(one, answer({ successful: true, error: "", data: { results: [{ ...item, error: null }] } }), 7)).toHaveLength(1);
   });
 
   it("skips a result that is not the call's own", () => {

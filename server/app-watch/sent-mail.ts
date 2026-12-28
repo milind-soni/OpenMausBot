@@ -23,26 +23,31 @@ export function mailIds(data: unknown): { conversationId?: string; messageId?: s
   return { conversationId: first("threadId", "thread_id", "conversationId", "conversation_id"), messageId: first("id", "message_id", "messageId") };
 }
 
-/** The bare addresses in recipient fields, each a string (commas outside quotes separate) or a list. */
 const addressesIn = (...fields: unknown[]): string[] => [...new Set(fields.flat()
   .flatMap((value) => (typeof value === "string" ? value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/) : []))
   .map(addressIn).filter(Boolean))];
 
-/** The answer to each call, in the calls' order; undefined where the app refused it or the answer is not its own. */
 function answersTo(calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): unknown[] {
   const result = record(parseMcpResponse(new TextDecoder().decode(bytes), id)?.result);
   const part = (Array.isArray(result?.content) ? result.content : []).map(record).find((one) => typeof one?.text === "string");
   const body = record(JSON.parse(String(part?.text)));
-  const results = record(body?.data)?.results;
-  if (Array.isArray(results)) {
-    // A batch that partly failed says so at the top, so only each item's own answer counts.
-    return calls.map((call, index) => {
-      const item = record(results[index]);
-      const response = record(item?.response);
-      return String(item?.tool_slug).toUpperCase() === call.slug && response?.successful !== false ? response?.data : undefined;
-    });
+  const list = record(body?.data)?.results;
+  if (!Array.isArray(list)) {
+    return result?.isError !== true && body?.successful === true && !body.error && calls.length === 1 ? [body.data] : [];
   }
-  return result?.isError !== true && body?.successful !== false && calls.length === 1 ? [body?.data] : [];
+  const items = list.map(record);
+  const succeeded = (item: Row | undefined) => {
+    const response = record(item?.response);
+    return response?.successful === true && !response.error && !item?.error;
+  };
+  // A batch that partly failed says so at the top too; an error there that no item explains covers them all.
+  if (body?.error && items.every(succeeded)) return [];
+  return calls.map((call, index) => {
+    // `index` is the call's place in the batch, counted from 0.
+    const item = items.find((one) => one?.index === index)
+      ?? (items.length === calls.length && items[index]?.index === undefined ? items[index] : undefined);
+    return String(item?.tool_slug).toUpperCase() === call.slug && succeeded(item) ? record(item?.response)?.data : undefined;
+  });
 }
 
 /** The emails `calls` sent, going by the relay's answer. Bcc is left out on purpose. Never throws. */
@@ -61,7 +66,6 @@ export function sentMailFrom(calls: readonly ConnectorCall[], bytes: Uint8Array,
     const ids = mailIds(answers[index]);
     const conversationId = ids.conversationId ?? (call.slug === "GMAIL_REPLY_TO_THREAD" ? text(args.thread_id) : undefined);
     const to = drafted ? addressesIn(drafted.to, drafted.cc) : addressesIn(args.recipient_email, args.to, args.to_email, args.extra_recipients, args.cc, args.cc_emails);
-    // Nothing to follow it by.
     if (!conversationId && !to.length) return [];
     const account = call.account ?? drafted?.account;
     return [{

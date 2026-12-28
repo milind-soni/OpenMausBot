@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Happening } from "../types.ts";
 import { watchedApp } from "./index.ts";
+import { mailFacts } from "./mail.ts";
 
 const mail = watchedApp("gmail")!;
 const event = (data: Record<string, unknown>) => mail.happening({ id: "e1", receivedAt: 50, data }, "gmail", "ca_1");
@@ -19,32 +20,66 @@ describe("the mail app", () => {
 
   it("reads a new-mail event", () => {
     expect(event({ message_id: "m1", thread_id: "t1", sender: "Ana <ana@x.com>", subject: "Offer", message_text: "Hello\n there", message_timestamp: "2026-12-28T10:00:00Z" }))
-      .toEqual({ eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello there", at: Date.parse("2026-12-28T10:00:00Z"), bulk: false });
+      .toEqual({ eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana <ana@x.com>", title: "Offer", preview: "Hello there", at: Date.parse("2026-12-28T10:00:00Z") });
     expect(event({ id: "m2" })).toMatchObject({ itemId: "m2", subjectId: "m2", at: 50 });
     expect(event({ subject: "no id" })).toBeNull();
   });
 
-  it("marks list mail as bulk", () => {
-    const withHeader = (name: string, value: string) => event({ id: "m1", payload: { headers: [{ name, value }] } })!.bulk;
-    expect(withHeader("List-Unsubscribe", "<mailto:x@y.com>")).toBe(true);
-    expect(withHeader("List-Id", "<news.y.com>")).toBe(true);
-    expect(withHeader("Precedence", "bulk")).toBe(true);
-    expect(withHeader("Auto-Submitted", "auto-generated")).toBe(true);
-    expect(withHeader("Auto-Submitted", "no")).toBe(false);
+  const headers = (...pairs: [name: string, value: string][]) => ({ payload: { headers: pairs.map(([name, value]) => ({ name, value })) } });
+
+  it("reads list mail and automatic answers from the headers", () => {
+    const facts = (name: string, value: string) => mailFacts([{ name, value }]);
+    expect(facts("List-Unsubscribe", "<mailto:x@y.com>")).toEqual({ bulk: true, automatic: false });
+    expect(facts("List-Id", "<news.y.com>").bulk).toBe(true);
+    expect(facts("Precedence", "bulk").bulk).toBe(true);
+    expect(facts("Auto-Submitted", "auto-generated")).toEqual({ bulk: false, automatic: false });
+    expect(facts("Auto-Submitted", "auto-replied; owner-email=a@x.com")).toEqual({ bulk: false, automatic: true });
+    expect(facts("X-Autoreply", "yes").automatic).toBe(true);
+    expect(facts("Auto-Submitted", "no")).toEqual({ bulk: false, automatic: false });
+    expect(mailFacts([{ name: "List-Id", value: "<team.y.com>" }, { name: "List-Post", value: "<mailto:team@y.com>" }, { name: "List-Unsubscribe", value: "<x>" }]).bulk).toBe(false);
+    expect(facts("List-Post", "NO").bulk).toBe(false);
   });
 
-  it("neverNews: list mail, no-reply, automatic answers and the person's own mail", () => {
+  it("leaves bulk and automatic unknown without headers", () => {
+    for (const data of [{ id: "m1" }, { id: "m1", payload: { headers: [] } }]) {
+      expect(event(data)).not.toHaveProperty("bulk");
+      expect(event(data)).not.toHaveProperty("automatic");
+    }
+    expect(event({ id: "m1", ...headers(["Subject", "Hi"]) })).toMatchObject({ bulk: false, automatic: false });
+  });
+
+  it("reads an event the service cut down", () => {
+    expect(event({ omb_truncated: true, original_bytes: 90_000, preview: "{\"payload\":", message_id: "m1", thread_id: "t1", sender: "ana@x.com", subject: "Re: Offer" }))
+      .toMatchObject({ itemId: "m1", subjectId: "t1", from: "ana@x.com", title: "Re: Offer", preview: "" });
+  });
+
+  it("neverNews: an automatic answer, followed or not, except a bounce", () => {
+    for (const followed of [false, true]) {
+      expect(mail.neverNews(happening({ automatic: true }), [], followed)).toBe(true);
+    }
+    for (const from of ["Mail Delivery <mailer-daemon@x.com>", "postmaster@x.com"]) {
+      expect(mail.neverNews(happening({ from, automatic: true, title: "Automatic reply: Offer" }), [], true), from).toBe(false);
+    }
+  });
+
+  it("neverNews: list mail, no-reply and the person's own mail", () => {
     const own = ["me@x.com"];
     expect(mail.neverNews(happening(), own)).toBe(false);
     expect(mail.neverNews(happening({ bulk: true }), own)).toBe(true);
     expect(mail.neverNews(happening({ from: "No Reply <no-reply@shop.com>" }), own)).toBe(true);
     expect(mail.neverNews(happening({ from: "Me <ME@x.com>" }), own)).toBe(true);
     expect(mail.neverNews(happening({ from: "me@x.com" }), ["Me@X.com"], true)).toBe(true);
-    for (const title of ["Automatic reply: Offer", "Auto-Reply: Offer", "Out of Office: Offer", "Out of office", "Abwesenheitsnotiz: Offer", "Automatische Antwort: Offer", "Réponse automatique : Offer", "Respuesta automática: Offer", "Resposta automática: Offer", "Risposta automatica: Offer", "Re: Automatic reply: Offer"]) {
-      expect(mail.neverNews(happening({ title }), own), title).toBe(true);
-      expect(mail.neverNews(happening({ title }), own, true), title).toBe(true);
+  });
+
+  it("neverNews: without headers, only a subject an autoresponder writes by itself", () => {
+    for (const title of ["Automatic reply: Offer", "Automatische Antwort: Offer", "Réponse automatique : Offer", "Respuesta automática: Offer", "Resposta automática: Offer", "Risposta automatica: Offer"]) {
+      expect(mail.neverNews(happening({ title }), []), title).toBe(true);
+      expect(mail.neverNews(happening({ title }), [], true), title).toBe(true);
+      expect(mail.neverNews(happening({ title, automatic: false }), []), title).toBe(false);
     }
-    expect(mail.neverNews(happening({ title: "Out of office plans for May" }), own)).toBe(false);
+    for (const title of ["Re: Automatic reply: Offer", "AW: Automatische Antwort: Offer", "Out of the office: need cover Friday", "Out of office", "Auto-reply: car lease", "Automatic reply setup", "Abwesenheitsnotiz: bitte einrichten"]) {
+      expect(mail.neverNews(happening({ title }), []), title).toBe(false);
+    }
   });
 
   it("neverNews: an automated sender or list mail inside a followed conversation is news", () => {

@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createWatchState, type WatchData } from "./state.ts";
+import { createWatchState, seenKey, type WatchData } from "./state.ts";
 import type { Followed, Watch } from "./types.ts";
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
@@ -11,6 +11,8 @@ const DAY = 24 * 60 * 60_000;
 const empty: WatchData = { version: 1, watches: [], followed: [], seen: [], counts: {} };
 const watch = (id: string, more: Partial<Watch> = {}): Watch => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (id: string, more: Partial<Followed> = {}): Followed => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", subjectId: id, to: ["ana@x.com"], title: "Offer", startedAt: NOW, ...more });
+
+const item = (itemId: string, more: Partial<{ app: string; accountId: string }> = {}) => ({ app: "gmail", accountId: "ca_1", itemId, ...more });
 
 describe("watch state", () => {
   let dir: string;
@@ -26,19 +28,19 @@ describe("watch state", () => {
     const state = open();
     expect(state.get()).toEqual(empty);
     state.set({ ...empty, watches: [watch("w1")], followed: [followed("f1")] });
-    state.seen("m1");
+    state.set({ ...state.get(), seen: [seenKey(item("m1"))] });
     state.count("a", "decide", "2026-12-28");
     const again = open();
-    expect(again.get()).toEqual({ ...empty, watches: [watch("w1")], followed: [followed("f1")], seen: ["m1"], counts: { a: { day: "2026-12-28", decide: 1, write: 0 } } });
-    expect(again.seen("m1")).toBe(true);
-    expect(again.seen("m2")).toBe(false);
+    expect(again.get()).toEqual({ ...empty, watches: [watch("w1")], followed: [followed("f1")], seen: [seenKey(item("m1"))], counts: { a: { day: "2026-12-28", decide: 1, write: 0 } } });
+    expect(again.seen(item("m1"))).toBe(true);
+    expect(again.seen(item("m2"))).toBe(false);
   });
 
   it("keeps an unreadable file aside instead of overwriting it", () => {
     writeFileSync(file, "{broken");
     const state = open();
     expect(state.get()).toEqual(empty);
-    state.seen("m1");
+    state.set({ ...state.get(), seen: ["m1"] });
     const aside = readdirSync(dir).filter((name) => name !== "app-watch.json");
     expect(aside).toHaveLength(1);
     expect(readFileSync(join(dir, aside[0]!), "utf8")).toBe("{broken");
@@ -69,11 +71,33 @@ describe("watch state", () => {
 
   it("holds 2,000 message ids", () => {
     const state = open();
-    state.set({ ...empty, seen: Array.from({ length: 2000 }, (_, index) => `m${index}`) });
-    expect(state.seen("new")).toBe(false);
+    state.set({ ...empty, seen: Array.from({ length: 2001 }, (_, index) => seenKey(item(`m${index}`))) });
     expect(state.get().seen).toHaveLength(2000);
-    expect(state.seen("m1")).toBe(true);
-    expect(state.seen("m0")).toBe(false);
+    expect(state.seen(item("m1"))).toBe(true);
+    expect(state.seen(item("m0"))).toBe(false);
+  });
+
+  it("asking whether an item was seen does not mark it, and apps and accounts have their own ids", () => {
+    const state = open();
+    expect(state.seen(item("1"))).toBe(false);
+    expect(state.seen(item("1"))).toBe(false);
+    state.set({ ...empty, seen: [seenKey(item("1"))] });
+    expect(state.seen(item("1"))).toBe(true);
+    expect(state.seen(item("1", { app: "github" }))).toBe(false);
+    expect(state.seen(item("1", { accountId: "ca_2" }))).toBe(false);
+  });
+
+  it("a failed write throws and leaves memory as the file is", () => {
+    const state = open();
+    state.set({ ...empty, watches: [watch("w1")] });
+    rmSync(dir, { recursive: true });
+    expect(() => state.set({ ...state.get(), seen: [seenKey(item("m1"))] })).toThrow();
+    expect(() => state.count("a", "decide", "2026-12-28")).toThrow();
+    expect(state.get()).toEqual({ ...empty, watches: [watch("w1")] });
+    expect(state.seen(item("m1"))).toBe(false);
+    mkdirSync(dir);
+    state.set({ ...state.get(), seen: [seenKey(item("m1"))] });
+    expect(open().seen(item("m1"))).toBe(true);
   });
 
   it("counts per bot, kind and day", () => {

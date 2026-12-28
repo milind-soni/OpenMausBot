@@ -121,14 +121,25 @@ async function verifyComposioSignature(
   return { ok: false as const, error: "invalid signature" };
 }
 
+/** Data over the limit becomes a marked preview, beside the short top-level fields that say what and whose it is. */
 function boundedData(data: Record<string, unknown>): Record<string, unknown> {
   const encoded = utf8(JSON.stringify(data));
   if (encoded.byteLength <= MAX_EVENT_DATA_BYTES) return data;
-  return {
-    omb_truncated: true,
-    original_bytes: encoded.byteLength,
-    preview: new TextDecoder().decode(encoded.slice(0, MAX_EVENT_DATA_BYTES)),
-  };
+  const size = (value: unknown) => utf8(JSON.stringify(value)).byteLength;
+  let room = MAX_EVENT_DATA_BYTES / 2;
+  const short = Object.entries(data).filter(([key, value]) => {
+    if (!(typeof value === "boolean" || typeof value === "number" || (typeof value === "string" && value.length <= 1000))) return false;
+    const cost = size({ [key]: value });
+    if (cost > room) return false;
+    room -= cost;
+    return true;
+  });
+  const marked = { ...Object.fromEntries(short), omb_truncated: true, original_bytes: encoded.byteLength };
+  let preview = new TextDecoder().decode(encoded.slice(0, MAX_EVENT_DATA_BYTES - size(marked)));
+  // Escaping makes the preview longer than its bytes; the spare 16 cover a character cut in half.
+  const over = size({ ...marked, preview }) - MAX_EVENT_DATA_BYTES;
+  if (over > 0) preview = preview.slice(0, -(over + 16));
+  return { ...marked, preview };
 }
 
 function messageBody(envelope: Envelope) {

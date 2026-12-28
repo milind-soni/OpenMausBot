@@ -477,8 +477,27 @@ describe("limits", () => {
     await h.deliver(message(triggerId, owner.userId, { message_text: "y".repeat(100_000) }, "msg_big"));
     const [event] = (await pollBody(owner)).events;
     expect(event.event.data).toEqual({ omb_truncated: true, original_bytes: 100_019, preview: expect.any(String) });
-    expect(new TextEncoder().encode(event.event.data.preview).byteLength).toBe(64 * 1024);
+    expect(new TextEncoder().encode(JSON.stringify(event.event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
+    expect(event.event.data.preview.length).toBeGreaterThan(60_000);
     expect(event.event.data.preview.startsWith('{"message_text":"yyy')).toBe(true);
+  });
+
+  it("keeps the short top-level fields of an event it cuts, within 64 KB", async () => {
+    const { owner, triggerId } = await withTrigger();
+    const short = { message_id: "m1", thread_id: "t1", sender: "ana@x.com", subject: "s".repeat(1000), number: 7, unread: true };
+    await h.deliver(message(triggerId, owner.userId, { ...short, message_text: '"'.repeat(100_000), long: "y".repeat(1001), payload: { headers: [] }, none: null }, "msg_cut"));
+    const [{ event }] = (await pollBody(owner)).events;
+    expect(event.data).toEqual({ ...short, omb_truncated: true, original_bytes: expect.any(Number), preview: expect.any(String) });
+    expect(new TextEncoder().encode(JSON.stringify(event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("keeps within 64 KB when there are very many short fields", async () => {
+    const { owner, triggerId } = await withTrigger();
+    const many = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`field_${index}`, "x".repeat(900)]));
+    await h.deliver(message(triggerId, owner.userId, many, "msg_many"));
+    const [{ event }] = (await pollBody(owner)).events;
+    expect(event.data.field_0).toBe(many.field_0);
+    expect(new TextEncoder().encode(JSON.stringify(event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
   });
 
   it("always queues status events, even when the queue is full", async () => {
