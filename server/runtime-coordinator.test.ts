@@ -176,6 +176,13 @@ describe("view: an Assignment as the legacy node", () => {
 });
 
 describe("needsInputQuestion", () => {
+  it("checks for no input before an inline default without stripping a real question’s default", () => {
+    expect(needsInputQuestion("Done.\nNEEDS INPUT: none. Default: keep the plan.")).toBeUndefined();
+    expect(needsInputQuestion("NEEDS INPUT: 无。 default: 结单")).toBeUndefined();
+    const question = "None of these work. Which region? Default: EU";
+    expect(needsInputQuestion(`NEEDS INPUT: ${question}`)).toBe(question);
+  });
+
   it("reads a question from the last non-empty line, in any case, and nothing otherwise", () => {
     expect(needsInputQuestion("Did the first half.\nNEEDS INPUT: Which account should I use?\n\n")).toBe("Which account should I use?");
     expect(needsInputQuestion("needs input:   staging or prod?")).toBe("staging or prod?");
