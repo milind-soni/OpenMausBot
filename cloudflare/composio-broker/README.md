@@ -134,7 +134,7 @@ and sharing answers 503 until it is applied.
 | --- | --- | --- |
 | Events queued per UTC day | 500 | 2,000 |
 | Waiting in the queue | 1,000 events or 20 MB | same |
-| Event `data` stored | 64 KB, then a truncation marker with a preview | same |
+| Event `data` stored | 64 KB; above that, the short top-level fields, a truncation marker and a preview | same |
 | Kept when not collected | 7 days | same |
 
 An event over a limit is answered 200 to Composio, not queued, and counted on
