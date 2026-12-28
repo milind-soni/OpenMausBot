@@ -1,5 +1,6 @@
 import type { McpServerSpec, StdioMcpSpec } from "../contracts.ts";
 import { BOX_NO_PROXY_ENV, BOX_PROXY_ENV, botBox } from "../bot-box/box.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { tomlInlineTable } from "./codex-process.ts";
 import { ownMcpHttpEnabled, withLoopbackNoProxy } from "./own-mcp-http.ts";
 import { ownMcpOverHttp } from "./turn-mcp.ts";
@@ -34,13 +35,17 @@ export function mountMcpServer(
   const prefix = `mcp_servers.${name}`;
   const set = configSetter(target);
   if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
+  // The program goes in the thread's config, where its arguments would have been, and never on Codex's own command line.
+  const start = Array.isArray(target) ? server : directStart(server);
+  const program = start === server ? {} : Object.fromEntries(Object.entries(start.env).filter(([name, value]) => server.env[name] !== value));
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
-  set(`${prefix}.command`, server.command);
-  set(`${prefix}.args`, server.args);
+  set(`${prefix}.command`, start.command);
+  set(`${prefix}.args`, start.args);
   // Names only, so credentials never appear in process listings or the thread's config.
   set(`${prefix}.env_vars`, [...new Set([...Object.keys(server.env), ...forward])]);
-  if (Object.keys(literalEnv).length) set(`${prefix}.env`, literalEnv);
+  const literal = { ...literalEnv, ...program };
+  if (Object.keys(literal).length) set(`${prefix}.env`, literal);
   if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
 }
 

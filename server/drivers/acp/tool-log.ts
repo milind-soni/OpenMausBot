@@ -1,5 +1,7 @@
 // What an ACP tool update or permission request keeps in the native log: no image bytes, and
 // bounded text (the tail of a long output), so a chatty tool cannot fill the log.
+import { withoutStartProgram } from "../../mcp-inline-start.ts";
+
 const TOOL_LOG_TEXT_LIMIT = 64_000;
 
 function sanitizeToolLogValue(value: unknown, budget: { nodes: number; text: number }, depth = 0): unknown {
@@ -42,6 +44,7 @@ export function acpNativeLogMessage(msg: any, sanitizeToolPayload: boolean): unk
   if (msg?.method === "authenticate" && msg?.params?._meta !== undefined) {
     redacted = { ...msg, params: { ...msg.params, _meta: "[redacted]" } };
   }
+  if (Array.isArray(redacted?.params?.mcpServers)) redacted = { ...redacted, params: withoutStartProgram(redacted.params) };
   const prompt = redacted?.method === "session/prompt" ? redacted?.params?.prompt : null;
   if (Array.isArray(prompt)) {
     redacted = {
