@@ -1,13 +1,14 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
 // the machine running OpenMausBot (`codex login --device-auth`, `grok login
 // --device-auth`, `kimi login`, `mcode login`, `copilot login`),
-// or, for a sign-in that shows no code (Grok Build's SDK login), the one link
-// that finishes it. The server reads the page and
+// or, for a sign-in that shows no code, the one link that finishes it (Grok
+// Build's SDK login) or whose page ends on something to paste back into the app
+// (`devin auth login`). The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "minimax" | "copilot" | "grokBuild";
+export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "minimax" | "copilot" | "grokBuild" | "devin";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -39,6 +40,8 @@ const RULES: Record<DeviceSignInProvider, {
   label?: RegExp;
   /** One line that holds both, the page as its first group and the code as its second. */
   line?: RegExp;
+  /** The page ends on a token or an address that the person pastes back into the app. */
+  pastedBack?: true;
 }> = {
   codex: {
     page: (value) => (/^https:\/\/auth\.openai\.com\/codex\/device\/?$/.test(value) ? CODEX_PAGE : null),
@@ -96,11 +99,17 @@ const RULES: Record<DeviceSignInProvider, {
   },
   // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
+  devin: { page: (value) => providerPage(value, /(^|\.)(devin\.ai|windsurf\.com)$/)?.href ?? null, code: null, pastedBack: true },
 };
 
 /** Whether this provider's CLI prints a code to enter, or only a link that finishes the sign-in. */
 export function deviceSignInHasCode(provider: DeviceSignInProvider): boolean {
   return RULES[provider].code !== null;
+}
+
+/** Whether the sign-in ends on something the person pastes back into the app. */
+export function deviceSignInPastedBack(provider: DeviceSignInProvider): boolean {
+  return RULES[provider].pastedBack === true;
 }
 
 /** The provider's own page for entering `userCode`, or null for anything

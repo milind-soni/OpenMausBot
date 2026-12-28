@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
+import type { DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import type { AcpPromptSteer } from "./steer.ts";
 import { discoverAcpModelVariants, discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
@@ -25,7 +26,7 @@ const SIGN_IN = "devin auth login";
 const API_KEY_ENV = "WINDSURF_API_KEY";
 /** What initialize advertises on 3000.12.x; 3000.15+ keeps the method but refuses session/new until authenticate carries the key. */
 const AUTH_METHOD = "devin-browser";
-const LOGIN_NOTE = `Devin is not signed in. Run ${SIGN_IN} in a terminal, or set ${API_KEY_ENV}, then check again.`;
+const LOGIN_NOTE = `Devin is not signed in. Choose Sign in to Devin in Settings → AI → Providers, or set ${API_KEY_ENV} on the server.`;
 export const DEVIN_MODE = { ask: "accept-edits", full: "bypass" } as const;
 
 /** Where `devin auth login` may have stored the sign-in. On Windows, `%APPDATA%\devin`. Elsewhere two folders are
@@ -44,6 +45,35 @@ export function devinCredentialsFiles(env: Record<string, string | undefined>, p
 export function devinSignedIn(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): boolean {
   return Boolean(env[API_KEY_ENV]?.trim()) || devinCredentialsFiles(env, platform).some((file) => existsSync(file));
 }
+
+/** A token, or the http://127.0.0.1 address the person's own browser could not open; anything else never reaches the CLI. */
+export function devinPastedLine(pasted: string): string | null {
+  const line = pasted.trim();
+  if (!/^[\x21-\x7e]{16,8192}$/.test(line)) return null;
+  if (!line.includes("://")) return line;
+  const address = URL.canParse(line) ? new URL(line) : null;
+  return address && ["127.0.0.1", "localhost", "[::1]"].includes(address.hostname) && address.search ? line : null;
+}
+
+/** `devin auth login --force-manual-token-flow`: the CLI prints its sign-in page's address instead of opening a browser on the
+ * machine it runs on, and reads what that page ends on. WINDSURF_API_KEY is the server's own setting, so signing out leaves it. */
+export const DEVIN_SIGN_IN: DeviceSignIn = {
+  provider: "devin",
+  product: "Devin",
+  account: "Devin",
+  homeEnv: "XDG_DATA_HOME",
+  homeDir: ".local/share",
+  loginArgs: ["auth", "login", "--force-manual-token-flow"],
+  logoutArgs: ["auth", "logout"],
+  pastedBack: {
+    line: devinPastedLine,
+    refused: "That is not what Devin's sign-in page gave you. Copy the token it shows, or the full address your browser ended on, and paste it here.",
+  },
+  install: "Install it from Settings, then try again.",
+  failure: () => "Devin did not accept the sign-in. Start again, and paste what its page gives you this time.",
+  signedIn: (env) => devinSignedIn(env),
+  signInState: (env) => devinCredentialsFiles(env).some((file) => existsSync(file)) ? "signed-in" : "signed-out",
+};
 
 function devinAuthMethod(methods: Array<{ id?: string }>, env: Record<string, string | undefined>): string | null {
   if (!env[API_KEY_ENV]?.trim()) return null;
@@ -85,11 +115,12 @@ export function classifyDevinError(error: unknown): ProviderErrorCode | undefine
 
 /** devin 3000.12.57 offers, beside allow once and reject, `allow_session` and three more `allow_always` grants: always in
  * this project, always in every project, and switching the session to bypass mode. Only grants that end with the session
- * are kept. Its request names the command only in `_meta["cognition.ai/editableCommand"]`, without a title or kind. */
+ * are kept. Its request names the command only in `_meta["cognition.ai/editableCommand"]`, without a title or kind.
+ * Leaving plan mode offers one `allow_once` per mode to go on in; an Allow must never pick the one that bypasses permissions. */
 export function devinPermissionRequest(params: Record<string, any>): Record<string, any> {
   const options = Array.isArray(params.options) ? params.options : [];
   const kept = options.filter((option: { optionId?: unknown; kind?: unknown }) =>
-    option.kind === "allow_once" || String(option.kind ?? "").startsWith("reject") || option.optionId === "allow_session");
+    (option.kind === "allow_once" && !/bypass/i.test(String(option.optionId))) || String(option.kind ?? "").startsWith("reject") || option.optionId === "allow_session");
   const toolCall = params.toolCall ?? {};
   const command = toolCall._meta?.["cognition.ai/editableCommand"];
   const described = typeof command === "string" && command && toolCall.rawInput?.command === undefined
@@ -134,6 +165,7 @@ const SUPPORT: AcpSupport = {
   },
   spawnArgs: () => SPAWN_ARGS,
   credentialEnv: [API_KEY_ENV],
+  deviceSignIn: DEVIN_SIGN_IN,
   resolveModels: (env, config) => resolveDevinModels(env, config),
   resolveModelVariants: (env, config, _instanceId, model) => resolveDevinModelVariants(env, config, model),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.

@@ -34,6 +34,7 @@ function volume(name: string) {
     pi: join(home, ".pi", "agent", "auth.json"),
     muse: join(home, ".config", "muse", "auth.json"),
     copilot: join(home, ".copilot", "config.json"),
+    devin: join(home, ".local", "share", "devin", "credentials.toml"),
   };
   for (const file of Object.values(signIns)) put(file, `{"token":"${file}"}`);
   const edge = join(edgeCertificateStorage(home), "certificates", "site.key");
@@ -94,6 +95,13 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, signIns.copilot)).toBe("rw");
     for (const other of [signIns.claude, signIns.codex, signIns.grok]) expect(visibleInBox(plan, other), other).toBe("none");
     for (const engine of ["claudeAgent", "codex"]) expect(visibleInBox(cloud.plan({ env: { HOME: home }, engine }), signIns.copilot), engine).toBe("none");
+  });
+
+  it("a Devin bot keeps the login `devin auth login` left on this server, and not OpenCode's beside it", () => {
+    const plan = cloud.plan({ env: { HOME: home }, engine: "devinAgent" });
+    expect(visibleInBox(plan, signIns.devin)).toBe("rw");
+    for (const other of [signIns.opencode, signIns.claude, signIns.codex]) expect(visibleInBox(plan, other), other).toBe("none");
+    for (const engine of ["claudeAgent", "opencodeGo"]) expect(visibleInBox(cloud.plan({ env: { HOME: home }, engine }), signIns.devin), engine).toBe("none");
   });
 
   it("a process of no signed-in engine (a shell step, an MCP server) keeps no sign-in at all", () => {

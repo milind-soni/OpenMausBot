@@ -1,5 +1,6 @@
 // Device-code CLI sign-in from the app (`codex login --device-auth`, `grok login --device-auth`, `kimi login`), or a login command that prints one
-// link to finish it (Grok Build's SDK login), confirmed the way turns will see it; a DeviceSignIn holds the per-CLI parts.
+// link to finish it (Grok Build's SDK login) or to end on something the person pastes back (`devin auth login`), confirmed the way turns will see
+// it; a DeviceSignIn holds the per-CLI parts.
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -39,6 +40,9 @@ export interface DeviceSignIn {
   /** The program its commands run, when that is not the engine's own CLI. */
   cli?: string;
   loginArgs: CommandArgs;
+  /** The page the login's link opens ends on a token or an address the person pastes back, which the login command reads
+   * as one line on its standard input: that line, or null for something that is neither, which `refused` then says. */
+  pastedBack?: { line(pasted: string): string | null; refused: string };
   /** Set for every command of this sign-in, such as a CLI's switch that keeps it from opening a browser on the server. */
   env?: Readonly<Record<string, string>>;
   install: string;
@@ -61,13 +65,14 @@ export interface DeviceSignIn {
 }
 
 /** The instance surface an ACP driver exposes for its device sign-in: start/get/cancel, plus `signOut` when the spec
- * can actually perform one (a CLI logout command or a credential removal). Lives beside the controller so the
- * instance wiring stays one line in each driver. */
+ * can actually perform one (a CLI logout command or a credential removal) and `complete` when it takes something pasted
+ * back. Lives beside the controller so the instance wiring stays one line in each driver. */
 export function deviceAuthInstanceSurface(deviceSignIn: DeviceAuthController, spec: DeviceSignIn) {
   return {
     startAuthentication: () => deviceSignIn.start(),
     getAuthentication: (flowId: string) => deviceSignIn.get(flowId),
     cancelAuthentication: () => deviceSignIn.cancel(),
+    ...(spec.pastedBack ? { completeAuthentication: (flowId: string, pasted: string) => deviceSignIn.complete(flowId, pasted) } : {}),
     ...((spec.logoutArgs || spec.removeCredentials) ? { signOut: () => deviceSignIn.signOut() } : {}),
   };
 }
@@ -81,6 +86,8 @@ type Flow = {
   startupTimer: NodeJS.Timeout;
   expiryTimer: NodeJS.Timeout;
   homeKey: string;
+  /** Someone waits for what became of the line they pasted back, sent to the login command once. */
+  sent?: { resolve(): void; reject(error: Error): void; timer: NodeJS.Timeout };
   stopping?: Promise<void>;
   terminationFailed?: boolean;
 };
@@ -93,8 +100,12 @@ export interface DeviceAuthOptions {
   signInRejected?: () => boolean;
   startupTimeoutMs?: number;
   lifetimeMs?: number;
+  /** How long the login command may take over what the person pasted back; unset: a minute. */
+  completeTimeoutMs?: number;
   terminateTimeoutMs?: number;
 }
+
+const NO_LONGER_AVAILABLE = "This sign-in is no longer available. Start sign-in again.";
 
 /** A fixed login command, not a terminal: CLI output stays in bounded private memory; only the page and code leave. */
 export class DeviceAuthController {
@@ -175,8 +186,28 @@ export class DeviceAuthController {
   }
 
   async get(flowId: string): Promise<ProviderAuthenticationStatus> {
-    if (!flowId || this.flow?.status.flowId !== flowId) throw new Error("This sign-in is no longer available. Start sign-in again.");
+    if (!flowId || this.flow?.status.flowId !== flowId) throw new Error(NO_LONGER_AVAILABLE);
     return { ...this.flow.status };
+  }
+
+  /** Gives the login command the line the person pasted back and settles with the sign-in. Not async on purpose: the line
+   * lives only in this call's frame, which ends once the command has it. */
+  complete(flowId: string, pasted: string): Promise<void> {
+    const { product, pastedBack } = this.spec;
+    const flow = this.flow;
+    const stdin = flow?.child?.stdin;
+    if (!pastedBack || !flowId || flow?.status.flowId !== flowId || flow.status.phase !== "waiting" || !flow.ready) return Promise.reject(new Error(NO_LONGER_AVAILABLE));
+    if (flow.sent) return Promise.reject(new Error(`${product} is already checking what you pasted. Wait for the result, or cancel and start again.`));
+    const line = pastedBack.line(pasted);
+    if (line === null) return Promise.reject(withSignInReason(new Error(pastedBack.refused), "wrong_code"));
+    if (!stdin?.writable) return Promise.reject(new Error(NO_LONGER_AVAILABLE));
+    const settled = new Promise<void>((resolveSent, reject) => {
+      const timer = setTimeout(() => this.finish(flow, "failed", `${product} did not finish the sign-in in time. Start sign-in again.`, "timed_out"), this.options.completeTimeoutMs ?? 60_000);
+      timer.unref();
+      flow.sent = { resolve: resolveSent, reject, timer };
+    });
+    stdin.end(`${line}\n`);
+    return settled;
   }
 
   async cancel(): Promise<void> {
@@ -332,7 +363,9 @@ export class DeviceAuthController {
       return;
     }
     flow.child = child;
-    child.stdin.end();
+    // A command that ended before it read the pasted line: `close` below says how the sign-in went.
+    child.stdin.on("error", () => {});
+    if (!parsePrompt || !this.spec.pastedBack) child.stdin.end();
     let output = "";
     const receive = (chunk: Buffer) => {
       if (flow.status.phase !== "waiting") return;
@@ -371,12 +404,18 @@ export class DeviceAuthController {
       ...(phase !== "succeeded" && message ? { message } : {}),
       ...(phase !== "succeeded" && reason ? { reason } : {}),
     };
+    const failure = () => {
+      const error = new Error(message ?? `${account} sign-in did not finish.`);
+      return reason ? withSignInReason(error, reason) : error;
+    };
     if (!flow.ready) {
       if (phase === "succeeded") flow.resolve({ ...flow.status, phase });
-      else {
-        const error = new Error(message ?? `${account} sign-in did not finish.`);
-        flow.reject(reason ? withSignInReason(error, reason) : error);
-      }
+      else flow.reject(failure());
+    }
+    if (flow.sent) {
+      clearTimeout(flow.sent.timer);
+      if (phase === "succeeded") flow.sent.resolve();
+      else flow.sent.reject(failure());
     }
     flow.stopping = this.stopChild(flow.child).catch(() => false).then((stopped) => {
       const release = () => authenticatingHomes.delete(flow.homeKey);

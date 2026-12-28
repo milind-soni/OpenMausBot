@@ -9,7 +9,7 @@ import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
-import { classifyDevinError, DevinAgentDriver, devinCredentialsFiles, devinPermissionRequest, devinSignedIn, resolveDevinModelVariants, resolveDevinModels } from "./devin.ts";
+import { classifyDevinError, DEVIN_SIGN_IN, DevinAgentDriver, devinCredentialsFiles, devinPastedLine, devinPermissionRequest, devinSignedIn, resolveDevinModelVariants, resolveDevinModels } from "./devin.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const MODELS = "swe-1-6-fast,claude-sonnet-5-5";
@@ -105,6 +105,27 @@ describe("Devin sign-in", () => {
     expect(devinSignedIn({ USERPROFILE: home, APPDATA: roaming }, "win32")).toBe(true);
   });
 
+  it.each([
+    ["a token", "  fixture-token-0123456789\n", "fixture-token-0123456789"],
+    ["the address the browser could not open", "http://127.0.0.1/callback?code=fixture&state=fixture", "http://127.0.0.1/callback?code=fixture&state=fixture"],
+    ["the same with a port", "http://localhost:51234/callback?code=fixture", "http://localhost:51234/callback?code=fixture"],
+    ["the sign-in page's own address", "https://app.devin.ai/cli/sign-in?state=fixture", null],
+    ["a loopback address without the answer", "http://127.0.0.1/callback", null],
+    ["two lines", "fixture-token-0123456789\nfixture-token-9876543210", null],
+    ["a sentence", "here is my token, thanks", null],
+    ["something too short", "1234", null],
+  ])("hands the CLI %s only when it can be the answer", (_what, pasted, line) => {
+    expect(devinPastedLine(pasted)).toBe(line);
+  });
+
+  it("reads the login `devin auth logout` removes from its file, whatever WINDSURF_API_KEY says", () => {
+    const home = join(scratch, "home");
+    const env = { HOME: home, USERPROFILE: home, APPDATA: join(home, ".local", "share"), WINDSURF_API_KEY: "fixture-key" };
+    expect(DEVIN_SIGN_IN.signInState!(env)).toBe("signed-out");
+    signIn(join(home, ".local", "share"));
+    expect(DEVIN_SIGN_IN.signInState!(env)).toBe("signed-in");
+  });
+
   it("reads Devin's signed-out prompt refusal as a missing login, and nothing else", () => {
     expect(classifyDevinError({ code: -32000, message: "Please log in to use Devin. Use `/login` to authenticate again." })).toBe("invalid_credentials");
     expect(classifyDevinError({ code: -32000, message: "MCP server telegram: please log in" })).toBeUndefined();
@@ -130,6 +151,15 @@ describe("Devin permission requests", () => {
     for (const options of [request.options, [...request.options].reverse()]) {
       expect(devinPermissionRequest({ ...request, options }).options.map((option: { optionId: string }) => option.optionId).sort())
         .toEqual(["allow_once", "allow_session", "reject_once"]);
+    }
+  });
+
+  it("never answers an Allow for leaving plan mode with bypass, whatever order Devin lists the modes in", () => {
+    const modes = ["plan_bypass", "plan_accept_edits", "plan_smart"].map((optionId) => ({ optionId, name: optionId, kind: "allow_once" }));
+    const exit = { sessionId: "s1", toolCall: { toolCallId: "call_3", title: "Exit plan mode" } };
+    for (const options of [modes, [...modes].reverse()]) {
+      expect(devinPermissionRequest({ ...exit, options }).options.map((option: { optionId: string }) => option.optionId).sort())
+        .toEqual(["plan_accept_edits", "plan_smart"]);
     }
   });
 
