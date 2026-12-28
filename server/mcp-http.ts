@@ -36,6 +36,33 @@ export class McpRpcError extends McpHttpError {
   }
 }
 
+/** Protocol-defined reads, the only requests safe to repeat after a lost session. A tool call is never in this
+ * set, whatever its name or description says: only the caller knows whether a tool changes anything. */
+const REPEATABLE_READ_METHODS = new Set([
+  "tools/list",
+  "resources/list",
+  "resources/templates/list",
+  "resources/read",
+  "prompts/list",
+  "prompts/get",
+  "ping",
+  "server/discover",
+]);
+
+/** Raised when a request that may already have run (not a protocol read) gets HTTP 404 for its session. A new
+ * session is opened for later calls, but this request is not repeated. */
+export class McpSessionExpiredError extends McpHttpError {
+  readonly reconnected: boolean;
+
+  constructor(reconnected: boolean) {
+    super("status", reconnected
+      ? "MCP session expired (HTTP 404). The request may have run and was not retried; the session was reopened for the next call."
+      : "MCP session expired (HTTP 404). The request may have run and was not retried; reopening the session failed.", 404);
+    this.name = "McpSessionExpiredError";
+    this.reconnected = reconnected;
+  }
+}
+
 /** What a bot hears when a server's address does not answer (mcp-failure.ts knows it). */
 export const SERVER_UNREACHED = "Could not reach this MCP server. Check its URL and that it is online.";
 
@@ -400,11 +427,21 @@ export class RemoteMcpClient {
         }
         return result;
       } catch (error) {
-        // HTTP 404 to a request that carried a session id means the server no longer has that session and
-        // refused the request before any tool ran, so reopening and sending it once more cannot repeat a
-        // write. A network failure or a 5xx after sending may have run a write already and is never retried.
+        // An HTTP 404 with a session id can come from the server, a tool handler or an intermediary, so it does
+        // not prove the request never ran. Reopen for later calls, but repeat only protocol-defined reads; a tool
+        // call (or any other method) gets an error instead. Network failures and 5xx are never retried either.
         if (this.target.type !== "http" || sessionSent === null || method === "initialize" || this.closed || signal.aborted) throw error;
         if (!(error instanceof McpHttpError) || error.kind !== "status" || error.status !== 404) throw error;
+        if (!REPEATABLE_READ_METHODS.has(method)) {
+          let reconnected = false;
+          try {
+            await this.reopenSession(sessionSent, signal);
+            reconnected = this.sessionId !== null && this.sessionId !== sessionSent;
+          } catch (recoveryError) {
+            if (signal.aborted) throw recoveryError;
+          }
+          throw new McpSessionExpiredError(reconnected);
+        }
         await this.reopenSession(sessionSent, signal);
         if (!this.sessionId || this.sessionId === sessionSent) throw error;
         return await send();
