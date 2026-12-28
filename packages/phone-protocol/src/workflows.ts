@@ -170,7 +170,7 @@ export interface JobContext extends JobChoice {
 export type JobMemoryChange={id:string;revision:string;action:"correct"|"forget";text?:string};
 
 export interface AuthorityCandidate {
-  id:string; revision:string; value:string; source:string; at?:number;
+  id:string; revision:string; value:string; source:string; at?:number; department?:boolean;
 }
 export interface AuthorityResult {
   field:string; status:"resolved"|"missing"|"disputed"|"expired";
