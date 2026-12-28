@@ -104,6 +104,7 @@ interface SideJobContext {
   threadId?: string;
   instance?: SideJobInstance | null;
   modelSelection?: SideJobBot["modelSelection"];
+  comparisonUsage?: TextGenerationOptions["onUsage"];
   titleModel?: Pick<ModelSelection, "instanceId" | "model"> | null;
   ownOnly?: boolean;
   /** The one person this work is done for, by email; absent when it could be anyone else's or nobody's. */
@@ -336,7 +337,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!record) return null;
     const bot = at.threadId ? { ...record, threadId: at.threadId } : record;
     const person = at.askedBy ? { email: at.askedBy } : {}, trigger: UsageTrigger = { kind: "bot", botId, ...person };
-    const selection = (job === "thread-title" ? at.modelSelection : undefined) ?? bot.modelSelection;
+    const selection = (job === "thread-title" || job === "workflow-compare" ? at.modelSelection : undefined) ?? bot.modelSelection;
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
     const ownTitleModel = selection.instanceId === own.instanceId ? selection.model : undefined;
@@ -353,7 +354,9 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
     if (job === "workflow-compare") {
-      const selected = meetingSelection(bot, own);
+      const choose = (current: SideJobBot) => meetingSelection(at.modelSelection
+        ? { ...current, modelSelection: at.modelSelection } : current, own);
+      const selected = choose(bot);
       if (!own.generateText || !selected) return null;
       const pinned = JSON.stringify([own.instanceId, selected]);
       const fingerprint = [own.instanceId, selected.model, selected.variant, selected.effort].filter(Boolean).join(" · ");
@@ -361,6 +364,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       const write = booked(job, bot, own, own.generateText.bind(own), trigger, () => ({
         ...selected, requireModel: true, finalTextOnly: true,
         onUsage(info) {
+          at.comparisonUsage?.(info);
           reports++;
           if (info.costUsd == null || !Number.isFinite(info.costUsd) || info.costUsd < 0) unknown = true;
           else cost += info.costUsd;
@@ -372,7 +376,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
         generateText(prompt, options) {
           const current = deps.bot(botId);
           if (!current || deps.instance(own.instanceId) !== own || deps.refusal(own) ||
-              JSON.stringify([own.instanceId, meetingSelection(current, own)]) !== pinned) {
+              JSON.stringify([own.instanceId, choose(current)]) !== pinned) {
             throw Object.assign(new Error("The comparison model changed."), {status:409});
           }
           calls++;
@@ -455,8 +459,9 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
 }
 
 /** Both sides of a trial share one pinned, budgeted text provider. */
-export function workflowCompareModel(jobs: SideJobs, botId: string) {
-  const writer = jobs.text("workflow-compare", botId);
+export function workflowCompareModel(jobs: SideJobs, botId: string,
+  at?: Pick<SideJobContext,"modelSelection"|"comparisonUsage"|"askedBy">) {
+  const writer = jobs.text("workflow-compare", botId, at);
   const comparison = writer?.comparison;
   if (!writer || !comparison) return;
   return {

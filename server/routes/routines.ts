@@ -80,7 +80,7 @@ export function routineEdits(deps: RoutineRouteDeps, auth: RequestAuth, visible:
     if (deps.ownerOrAdmin(auth)) deps.phonesRoutineAuthors?.record(routine.id, routine);
     return routine;
   }
-  function update(id: string, body: unknown, before?: Routine, request?: RoutineRequestCommit & {action:"pause"|"resume"}) {
+  function update(id: string, body: unknown, before?: Routine, request?: RoutineRequestCommit & {action:"pause"|"resume"|"update"}) {
     const authors = deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors;
     const wasOwners = Boolean(before && authors?.authored(before.id, before));
     const previous = deps.cloudRoutineAuthors?.writer(id);

@@ -626,6 +626,7 @@ export interface DriverCreateInput<Config> {
 }
 
 export interface TextGenerationUsage {
+  modelUnconfirmed?: true;
   model: string;
   input?: number;
   output?: number;

@@ -34,7 +34,7 @@ function policy(sql:DatabaseSync, id:string, source:ReviewSource): Policy {
   return next;
 }
 
-function reset(sql:DatabaseSync, id:string, reason:string) {
+export function resetReview(sql:DatabaseSync, id:string, reason:string) {
   sql.prepare(`UPDATE workflow_review_policy SET auditRate=NULL, reason=?, version=version+1, cohort=?
     WHERE workflowId=?`).run(reason,randomUUID(),id);
 }
@@ -105,7 +105,7 @@ export function reviewRecorder(sql:DatabaseSync, id:string) {
     const outputDigest=digest(run.threadId,run.status,run.output,label);
     if (row.resultId) {
       if (row.resultId!==resultId || row.outputDigest!==outputDigest) {
-        reset(sql,id,"A recorded result changed. Review every result.");
+        resetReview(sql,id,"A recorded result changed. Review every result.");
         recorded.clear();
       }
       return;
@@ -119,7 +119,7 @@ export function reviewRecorder(sql:DatabaseSync, id:string) {
 
 export function noteReview(sql:DatabaseSync, id:string, input:OutcomeInput, seq:number|bigint, human:boolean) {
   if (input.verdict==="reversed" || input.verdict==="rejected" || /^(serious|severe|critical)$/.test(input.reasonCode ?? "")) {
-    reset(sql,id,input.verdict==="reversed" ? "A review was reversed. Review every result." : "A serious issue requires full review.");
+    resetReview(sql,id,input.verdict==="reversed" ? "A review was reversed. Review every result." : "A serious issue requires full review.");
   } else if (human && input.version===1) {
     sql.prepare("UPDATE workflow_review_runs SET humanReview=? WHERE workflowId=? AND resultId=? AND humanReview IS NULL")
       .run(seq,id,input.resultId);
@@ -180,7 +180,7 @@ export function changeReview(access:Access, action:ReviewAction, mutation:Workfl
       if (!resultId || !plan.canFlag) denied();
       sql.prepare("INSERT INTO workflow_outcomes(resultId,sourceEvent,actor,at) VALUES(?,'quality:flag',?,?)")
         .run(resultId,scope.actor,at);
-      reset(sql,id,"A reviewer flagged a serious issue. Review every result.");
+      resetReview(sql,id,"A reviewer flagged a serious issue. Review every result.");
     } else {
       if (!plan.canEdit || (action==="set-review" && !plan.eligible)) denied();
       if (action==="set-review" && plan.mode!=="full") stale();

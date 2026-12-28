@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { evaluateModels, useModel, type ModelAccess } from "../workflows/models.ts";
 import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineSchedule } from "../routines.ts";
@@ -46,6 +48,10 @@ const install = mutation(z.union([
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const modelChoice=z.strictObject({instanceId:key,model:z.string().min(1).max(500),provider:key,effort:z.enum(EFFORT_LEVELS).optional()});
+const previewModels=z.strictObject({routineId:key,alternative:modelChoice.optional()});
+const compareModels=z.union([previewModels,previewModels.extend({alternative:modelChoice,fingerprint,requestId:key})]);
+const changeModel=z.strictObject({routineId:key,fingerprint,requestId:key,undo:z.boolean()});
 const pair=z.strictObject({keepId:key,pauseId:key});
 const consolidate=z.union([pair.extend({requestId:key,fingerprint}),z.strictObject({requestId:key,undoId:key})]);
 const keep=z.strictObject({id:key,expectedRevision:z.number().int().positive(),requestId:key});
@@ -112,6 +118,7 @@ export interface WorkflowDeps {
   decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
+  models?(auth:RequestAuth,id:string):ModelAccess|undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
   recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding,current?:ReadonlySet<string>):void;
   tenant:string;
@@ -125,6 +132,8 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const modelAction=!action && (id==="compare-models" || id==="use-model");
+    if(modelAction && !post) return PASS;
     const portfolio=!action && (id==="weekly" || id==="keep-weekly" || id==="preview-merge" || id==="merge");
     if (portfolio && (id==="weekly" ? method!=="GET" : !post)) return PASS;
     const decision=!action && (id==="decisions" || id==="snooze-decision");
@@ -138,9 +147,16 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const choosing = action === "resolve-source" || action === "clear-source";
     const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
     const reviewing = reviewAction || action==="review-policy";
-    if (post ? (id && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if(modelAction) {
+        if(url.search) throw new WorkflowError(422,"Invalid model request");
+        const input=id==="use-model"?changeModel.parse(raw):compareModels.parse(raw);
+        const resolve=()=>deps.models?.(auth,input.routineId)??missing();
+        const result="undo" in input ? useModel(deps.store(),resolve,input) : await evaluateModels(deps.store(),resolve,input);
+        return json(res,200,result);
+      }
       if (portfolio) {
         if (url.search) throw new WorkflowError(422,"Invalid weekly filter");
         const spend=auth.scopes.includes("admin") && !(auth.kind==="loopback" && auth.companionDevice);
@@ -344,6 +360,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
       }
       return json(res,200,view);
     } catch (error) {
+      if ((modelAction || action==="compare") && error instanceof Error && "code" in error && error.code==="spend_cap")
+        return json(res,409,{code:error.code,error:"Comparison budget unavailable",
+          ...("resetsAt" in error && typeof error.resetsAt==="number" && {resetsAt:error.resetsAt})});
       if (error instanceof z.ZodError) return json(res,422,{error:"Invalid workflow request"});
       if (error instanceof WorkflowError) return json(res,error.status,{error:error.message});
       return json(res,503,{error:"Workflows unavailable"});

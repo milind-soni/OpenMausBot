@@ -191,6 +191,16 @@ const reviewSchema = `
   PRAGMA user_version = 13;
 `;
 
+const modelSchema = `
+  CREATE TABLE workflow_model_reports (
+    id TEXT PRIMARY KEY, workflowId TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL, snapshot TEXT NOT NULL, report TEXT NOT NULL, createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX workflow_model_latest ON workflow_model_reports(workflowId, actor, snapshot);
+  CREATE INDEX workflow_model_expiry ON workflow_model_reports(createdAt);
+  PRAGMA user_version = 14;
+`;
+
 export const SETUP_RETENTION_MS = 7 * 86_400_000;
 
 function atomic<T>(db: DatabaseSync, action: () => T): T {
@@ -258,11 +268,13 @@ function open(path: string, now: number) {
           PRAGMA user_version = 12`);
       }
       if (typeof version === "number" && version >= 0 && version < 13) db.exec(reviewSchema);
-      else if (version !== 13) throw new WorkflowError(503, "Unsupported workflow schema");
+      if (typeof version === "number" && version >= 0 && version < 14) db.exec(modelSchema);
+      else if (version !== 14) throw new WorkflowError(503, "Unsupported workflow schema");
       revokeMissingLessons(db, now, null);
       db.prepare("DELETE FROM workflow_setups WHERE active=0 AND updatedAt<?").run(now - SETUP_RETENTION_MS);
       const cutoff = now - REVIEW_RETENTION_MS;
       db.prepare("DELETE FROM workflow_snoozes WHERE until<?").run(cutoff);
+      db.prepare("DELETE FROM workflow_model_reports WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_review_runs WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_source_uses WHERE createdAt<?").run(cutoff);
       db.prepare("DELETE FROM workflow_uses WHERE createdAt<?").run(cutoff);
@@ -459,6 +471,8 @@ export function createWorkflowStore(path: string, now = Date.now) {
         sql.prepare("DELETE FROM workflows WHERE tenant=? AND audience=?")
           .run(tenant, canonical({ kind: "private", personKey: source.personKey }));
         sql.prepare("DELETE FROM workflow_setups WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
+          .run(source.personKey, tenant);
+        sql.prepare("DELETE FROM workflow_model_reports WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(source.personKey, tenant);
         sql.prepare("DELETE FROM workflow_comparisons WHERE actor=? AND workflowId IN (SELECT id FROM workflows WHERE tenant=?)")
           .run(source.personKey, tenant);

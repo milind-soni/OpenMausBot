@@ -20,6 +20,7 @@ import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { findingAccess, type FindingHost } from "./workflow-findings.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { beginReviewRun } from "../workflows/review-policy.ts";
+import { modelAccess, type ModelHost } from "./workflow-models.ts";
 import { reviewSource } from "./workflow-review.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
@@ -230,6 +231,7 @@ export function workflowState(dataDir:string, team:boolean) {
       enabled(bot:{memoryEnabled?:boolean},threadId?:string): boolean;
       ownersWrite(auth:RequestAuth,botId:string,write:()=>void): void | Promise<void>;
     };
+    modelComparison?:ModelHost;
     compareModel?:WorkflowDeps["compareModel"];
     lessonSkills(botId:string):readonly LessonSkill[];
   }) {
@@ -406,6 +408,10 @@ export function workflowState(dataDir:string, team:boolean) {
     };
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      models(auth,routineId) {
+        if(!deps.modelComparison || !humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+        return modelAccess(deps,deps.modelComparison,auth,routineId,resolve(auth,{kind:"routine",routineId}));
+      },
       finding(auth,access,binding) {
         if (!deps.finding || !humanSession(auth) || deps.routineRoutes.moveFrozen() ||
             (auth.kind==="session" && (auth.session.installation || auth.installation))) return;

@@ -67,7 +67,8 @@ function validateCases(access: Access, cases: ReviewCase[]) {
   }
 }
 
-async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDraft | null, verify: () => void) {
+export async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDraft | null,
+  verify: () => void, timeoutMs=30_000) {
   const prompt = [
     "Classify each hiring lead. Keep hiring opportunities by default. Downrank poor fits, ask if ambiguous.",
     "Always exclude accounts on the exclusion list or marked 'Excluded account:'.",
@@ -76,7 +77,7 @@ async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDra
     JSON.stringify({ rule, examples: cases.map(c => c.input) }),
   ].join("\n");
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 30_000);
+  const deadline = setTimeout(() => controller.abort(), Math.min(timeoutMs,30_000));
   try {
     const response = await Promise.race([
       model.generate(prompt, controller.signal, verify),
@@ -88,7 +89,7 @@ async function labels(model: ComparisonModel, cases: ReviewCase[], rule: RuleDra
     return values.map((value): CaseLabel | null =>
       value === "keep" || value === "ask" || value === "downrank" || value === "exclude" ? value : null);
   } catch (error) {
-    if (error instanceof WorkflowError) throw error;
+    if (error instanceof WorkflowError || (error instanceof Error && "code" in error && error.code==="spend_cap")) throw error;
     if (error && typeof error === "object" && "status" in error) {
       if (error.status === 409) stale();
       if (error.status === 402 || error.status === 429) throw new WorkflowError(error.status, "Comparison budget unavailable");
@@ -162,7 +163,7 @@ export async function compareRules(ctx: Context, mutation: Compare): Promise<Com
   return result;
 }
 
-function append(db: DatabaseSync, time: number, id: string, revision: number, next: Omit<Rule, "revision">) {
+export function appendRevision(db: DatabaseSync, time: number, id: string, revision: number, next: Omit<Rule, "revision">) {
   const updated = db.prepare("UPDATE workflows SET revision=? WHERE id=? AND revision=?").run(revision + 1, id, revision);
   if (!updated.changes) stale();
   db.prepare(`INSERT INTO workflow_revisions(workflowId,revision,createdAt,ruleFingerprint,modelFingerprint)
@@ -187,7 +188,7 @@ export function applyLesson(ctx: Context, mutation: Apply): RuleVersion {
     const evidence = report(db, ctx, comparisonId, lessonId, time);
     const base = candidate(ctx, lessonId, access);
     if (!evidence.result.complete || !evidence.result.canApply || evidence.snapshot !== base.snapshot) stale();
-    return append(db, time, id, binding.revision, {
+    return appendRevision(db, time, id, binding.revision, {
       draft: base.draft, activeLessonId: lessonId, botId, previousRevision: binding.revision,
       skillName: base.skillName, skillDigest: base.skillDigest,
       ruleFingerprint: hashText(JSON.stringify(base.draft)), modelFingerprint: base.model.fingerprint,
@@ -204,7 +205,7 @@ export function undoLesson(ctx: Context, mutation: Undo): RuleVersion {
     if (current.botId !== botId || current.activeLessonId !== mutation.input.lessonId || !current.previousRevision) stale();
     const previous = store.rule(access.scope, id, current.previousRevision);
     if (previous.botId && previous.botId !== botId) stale();
-    return append(db, time, id, binding.revision, previous);
+    return appendRevision(db, time, id, binding.revision, previous);
   });
   return ruleVersion(store, access, id, Number(ref));
 }
