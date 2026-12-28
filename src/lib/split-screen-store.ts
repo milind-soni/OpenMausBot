@@ -22,5 +22,5 @@ export const useSplitScreenStore = create<SplitScreenState>((set, get) => ({
   setRight: (thread) => set({ right: thread }),
   setBoth: (left, right) => set({ left, right }),
   clear: () => set({ left: null, right: null }),
-  isActive: () => get().left !== null || get().right !== null,
+  isActive: () => get().left !== null && get().right !== null,
 }));
