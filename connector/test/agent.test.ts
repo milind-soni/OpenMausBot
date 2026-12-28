@@ -119,7 +119,7 @@ describe("the connector's connection to MausBot", () => {
 
   it("refuses a redirect answer to enrolment instead of replaying the one-time code to another server", async () => {
     const admin = await fakeAdmin();
-    const seen: Array<RequestRedirect | undefined> = [];
+    const seen: Array<RequestInit["redirect"]> = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       seen.push(init?.redirect);
       if (String(url).includes("/enroll")) throw new TypeError("fetch failed: redirect");
