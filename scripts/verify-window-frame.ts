@@ -1,8 +1,3 @@
-// The window's own frame in the real app, as the desktop window draws it on macOS and Windows: the top bar (the
-// traffic lights or the caption buttons, the rail's button, the place on screen in its middle, an update, Settings),
-// the rail of places beside it in the bar's colour, the sidebar and the chat in the app's card, the sidebar's edge dragged to
-// its avatars and back, the same window with the frame turned off, and the rail's tiles up close. Against a disposable fake-engine server, with the desktop bridge
-// of scripts/testing/rail-preview.tsx (the window's own rail drawn by its own page, in a frame).
 // Run: node --experimental-strip-types scripts/verify-window-frame.ts --shots <dir> [--only <view,view>] [--skins all|<skin,skin>]
 // Each view is photographed in Daylight and Midnight (every skin with --skins all, or the skins named) at 1280x800, at twice that size,
 // and the views of the bar also as a strip of the bar alone. `tiles` draws each state of a rail tile with every pixel
@@ -28,7 +23,7 @@ const SKINS = argument("--skins") === "all" ? ALL_SKINS : argument("--skins")?.s
 const LOOK: Record<string, string> = { daylight: "light", midnight: "dark" };
 const BAR = "[data-window-frame-bar]";
 const RAIL_PAGE = "document.querySelector('iframe[data-rail-page]')?.contentDocument";
-const RAIL_READY = `${RAIL_PAGE}?.querySelector('[data-rail-place]')`;
+const RAIL_READY = `${RAIL_PAGE}?.querySelector('[data-place-tab]')`;
 
 type Step = (page: HeadlessPage) => Promise<void>;
 /** Each view: its query, what must be on screen before the picture, the window's width, and what to do first. */
@@ -52,18 +47,18 @@ const VIEWS: Array<{ name: string; query: string; ready: string; width?: number;
   { name: "frame-drag-out", query: "chrome=1&density=icons", ready: `${RAIL_READY} && document.querySelector('[data-sidebar-resize]')`, act: (page) => dragEdge(page, 170, true) },
   { name: "frame-edge-hover", query: "chrome=1&density=icons&mode=simple", ready: `${RAIL_READY} && document.querySelector('[data-sidebar-resize]')`, act: hoverEdge },
   // The frame turned off: macOS's window as it was before the frame, and Windows' own title bar once the app started again.
-  { name: "frame-off", query: "chrome=1&frame=off", ready: RAIL_READY },
-  { name: "frame-off-simple", query: "chrome=1&frame=off&mode=simple", ready: RAIL_READY },
-  { name: "frame-off-icons", query: "chrome=1&frame=off&density=icons", ready: RAIL_READY },
-  { name: "frame-off-windows", query: "chrome=1&frame=off&platform=win32", ready: RAIL_READY },
+  { name: "frame-off", query: "chrome=1&frame=off", ready: "document.querySelector('[data-sidebar-top-row]') && !document.querySelector('iframe[data-rail-page]')" },
+  { name: "frame-off-simple", query: "chrome=1&frame=off&mode=simple", ready: "document.querySelector('[data-sidebar-top-row]') && !document.querySelector('iframe[data-rail-page]')" },
+  { name: "frame-off-icons", query: "chrome=1&frame=off&density=icons", ready: "document.querySelector('[data-sidebar-top-row]') && !document.querySelector('iframe[data-rail-page]')" },
+  { name: "frame-off-windows", query: "chrome=1&frame=off&platform=win32", ready: "document.querySelector('[data-sidebar-top-row]') && !document.querySelector('iframe[data-rail-page]')" },
   { name: "frame-setting", query: "chrome=1&settings=frame", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-switch]')` },
   { name: "frame-setting-themes", query: "chrome=1&settings=themes", ready: `${RAIL_READY} && document.querySelector("[data-settings-block='themes'] [data-skin-preview]")` },
-  { name: "frame-setting-windows", query: "chrome=1&settings=frame&platform=win32&framepending=1", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-restart]')` },
+  { name: "frame-setting-windows", query: "chrome=1&settings=frame&platform=win32&framepending=1", ready: `document.querySelector('[data-window-frame-restart]')` },
 ];
 
 /** Where an element of the window's rail page is, in the window. */
 const railRect = (page: HeadlessPage, selector: string) =>
-  page.evaluate(`(() => { const box = ${RAIL_PAGE}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; })()`) as Promise<{ x: number; y: number; width: number; height: number }>;
+  page.evaluate(`(() => { const box = ${RAIL_PAGE}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const frame = document.querySelector("iframe[data-rail-page]").getBoundingClientRect(); return { x: frame.x + box.x, y: frame.y + box.y, width: box.width, height: box.height }; })()`) as Promise<{ x: number; y: number; width: number; height: number }>;
 const rectOf = (page: HeadlessPage, selector: string) =>
   page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; })()`) as Promise<{ x: number; y: number; width: number; height: number }>;
 const mouse = (page: HeadlessPage, type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number, y: number, pressed = false) =>
@@ -129,10 +124,10 @@ async function tiles(page: HeadlessPage, base: string, skin: string, file: strin
     await open(page, `${base}?skin=${skin}&chrome=1`, RAIL_READY, WIDTH, scale);
     const pictures: Picture[] = [];
     for (const tile of TILES) {
-      const box = await railRect(page, `[data-rail-place="${tile.id}"]`);
+      const box = await railRect(page, `[data-place-tab="${tile.id}"]`);
       await mouse(page, "mouseMoved", tile.hover ? box.x + box.width / 2 : WIDTH - 4, tile.hover ? box.y + box.height / 2 : HEIGHT - 4);
       await delay(350);
-      const clip = { x: 0, y: Math.round(box.y) - 6, width: 36, height: 36 };
+      const clip = { x: Math.round(box.x), y: Math.max(0, Math.round(box.y) - 4), width: 36, height: 36 };
       pictures.push({ label: tile.state, png: zoomedCrop(await page.capture(clip), { x: 0, y: 0, width: clip.width * scale, height: clip.height * scale }, 8 / scale), width: 144 });
     }
     rows.push({ label: `${scale}x (${scale === 1 ? "100%" : "200%"})`, pictures });

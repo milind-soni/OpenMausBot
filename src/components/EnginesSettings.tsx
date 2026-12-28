@@ -22,7 +22,7 @@ import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
 import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
 import { CopilotOwnModels, SwitchCopilotAccount } from "./CopilotAccount";
-import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
+import { DEVICE_SIGN_IN_COPY, deviceSignInOffered, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { CacheKeepWarmSettings } from "./CacheKeepWarmSettings";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -443,7 +443,7 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       <EngineUpdate instance={instance} className="mt-3" />
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
       {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
-        instance.authentication?.method === "device-code"
+        deviceSignInOffered(instance)
           ? instance.snapshot.ownModelsOnly ? <CopilotOwnModels instance={instance} />
           : <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
           : instance.authentication?.method === "paste-code" && (

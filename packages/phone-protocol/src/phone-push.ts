@@ -64,7 +64,7 @@ export interface PhonePushRegistration {
   /** APNs only: `sandbox` for a development build. */
   environment?: ApnsEnvironment;
   pairing?: string;
-  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: none,
+  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: no listed kinds,
    * the registration is kept. `call`: bots may ring this phone (never part of the default). */
   kinds?: PushRegistrationKind[];
   /** APNs only: the app's PushKit VoIP token (hex), sent only while Let bots call me is on and `call` is in `kinds`. The
@@ -79,6 +79,9 @@ export interface PhonePushRegistration {
   /** `false`: no push for a scheduled routine run's report (a `done` the server marks `routine`), while replies in a
    * chat still follow `kinds`. Absent: true. Send it only to a computer whose readback lists `routineReports`. */
   routineReports?: boolean;
+  /** Explicit opt-in to scheduled reports even without `done` in kinds. Only send to a computer whose device
+   * readback lists this field. Never infer consent from routineReports. A false routineReports still wins. */
+  reportsWithoutChat?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -103,6 +106,8 @@ export interface PublicPushDevice {
   /** Whether scheduled routine run reports are pushed. A computer that takes `routineReports` always lists it, so a phone
    * sends it only to one that answers with it. */
   routineReports?: boolean;
+  /** Present when this computer supports a separate opt-in for reports while chat replies are muted. */
+  reportsWithoutChat?: boolean;
   updatedAt: number;
 }
 

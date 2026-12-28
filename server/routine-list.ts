@@ -51,19 +51,27 @@ export function runsByRoutine<T extends { routineId: string }>(runs: readonly T[
 /** A copy of the routine without its package stamp, with its failures in a row, its spacing, its week and its warning.
  * `runs` is every run held or only this routine's own in the order they are held: each reading below leaves out another
  * routine's runs itself, so both give the same answer. */
-export function routineWithHealth(routine: Routine, runs: readonly RoutineRun[], now: () => number): Routine {
+export function routineWithHealth(routine: Routine, runs: readonly RoutineRun[], now: () => number, warningForReset?: (engine: string) => string | undefined): Routine {
   const outcomes = outcomesNewestFirst(runs, routine.id);
   const success = outcomes.findIndex(run => run.status === "completed");
   const failures = success < 0 ? outcomes.length : success;
   const { installedPackage: _installedPackage, ...visible } = cloneRoutine(routine);
-  const warning = routineHostWarning(routine), week = weekRuns(runs, routine.id, now()), spaced = noStartSpacing(routine, runs);
+  if (visible.schedule.type === "limit_reset") {
+    const warning = warningForReset?.(visible.schedule.engine);
+    if (warning) {
+      visible.resetWarning = warning;
+      visible.nextRunAt = null;
+      visible.schedule.at = null;
+    }
+  }
+  const warning = visible.resetWarning ?? routineHostWarning(routine), week = weekRuns(runs, routine.id, now()), spaced = noStartSpacing(routine, runs);
   return { ...visible, ...(failures ? { failureStreak: failures } : {}), ...(spaced ? { noStartStreak: spaced.streak } : {}), ...(week ? { weekRuns: week } : {}), ...(warning ? { warning } : {}) };
 }
 
 /** What `listRoutines()` gives: the runs are read once, and each routine's health comes from its own. */
-export function routinesWithHealth(routines: readonly Routine[], runs: readonly RoutineRun[], now: () => number): Routine[] {
+export function routinesWithHealth(routines: readonly Routine[], runs: readonly RoutineRun[], now: () => number, warningForReset?: (engine: string) => string | undefined): Routine[] {
   const own = runsByRoutine(runs);
-  return routines.map((routine) => routineWithHealth(routine, own.get(routine.id) ?? [], now));
+  return routines.map((routine) => routineWithHealth(routine, own.get(routine.id) ?? [], now, warningForReset));
 }
 
 /** The run `listRuns()` lists first under this id, without listing them: the one scheduled latest, and of two scheduled
