@@ -93,14 +93,13 @@ function usePaneMessages(threadId: string, retryKey: number): PaneState {
       const eventSeq = ++seq;
       if (!event.patch && !initialLeafSet) {
         pendingAppends.push({ seq: eventSeq, message: event.message });
+      } else if (event.patch && loadingHistory) {
+        pendingPatches.set(event.message.id, event.message);
       }
       setState((prev) => {
         if (prev.threadId !== threadId) return prev;
         const exists = prev.messages.some((m) => m.id === event.message.id);
-        if (event.patch && !exists) {
-          if (loadingHistory) pendingPatches.set(event.message.id, event.message);
-          return prev;
-        }
+        if (event.patch && !exists) return prev;
         const messages = exists
           ? prev.messages.map((m) => m.id === event.message.id ? event.message : m)
           : [...prev.messages, event.message];
@@ -118,30 +117,27 @@ function usePaneMessages(threadId: string, retryKey: number): PaneState {
           hadPage = true;
           const establishingLeaf = !initialLeafSet;
           initialLeafSet = true;
+          const patchesSnapshot = new Map(pendingPatches);
+          const appendsSnapshot = establishingLeaf ? [...pendingAppends] : [];
+          const activeCutoff = explicitActiveAfter;
+          for (const m of loaded.messages) pendingPatches.delete(m.id);
+          if (establishingLeaf) pendingAppends.length = 0;
           setState((prev) => {
             if (prev.threadId !== threadId) return prev;
             const live = new Map(prev.messages.map((m) => [m.id, m]));
             const seen = new Set(loaded.messages.map((m) => m.id));
             const messages = [
-              ...loaded.messages.map((m) => {
-                const patched = pendingPatches.get(m.id);
-                if (patched) {
-                  pendingPatches.delete(m.id);
-                  return patched;
-                }
-                return live.get(m.id) ?? m;
-              }),
+              ...loaded.messages.map((m) => patchesSnapshot.get(m.id) ?? live.get(m.id) ?? m),
               ...prev.messages.filter((m) => !seen.has(m.id)),
             ];
             let activeLeafId = prev.activeLeafId ?? loaded.activeLeafId;
             if (establishingLeaf) {
-              for (const entry of pendingAppends) {
-                if (explicitActiveAfter !== null && entry.seq <= explicitActiveAfter) continue;
+              for (const entry of appendsSnapshot) {
+                if (activeCutoff !== null && entry.seq <= activeCutoff) continue;
                 if ((entry.message.parentId ?? null) === activeLeafId) {
                   activeLeafId = entry.message.id;
                 }
               }
-              pendingAppends.length = 0;
             }
             return {
               threadId,
