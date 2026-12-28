@@ -11,6 +11,15 @@ const answering = (status: number) => {
   return { client, sent };
 };
 
+describe("create", () => {
+  it("passes followOnly on, and leaves it out for an older service", async () => {
+    for (const answer of [{ triggerId: "ti_1", followOnly: false }, { triggerId: "ti_1" }]) {
+      const client = brokerClient(() => ({ url: "https://broker.test", token: "t" }), async () => Response.json({ ...answer, slug: "S" }, { status: 201 }));
+      await expect(client.create({ slug: "S", connectedAccountId: "ca_1", config: {} })).resolves.toEqual(answer);
+    }
+  });
+});
+
 describe("follow", () => {
   it("sends the whole list", async () => {
     const { client, sent } = answering(200);

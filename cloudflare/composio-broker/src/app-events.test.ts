@@ -643,7 +643,7 @@ describe("trigger bindings", () => {
     const accountId = h.account(owner);
     const { response, body } = await h.createTrigger(owner, accountId, { query: "subject:order" }, "gmail_new_gmail_message");
     expect(response.status).toBe(201);
-    expect(body).toEqual({ triggerId: "ti_1", slug: GMAIL_TYPE.slug, toolkit: "gmail", connectedAccountId: accountId, enabled: true });
+    expect(body).toEqual({ triggerId: "ti_1", slug: GMAIL_TYPE.slug, toolkit: "gmail", connectedAccountId: accountId, enabled: true, followOnly: false });
     const [upsert] = h.composio.callsTo("/trigger_instances/");
     expect(upsert.path).toBe(`/trigger_instances/${GMAIL_TYPE.slug}/upsert`);
     expect(upsert.body).toEqual({ connected_account_id: accountId, user_id: owner.userId, trigger_config: { query: "subject:order" }, toolkit_versions: "latest" });
