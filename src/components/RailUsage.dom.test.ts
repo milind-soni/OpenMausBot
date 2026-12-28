@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { setLocale } from "@/lib/i18n";
 import { rememberLimits, type EngineLimit } from "@/lib/limit-resets";
 import { SYSTEM_RESOURCES_PATH, type SystemResources } from "@/lib/system-resources";
@@ -35,7 +36,8 @@ const reading: SystemResources = { memory: { totalBytes: 48 * GB, freeBytes: 4.4
 
 const kinds = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>("[data-rail-usage]")].map((ring) => ring.dataset.railUsage);
 
-async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex]) {
+async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claude, antigravity, codex], advanced = true) {
+  setAdvancedMode(advanced);
   const asked: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://127.0.0.1");
@@ -44,9 +46,12 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
       { instanceId: "claude", snapshot: { authenticated: true, account: { email: "other@example.com" } } },
       { instanceId: "antigravity", snapshot: { authenticated: true, account: { email: "sam@example.com" } } },
     ] });
-    if (url.pathname === "/api/limit-resets/release") return Response.json({ checkedAt: NOW, engines: limits });
     if (url.pathname === SYSTEM_RESOURCES_PATH) return Response.json(reading);
-    if (url.pathname === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: limits });
+    if (url.pathname === "/api/limit-resets/release") {
+      const { engine } = JSON.parse(String(init?.body));
+      limits = limits.map((limit) => limit.engine === engine ? { ...limit, blocked: false, held: false } : limit);
+    }
+    if (url.pathname.startsWith("/api/limit-resets")) return Response.json({ workspaceRun: "first", checkedAt: NOW, engines: limits });
     return Response.json({});
   }));
   await act(async () => { rememberLimits({ checkedAt: NOW, engines: limits }); });
@@ -54,9 +59,12 @@ async function draw(thisComputer: boolean, limits: EngineLimit[] = [local, claud
   document.body.append(host);
   const root = createRoot(host), onMenu = vi.fn();
   roots.push(root);
-  await act(async () => { root.render(createElement(RailUsage, { thisComputer, onMenu })); });
+  const show = async (computerId: string | null) => {
+    await act(async () => { root.render(createElement(RailUsage, { computerId, onMenu })); });
+  };
+  await show(thisComputer ? "local" : null);
   const press = async (selector: string) => { await act(async () => { host.querySelector<HTMLButtonElement>(selector)!.click(); }); };
-  return { host, root, onMenu, asked, press, askedLimits: () => asked.filter((line) => line.includes("/api/limit-resets")) };
+  return { host, root, onMenu, asked, press, show, askedLimits: () => asked.filter((line) => line.includes("/api/limit-resets")) };
 }
 
 it("draws a computer ring for the busiest resource and rings for each AI with a reported allowance", async () => {
@@ -107,9 +115,13 @@ it("at the limit the rows say how it clears, Check again asks the server afresh,
   expect(sheet.textContent).toContain("At its limit");
   expect(sheet.textContent).toContain("Clears by itself once Codex replies again.");
   await press("[data-rail-usage-check]");
-  expect(askedLimits(), "the poll on mounting, then the person's own fresh check").toEqual(["GET /api/limit-resets", "GET /api/limit-resets?refresh=1"]);
+  expect(askedLimits(), "the poll on mounting, then the person's own fresh check").toEqual(["GET /api/limit-resets?rail=1", "GET /api/limit-resets?rail=1&refresh=1&run=first"]);
   await press("[data-rail-usage-release]");
-  expect(askedLimits()).toEqual(["GET /api/limit-resets", "GET /api/limit-resets?refresh=1", "POST /api/limit-resets/release"]);
+  const retry = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/release"));
+  expect(JSON.parse(String(retry?.[1]?.body))).toEqual({ engine: "codex", workspaceRun: "first" });
+  expect(kinds(host)).toEqual(["computer", "claude", "antigravity", "codex"]);
+  expect(sheet.querySelector("[data-rail-usage-release]")).toBeNull();
+  expect(askedLimits()).toEqual(["GET /api/limit-resets?rail=1", "GET /api/limit-resets?rail=1&refresh=1&run=first", "POST /api/limit-resets/release?rail=1"]);
 });
 
 it("the computer's rows say what is used of its memory, its cores and its disk", async () => {
@@ -142,8 +154,9 @@ it("matches the fill to the allowance left and reveals only the requested accoun
   const tracks = host.querySelectorAll<HTMLElement>("[data-rail-usage-track]");
   expect([...tracks].map((track) => track.style.width)).toEqual(["100%", "99%", "100%", "38%"]);
   expect(host.querySelectorAll('[data-rail-usage="antigravity"] [data-usage-dial]')).toHaveLength(2);
-  expect(asked).not.toContain("GET /api/instances");
+  expect(asked.some((path) => path.startsWith("GET /api/instances"))).toBe(false);
   await press('[aria-label="Show account email"]');
+  expect(asked).toContain("GET /api/instances?rail=1&run=first");
   expect(host.textContent).toContain("sam@example.com");
   expect(host.textContent).not.toContain("other@example.com");
   await press('[aria-label="Hide account email"]');
@@ -167,7 +180,117 @@ it("keeps the computer pin and uses the rail bridge to open Usage", async () => 
 it("releases the expanded window when the open engine disappears", async () => {
   const { host, onMenu, press } = await draw(true);
   await press('[data-rail-usage="claude"] button');
-  await act(async () => { rememberLimits({ checkedAt: NOW, engines: [codex] }); });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ workspaceRun: "first", checkedAt: NOW, engines: [codex] }));
+  await press("[data-rail-usage-refresh]");
   expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(onMenu).toHaveBeenLastCalledWith(false);
+});
+
+it("wraps focus inside the usage dialog in both directions and gives it back on Escape", async () => {
+  const { host, press } = await draw(true);
+  const trigger = '[data-rail-usage="claude"] button';
+  await press(trigger);
+  const sheet = host.querySelector<HTMLElement>('[role="dialog"]')!;
+  const buttons = sheet.querySelectorAll("button");
+  const key = async (key: string, shiftKey = false) => {
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })); });
+  };
+  expect(document.activeElement).toBe(sheet);
+  await key("Tab", true);
+  expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+  await key("Tab");
+  expect(document.activeElement).toBe(buttons[0]);
+  await key("Tab", true);
+  expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+  await key("Escape");
+  expect(document.activeElement).toBe(host.querySelector(trigger));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("moves focus back inside the dialog when a busy button loses focus", async () => {
+  const { host, press } = await draw(true);
+  await press('[data-rail-usage="claude"] button');
+  const refresh = host.querySelector<HTMLButtonElement>("[data-rail-usage-refresh]")!;
+  refresh.focus();
+  refresh.disabled = true;
+  refresh.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  expect(document.activeElement).toBe(host.querySelector('[role="dialog"]'));
+});
+
+it("keeps the retry available after a failed release and clears the error on success", async () => {
+  const { host, press } = await draw(true);
+  await press('[data-rail-usage="codex"] button');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: "failed" }, { status: 400 }));
+  await press("[data-rail-usage-release]");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't retry Codex");
+  expect(host.querySelector<HTMLButtonElement>("[data-rail-usage-release]")?.disabled).toBe(false);
+  await press("[data-rail-usage-release]");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("[data-rail-usage-release]")).toBeNull();
+  expect(kinds(host)).toEqual(["computer", "claude", "antigravity", "codex"]);
+});
+
+it("keeps the computer gauge in Simple mode without reading provider limits and closes details on a mode change", async () => {
+  const { host, onMenu, press, askedLimits } = await draw(true, [codex], false);
+  expect(kinds(host)).toEqual(["computer"]);
+  expect(askedLimits()).toEqual([]);
+  await act(async () => { setAdvancedMode(true); });
+  await press('[data-rail-usage="codex"] button');
+  expect(host.querySelector("[data-rail-usage-release]")).not.toBeNull();
+  await act(async () => { setAdvancedMode(false); });
+  expect(onMenu).toHaveBeenLastCalledWith(false);
+  expect(kinds(host)).toEqual(["computer"]);
+  expect(host.querySelector("[role=dialog]")).toBeNull();
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(askedLimits()).toHaveLength(1);
+});
+
+it("discards cached limits after navigating away and back even when the new server is offline", async () => {
+  const { show, host, press } = await draw(true, [codex]);
+  await press('[data-rail-usage="codex"] button');
+  await show(null);
+  vi.mocked(fetch).mockRejectedValue(new Error("offline"));
+  await show("local");
+  expect(kinds(host)).toEqual([]);
+  expect(host.querySelector("[data-rail-usage-release]")).toBeNull();
+});
+
+it("ignores a late refresh across a direct local profile switch and binds retries to the new report", async () => {
+  const { show, host, press } = await draw(true, [codex]);
+  await press('[data-rail-usage="codex"] button');
+  let finish!: (value: Response) => void;
+  const late = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.mocked(fetch).mockImplementationOnce(() => late);
+  await press("[data-rail-usage-refresh]");
+  const next = { workspaceRun: "second", checkedAt: NOW, engines: [{ ...codex, name: "Second" }] };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes("limit-resets") ? next : reading));
+  await show("profile:two");
+  await act(async () => { finish(Response.json({ workspaceRun: "first", checkedAt: NOW, engines: [claude] })); });
+  expect(host.querySelector("[role=dialog]")).toBeNull();
+  expect(kinds(host)).toEqual(["computer", "codex"]);
+  await press('[data-rail-usage="codex"] button');
+  expect(host.textContent).toContain("Second");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: "Workspace changed" }, { status: 409 }));
+  await press("[data-rail-usage-release]");
+  const retry = vi.mocked(fetch).mock.calls.find(([url]) => String(url).includes("/release"));
+  expect(JSON.parse(String(retry?.[1]?.body))).toEqual({ engine: "codex", workspaceRun: "second" });
+  expect(kinds(host)).toEqual(["computer"]);
+});
+
+it("never activates a retry when the server cannot bind a report to a workspace", async () => {
+  const { show, host } = await draw(false, [codex]);
+  vi.mocked(fetch).mockResolvedValue(Response.json({ checkedAt: NOW, engines: [codex] }));
+  await show("local");
+  expect(kinds(host)).toEqual([]);
+});
+
+it("closes the active panel if polling finds the same engine on a new server", async () => {
+  const { host, press, onMenu } = await draw(true, [codex]);
+  await press('[data-rail-usage="codex"] button');
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes("limit-resets")
+    ? { workspaceRun: "second", checkedAt: NOW, engines: [codex] } : reading));
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(kinds(host)).toEqual(["computer", "codex"]);
+  expect(host.querySelector("[role=dialog]")).toBeNull();
   expect(onMenu).toHaveBeenLastCalledWith(false);
 });

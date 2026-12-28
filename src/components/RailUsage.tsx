@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChartNoAxesCombined, Cpu, Eye, EyeOff, Gauge, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 
+import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { useRailLimits } from "@/lib/use-rail-limits";
 import { api } from "@/state/api";
 import type { InstanceInfo } from "@/state/store";
 import { asAdmin } from "@/lib/admin-scope";
@@ -9,11 +12,11 @@ import { storageBand } from "@/lib/storage-report";
 import { Switch } from "./SettingsPrimitives";
 import { cn } from "@/lib/cn";
 import { intlLocale, t } from "@/lib/i18n";
-import { limitLine, loadLimits, releaseLimit, reportsUsage, resetTime, usageRows, usageTone, useEngineLimits, windowLabel, type EngineLimit, type UsageRow, type UsageTone } from "@/lib/limit-resets";
+import { limitLine, reportsUsage, resetTime, usageRows, usageTone, windowLabel, type EngineLimit, type UsageRow, type UsageTone } from "@/lib/limit-resets";
 import { computerLine, fullest, RESOURCE_LABEL, resourceRows, sizeWords, useSystemResources, type ResourceRow, type SystemResources, type SystemState } from "@/lib/system-resources";
 import type { MeterBand } from "@/lib/usage-meter";
 import { MENU_ENTER } from "./MenuMotion";
-import { returnMenuFocus, useMenuPress } from "./menu-press";
+import { useMenuPress } from "./menu-press";
 import { MENU_SHEET } from "./menu-recipe";
 import { ProviderMark } from "./ProviderIcons";
 import { buttonClass, UsageDial } from "./rail-foot-recipe";
@@ -36,14 +39,14 @@ function readPin() {
   try { return localStorage.getItem(PIN_KEY) === "yes"; } catch { return false; }
 }
 
-function Account({ engine }: { engine: string }) {
+function Account({ engine, run }: { engine: string; run: string }) {
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const label = t(email === null ? "railUsage.showEmail" : "railUsage.hideEmail");
   const toggle = async () => {
     if (email !== null) { setEmail(null); return; }
     setBusy(true);
-    const data = await asAdmin("/api/instances", () => api<{ instances: InstanceInfo[] }>("/api/instances"), null).catch(() => null);
+    const data = await asAdmin("/api/instances", () => api<{ instances: InstanceInfo[] }>("/api/instances?rail=1&run=" + encodeURIComponent(run)), null).catch(() => null);
     const account = data?.instances?.find((item) => item.instanceId === engine)?.snapshot;
     setEmail(account?.authenticated && account.account?.email ? account.account.email : t("railUsage.noEmail"));
     setBusy(false);
@@ -72,30 +75,34 @@ function Refresh({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) 
   </button>;
 }
 
+function UsageSheet({ name, onClose, children }: { name: string; onClose: () => void; children: ReactNode }) {
+  const sheet = useRef<HTMLDivElement>(null);
+  useModalDialog(sheet, onClose);
+  return <div ref={sheet} tabIndex={-1} role="dialog" aria-label={name}
+    onBlur={(event) => { if (!event.relatedTarget && event.target.matches(":disabled")) event.currentTarget.focus(); }}
+    className={cn(MENU_SHEET, MENU_ENTER, "absolute bottom-0 left-full z-50 ml-2 max-h-[calc(100dvh-16rem)] w-72 gap-3 overflow-y-auto p-3 outline-none focus-visible:ring-2 focus-visible:ring-focus")}>
+    {children}
+  </div>;
+}
+
 function Ring({ kind, open, onOpen, onClose, label, name, dial, mark, rows, auto }: {
   kind: string; open: boolean; onOpen: () => void; onClose: () => void; label: string; name: string; dial: ReactNode; auto?: boolean;
   mark: ReactNode; rows: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-  const keyboard = useRef(false);
-  const press = useMenuPress((how) => {
+  const root = useRef<HTMLDivElement>(null);
+  const press = useMenuPress(() => {
     if (open) onClose();
-    else { keyboard.current = how === "keyboard"; onOpen(); }
-  });
-  const close = () => { onClose(); returnMenuFocus(button.current, press.last.current, sheet.current); };
-  useEffect(() => { if (open && keyboard.current) { keyboard.current = false; sheet.current?.focus(); } }, [open]);
-  const inside = useRef({ contains: (target: unknown) => [button.current, sheet.current].some((node) => node?.contains(target as Node)) });
-  usePopoverDismiss(open, inside, close);
+    else { button.current?.focus(); onOpen(); }
+  }, { focusesMenu: true, open });
+  usePopoverDismiss(open, root, onClose, { layer: false });
   return (
-    <div data-rail-usage={kind} data-open={open ? "" : undefined} className={cn("relative", auto && !open && "invisible group-hover/shortcuts:visible group-focus-within/shortcuts:visible")}>
+    <div ref={root} data-rail-usage={kind} data-open={open ? "" : undefined} className={cn("relative", auto && !open && "invisible group-hover/shortcuts:visible group-focus-within/shortcuts:visible")}>
       <button ref={button} type="button" aria-label={label} title={label} aria-haspopup="dialog" aria-expanded={open} {...press.triggerProps} className={buttonClass(open)}>
         {mark}
         {dial}
       </button>
-      {open && <div ref={sheet} tabIndex={-1} role="dialog" aria-label={name} className={cn(MENU_SHEET, MENU_ENTER, "absolute bottom-0 left-full z-50 ml-2 max-h-[calc(100dvh-16rem)] w-72 gap-3 overflow-y-auto p-3 outline-none focus-visible:ring-2 focus-visible:ring-focus")}>
-        {rows}
-      </div>}
+      {open && <UsageSheet name={name} onClose={onClose}>{rows}</UsageSheet>}
     </div>
   );
 }
@@ -128,8 +135,19 @@ function WindowRow({ row, now, codex, grouped }: { row: UsageRow; now: number; c
   );
 }
 
-function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => void }) {
+function EngineRows({ limit, run, onUsage, onRefresh, onRelease }: {
+  limit: EngineLimit; run: string; onUsage: () => void; onRefresh: () => Promise<void>; onRelease: () => Promise<void>;
+}) {
   const [busy, setBusy] = useState(false);
+  const [releaseFailed, setReleaseFailed] = useState(false);
+  const release = async () => {
+    setBusy(true);
+    setReleaseFailed(false);
+    try { await onRelease(); }
+    catch { setReleaseFailed(true); }
+    finally { setBusy(false); }
+  };
+  const refresh = () => { setBusy(true); void onRefresh().finally(() => setBusy(false)); };
   const now = Date.now();
   const groups = usageRows(limit).reduce<UsageRow[][]>((all, row) => {
     const group = all.find((rows) => (rows[0]!.meter ?? "") === (row.meter ?? ""));
@@ -141,8 +159,8 @@ function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => voi
       <div className="flex items-center gap-1">
         <ProviderMark driverKind={MARK[limit.driver]} size={16} />
         <span className="max-w-[46%] truncate text-[13px] font-semibold leading-[18px] text-ink" title={limit.name}>{limit.name}</span>
-        <Account engine={limit.engine} />
-        <Refresh busy={busy} onRefresh={() => { setBusy(true); void loadLimits(true).finally(() => setBusy(false)); }} />
+        <Account engine={limit.engine} run={run} />
+        <Refresh busy={busy} onRefresh={refresh} />
         <button type="button" aria-label={t("usage.title")} title={t("usage.title")} className={ICON_BUTTON} onClick={onUsage}>
           <ChartNoAxesCombined size={16} aria-hidden="true" />
         </button>
@@ -151,17 +169,18 @@ function EngineRows({ limit, onUsage }: { limit: EngineLimit; onUsage: () => voi
         {rows[0]!.meter && <div className="text-[13px] font-semibold leading-[18px] text-ink">{rows[0]!.meter}</div>}
         {rows.map((row) => <WindowRow key={row.window} row={row} now={now} grouped={Boolean(row.meter)} codex={limit.driver === "codex"} />)}
       </div>)}
+      {limit.held && releaseFailed && <p role="alert" className="text-[12px] text-danger">{t("railUsage.releaseFailed", { engine: limit.name })}</p>}
       {limit.blocked && (
         <div className="flex items-start justify-between gap-3 border-t-[0.5px] border-ink/10 pt-2.5 text-[12px] leading-4">
           <p className="min-w-0 text-ink-tertiary">{t("limits.clearsOnReply", { engine: limit.name })}</p>
           <span className="flex shrink-0 flex-col items-end gap-1.5">
             <button type="button" data-rail-usage-check disabled={busy} aria-busy={busy || undefined}
-              onClick={() => { setBusy(true); void loadLimits(true).finally(() => setBusy(false)); }}
+              onClick={refresh}
               className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60">
               {t("common.checkAgain")}
             </button>
             {limit.held && <button type="button" data-rail-usage-release disabled={busy} aria-busy={busy || undefined}
-              onClick={() => { setBusy(true); void releaseLimit(limit.engine).catch(() => {}).finally(() => setBusy(false)); }}
+              onClick={() => void release()}
               className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary disabled:cursor-wait disabled:opacity-60">
               {t("limits.tryAgainNow")}
             </button>}
@@ -235,21 +254,28 @@ function EngineDial({ limit }: { limit: EngineLimit }) {
   return <>{arc(outer, 0)}{dual && arc(inner, 3)}</>;
 }
 
-export function RailUsage({ thisComputer, onMenu }: { thisComputer: boolean; onMenu: (open: boolean) => void }) {
-  const reported = useEngineLimits(thisComputer).filter(reportsUsage);
+export function RailUsage({ computerId, onMenu }: { computerId: string | null; onMenu: (open: boolean) => void }) {
+  const advanced = useAdvancedMode();
+  return computerId ? <LocalUsage key={computerId + ":" + advanced} advanced={advanced} onMenu={onMenu} /> : null;
+}
+
+function LocalUsage({ advanced, onMenu }: { advanced: boolean; onMenu: (open: boolean) => void }) {
+  const { report, refresh, release } = useRailLimits(advanced);
+  const reported = report?.engines.filter(reportsUsage) ?? [];
   const [open, setOpen] = useState<string | typeof COMPUTER | null>(null);
   const [pinned, setPinned] = useState(readPin);
-  const computer = useSystemResources({ enabled: thisComputer, everyMs: open === COMPUTER ? COMPUTER_OPEN_READ_MS : COMPUTER_READ_MS });
+  const computer = useSystemResources({ enabled: true, everyMs: open === COMPUTER ? COMPUTER_OPEN_READ_MS : COMPUTER_READ_MS });
   const rings = reported.length <= MOST_RINGS ? reported : [...reported].sort((left, right) => fullestUsed(right) - fullestUsed(left)).slice(0, MOST_RINGS);
   const rows = computer.state.status === "ready" ? resourceRows(computer.state.answer) : [];
   const most = fullest(rows);
-  const visible = thisComputer && (open === COMPUTER ? most !== null : rings.some((limit) => limit.engine === open));
+  const ringId = (limit: EngineLimit) => report?.workspaceRun + ":" + limit.engine;
+  const visible = open === COMPUTER ? most !== null : rings.some((limit) => ringId(limit) === open);
   useEffect(() => {
     if (!visible) { setOpen(null); return; }
     onMenu(true);
     return () => onMenu(false);
   }, [visible, onMenu]);
-  if (!thisComputer || (most === null && !rings.length)) return null;
+  if (most === null && !rings.length) return null;
   const close = () => setOpen(null);
   const settings = (section: "usage") => {
     close();
@@ -266,9 +292,10 @@ export function RailUsage({ thisComputer, onMenu }: { thisComputer: boolean; onM
         label={computerLine(rows)} name={t("railUsage.computer")} auto={!pinned && storageBand(most) === "ok"}
         dial={<UsageDial size={28} percent={most} band={storageBand(most)} />} mark={<Gauge size={16} aria-hidden="true" />}
         rows={<ComputerRows state={computer.state} again={computer.again} pinned={pinned} onToggle={toggle} />} />}
-      {rings.map((limit) => <Ring key={limit.engine} kind={limit.engine} open={open === limit.engine} onOpen={() => setOpen(limit.engine)} onClose={close}
+      {report && rings.map((limit) => <Ring key={ringId(limit)} kind={limit.engine} open={open === ringId(limit)} onOpen={() => setOpen(ringId(limit))} onClose={close}
         label={limitLine(limit, now, ", ")} name={t("limits.cardTitle", { engine: limit.name })} dial={<EngineDial limit={limit} />}
-        mark={<ProviderMark driverKind={MARK[limit.driver]} size={14} />} rows={<EngineRows limit={limit} onUsage={() => settings("usage")} />} />)}
+        mark={<ProviderMark driverKind={MARK[limit.driver]} size={14} />} rows={<EngineRows limit={limit} run={report.workspaceRun} onUsage={() => settings("usage")}
+          onRefresh={() => refresh(report.workspaceRun)} onRelease={() => release(report.workspaceRun, limit.engine)} />} />)}
     </div>
   );
 }

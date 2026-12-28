@@ -11,6 +11,19 @@ const core = (idle: number, busy: number) => ({ times: { user: busy * 0.75, nice
 const twoCores = (idle: number, busy: number) => [core(idle, busy), core(idle, busy)];
 
 describe("reading this machine's resources", () => {
+  it("waits for two valid CPU samples after an empty read", async () => {
+    let clock = 0, cores = twoCores(100, 900);
+    const read = createSystemResources({ diskPath: "/data", now: () => clock, cpus: () => cores,
+      memory: () => ({ totalBytes: GB, freeBytes: GB }), disk: () => null });
+    await read();
+    clock += CPU_GAP_MS; cores = [];
+    expect((await read()).cpu).toEqual({ cores: 0, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(200, 900);
+    expect((await read()).cpu).toEqual({ cores: 2, usedPercent: null });
+    clock += CPU_GAP_MS; cores = twoCores(300, 900);
+    expect((await read()).cpu.usedPercent).toBe(0);
+  });
+
   it("keeps the original CPU sample when two asynchronous readings finish out of order", async () => {
     let complete!: (reading: { totalBytes: number; freeBytes: number }) => void;
     const first = new Promise<{ totalBytes: number; freeBytes: number }>(resolve => { complete = resolve; });

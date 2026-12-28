@@ -13,6 +13,7 @@ import type { Routine, RoutineManager } from "../routines.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface LimitResetRouteDeps {
+  workspaceRun?: string;
   clock: LimitResetClock;
   now?: () => number;
   routines: RoutineManager;
@@ -86,21 +87,26 @@ export async function continueAfterReset(deps: LimitResetRouteDeps, botId: strin
 }
 
 export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler {
+  const report = (rail: boolean) => rail ? { ...deps.clock.report(), workspaceRun: deps.workspaceRun } : deps.clock.report();
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/limit-resets" && method === "GET") {
       res.setHeader("cache-control", "no-store");
       // Check again reads usage again unless it was read moments ago; a background look keeps to the five-minute read.
       const refresh = url.searchParams.get("refresh") === "1";
+      const rail = url.searchParams.get("rail") === "1";
+      if (rail && refresh && url.searchParams.get("run") !== deps.workspaceRun) return json(res, 409, { error: "Workspace changed" });
       const fresh = deps.clock.ensureFresh(refresh ? LIMIT_RECHECK_MS : undefined, { refresh });
       if (refresh || deps.clock.report().checkedAt === 0) await fresh;
-      return json(res, 200, deps.clock.report());
+      return json(res, 200, report(rail));
     }
     if (path === "/api/limit-resets/release" && method === "POST") {
       const body = await readBody(req, 4096) as Record<string, unknown> | null;
       const engine = exactId(body?.engine);
       if (!engine) return json(res, 400, { error: "engine is required" });
+      const rail = url.searchParams.get("rail") === "1";
+      if (rail && (!deps.workspaceRun || body?.workspaceRun !== deps.workspaceRun)) return json(res, 409, { error: "Workspace changed" });
       deps.clock.release(engine);
-      return json(res, 200, deps.clock.report());
+      return json(res, 200, report(rail));
     }
     if (path === "/api/limit-resets/continue" && method === "POST") {
       const body = await readBody(req, 4096) as Record<string, unknown> | null;

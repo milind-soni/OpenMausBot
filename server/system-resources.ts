@@ -75,9 +75,8 @@ export function createSystemResources(deps: SystemResourcesDeps): () => Promise<
       if (name !== "idle") busy += ms;
     }
     const sample = { at, busy, total };
-    if (!previous || total < previous.total) {
-      // The first read, or counters that started over (the machine slept and lost them): nothing to compare yet.
-      previous = sample;
+    if (!cores.length || !previous || total < previous.total) {
+      previous = cores.length ? sample : null;
       usedPercent = null;
     } else if (at - previous.at >= CPU_GAP_MS && total > previous.total) {
       usedPercent = Math.round(Math.min(100, Math.max(0, (100 * (busy - previous.busy)) / (total - previous.total))));

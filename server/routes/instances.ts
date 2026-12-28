@@ -61,6 +61,7 @@ import { ownSignInRoute, withOwnStatus, type OwnSignInRouteDeps } from "./own-si
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
+  workspaceRun?: string;
   store: Pick<Store, "bots" | "tasks">;
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "refreshModels" | "installRuntime" | "cliTarget" | "forgetSnapshots" | "onWrongCli">;
@@ -183,6 +184,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
+      if (url.searchParams.get("rail") === "1" && url.searchParams.get("run") !== deps.workspaceRun) return json(res, 409, { error: "Workspace changed" });
       // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
       if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns)), claudeSignIn: claudeSignIn() });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
