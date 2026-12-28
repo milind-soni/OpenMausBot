@@ -1,7 +1,8 @@
 import { SUGGESTION_LEVELS } from "../../shared/suggestion-level.ts";
+import { isRealTime } from "../ai-answer.ts";
 import { zonedInstant } from "../host/check-back-time.ts";
 import { validZone } from "../host/check-plan.ts";
-import { isRealTime, localTime } from "./prompts.ts";
+import { localTime } from "./prompts.ts";
 import type { SuggestionRow, SuggestionState } from "./state.ts";
 import type { SuggestionLevel } from "./types.ts";
 

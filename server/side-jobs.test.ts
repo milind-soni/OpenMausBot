@@ -212,6 +212,28 @@ describe("a suggestion", () => {
   });
 });
 
+describe("what a bot watches", () => {
+  it("app-watch runs on the bot's own account, and never on the helper model", async () => {
+    const { state, jobs, claude, openrouter } = setup({ helper: { instanceId: "openrouter" } });
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    await jobs.text("app-watch", "claude")!.generateText("Does this matter?");
+    expect(claude.calls[0]?.options).toMatchObject({ model: "claude-opus-5-6", requireModel: true });
+    expect(claude.calls[0]?.options?.fallback).toBeUndefined();
+    expect(state.booked.map(({ row }) => row.trigger)).toEqual([{ kind: "bot", botId: "claude" }]);
+    state.bots.get("pi")!.modelSelection = { instanceId: "pi", model: "pi-model" };
+    expect(jobs.text("app-watch", "pi")).toBeNull();
+    expect(openrouter.calls).toEqual([]);
+  });
+
+  it("app-watch makes no call for a bot at its usage cap", async () => {
+    const { state, jobs, claude } = setup();
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    state.cappedBots.add("claude");
+    await expect(jobs.text("app-watch", "claude")!.generateText("p")).rejects.toThrow(/usage cap/);
+    expect(claude.calls).toEqual([]);
+  });
+});
+
 describe("background model settings", () => {
   const file = join(DATA_DIR, "config.json");
   beforeEach(() => {
