@@ -6,6 +6,7 @@ export type WorkflowMutation<T> = {expectedRevision:number;requestId:string;inpu
 export type Verdict = "accepted" | "changes" | "rejected" | "reversed";
 export interface OutcomeInput {resultId:string;version:number;verdict:Verdict;reasonCode?:string;activeMs?:number}
 export interface WorkflowResult {
+  reviewRequired?:boolean;
   evidence?:EvidenceView; messageId?:string;
   id:string; version:number; status:string; at:number; verdict?:Verdict;
   activeMs?:number; costUsd:number|null; runId?:string; deliveryAt?:number; reasonCode?:string;
@@ -216,3 +217,10 @@ export interface PortableDraft{
 }
 export interface CopyCheck{passed:boolean;cases:number;steps:number;missing:string[];outputs:string[]}
 export type ImportCopyInput={packet:string;digest:string;audience:string}&ExampleTeam;
+
+export interface ReviewPlan{
+  mode:"full"|"sampled"|"exceptions";stepId:string;fingerprint:string;eligible:boolean;canEdit:boolean;canFlag:boolean;
+  required:boolean;reason:string;checks:string[];reviewed:number;firstPass:number;auditRate:number;resultId?:string;revision:number;
+}
+export interface ReviewInput{stepId:string;fingerprint:string;resultId?:string;auditRate?:number}
+export type ReviewAction="set-review"|"revoke-review"|"flag-review";
