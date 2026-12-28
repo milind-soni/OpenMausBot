@@ -112,9 +112,11 @@ person.
 
 ## What a push contains
 
-Never message text: the only free words it can carry are a line you wrote
-yourself for a routine (see below). The control plane's schema refuses any field that could
-carry it (`400 invalid_request`, not silently dropped).
+Never message text: the only free words an alert can carry are a line you wrote
+yourself for a routine, and a Live Activity can carry the short choices of the
+card a bot waits on, never its question (both below). The control plane's schema
+refuses any field that could carry more (`400 invalid_request`, not silently
+dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
