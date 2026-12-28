@@ -1,3 +1,4 @@
+import {ReviewPolicy} from "./ReviewPolicy";
 import {ResultSources} from "./JobMemory";
 import { TeachResult } from "./TeachResult";
 import { ResultEvidence } from "./ResultEvidence";
@@ -68,13 +69,15 @@ function Review({origin,runId}:Props) {
     <button type="button" className={option} disabled={busy} aria-expanded={open}
       onClick={()=>open?setView(undefined):void send()}>{t(open?"workflow.close":work?"workflow.history":"workflow.review")}</button>
     <span role="status">{busy?t("workflow.saving"):error || (view && !result?t("workflow.expired"):"")}</span>
-    {result && (!verdict || (!work && verdict==="reversed")) && <span>{t("workflow.pending")}</span>}
+    {result && (!verdict || (!work && verdict==="reversed")) && <span>{t(result.reviewRequired===false?"quality.optional":result.reviewRequired?"quality.required":"workflow.pending")}</span>}
     {verdict && (work || verdict!=="reversed") && <span>{t(verdict==="accepted"?(work?"workflow.approved":"workflow.useful"):verdict==="reversed"?"workflow.reversed":"workflow.changes")}</span>}
     {view?.canEdit && !work && result?.status==="completed" && (!verdict || verdict==="reversed" ? <>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("accepted")}>{t("workflow.useful")}</button>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("changes")}>{t("workflow.changes")}</button>
     </> : <button type="button" className={option} disabled={busy} onClick={()=>void send("reversed")}>{t("workflow.undo")}</button>)}
     {view && <ResultSources id={view.id}/>}
+    {view && result && <ReviewPolicy key={result.id+":"+result.version} workflowId={view.id} resultId={result.id}
+      onRequired={required=>setView(previous=>previous && {...previous,results:previous.results.map(row=>row.id===result.id?{...row,reviewRequired:required}:row)})}/>}
     {view && result?.evidence && <ResultEvidence key={result.id} workflowId={view.id} resultId={result.id} />}
     {work && view?.results.slice(1).map(row=>row.evidence && <div key={row.id} className="flex w-full flex-wrap items-center gap-1">
       <time>{new Date(row.at).toLocaleString(intlLocale())}</time><ResultEvidence workflowId={view.id} resultId={row.id}/>
