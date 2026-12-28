@@ -494,8 +494,7 @@ describe("Runtime: one tree, one lane", () => {
     const rerun = second.runner.runs.find(r => r.a.id === solo.id)!;
     expect(rerun.input.resumed).toBe(true);
     expect(rerun.input.restartNote).toMatch(/restarted while your previous turn/);
-    expect(rerun.input.restartNote).toContain("out of memory");
-    expect(rerun.input.restartNote).toContain("Do not repeat");
+    expect(rerun.input.restartNote).toMatch(/A restart alone is not a blocker\. If a command of that turn may itself have caused the restart, .*don't run it the same way again\.\n$/);
     await flush();
     expect(store.get(solo.id)?.status).toBe("completed");
     expect(store.get(solo.id)?.restart).toBeUndefined();
@@ -504,7 +503,7 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const leadResume = second.runner.runs.find(r => r.a.id === lead.id)!;
     expect(leadResume.input.restartNote).toMatch(/restarted before your previous turn here finished/);
-    expect(leadResume.input.restartNote).toContain("out of memory");
+    expect(leadResume.input.restartNote).toContain("If a command of that turn may itself have caused the restart");
     expect(leadResume.input.settled?.map(s => s.id)).toEqual([helper.id]);
     await flush();
     second.runtime.answer(asker.id, "eu");
@@ -512,8 +511,7 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const [rootAsked, rootResume] = second.runner.runs.filter(r => r.a.id === root.id);
     expect(rootAsked!.input.asked?.map(s => s.id)).toEqual([asker.id]);
-    expect(rootAsked!.input.restartNote).toContain("Do not repeat");
-    expect(rootAsked!.input.restartNote).not.toContain("A restart cut these teammates");
+    expect(rootAsked!.input.restartNote).toBe("");
     expect(rootResume!.input.resumed).toBe(true);
     expect(rootResume!.input.asked).toBeUndefined();
     expect(rootResume!.input.settled?.map(s => s.id)).toEqual([solo.id, lead.id, asker.id]);
