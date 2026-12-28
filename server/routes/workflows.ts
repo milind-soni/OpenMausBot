@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { WorkflowOrigin, WorkflowView } from "../../shared/workflows.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { RoutineSchedule } from "../routines.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
 import { decisionsFor, snoozeDecision, type DecisionAccess } from "../workflows/decisions.ts";
@@ -9,6 +10,7 @@ import { buildContext, changeMemory, choice } from "../workflows/context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
 import { previewExample, installExample, type ExampleAccess } from "../workflows/examples.ts";
+import { copyChoices, importCopy, prepareCopy } from "../workflows/transfer.ts";
 import { prepareFinding, shareFinding, type FindingAccess } from "../workflows/findings.ts";
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
@@ -32,12 +34,16 @@ const example = z.strictObject({
   slug:z.literal("lead-shortlist"), version:z.literal(1), rule:z.enum(["direct","keyword","baseline"]),
 });
 const packageRef = example.extend({fingerprint:z.string().regex(/^[a-f0-9]{64}$/)});
+const teamTarget = z.strictObject({groupId:key, reviewerId:key, assignments:z.strictObject({
+  researcher:key, qualifier:key, writer:key, reviewer:key,
+})});
 const install = mutation(z.union([
   packageRef.extend({botId:key, timeZone:z.string().trim().min(1).max(128)}),
-  packageRef.extend({groupId:key, reviewerId:key, assignments:z.strictObject({
-    researcher:key, qualifier:key, writer:key, reviewer:key,
-  })}),
+  packageRef.extend(teamTarget.shape),
 ]));
+const packet = z.string().min(1).max(32768);
+const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
+const saveCopy = mutation(teamTarget.extend({packet,digest:z.string().regex(/^[a-f0-9]{64}$/)}));
 const findingInput = z.strictObject({
   excerpt:z.string().trim().max(1000),
   destinations:z.array(key).max(10).refine(ids=>new Set(ids).size===ids.length),
@@ -86,7 +92,7 @@ const setup = mutation(z.strictObject({
     weekdays:z.array(z.number().int().min(0).max(6)).max(7),
   }).optional(),
 }));
-type Resolved = WorkflowAccess & {memory?:MemoryAccess;setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
+type Resolved = WorkflowAccess & {copySchedule?:()=>RoutineSchedule["type"];memory?:MemoryAccess;setup?:SetupTarget;source:OutcomeSource; evidenceAllowed?:boolean; teaching?:Teaching; botId?:string; seesUsage?:(row:UsageRow)=>boolean};
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
@@ -109,13 +115,14 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const post = method === "POST";
     const decision=!action && (id==="decisions" || id==="snooze-decision");
     if (decision && (id==="decisions" ? method!=="GET" : !post)) return PASS;
+    const copying = !action && (id === "prepare-copy" || id === "import-copy");
     const sample = !action && (id === "try-example" || id === "install-example");
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
     const finding = action === "prepare-finding" || action === "share-finding";
     const choosing = action === "resolve-source" || action === "clear-source";
-    if (post ? (id && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !decision) : sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
       if (decision) {
@@ -127,6 +134,19 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         const access=deps.decisions?.(auth,now) ?? missing();
         if (!command) return json(res,200,{decisions:decisionsFor(access,now,thread)});
         return json(res,200,snoozeDecision(deps.store(),access,command.requestId,command.input));
+      }
+      if (copying) {
+        if (auth.kind === "session" && (auth.session.installation || auth.installation)) missing();
+        const access = deps.examples?.(auth) ?? missing();
+        if (id === "import-copy") return json(res,200,importCopy(deps.store(),access,saveCopy.parse(raw)));
+        const input = previewCopy.parse(raw);
+        let scheduleType: RoutineSchedule["type"] | undefined;
+        if ("routineId" in input) {
+          const source = deps.resolve(auth,{kind:"routine",routineId:input.routineId}) ?? missing();
+          if (!source.canEdit || !source.copySchedule) throw new WorkflowError(403,"Copy unavailable");
+          scheduleType = source.copySchedule();
+        }
+        return json(res,200,prepareCopy(access,input,deps.existing?.(),scheduleType));
       }
       if (sample) {
         const access = deps.examples?.(auth) ?? missing();

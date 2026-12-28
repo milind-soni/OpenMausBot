@@ -8,6 +8,7 @@ import { sectionContextKey } from "../section-context.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts";
+import { routineBots } from "../routine-lanes.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { GroupRecord, Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
@@ -258,7 +259,19 @@ export function workflowState(dataDir:string, team:boolean) {
         if (memory && room) memory.mayResolve=room.memberIds.every(id=>visible.level(id)==="edit") &&
           deps.managesGroup?.(auth,room)===true;
         if (memory && teaching) memory.skills = teaching.skills;
-        return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,source:{kind:"routine",runs}};
+        const copySchedule = () => {
+          const hidden = routineBots(routine).some(id => {
+            const bot = deps.store.bot(id);
+            return !bot || bot.hidden || bot.movedTo || !["chat", "edit"].includes(visible.level(id));
+          });
+          if (hidden || !routineRunVisible(routine,visible) || (team && routine.groupId && !shared) ||
+              [routine.sourceThreadId, routine.resultsThreadId].some(id => id && deps.confined(id)))
+            throw new WorkflowError(404, "Workflow unavailable");
+          if (deps.routineRoutes.moveFrozen() || deps.routineRoutes.authorBarred?.(routine.id))
+            throw new WorkflowError(403, "Copy unavailable");
+          return routine.schedule.type;
+        };
+        return {...access,memory,botId:routine.botId,teaching,evidenceAllowed,seesUsage,copySchedule,source:{kind:"routine",runs}};
       }
       if (!visible.thread(origin.threadId)) return;
       const human = humanSession(auth) && !deps.confined(origin.threadId);

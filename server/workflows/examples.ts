@@ -18,13 +18,13 @@ function stale(): never {
   throw new WorkflowError(409, "Example changed. Refresh before installing.");
 }
 
-function eligible(access: ExampleAccess, target: ExampleTeam) {
+export function eligible(access: ExampleAccess, target: ExampleTeam) {
   const group = access.groups.find(g => g.id === target.groupId);
   return group && group.reviewers.some(r => r.id === target.reviewerId) &&
     sampleRoles.every(role => group.botIds.includes(target.assignments[role]));
 }
 
-function receipt(id: string, input: ExampleInstall): ExampleReceipt {
+export function receipt(id: string, input: ExampleInstall | ExampleTeam): ExampleReceipt {
   if ("botId" in input) return {id, paused: true, routineId: id};
   const {groupId, reviewerId, assignments} = input;
   return {id, paused: true, groupId, reviewerId, assignments};
@@ -54,6 +54,32 @@ export function previewExample(access: ExampleAccess, slug: string, version: num
   return view;
 }
 
+export function reserveDraft(store: WorkflowStore, {tenant, actor, team}: ExampleAccess,
+  requestId: string, input: ExampleInstall | (ExampleTeam & {copyDigest: string}), job: string | null) {
+  const selection = JSON.stringify(input);
+  return store.transaction((sql, now) => {
+    const key = [tenant, actor, requestId] as const;
+    if (sql.prepare("SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
+    if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
+    if ("copyDigest" in input && sql.prepare(`SELECT 1 FROM workflow_examples WHERE tenant=? AND
+      json_extract(selection,'$.copyDigest')=? AND json_extract(selection,'$.groupId')=? AND selection<>?`)
+      .get(tenant, input.copyDigest, input.groupId, selection)) stale();
+    const prior = sql.prepare("SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
+      .get(...key);
+    const found = sql.prepare("SELECT id,status,job FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
+    if (prior && prior.exampleId !== found?.id) stale();
+    const id = found ? String(found.id) : randomUUID();
+    if (!found) sql.prepare("INSERT INTO workflow_examples(id,tenant,actor,selection,status,createdAt,job) VALUES(?,?,?,?,?,?,?)")
+      .run(id, tenant, actor, selection, team ? "paused" : "pending", now, job);
+    else if (found.job === null && job && !("copyDigest" in input)) sql.prepare("UPDATE workflow_examples SET job=? WHERE tenant=? AND id=?")
+      .run(job, tenant, id);
+    else if (found.job !== job) stale();
+    if (!prior) sql.prepare("INSERT INTO workflow_example_requests(tenant,actor,requestId,exampleId) VALUES(?,?,?,?)")
+      .run(...key, id);
+    return {id, pending: found?.status !== "paused"};
+  });
+}
+
 export function installExample(store: WorkflowStore, access: ExampleAccess,
   {expectedRevision, input, requestId}: WorkflowMutation<ExampleInstall>): ExampleReceipt {
   const {team, tenant, actor} = access;
@@ -71,26 +97,8 @@ export function installExample(store: WorkflowStore, access: ExampleAccess,
   }
   const stage = body && access.prepare(body);
   // Reserve the schedule ID before the JSON write. A retry may only recover this same paused draft.
-  const selection = JSON.stringify(input);
   const job = "groupId" in input ? JSON.stringify(template.job(input)) : null;
-  const {id, pending} = store.transaction((sql, now) => {
-    const key = [tenant, actor, requestId] as const;
-    if (sql.prepare("SELECT 1 FROM workflow_snoozes WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
-    if (sql.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND actor=? AND requestId=?").get(...key)) stale();
-    const prior = sql.prepare("SELECT exampleId FROM workflow_example_requests WHERE tenant=? AND actor=? AND requestId=?")
-      .get(...key);
-    const found = sql.prepare("SELECT id,status,job FROM workflow_examples WHERE tenant=? AND selection=?").get(tenant, selection);
-    if (prior && prior.exampleId !== found?.id) stale();
-    const id = found ? String(found.id) : randomUUID();
-    if (!found) sql.prepare("INSERT INTO workflow_examples(id,tenant,actor,selection,status,createdAt,job) VALUES(?,?,?,?,?,?,?)")
-      .run(id, tenant, actor, selection, team ? "paused" : "pending", now, job);
-    else if (found.job === null && job) sql.prepare("UPDATE workflow_examples SET job=? WHERE tenant=? AND id=?")
-      .run(job, tenant, id);
-    else if (found.job !== job) stale();
-    if (!prior) sql.prepare("INSERT INTO workflow_example_requests(tenant,actor,requestId,exampleId) VALUES(?,?,?,?)")
-      .run(...key, id);
-    return {id, pending: found?.status !== "paused"};
-  });
+  const {id, pending} = reserveDraft(store, access, requestId, input, job);
   if (body && stage) {
     const saved = stage(id, pending);
     if (saved.id !== id || saved.enabled || saved.target !== "bot" || saved.botId !== body.botId ||
