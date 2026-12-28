@@ -9,7 +9,7 @@ import type { MemoryAccess } from "../workflows/context-facts.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createWorkflowRoutes, type WorkflowDeps } from "../routes/workflows.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
-import type { Store, Message } from "../store.ts";
+import type { GroupRecord, Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
@@ -19,6 +19,8 @@ import { workflowAccess } from "../workflows/access.ts";
 import type { LessonSkill } from "../workflows/lessons.ts";
 import { reconcile, recordDownstream } from "../workflows/outcomes.ts";
 import { createWorkflowStore, WorkflowError, type WorkflowScope, type WorkflowStore, type WorkflowBinding } from "../workflows/store.ts";
+
+type WorkflowHost = ExampleHost & { groupMadeBy?(actor:string,group:GroupRecord):boolean };
 
 function humanSession(auth: RequestAuth) {
   if (auth.kind === "loopback") return !auth.trust && Boolean(auth.desktopViewer || auth.companionDevice);
@@ -96,7 +98,7 @@ export function workflowState(dataDir:string, team:boolean) {
     });
   }
   const guards = new Map<string,()=>void>();
-  let host: ExecutionHost & ExampleHost & {
+  let host: ExecutionHost & WorkflowHost & {
     lessonSkills(botId:string):readonly LessonSkill[];
     store: Pick<Store,"bot"|"taskByThread">;
     jobMemory?: Pick<MemoryAccess,"teamMemory"|"saves"> & {
@@ -113,7 +115,9 @@ export function workflowState(dataDir:string, team:boolean) {
       if (!viewer || (department && viewer.member) || !viewer.bot(botId)) return false;
       if (audience.kind==="private") return actor===audience.personKey && ["chat","edit"].includes(viewer.level(botId));
       if (audience.kind!=="room" || !viewer.group(audience.groupId)) return false;
-      return host?.store.group(audience.groupId)?.memberIds.every(id=>viewer.level(id)==="edit")===true;
+      const room=host?.store.group(audience.groupId);
+      if (!room || (viewer.member && !host?.groupMadeBy?.(actor,room))) return false;
+      return room.memberIds.every(id=>viewer.level(id)==="edit");
     };
   }
   function live(turn:Turn,delivering=false):Execution|undefined {
@@ -168,7 +172,7 @@ export function workflowState(dataDir:string, team:boolean) {
   function allowReport(run:RoutineRun) {
     return !run.threadId || allowDelivery({threadId:run.threadId,botId:run.botId,runId:run.id},run.id);
   }
-  function routes(deps:ExampleHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
+  function routes(deps:WorkflowHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;

@@ -35,6 +35,7 @@ export type Fact = {
   always: boolean;
   key?: string;
   expiresAt?: number;
+  sourceEligible?: boolean;
   change?(text?: string): void;
 };
 
@@ -94,7 +95,7 @@ export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, edita
   if (team && !memory.roomRecall) {
     const viewer = { person:scope.actor, admin };
     for (const save of saves.list(botId, viewer)) {
-      yield { always:true,
+      yield { always:true,sourceEligible:scope.audience.kind!=="room",
         fact:{ id:"save-"+save.id, kind:"team-save", revision:digest(botId,save.id,save.line),
           text:save.line, at:save.at, canCorrect:false, canForget:editable },
         change() {
@@ -104,13 +105,13 @@ export function* optionalFacts(memory: MemoryAccess, scope: WorkflowScope, edita
     }
   }
   // The department memory endpoint is admin-only. Bot access by itself must not disclose its entries.
-  const loaded=memory.roomRecall ? new Set(teamMemory.promptSelection(section).loadedIds) : undefined;
-  if (!admin && !loaded) return;
+  if (!admin && !(memory.roomRecall && scope.audience.kind==="room")) return;
+  const loaded=scope.audience.kind==="room" ? new Set(teamMemory.promptSelection(section).loadedIds) : undefined;
   const sectionKey = sectionMemoryKey(section);
   for (const entry of teamMemory.list(section)) {
-    if (entry.status !== "accepted" || !entry.revision || (loaded && !loaded.has(entry.id))) continue;
+    if (entry.status !== "accepted" || !entry.revision || (!admin && !loaded?.has(entry.id))) continue;
     const { id, name, detail, updatedAt:at, revision } = entry;
-    yield { always:true,key:entry.key,
+    yield { always:true,key:entry.key,sourceEligible:!loaded || loaded.has(entry.id),
       fact:{ id:"department-"+digest(sectionKey,id), kind:"department", section, document:name,
         revision, text:detail, at, canCorrect:editable, canForget:editable },
       change(text) {

@@ -171,10 +171,11 @@ it("holds a quote at submission and approval, and releases streaming guards on t
   const person={kind:"person" as const,id:"editor",name:"Editor"};
   board.create({threadId,groupId,title:"Quote",createdBy:person,forBotId:botId,
     handoff:{target:{kind:"bot",id:botId},review:true,phase:"assigned",deliveries:[]}},()=>threadId);
-  const visible={bot:()=>true,group:()=>true,thread:()=>true,level:()=>"edit"};
+  const visible={bot:()=>true,group:()=>true,thread:()=>true,level:()=>"edit",member:false};
+  let maker=false;
   const routes=host.routes({
     board,actor:()=>person.id,visible:()=>visible,reviewers:()=>[{id:person.id,visible}],
-    privateTo:()=>null,shared:()=>true,confined:()=>false,managesGroup:()=>true,
+    privateTo:()=>null,shared:()=>true,confined:()=>false,managesGroup:()=>!visible.member || maker,groupMadeBy:()=>maker,
     jobMemory:{teamMemory:f.memory.teamMemory,saves:f.memory.saves,enabled:()=>true},
     routineRoutes:{moveFrozen:()=>false},lessonSkills:()=>[],
     store:{bot:()=>({id:botId,name:"Scout",section:f.section}),group:()=>({id:groupId,memberIds:[botId]}),
@@ -185,6 +186,15 @@ it("holds a quote at submission and approval, and releases streaming guards on t
   expect(response.status).toBe(200);
   board.move(threadId,{move:"take",botId},{kind:"dispatcher"});
   f.write("- price: USD 10");
+  const path="/api/workflows/"+response.body.id;
+  async function pick() {
+    const context=await callRoute(routes,{auth,path:path+"/context",method:"GET"});
+    const [price]=(context.body as unknown as JobContext).authorities!;
+    const body={requestId:randomUUID(),expectedRevision:1,
+      input:{field:price.field,version:price.version,action:"resolve",...f.choose(price,0)}};
+    expect((await callRoute(routes,{auth,path:path+"/resolve-source",method:"POST",body})).status).toBe(200);
+  }
+  await pick();
   const turn=host.beforeTurn({botId,threadId,groupId});
   turn.dispatch();
   expect(host.allowOutput(threadId,true)).toBe(false);
@@ -195,10 +205,22 @@ it("holds a quote at submission and approval, and releases streaming guards on t
   host.endTurn(threadId);
   expect(host.allowOutput(threadId,true)).toBe(true);
   expect(done).toThrow(/source/i);
-  f.write("- price: USD 10");
-  const submitted=done();
+  await pick();
+  expect(done).toThrow(/source/i);
+  const replacement=host.beforeTurn({botId,threadId,groupId});
+  expect(replacement.prompt).toContain("GBP 11");
+  replacement.dispatch();
+  expect(()=>turn.checkDelivery()).toThrow();
+  visible.member=true;
+  expect(host.allowOutput(threadId)).toBe(false);
+  expect(done).toThrow(/source/i);
+  maker=true;
+  expect(host.allowOutput(threadId)).toBe(true);
+  const submitted=board.move(threadId,{move:"done",result:"GBP 11"},{kind:"bot",botId});
   expect(submitted.handoff?.phase).toBe("review");
-  f.write("- price: GBP 11");
+  f.write("- price: EUR 12");
+  await pick();
+  host.beforeTurn({botId,threadId,groupId}).dispatch();
   expect(()=>board.patch(threadId,{work:{action:"approve",actor:{person:person.id,name:person.name,admin:false},
     expectedAt:submitted.updatedAt}},{kind:"person",person:person.id})).toThrow(/source/i);
 });
@@ -247,7 +269,9 @@ it("keeps removed editors, personal saves and notes outside room recall from sup
   f.memory.saves.add({botId:f.botId,person:"editor",name:"Editor",text:"price: USD 10"});
   f.department("price","EUR 12");
   const view=await f.price();
-  expect((await f.change(view,f.choose(view,1,"department"))).status).toBe(200);
+  expect(view.candidates.map(row=>row.value)).toEqual(["EUR 12"]);
+  const chosen=f.choose(view,0,"department");
+  expect((await f.change(view,chosen)).status).toBe(200);
   f.memory.admin=false;
   f.memory.roomRecall=true;
   expect(f.prepare().prompt).toContain("EUR 12");
@@ -257,6 +281,11 @@ it("keeps removed editors, personal saves and notes outside room recall from sup
   f.memory.resolverActive=()=>true;
   f.memory.teamMemory.promptSelection=()=>({text:"",loadedIds:[],total:1});
   expect(()=>f.prepare()).toThrow();
+  f.memory.admin=true;
+  f.memory.roomRecall=false;
+  const refreshed=await f.price();
+  expect(refreshed.candidates).toEqual([]);
+  expect((await f.change(refreshed,chosen)).status).toBe(409);
 });
 
 it("holds the first matching reply on a private job without a rule or prior source decision",()=>{

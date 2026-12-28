@@ -24,6 +24,12 @@ export function verifySources(store:WorkflowStore,execution:Execution,initial?:R
 
 export function recordSources(store:WorkflowStore,execution:Execution,initial:ReturnType<typeof planSources>,at:number) {
   const {scope,binding,key,botId,threadId}=execution;
+  // A Work key names the next delivery. Its owner may re-run a held draft, never replace a submitted snapshot.
+  if (binding.origin.kind==="work" && execution.holderSince!==undefined && initial) {
+    store.db.prepare(`DELETE FROM workflow_source_uses WHERE workflowId=? AND attempt=? AND botId=? AND threadId=?
+      AND digest<>? AND NOT EXISTS (SELECT 1 FROM workflow_uses WHERE workflowId=? AND attempt=? AND resultId IS NOT NULL)`)
+      .run(binding.id,key,botId,threadId,initial.digest,binding.id,key);
+  }
   const plan=verifySources(store,execution,initial);
   if (!plan) return;
   store.db.prepare(`INSERT INTO workflow_source_uses(workflowId,attempt,botId,threadId,fields,digest,createdAt)

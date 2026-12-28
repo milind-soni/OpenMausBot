@@ -18,7 +18,7 @@ type Ref = {workflowId:string;revision:number};
 type Source = AuthorityCandidate & {field:string;mandatory?:boolean;expiresAt?:number};
 type PickRow = {
   seq:number; scope:"once"|"job"|"department"|"flag"; actor:string|null; botId:string;
-  sourceId:string; revision:string; expiresAt:number|null; cleared:number; usedBy:string|null;
+  sourceId:string|null; revision:string; expiresAt:number|null; cleared:number; usedBy:string|null;
 };
 
 function stale(): never {
@@ -40,7 +40,8 @@ function normalize(field:string,value:string) {
 
 function collect({memory,scope}:Access, records:Iterable<Fact>):Source[] {
   const list:Source[]=[];
-  for (const {fact,key,expiresAt} of records) {
+  for (const {fact,key,expiresAt,sourceEligible} of records) {
+    if (sourceEligible===false) continue;
     const {id,revision,at,document}=fact;
     const department=fact.kind==="department";
     const text=fact.kind==="team-save" ? fact.text.replace(/ \(saved by .+\)$/,"") : fact.text;
@@ -84,7 +85,7 @@ function evaluate(access:Access,ref:Ref,field:string,at:number,sources:Source[])
   const edit=access.canEdit && memory.mayResolve!==false && memory.enabled && !policy.length;
   const canDepartment=edit && memory.team && memory.admin && memory.mayManage!==false &&
     scope.audience.kind==="room" && !!section;
-  const allowed=(row:PickRow) => !!row.actor && memory.resolverActive?.(row.actor,row.scope==="department")!==false &&
+  const allowed=(row:PickRow) => !!row.actor && memory.resolverActive?.(row.actor,row.scope==="department" || !!row.sourceId?.startsWith("department-"))!==false &&
     (row.scope==="department" || row.botId===memory.botId);
   const find=(row:PickRow) => allowed(row) && valid.find(source=>source.id===row.sourceId && source.revision===row.revision);
   const visible=valid.filter(source=>!source.mandatory || memory.admin || memory.mayManage || memory.roomRecall);
