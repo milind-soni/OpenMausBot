@@ -170,7 +170,7 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     addresses: {
       // Security: a boxed turn's servers are contacted through the broker alone, which has no way to say whether a
       // connection was made, so none of them is judged by its address.
-      judged: (bot, name, server) => !deps.botsPath?.() && (!deps.keys || deps.keys.resolve(name, server as StoredRemoteMcpServer, bot.id).ok) && deps.connectsUrlMcp?.(bot, name, server as StoredRemoteMcpServer) === true,
+      judged: (bot, name, server) => !deps.botsPath?.() && deps.connectsUrlMcp?.(bot, name, server as StoredRemoteMcpServer) === true,
       connects: (server, patient) => (deps.connects ?? connects)(server.url, patient),
     },
     reachChanged: deps.reachChanged,
@@ -243,9 +243,11 @@ export function createMcpServersHost(deps: McpServersHostDeps) {
     turnEnded(bot: Bot, stopped: boolean, failed: readonly string[] = []): void { urls.engineFailed(stopped ? started(bot) : failed, bot); },
     off: (bot: Bot): McpServerOff[] => [...health.off(bot.id, started(bot)), ...urls.off(bot, keyReady(bot)), ...keyed(bot).off.filter(({ name }) => canUseMcpServer(bot.toolScope, name))],
     listing: <T extends { name: string }>(server: T): T & { offFor?: string[]; unreachable?: true; keyOff?: true } => {
-      const offFor = [...health.offFor(server.name), ...urls.offFor(server.name)];
+      const urlOff = urls.offFor(server.name), away = urls.unreachable(server.name);
+      const unreachableFor = away ? deps.bots().filter((bot) => urlOff.includes(bot.id) && keyReady(bot).includes(server.name)).map(({ id }) => id) : [];
+      const offFor = [...health.offFor(server.name), ...(away ? unreachableFor : urlOff)];
       const keyGone = deps.keys ? keyRemoved(deps.keys, deps.cfg(), server.name) : false;
-      return { ...server, ...(offFor.length ? { offFor } : {}), ...(urls.unreachable(server.name) ? { unreachable: true as const } : {}), ...(keyGone ? { keyOff: true as const } : {}) };
+      return { ...server, ...(offFor.length ? { offFor } : {}), ...(unreachableFor.length ? { unreachable: true as const } : {}), ...(keyGone ? { keyOff: true as const } : {}) };
     },
     /** A Vault item changed or went: every server it was given to is checked again. */
     keyChanged(item: string): void {
