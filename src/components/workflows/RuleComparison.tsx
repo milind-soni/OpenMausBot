@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { Select } from "../Select";
 import { useRef, useState } from "react";
 import { workflowReviewCases, type CaseLabel, type Comparison, type ReviewCase, type RuleVersion, type WorkflowView } from "../../../shared/workflows";
@@ -29,7 +30,7 @@ export function RuleComparison({job,lessonId,onRule,onLost}:Props) {
     const revision=version?.revision??job.revision;
     const input={lessonId,...(action==="compare"?{cases}:action==="apply-lesson"?{comparisonId:trial?.id}:{})};
     const key=JSON.stringify([action,revision,input]);
-    if(request.current?.key!==key)request.current={key,id:crypto.randomUUID()};
+    if(request.current?.key!==key)request.current={key,id:randomUuid()};
     try {
       const body={expectedRevision:revision,requestId:request.current.id,input};
       const path="/"+job.id+"/"+action;
@@ -80,7 +81,7 @@ export function RuleComparison({job,lessonId,onRule,onLost}:Props) {
             </div>}
           </div>;
         })}
-        {!shared && cases.length<20 && <button type="button" className={option} onClick={()=>revise([...cases,{id:crypto.randomUUID(),input:""}])}>{t("compare.add")}</button>}
+        {!shared && cases.length<20 && <button type="button" className={option} onClick={()=>revise([...cases,{id:randomUuid(),input:""}])}>{t("compare.add")}</button>}
         <button type="button" className={option} disabled={cases.some(c=>!c.input.trim())} onClick={()=>void send("compare")}>{t("compare.run")}</button>
         {trial && <>
           {!trial.complete && <p>{t("compare.incomplete")}</p>}

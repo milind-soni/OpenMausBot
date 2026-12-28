@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useEffect,useRef,useState} from "react";
 import {parseLeadBatch,type BatchAction,type BatchRequest,type BatchView,type WorkflowOrigin} from "../../../shared/workflows";
 import {t} from "@/lib/i18n";
@@ -34,7 +35,7 @@ function Panel({origin}:{origin:WorkflowOrigin}){
   async function send(action:BatchAction){
     if(busy || (action==="start-batch" && !items))return;
     const token=++seq.current;
-    const payload:BatchRequest=action==="batch"?{origin}:{origin,requestId:crypto.randomUUID(),fingerprint:view?.fingerprint,
+    const payload:BatchRequest=action==="batch"?{origin}:{origin,requestId:randomUuid(),fingerprint:view?.fingerprint,
       ...(action==="start-batch"?{items,slots}:{batchId:batch?.id})};
     fail(false);lock(true);
     try{

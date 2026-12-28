@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useCallback,useEffect,useRef,useState} from "react";
 import type {DecisionRow as Decision} from "../../../shared/workflows";
 import {api} from "@/state/api";
@@ -19,7 +20,7 @@ export function Decisions(){
       setBusy(true);
       const {id,version}=snooze;
       try{
-        await workflowPost("/snooze-decision",{requestId:crypto.randomUUID(),input:{id,version,until:Date.now()+3600000}});
+        await workflowPost("/snooze-decision",{requestId:randomUuid(),input:{id,version,until:Date.now()+3600000}});
       }catch{error=true}
       if(seq.current!==current)return;
     }

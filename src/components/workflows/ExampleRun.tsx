@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { Select } from "../Select";
 import {useEffect,useRef,useState} from "react";
 import {leadSample,sampleRoles,type SampleRule,type SampleView,type SampleRole,type ExampleReceipt,type ExampleInstall} from "../../../shared/workflows";
@@ -91,7 +92,7 @@ function Install({view:initial,botId,rule,failed}:{view:SampleView;botId?:string
     const input:ExampleInstall={...info,rule,fingerprint:view.fingerprint,...(view.team?{groupId:room,reviewerId:reviewer,assignments:assign}:
       {botId:bot,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})};
     try{
-      const next=await workflowPost<ExampleReceipt>("/install-example",{input,requestId:crypto.randomUUID(),expectedRevision:1});
+      const next=await workflowPost<ExampleReceipt>("/install-example",{input,requestId:randomUuid(),expectedRevision:1});
       if(token===serial.current) setReceipt(next);
     }catch{if(token===serial.current)failed()}
     finally{if(token===serial.current)setBusy(false)}

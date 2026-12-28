@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { useEffect, useState } from "react";
 import type { EvidenceView, WorkflowResults } from "../../../shared/workflows";
 import { t } from "@/lib/i18n";
@@ -54,7 +55,7 @@ function Details({target,close}:{target:Props;close:()=>void}){
     if(!receipt || !evidence?.canUndo || !evidence.lessonId || state!=="ready") return;
     setState("busy");
     try {
-      await workflowPost("/"+receipt.id+"/undo-lesson",{requestId:crypto.randomUUID(),expectedRevision:evidence.revision,input:{lessonId:evidence.lessonId}});
+      await workflowPost("/"+receipt.id+"/undo-lesson",{requestId:randomUuid(),expectedRevision:evidence.revision,input:{lessonId:evidence.lessonId}});
       setState("undone");
       if("onUndo" in target)target.onUndo?.();
     } catch {setReceipt(undefined);setState("empty")}

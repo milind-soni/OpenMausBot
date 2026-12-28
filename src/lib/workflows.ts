@@ -1,3 +1,4 @@
+import { randomUuid } from "./random-uuid";
 import type { OutcomeInput, WorkflowOrigin, WorkflowView } from "../../shared/workflows";
 import { api } from "@/state/api";
 
@@ -8,5 +9,5 @@ export function openWorkflow(origin:WorkflowOrigin) {
   return workflowPost<WorkflowView>("",{origin});
 }
 export function reviewWorkflow(view:WorkflowView,input:OutcomeInput) {
-  return workflowPost<WorkflowView>("/"+view.id+"/outcomes",{requestId:crypto.randomUUID(),expectedRevision:view.revision,input});
+  return workflowPost<WorkflowView>("/"+view.id+"/outcomes",{requestId:randomUuid(),expectedRevision:view.revision,input});
 }

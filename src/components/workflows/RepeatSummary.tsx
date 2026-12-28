@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { useEffect, useRef, useState } from "react";
 import type { SetupAction, SetupDraft, SetupInput, SetupMutation, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
 import { intlLocale, t } from "@/lib/i18n";
@@ -34,7 +35,7 @@ function Setup({origin,onClose}:Props){
       if(!bound?.canRepeat) throw Error();
       const input:SetupMutation={...(!load && draft?{version:draft.version,draft:draft.input}:{}),
         ...(source.kind==="work"?{deliveryAt:source.deliveryAt}:{})};
-      const result=await workflowPost<SetupDraft>("/"+bound.id+"/"+action,{input,requestId:crypto.randomUUID(),expectedRevision:bound.revision});
+      const result=await workflowPost<SetupDraft>("/"+bound.id+"/"+action,{input,requestId:randomUuid(),expectedRevision:bound.revision});
       if(seq!==serial.current) return;
       setJob(bound);
       setDraft({...result,input:{...result.input,timeZone:result.input.timeZone||Intl.DateTimeFormat().resolvedOptions().timeZone}});

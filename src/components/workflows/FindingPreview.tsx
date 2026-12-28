@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { Select } from "../Select";
 import {WorkRoomSelect} from "../team/WorkRoomSelect";
 import {useEffect,useRef,useState} from "react";
@@ -55,7 +56,7 @@ function Editor({origin,onClose}:Props){
     const token=seq.current;
     const clear=()=>{if(token===seq.current){reset();fail(true)}};
     void workflowPost<Preview>("/"+encodeURIComponent(job.id)+"/prepare-finding",{
-      expectedRevision:job.revision,requestId:crypto.randomUUID(),input:ready?input:{destinations:[],excerpt:""},
+      expectedRevision:job.revision,requestId:randomUuid(),input:ready?input:{destinations:[],excerpt:""},
     }).then(next=>{
       if(token!==seq.current || seen.current!==update)return;
       if((ready && next.fingerprint!==view.fingerprint) ||
@@ -84,13 +85,13 @@ function Editor({origin,onClose}:Props){
         return;
       }
       const next=await workflowPost<Preview>(path+"/prepare-finding",{
-        expectedRevision,requestId:crypto.randomUUID(),input:action==="load"?{destinations:[],excerpt:""}:input,
+        expectedRevision,requestId:randomUuid(),input:action==="load"?{destinations:[],excerpt:""}:input,
       });
       if(seq.current!==token)return;
       const valid=selected.every(id=>next.destinations.some(d=>d.id===id && d.allowed));
       setView(next);setJob(live);
       if(action==="review" && next.canShare && next.fingerprint && valid){
-        request.current=crypto.randomUUID();review(true);
+        request.current=randomUuid();review(true);
       }else if(action==="review"){
         pick(selected.filter(id=>next.destinations.some(d=>d.id===id && d.allowed)));fail(true);
       }

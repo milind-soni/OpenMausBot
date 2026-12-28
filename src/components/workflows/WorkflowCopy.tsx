@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useStoreDispatch} from "@/state/store-select";
 import {useEffect,useRef,useState} from "react";
 import {copyPurposes,copyParts,sampleRoles,type CopyCheck,type CopyPart,type CopyPurpose,type ExampleTeam,type PortableDraft} from "../../../shared/workflows";
@@ -53,7 +54,7 @@ function Panel({routineId,routines}:Props){
     try{
       if(save && view){
         const target:ExampleTeam={groupId:room,reviewerId:person,assignments};
-        const receipt=await workflowPost<PortableDraft["installed"]>("/import-copy",{expectedRevision:1,requestId:crypto.randomUUID(),input:{...target,audience:view.audiences[room],packet:view.packet,digest:view.digest}});
+        const receipt=await workflowPost<PortableDraft["installed"]>("/import-copy",{expectedRevision:1,requestId:randomUuid(),input:{...target,audience:view.audiences[room],packet:view.packet,digest:view.digest}});
         if(!receipt?.paused || receipt.groupId!==room)throw Error();
         if(token===seq.current)show({...view,installs:[...(view.installs??[]),receipt]});
       }else{

@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {SourceChoice} from "./SourceChoice";
 import {listenLiveFrames} from "@/lib/live-events";
 import {JobSource} from "./JobSource";
@@ -64,7 +65,7 @@ function Panel({query,reload,direct}:{direct?:string;query:string;reload?:()=>vo
       const path="/"+encodeURIComponent(id);
       if(change && job){
         const suffix="field" in change?(change.action==="clear"?"/clear-source":"/resolve-source"):"/change-memory";
-        await workflowPost(path+suffix,{input:change,expectedRevision:job.revision,requestId:crypto.randomUUID()});
+        await workflowPost(path+suffix,{input:change,expectedRevision:job.revision,requestId:randomUuid()});
         reload?.();
         if(token!==seq.current)return;
       }

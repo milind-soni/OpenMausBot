@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useEffect,useRef,useState} from "react";
 import type {ModelChoice,ModelReport,ModelScore} from "../../../shared/workflows";
 import {intlLocale,t} from "@/lib/i18n";
@@ -39,7 +40,7 @@ export function ModelComparison({routineId,onChanged}:Props){
     lock(true);say(action==="run"?t("modelTest.running"):"");
     try{
       const change=action==="apply"||action==="undo";
-      const payload={routineId,...(action==="preview"?{}:{fingerprint:report?.fingerprint,requestId:crypto.randomUUID()})};
+      const payload={routineId,...(action==="preview"?{}:{fingerprint:report?.fingerprint,requestId:randomUuid()})};
       const next=await workflowPost<ModelReport>(change?"/use-model":"/compare-models",change?{...payload,undo:action==="undo"}:{...payload,alternative},150000);
       if(epoch.current!==token)return;
       if(next.routineId!==routineId)throw Error();

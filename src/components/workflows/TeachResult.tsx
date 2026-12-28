@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import { RuleComparison } from "./RuleComparison";
 import { useEffect, useRef, useState } from "react";
 import type { LessonInput, LessonView, RuleVersion, RuleDraft, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
@@ -72,7 +73,7 @@ function Editor({origin,feedback,answer,onClose,initial,onLost,changed,adopted}:
         draft,mode,...(mode==="save"?{previewToken:lesson?.previewToken}:{}),...(origin.kind==="work"?{deliveryAt:origin.deliveryAt,shared:mode==="save"}:{}),
       };
       const key=JSON.stringify(input);
-      if(request.current?.key!==key) request.current={key,id:crypto.randomUUID()};
+      if(request.current?.key!==key) request.current={key,id:randomUuid()};
       const saved=await workflowPost<LessonView>("/"+bound.id+"/"+(mode==="discard"?"discard-lesson":"lessons"),{
         expectedRevision:bound.revision,requestId:request.current.id,input,
       });

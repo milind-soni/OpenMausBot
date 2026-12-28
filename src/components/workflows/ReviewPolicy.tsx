@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useEffect,useRef,useState} from "react";
 import type {ReviewPlan,ReviewAction,ReviewInput} from "../../../shared/workflows";
 import {api} from "@/state/api";
@@ -35,7 +36,7 @@ function Policy({workflowId,resultId,onRequired}:Props){
     try{
       const input:ReviewInput|undefined=plan?{stepId:plan.stepId,fingerprint:plan.fingerprint,...(resultId?{resultId}:{}),
         ...(action==="set-review"?{auditRate:rate}:{})}:undefined;
-      const next=action?await workflowPost<ReviewPlan>(base+action,{expectedRevision:plan?.revision,requestId:crypto.randomUUID(),input}):
+      const next=action?await workflowPost<ReviewPlan>(base+action,{expectedRevision:plan?.revision,requestId:randomUuid(),input}):
         await api<ReviewPlan>("/api/workflows"+base+"review-policy"+(resultId?"?resultId="+encodeURIComponent(resultId):""));
       if(seq.current!==token)return;
       if(!next.fingerprint || (resultId && next.resultId!==resultId))throw Error();

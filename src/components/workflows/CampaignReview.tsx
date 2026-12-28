@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {useEffect,useRef,useState} from "react";
 import {campaignHeaders,campaignFields,reviewBrief,type CampaignAction,type CampaignReport,type CampaignRequest,type CampaignTarget} from "../../../shared/workflows";
 import {intlLocale,t} from "@/lib/i18n";
@@ -59,7 +60,7 @@ function Panel({target,members}:Props){
     lock(true);say("");
     try{
       const next=await workflowPost<CampaignReport>("/"+action,report?
-        {target,requestId:crypto.randomUUID(),fingerprint:report.fingerprint,...fields}:{target});
+        {target,requestId:randomUuid(),fingerprint:report.fingerprint,...fields}:{target});
       if(token!==epoch.current)return;
       set(next);
       edit(old=>action==="import-cohort"?{...old,spendCsv:"",outcomesCsv:""}:({...campaignFields(next),...(action==="propose-experiment"?{spendCsv:old.spendCsv,outcomesCsv:old.outcomesCsv,asOf:old.asOf}:{})}));

@@ -1,3 +1,4 @@
+import { randomUuid } from "@/lib/random-uuid";
 import {ModelComparison} from "./ModelComparison";
 import {useEffect,useRef,useState} from "react";
 import type {MergePreview,WeeklyJob,WeeklyView} from "../../../shared/workflows";
@@ -52,7 +53,7 @@ function Panel({departments,ids,close}:Props & {close:()=>void}){
     if(busy)return;
     const token=++seq.current;
     lock(true);say("");show(undefined);ask(undefined);
-    const requestId=crypto.randomUUID();
+    const requestId=randomUuid();
     try{
       if(action.kind==="preview"){
         const {keepId,pauseId}=action;
