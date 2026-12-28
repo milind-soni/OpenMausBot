@@ -9,6 +9,7 @@ import type { Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
+import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
 import { setupTarget, type SetupHost } from "./workflow-setup.ts";
 import { workflowAccess } from "../workflows/access.ts";
 import type { LessonSkill } from "../workflows/lessons.ts";
@@ -96,7 +97,7 @@ export function workflowState(dataDir:string, team:boolean) {
     if (!current || (!turn.runId && !turn.requestMessageId && !turn.groupId) || !existsSync(file)) return noInstruction;
     return prepareExecution(store, () => executionFor(current, store, team, turn));
   }
-  function routes(deps:Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
+  function routes(deps:ExampleHost & Pick<SetupHost,"routineRoutes"|"setupApps"|"setupDriver"> & {
     board:Board; store:Store; routines():RoutineManager; home(routine:Routine):string|null;
     visible(auth:RequestAuth):VisibleSet; actor(auth:RequestAuth):string|null;
     privateTo(threadId:string):string|null;
@@ -201,6 +202,12 @@ export function workflowState(dataDir:string, team:boolean) {
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
+      examples(auth) {
+        const actor = deps.actor(auth);
+        if (!actor || !humanSession(auth)) return;
+        return exampleAccess(deps,auth,deps.visible(auth),actor,tenant,team);
+      },
+      existing: () => existsSync(file) ? store : undefined,
       recover(auth,scope,binding) {
         const visible=deps.visible(auth);
         recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);

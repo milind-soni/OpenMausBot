@@ -4,6 +4,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { UsageRow } from "../usage-ledger.ts";
 import type { WorkflowAccess } from "../workflows/access.ts";
 import { applyLesson, compareRules, ruleVersion, undoLesson, type ComparisonModel } from "../workflows/compare.ts";
+import { previewExample, installExample, type ExampleAccess } from "../workflows/examples.ts";
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
@@ -21,6 +22,16 @@ const bind = z.strictObject({origin, requestId:key.optional()});
 export const mutation = <T extends z.ZodType>(input:T) => z.strictObject({
   requestId:key, expectedRevision:z.number().int().positive(), input,
 });
+const example = z.strictObject({
+  slug:z.literal("lead-shortlist"), version:z.literal(1), rule:z.enum(["direct","keyword","baseline"]),
+});
+const packageRef = example.extend({fingerprint:z.string().regex(/^[a-f0-9]{64}$/)});
+const install = mutation(z.union([
+  packageRef.extend({botId:key, timeZone:z.string().trim().min(1).max(128)}),
+  packageRef.extend({groupId:key, reviewerId:key, assignments:z.strictObject({
+    researcher:key, qualifier:key, writer:key, reviewer:key,
+  })}),
+]));
 const outcome = mutation(z.strictObject({
   resultId:key, version:z.number().int().positive(), verdict:z.enum(["accepted","changes","rejected","reversed"]),
   reasonCode:z.string().regex(/^[a-z0-9_-]{1,48}$/).optional(), activeMs:z.number().int().min(0).max(86_400_000).optional(),
@@ -51,6 +62,8 @@ type Resolved = WorkflowAccess & {setup?:SetupTarget;source:OutcomeSource; evide
 export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
+  examples?(auth:RequestAuth): ExampleAccess | undefined;
+  existing?(): WorkflowStore | undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
   recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding):void;
   tenant:string;
@@ -64,12 +77,21 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const sample = !action && (id === "try-example" || id === "install-example");
     const teaching = action === "lessons" || action === "discard-lesson" ||
       action === "compare" || action === "apply-lesson" || action === "undo-lesson";
     const settingUp = action === "draft-setup" || action === "try-setup" || action === "activate";
-    if (post ? (id && action !== "outcomes" && !teaching && !settingUp) : method !== "GET" || (action && action !== "results")) return PASS;
+    if (post ? (id && action !== "outcomes" && !teaching && !settingUp && !sample) : sample || method !== "GET" || (action && action !== "results")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if (sample) {
+        const access = deps.examples?.(auth) ?? missing();
+        if (id === "try-example") {
+          const {slug,version,rule} = example.parse(raw);
+          return json(res,200,previewExample(access,slug,version,rule,deps.existing?.()));
+        }
+        return json(res,200,installExample(deps.store(),access,install.parse(raw)));
+      }
       const request = !id && post ? bind.parse(raw) : undefined;
       const offset = z.coerce.number().int().nonnegative().max(100000).parse(url.searchParams.get("offset") ?? 0);
       const limit = z.coerce.number().int().min(1).max(50).parse(url.searchParams.get("limit") ?? 50);
