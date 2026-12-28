@@ -10,7 +10,7 @@ import type { ModelSelection, ProviderSnapshot } from "../contracts.ts";
 import { workflowState } from "../host/workflows.ts";
 import { callRoute } from "../routes/call-route.ts";
 import { createSideJobs, type SideJobInstance } from "../side-jobs.ts";
-import type { RoutineRequestCommit, RoutineRequestReceipt } from "../routines.ts";
+import { RoutineManager, type RoutineRequestCommit } from "../routines.ts";
 
 const disposals: (() => void)[] = [];
 afterEach(() => { for (const close of disposals.splice(0)) close(); });
@@ -53,13 +53,29 @@ function fixture(team=false,first="claude-sonnet-5-5",second="claude-haiku-5-5")
     assertWithinBudget(){if(state.cap) throw Object.assign(Error(),{code:"spend_cap",status:409,resetsAt:200});},
     book:row=>booked.push(row.instanceId),
   });
-  const receipts=new Map<string,RoutineRequestReceipt>();
+  const openScheduler=()=>new RoutineManager({file:join(dir,"routines.json"),now:()=>routine.updatedAt,
+    botState:()=>"ready",createTask:()=>null,startTurn:async()=>{}});
+  let scheduler=openScheduler();
+  scheduler.create({botId:bot.id,name:routine.name,prompt:routine.prompt,schedule:{type:"daily",time:"09:00",weekdays:[1]}},
+    undefined,routine.id);
+  disposals.unshift(()=>scheduler.close());
+  function restart() {
+    host.close();
+    scheduler.close();
+    scheduler=openScheduler();
+    scheduler.reconcileRoutineRequestReceipts([]);
+    const loaded=scheduler.listRoutines()[0];
+    routine.updatedAt=loaded.updatedAt;
+    routine.modelSelection=loaded.modelSelection;
+  }
   const manager={
     listRoutines:()=>[{...routine}],listRuns:()=>[],checkInProgress:()=>false,
-    routineRequestReceipt:(id:string)=>receipts.get(id),forgetRoutineRequestReceipt:(r:RoutineRequestCommit)=>receipts.delete(r.requestId),
-    update(id:string,body:{modelSelection:ModelSelection|null},commit:RoutineRequestCommit) {
-      routine.modelSelection=body.modelSelection??undefined;
-      receipts.set(commit.requestId,{...commit,resultId:id,appliedAt:++routine.updatedAt});
+    routineRequestReceipt:(id:string)=>scheduler.routineRequestReceipt(id),
+    forgetRoutineRequestReceipt:(r:RoutineRequestCommit)=>scheduler.forgetRoutineRequestReceipt(r),
+    update(id:string,body:{modelSelection:ModelSelection|null},commit:RoutineRequestCommit & {action:"update"}) {
+      const saved=scheduler.update(id,body,commit)!;
+      routine.modelSelection=saved.modelSelection;
+      routine.updatedAt=saved.updatedAt;
       if(state.lostReceipt) throw Error("interrupted after scheduler commit");
       return {...routine};
     },
@@ -92,7 +108,7 @@ function fixture(team=false,first="claude-sonnet-5-5",second="claude-haiku-5-5")
     return response.body as unknown as ModelReport;
   }
   const use=(p:ModelReport,undo=false)=>post({fingerprint:p.fingerprint,requestId:undo?"undo":"apply",undo},"use-model");
-  return {dir,state,routine,bot,current,alternative,snapshot,calls,booked,post,preview,run,compare,use};
+  return {dir,state,routine,bot,current,alternative,snapshot,calls,booked,post,preview,run,compare,use,restart};
 }
 
 it("previews without billing and runs identical synthetic batches once per confirmed pair",async()=>{
@@ -181,12 +197,13 @@ it("propagates a blocked budget and never tries another provider",async()=>{
   expect(f.calls).toHaveLength(0);
 });
 
-it("recovers the scheduler receipt and can undo only this routine without changing defaults",async()=>{
+it("recovers a model receipt after startup pruning and undoes only this routine",async()=>{
   const f=fixture();
   const report=await f.compare();
   f.state.lostReceipt=true;
   expect((await f.use(report)).status).toBe(503);
   f.state.lostReceipt=false;
+  f.restart();
   const applied=await f.use(report);
   expect(applied).toMatchObject({status:200,body:{canUndo:true,override:f.alternative}});
   expect(f.routine.updatedAt).toBe(3);

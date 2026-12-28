@@ -460,7 +460,8 @@ export class RoutineManager {
 
   reconcileRoutineRequestReceipts(reachable: readonly RoutineRequestOwner[]): number {
     const keys = new Set(reachable.map(routineRequestOwnerKey));
-    const kept = this.routineRequestReceipts.filter((receipt) => receipt.threadId === "workflow:merge" || keys.has(routineRequestOwnerKey(receipt)));
+    const kept = this.routineRequestReceipts.filter((receipt) =>
+      receipt.threadId === "workflow:merge" || receipt.threadId === "workflow:model" || keys.has(routineRequestOwnerKey(receipt)));
     const removed = this.routineRequestReceipts.length - kept.length;
     if (removed === 0) return 0;
     this.commitMutation(() => {
