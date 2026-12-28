@@ -6,13 +6,15 @@ import type { Board } from "../board/host.ts";
 import { routineVisible, type VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { WorkflowDeps } from "../routes/workflows.ts";
+import { runsByRoutine } from "../routine-list.ts";
+import { weeklyLine } from "../workflows/portfolio.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import { sectionContextKey } from "../section-context.ts";
 import type { Store } from "../store.ts";
 import { needsYouNow, type TodaySources } from "../today.ts";
 import { authorities, sourceFields } from "../workflows/authority.ts";
 import type { MemoryAccess } from "../workflows/context-facts.ts";
-import { decisionKey, decisionPage, remindReviews, reviewFor, type DecisionAccess, type ReviewReminder } from "../workflows/decisions.ts";
+import { decisionKey, decisionPage, remindReviews, reviewFor, type DecisionAccess, type ReviewReminder, type WeeklyLine } from "../workflows/decisions.ts";
 import { WorkflowError, type WorkflowScope, type WorkflowStore } from "../workflows/store.ts";
 import { privateRoutine, privateThread, type ExecutionHost } from "./workflow-execution.ts";
 import type { ExampleHost } from "./workflow-examples.ts";
@@ -89,7 +91,7 @@ function jobStep(host:DecisionHost, origin:WorkflowOrigin, routine?:Routine) {
   return request?.text?.trim() || host.store.taskByThread(origin.botId,origin.threadId)?.title || "";
 }
 
-function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?: (origin:WorkflowOrigin)=>ReturnType<WorkflowDeps["resolve"]>) {
+function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?: (origin:WorkflowOrigin)=>ReturnType<WorkflowDeps["resolve"]>, brief?:{now:number;weekly:WeeklyLine[]}) {
   const {existing:store,tenant,actor,rows}=access;
   const linked=new Set<string>();
   if (!store) return linked;
@@ -97,6 +99,7 @@ function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?
     (json_extract(audience,'$.personKey')=? OR json_extract(audience,'$.kind')='room')`).all(tenant,actor);
   if (!refs.length) return linked;
   const manager=host.routines(), latest=lastResults(manager);
+  const histories=brief ? runsByRoutine(manager.listRuns()) : undefined;
   const routines=new Map(manager.listRoutines().map(r=>[r.id,r]));
   for(const ref of refs) {
     const workflowId=String(ref.id), origin:WorkflowOrigin=JSON.parse(String(ref.origin));
@@ -123,6 +126,16 @@ function jobs(host:DecisionHost, access:DecisionAccess, people?:People, resolve?
     const link={workflowId,botId:memory.botId,threadId,routineId:routine?.id,groupId};
     const missing=memory.enabled && authorities({store,scope,memory,canEdit:true},binding)
       .filter(field=>field.canEdit && (field.flagged || (field.status!=="resolved" && relevant.includes(field.field))));
+    if (brief && routine?.schedule && binding.owner===actor && scope.audience.kind==="private") {
+      const runs=histories?.get(routine.id) ?? [];
+      const safe=runs.every(r=>[r.sourceThreadId,r.threadId,r.resultsThreadId,
+        r.report?.state==="posted" && r.report.threadId].every(id=>!id || privateThread(host,false,id,actor)));
+      if (safe) {
+        const line=weeklyLine({store,manager,usage:[]},{scope,binding,routine,runs,owner:"You",
+          canEdit:false,sources:[],blocked:!!missing && missing.length>0},brief.now);
+        if (line && host.store.taskByThread(line.botId,line.threadId)) brief.weekly.push(line);
+      }
+    }
     if (missing && missing.length) {
       rows.push({...link,id:decisionKey("source",workflowId),version:decisionKey(binding.revision,missing.map(field=>field.version)),
         title:memory.title,kind:"source"});
@@ -190,9 +203,10 @@ export function decisionHost(host:DecisionHost, team:boolean, tenant:string, sto
       });
       const otherNeeds=needs.filter(item=>item.kind!=="question" || !handled.has(item.threadId));
       const access={tenant,actor:"local",existing:existing(),rows};
-      const linked=jobs(host,access);
+      const weekly:WeeklyLine[]=[];
+      const linked=jobs(host,access,undefined,undefined,{now,weekly});
       access.rows=rows.filter(row=>row.botId && row.threadId && host.store.taskByThread(row.botId,row.threadId));
-      return {...decisionPage(access,now),linked,otherNeeds};
+      return {...decisionPage(access,now),linked,otherNeeds,weekly};
     },
     reminders(now:number,send?:ReviewReminder) {
       return team ? remindReviews(store,tenant,reviews(host),now,send) : null;

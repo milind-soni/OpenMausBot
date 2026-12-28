@@ -236,6 +236,24 @@ function view(row: HistoryRow): WorkflowResult {
 
 type ResultFilter = { matches?: (result: WorkflowResult) => boolean; messageId?: string; runId?: string; resultId?: string };
 
+function emptySummary(hasGaps:boolean) {
+  const summary: WorkflowSummary & { hasGaps?: boolean } = {
+    ...(hasGaps ? { hasGaps } : {}),
+    accepted: 0, reviewed: 0, firstPass: 0, unreviewed: 0, activeMs: 0, costUsd: null, priced: 0,
+    revisions: 0, local: 0, subscription: 0, metered: 0, unknown: 0,
+  };
+  return summary;
+}
+
+export function routineResults(store:WorkflowStore,scope:WorkflowScope,id:string,runs:ReadonlySet<string>,
+  start:number,end:number,usage:readonly UsageRow[]) {
+  const binding=store.requireBinding(scope,id);
+  const rows=history(store.db,id).filter(row=>row.runId && runs.has(row.runId) && row.at>=start && row.at<end);
+  const summary=emptySummary(false);
+  allocate(rows,binding,usage,summary);
+  return {rows,costUsd:summary.unknown ? null : summary.costUsd};
+}
+
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,
   usage: readonly UsageRow[] = [], offset = 0, limit = 50,
   filter: string | ResultFilter = {}, visible?: ReadonlySet<string>): WorkflowResults {
@@ -247,11 +265,7 @@ export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding
     const rows = history(sql, current.id);
     return { current, rows: visible ? rows.filter(row => visible.has(row.id)) : rows, hasGaps };
   });
-  const summary: WorkflowSummary & { hasGaps?: boolean } = {
-    ...(hasGaps ? { hasGaps } : {}),
-    accepted: 0, reviewed: 0, firstPass: 0, unreviewed: 0, activeMs: 0, costUsd: null, priced: 0,
-    revisions: 0, local: 0, subscription: 0, metered: 0, unknown: 0,
-  };
+  const summary=emptySummary(hasGaps);
   allocate(rows, current, usage, summary);
   for (const [index, row] of rows.entries()) {
     summary.activeMs += row.activeMs ?? 0;

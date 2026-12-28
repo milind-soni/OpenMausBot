@@ -66,6 +66,18 @@ function setup(options: { decisions?: BriefDeps["decisions"]; hosted?: boolean; 
 }
 
 describe("the brief", () => {
+  it("links last week's accepted results without sending a new alert or including the objective", async()=>{
+    const s:ReturnType<typeof setup>=setup({decisions:()=>({
+      decisions:[],otherNeeds:[],linked:new Set<string>(),
+      weekly:[{title:"Daily digest",accepted:4,minutes:7,review:false,botId:s.chief.id,threadId:s.thread()}],
+    })});
+    await s.brief.active("desktop","UTC");
+    expect(s.shown()).toContain("brief.card.weekly");
+    expect(s.shown()).toContain("4 accepted · 7 min checking");
+    expect(s.shown()).toContain("open_thread");
+    expect(s.notified).toEqual([]);
+  });
+
   it("rechecks on the brief clock and clears snoozed or settled decisions without duplicate alerts", async () => {
     let until=0, settled=false;
     const s:ReturnType<typeof setup> = setup({decisions:(_threadId,_needs,at)=>({

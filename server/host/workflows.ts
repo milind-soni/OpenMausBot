@@ -14,6 +14,7 @@ import type { GroupRecord, Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
+import { portfolioAccess, type RoutineSnapshot } from "./workflow-portfolio.ts";
 import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { findingAccess, type FindingHost } from "./workflow-findings.ts";
 import { exampleAccess, type ExampleHost } from "./workflow-examples.ts";
@@ -234,7 +235,7 @@ export function workflowState(dataDir:string, team:boolean) {
         if (binding) reconcile(store,scope,binding,{kind:"work",item});
       });
     });
-    const resolve:WorkflowDeps["resolve"] = (auth,origin)=>{
+    const resolve = (auth:RequestAuth,origin:Parameters<WorkflowDeps["resolve"]>[1],snapshot?:RoutineSnapshot):ReturnType<WorkflowDeps["resolve"]>=>{
       const actor = deps.actor(auth);
       if (!actor) return;
       const visible = deps.visible(auth);
@@ -261,12 +262,12 @@ export function workflowState(dataDir:string, team:boolean) {
         };
       }
       if (origin.kind==="routine") {
-        const routine = deps.routines().listRoutines().find(r=>r.id===origin.routineId);
+        const routine = snapshot?.routine ?? deps.routines().listRoutines().find(r=>r.id===origin.routineId);
         if (!routine || !routineVisible(routine,visible) || hasHiddenRoutineBots(routine,visible)) return;
         const access=workflowAccess({...base,privateOwner:deps.home(routine),groupId:routine.groupId,
           editable:visible.mayChangeRoutine(routine)});
         if (!access) return;
-        const runs=deps.routines().listRuns().filter(run=>run.routineId===routine.id);
+        const runs=snapshot?.runs ?? deps.routines().listRuns().filter(run=>run.routineId===routine.id);
         // An incomplete history must never reveal cached outcomes from another audience.
         if (runs.some(run=>!routineRunVisible(run,visible)) || (origin.runId && !runs.some(run=>run.id===origin.runId))) return;
         const evidenceAllowed = privateRoutine(deps, team, routine, actor) && humanSession(auth);
@@ -380,6 +381,10 @@ export function workflowState(dataDir:string, team:boolean) {
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     const existing = () => existsSync(file) ? store : undefined;
+    const recover:NonNullable<WorkflowDeps["recover"]>=(auth,scope,binding)=>{
+      const visible=deps.visible(auth);
+      recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);
+    };
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
       finding(auth,access,binding) {
@@ -398,9 +403,12 @@ export function workflowState(dataDir:string, team:boolean) {
         return exampleAccess(deps,auth,deps.visible(auth),actor,tenant,team);
       },
       existing,
-      recover(auth,scope,binding) {
-        const visible=deps.visible(auth);
-        recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);
+      recover,
+      portfolio(auth,usage) {
+        const actor=deps.actor(auth);
+        if (!actor || !humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+        return portfolioAccess(deps,auth,team,actor,tenant,store,!!existing(),usage,
+          snapshot=>resolve(auth,{kind:"routine",routineId:snapshot.routine.id},snapshot),recover);
       },usage:()=>readUsage(dataDir,{
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});

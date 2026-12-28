@@ -1,0 +1,179 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AutomationFile } from "../automation-storage.ts";
+import { workflowState } from "../host/workflows.ts";
+import { callRoute } from "../routes/call-route.ts";
+import { RoutineManager, type RoutineRun } from "../routines.ts";
+import type { UsageRow } from "../usage-ledger.ts";
+import { readOutcomes, reconcile, recordOutcome } from "./outcomes.ts";
+import { createWorkflowStore, type WorkflowScope } from "./store.ts";
+import { keepWeekly, merge, previewMerge, weeklyReview, type PortfolioAccess, type PortfolioSource } from "./portfolio.ts";
+
+const now = Date.UTC(2026,8,15,12), day = 86400000;
+const scope:WorkflowScope = {tenant:"team",actor:"a",audience:{kind:"private",personKey:"a"}};
+let dir:string, manager:RoutineManager, access:PortfolioAccess, clock:number;
+beforeEach(()=>{
+  dir=mkdtempSync(join(tmpdir(),"weekly-"));
+  clock=now-10*day;
+  manager=new RoutineManager({file:join(dir,"routines.json"),now:()=>clock,botState:()=>"ready",
+    startTurn:async()=>{},createTask:()=>({threadId:"test"})});
+  access={tenant:scope.tenant,actor:scope.actor,store:createWorkflowStore(join(dir,"workflows.sqlite"),()=>now),
+    jobs:[],usage:[],manager,update:(routine,enabled,request)=>manager.update(routine.id,{enabled},request)};
+});
+afterEach(()=>{
+  vi.restoreAllMocks();
+  access.store.close();
+  rmSync(dir,{recursive:true,force:true});
+});
+function add(name:string, verdict?:"accepted"|"rejected"|"changes", audience=scope.audience) {
+  clock=now-10*day;
+  const routine=manager.create({name,prompt:"Draft the quarterly report",botId:"bot",sameConversation:false,
+    schedule:{type:"daily",time:"10:00",weekdays:[0,1,2,3,4,5,6]}});
+  const current={...scope,audience};
+  const binding=access.store.bind(current,{kind:"routine",routineId:routine.id},{owner:"a",botId:"bot"});
+  const runs:RoutineRun[]=Array.from({length:4},(_,i)=>{
+    const at=now-(i+1)*day;
+    return {id:routine.id+i,routineId:routine.id,botId:"bot",routineName:name,routineRevision:routine.updatedAt,
+      scheduledFor:at,createdAt:at,finishedAt:at,status:"completed",manual:false,target:"bot",runOn:routine.runOn};
+  });
+  reconcile(access.store,current,binding,{kind:"routine",runs});
+  if (verdict) for(const result of readOutcomes(access.store,current,binding).results) {
+    recordOutcome(access.store,current,binding,{requestId:result.id,expectedRevision:1,
+      input:{resultId:result.id,version:1,verdict,activeMs:60000}});
+  }
+  const job:PortfolioSource={scope:current,routine,binding,runs,owner:"Alex",canEdit:true,department:"d",sources:[]};
+  access.jobs.push(job);
+  clock=now;
+  return job;
+}
+function view() {
+  for (const job of access.jobs) job.routine=manager.routineById(job.routine.id)!;
+  return weeklyReview(access,now-7*day);
+}
+function pair(){
+  const a=add("Daily","accepted"), b=add("Copy","rejected");
+  const input={keepId:a.routine.id,pauseId:b.routine.id};
+  expect(view().pairs).toMatchObject([input]);
+  const preview=previewMerge(access,input);
+  expect(preview.allowed).toBe(true);
+  return {...input,fingerprint:preview.fingerprint,requestId:"merge"};
+}
+it("distinguishes a quiet check, missing reviews, infrequent schedules and rejected work",()=>{
+  const monitor=add("Watcher"), unknown=add("No reviews"), occasional=add("Holiday"), waste=add("Draft","rejected");
+  monitor.runs[0]!.report={state:"quiet"};
+  occasional.routine.schedule={type:"once",at:now+day};
+  expect(weeklyReview(access,now-7*day)).toMatchObject({jobs:[
+    {status:"monitor",accepted:0},{status:"unknown",reviewed:0},{status:"seasonal"},{status:"review",reviewed:4,activeMs:240000}
+  ],pairs:[]});
+  const command={id:waste.routine.id,expectedRevision:waste.routine.updatedAt,requestId:"keep"};
+  expect(keepWeekly(access,command)).toEqual({ok:true});
+  expect(keepWeekly(access,command)).toEqual({ok:true});
+  expect(view().jobs.find(job=>job.id===waste.routine.id)?.status).not.toBe("review");
+  expect(unknown.routine.enabled).toBe(true);
+});
+it("does not combine scopes, unreviewed cycles, changed definitions or busy jobs",()=>{
+  const a=add("Private","rejected");
+  add("Room","rejected",{kind:"room",groupId:"room"});
+  const b=add("Similar","rejected");
+  b.runs[0]!.manual=true;
+  expect(view().pairs).toEqual([]);
+  b.runs[0]!.manual=false;
+  b.routine.prompt+=" with extra sources";
+  expect(weeklyReview(access,now-7*day).pairs).toEqual([]);
+  a.runs[0]!.status="running";
+  expect(view().pairs).toEqual([]);
+});
+it("allocates each priced trace once and reflects a reversed review",()=>{
+  const a=add("Primary","accepted"), b=add("Copy");
+  const row:UsageRow={at:new Date(now-day).toISOString(),botId:"bot",botName:"",threadId:"parent",instanceId:"s",
+    driverKind:"",model:"m",input:1,output:1,turnId:"turn",billing:"metered",costUsd:1,
+    trigger:{kind:"routine",runId:a.runs[0]!.id,routineId:a.routine.id}};
+  const child:UsageRow={...row,threadId:"child",parent:{threadId:"parent",turnId:"turn"},costUsd:2,
+    trigger:{kind:"routine",runId:b.runs[0]!.id,routineId:b.routine.id}};
+  access.usage=[child,row,row];
+  const result=readOutcomes(access.store,scope,a.binding).results[0]!;
+  recordOutcome(access.store,scope,a.binding,{requestId:"undo",expectedRevision:1,input:{resultId:result.id,version:1,verdict:"reversed"}});
+  expect(view().jobs).toMatchObject([{costUsd:3,accepted:3,reviewed:3},{costUsd:null}]);
+});
+it("keeps both schedules intact on write failure and rejects stale confirmation",()=>{
+  const command=pair(), originals=manager.listRoutines();
+  const update=vi.spyOn(access,"update");
+  vi.spyOn(AutomationFile.prototype,"write").mockImplementationOnce(()=>{throw new Error("Disk full")});
+  expect(()=>merge(access,command)).toThrow();
+  expect(manager.listRoutines()).toEqual(originals);
+  manager.update(command.keepId,{name:"Changed"});
+  view();
+  expect(()=>merge(access,{...command,requestId:"again"})).toThrow(expect.objectContaining({status:409}));
+  expect(update).toHaveBeenCalledTimes(1);
+});
+it("pauses only the redundant schedule, retains history, replays once and refuses undo after edits",()=>{
+  const command=pair(), original=manager.routineById(command.keepId);
+  const receipt=merge(access,command);
+  expect(manager.routineById(command.keepId)).toEqual(original);
+  expect(view()).toMatchObject({jobs:[{enabled:true,runs:4},{enabled:false,runs:4}],undos:[receipt]});
+  expect(merge(access,command)).toEqual(receipt);
+  manager.update(command.pauseId,{name:"Edited"});
+  expect(view().undos).toEqual([]);
+  expect(()=>merge(access,{requestId:"undo",undoId:receipt.id})).toThrow(expect.objectContaining({status:409}));
+  expect(manager.routineById(command.pauseId)?.enabled).toBe(false);
+});
+it("recovers a committed pause after an interrupted receipt and undoes exactly once",()=>{
+  const command=pair();
+  vi.spyOn(access.store,"completeEffect").mockImplementationOnce(()=>{throw new Error("Crash")});
+  expect(()=>merge(access,command)).toThrow();
+  access.store.close();
+  manager.reconcileRoutineRequestReceipts([]);
+  const after=view();
+  expect(after.undos).toHaveLength(1);
+  const undo={requestId:"restore",undoId:after.undos[0]!.id};
+  expect(merge(access,undo).undone).toBe(true);
+  expect(view()).toMatchObject({jobs:[{enabled:true},{enabled:true}],undos:[]});
+  expect(merge(access,undo).undone).toBe(true);
+});
+it("rechecks private ownership and actor eligibility at every route, including replay",async()=>{
+  const a=add("Personal draft","changes"), b=add("Copy","changes");
+  const room=add("Room draft","accepted",{kind:"room",groupId:"room"});
+  vi.spyOn(manager,"listRuns").mockImplementation(()=>[...a.runs,...b.runs,...room.runs]);
+  vi.spyOn(manager,"listRoutines").mockImplementation(()=>[manager.routineById(a.routine.id)!,manager.routineById(b.routine.id)!,
+    {...room.routine,groupId:"room",target:"room-goal"}]);
+  vi.spyOn(Date,"now").mockReturnValue(now);
+  const state=workflowState(dir,true);
+  let actor="a", editable=true;
+  const visible={everything:true,hides:()=>false,thread:()=>true,bot:()=>true,group:()=>true,
+    level:()=>editable?"edit":"view",mayChangeRoutine:()=>editable};
+  const route=state.routes({
+    routines:()=>manager,actor:()=>actor,visible:()=>visible,home:(r:{groupId?:string})=>r.groupId?null:"a",
+    reviewers:()=>["a","admin"].map(id=>({id,name:id,visible})),managesGroup:()=>true,
+    store:{bot:()=>({id:"bot",name:"Helper"}),group:()=>({id:"room",memberIds:["bot"]})},
+    confined:()=>false,privateTo:()=>null,shared:()=>false,
+    jobMemory:{enabled:()=>false},board:{onChange:()=>{},list:()=>[]},
+    routineRoutes:{
+      moveFrozen:()=>false,hiddenRoutineTarget:()=>null,standIns:()=>new Map(),ownHomeOwner:()=>true,
+      teamRoutines:{bodyRefusal:()=>null,justMe:(_:unknown,body:unknown)=>body},routineLending:()=>false,
+      cloudOwnerSession:()=>false,withRoutineWriter:(_:string,run:()=>void)=>run(),phonesRoutineEdited:()=>{},
+    },
+  } as unknown as Parameters<typeof state.routes>[0]);
+  const call=(path:string,body?:unknown)=>callRoute(route,{method:body?"POST":"GET",path:"/api/workflows/"+path,
+    auth:{kind:"loopback",desktopViewer:true,scopes:["client"]},body});
+  try {
+    expect((await call("weekly")).body).toMatchObject({jobs:[
+      {name:"Personal draft",canEdit:true,status:"review"},{name:"Copy"},{name:"Room draft"}]});
+    const input={keepId:b.routine.id,pauseId:a.routine.id};
+    expect((await call("preview-merge",{...input,actor:"a"})).status).toBe(422);
+    const preview=await call("preview-merge",input);
+    expect(preview.body.allowed).toBe(true);
+    const apply={...input,requestId:"request",fingerprint:preview.body.fingerprint};
+    editable=false;
+    expect((await call("merge",apply)).status).toBe(403);
+    editable=true;
+    expect((await call("merge",apply)).status).toBe(200);
+    expect(manager.routineById(input.pauseId)?.enabled).toBe(false);
+    actor="admin";
+    expect((await call("weekly")).body).toMatchObject({jobs:[{name:"Room draft",canEdit:false}],pairs:[],undos:[]});
+    expect((await call("merge",apply)).status).toBe(404);
+    actor="departed";
+    expect((await call("weekly")).status).toBe(404);
+  } finally {state.close();}
+});

@@ -8,7 +8,7 @@ import { runArgsOf } from "../routine-run-args.ts";
 import { simulateAutomation } from "../simulate-automation.ts";
 import { routineRunLimits } from "../routine-run-limits.ts";
 import { routineHistoryFor, routineRunsFor } from "../routine-run-window.ts";
-import type { Routine, RoutineManager } from "../routines.ts";
+import type { Routine, RoutineManager, RoutineRequestCommit } from "../routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 interface RoutineAuthors {
@@ -79,7 +79,7 @@ export function routineEdits(deps: RoutineRouteDeps, auth: RequestAuth, visible:
     if (deps.ownerOrAdmin(auth)) deps.phonesRoutineAuthors?.record(routine.id, routine);
     return routine;
   }
-  function update(id: string, body: unknown, before?: Routine) {
+  function update(id: string, body: unknown, before?: Routine, request?: RoutineRequestCommit & {action:"pause"|"resume"}) {
     const authors = deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors;
     const wasOwners = Boolean(before && authors?.authored(before.id, before));
     const previous = deps.cloudRoutineAuthors?.writer(id);
@@ -96,7 +96,7 @@ export function routineEdits(deps: RoutineRouteDeps, auth: RequestAuth, visible:
       : previous === deps.cloudOutsideKey && !(body && typeof body === "object" && "prompt" in body) ? previous
       : auth.kind === "session" && (!deps.cloudOwnerSession(auth) || (deps.cloudTeam && previous === deps.cloudOutsideKey)) ? deps.actorKey(auth)
         : previous && !deps.cloudOwnerPerson(previous) ? previous : deps.cloudNobodyKey;
-    const routine = deps.withRoutineWriter(writer, () => routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never));
+    const routine = deps.withRoutineWriter(writer, () => routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never, request));
     if (routine) deps.phonesRoutineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));
     if (routine && deps.cloudRoutineAuthors) {
       if (!deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.forget(routine.id);
@@ -160,6 +160,18 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const id = routineMatch[1]!;
       const body = await readBody(req as IncomingMessage);
       const before = routines.routineById(id);
+      if (body && typeof body === "object" && "expectedRevision" in body) {
+        const current = deps.visibleFor(auth);
+        if (!before || !routineRunVisible(before,current)) return json(res,404,{error:"no such routine"});
+        if (!current.mayChangeRoutine(before) || hasHiddenRoutineBots(before,current) || deps.authorBarred?.(id)) return refuseChange();
+        if (!Number.isSafeInteger(body.expectedRevision) || !("enabled" in body) || typeof body.enabled !== "boolean" ||
+            Object.keys(body).length!==2) return json(res,422,{error:"Invalid routine change"});
+        if (body.expectedRevision!==before.updatedAt || deps.moveFrozen() || routines.checkInProgress(id) ||
+            routines.listRuns().some(run=>run.routineId===id && ["queued","running","waiting"].includes(run.status)))
+          return json(res,409,{error:"Routine changed or in use. Refresh and try again."});
+        const refusal=routineEdits(deps,auth,current,routines).routineBodyRefusal(before,before);
+        if (refusal) return json(res,refusal.status,{error:"Routine unavailable"});
+      }
       if (readOnly(before)) return refuseChange();
       const refused = routineBodyRefusal(body, before);
       if (refused) return json(res, refused.status, { error: refused.error });

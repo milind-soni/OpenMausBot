@@ -15,6 +15,7 @@ import { prepareFinding, shareFinding, type FindingAccess } from "../workflows/f
 import { explainResult } from "../workflows/evidence.ts";
 import { discardLesson, listLessons, proposeLesson, type Teaching } from "../workflows/lessons.ts";
 import { readOutcomes, reconcile, recordOutcome, type OutcomeSource } from "../workflows/outcomes.ts";
+import { keepWeekly, merge, previewMerge, WEEK, weeklyReview, type PortfolioAccess } from "../workflows/portfolio.ts";
 import { attachReview, changeReview, reviewFor, type ReviewSource } from "../workflows/review-policy.ts";
 import { setupCommand, type SetupTarget } from "../workflows/setup.ts";
 import { WorkflowError, type WorkflowStore, type WorkflowBinding, type WorkflowScope } from "../workflows/store.ts";
@@ -45,6 +46,9 @@ const install = mutation(z.union([
 const packet = z.string().min(1).max(32768);
 const previewCopy = z.union([copyChoices.extend({routineId:key}), z.strictObject({packet})]);
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
+const pair=z.strictObject({keepId:key,pauseId:key});
+const consolidate=z.union([pair.extend({requestId:key,fingerprint}),z.strictObject({requestId:key,undoId:key})]);
+const keep=z.strictObject({id:key,expectedRevision:z.number().int().positive(),requestId:key});
 const reviewFields = {stepId:key,fingerprint,resultId:key.optional()};
 const setReview = mutation(z.strictObject({...reviewFields,auditRate:z.union([z.literal(0.2),z.literal(0.5)]).optional()}));
 const revokeReview = mutation(z.strictObject(reviewFields));
@@ -104,6 +108,7 @@ export interface WorkflowDeps {
   resolve(auth:RequestAuth, origin:WorkflowOrigin):Resolved|undefined;
   store(): WorkflowStore;
   finding?(auth:RequestAuth,access:WorkflowAccess,binding:WorkflowBinding): FindingAccess | undefined;
+  portfolio?(auth:RequestAuth,usage:readonly UsageRow[]):PortfolioAccess|undefined;
   decisions?(auth:RequestAuth,now:number): DecisionAccess | undefined;
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
@@ -120,6 +125,8 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     if (!match) return PASS;
     const [,id,action] = match;
     const post = method === "POST";
+    const portfolio=!action && (id==="weekly" || id==="keep-weekly" || id==="preview-merge" || id==="merge");
+    if (portfolio && (id==="weekly" ? method!=="GET" : !post)) return PASS;
     const decision=!action && (id==="decisions" || id==="snooze-decision");
     if (decision && (id==="decisions" ? method!=="GET" : !post)) return PASS;
     const copying = !action && (id === "prepare-copy" || id === "import-copy" || id === "test-copy");
@@ -131,9 +138,19 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const choosing = action === "resolve-source" || action === "clear-source";
     const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
     const reviewing = reviewAction || action==="review-policy";
-    if (post ? (id && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
+    if (post ? (id && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
     try {
       const raw = post ? await readBody(req) : undefined;
+      if (portfolio) {
+        if (url.search) throw new WorkflowError(422,"Invalid weekly filter");
+        const spend=auth.scopes.includes("admin") && !(auth.kind==="loopback" && auth.companionDevice);
+        const rows=spend && id!=="keep-weekly" && deps.existing?.() ? await deps.usage() : [];
+        const access=deps.portfolio?.(auth,rows) ?? missing();
+        if (id==="weekly") return json(res,200,weeklyReview(access,access.store.now()-WEEK));
+        if (id==="keep-weekly") return json(res,200,keepWeekly(access,keep.parse(raw)));
+        if (id==="preview-merge") return json(res,200,previewMerge(access,pair.parse(raw)));
+        return json(res,200,merge(access,consolidate.parse(raw)));
+      }
       if (decision) {
         const now=Date.now();
         const command=post ? snooze.parse(raw) : undefined;

@@ -1,3 +1,4 @@
+import type { WeeklyLine } from "../workflows/decisions.ts";
 import type { DecisionRow } from "../../shared/workflows.ts";
 import type { ServerText } from "../../shared/server-text.ts";
 import { inboxNoteWords } from "./inbox-words.ts";
@@ -150,6 +151,7 @@ export interface BriefFacts {
   /** Things only the person can fix: failed routines, clashes, a read that failed, a signed-out AI, a question waiting. */
   needs: NeedRow[];
   decisions?: DecisionRow[];
+  weekly?: WeeklyLine[];
   /** null: no calendar is read, so Your day is left out. */
   meetings: BriefMeeting[] | null;
   emails: BriefEmail[];
@@ -232,6 +234,9 @@ export function briefCard(facts: BriefFacts): BuiltCard {
     return [rowBeside(row.title,label,openButton({botId:row.botId,threadId:row.threadId},w),
       {note:words(`brief.row.${row.kind}Decision`)})];
   });
+  const weekly=(facts.weekly ?? []).slice(0,3).map(({title,accepted,minutes,review,botId,threadId})=>
+    rowBeside(title,accepted+" accepted · "+minutes+" min checking"+(review ? " · Worth reviewing" : ""),
+      openButton({botId,threadId},w),{note:words(review?"brief.row.weeklyReview":"brief.row.weekly",{accepted,minutes})}));
   const meetings = [...(facts.meetings ?? [])].sort((a, b) => a.start - b.start);
   const meetingRows = meetings.map((meeting) => rowBeside(`${clockTime(meeting.start, zone, language)} · ${meeting.title}`, "", joinButton(meeting, w.join),
     { text: words("brief.card.meetingLine", { time: moment(meeting.start, "clock", zone), title: meeting.title }) }));
@@ -248,6 +253,7 @@ export function briefCard(facts: BriefFacts): BuiltCard {
     ...(facts.meetings === null ? [] : section([w.yourDay, "brief.card.yourDay"], meetingRows, w, [w.noMoreMeetings, "brief.card.noMeetings"])),
     ...(importantRows.length || waitingNotice.length ? section([w.importantEmails, "brief.card.importantEmails"], importantRows, w, undefined, waitingNotice) : []),
     ...(routineRows.length ? section([w.routines, "brief.card.routines"], routineRows, w) : []),
+    ...(weekly.length ? section(["Last 7 days","brief.card.weekly"],weekly,w) : []),
     ...(ideaRows.length ? section([w.ideas, "brief.card.ideas"], ideaRows, w) : []),
   ];
   const parts = [

@@ -277,7 +277,7 @@ function open(path: string, now: number) {
   }
 }
 
-function canonical(value: unknown) {
+export function canonical(value: unknown) {
   return JSON.stringify(value, (_, obj) =>
     obj && typeof obj === "object" && !Array.isArray(obj)
       ? Object.fromEntries(Object.keys(obj).sort().map(key => [key, obj[key]]))
@@ -391,8 +391,14 @@ export function createWorkflowStore(path: string, now = Date.now) {
     return resultRef;
   }
 
-  function beginEffect(...args: Intent) {
-    return transaction((_, time) => intent(time, true, args));
+  function beginEffect(...[scope,id,operation,mutation,pendingRef]: [...Intent, string?]) {
+    return transaction((sql,time) => {
+      const receipt=intent(time,true,[scope,id,operation,mutation]);
+      if (receipt.status==="new" && pendingRef!==undefined)
+        sql.prepare("UPDATE workflow_commands SET resultRef=? WHERE tenant=? AND actor=? AND requestId=?")
+          .run(pendingRef,scope.tenant,scope.actor,mutation.requestId);
+      return receipt;
+    });
   }
 
   function completeEffect(...[scope, id, operation, mutation, ref, persist]: [...Intent, string, Write?]) {

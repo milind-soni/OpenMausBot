@@ -3,6 +3,10 @@ import type { BoardItem } from "../../shared/board.ts";
 import type { DecisionRow, SnoozeDecision } from "../../shared/workflows.ts";
 import { WorkflowError, type WorkflowStore } from "./store.ts";
 
+export type WeeklyLine={
+  title:string; accepted:number; minutes:number; review:boolean; botId:string; threadId:string;
+};
+
 export type DecisionAccess = {
   tenant: string;
   actor: string;

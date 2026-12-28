@@ -423,11 +423,11 @@ export class RoutineManager {
     return run ? cloneRun(run) : null;
   }
 
+  checkInProgress(id: string): boolean { return this.checking.has(id); }
   routineRequestReceipt(requestId: string): RoutineRequestReceipt | null {
     const receipt = this.routineRequestReceipts.find((candidate) => candidate.requestId === requestId);
     return receipt ? { ...receipt } : null;
   }
-
   routineRequestReceiptOwners(): RoutineRequestOwner[] {
     return this.routineRequestReceipts.map(({ requestId, messageId, botId, threadId }) => ({
       requestId,
@@ -460,7 +460,7 @@ export class RoutineManager {
 
   reconcileRoutineRequestReceipts(reachable: readonly RoutineRequestOwner[]): number {
     const keys = new Set(reachable.map(routineRequestOwnerKey));
-    const kept = this.routineRequestReceipts.filter((receipt) => keys.has(routineRequestOwnerKey(receipt)));
+    const kept = this.routineRequestReceipts.filter((receipt) => receipt.threadId === "workflow:merge" || keys.has(routineRequestOwnerKey(receipt)));
     const removed = this.routineRequestReceipts.length - kept.length;
     if (removed === 0) return 0;
     this.commitMutation(() => {

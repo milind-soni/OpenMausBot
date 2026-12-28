@@ -90,7 +90,7 @@ export interface BriefDeps {
   notify(bot: BotRecord, threadId: string, detail: string): void;
   runs(): RoutineRun[];
   needsYou(): NeedsYouItem[];
-  decisions?(threadId:string,needs:NeedsYouItem[],now:number): { decisions:DecisionRow[]; linked:Set<string>; otherNeeds:NeedsYouItem[]; wakeAt?:number } | undefined;
+  decisions?(threadId:string,needs:NeedsYouItem[],now:number): { decisions:DecisionRow[]; weekly?:BriefFacts["weekly"]; linked:Set<string>; otherNeeds:NeedsYouItem[]; wakeAt?:number } | undefined;
   engineName(instanceId: string): string;
   /** The computer's own zone; undefined on a Cloud home, whose zone of record comes from the person's device. */
   hostTimeZone(): string | undefined;
@@ -327,7 +327,7 @@ export function createBrief(deps: BriefDeps) {
       now: at, ...(zone ? { timeZone: zone } : {}), ...(language ? { language } : {}), intro: state.introducedOn === undefined || state.introducedOn === day,
       ...(state.morningLine?.day === day ? { overnight: state.morningLine.text } : {}),
       needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w,other), ...unfencedRows],
-      decisions: projection?.decisions.slice(0,3),
+      decisions: projection?.decisions.slice(0,3), weekly: projection?.weekly,
       meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done, ...(ideas.length ? { ideas } : {}),
     };
   }
@@ -374,7 +374,7 @@ export function createBrief(deps: BriefDeps) {
       if (!threadId) return null;
       const built = facts(bot,threadId);
       const needsPerson = !!built.decisions?.length || built.needs.length > 0 || built.emails.length > 0;
-      const worth = needsPerson || (built.meetings?.length ?? 0) > 0 || (built.ideas?.length ?? 0) > 0 || Boolean(built.overnight);
+      const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || (built.ideas?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
       if (deps.threadBusy(bot.id, threadId)) {
         dirty = true;
