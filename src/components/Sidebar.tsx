@@ -1087,7 +1087,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const placedAll = useOtherPlaceBots(""), filterInList = naturalSectionIds.includes(PINNED_SECTION_ID);
   const filter = useUnreadFilter(unreadFilterBots(allSidebarBots, { universalPins, viewerEmail, welcoming, tile: simpleDesk, defaultBotId: myDefaultBot(state.bots, viewerEmail)?.id, placed: placedAll }), (bot) => sidebarBotStatus(bot, state.pendingQueued).waiting, state.activeView === "chat" ? state.selectedId : null, sideLists.groups, state.bots, state.newChat?.botId);
   const filterShown = !q && density !== "icons", filterOpen = filterShown && filter.open;
-  const filterRow = filterShown && <SidebarUnreadFilterRow count={filter.count} open={filter.open} large={!advanced} inList={filterInList} onToggle={filter.toggle} />;
+  const filterRow = filterShown && (filter.count > 0 || filter.open) && <SidebarUnreadFilterRow count={filter.count} open={filter.open} large={!advanced} inList={filterInList} onToggle={filter.toggle} />;
   const unpinDrop = useTileUnpinDrop(tiles && !filterOpen && !phone && !remoteClient, dispatch);
   const { interactive: layoutInteractive, collapsed: sectionCollapsed, toggle: toggleSection } = sections;
   const archivedBots = state.bots.filter((bot) => bot.hidden && !bot.movedTo);
