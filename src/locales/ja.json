@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "パソコンの電源を切っても実行したいですか？このボットとルーチンをクラウドに移せます。",
+  "cloudSuggestion.phone": "スマートフォンはこのパソコンに接続します。クラウドなら、パソコンの電源を切ってもボットを使えます。",
   "server.routines.personalReset": "Team Cloud では個人の Claude の利用上限がリセットされる時刻を検出できません。時刻を指定してください。",
   "settings.remoteShortcut.unavailable": "現在の接続では、このMacでこのショートカットを変更できません。",
   "native.update.restartDeferred": "再起動を保留しました。チャットが終わってからアプリを再起動して、もう一度お試しください。",

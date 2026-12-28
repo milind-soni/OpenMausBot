@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Want this to run while your computer is off? You can move this bot and its routines to Cloud.",
+  "cloudSuggestion.phone": "Your phone connects to this computer. With Cloud, you can use your bots even when this computer is off.",
   "server.routines.personalReset": "Team Cloud can’t detect when your personal Claude limit resets. Choose a time instead.",
   "changeAlert.saved": "Watching for changes. Pause in Automations.",
   "changeAlert.failed": "Couldn’t schedule these checks. Check your connection and try again.",

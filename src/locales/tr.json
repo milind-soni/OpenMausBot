@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Bilgisayarın kapalıyken de çalışsın mı? Bu botu ve rutinlerini Cloud’a taşıyabilirsin.",
+  "cloudSuggestion.phone": "Telefonun bu bilgisayara bağlanıyor. Cloud ile bilgisayarın kapalıyken de botlarını kullanabilirsin.",
   "server.routines.personalReset": "Team Cloud kişisel Claude limitinizin ne zaman sıfırlandığını algılayamaz. Bir saat seçin.",
   "settings.remoteShortcut.unavailable": "Bu Mac geçerli bağlantı üzerinden bu kestirmeyi değiştiremiyor.",
   "native.update.restartDeferred": "Yeniden başlatma ertelendi. Tekrar denemek için uygulamayı yeniden başlatmadan önce sohbetlerin bitmesini bekleyin.",

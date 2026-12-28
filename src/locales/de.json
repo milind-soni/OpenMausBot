@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Soll das auch laufen, wenn dein Computer aus ist? Du kannst diesen Bot und seine Routinen in die Cloud verschieben.",
+  "cloudSuggestion.phone": "Dein Handy verbindet sich mit diesem Computer. Mit der Cloud kannst du deine Bots auch nutzen, wenn dieser Computer aus ist.",
   "server.routines.personalReset": "Team Cloud erkennt nicht, wann dein persönliches Claude-Limit zurückgesetzt wird. Wähle eine Uhrzeit.",
   "settings.remoteShortcut.unavailable": "Bei dieser Verbindung kannst du das Tastenkürzel auf diesem Mac nicht ändern.",
   "native.update.restartDeferred": "Neustart pausiert. Warte, bis die Chats fertig sind, bevor du die App für einen neuen Versuch neu startest.",

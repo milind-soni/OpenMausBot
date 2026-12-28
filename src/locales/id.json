@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "Ingin tugas ini tetap berjalan saat komputer mati? Kamu bisa memindahkan bot ini dan rutinitasnya ke Cloud.",
+  "cloudSuggestion.phone": "Ponselmu terhubung ke komputer ini. Dengan Cloud, kamu bisa menggunakan bot meski komputer ini mati.",
   "server.routines.personalReset": "Team Cloud tidak dapat mendeteksi kapan batas Claude pribadi Anda direset. Pilih waktu.",
   "settings.remoteShortcut.unavailable": "Mac ini tidak bisa mengubah pintasan ini melalui koneksi saat ini.",
   "native.update.restartDeferred": "Mulai ulang dijeda. Tunggu hingga obrolan selesai sebelum memulai ulang aplikasi untuk mencoba lagi.",

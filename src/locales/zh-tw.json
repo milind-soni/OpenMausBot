@@ -1,4 +1,6 @@
 {
+  "cloudSuggestion.result": "想在電腦關機後也能執行嗎？你可以將這個機器人和它的排程移到雲端。",
+  "cloudSuggestion.phone": "手機連線到這台電腦。使用雲端後，即使電腦關機，你也能使用機器人。",
   "server.routines.personalReset": "Team Cloud 無法偵測個人 Claude 用量上限何時重設。請選擇具體時間。",
   "settings.remoteShortcut.unavailable": "在目前的連線下，這台 Mac 無法更改此快速鍵。",
   "native.update.restartDeferred": "已暫緩重新啟動。請等聊天結束後再重新啟動應用程式並重試。",
