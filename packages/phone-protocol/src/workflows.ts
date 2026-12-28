@@ -155,3 +155,15 @@ export function leadSample(rule:SampleRule):SampleCase[]{
       reason:after==="exclude"?"excluded":after==="ask"?"ambiguous":agency?"agency":keyword || id==="agency"?"matched":"direct"};
   });
 }
+
+export interface JobChoice {
+  id:string;revision:number;title:string;origin:WorkflowOrigin;audience:WorkflowAudience;
+}
+export interface JobFact {
+  id:string;revision:string;kind:"note"|"department"|"team-save"|"rule"|"constraint";
+  text:string;at?:number;section?:string;document?:string;canCorrect:boolean;canForget:boolean;
+}
+export interface JobContext extends JobChoice {
+  always:JobFact[];previous:WorkflowResult[];lessons:JobFact[];truncated:boolean;memoryOff:boolean;
+}
+export type JobMemoryChange={id:string;revision:string;action:"correct"|"forget";text?:string};
