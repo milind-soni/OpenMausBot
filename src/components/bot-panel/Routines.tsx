@@ -1,3 +1,4 @@
+import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useState, type ReactNode } from "react";
 import { Clock, Plus } from "lucide-react";
 
@@ -120,6 +121,7 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
   const failed = state.routinesLoadState === "error" || Boolean(state.config?.routinesUnreadable);
   return (
     <>
+      <ExampleRun team={!!state.config?.team} botId={bot.id}/>
       {routines.length === 0 && !loading && !failed
         ? <RoutinesSurface><NoteRow>{t("botPanel.routines.emptyHint")}</NoteRow></RoutinesSurface>
         : <RoutineList
