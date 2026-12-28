@@ -13,6 +13,8 @@ export const LIVE_ACTIVITY_ATTRIBUTES = "LiveActivityAttributes";
 /** How long an activity is shown as current without news; the phone app's own freshness window. */
 export const ACTIVITY_STALE_SECONDS = 15 * 60;
 const ACTIVITY_EXPIRATION_SECONDS = 15 * 60;
+/** APNs refuses a larger Live Activity push whole. */
+const APNS_PAYLOAD_BYTES = 4_096;
 
 const TOKEN = /^[A-Za-z0-9_:-]{64,4096}$/;
 const ID = /^[\w-]{1,120}$/;
@@ -21,7 +23,7 @@ const BODY = /^[a-z][a-z0-9-]{0,39}$/;
 /** A chat link in any of the app's schemes. */
 const LINK = /^openmausbot(?:-dev|-next)?:\/\/chat\/[A-Za-z0-9%_.-]{1,360}$/;
 
-/** The longest choice a pushed activity carries: three of them, each twice (its label and its target), fit APNs' 4 KB. */
+/** The longest choice a pushed activity carries: the island draws short pills. */
 const ANSWER_MAX = 60;
 
 function oneLine(max: number) {
@@ -113,7 +115,15 @@ export function activityProps(activity: ActivitySendRequest["activity"]) {
   };
 }
 
+/** The push APNs takes. Choices that would make it too large are left out: the ask still shows, and is answered in the chat. */
 export function liveActivityPayload(request: ActivitySendRequest, now: number) {
+  const payload = activityPayload(request, now);
+  if (!request.activity.answers || new TextEncoder().encode(JSON.stringify(payload)).byteLength <= APNS_PAYLOAD_BYTES) return payload;
+  const { request: _request, answers: _answers, ...activity } = request.activity;
+  return activityPayload({ ...request, activity }, now);
+}
+
+function activityPayload(request: ActivitySendRequest, now: number) {
   const seconds = Math.floor(now / 1_000);
   const contentState = { name: LIVE_ACTIVITY_NAME, props: JSON.stringify(activityProps(request.activity)) };
   return {

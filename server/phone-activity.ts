@@ -30,15 +30,15 @@ import {
   type PushRelayActivityRequest,
 } from "../shared/phone-push.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import { PUSH_DEVICE_KEY, type PhonePush } from "./phone-push.ts";
+import { PUSH_DEVICE_KEY, type PhonePush, type PushPriority } from "./phone-push.ts";
 
 export const PHONE_ACTIVITY_FILE = "push-activity.json";
 export const MAX_ACTIVITY_PHONES = 50;
 export const MAX_ACTIVITIES = 10;
 export const MAX_VISUALS = 60;
 const HEADLINE_MAX = 120;
-/** A notification kind that means a bot needs the person, as the ask the phone's content state names. */
-const ASK_OF_KIND: ReadonlyMap<string, ActivityAsk> = new Map([["approval", "approval"], ["question", "question"], ["sign-in", "signIn"]]);
+/** How long a phone has to register the activity a push started before another start may go out. */
+export const START_WAIT_MS = 60_000;
 
 const hex = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 const visualSchema = z.object({ color: hex, gradient: z.array(hex).min(1).max(4), body: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/) }).strict();
@@ -71,65 +71,79 @@ export const FALLBACK_VISUAL: ActivityVisual = { color: "#7C5CFF", gradient: ["#
 /** The options the phone app draws quiet and answers a permission with as a denial. */
 const REFUSALS: ReadonlySet<string> = new Set(["deny", "cancel", "dismiss", "skip"]);
 
-const cardSchema = z.object({
+const answerLabel = z.string().min(1).refine((label) => label.trim() === label && [...label].length <= ACTIVITY_ANSWER_MAX && !/[\p{Cc}\u2028\u2029]/u.test(label));
+const answerableCard = z.object({
   requestId: z.string().regex(PUSH_ID),
-  options: z.array(z.string()).min(1),
+  options: z.array(answerLabel).min(1),
   tool: z.string().optional(),
-  detail: z.object({ skillRequest: z.unknown().optional() }).optional(),
+  skillRequest: z.undefined().optional(),
 });
 
-/** The card a pushed activity can answer and its choices: a live request whose every option is a short single line.
- * Undefined for anything else (a skill request, a long option), which the person answers in the chat. */
-export function cardChoices(threadId: string, cardJson: string): { request: ActivityRequest; answers: ActivityAnswer[] } | undefined {
-  let card: unknown;
-  try {
-    card = JSON.parse(cardJson);
-  } catch {
-    return undefined;
-  }
-  const parsed = cardSchema.safeParse(card);
-  if (!parsed.success || !PUSH_ID.test(threadId) || parsed.data.detail?.skillRequest !== undefined) return undefined;
-  const options = parsed.data.options.slice(0, ACTIVITY_ANSWERS_MAX);
-  if (!options.every((option) => option.trim() === option && option !== "" && [...option].length <= ACTIVITY_ANSWER_MAX && !/[\p{Cc}\u2028\u2029]/u.test(option))) return undefined;
+/** A card a pushed activity's buttons can answer, and its first choices. */
+export interface ActivityChoices {
+  request: ActivityRequest;
+  answers: ActivityAnswer[];
+}
+
+/** The choices of a waiting card, where its every option is a short single line. Undefined for anything else (a skill
+ * request, a long option), which the person answers in the chat. */
+export function cardChoices(threadId: string, card: unknown): ActivityChoices | undefined {
+  const parsed = answerableCard.safeParse(card);
+  if (!parsed.success || !PUSH_ID.test(threadId)) return undefined;
   return {
     request: { threadId, requestId: parsed.data.requestId, permission: parsed.data.tool !== undefined },
-    answers: options.map((label) => ({ label, refusal: REFUSALS.has(label.toLowerCase()) })),
+    answers: parsed.data.options.slice(0, ACTIVITY_ANSWERS_MAX).map((label) => ({ label, refusal: REFUSALS.has(label.toLowerCase()) })),
   };
 }
 
-type Choices = NonNullable<ReturnType<typeof cardChoices>>;
+/** What a bot waits on the person for now. */
+export interface PhoneAsk {
+  /** This wait and no other, so a new one is told from the one already shown. */
+  id: string;
+  kind: ActivityAsk;
+  /** The conversation it waits in. */
+  threadId: string;
+  /** When it was asked; absent where nothing recorded it. */
+  at?: number;
+  /** Where a button can answer it. */
+  choices?: ActivityChoices;
+}
 
 interface BotState {
   kind: ActivityKind;
   since: number;
-  /** When its newest ask began: a new card on a bot that already waits is a new ask. */
-  askAt: number;
   name: string;
   threadId: string;
-  /** The card a button can answer, while it needs the person. */
-  card?: Choices;
+  /** What it waits on, while it needs the person. */
+  ask?: PhoneAsk & { at: number };
 }
 
-/** What an iPhone's one Live Activity was last sent: whose it is, its kind and the card it carried. */
+/** What an iPhone's one Live Activity was last sent: whose it is, its kind, the ask it shows and how many bots wait. */
 interface Slot {
   botId: string;
   kind: ActivityKind;
-  requestId?: string;
+  askId?: string;
+  waiting?: number;
 }
+
+const sameSlot = (left: Slot | null, right: Slot | null): boolean =>
+  left?.botId === right?.botId && left?.kind === right?.kind && left?.askId === right?.askId && left?.waiting === right?.waiting;
 
 /** The island's order, the phone app's own: a card to answer, then any other wait, newest ask first; then working, longest first. */
 function pressing(left: BotState, right: BotState): number {
-  const tier = (bot: BotState) => (bot.kind === "working" ? 2 : bot.card ? 0 : 1);
-  return tier(left) - tier(right) || (left.kind === "needsYou" ? right.askAt - left.askAt : left.since - right.since);
+  const tier = (bot: BotState) => (!bot.ask ? 2 : bot.ask.choices ? 0 : 1);
+  return tier(left) - tier(right) || (left.ask && right.ask ? right.ask.at - left.ask.at : left.since - right.since);
 }
 
 export interface PhoneActivityOptions {
   dataDir: string;
   push: PhonePush;
-  /** Whether a bot waits on the person: a card, a sign-in, a password, an app to connect or a question it rests on. */
-  hasOpenAsk: (botId: string) => boolean;
-  /** The newest card a bot waits on, where a button can answer it (`cardChoices`). */
-  askChoices?: (botId: string) => ReturnType<typeof cardChoices>;
+  /** The newest thing a bot waits on the person for: a card, a sign-in, a password, an app to connect or a question it rests on. */
+  ask: (botId: string) => PhoneAsk | undefined;
+  /** Every bot here now. */
+  botIds: () => readonly string[];
+  /** Whether the phone behind `key` is shown this bot, asked for a bot no frame has passed for. */
+  sees: (botId: string, key: string) => boolean;
   /** The bot as it is now: its name, whether any of its conversations is working, and which. */
   bot: (botId: string) => { name: string; busy: boolean; threadId: string } | undefined;
   /** The bot a conversation belongs to. */
@@ -163,12 +177,16 @@ export class PhoneActivity {
   private readonly options: PhoneActivityOptions;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
-  /** What each bot is doing now, from the frames that passed. */
+  /** What each bot that works or waits is doing now. */
   private readonly bots = new Map<string, BotState>();
+  /** Whether `bots` covers every bot: false once a frame passed unread. */
+  private complete = false;
   /** Each bot's last known name and conversation, for an end that comes after its state is gone. */
   private readonly seen = new Map<string, { name: string; threadId: string }>();
   /** What each iPhone's one activity was last sent (null: nothing); absent while unknown, as after its app connected. */
   private readonly slots = new Map<string, Slot | null>();
+  /** The ask each iPhone's activity was last started for by push, and whether the phone has registered that activity since. */
+  private readonly starts = new Map<string, { askId: string; at: number; registered: boolean }>();
   /** What each Android phone's ongoing notifications were last sent, one per bot. */
   private readonly shown = new Map<string, Map<string, ActivityKind>>();
   /** The bots each Android phone has been told about since its app last connected; any other may still show what the app drew. */
@@ -176,8 +194,6 @@ export class PhoneActivity {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<string, unknown>();
   private readonly reach = new Map<string, (key: string) => boolean>();
-  private readonly askThread = new Map<string, string>();
-  private readonly askKind = new Map<string, ActivityAsk>();
 
   constructor(options: PhoneActivityOptions) {
     this.options = options;
@@ -222,8 +238,14 @@ export class PhoneActivity {
     const previous = this.phones.find((phone) => phone.key === key);
     const others = this.phones.filter((phone) => phone.key !== key);
     if (!previous && others.length >= MAX_ACTIVITY_PHONES) throw Object.assign(new Error("Too many phones"), { status: 409 });
-    this.phones = [...others, { key, registration: input, updatedAt: this.now() }];
+    const phone: Stored = { key, registration: input, updatedAt: this.now() };
+    this.phones = [...others, phone];
     this.persist();
+    const start = this.starts.get(key);
+    const startAnswered = start !== undefined && !start.registered && (input.activities?.length ?? 0) > 0;
+    if (startAnswered) start.registered = true;
+    // The phone said which activities it holds: what this sent its island before may be gone.
+    else this.slots.delete(key);
     const environment = this.options.push.deviceOf(key)?.environment ?? "production";
     const tokens = (registration: PhoneActivityRegistration | undefined) => new Map<string, "activity" | "activity-start">([
       ...(registration?.startToken ? [[registration.startToken, "activity-start"] as const] : []),
@@ -235,12 +257,19 @@ export class PhoneActivity {
       if (!after.has(token)) void this.options.push.call(PHONE_PUSH_RELAY_PATHS.unregister, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", token });
     }
     if (this.options.push.status() === "on") {
-      for (const [token, purpose] of after) {
-        if (!before.has(token)) await this.options.push.call(PHONE_PUSH_RELAY_PATHS.register, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", purpose, token, environment });
+      // In the queue, so nothing is sent to a token before the relay knows it.
+      const registered = this.enqueue(async () => {
+        for (const [token, purpose] of after) {
+          if (!before.has(token)) await this.options.push.call(PHONE_PUSH_RELAY_PATHS.register, { v: PHONE_PUSH_WIRE_VERSION, platform: "apns", purpose, token, environment });
+        }
+      });
+      // What changed since the push that started this activity goes to it now.
+      if (startAnswered && !this.options.push.isLive(key)) {
+        this.readBots();
+        this.settleIsland(phone);
       }
+      await registered;
     }
-    // The phone said which activities it holds: what this sent its island before may be gone.
-    this.slots.delete(key);
     return "saved";
   }
 
@@ -249,6 +278,7 @@ export class PhoneActivity {
     if (!previous) return;
     this.phones = this.phones.filter((phone) => phone.key !== key);
     this.slots.delete(key);
+    this.starts.delete(key);
     this.shown.delete(key);
     this.told.delete(key);
     this.persist();
@@ -272,7 +302,10 @@ export class PhoneActivity {
    */
   offer(payload: Record<string, unknown>, reaches: (key: string) => boolean): void {
     try {
-      if (!this.phones.length || this.options.push.status() !== "on" || this.options.available?.() === false) return;
+      if (!this.phones.length || this.options.push.status() !== "on" || this.options.available?.() === false) {
+        this.complete = false;
+        return;
+      }
       const botId = this.botOf(payload);
       if (!botId) return;
       this.reach.set(botId, reaches);
@@ -287,56 +320,60 @@ export class PhoneActivity {
     }
   }
 
-  /** The bot a frame is about, noting the conversation an ask came from; null for a frame that changes no activity. */
+  /** The bot a frame is about; null for a frame that changes no activity. */
   private botOf(payload: Record<string, unknown>): string | null {
-    if (payload.kind === "notify") {
-      const notification = payload.notification as Record<string, unknown> | undefined;
-      const botId = notification?.botId, threadId = notification?.threadId, kind = notification?.kind;
-      const ask = typeof kind === "string" ? ASK_OF_KIND.get(kind) : undefined;
-      if (typeof botId !== "string" || !ask || !PUSH_ID.test(botId)) return null;
-      if (typeof threadId === "string") this.askThread.set(botId, threadId);
-      this.askKind.set(botId, ask);
-      return botId;
+    const known = (botId: unknown): string | null => (typeof botId === "string" && PUSH_ID.test(botId) ? botId : null);
+    if (payload.kind === "notify") return known((payload.notification as Record<string, unknown> | undefined)?.botId);
+    if (payload.kind === "bot") return known((payload.bot as Record<string, unknown> | undefined)?.id);
+    if (payload.kind !== "runtime") return null;
+    const event = payload.event as Record<string, unknown> | undefined;
+    if (typeof event?.type !== "string" || !STATE_EVENTS.has(event.type) || typeof event.threadId !== "string") return null;
+    // A room is no bot's own: its event is about the bot whose ask waits there.
+    return known(this.options.botOfThread(event.threadId) ?? [...this.bots].find(([, bot]) => bot.ask?.threadId === event.threadId)?.[0]);
+  }
+
+  /** Reads what a bot is doing now, and every other bot where frames passed unread: an island shows one of them all. */
+  private readBots(changed?: string): void {
+    const here = this.options.botIds().filter((botId) => PUSH_ID.test(botId));
+    const known = new Set(here);
+    for (const botId of this.bots.keys()) if (!known.has(botId)) this.bots.delete(botId);
+    for (const botId of this.complete ? [] : here) if (botId !== changed) this.read(botId);
+    if (changed !== undefined) this.read(changed);
+    this.complete = true;
+  }
+
+  private read(botId: string): void {
+    const now = this.now();
+    const bot = this.options.bot(botId);
+    const ask = bot ? this.options.ask(botId) : undefined;
+    if (bot) this.remember(botId, bot.name, ask?.threadId ?? bot.threadId);
+    if (!bot || !(ask || bot.busy)) {
+      this.bots.delete(botId);
+      return;
     }
-    if (payload.kind === "bot") {
-      const botId = (payload.bot as Record<string, unknown> | undefined)?.id;
-      return typeof botId === "string" && PUSH_ID.test(botId) ? botId : null;
-    }
-    if (payload.kind === "runtime") {
-      const event = payload.event as Record<string, unknown> | undefined;
-      if (typeof event?.type !== "string" || !STATE_EVENTS.has(event.type) || typeof event.threadId !== "string") return null;
-      const botId = this.options.botOfThread(event.threadId);
-      return botId && PUSH_ID.test(botId) ? botId : null;
-    }
-    return null;
+    const kind: ActivityKind = ask ? "needsYou" : "working";
+    const previous = this.bots.get(botId);
+    this.bots.set(botId, {
+      kind,
+      since: previous?.kind === kind ? previous.since : now,
+      name: bot.name,
+      threadId: ask?.threadId ?? bot.threadId,
+      ...(ask ? { ask: { ...ask, at: ask.at ?? (previous?.ask?.id === ask.id ? previous.ask.at : now) } } : {}),
+    });
+  }
+
+  private isShown(botId: string, key: string): boolean {
+    return this.reach.get(botId)?.(key) ?? this.options.sees(botId, key);
   }
 
   /** Reads what the bot is doing now and pushes each phone the change, if any. */
   private settle(botId: string): void {
     try {
-      if (this.options.push.status() !== "on") return;
-      const now = this.now();
-      const bot = this.options.bot(botId);
-      const previous = this.bots.get(botId);
-      const kind: ActivityKind | undefined = !bot ? undefined : this.options.hasOpenAsk(botId) ? "needsYou" : bot.busy ? "working" : undefined;
-      if (bot) this.remember(botId, bot.name, kind === "needsYou" ? this.askThread.get(botId) ?? bot.threadId : bot.threadId);
-      if (kind && bot) {
-        const card = kind === "needsYou" ? this.options.askChoices?.(botId) : undefined;
-        const sameAsk = previous?.kind === kind && previous.card?.request.requestId === card?.request.requestId;
-        this.bots.set(botId, {
-          kind,
-          since: previous?.kind === kind ? previous.since : now,
-          askAt: sameAsk ? previous.askAt : now,
-          name: bot.name,
-          threadId: this.seen.get(botId)?.threadId ?? bot.threadId,
-          ...(card ? { card } : {}),
-        });
-      } else this.bots.delete(botId);
-      if (kind !== "needsYou") {
-        this.askThread.delete(botId);
-        this.askKind.delete(botId);
+      if (this.options.push.status() !== "on") {
+        this.complete = false;
+        return;
       }
-      const reaches = this.reach.get(botId) ?? (() => false);
+      this.readBots(botId);
       for (const phone of this.phones) {
         if (this.options.push.isLive(phone.key)) {
           // Its app draws its own activities while connected; after, the server starts from nothing.
@@ -345,7 +382,7 @@ export class PhoneActivity {
           this.told.delete(phone.key);
           continue;
         }
-        if (!reaches(phone.key)) continue;
+        if (!this.isShown(botId, phone.key)) continue;
         if (phone.registration.ongoing) this.settleOngoing(phone, botId);
         else this.settleIsland(phone);
       }
@@ -356,17 +393,20 @@ export class PhoneActivity {
 
   /** An iPhone keeps one activity, around the camera (iOS sets a second one apart from it): the most pressing bot's. */
   private settleIsland(phone: Stored): void {
-    const kinds = phone.registration.kinds ?? ["needsYou", "working"];
-    const [pick] = [...this.bots]
-      .filter(([botId, bot]) => kinds.includes(bot.kind) && this.reach.get(botId)?.(phone.key) === true)
+    const { key, registration } = phone;
+    const kinds = registration.kinds ?? ["needsYou", "working"];
+    const shown = [...this.bots]
+      .filter(([botId, bot]) => kinds.includes(bot.kind) && this.isShown(botId, key))
       .sort(([, left], [, right]) => pressing(left, right));
-    const state = pick?.[1];
-    const choices = state?.kind === "needsYou" && phone.registration.statuses && phone.registration.answers ? state.card : undefined;
-    const next: Slot | null = pick && state ? { botId: pick[0], kind: state.kind, ...(choices ? { requestId: choices.request.requestId } : {}) } : null;
-    const last = this.slots.get(phone.key);
-    if (last !== undefined && last?.botId === next?.botId && last?.kind === next?.kind && last?.requestId === next?.requestId) return;
-    this.slots.set(phone.key, next);
-    this.enqueue(() => this.sendIsland(phone, next, last, state, choices));
+    const waiting = shown.filter(([, bot]) => bot.ask).length;
+    const [botId, state] = shown[0] ?? [];
+    const next: Slot | null = botId !== undefined && state
+      ? { botId, kind: state.kind, ...(state.ask ? { askId: state.ask.id } : {}), ...(registration.statuses ? { waiting } : {}) }
+      : null;
+    const last = this.slots.get(key);
+    if (last !== undefined && sameSlot(last, next)) return;
+    this.slots.set(key, next);
+    void this.enqueue(() => this.sendIsland(phone, next, last, state, waiting));
   }
 
   /** Android draws one ongoing notification per bot. */
@@ -382,12 +422,12 @@ export class PhoneActivity {
     const was = shown.get(botId);
     if (wanted === was) {
       // The app may have drawn this bot before it went quiet: end what it left, once.
-      if (firstNews && !wanted) this.enqueue(() => this.sendOngoing(phone, botId, "end", "working", undefined));
+      if (firstNews && !wanted) void this.enqueue(() => this.sendOngoing(phone, botId, "end", "working", undefined));
       return;
     }
     if (wanted) shown.set(botId, wanted);
     else shown.delete(botId);
-    this.enqueue(() => this.sendOngoing(phone, botId, wanted ? "update" : "end", wanted ?? was ?? "working", state));
+    void this.enqueue(() => this.sendOngoing(phone, botId, wanted ? "update" : "end", wanted ?? was ?? "working", state));
   }
 
   /** Runs every settle that is waiting now, then waits for the sends. */
@@ -410,19 +450,20 @@ export class PhoneActivity {
     }
   }
 
-  private enqueue(run: () => Promise<void>): void {
-    this.queue = this.queue.then(run).catch((error: unknown) => {
+  private enqueue(run: () => Promise<void>): Promise<void> {
+    const sent = this.queue.then(run).catch((error: unknown) => {
       this.log(`[phone-activity] could not push: ${error instanceof Error ? error.message : String(error)}`);
     });
+    this.queue = sent;
+    return sent;
   }
 
-  private activityBody(phone: Stored, botId: string, kind: ActivityKind, state: BotState | undefined, choices?: Choices): PushRelayActivityRequest["activity"] {
-    const registration = phone.registration;
+  private activityBody(registration: PhoneActivityRegistration, botId: string, kind: ActivityKind, state?: BotState, waiting = 0): PushRelayActivityRequest["activity"] {
     const visual = registration.visuals?.[botId] ?? registration.fallbackVisual ?? FALLBACK_VISUAL;
     const known = state ?? this.seen.get(botId);
     const name = clipName(known?.name ?? botId);
     const statuses = registration.statuses;
-    const ask: ActivityAsk = kind === "needsYou" ? this.askKind.get(botId) ?? "other" : "other";
+    const ask: ActivityAsk = (kind === "needsYou" && state?.ask?.kind) || "other";
     return {
       botId,
       botName: name,
@@ -436,59 +477,80 @@ export class PhoneActivity {
         version: 1 as const,
         ask,
         status: kind === "working" ? statuses.working : statuses.needsYou[ask],
-        waiting: [...this.bots.values()].filter((bot) => bot.kind === "needsYou").length,
-        ...(kind === "needsYou" && choices ? choices : {}),
+        waiting,
+        ...(kind === "needsYou" && registration.answers ? state?.ask?.choices : {}),
       } : {}),
     };
   }
 
   /** Shows `next` on the phone's activity, whichever bot it was started for, or ends it when nothing is left to show. */
-  private async sendIsland(phone: Stored, next: Slot | null, last: Slot | null | undefined, state: BotState | undefined, choices: Choices | undefined): Promise<void> {
+  private async sendIsland(phone: Stored, next: Slot | null, last: Slot | null | undefined, state: BotState | undefined, waiting: number): Promise<void> {
     const { key, registration } = phone;
+    // A send that waited past a new registration or the app's return would go to what the phone no longer holds.
+    if (!this.phones.includes(phone) || this.options.push.isLive(key)) {
+      this.slots.delete(key);
+      return;
+    }
     const activities = registration.activities ?? [];
     const running = activities.find((entry) => entry.botId === next?.botId) ?? activities.find((entry) => entry.botId === last?.botId) ?? activities[0];
+    let reached = true;
     // A phone app that kept an activity per bot is brought down to the one.
     for (const entry of activities.filter((other) => other !== running || !next)) {
       const ended = entry === running && last ? last : { botId: entry.botId, kind: this.bots.get(entry.botId)?.kind ?? "working" };
-      await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token: entry.token, event: "end", activity: this.activityBody(phone, ended.botId, ended.kind, undefined) }, "apns");
-      this.dropActivity(key, entry.token);
+      const end = await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token: entry.token, event: "end", activity: this.activityBody(registration, ended.botId, ended.kind) }, "apns", "other");
+      if (end === "sent") this.dropActivity(key, entry.token);
+      else if (end !== "gone") reached = false;
     }
-    if (!next) return;
-    const activity = this.activityBody(phone, next.botId, next.kind, state, choices);
-    // An update never alerts: that lights the screen and expands the Dynamic Island. The person hears of the ask from
-    // the closed-app notification.
-    const updated = running ? await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token: running.token, event: "update", activity }, "apns") : undefined;
-    // An activity the phone ended without saying so has a dead token: the ask starts a new one.
-    const gone = updated === "dropped" && !this.phones.find((candidate) => candidate.key === key)?.registration.activities?.some((entry) => entry.token === running?.token);
-    const newAsk = next.kind === "needsYou" && !(last?.botId === next.botId && last.kind === "needsYou");
-    if ((!running || gone) && newAsk && registration.startToken) {
-      // Only an ask is started remotely, with the alert ActivityKit requires for that.
-      await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token: registration.startToken, event: "start", alert: true, activity }, "apns");
+    if (next && !await this.sendSlot(phone, next, last, running?.token, this.activityBody(registration, next.botId, next.kind, state, waiting))) reached = false;
+    // What did not reach the phone is tried again with the next frame.
+    if (!reached) this.slots.delete(key);
+  }
+
+  /** Updates the phone's activity to `next`, or starts one for an ask where none runs. False when the phone was not told. */
+  private async sendSlot(phone: Stored, next: Slot, last: Slot | null | undefined, token: string | undefined, activity: PushRelayActivityRequest["activity"]): Promise<boolean> {
+    const { key, registration } = phone;
+    const newAsk = next.askId !== undefined && next.askId !== last?.askId;
+    if (token !== undefined) {
+      // An update never alerts: that lights the screen and expands the Dynamic Island. The person hears of the ask from
+      // the closed-app notification.
+      const updated = await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token, event: "update", activity }, "apns", newAsk ? "ask" : "other");
+      // An activity the phone ended without saying so has a dead token: a new ask starts another.
+      if (updated !== "gone") return updated === "sent";
     }
+    const before = this.starts.get(key);
+    if (next.askId === undefined || !newAsk || !registration.startToken || before?.askId === next.askId) return true;
+    const now = this.now();
+    // The first activity's token is on its way: a second start would show two, so `register` brings that one up to date.
+    if (before && !before.registered && now - before.at < START_WAIT_MS) return false;
+    this.starts.set(key, { askId: next.askId, at: now, registered: false });
+    // Only an ask is started remotely, with the alert ActivityKit requires for that.
+    if (await this.post(key, { v: PHONE_PUSH_WIRE_VERSION, token: registration.startToken, event: "start", alert: true, activity }, "apns", "ask") === "sent") return true;
+    this.starts.delete(key);
+    return false;
   }
 
   private async sendOngoing(phone: Stored, botId: string, event: "update" | "end", kind: ActivityKind, state: BotState | undefined): Promise<void> {
     const device = this.options.push.deviceOf(phone.key);
     if (device?.platform !== "fcm" || !FCM_TOKEN.test(device.token)) return;
-    await this.post(phone.key, { v: PHONE_PUSH_WIRE_VERSION, token: device.token, event, activity: this.activityBody(phone, botId, kind, state) }, "fcm");
+    await this.post(phone.key, { v: PHONE_PUSH_WIRE_VERSION, token: device.token, event, activity: this.activityBody(phone.registration, botId, kind, state) }, "fcm", kind === "needsYou" && event !== "end" ? "ask" : "other");
   }
 
-  private async post(key: string, body: PushRelayActivityRequest, via: "apns" | "fcm"): Promise<"sent" | "dropped" | "failed"> {
-    const priority = body.activity.kind === "needsYou" && body.event !== "end" ? "ask" : "other";
+  /** "capped": no room for it in the phone's hour. "gone": the provider or the relay no longer knows the token. */
+  private async post(key: string, body: PushRelayActivityRequest, via: "apns" | "fcm", priority: PushPriority): Promise<"sent" | "capped" | "gone" | "failed"> {
     let answer = await this.options.push.callFor(key, PHONE_ACTIVITY_RELAY_PATH, body, priority);
     if (answer !== "capped" && answer?.status === 400 && body.activity.answers) {
       // A relay from before pushed choices refuses the fields: the ask still reaches the island, without its buttons.
       const { request: _request, answers: _answers, ...activity } = body.activity;
       answer = await this.options.push.callFor(key, PHONE_ACTIVITY_RELAY_PATH, { ...body, activity }, priority);
     }
-    if (answer === "capped") return "dropped";
+    if (answer === "capped") return "capped";
     if (answer && answer.status < 300) return "sent";
     if (answer && (answer.status === 410 || answer.code === PUSH_RELAY_ERRORS.unregistered || answer.code === PUSH_RELAY_ERRORS.unknownDevice)) {
       if (via === "apns") {
         if (body.event === "start") this.dropStartToken(key);
         else this.dropActivity(key, body.token);
       }
-      return "dropped";
+      return "gone";
     }
     return "failed";
   }

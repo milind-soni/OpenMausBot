@@ -246,7 +246,9 @@ shape.
   choices, both or neither: `request` `{ "threadId", "requestId",
   "permission" }` and `answers`, one to three `{ "label", "refusal" }` with a
   one-line label of at most 60 characters. Each becomes a button whose target
-  is `{"answer", "t", "choice", "p"}` as JSON, never a URL. `alert` is accepted on a `start` only (`400`
+  is `{"answer", "t", "choice", "p"}` as JSON, never a URL. Choices that would
+  make the push larger than the 4,096 bytes APNs takes are left out, and the
+  ask is shown without them. `alert` is accepted on a `start` only (`400`
   elsewhere): an alerting update or end lights the screen and expands the
   Dynamic Island. `version: 1` with `ask` (`approval` | `question` | `signIn`
   | `other`), `status` (one line of at most 80, the phone's words without the
@@ -306,8 +308,8 @@ priority 10 for a start and 5 otherwise, a 15-minute expiration, and
 `{ "aps": { "timestamp", "event", "content-state": { "name": "BotActivity",
 "props": <the app's BotActivityProps as JSON: version 1 (`version`, `name`,
 `color`, `body`, `mood`, `kind`, `ask`, `status`, `waiting`, `since`, `link`,
-no answers) when asked for, else the earlier shape with `headline`, an empty
-line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
+`answers`, empty without choices) when asked for, else the earlier shape with
+`headline`, an empty line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
 end), and for a start only "attributes-type": "LiveActivityAttributes",
 "attributes": { "url" } and the alert ActivityKit requires to start one
 remotely, "alert": { "title": <headline>, "body": <bot name>, "sound" } } }`.

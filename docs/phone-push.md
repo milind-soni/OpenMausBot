@@ -165,7 +165,8 @@ earlier shape with `headline`, which the phone app also draws.
 
 A bot needs the person, and gets its activity started, whenever its
 conversation waits on them: an approval or question card, a sign-in, a
-password, an app to connect, or a question it rests on. A phone that also
+password, an app to connect, or a question it rests on. Of several it shows the
+newest that the inbox lists under Needs you. A phone that also
 registers `answers: true` gets the waiting card's own choices on a pushed ask:
 the server sends `request` (`threadId`, `requestId`, `permission`) and
 `answers` (up to three option labels of at most 60 characters, each with
@@ -174,7 +175,9 @@ the server sends `request` (`threadId`, `requestId`, `permission`) and
 target is not a URL: only the activity's own button hands it to the app, which
 answers only a card it holds live under those ids. The question itself and any
 other message text are never sent. A card with a longer option, or a skill
-request, carries no choices and is answered in the chat. A control plane or an
+request, carries no choices and is answered in the chat; so is one whose
+choices would make the push larger than the 4 KB Apple takes, where the control
+plane leaves them out. A control plane or an
 Admin from before this refuses the two fields with `400`; the server then sends
 the same ask without them.
 
@@ -184,10 +187,15 @@ activity whichever bot it was started for, showing the bot that most needs the
 person in the phone app's own order: a card the island can answer, then any
 other wait, newest ask first, then a bot working, longest first. When the bot
 it shows stops needing the person and another still does, the activity moves to
-that bot; it ends only when no bot is left to show. The server starts an
-activity by push only while the phone has registered none, and only for a new
-ask. A phone that still lists an activity per bot has the others ended. Android
-keeps its ongoing notification per bot.
+that bot; it ends only when no bot is left to show. `waiting` counts the bots
+this phone may see that wait on the person, and a change of the count alone is
+sent too, at the lower priority. The server starts an activity by push only
+while the phone has registered none, and only for a new ask. The phone then has
+a minute to register that activity before another start may go out, and what
+changed meanwhile goes to it as an update. A push that did not reach the phone
+is tried again at the next change, and an activity's token is kept until its
+end was taken. A phone that still lists an activity per bot has the others
+ended. Android keeps its ongoing notification per bot.
 
 ## No duplicates with local notifications
 
