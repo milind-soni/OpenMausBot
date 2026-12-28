@@ -16,7 +16,11 @@ it.each(["light", "dark"] as const)("keeps Mulberry readable in %s mode", (mode)
   const palette = accentPalette(accent, mode, canvas);
   const readable = (ink: string, ground: string) =>
     expect(contrast(parseHex(ink), parseHex(ground))).toBeGreaterThanOrEqual(4.5);
-  for (const ground of [canvas, colors.panel, colors.composer]) {
+  // The selected row in the sidebar: the theme's CSS lays a share of the accent over the panel.
+  const share = Number(/var\(--color-accent\) (\d+)%/.exec(theme.css)![1]) / 100;
+  const over = parseHex(accent);
+  const selected = `#${parseHex(colors.panel).map((channel, index) => Math.round(channel + (over[index]! - channel) * share).toString(16).padStart(2, "0")).join("")}`;
+  for (const ground of [canvas, colors.panel, colors.composer, selected]) {
     for (const ink of [colors.ink, colors["ink-secondary"], colors["ink-tertiary"], palette["accent-text"]!]) {
       readable(ink, ground);
     }
