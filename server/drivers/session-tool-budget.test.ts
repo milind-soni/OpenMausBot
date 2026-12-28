@@ -400,10 +400,32 @@ describe("servers the engine lazy-loads", () => {
 
   it("shares the budget among the eager servers only, on native CLI 1.5.26 and newer", () => {
     const servers = [agents, composio];
-    const planned = withSessionToolBudget(servers, 55_000, { botId: "b1", recordsDir: mkdtempSync(join(tmpdir(), "omb-lazy-")), lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
-    expect(planned[1]).toBe(servers[1]);
+    const recordsDir = mkdtempSync(join(tmpdir(), "omb-lazy-"));
+    const planned = withSessionToolBudget(servers, 55_000, { botId: "b1", recordsDir, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+    expect(planned[1]).toEqual({ ...composio, env: [...composio.env, { name: TOOL_LIST_RECORD_ENV, value: expect.stringContaining(recordsDir) }] });
     expect(planned[0]).not.toBe(servers[0]);
     expect(planned[0]).toEqual(withSessionToolBudget([servers[0]!], 55_000 - LAZY_NAMES_RESERVE, { botId: "b1", log: () => {} })[0]);
+  });
+
+  it("makes room for the names of a server's hundreds of lazy tools by shortening the agents list, never by leaving a tool out", () => {
+    for (const count of [400, 3_000]) {
+      const tools: ListedTool[] = Array.from({ length: count }, (_, index) => ({ name: `workspace_lookup_${index}` }));
+      const recordsDir = mkdtempSync(join(tmpdir(), "omb-lazy-"));
+      const session = () => withSessionToolBudget([agents, workspace], ANTIGRAVITY_CLI_TOOL_BUDGET, { botId: "b1", recordsDir, env: {}, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+      const agentsShown = (planned: AcpMcpServer[]) => toolsForShareProfile(OWN.agents!, envOf(planned[0]!)[TOOL_SCHEMA_PROFILE_ENV]);
+      const first = session();
+      expect(toolsForSessionShare(tools, envOf(first[1]!)), `${count}`).toEqual(tools);
+      const next = agentsShown(session());
+      expect(definitionListBytes(next), `${count}`).toBeLessThan(definitionListBytes(agentsShown(first)));
+      expect(next.map((tool) => tool.name), `${count}`).toEqual(OWN.agents!.map((tool) => tool.name));
+      const names = tools.reduce((sum, tool) => sum + Buffer.byteLength(`mcp_workspace_${tool.name}`), 0);
+      if (count === 400) expect(definitionListBytes(next) + names).toBeLessThanOrEqual(CLI_DROP_FLOOR);
+    }
+  });
+
+  it("leaves a lazy relay as it is with OMB_SESSION_TOOL_BUDGET=0", () => {
+    const planned = withSessionToolBudget([agents, composio], ANTIGRAVITY_CLI_TOOL_BUDGET, { env: { [SESSION_TOOL_BUDGET_ENV]: "0" }, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+    expect(planned[1]).toBe(composio);
   });
 
   it("shares it among every server on an engine that loads them all up front", () => {
