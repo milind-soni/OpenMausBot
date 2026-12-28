@@ -1,3 +1,4 @@
+import {ModelComparison} from "./ModelComparison";
 import {useEffect,useRef,useState} from "react";
 import type {MergePreview,WeeklyJob,WeeklyView} from "../../../shared/workflows";
 import {api} from "@/state/api";
@@ -99,6 +100,7 @@ function Panel({departments,ids,close}:Props & {close:()=>void}){
         <p>{t("weekly.time",{minutes:Math.round(job.activeMs/6000)/10,outcomes:job.downstream})}</p>
         <p>{job.costUsd===null?t("weekly.noCost"):t("weekly.estimated",{cost:job.costUsd.toLocaleString(intlLocale(),{style:"currency",currency:"USD",maximumFractionDigits:4})})}</p>
         <p>{job.reason}</p>{job.blockers.map(line=><p key={line}>{line}</p>)}
+        {job.canEdit && job.botId && <ModelComparison routineId={job.id}/>}
         {job.canEdit && job.enabled && job.status==="review" && (pause===job.id?<div>
           <button type="button" className={button} onClick={()=>void send({kind:"pause",job})}>{t("weekly.pauseConfirm")}</button>
           <button type="button" className={button} onClick={()=>ask(undefined)}>{t("common.cancel")}</button></div>:<div>
