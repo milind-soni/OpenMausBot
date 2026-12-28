@@ -230,6 +230,7 @@ describe("a team bot shared with a level per person", () => {
       ["PATCH", `/api/bots/${payroll.id}`, { color: "teal" }],
       ["PATCH", `/api/bots/${payroll.id}`, { composio: true }],
       ["PATCH", `/api/bots/${payroll.id}/profile`, { soul: "Be brief." }],
+      ["PATCH", `/api/bots/${payroll.id}/profile`, { mascotBody: "obj-bull" }],
       ["PUT", `/api/bots/${payroll.id}/access`, { everyone: "chat", people: {} }],
       ["PATCH", `/api/bots/${payroll.id}/access`, { everyone: "chat" }],
       ["PATCH", `/api/routines/${adaRoutine}`, { enabled: false }],
