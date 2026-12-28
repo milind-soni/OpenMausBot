@@ -1,6 +1,6 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
+import { recallMatchTerm, recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
@@ -66,17 +66,24 @@ export function recallQuery(text: string): string | null {
 
 /** FTS5 brackets the matched terms in a snippet; overlapping CJK bigrams share one bracket, so those count by term. */
 const plain = (snippet: string) => snippet.replace(/\[([^[\]]+)\]/g, "$1");
-function matchedTerms(terms: readonly string[], snippet: string): number {
-  const bigrams = terms.filter(hasCjk);
-  const regions = [...snippet.matchAll(/\[([^[\]]+)\]/g)].map((m) => m[1]!.toLowerCase());
-  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size;
+const lettersOf = (text: string) => text.normalize("NFD").replace(/[^\p{L}\p{N}]+/gu, "");
+/** The bracketed matches. FTS5 splits a word at its vowel signs and drops them, so "दिल्ली" also matches "दाल ली": a match that has the letters of such a word but does not begin with a searched word is left out. */
+function matchedRegions(terms: readonly string[], snippet: string): { regions: string[]; leftOut: boolean } {
+  const words = terms.map((term) => term.normalize("NFC"));
+  const signed = new Set(words.filter((word) => /\p{M}/u.test(word)).map(lettersOf));
+  const all = [...snippet.toLowerCase().matchAll(/\[([^[\]]+)\](\p{M}*)/gu)];
+  const kept = all.filter(([, region, signs]) => !signed.has(lettersOf(region!)) || words.some((word) => `${region}${signs}`.normalize("NFC").startsWith(word)));
+  return { regions: kept.map((match) => match[1]!), leftOut: kept.length < all.length };
 }
 
 /** A Chinese word spans about two overlapping bigrams, so bigrams count half toward the content words of a question. */
 export function enoughMatches(query: string, snippet: string): boolean {
-  const terms = recallTerms(query);
-  const bigrams = terms.filter(hasCjk).length;
-  return terms.length - bigrams + Math.ceil(bigrams / 2) < MIN_TERMS_FOR_TWO || matchedTerms(terms, snippet) >= 2;
+  // A single letter with its vowel signs is never searched, so it asks for no match either; any other word counts.
+  const terms = recallTerms(query).filter((term) => !/\p{M}/u.test(term) || recallMatchTerm(term) !== null);
+  const bigrams = terms.filter(hasCjk);
+  const { regions, leftOut } = matchedRegions(terms, snippet);
+  const needed = terms.length - bigrams.length + Math.ceil(bigrams.length / 2) >= MIN_TERMS_FOR_TWO ? 2 : leftOut ? 1 : 0;
+  return new Set(regions.flatMap((region) => (hasCjk(region) ? bigrams.filter((term) => region.includes(term)) : [region]))).size >= needed;
 }
 
 function day(at?: number): string {

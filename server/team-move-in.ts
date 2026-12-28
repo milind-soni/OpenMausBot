@@ -15,6 +15,7 @@ import { CHATS_BODY_MAX } from "./cloud-send-chats.ts";
 import { personKey } from "./person-key.ts";
 import { botProfileSettings, type RequestAuth } from "./request-auth.ts";
 import { routineWhereOf } from "./routine-list.ts";
+import { RoutineScheduleError } from "./routine-schedules.ts";
 import type { RoutineManager } from "./routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import type { SessionRecord, SessionRegistry } from "./sessions.ts";
@@ -257,7 +258,12 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
         const id = /^routine:([\w-]{1,128})$/u.exec(key)?.[1];
         const routine = id ? routineWhereOf(routines, (held) => held.id === id && held.botId === bot) : undefined;
         if (!routine || routine.enabled) continue;
-        if (routines!.update(routine.id, { enabled: true })) switched++;
+        // One whose time can't come here stays off. Refusing the move for it would hold the bot at both ends for good.
+        try { if (routines!.update(routine.id, { enabled: true })) switched++; }
+        catch (error) {
+          if (!(error instanceof RoutineScheduleError)) throw error;
+          console.warn(`[team] routine ${routine.id} stayed off after its bot moved in: ${error.message}`);
+        }
       }
       moves[bot] = { ...live.move, state: "done", doneAt: now() };
       save();

@@ -79,6 +79,7 @@ It asks which AI you use, then opens MausBot in your browser. If the browser ask
 - **Keep that window open.** Closing it, losing its SSH connection or pressing **Ctrl+C** stops MausBot. Your work stays saved, and the same command starts it again.
 - **To chat in the terminal**, run `npx openmausbot chat` in a second window. [How it works](/docs/developers/cli#chat-with-your-bots).
 - **To change your AI or add a phone**, stop MausBot and run `npx openmausbot setup`.
+- **If another program uses port 8799**, MausBot starts on 18799 or 28799 and tells you. To choose the port yourself, add `--port`.
 
 To open it from your other devices, start it with [a way in](/docs/self-hosting/networking). To keep it running without a window, also after a restart, [make it a service](/docs/self-hosting/deploy-vps#other-ways-to-install).
 

@@ -7,14 +7,14 @@ import { createContinueAfterLimit } from "./continue-after-limit.ts";
 const NOW = Date.parse("2026-11-30T10:00:00Z");
 const HOUR = 3_600_000;
 
-function setup(options: { on?: boolean; ready?: boolean; title?: string | null; refuse?: boolean } = {}) {
+function setup(options: { on?: boolean; ready?: boolean; title?: string | null; refuse?: boolean; warning?: string } = {}) {
   const submit = vi.fn(async () => {
     if (options.refuse) throw Object.assign(new Error("Automations are off for this bot."), { status: 403 });
     return { messageId: "m-1", result: { resultId: "r-1" } };
   });
   const warned: unknown[] = [];
   const limits = {
-    clock: {}, routines: { listRoutines: () => [] }, requests: { submit }, engineName: (engine: string) => engine === "helper" ? "Helper Claude" : "Claude",
+    clock: {}, routines: { listRoutines: () => [], resetWarning: () => options.warning }, requests: { submit }, engineName: (engine: string) => engine === "helper" ? "Helper Claude" : "Claude",
     threadTitle: () => options.title === undefined ? "Quarterly report" : options.title, threadEngine: () => "claude",
   } as unknown as LimitResetRouteDeps;
   const host = createContinueAfterLimit({
@@ -32,6 +32,19 @@ function setup(options: { on?: boolean; ready?: boolean; title?: string | null; 
 const view = (fields: Partial<HandoffView>) => ({ id: "n", rootId: "n", threadId: "chief-1", botId: "chief", ...fields }) as HandoffView;
 
 describe("a direct turn the usage limit stopped", () => {
+  it("reports a refused automatic continuation only to the requesting turn", async () => {
+    const refused = setup({ refuse: true, warning: "Choose a time instead." });
+    const notice = vi.fn();
+    const flags = { limitResetsAt: NOW + HOUR };
+    await refused.host.turnStopped("scout", "thread-1", flags, notice);
+    await refused.host.turnStopped("scout", "thread-1", flags, notice, Promise.resolve(true));
+    expect(notice).toHaveBeenCalledWith("thread-1", "Choose a time instead.");
+    await setup({ refuse: true }).host.turnStopped("scout", "thread-1", flags, notice);
+    await setup().host.turnStopped("scout", "thread-1", flags, notice);
+    await setup({ on: false }).host.turnStopped("scout", "thread-1", flags, notice);
+    expect(notice).toHaveBeenCalledTimes(1);
+  });
+
   it("continues after the engine's reset only with the setting on, the routines up and the reset ahead", async () => {
     const on = setup();
     on.host.turnStopped("scout", "thread-1", { limit: "engine", limitResetsAt: NOW + HOUR });

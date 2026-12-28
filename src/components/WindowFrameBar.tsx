@@ -7,7 +7,6 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { usePlaces } from "@/lib/places";
 
-import { ChromeRailToggle } from "./ChromeRailToggle";
 import { captionChrome, useDesktopCapabilities, windowFrameable, windowFramed } from "./DesktopCapabilities";
 import { FrameBarPinnedPages } from "./FrameBarPinnedPages";
 import { NotificationBell } from "./NotificationsPanel";
@@ -22,16 +21,7 @@ export const FRAME_BAR_BUTTON = "flex size-[22px] shrink-0 items-center justify-
  * tabs, keeps them where its 28px bar had them. */
 const barHeight = (tabs: boolean) => (tabs ? 40 : 28);
 
-/** The window frame's top bar (windowFramed): the traffic lights sit in it on macOS (main puts them there), the caption
- * buttons on Windows (WindowCaptionButtons, drawn over its right end). After them, the room for the places' tabs, which
- * the window's rail draws there (electron/chrome-rail.mjs) while there are two places or more; the place on screen is
- * named in its middle otherwise. On an older app, which has no tabs, the rail's button follows the traffic lights
- * instead, unless `railInSidebar`: Simple's sidebar is on screen with its corner, which holds it. Back and Forward, an
- * update while one waits (unless `sidebarUpdate`: Simple's sidebar is on screen and shows it), the Notifications bell (when
- * `notifications`: the tray is on here) and the app's settings close the right end.
- * The whole bar drags the window. It reaches under the window's rail (the page starts --rail-beside in), so its middle
- * is the window's middle. */
-export function WindowFrameBar({ notifications = false, sidebarUpdate = false, railInSidebar = false }: { notifications?: boolean; sidebarUpdate?: boolean; railInSidebar?: boolean }) {
+export function WindowFrameBar({ notifications = false, sidebarUpdate = false }: { notifications?: boolean; sidebarUpdate?: boolean }) {
   const { capabilities } = useDesktopCapabilities();
   const dispatch = useStoreDispatch();
   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
@@ -53,8 +43,7 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
     >
       {/* macOS: the traffic lights span 12-72px of the window, so the first button starts at 80px. */}
       <div data-frame-bar-start className={cn("flex min-w-0 items-center gap-0.5", mac ? "pl-20" : "pl-[calc(var(--rail-beside,0px)+8px)]")}>
-        {tabsHere ? <div ref={tabsRoom} data-frame-tabs-room className={cn("h-10", tabsShown ? "min-w-28 flex-1" : "w-px")} />
-          : !railInSidebar && <ChromeRailToggle bar={FRAME_BAR_BUTTON} />}
+        {tabsHere && <div ref={tabsRoom} data-frame-tabs-room className={cn("h-10", tabsShown ? "min-w-28 flex-1" : "w-px")} />}
         <FrameBarPinnedPages />
       </div>
       {tabsShown ? <span aria-hidden="true" /> : <WindowPlaceTitle />}

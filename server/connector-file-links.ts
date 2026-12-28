@@ -78,12 +78,12 @@ export function replacedLinks(text: string, notes: ReadonlyMap<string, string>):
 
 /** The answer with every link to a staged file replaced by a note; the same bytes when it holds none. `kept`: notes the
  * server itself put in place of such links (server/app-file-save.ts), which an `s3url` field may keep. */
-export function withheldFileLinks(bytes: Uint8Array, kept?: ReadonlySet<string>): Uint8Array {
+export function withheldFileLinks(bytes: Uint8Array, kept?: ReadonlySet<string>, notice = FILE_LINK_WITHHELD): Uint8Array {
   const text = new TextDecoder().decode(bytes);
   const lower = text.toLowerCase();
   if (!lower.includes("http") || !MARKERS.some((marker) => lower.includes(marker))) return bytes;
   const scrubbed = text
-    .replace(S3URL_FIELD, (match, field: string, value: string) => (kept?.has(value) ? match : `${field}${FILE_LINK_WITHHELD}`))
-    .replace(URL_IN_JSON, (link) => (stagedFileLink(link) ? FILE_LINK_WITHHELD : link));
+    .replace(S3URL_FIELD, (match, field: string, value: string) => (kept?.has(value) ? match : `${field}${notice}`))
+    .replace(URL_IN_JSON, (link) => (stagedFileLink(link) ? notice : link));
   return scrubbed === text ? bytes : new TextEncoder().encode(scrubbed);
 }

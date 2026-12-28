@@ -25,7 +25,7 @@ afterEach(async () => {
 interface Fixture {
   store: Store; rows: Assignment[]; reads: number; hidden: Set<string>; subscribers: () => number; failing?: boolean;
   session?: { live: boolean };
-  nodes?: Map<string, Partial<HandoffView>>; stops?: string[]; refusal?: string;
+  nodes?: Map<string, Partial<HandoffView>>; stops?: string[]; refusals?: Map<string, string>;
 }
 
 async function serve(f: Fixture, recheckMs = 60_000): Promise<string> {
@@ -55,7 +55,7 @@ async function serve(f: Fixture, recheckMs = 60_000): Promise<string> {
       node.status = "cancelled";
       return "stopped";
     } },
-    stopRefusal: () => f.refusal ?? null,
+    workStopRefusal: (_auth, _threadId, request) => (request && f.refusals?.get(request.id)) ?? null,
     groupThreadIsWorking: () => false,
     viewerFor: () => ({ kind: "all" }),
     visibleTo: () => ({ thread: (threadId: string) => !f.hidden.has(threadId) }) as VisibleSet,
@@ -266,11 +266,13 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
     expect(f.stops).toEqual([]);
   });
 
-  it("refuses a reader who may not stop this conversation's work, with the code the client knows", async () => {
+  it("refuses a reader who may not stop work of the request that handed it on, with the code the client knows", async () => {
     const f = handedOut();
-    f.refusal = "Only Ana can stop this request.";
+    f.refusals = new Map([["root", "Only Ana can stop this request."]]);
     const base = await serve(f);
-    expect(await post(base, `/api/threads/${f.threadId}/job/as-help/stop`)).toEqual({ status: 403, body: { error: "Only Ana can stop this request.", code: "stop_not_yours" } });
+    for (const id of ["as-help", "as-deep"]) {
+      expect(await post(base, `/api/threads/${f.threadId}/job/${id}/stop`)).toEqual({ status: 403, body: { error: "Only Ana can stop this request.", code: "stop_not_yours" } });
+    }
     expect(f.stops).toEqual([]);
   });
 
