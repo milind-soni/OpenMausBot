@@ -13,7 +13,7 @@
 // with main's rail handlers (cloud-rail.mjs), and this computer is really lent to My Cloud (computer-sharing.mjs over
 // lending-target.mjs) on the window's own session.
 import { spawn, type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -22,7 +22,8 @@ import vm from "node:vm";
 import { createServer as createViteServer, type ViteDevServer } from "vite";
 import { appPermissionHandlers } from "../../electron/app-permissions.mjs";
 import capabilities from "../../electron/capabilities.cjs";
-import { chatLinkFrom } from "../../electron/chat-link.mjs";
+import { chatLinkFrom, sendToHomePage } from "../../electron/chat-link.mjs";
+import { pageOf } from "../../electron/place-page.mjs";
 import { createCleanWorkspace } from "../../electron/clean-workspace.mjs";
 import { createLocalProfiles, createProfileRegistry } from "../../electron/local-profiles.mjs";
 import { parsePairingGrant, withCloudHome } from "../../electron/cloud-home.mjs";
@@ -297,7 +298,7 @@ export async function welcomed(fx: CloudSendFixture): Promise<void> {
 async function vite(cacheDir: string, port: number, host: string, plugin: (server: ViteDevServer) => void, proxy: Record<string, unknown>): Promise<ViteDevServer> {
   const server = await createViteServer({
     root: REPO_ROOT, cacheDir, logLevel: "warn", clearScreen: false,
-    server: { host, port, strictPort: true, proxy: proxy as never, hmr: { port: port + 1 } },
+    server: { host, port, strictPort: true, proxy: proxy as never, hmr: false },
     plugins: [{ name: "one-workspace-edge", configureServer: plugin }],
   });
   await server.listen();
@@ -445,6 +446,9 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
     "rail:draws-frame": () => null,
     // This harness keeps the rail at the window's edge (36px above): it lays no tabs in the page's top bar.
     "rail:tabs": () => null,
+    "rail:look": (event, look) => {
+      if (event.sender === windowRef?.webContents) railRef?.webContents.send("rail:look", look);
+    },
     "desktop-notices:state": () => ({ seen: [...NOTICES], cloud: false }),
     "desktop-notices:seen": () => null,
     "cloud-plan:state": () => ({ status: "paid", tier: "pro", home: true }),
@@ -557,7 +561,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let running = fx.desktopDataDir;
   const clean = profiles ? createCleanWorkspace({
     dataDir: () => fx.desktopDataDir, running: () => running,
-    swap: async (dir: string) => {
+    swap: async (dir: string, how?: { background: true }) => {
       // A workspace's first config as the app writes it, with the fixture's AIs only, so nothing on this machine's PATH is used.
       const config = join(dir, "config.json");
       if (dir !== fx.desktopDataDir && existsSync(config)) {
@@ -566,9 +570,13 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       }
       await fx.relaunch({ kill: false, ...(dir === fx.desktopDataDir ? {} : { dataDir: dir }) });
       running = dir;
+      if (how?.background) return { ok: true };
       persist(environments.withActive(envState, environments.LOCAL_ID));
       homeRef?.cancel();
-      await win.loadURL(`${localOrigin}/`).catch(() => {});
+      await Promise.all([
+        once(win.webContents, "did-finish-load", { signal: AbortSignal.timeout(30_000) }),
+        win.loadURL(`${localOrigin}/`),
+      ]);
       return { ok: true };
     },
     changed: () => lending?.cloudChanged(),
@@ -618,13 +626,13 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   cleanup.unshift(() => homeRef!.close());
 
   // main.mjs's own delivery of a link the OS opened: queued, then sent to the page that is home.
-  const start = MAIN.indexOf("/** To this computer's page, or to My Cloud's once it is home");
+  const start = MAIN.indexOf("function sendToPage(");
   const end = MAIN.indexOf('app.on("open-url"', start);
   const linkContext = vm.createContext({
     homeWindow: home, rendererOrigin: () => localOrigin, activeRemote: () => null, environmentsState: { environments: [], activeId: "local" },
     showHome: () => homeRef!.show(), workspaceMenuAction: (action: () => unknown) => action(), switchEnvironment: () => {}, LOCAL_ID: "local",
     mainWindow: win, desktopTray: null, startupScreen: null, BrowserWindow: { getAllWindows: () => [win] }, activateExistingWindow: () => true,
-    chatLinkFrom, packageUrlFromDeepLink, pendingChatLink: null, pendingPackageInstallUrl: null, URL,
+    chatLinkFrom, sendToHomePage, packageUrlFromDeepLink, pageOf, pendingChatLink: null, pendingPackageInstallUrl: null, URL,
   });
   vm.runInContext(`${MAIN.slice(start, end)}; this.queueChatLink = queueChatLink; this.deliverChatLink = deliverChatLink;`, linkContext);
   win.webContents.on("did-stop-loading", () => linkContext.deliverChatLink(win));
@@ -652,6 +660,7 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
   let lending: ReturnType<typeof createComputerSharing> | null = null;
   if (profiles) {
     railRef = await TabWindow.open(cdp, preloadStandIn(ipcBase, localOrigin, "rail"));
+    for (const tab of [win, railRef]) await cdp.request("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId);
     await cdp.request("Emulation.setDeviceMetricsOverride", { width: 36, height: 800, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     await cdp.request("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } }, railRef.sessionId);
     railHandlers = installCloudRail({

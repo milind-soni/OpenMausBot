@@ -439,13 +439,12 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
   }, hostTimeout(300_000));
   afterAll(async () => { await world?.close(); await fx?.close(); }, hostTimeout(60_000));
 
-  it("one place, no rail; the Server menu's New workspace asks a name on this computer's page, Escape leaves, Create makes it and the rail appears", async () => {
+  it("the rail starts with this computer and adds the workspace created from the Server menu", async () => {
     await world.home.show();
     await until(async () => onLocal() && (await bots()).includes("Atlas"), Boolean, 60_000, "This computer's page");
-    expect(world.railList()).toEqual([]);
+    expect(world.railList().map(place => place.id)).toEqual(["local"]);
     await world.rail!.loadURL(`${world.localOrigin}/rail`);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    expect(await tiles()).toEqual([]);
+    await until(() => tiles(), (seen) => seen.length === 1 && seen[0]!.id === "local" && seen[0]!.current, 30_000, "the active local tile");
     world.window.webContents.send("workspaces:new-local");
     await until(() => page("Boolean(document.querySelector('[data-place-add=\"local\"]'))"), Boolean, 15_000, "the naming step on this computer's page");
     await picture("L1-server-menu-name-step");
@@ -462,7 +461,7 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await picture("L2-rail-appears");
   }, hostTimeout(240_000));
 
-  it("This computer and Work both ways, each as it was; removing the open one goes back to This computer and the rail goes with it", async () => {
+  it("This computer and Work both ways, each as it was; removing the open one leaves This computer on the rail", async () => {
     await click('[data-rail-place="local"]');
     await until(async () => (await bots()).includes("Atlas") && world.running() === fx.desktopDataDir, Boolean, 90_000, "This computer again");
     expect((await tiles()).find((tile) => tile.current)?.id).toBe("local");
@@ -472,8 +471,8 @@ function harness(get: () => { world: HomeWorld; shots: string }) {
     await click("[data-rail-remove-ask]");
     await click("[data-rail-remove-confirm]");
     await until(async () => onLocal() && world.running() === fx.desktopDataDir && (await bots()).includes("Atlas"), Boolean, 90_000, "This computer after the removal");
-    await until(() => tiles(), (seen) => seen.length === 0, 30_000, "one place again: no rail");
-    expect(world.railList()).toEqual([]);
+    await until(() => tiles(), (seen) => seen.length === 1 && seen[0]!.id === "local" && seen[0]!.current, 30_000, "only the active local tile remains");
+    expect(world.railList().map(place => place.id)).toEqual(["local"]);
     await picture("L3-back-to-one-place");
   }, hostTimeout(240_000));
 });
