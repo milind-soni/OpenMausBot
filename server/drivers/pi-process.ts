@@ -44,6 +44,7 @@ export interface PiTurnLink {
 
 /** Lines the OpenMausBot extension writes when a tool server could not be mounted: a process missing tools is not kept. */
 const MOUNT_FAILURE = "[openmausbot-pi-mcp] ";
+const FAILED_SERVER = /^\[openmausbot-pi-mcp\] ([a-z][a-z0-9_-]*) did not start: /;
 
 export class PiProcess {
   /** The session file the process has open; null until pi named it. */
@@ -61,6 +62,8 @@ export class PiProcess {
   spare: { at: number; ms: number } | null = null;
   /** A tool server failed to mount, so the next turn starts a process that tries again. */
   mcpFailed = false;
+  /** The servers its mount-failure lines name. */
+  readonly failedServers = new Set<string>();
   stderr = "";
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
@@ -88,8 +91,13 @@ export class PiProcess {
       if (frame) this.receive(frame as unknown as PiEvent);
     }));
     child.stderr.setEncoding("utf8");
+    const readStderrLine = piLineReader((line) => {
+      const server = FAILED_SERVER.exec(line)?.[1];
+      if (server) this.failedServers.add(server);
+    });
     child.stderr.on("data", (chunk: string) => {
       if (chunk.includes(MOUNT_FAILURE)) this.mcpFailed = true;
+      readStderrLine(chunk);
       this.stderr = (this.stderr + chunk).slice(-4096);
     });
     child.stdin.on("error", () => this.rejectWaiters(new Error("pi stdin closed")));
