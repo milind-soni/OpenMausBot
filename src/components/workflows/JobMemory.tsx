@@ -1,3 +1,4 @@
+import {listenLiveFrames} from "@/lib/live-events";
 import {JobSource} from "./JobSource";
 import {useEffect,useRef,useState} from "react";
 import type {JobChoice,JobContext,JobFact,JobMemoryChange} from "../../../shared/workflows";
@@ -27,6 +28,26 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
   function reset(){
     seq.current++;setJob(undefined);setJobs(undefined);setSearch("");setSubmitted("");setError(false);setBusy(false);
   }
+  useEffect(()=>listenLiveFrames({
+    onFrame:frame=>{
+      if(["team.people","hello","group","group.deleted","bot.deleted","thread.deleted"].includes(frame.kind)) reset();
+    },
+    onMissedFrames:reset,
+  }),[]);
+  useEffect(()=>{
+    if(!job)return;
+    const token=seq.current;
+    async function recheck(){
+      if(!job || token!==seq.current)return;
+      try{
+        const fresh=await api<JobContext>("/api/workflows/"+encodeURIComponent(job.id)+"/context?query="+encodeURIComponent(submitted));
+        if(token===seq.current && JSON.stringify(job)!==JSON.stringify(fresh))reset();
+      }catch{if(token===seq.current)reset()}
+    }
+    const timer=window.setInterval(recheck,30000);
+    window.addEventListener("focus",recheck);
+    return ()=>{window.clearInterval(timer);window.removeEventListener("focus",recheck)};
+  },[job,submitted]);
   async function show(id?:string,term="",change?:JobMemoryChange){
     const token=++seq.current;
     setBusy(true);setError(false);setJob(undefined);setJobs(undefined);
@@ -72,7 +93,7 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
       {!!job.always.length && <><h4 className="font-medium text-ink">{t("job.always")}</h4>{job.always.map(fact)}</>}
       {!!job.previous.length && <><h4 className="font-medium text-ink">{t("job.previous")}</h4>{job.previous.map(r=><div key={r.id} className="flex flex-wrap items-center gap-1">
         <time>{new Date(r.at).toLocaleString(intlLocale())}</time> · {r.status}
-        {r.evidence && <ResultEvidence resultId={r.id} workflowId={job.id}/>}
+        {r.evidence && <ResultEvidence onUndo={()=>void show(job.id,submitted)} resultId={r.id} workflowId={job.id}/>}
       </div>)}</>}
       {!!job.lessons.length && <><h4 className="font-medium text-ink">{t("job.lessons")}</h4>{job.lessons.map(fact)}</>}
       {job.truncated && <p>{t("job.truncated")}</p>}

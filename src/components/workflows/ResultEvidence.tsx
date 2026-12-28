@@ -4,7 +4,7 @@ import { t } from "@/lib/i18n";
 import { api } from "@/state/api";
 import { openWorkflow, workflowPost } from "@/lib/workflows";
 
-type Props={routineId:string;runId:string;onClose?:()=>void}|{workflowId:string;resultId:string}|{threadId:string;messageId:string;onClose:()=>void};
+type Props={routineId:string;runId:string;onClose?:()=>void}|{workflowId:string;resultId:string;onUndo?:()=>void}|{threadId:string;messageId:string;onClose:()=>void};
 type Receipt={id:string;evidence:EvidenceView};
 const option="rounded-lg px-2 py-2 text-[13px] font-medium hover:bg-raised disabled:opacity-60";
 async function read(props:Props):Promise<Receipt|undefined>{
@@ -56,6 +56,7 @@ function Details({target,close}:{target:Props;close:()=>void}){
     try {
       await workflowPost("/"+receipt.id+"/undo-lesson",{requestId:crypto.randomUUID(),expectedRevision:evidence.revision,input:{lessonId:evidence.lessonId}});
       setState("undone");
+      if("onUndo" in target)target.onUndo?.();
     } catch {setReceipt(undefined);setState("empty")}
   }
   return <div className="w-full min-w-0 break-words px-2 text-[13px]" aria-live="polite">

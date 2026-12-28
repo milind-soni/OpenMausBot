@@ -52,3 +52,13 @@ it("keeps a read-only record free of edit controls",async()=>{
   expect(node.textContent).not.toContain("Forget");
   expect(node.textContent).not.toContain("Correct");
 });
+const stream=vi.hoisted(()=>({frame:(_:{kind:string})=>{}}));
+vi.mock("@/lib/live-events",()=>({listenLiveFrames:({onFrame}:{onFrame:typeof stream.frame})=>{
+  stream.frame=onFrame;
+  return ()=>{};
+}}));
+it("clears a visible job when membership changes",async()=>{
+  await show();
+  await act(async()=>stream.frame({kind:"team.people"}));
+  expect(node.textContent).not.toContain(item.text);
+});
