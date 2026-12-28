@@ -1,6 +1,6 @@
 // Reads a bot's project folder into its checkpoint shadow before the first turn there, so that turn's own snapshot finds the
-// files already read: when the folder is set, and once after start-up for the folders in recent use. Only a folder a bot is
-// set to work in, only one that holds a repository, and one folder at a time.
+// files already read: when the folder is set, and once after start-up for the repositories in recent use. Only a folder a
+// bot is set to work in, and one folder at a time.
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
@@ -28,6 +28,8 @@ export interface CheckpointSeedsDeps<Bot extends SeedBot = SeedBot> {
   refusal(cwd: string): string | null;
   /** False for a folder on a drive macOS would ask about first: a turn asks, this never does (drive-access.ts). */
   ready?(cwd: string): boolean;
+  /** Whether a folder without a repository may be read before a message asks for it (plain-folder.ts). */
+  mayReadPlain(cwd: string, signal: AbortSignal): Promise<boolean>;
   /** Reads the folder into the bot's shadow without taking a snapshot. */
   prime(botId: string, cwd: string, signal: AbortSignal): Promise<unknown>;
   onChange(listener: (change: SeedChange) => void): unknown;
@@ -65,21 +67,27 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
     folders.set(id, folder);
     return Boolean(folder) && before !== folder;
   };
-  const queue: Array<{ botId: string; folder: string }> = [];
-  let running: { botId: string; folder: string; stop: AbortController } | null = null;
+  type Folder = { botId: string; folder: string; kind: "repository" | "plain" };
+  const queue: Folder[] = [];
+  let running: (Folder & { stop: AbortController }) | null = null;
   let stopped = false;
   const idle: Array<() => void> = [];
   const key = (botId: string, folder: string) => `${botId}\0${folder}`;
 
-  const qualifies = (folder: string): boolean => {
-    if (!isAbsolute(folder) || deps.ready?.(folder) === false || deps.refusal(folder) !== null) return false;
+  const kindOf = (folder: string): Folder["kind"] | null => {
+    if (!isAbsolute(folder) || deps.ready?.(folder) === false || deps.refusal(folder) !== null) return null;
     try {
       const real = realpathSync(resolve(folder));
-      if (deps.ownRoots.some((root) => inside(resolve(root), resolve(folder)) || inside(realpathSync(resolve(root)), real))) return false;
-      return existsSync(join(real, ".git"));
+      if (deps.ownRoots.some((root) => inside(resolve(root), resolve(folder)) || inside(realpathSync(resolve(root)), real))) return null;
+      return existsSync(join(real, ".git")) ? "repository" : "plain";
     } catch {
-      return false;
+      return null;
     }
+  };
+
+  const read = async ({ botId, folder, kind }: Folder, signal: AbortSignal): Promise<void> => {
+    if (kind === "plain" && !(await deps.mayReadPlain(folder, signal))) return;
+    await deps.prime(botId, folder, signal);
   };
 
   const pump = (): void => {
@@ -91,7 +99,7 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
     }
     const mine = { ...next, stop: new AbortController() };
     running = mine;
-    void deps.prime(next.botId, next.folder, mine.stop.signal).catch(() => {}).then(() => {
+    void read(next, mine.stop.signal).catch(() => {}).then(() => {
       // Cut short: the folder may be read again when the bot is next set to it.
       if (mine.stop.signal.aborted) queued.delete(key(next.botId, next.folder));
       if (running === mine) running = null;
@@ -99,15 +107,17 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
     });
   };
 
-  const consider = (bot: Bot, folder: string | null | undefined): void => {
-    if (stopped || !folder || queued.has(key(bot.id, folder)) || !deps.worksInFolders(bot) || !qualifies(folder)) return;
+  const consider = (bot: Bot, folder: string | null | undefined, only?: Folder["kind"]): void => {
+    if (stopped || !folder || queued.has(key(bot.id, folder)) || !deps.worksInFolders(bot)) return;
+    const kind = kindOf(folder);
+    if (kind === null || (only && kind !== only)) return;
     queued.add(key(bot.id, folder));
-    queue.push({ botId: bot.id, folder });
+    queue.push({ botId: bot.id, folder, kind });
     pump();
   };
 
-  /** Is the bot, or one of its conversations, still set to this folder? */
-  const worksIn = (bot: Bot, folder: string): boolean => bot.cwd === folder || (bot.tasks ?? []).some((task) => task.cwd === folder);
+  /** Is the bot, or one of its conversations, still set to this folder, on an engine that works in one? */
+  const worksIn = (bot: Bot, folder: string): boolean => deps.worksInFolders(bot) && (bot.cwd === folder || (bot.tasks ?? []).some((task) => task.cwd === folder));
 
   const forget = (botId: string, keep: (folder: string) => boolean = () => false): void => {
     for (let at = queue.length - 1; at >= 0; at -= 1) {
@@ -148,7 +158,7 @@ export function createCheckpointSeeds<Bot extends SeedBot>(deps: CheckpointSeeds
             if (!known || known.at < at) used.set(key(bot.id, folder), { bot, folder, at });
           }
         }
-        for (const { bot, folder } of [...used.values()].sort((left, right) => right.at - left.at).slice(0, STARTUP_FOLDERS)) consider(bot, folder);
+        for (const { bot, folder } of [...used.values()].sort((left, right) => right.at - left.at).slice(0, STARTUP_FOLDERS)) consider(bot, folder, "repository");
       });
     },
     stop(): void {
