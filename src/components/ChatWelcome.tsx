@@ -1,15 +1,13 @@
-import { CalendarClock, Mail, Monitor, Search, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 import { botButtonTone } from "@/lib/bot-button";
-import { startComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { isComputerPlace, type EffectivePlace } from "@/lib/place";
 import { isPlaceId } from "@/lib/place-chat";
-import type { LocaleKey } from "@/locales";
 import type { Bot, Message } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "./Avatar";
+import { WelcomeJobs } from "./WelcomeJobs";
 import { setupCardOpen } from "./SetupOffer";
 
 /** The dock while it is the welcome: it fills the pane and scrolls, and holds the same message box in its middle. */
@@ -61,47 +59,17 @@ export function ChatWelcomeHead({ bot }: { bot: Bot }) {
   return (
     <div ref={head} data-chat-welcome-head className="flex flex-col items-center gap-3 px-4 pb-6 text-center">
       <BotAvatar bot={bot} state="idle" size={64} motion="none" motionKey={0} />
-      <h2 className="mt-1 text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("chat.welcome.heading")}</h2>
-      <p className="text-pretty text-[14px] text-ink-secondary">{t("chat.welcome.line", { name: bot.name })}</p>
+      <h2 className="mt-1 text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("chat.welcome.task")}</h2>
+      <p className="text-pretty text-[14px] text-ink-secondary">{t(isPlaceId(bot.id) ? "chat.welcome.type" : "chat.welcome.drop", { name: bot.name })}</p>
     </div>
   );
 }
 
-type Starter = { id: string; icon: LucideIcon; title: LocaleKey; hint: LocaleKey; start: LocaleKey };
-const STARTERS: Starter[] = [
-  { id: "research", icon: Search, title: "chat.welcome.research", hint: "chat.welcome.researchHint", start: "chat.welcome.researchStart" },
-  { id: "computer", icon: Monitor, title: "chat.welcome.computer", hint: "chat.welcome.computerHint", start: "chat.welcome.computerStart" },
-  { id: "catchUp", icon: Mail, title: "chat.welcome.catchUp", hint: "chat.welcome.catchUpHint", start: "chat.welcome.catchUpStart" },
-  { id: "automate", icon: CalendarClock, title: "chat.welcome.automate", hint: "chat.welcome.automateHint", start: "chat.welcome.automateStart" },
-];
-const startText = (starter: Starter) => `${t(starter.start)} `;
-
-/** Ways to begin, under the message box. A card only writes the start of a request there, for the person to finish
- * and send. The computer card is offered where the bot has a computer to work on. */
 export function ChatWelcomeStarters({ bot, place }: { bot: Bot; place: EffectivePlace }) {
   const computer = !isPlaceId(bot.id) && (place === "auto" || isComputerPlace(place));
-  const start = (event: MouseEvent<HTMLButtonElement>, starter: Starter) => {
-    const field = event.currentTarget.closest("main")?.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea');
-    startComposerDraft(`bot:${bot.id}:${bot.threadId}`, startText(starter), STARTERS.map(startText));
-    field?.focus();
-    requestAnimationFrame(() => field?.setSelectionRange(field.value.length, field.value.length));
-  };
   return (
-    <div data-chat-welcome-starters className="@container px-4">
-      <ul aria-label={t("chat.welcome.starters")} className="grid grid-cols-1 gap-2 @md:grid-cols-2">
-        {STARTERS.filter((starter) => computer || starter.id !== "computer").map((starter) => (
-          <li key={starter.id} className="contents">
-            <button type="button" data-starter={starter.id} onClick={(event) => start(event, starter)}
-              className="group/starter flex min-w-0 items-center gap-3 rounded-xl bg-ink/[0.04] px-3.5 py-2.5 text-start hover:bg-ink/[0.07]">
-              <starter.icon size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
-              <span className="min-w-0">
-                <span className="block truncate text-[14px] font-medium text-ink-secondary group-hover/starter:text-ink">{t(starter.title)}</span>
-                <span className="block truncate text-[12px] text-ink-tertiary">{t(starter.hint)}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+    <div data-chat-welcome-starters className="px-4">
+      <WelcomeJobs bot={bot} hasComputer={computer} />
     </div>
   );
 }

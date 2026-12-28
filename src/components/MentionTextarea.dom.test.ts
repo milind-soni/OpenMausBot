@@ -188,3 +188,43 @@ it("scrolls a full field to the caret's line after the app writes a new line its
   offsetTop.mockRestore();
   expect(document.body.children, "and leaves no measuring element behind").toHaveLength(1);
 });
+
+it("waits until the next frame to rewrap a resized composer and cancels pending work on unmount", async () => {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  let frame!: () => void;
+  const request = vi.fn((callback: () => void) => { frame = callback; return 7; });
+  const cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", request);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const inputRef = createRef<HTMLTextAreaElement>();
+  const restore = fakeHeights(() => 2);
+  try {
+    await act(async () => root.render(createElement(MentionTextarea, { inputRef, peers: [], value: "two lines", onChange: () => {} })));
+    const input = inputRef.current!;
+    const writes = recordHeights(input);
+    let width = 240;
+    Object.defineProperty(input, "clientWidth", { get: () => width });
+    resize();
+    width = 210;
+    resize();
+    expect(request).toHaveBeenCalledOnce();
+    expect(writes).toEqual([]);
+    frame();
+    expect(writes).toContain("56px");
+    resize();
+    expect(request).toHaveBeenCalledOnce();
+    width = 300;
+    resize();
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    restore();
+  }
+  expect(cancel).toHaveBeenCalledWith(7);
+});

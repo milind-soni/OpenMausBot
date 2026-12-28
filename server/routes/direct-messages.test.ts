@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTeamPeople } from "../team-people.ts";
+import { removeTempDir } from "../testing/cleanup.ts";
 import { createDirectRoutes } from "./direct-messages.ts";
 
 it("rejects an upload if its session was revoked while the body arrived, even after rejoining", async () => {
@@ -37,6 +38,6 @@ it("rejects an upload if its session was revoked while the body arrived, even af
     expect(statuses).toEqual([403]);
     expect(changed).not.toHaveBeenCalled();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
