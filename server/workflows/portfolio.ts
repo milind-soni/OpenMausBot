@@ -35,7 +35,7 @@ function owned(access:PortfolioAccess,id:string) {
 }
 
 function definition(source:PortfolioSource) {
-  const {id:_id,name:_name,updatedAt:_at,createdAt:_created,enabled:_on,nextRunAt:_next,
+  const {id:_id,updatedAt:_at,createdAt:_created,enabled:_on,nextRunAt:_next,
     weekRuns:_week,warning:_warning,failureStreak:_fails,noStartStreak:_starts,lastReportedThreadId:_last,
     skippedRuns:_skips,lastSkippedAt:_skip,...settings}=source.routine;
   return decisionKey(canonical([source.scope,source.binding.owner,source.departmentKey,source.material,source.sources,settings]));
@@ -47,12 +47,17 @@ function busy(access:Reader,source:PortfolioSource) {
     source.runs.some(r=>["queued","running","waiting"].includes(r.status) || r.report?.state==="pending");
 }
 
+function changeInProgress(access:Reader,source:PortfolioSource) {
+  return !!access.store.db.prepare(`SELECT 1 FROM workflow_commands WHERE tenant=? AND workflowId=?
+    AND status='pending' AND operation NOT IN ('merge','toggle-weekly')`).get(source.scope.tenant,source.binding.id);
+}
+
 function assess(access:Reader,source:PortfolioSource,start:number) {
   const {store}=access;
   const {scope,routine:r,binding,runs,owner,department}=source;
   const end=start+WEEK;
   const byId=new Map(runs.map(run=>[run.id,run]));
-  const {rows,costUsd}=routineResults(store,scope,binding.id,new Set(byId.keys()),start,end,access.usage);
+  const {rows,costUsd,incomplete}=routineResults(store,scope,binding.id,new Set(byId.keys()),start,end,access.usage);
   const cycles=new Set<number>(), reviewedCycles=new Set<number>();
   let reviewed=0,accepted=0,activeMs=0,downstream=0,quiet=false,failures=0;
   for(const row of rows) {
@@ -76,10 +81,10 @@ function assess(access:Reader,source:PortfolioSource,start:number) {
   if (inUse) blockers.push("Run in progress");
   if (source.pending) blockers.push("Pending Work");
   if (source.blocked) blockers.push("Check sources or access");
-  if (store.db.prepare("SELECT 1 FROM workflow_commands WHERE tenant=? AND workflowId=? AND status='pending' AND operation<>'merge'")
-    .get(scope.tenant,binding.id)) blockers.push("Change in progress");
+  const writing=changeInProgress(access,source);
+  if (writing) blockers.push("Change in progress");
   if (failures || r.checkTrouble || r.failureStreak) blockers.push("Check failed runs");
-  const canEdit=source.canEdit && scope.actor===binding.owner && !inUse && !source.pending;
+  const canEdit=source.canEdit && scope.actor===binding.owner && !inUse && !source.pending && !source.blocked && !writing;
   const checked=(r.checks?.length || r.script) && r.checkedAt && r.checkedAt>=start && r.checkedAt<end && !r.checkTrouble;
   const schedule=r.schedule;
   const seasonal=schedule.type==="once" || schedule.type==="event" || schedule.type==="limit_reset" ||
@@ -104,9 +109,14 @@ function assess(access:Reader,source:PortfolioSource,start:number) {
   else if (enough && !blockers.length && r.enabled) {
     job.status="review"; job.reason="At least four reviewed cycles without acceptance or follow-up";
   }
-  const eligible=canEdit && r.enabled && enough && !blockers.length && !kept && !quiet && !seasonal &&
+  const interrupted=runs.some(run=>run.scheduledFor>=start && run.scheduledFor<end &&
+    (run.status!=="completed" || run.partial || run.denials?.length));
+  const full=!incomplete && !interrupted && reviewed===rows.length && reviewedCycles.size===cycles.size;
+  const eligible=canEdit && r.enabled && enough && full && !blockers.length && !kept && !quiet && !seasonal &&
     !r.checks?.length && !r.script && !r.heldFor && !r.sameConversation && !r.continuity && !r.useLentComputer &&
     !r.computer && !r.attachments?.length && !r.botIds?.length && !access.manager.routineHeld(r.id)?.installedPackage;
+  if (canEdit && resumable(access,source) && !r.enabled)
+    job.resumeRevision=r.updatedAt;
   const acceptedRun=rows.find(row=>row.verdict==="accepted");
   return {job,source,eligible,acceptedId:acceptedRun?.runId,evidence:decisionKey(rows.map(row=>[row.id,row.version,row.verdict,row.downstream]),costUsd)};
 }
@@ -162,21 +172,62 @@ export function keepWeekly(access:PortfolioAccess,input:{id:string;expectedRevis
   return {ok:true};
 }
 
-type RecordRef = {
-  receipt:MergeReceipt; input:Change; survivor:string; paused:string; before:number; after?:number;
-  bindingId:string; revision:number; commit:Commit;
+type ScheduleRef = {before:number;after?:number;revision:number;commit:Commit};
+type RecordRef = ScheduleRef & {
+  receipt:MergeReceipt; input:Change; survivor:string; paused:string; bindingId:string;
 };
-function settle(access:PortfolioAccess,record:RecordRef,source:PortfolioSource) {
+type ToggleRef = ScheduleRef & {
+  input:{requestId:string;id:string;enabled:boolean;revision:number}; definition:string;
+};
+
+function settle(access:Reader,record:RecordRef|ToggleRef,source:PortfolioSource) {
   const {manager,store}=access;
-  const {commit,input,receipt,revision}=record;
+  const {commit,input,revision}=record;
   const saved=manager.routineRequestReceipt(commit.requestId);
-  if (!saved || saved.resultId!==receipt.pauseId || saved.fingerprint!==commit.fingerprint ||
-      saved.messageId!==commit.messageId || saved.action!==commit.action || saved.threadId!==commit.threadId) stale();
+  if (!saved || saved.resultId!==source.routine.id || saved.fingerprint!==commit.fingerprint ||
+      saved.messageId!==commit.messageId || saved.action!==commit.action || saved.threadId!==commit.threadId ||
+      saved.botId!==commit.botId) stale();
   record.after=Math.max(saved.appliedAt,record.before+1);
-  store.completeEffect(source.scope,source.binding.id,"merge",{requestId:input.requestId,expectedRevision:revision,input},
+  const operation="receipt" in record ? "merge" : "toggle-weekly";
+  store.completeEffect(source.scope,source.binding.id,operation,{requestId:input.requestId,expectedRevision:revision,input},
     canonical(record));
   manager.forgetRoutineRequestReceipt(commit);
-  return receipt;
+}
+
+function resumable(access:Reader,source:PortfolioSource) {
+  const {binding,routine,scope}=source;
+  const rows=access.store.db.prepare(`SELECT status,resultRef FROM workflow_commands
+    WHERE tenant=? AND actor=? AND workflowId=? AND operation='toggle-weekly'
+      AND (status='pending' OR json_extract(resultRef,'$.after')=?) ORDER BY rowid DESC`)
+    .all(scope.tenant,scope.actor,binding.id,routine.updatedAt);
+  for (const row of rows) {
+    const record:ToggleRef=JSON.parse(String(row.resultRef));
+    if (row.status==="pending") {
+      if (!access.manager.routineRequestReceipt(record.commit.requestId)) continue;
+      settle(access,record,source);
+    }
+    if (record.after===routine.updatedAt) return !record.input.enabled &&
+      record.revision===binding.revision && record.definition===definition(source);
+  }
+  return false;
+}
+
+export function toggleWeekly(access:PortfolioAccess,id:string,revision:number,enabled:boolean) {
+  const source=owned(access,id);
+  const {binding,routine,scope}=source;
+  if (routine.updatedAt!==revision || routine.enabled===enabled || source.blocked || source.pending ||
+      busy(access,source) || changeInProgress(access,source) || (enabled && !resumable(access,source))) stale();
+  const requestId="toggle:"+randomUUID();
+  const input={requestId,id,enabled,revision};
+  const commit:Commit={action:enabled?"resume":"pause",requestId,messageId:binding.id,threadId:"workflow:merge",
+    botId:routine.botId,fingerprintVersion:1,fingerprint:decisionKey(input)};
+  const record:ToggleRef={input,commit,revision:binding.revision,before:routine.updatedAt,definition:definition(source)};
+  const intent=access.store.beginEffect(scope,binding.id,"toggle-weekly",
+    {requestId,expectedRevision:binding.revision,input},canonical(record));
+  if (intent.status!=="new") stale();
+  const updated=access.update(routine,enabled,commit) ?? stale();
+  settle(access,record,source);
+  return updated;
 }
 
 function records(access:PortfolioAccess) {
@@ -205,7 +256,7 @@ function undoable(access:PortfolioAccess,record:RecordRef,a:PortfolioSource,b:Po
   return a.canEdit && b.canEdit && a.routine.enabled && !b.routine.enabled &&
     stamp(a)===record.survivor && b.binding.revision===record.revision && definition(b)===record.paused &&
     b.routine.updatedAt===record.after && !busy(access,a) && !busy(access,b) &&
-    !a.blocked && !b.blocked && !a.pending && !b.pending;
+    !a.blocked && !b.blocked && !a.pending && !b.pending && !changeInProgress(access,a) && !changeInProgress(access,b);
 }
 
 export function merge(access:PortfolioAccess,input:Change):MergeReceipt {
@@ -239,7 +290,8 @@ export function merge(access:PortfolioAccess,input:Change):MergeReceipt {
   const started=store.beginEffect(b.scope,b.binding.id,"merge",{requestId:input.requestId,expectedRevision:revision,input},canonical(record));
   if (started.status!=="new") stale();
   if (!access.update(b.routine,undo,commit)) stale();
-  return settle(access,record,b);
+  settle(access,record,b);
+  return receipt;
 }
 
 export function weeklyReview(access:PortfolioAccess,start:number):WeeklyView {

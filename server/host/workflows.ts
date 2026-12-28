@@ -14,6 +14,7 @@ import type { GroupRecord, Store, Message } from "../store.ts";
 import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { noInstruction, prepareExecution, type Execution } from "../workflows/evidence.ts";
 import { executionFor, privateRoutine, privateThread, type ExecutionHost, type Turn } from "./workflow-execution.ts";
+import { toggleWeekly } from "../workflows/portfolio.ts";
 import { portfolioAccess, type RoutineSnapshot } from "./workflow-portfolio.ts";
 import { decisionHost, type DecisionHost } from "./workflow-decisions.ts";
 import { findingAccess, type FindingHost } from "./workflow-findings.ts";
@@ -45,13 +46,14 @@ function humanReply(message:Message) {
 
 // Recover explicit replies posted before the first review or while the projection was offline.
 export function recoverReplies(store:WorkflowStore,scope:WorkflowScope,binding:WorkflowBinding,
-  visibleMessages:(threadId:string)=>readonly Message[]) {
+  visibleMessages:(threadId:string)=>readonly Message[],current?:ReadonlySet<string>) {
   store.requireBinding(scope,binding.id);
   const targets = new Map<string,Map<string,{id:string;at:number}>>();
   const rows=store.db.prepare(`SELECT id,at,threadId,messageId FROM workflow_results r
     WHERE workflowId=? AND messageId IS NOT NULL AND threadId IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM workflow_outcomes WHERE resultId=r.id AND downstream='replied')`).all(binding.id);
   for (const row of rows) {
+    if (current && !current.has(String(row.id))) continue;
     const thread=String(row.threadId);
     if (!targets.has(thread)) targets.set(thread,new Map());
     targets.get(thread)!.set(String(row.messageId),{id:String(row.id),at:Number(row.at)});
@@ -196,6 +198,17 @@ export function workflowState(dataDir:string, team:boolean) {
   }
   function allowReport(run:RoutineRun) {
     return !run.threadId || allowDelivery({threadId:run.threadId,botId:run.botId,runId:run.id},run.id);
+  }
+  let portfolio:((auth:RequestAuth,usage:readonly UsageRow[],onlyId?:string)=>ReturnType<typeof portfolioAccess>)|undefined;
+  function weeklyChange(auth:RequestAuth,id:string,revision:number,enabled:boolean):Routine|403|404|409|503 {
+    try {
+      const access=portfolio?.(auth,[],id);
+      if (!access) return 404;
+      return toggleWeekly(access,id,revision,enabled);
+    } catch(error) {
+      if (error instanceof WorkflowError && (error.status===409 || error.status===403 || error.status===404)) return error.status;
+      return 503;
+    }
   }
   let decisions: ReturnType<typeof decisionHost> | undefined;
   function briefDecisions(...args:Parameters<ReturnType<typeof decisionHost>["brief"]>) {
@@ -381,9 +394,15 @@ export function workflowState(dataDir:string, team:boolean) {
         source:{kind:"message",at:line.at,turnId:line.turnId,replies,messageExists}};
     };
     const existing = () => existsSync(file) ? store : undefined;
-    const recover:NonNullable<WorkflowDeps["recover"]>=(auth,scope,binding)=>{
+    const recover:NonNullable<WorkflowDeps["recover"]>=(auth,scope,binding,current)=>{
       const visible=deps.visible(auth);
-      recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[]);
+      recoverReplies(store,scope,binding,id=>visible.thread(id)?deps.store.activePath(id):[],current);
+    };
+    portfolio=(auth,usage,onlyId)=>{
+      const actor=deps.actor(auth);
+      if (!actor || !humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
+      return portfolioAccess(deps,auth,team,actor,tenant,store,!!existing(),usage,
+        snapshot=>resolve(auth,{kind:"routine",routineId:snapshot.routine.id},snapshot),recover,onlyId);
     };
     decisions=decisionHost(deps,team,tenant,store,existing,resolve);
     return createWorkflowRoutes({resolve,tenant,store:()=>store,compareModel:deps.compareModel,
@@ -404,15 +423,11 @@ export function workflowState(dataDir:string, team:boolean) {
       },
       existing,
       recover,
-      portfolio(auth,usage) {
-        const actor=deps.actor(auth);
-        if (!actor || !humanSession(auth) || (auth.kind==="session" && (auth.session.installation || auth.installation))) return;
-        return portfolioAccess(deps,auth,team,actor,tenant,store,!!existing(),usage,
-          snapshot=>resolve(auth,{kind:"routine",routineId:snapshot.routine.id},snapshot),recover);
-      },usage:()=>readUsage(dataDir,{
+      portfolio,
+      usage:()=>readUsage(dataDir,{
       from:new Date(Date.now()-90*86400000),to:new Date(),
     }).catch(()=>[])});
   }
-  return {forget,emitted,routes,reply,briefDecisions,reviewReminders,beforeTurn,allowReport,allowOutput,endTurn:(threadId:string)=>guards.delete(threadId),
+  return {forget,emitted,routes,reply,weeklyChange,briefDecisions,reviewReminders,beforeTurn,allowReport,allowOutput,endTurn:(threadId:string)=>guards.delete(threadId),
     close(){guards.clear();store.close();}};
 }

@@ -113,7 +113,7 @@ export interface WorkflowDeps {
   examples?(auth:RequestAuth): ExampleAccess | undefined;
   existing?(): WorkflowStore | undefined;
   compareModel?(botId:string): ComparisonModel | undefined;
-  recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding):void;
+  recover?(auth:RequestAuth,scope:WorkflowScope,binding:WorkflowBinding,current?:ReadonlySet<string>):void;
   tenant:string;
   usage():Promise<readonly UsageRow[]>;
 }

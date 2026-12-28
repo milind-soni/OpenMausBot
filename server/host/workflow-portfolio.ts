@@ -19,7 +19,7 @@ export type RoutineSnapshot = {routine:Routine; runs:RoutineRun[]};
 type Host = DecisionHost & {routineRoutes:RoutineRouteDeps; everyBotRules?():string};
 export function portfolioAccess(host:Host, auth:RequestAuth, team:boolean, actor:string, tenant:string,
   store:WorkflowStore, exists:boolean, usage:readonly UsageRow[],
-  resolve:(snapshot:RoutineSnapshot)=>ReturnType<WorkflowDeps["resolve"]>, recover:NonNullable<WorkflowDeps["recover"]>
+  resolve:(snapshot:RoutineSnapshot)=>ReturnType<WorkflowDeps["resolve"]>, recover:NonNullable<WorkflowDeps["recover"]>, onlyId?:string
 ):PortfolioAccess|undefined {
   const people=team ? host.reviewers?.() : undefined;
   if (team && !people?.some(person=>person.id===actor)) return;
@@ -44,6 +44,7 @@ export function portfolioAccess(host:Host, auth:RequestAuth, team:boolean, actor
   const routines=new Map(manager.listRoutines().map(r=>[r.id,r]));
   const histories=runsByRoutine(manager.listRuns());
   for (const ref of linked) {
+    if (onlyId && ref.routine!==onlyId) continue;
     const routine=routines.get(String(ref.routine));
     if (!routine || !routineRunVisible(routine,visible)) continue;
     const runs=histories.get(routine.id) ?? [];
@@ -78,8 +79,10 @@ export function portfolioAccess(host:Host, auth:RequestAuth, team:boolean, actor
     const readers=room && people?.filter(person=>person.visible.group(room.id)).map(person=>person.id).sort();
     const material=decisionKey(plan?.digest,room?.memberIds,readers,rule.ruleFingerprint,rule.modelFingerprint,
       bot.modelSelection,bot.soul,bot.toolScope,bot.approvalMode,bot.toolsOff,bot.mcpServers,host.everyBotRules?.());
-    reconcile(store,scope,binding,resolved.source);
-    recover(auth,scope,binding);
+    if (!onlyId) {
+      const current=reconcile(store,scope,binding,{...resolved.source,partial:true});
+      recover(auth,scope,binding,current);
+    }
     jobs.push({scope,routine,binding,runs,owner:owner ?? "",canEdit,material,blocked,pending,
       department:bot.section || undefined,departmentKey:bot.section ? sectionMemoryKey(bot.section) : undefined,sources:plan?.fields ?? []});
   }

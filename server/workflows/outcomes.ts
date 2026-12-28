@@ -248,10 +248,13 @@ function emptySummary(hasGaps:boolean) {
 export function routineResults(store:WorkflowStore,scope:WorkflowScope,id:string,runs:ReadonlySet<string>,
   start:number,end:number,usage:readonly UsageRow[]) {
   const binding=store.requireBinding(scope,id);
-  const rows=history(store.db,id).filter(row=>row.runId && runs.has(row.runId) && row.at>=start && row.at<end);
+  const period=history(store.db,id).filter(row=>row.at>=start && row.at<end);
+  const rows=period.filter(row=>row.runId && runs.has(row.runId));
+  const incomplete=period.length!==rows.length ||
+    !!store.db.prepare("SELECT hasGaps FROM workflows WHERE id=?").get(id)?.hasGaps;
   const summary=emptySummary(false);
   allocate(rows,binding,usage,summary);
-  return {rows,costUsd:summary.unknown ? null : summary.costUsd};
+  return {rows,incomplete,costUsd:summary.unknown ? null : summary.costUsd};
 }
 
 export function readOutcomes(store: WorkflowStore, scope: WorkflowScope, binding: WorkflowBinding,

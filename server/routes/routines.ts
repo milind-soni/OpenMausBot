@@ -25,6 +25,7 @@ interface CloudRoutineAuthors extends RoutineAuthors {
 }
 
 export interface RoutineRouteDeps {
+  weeklyChange?(auth:RequestAuth,id:string,revision:number,enabled:boolean):Routine|403|404|409|503;
   routines(): RoutineManager;
   visibleFor(auth: RequestAuth): VisibleSet;
   hiddenRoutineTarget(body: unknown, visible: VisibleSet): string | null;
@@ -164,13 +165,14 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
         const current = deps.visibleFor(auth);
         if (!before || !routineRunVisible(before,current)) return json(res,404,{error:"no such routine"});
         if (!current.mayChangeRoutine(before) || hasHiddenRoutineBots(before,current) || deps.authorBarred?.(id)) return refuseChange();
-        if (!Number.isSafeInteger(body.expectedRevision) || !("enabled" in body) || typeof body.enabled !== "boolean" ||
-            Object.keys(body).length!==2) return json(res,422,{error:"Invalid routine change"});
-        if (body.expectedRevision!==before.updatedAt || deps.moveFrozen() || routines.checkInProgress(id) ||
-            routines.listRuns().some(run=>run.routineId===id && ["queued","running","waiting"].includes(run.status)))
+        if (typeof body.expectedRevision!=="number" || !Number.isSafeInteger(body.expectedRevision) ||
+            !("enabled" in body) || typeof body.enabled !== "boolean" || Object.keys(body).length!==2)
+          return json(res,422,{error:"Invalid routine change"});
+        if (body.expectedRevision!==before.updatedAt || deps.moveFrozen())
           return json(res,409,{error:"Routine changed or in use. Refresh and try again."});
-        const refusal=routineEdits(deps,auth,current,routines).routineBodyRefusal(before,before);
-        if (refusal) return json(res,refusal.status,{error:"Routine unavailable"});
+        const result=deps.weeklyChange?.(auth,id,body.expectedRevision,body.enabled) ?? 403;
+        return typeof result==="number" ? json(res,result,{error:"Routine unavailable. Refresh and try again."})
+          : json(res,200,{routine:result});
       }
       if (readOnly(before)) return refuseChange();
       const refused = routineBodyRefusal(body, before);

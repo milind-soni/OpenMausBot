@@ -51,6 +51,7 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     startTurn: async () => {}, checks,
   });
   const routes = [createRoutineRoutes({
+    weeklyChange: (_auth,id,_revision,enabled)=>manager.update(id,{enabled}) ?? 404,
     routines: () => manager, visibleFor: () => visible, hiddenRoutineTarget: () => null,
     teamRoutines: { bodyRefusal: () => null, justMe: (_auth, body) => body },
     standIns: () => new Map(), ownHomeOwner: () => true, routineLending: () => false,
