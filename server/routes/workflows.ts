@@ -25,6 +25,7 @@ const outcome = mutation(z.strictObject({
 const field = z.string().trim().min(1).max(2000);
 const lesson = mutation(z.strictObject({
   draft: z.strictObject({ when: field, doThis: field, except: z.string().trim().max(2000).optional(), reason: field }),
+  previewToken: key.optional(),
   mode: z.enum(["preview", "save", "once"]), shared: z.boolean().optional(), deliveryAt: z.number().int().positive().optional(),
 }));
 const discard = mutation(z.strictObject({ lessonId: key }));
@@ -98,7 +99,10 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
         recordOutcome(store,scope,binding,outcome.parse(raw));
       }
       const view:WorkflowView = {id:binding.id,origin:binding.origin,revision:binding.revision,canEdit,
-        ...(teacher && !action && {lessons:listLessons(store,teacher,binding.id)}),
+        ...(teacher && !action && {
+          teaching: source.kind === "work" && !teacher.teaching.returned ? "history" : canEdit ? "edit" : "suggest",
+          lessons: listLessons(store,teacher,binding.id),
+        }),
         ...readOutcomes(store,scope,binding,usage,offset,limit)};
       return json(res,200,view);
     } catch (error) {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { SQLOutputValue } from "node:sqlite";
 import { scrubText } from "../../shared/publish-scrub.ts";
 import { holdsHeldCredential, redactSecretsInText } from "../../shared/redact.ts";
@@ -12,10 +12,13 @@ export type LessonSkill = MatchableSkill & { sha256: string };
 export interface Teaching {
   skills(): readonly LessonSkill[];
   botId?: string;
-  returned?: { at: number; feedback: string };
+  returned?: { at: number; feedback: string; personKey?: string; updatedAt: number };
 }
 type Access = WorkflowAccess & { teaching: Teaching };
 type LessonRow = Record<string, SQLOutputValue>;
+
+// Restart invalidates uncommitted previews. Completed commands replay from the authorized receipt.
+const previewKey = randomBytes(32);
 
 function stale(): never {
   throw new WorkflowError(409, "This result changed. Refresh and try again.");
@@ -89,14 +92,18 @@ export function proposeLesson(store: WorkflowStore, access: Access, binding: Wor
   const once = input.mode === "once";
   const match = canEdit && !once ? routeLesson(Object.values(draft).join(" "), undefined, teaching.skills()) : undefined;
   const baseDigest = match?.sha256 ?? createHash("sha256").update(JSON.stringify([id, revision])).digest("hex");
-  if (input.mode !== "save" || warnings.length) {
+  const previewToken = createHmac("sha256", previewKey).update(JSON.stringify([
+    scope, id, revision, teaching.botId, teaching.returned, canEdit, draft, baseDigest, match?.name,
+  ])).digest("hex");
+  if (input.mode !== "save") {
     return {
       draft, status: once ? "once" : "preview", revision, baseDigest, audience: scope.audience, warnings,
-      canApply: !once && canEdit, ...(match && { destination: match.name }),
+      canApply: !once && canEdit, ...(match && { destination: match.name }), ...(!once && { previewToken }),
     };
   }
 
   const lessonId = store.command(scope, id, "lessons", mutation, (db, time) => {
+    if (warnings.length || input.previewToken !== previewToken) stale();
     const text = JSON.stringify(draft);
     const delivery = input.deliveryAt ?? null;
     const bot = teaching.botId ?? null;

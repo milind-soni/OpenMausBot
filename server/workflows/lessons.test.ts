@@ -61,7 +61,12 @@ async function fixture(team = false, origin: typeof message | typeof work = mess
   const post = (input: unknown, requestId = "one", action = "lessons", user: RequestAuth = auth, expectedRevision = 1) =>
     request(pathFor + "/" + action, { input, expectedRevision, requestId }, user);
   const read = () => request(pathFor);
-  return { read, post, path, store, state, item, auth, host };
+  const confirm = async (input = team && origin.kind === "work" ? shared : save) => {
+    const preview = await post({ ...input, mode: "preview" }, "preview");
+    expect(preview.body.previewToken).toEqual(expect.any(String));
+    return { ...input, draft: preview.body.draft, previewToken: preview.body.previewToken };
+  };
+  return { read, post, path, store, state, item, auth, host, confirm, bound };
 }
 
 it("previews and uses a correction once without recording instructions or command text across restart", async () => {
@@ -76,27 +81,28 @@ it("previews and uses a correction once without recording instructions or comman
 });
 
 it("pins an authorized match, deduplicates double clicks and retries, and prevents stale or conflicting writes", async () => {
-  const { post, read, state, host } = await fixture();
-  const saved = await post(save);
+  const { post, read, state, host, confirm } = await fixture();
+  const proposal = await confirm();
+  const saved = await post(proposal);
   expect(saved.body).toMatchObject({ status: "saved", canApply: true, baseDigest: skill.sha256, draft, destination: skill.name });
-  expect((await post(save, "double")).body).toEqual(saved.body);
+  expect((await post(proposal, "double")).body).toEqual(saved.body);
   host.close();
   state.skill.sha256 = "b".repeat(64);
-  expect((await post(save)).body).toEqual(saved.body);
+  expect((await post(proposal)).body).toEqual(saved.body);
   expect((await read()).body.lessons).toEqual([saved.body]);
-  expect((await post({ ...save, draft: { ...draft, reason: "different" } })).status).toBe(409);
-  expect((await post(save, "stale", "lessons", owner, 2)).status).toBe(409);
+  expect((await post({ ...proposal, draft: { ...draft, reason: "different" } })).status).toBe(409);
+  expect((await post(proposal, "stale", "lessons", owner, 2)).status).toBe(409);
   const discard = { lessonId: saved.body.id };
   expect((await post(discard, "remove", "discard-lesson")).body).toMatchObject({ status: "discarded" });
   expect((await post(discard, "remove", "discard-lesson")).body).toMatchObject({ status: "discarded" });
   expect((await read()).body.lessons).toEqual([]);
-  expect((await post(save)).body).toMatchObject({ status: "discarded" });
+  expect((await post(proposal)).body).toMatchObject({ status: "discarded" });
 });
 
 it("keeps a private Team thread scoped even for editors, forbids widening, and rechecks the source on reconnect", async () => {
-  const { post, read, state, store } = await fixture(true);
+  const { post, read, state, store, confirm } = await fixture(true);
   state.level = "edit";
-  const saved = await post(save);
+  const saved = await post(await confirm());
   expect(saved.body).toMatchObject({ status: "saved", audience: { kind: "private", personKey: "me" } });
   expect(saved.body.destination).toBeUndefined();
   expect(state.loads).toBe(0);
@@ -111,14 +117,14 @@ it("keeps a private Team thread scoped even for editors, forbids widening, and r
 });
 
 it("returns a scrubbed preview before deliberate sharing and stores only the confirmed fields", async () => {
-  const { post, read, state, path } = await fixture(true, work);
-  expect((await post({ ...shared, shared: false })).body).toMatchObject({ status: "preview", warnings: ["confirm-sharing"] });
+  const { post, read, state, path, confirm } = await fixture(true, work);
+  expect((await post({ ...shared, mode: "preview", shared: false })).body).toMatchObject({ status: "preview", warnings: ["confirm-sharing"] });
   const sensitive = { ...shared, draft: { ...draft, reason: "ask Zorvane for help at hello@example.test", except: "Zorvane clients" } };
-  const preview = (await post(sensitive, "two")).body as unknown as LessonView;
+  const preview = (await post({ ...sensitive, mode: "preview" }, "two")).body as unknown as LessonView;
   expect(preview).toMatchObject({ status: "preview", warnings: ["redacted"] });
   expect(JSON.stringify(preview)).not.toMatch(/Zorvane|hello@/);
   expect((await read()).body.lessons).toEqual([]);
-  const saved = await post({ ...shared, draft: preview.draft }, "confirm");
+  const saved = await post({ ...shared, draft: preview.draft, previewToken: preview.previewToken }, "confirm");
   expect(saved.body).toMatchObject({ status: "suggested", canApply: false, audience: { kind: "room", groupId: "room" } });
   expect(state.loads).toBe(0);
   for (const marker of ["Zorvane", "hello@", "raw feedback", "raw Work"]) expect(readFileSync(path).includes(marker)).toBe(false);
@@ -127,22 +133,23 @@ it("returns a scrubbed preview before deliberate sharing and stores only the con
   expect((await post({ lessonId: saved.body.id }, "drop", "discard-lesson")).status).toBe(403);
   state.level = "edit";
   expect((await read()).body.lessons).toEqual([expect.objectContaining({ id: saved.body.id, canApply: true })]);
-  expect((await post(shared, "editor")).body).toMatchObject({ status: "saved", canApply: true, destination: skill.name });
+  expect((await post(await confirm(), "editor")).body).toMatchObject({ status: "saved", canApply: true, destination: skill.name });
   state.level = "view";
   expect((await post(shared, "editor")).status).toBe(403);
 });
 
 it("checks the exact returned delivery and leaves Work committed if saving fails", async () => {
-  const { item, store, post } = await fixture(true, work);
+  const { item, store, post, confirm } = await fixture(true, work);
+  const proposal = await confirm();
   const before = structuredClone(item);
   expect((await post({ ...shared, deliveryAt: 9 })).status).toBe(409);
   expect((await post({ ...shared, mode: "apply" })).status).toBe(422);
   expect((await post(shared, "apply", "apply-lesson")).status).toBe(404);
   store.db.exec("CREATE TRIGGER fail BEFORE INSERT ON workflow_lessons BEGIN SELECT RAISE(ABORT,'full'); END");
-  expect((await post(shared)).status).toBe(503);
+  expect((await post(proposal)).status).toBe(503);
   expect(item).toEqual(before);
   store.db.exec("DROP TRIGGER fail");
-  expect((await post(shared)).status).toBe(200);
+  expect((await post(proposal)).status).toBe(200);
 });
 
 it("refuses secrets, invalid fields, forged permissions, guest, script and confined corrections", async () => {
@@ -162,9 +169,9 @@ it("refuses secrets, invalid fields, forged permissions, guest, script and confi
 });
 
 it("does not expose or retarget a saved skill suggestion when a Work assignment changes", async () => {
-  const { post, read, state, item } = await fixture(true, work);
+  const { post, read, state, item, confirm } = await fixture(true, work);
   state.level = "edit";
-  expect((await post(shared)).body.destination).toBe(skill.name);
+  expect((await post(await confirm())).body.destination).toBe(skill.name);
   item.handoff!.target = { kind: "person", key: "someone", name: "New owner" };
   item.handoff!.phase = "assigned";
   expect((await read()).body.lessons).toEqual([]);
@@ -172,7 +179,47 @@ it("does not expose or retarget a saved skill suggestion when a Work assignment 
 });
 
 it("keeps an empty optional exception out of the redaction warning", async () => {
-  const { post } = await fixture(true, work);
+  const { post, confirm } = await fixture(true, work);
   const input = { ...shared, draft: { ...draft, except: "" } };
-  expect((await post(input)).body).toMatchObject({ status: "suggested" });
+  expect((await post(await confirm(input))).body).toMatchObject({ status: "suggested" });
+});
+
+it("rejects a missing preview, changed draft, rematch or changed digest before the first save", async () => {
+  const { post, read, state, confirm, bound } = await fixture();
+  expect((await post(save)).status).toBe(409);
+  expect(bound.body.teaching).toBe("edit");
+  const proposal = await confirm();
+  expect((await post({ ...proposal, draft: { ...draft, reason: "different" } })).status).toBe(409);
+  state.skill.name = "alternate-skill";
+  expect((await post(proposal)).status).toBe(409);
+  state.skill.name = skill.name;
+  state.skill.sha256 = "b".repeat(64);
+  expect((await post(proposal)).status).toBe(409);
+  expect((await read()).body.lessons).toEqual([]);
+  expect((await post(await confirm())).status).toBe(200);
+});
+
+it("checks the current reviewer, role, target and delivery between preview and save", async () => {
+  const { post, read, state, item, confirm, bound } = await fixture(true, work);
+  expect(bound.body.teaching).toBe("suggest");
+  const proposal = await confirm();
+  expect((await post({ ...proposal, shared: false })).status).toBe(409);
+  item.handoff!.target = { kind: "person", key: "a", name: "One" };
+  expect((await post(proposal)).status).toBe(409);
+  const person = await confirm();
+  item.handoff!.target = { kind: "person", key: "b", name: "Two" };
+  expect((await post(person)).status).toBe(409);
+  item.handoff!.target = { kind: "bot", id: "bot" };
+  state.level = "edit";
+  expect((await read()).body.teaching).toBe("edit");
+  expect((await post(proposal)).status).toBe(409);
+  const editor = await confirm();
+  state.actor = "other-editor";
+  expect((await post(editor)).status).toBe(409);
+  state.actor = "me";
+  expect((await post(editor)).status).toBe(200);
+  item.handoff!.phase = "approved";
+  expect((await read()).body).toMatchObject({ teaching: "history", lessons: [{ status: "saved" }] });
+  state.level = "view";
+  expect((await read()).body.teaching).toBeUndefined();
 });

@@ -137,7 +137,8 @@ export function workflowState(dataDir:string, team:boolean) {
         const access=workflowAccess({...base,privateOwner:null,groupId:room.id,editable});
         const last = item.handoff?.deliveries.at(-1);
         const returned = item.handoff?.phase === "returned" && last?.feedback && last.reviewer != null
-          ? { at: last.at, feedback: last.feedback } : undefined;
+          ? { at: last.at, feedback: last.feedback, updatedAt: item.updatedAt,
+              personKey: target?.kind === "person" ? target.key : undefined } : undefined;
         const teaching = human && (editable || (reviewer && writable)) ? {
           botId, returned, skills: () => editable && botId ? deps.lessonSkills(botId) : [],
         } : undefined;
