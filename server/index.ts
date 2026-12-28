@@ -7550,7 +7550,7 @@ async function beginTurn(
       const skillCommandText = supportsWorkspaceFiles(instance.driverKind)
         ? skillsHost.expandSkillCommand(bot, threadId, providerText, instance, personLine ? activeMessages.filter((line) => skipTranscript.has(line.id)) : [], (personLine && !userMessage.relayed && !startedOutside(threadId)) || ["schedule", "manual", "startup"].includes(opts?.automationSource ?? ""), cloudGuestOpened(threadId) || botApiThread(threadId))
         : providerText;
-      const userTurnText = (opts?.app?.context ?? "") + appMentionPrompt(opts?.apps) + (opts?.cardContinuation ? "" : routineRunNote(threadId, opts?.automationSource)) + labelledLine(personLine && !opts?.excludeMessageIds ? userMessage : {}, withReactionNotes(promptWithReply(
+      const workflow = workflows.beforeTurn({botId:bot.id, threadId, runId:opts?.automationRunId, requestMessageId:personLine && !automated && !guestConfined && !linkLimited && !opts?.coordination ? requestMessageId : undefined, person:actingPeople.requester(threadId,dispatchClaimId)}), userTurnText = workflow.prompt + (opts?.app?.context ?? "") + appMentionPrompt(opts?.apps) + (opts?.cardContinuation ? "" : routineRunNote(threadId, opts?.automationSource)) + labelledLine(personLine && !opts?.excludeMessageIds ? userMessage : {}, withReactionNotes(promptWithReply(
         agentsMounted ? expandTurnCommand(skillCommandText, personLine ? (usesNativeImageInput ? extractTurnImages(userMessage.text ?? "").text : userMessage.text) : undefined, skillAuthoring) : skillCommandText,
         opts?.replyTo,
         userNameFor(threadId),
@@ -8174,10 +8174,10 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => refusedModel.runsAgain(bot, retryOn, {
+      }), (input) => { workflow.dispatch(); return quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), retryOn ? { model, own: retryOn, onFallback: () => refusedModel.runsAgain(bot, retryOn, {
         threadId, generation: dispatchClaimId, quickMessageId: quickModel ? userMessage.id : undefined,
         codexSoul: strictResume && instance.driverKind === "codex" ? { soul: liveBot?.soul ?? bot.soul } : undefined,
-      }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }) } : undefined); })), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -10003,18 +10003,18 @@ async function runClaimedGroupMemberTurn(
       const roomShareNote = skillsHost.shareNote(bot, threadId, Boolean(workspace));
       const clock = turnClockLine(Date.now(), hostTimeZone()), roomPick = cardContinuation ? "" : takeRoomPick(operation, readyBot.id) + roomReactionNotes.take(group.id, readyBot.id, userName); oneTimeInputTaken = Boolean(roomPick) || heldReplay.messageIds.length > 0;
       const roomToolScope = toolScopeForTurn(readyBot.id), roomUserMcp = claudeUserMcpEnabled(cfg) && !managedPolicy.restrictsMcp();
-      const roomPromptKey = instance.driverKind === "codex"
+      const workflow = workflows.beforeTurn({botId:readyBot.id, threadId, groupId, runId:operation?.routineRunId, person:roomActor}), roomPromptKey = instance.driverKind === "codex"
         ? [roomActor, roomProfile, codexRoomLaunchSections(roomSystem.sections)]
         : roomSystem.stable;
       const roomSession = roomSessions.dispatch({
         threadId, botId: readyBot.id, claimId: internalGeneration, instance, guestConfined: roomGuestConfined || roomLinkLimited, reset: Boolean(roomReset), hooks: Boolean(integrations.hooks),
         context: () => ({ ...roomMemberContexts.forThread(threadId)?.[readyBot.id], compactAt: nativeCompactTokens(instance, roomSelection.model) }),
         config: [roomPromptKey, cwd, roomSelection, turnApprovalMode, roomToolScope, roomUserMcp, integrations],
-        window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
+        window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, workflow.prompt + roomPick + attachmentsForBox(withAttachmentContents(body, !worksInWorkspace || roomGuestConfined || roomLinkLimited), cwd, { botId: readyBot.id, threadId }) + roomShareNote.text + devsReports.note(threadId, Boolean(integrations.agents)))),
       });
       if (allowlistOversized && appServersInScope(roomToolScope, integrations)) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.appAllowlistOversized", { name: readyBot.name }, { ok: true }) });
       usageTrace.dispatching(threadId, orchestration?.roomHandoffId ? { node: orchestration.roomHandoffId, resumed: orchestration.resumed } : triggerReply?.turnId ? { parent: { threadId, turnId: triggerReply.turnId } } : undefined);
-      guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
+      workflow.dispatch(); guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn(linkLimits.input(roomLinkSays, instance, {
         ...roomSession.send,
         threadId,
         botId: readyBot.id,
@@ -12166,7 +12166,7 @@ ROUTES.push(createLiveRoutes({
   },
 }));
 ROUTES.push(
-  workflows.routes({ compareModel: (botId) => workflowCompareModel(sideJobs, botId), confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256, get mustList() { return mandatoryRules(readSkillFile(botId,name)); } })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
+  workflows.routes({ shared: (threadId) => conversationShares.readers(threadId) !== null, compareModel: (botId) => workflowCompareModel(sideJobs, botId), confined: (threadId) => outsideLineage.confinedWork(threadId) || cloudGuestDriven(threadId), lessonSkills: (botId) => listSkills(botId).filter(s => s.editable && s.enabled).map(({ name, description, sha256 }) => ({ name, description, sha256, get mustList() { return mandatoryRules(readSkillFile(botId,name)); } })), board: teamBoard.board, store, routines: () => routines!, home: teamRoutines.home, visible: (auth) => visibleTo(viewerFor(auth)), privateTo: teamHost.privateTo,
     actor: (auth) => auth.kind === "session" && !sessions.isLive(auth.session.id) ? null : CLOUD_TEAM ? auth.kind === "session" && auth.session.email ? personKey(auth.session) : null : ownerOrAdmin(auth) ? "local" : null }),
   automationFolders.route,
   createRoutineRoutes({

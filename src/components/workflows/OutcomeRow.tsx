@@ -1,3 +1,5 @@
+import { TeachResult } from "./TeachResult";
+import { ResultEvidence } from "./ResultEvidence";
 import { useEffect, useRef, useState } from "react";
 import type { Verdict, WorkflowOrigin, WorkflowView } from "../../../shared/workflows";
 import { intlLocale, t } from "@/lib/i18n";
@@ -12,6 +14,7 @@ export function OutcomeRow(props:Props) {
 
 function Review({origin,runId}:Props) {
   const [view,setView]=useState<WorkflowView>();
+  const [teaching,setTeaching]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [hidden,setHidden]=useState(false);
@@ -70,6 +73,9 @@ function Review({origin,runId}:Props) {
       <button type="button" className={option} disabled={busy} onClick={()=>void send("accepted")}>{t("workflow.useful")}</button>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("changes")}>{t("workflow.changes")}</button>
     </> : <button type="button" className={option} disabled={busy} onClick={()=>void send("reversed")}>{t("workflow.undo")}</button>)}
+    {view && result?.evidence && <ResultEvidence key={result.id} workflowId={view.id} resultId={result.id} />}
+    {!work && view?.teaching && (teaching ? <TeachResult origin={origin} onClose={()=>setTeaching(false)}/> :
+      <button type="button" className={option} onClick={()=>setTeaching(true)}>{t("lesson.teach")}</button>)}
     {summary && view.total>1 && <p className="w-full px-2 pb-1 tabular-nums">{[
       summary.reviewed>0 && t("workflow.first",{count:summary.firstPass,total:summary.reviewed}),
       summary.unreviewed>0 && t("workflow.unreviewed",{count:summary.unreviewed}),

@@ -1,3 +1,4 @@
+import { ResultEvidence } from "./workflows/ResultEvidence";
 import { TeachResult } from "@/components/workflows/TeachResult";
 import { memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -173,7 +174,7 @@ const Bubble = memo(function Bubble({
   // Only a message that arrives while the chat is open plays the entrance; decided once, so the server's copy of a send cannot replay it.
   const [expanded, setExpanded] = useState(false), [folded, setFolded] = useState(false), [entering] = useState(() => message.at >= openedAt);
   const focusedHere = focus?.messageId === message.id, focusedSearch = focusedHere && Boolean(focus.matchText);
-  const [teaching, setTeaching] = useState(false);
+  const [teaching, setTeaching] = useState<"why"|"teach">();
   const [viewRaw, setViewRaw] = useState(false);
   const speech = useSpeech();
   const speaking = speech.messageId === message.id && speech.status !== "idle";
@@ -188,7 +189,7 @@ const Bubble = memo(function Bubble({
     localVoice,
     canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
-    onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching(true) : undefined,
+    onExplain: () => setTeaching("why"), onTeach: canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
     pin: !pinnable ? undefined : {
@@ -392,7 +393,7 @@ const Bubble = memo(function Bubble({
               {!tabled && gallery}
             </MessageBoundary>
           )}
-          {teaching && canReact && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(false)} />}
+          {teaching==="why" && canReact && <ResultEvidence key={message.id} threadId={threadId} messageId={message.id} onClose={()=>setTeaching(undefined)}/>}{teaching==="teach" && canReact && <TeachResult key={message.id} origin={{kind:"message",botId,threadId,messageId:message.id}} answer={text} onClose={()=>setTeaching(undefined)} />}
         </div>
         {!tabled && botActions}
         {!timeBelow && (user || shell) && <span data-message-time-side
