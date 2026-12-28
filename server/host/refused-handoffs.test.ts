@@ -207,3 +207,21 @@ it("clears only confirmed recipients after a mixed retry", () => {
   ]);
   expect(refused.take("t")).toBe(SAID);
 });
+
+it("reports an unconfirmed follow-up separately from a teammate still blocked", () => {
+  const { refused, lines } = fixture({ writer: "p_mara" });
+  refused.settled("t", rooms, ["Bookkeeping", "Ledger"], 403, r1);
+  refused.settled("t", rooms, ["Bookkeeping"], 200, r1, [{ botId: "books", outcome: "indeterminate" }]);
+  const report = refused.take("t");
+  expect(report).toBe(SAID.replace("Bookkeeping", "Ledger") + "\nDelivery to Bookkeeping is uncertain. Check the original assignment before sending another message.");
+  expect(lines[0]!.delivery).toMatchObject({ title: "Rooms's routine failed", text: report });
+});
+
+it("clears an uncertain follow-up after confirmed delivery", () => {
+  const { refused } = fixture();
+  refused.settled("t", rooms, ["Bookkeeping"], 403, r1);
+  for (const outcome of ["indeterminate", "injected"] as const) {
+    refused.settled("t", rooms, ["Bookkeeping"], 200, r1, [{ botId: "books", outcome }]);
+  }
+  expect(refused.take("t")).toBeNull();
+});

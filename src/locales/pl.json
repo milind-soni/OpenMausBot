@@ -157,6 +157,7 @@
   "server.runs.didNotFinish": "To uruchomienie się nie zakończyło.",
   "server.runs.didNotFinishWhy": "To uruchomienie się nie zakończyło: {detail}",
   "server.runs.partlyDoneWhy": "To uruchomienie zostało wykonane częściowo: {detail}",
+  "server.runs.handoffUnconfirmed": "Nie wiadomo, czy wiadomość dotarła do {target}. Sprawdź pierwotne zadanie przed wysłaniem kolejnej wiadomości.",
   "server.runs.handoffApart": "{bot} nie może przekazać tego do {target}, bo są udostępnione różnym osobom. Nic nie wysłano.",
   "server.runs.handoffRefusedTitle": "Rutyna bota {bot} nie może przekazać swojej pracy",
   "server.runs.recovered": "Znowu działa: rutyna „{name}” zakończyła się poprawnie o {time}",

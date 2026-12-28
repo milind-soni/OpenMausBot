@@ -340,6 +340,7 @@
   "server.runs.didNotFinish": "Esta execução não terminou.",
   "server.runs.didNotFinishWhy": "Esta execução não terminou: {detail}",
   "server.runs.partlyDoneWhy": "Esta execução ficou parcialmente concluída: {detail}",
+  "server.runs.handoffUnconfirmed": "A entrega para {target} não foi confirmada. Confira a tarefa original antes de enviar outra mensagem.",
   "server.runs.handoffApart": "{bot} não conseguiu repassar este trabalho para {target}, porque esses bots são compartilhados com pessoas diferentes. Nada foi enviado.",
   "server.runs.handoffWalled": "{bot} não conseguiu passar isso para {target}, porque as regras da equipe não permitem. Nada foi enviado.",
   "server.runs.handoffRefusedTitle": "A rotina de {bot} não conseguiu repassar o trabalho",

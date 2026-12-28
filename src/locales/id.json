@@ -340,6 +340,7 @@
   "server.runs.didNotFinish": "Eksekusi ini tidak selesai.",
   "server.runs.didNotFinishWhy": "Eksekusi ini tidak selesai: {detail}",
   "server.runs.partlyDoneWhy": "Eksekusi ini selesai sebagian: {detail}",
+  "server.runs.handoffUnconfirmed": "Pengiriman ke {target} belum terkonfirmasi. Periksa tugas awal sebelum mengirim pesan lain.",
   "server.runs.handoffApart": "{bot} tidak dapat menyerahkan ini ke {target} karena keduanya dibagikan dengan orang yang berbeda. Tidak ada yang dikirim.",
   "server.runs.handoffWalled": "{bot} tidak dapat menyerahkan ini ke {target} karena aturan tim tidak mengizinkannya. Tidak ada yang dikirim.",
   "server.runs.handoffRefusedTitle": "Rutinitas {bot} tidak dapat menyerahkan pekerjaannya",

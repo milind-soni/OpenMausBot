@@ -329,6 +329,7 @@
   "server.runs.didNotFinish": "لم يكتمل هذا التشغيل.",
   "server.runs.didNotFinishWhy": "لم يكتمل هذا التشغيل: {detail}",
   "server.runs.partlyDoneWhy": "اكتمل هذا التشغيل جزئيًا: {detail}",
+  "server.runs.handoffUnconfirmed": "لم يتأكد وصول الرسالة إلى {target}. راجع المهمة الأصلية قبل إرسال رسالة أخرى.",
   "server.runs.handoffApart": "تعذّر على {bot} تسليم هذا إلى {target}، لأنهما مشتركان مع أشخاص مختلفين. لم يُرسل أي شيء.",
   "server.runs.handoffWalled": "تعذّر على {bot} تسليم هذا إلى {target}، لأن قواعد الفريق لا تسمح بذلك. لم يُرسل أي شيء.",
   "server.runs.handoffRefusedTitle": "تعذّر على روتين {bot} تسليم عمله",

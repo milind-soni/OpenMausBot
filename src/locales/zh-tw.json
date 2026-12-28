@@ -291,6 +291,7 @@
   "server.runs.didNotFinish": "這次執行沒有完成。",
   "server.runs.didNotFinishWhy": "這次執行沒有完成：{detail}",
   "server.runs.partlyDoneWhy": "這次執行只完成了一部分：{detail}",
+  "server.runs.handoffUnconfirmed": "無法確認訊息是否已送達 {target}。再次傳送訊息前，請先查看原本指派的工作。",
   "server.runs.handoffApart": "{bot} 無法將這項工作交給 {target}，因為它們共享的對象不同。沒有傳送任何內容。",
   "server.runs.handoffRefusedTitle": "{bot} 的例行任務無法交接工作",
   "server.runs.lentComputerUnconfirmed": "「{name}」無法使用你的{device}，因為它尚未確認為你的：它最近一次是在你自己的對話之外被修改或建立的。開啟它並儲存，就能讓它重新成為你的。",
