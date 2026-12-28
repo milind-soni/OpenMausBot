@@ -1,6 +1,7 @@
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import type { DataContext } from "../data-context.ts";
+import type { DirectApp } from "../direct-send.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
@@ -22,7 +23,7 @@ export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "co
   ownCards?(requestId: string, behavior: "allow" | "deny" | "answer"): boolean;
   startOrQueueDirectMessage(
     botId: string, threadId: string, text: string, replyTo?: Message, sendId?: string, sender?: ResolvedSender,
-    trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext,
+    trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp,
   ): Promise<unknown>;
 }
 
@@ -40,7 +41,7 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
     reset: (from, to) => hostedModels?.resetTask(from, to),
     busy: threadBusy,
     request: threadId => directRequestOwners.get(threadId),
-    resend: (botId, threadId, message, replyTo, spoken) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext),
+    resend: (botId, threadId, message, replyTo, spoken) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, message.wordsFrom !== undefined ? { wordsFrom: message.wordsFrom } : undefined),
     signedOutNotice: deps.signedOutNotice,
   });
 

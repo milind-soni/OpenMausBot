@@ -10,6 +10,7 @@ import { closeMessageDb } from "./message-db.ts";
 import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import type { SkippedBackup } from "./host/limit-takeover.ts";
+import { createQuotaSwitchHost, type QuotaSwitchHostDeps } from "./host/quota-switch.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 
 const QUOTA = "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)";
@@ -219,6 +220,17 @@ describe("quota switch", () => {
       expect(notices()).toContainEqual({ name: "notice: continuing on Codex after hitting the usage limit", nameCode: "chat.notice.backupContinuingLimit", nameParams: { name: "Codex", engine: "Claude" }, ok: true });
       expect(told).toEqual([{ botId: bot.id, from: defaultSelection(), facts: { scope: "engine", backup: CODEX } }]);
       expect(moves, "so it goes back once the limit resets").toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX }]);
+    });
+
+    it("sends a line again with whose words it carries", async () => {
+      const wordsFrom = { id: "p_guest", name: "Guest" };
+      const startOrQueueDirectMessage = vi.fn<QuotaSwitchHostDeps["startOrQueueDirectMessage"]>(async () => undefined);
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, startOrQueueDirectMessage } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      await limited({ messageId: said("call the baker", { wordsFrom }) });
+      expect(startOrQueueDirectMessage).toHaveBeenCalledTimes(1);
+      expect(startOrQueueDirectMessage.mock.calls[0]![2]).toBe("call the baker");
+      expect(startOrQueueDirectMessage.mock.calls[0]![10]).toEqual({ wordsFrom });
     });
 
     it("moves the request only once the turn's conversation has settled, since a working conversation's model cannot change", async () => {

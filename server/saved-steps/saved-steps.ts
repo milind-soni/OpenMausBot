@@ -53,6 +53,8 @@ export interface SettledRequest {
 export interface RequestOwner { automation?: unknown; origin?: { kind: string }; personLine?: boolean }
 
 export const personRequest = (owner: RequestOwner): boolean => owner.automation === undefined && owner.origin?.kind === "user";
+/** A turn that continues an automation's request names no trigger, so its origin tells. */
+export const automatedRequest = (owner: RequestOwner): boolean => owner.automation !== undefined || (owner.origin !== undefined && owner.origin.kind !== "user");
 
 export interface SavedSteps {
   journal: ComputerJournal;
