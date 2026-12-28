@@ -172,8 +172,9 @@ export function createWorkflowRoutes(deps:WorkflowDeps):RouteHandler {
     const reviewAction = action==="set-review" || action==="revoke-review" || action==="flag-review";
     const reviewing = reviewAction || action==="review-policy";
     if (post ? (id && !campaignAction && !batchAction && !modelAction && !portfolio && !reviewAction && !finding && !choosing && action !== "change-memory" && action !== "outcomes" && !teaching && !settingUp && !sample && !copying && !decision) : copying || sample || method !== "GET" || (action && action !== "review-policy" && action !== "results" && action !== "context")) return PASS;
+    // The host checks conversation visibility while reading the body and owns that rejection.
+    const raw = post ? await readBody(req) : undefined;
     try {
-      const raw = post ? await readBody(req) : undefined;
       if(campaignAction) {
         if(url.search) throw new WorkflowError(422,"Invalid campaign request");
         const input=(id==="compare-campaigns"?campaignRead:id==="import-cohort"?importCohort:proposeExperiment).parse(raw);
