@@ -78,7 +78,7 @@ describe("a Codex launch that throws", () => {
       const { env, argv, mcpStartup } = JSON.parse(readFileSync(dump, "utf8"));
       expect(mcpStartup.long).toMatchObject({ status: "ready" });
       expect(argv.join(" ")).not.toContain("omb-mcp-config-");
-      return JSON.parse(Object.entries(env).find(([name]) => name.startsWith("OMB_GATE_CONFIG_"))![1] as string).OMB_CONFIG_FILE as string;
+      return JSON.parse(Object.entries(env).find(([name]) => name.startsWith("OMB_GATE_CONFIG_"))![1] as string).configFile as string;
     };
     const first = await seen("a");
     expect(await seen("b")).not.toBe(first);

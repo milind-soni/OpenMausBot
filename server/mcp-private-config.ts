@@ -30,7 +30,7 @@ export function joinPrivateValue(env: NodeJS.ProcessEnv, name: string): string {
   return text;
 }
 
-const IN_FILE = "OMB_CONFIG_FILE";
+const IN_FILE = "configFile";
 /** One server's configuration, as Codex hands every server one shared environment: the only names that may move. */
 const CONFIG_NAME = /^OMB_(?:GATE|REMOTE_MCP)_CONFIG_[a-f0-9]{64}$/;
 

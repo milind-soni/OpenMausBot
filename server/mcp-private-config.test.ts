@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { boxEnvironment } from "./bot-box/env.ts";
 import { gateServer } from "./mcp-gate-config.ts";
 import { PRIVATE_VALUES_MAX, PRIVATE_VALUE_MAX, joinPrivateValue, movePrivateConfigs, readPrivateConfig, splitPrivateValue, sweepPrivateConfigs } from "./mcp-private-config.ts";
 import { isSecretName } from "./redact.ts";
@@ -42,6 +43,7 @@ describe("a value split over variables", () => {
     expect(JSON.parse(joinPrivateValue(parts, "OMB_GATE_UPSTREAM"))).toEqual(value);
     // A secret cut in two is no secret a log would recognise: every part is masked by its name.
     expect(Object.keys(parts).every(isSecretName)).toBe(true);
+    expect(boxEnvironment(parts, new Set())).toEqual(parts);
   });
 
   it("leaves an ordinary value alone", () => {
@@ -132,6 +134,13 @@ describe("a tool with 200,000 characters of arguments behind the gate", () => {
     const mount = gateServer({ ...input, server: longArgsTool() })!;
     expect(Math.max(...Object.values(mount.env).map((value) => Buffer.byteLength(value)))).toBeLessThanOrEqual(PRIVATE_VALUE_MAX);
     expect(await listedTools(start(gate(mount)))).toMatchObject(tools);
+  });
+
+  it.runIf(process.platform === "linux")("is more than Linux takes in one variable", () => {
+    const { env } = gateServer({ ...input, server: longArgsTool(), configEnvName: name("a") })!;
+    expect(() => spawn(process.execPath, ["-e", "0"], { env: { PATH: process.env.PATH, ...env } })).toThrow("E2BIG");
+    movePrivateConfigs(env);
+    start(spawn(process.execPath, ["-e", "0"], { env: { PATH: process.env.PATH, ...env } }));
   });
 
   it("lists its tools for Codex, from the file", async () => {
