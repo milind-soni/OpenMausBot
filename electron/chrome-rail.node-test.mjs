@@ -304,12 +304,12 @@ test("main attaches the tabs only when the bar and multiple workspaces are avail
   const start = main.indexOf("const chromeRail = createChromeRail("), end = main.indexOf("chromeRail.install(ipcMain);", start);
   assert.ok(start >= 0 && end > start, "main makes the window's rail");
   const { made, createView } = viewMaker();
-  const kept = { hidden: false }, signals = [], handlers = new Map();
+  const signals = [], handlers = new Map();
   let listed = [{ id: "local" }, { id: "home" }];
   const context = vm.createContext({ createChromeRail, CHROME_RAIL_PATH, WebContentsView: function WebContentsView(options) { return createView(options); },
     path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
-    railList: () => listed, desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
+    railList: () => listed, desktopPrefs: {},
     rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on: () => {} }, placesTogether: { railCovered: () => false } });
   const chromeRail = vm.runInContext(`${main.slice(start, end)}chromeRail.install(ipcMain); chromeRail`, context);
   const { win, page } = appWindow();
@@ -324,7 +324,7 @@ test("main attaches the tabs only when the bar and multiple workspaces are avail
   listed = [{ id: "local" }, { id: "home" }];
   handlers.get("rail:tabs")(beside, null);
   assert.equal(handlers.has("rail:hide"), false);
-  assert.deepEqual([kept.hidden, chromeRail.shown(), signals], [false, false, ["changed", "changed"]]);
+  assert.deepEqual([chromeRail.shown(), signals], [false, ["changed", "changed"]]);
 });
 
 /** The app's preload in a page of the window, with what the room needs of the page: its document, size and zoom. */

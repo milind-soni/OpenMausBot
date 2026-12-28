@@ -2,6 +2,7 @@
 // the packaged app. It mounts the real rail and account line over fake bridges, with no server behind them.
 // ?state=menu|moving|failing|cloud-failing|suggest&skin=midnight|daylight&lang=de&advanced=1
 import { StrictMode, useEffect } from "react";
+import { PlacesRail } from "@/components/PlacesRail";
 import { createRoot } from "react-dom/client";
 import type { CloudSendNotice } from "../electron/cloud-send.mjs";
 import type { RailState } from "../electron/cloud-rail.mjs";
@@ -34,7 +35,10 @@ const notice = { ready: true, bots: [], updatedBots: [], skills: 0, logins: 0, o
 Object.assign(window, { ogb: {
   workspaces: { places: async () => rail, state: async () => ({ local: true, name: "This computer" }), menu: async () => {}, open: async () => {}, add: async () => {},
     makeHome: async () => ({ started: true }), onChanged: () => () => {} },
-  rail: { expand: async () => {}, onSkin: () => () => {} },
+  rail: { expand: async () => {}, onTabs: (tell: (room: unknown) => void) => {
+    tell({ x: 80, width: Math.max(120, window.innerWidth - 200), height: 40 });
+    return () => {};
+  } },
   cloudSendPage: { notice: async () => notice, dismiss: async () => notice, moveRetry: async () => notice, onNotice: () => () => {} },
 } });
 
@@ -44,15 +48,16 @@ function Gallery() {
   useEffect(() => {
     if (stateName !== "menu") return;
     const timer = setInterval(() => {
-      const circle = document.querySelector('[data-rail-place="garage"]');
-      if (!circle) return;
-      circle.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      const tab = document.querySelector('[data-place-tab="garage"]');
+      if (!tab) return;
+      tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
       clearInterval(timer);
     }, 100);
     return () => clearInterval(timer);
   }, []);
   return (
     <StoreContext.Provider value={value}>
+      {stateName === "menu" && <div className="relative z-10"><PlacesRail /></div>}
       <div className="flex h-screen bg-panel text-ink">
         <div className="flex w-[280px] shrink-0 flex-col justify-end border-e border-hairline/60 bg-sidebar">
           <SidebarFooter density="comfortable" simple toolsCollapsed={false} />

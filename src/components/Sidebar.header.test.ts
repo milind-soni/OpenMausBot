@@ -18,7 +18,6 @@ const fixture = vi.hoisted(() => ({
   windowChrome: undefined as "mac-inset" | "win-caption" | "native" | undefined,
   windowFrame: undefined as boolean | undefined,
   hostLabel: undefined as string | undefined,
-  rail: null as { available: boolean; hidden: boolean } | null,
   updater: null as UpdaterState | null,
 }));
 
@@ -203,7 +202,7 @@ describe("sidebar top row", () => {
     },
   );
 
-  it("with the frame turned off on macOS, makes room for the traffic lights in its corner again, the rail's button after them", () => {
+  it("with the frame turned off on macOS, makes room for the traffic lights in its corner again", () => {
     fixture.windowChrome = "mac-inset";
     fixture.windowFrame = false;
     desktop();

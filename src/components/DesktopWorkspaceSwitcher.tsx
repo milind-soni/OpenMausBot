@@ -83,8 +83,6 @@ type SwitcherProps = {
   compact?: boolean; inline?: boolean; pill?: boolean; rail?: boolean; cloudHome?: boolean; owner?: string | null; howTo?: boolean; place?: string; onMenuClosed?: () => void;
 };
 
-/** The place on screen and the native Server menu; where a rail of places stands beside the page, the rail switches
- * instead: the window's own rail at every width, one drawn on the page on a wide window. */
 export function DesktopWorkspaceSwitcher(props: SwitcherProps) {
   const places = usePlaces();
   const switcher = <Switcher {...props} />;

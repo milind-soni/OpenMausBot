@@ -11,7 +11,6 @@ type Place = { local: boolean; name: string; origin?: string; color?: string; ho
 const fixture = vi.hoisted(() => ({
   windowChrome: "mac-inset" as "mac-inset" | "win-caption" | "native",
   windowFrame: undefined as boolean | undefined,
-  rail: { available: true, hidden: false } as { available: boolean; hidden: boolean } | null,
   update: null as UpdaterState | null,
   dispatch: vi.fn(),
   config: {} as { team?: { name: string } },

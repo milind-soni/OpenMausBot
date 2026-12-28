@@ -6,7 +6,7 @@
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
 //  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px>
 //  &icons=1 (the avatars-only sidebar) &open=menu|search|namemenu|make|usage:<ai>|computer (opens that once the page is up; make: the
-//  Mac mini's ＋, which makes a bot there and opens it here; usage: that ring's rows in the rail's foot)
+//  Mac mini's ＋, which makes a bot there and opens it here)
 //  &q=<words> (with open=search) &usage=none|fine|near|out (what the foot's rings read: each AI's limits and this computer's resources)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
@@ -124,8 +124,7 @@ Object.assign(window, { ogb: {
   },
   workspaces: { places: async () => (covered ? { places: [], add: rail.add } : rail), state: async () => ({ local: true, name: "This computer" }), menu: async () => { log("server menu"); }, open: async () => {}, add: async () => {},
     together: async (on: boolean) => on, recolor: async () => "saved", rename: async () => true, onChanged: () => () => {} },
-  rail: { act: async (action: string) => log("settings", action), expand: async () => {}, onSkin: () => () => {}, state: async () => ({ available: !covered, hidden: false }), onState: () => () => {}, setHidden: async (hidden: boolean) => ({ available: !covered, hidden }),
-    onUnread: (callback: (unread: boolean | null) => void) => { callback(false); return () => {}; } },
+
 } });
 
 const realFetch = window.fetch.bind(window);
@@ -169,7 +168,6 @@ window.setTimeout(() => {
   if (making) click(`[data-place-header="${MINI}"] [data-place-new-bot]`);
   if (opened === "menu") click(`[data-place-header="${params.get("of") ?? MINI}"] [data-place-menu-button]`);
   if (opened === "namemenu") { const account = document.querySelector<HTMLElement>("[data-sidebar-account]"); (account?.closest("button") ?? account)?.click(); }
-  if (opened?.startsWith("usage:")) click(`[data-rail-usage="${opened.slice("usage:".length)}"] button`);
   if (opened === "search") {
     if (!document.querySelector("aside input[aria-label]")) click('aside button[aria-label="Search bots and messages"]');
     window.setTimeout(() => {

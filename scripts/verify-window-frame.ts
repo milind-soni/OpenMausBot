@@ -127,7 +127,7 @@ async function tiles(page: HeadlessPage, base: string, skin: string, file: strin
       const box = await railRect(page, `[data-place-tab="${tile.id}"]`);
       await mouse(page, "mouseMoved", tile.hover ? box.x + box.width / 2 : WIDTH - 4, tile.hover ? box.y + box.height / 2 : HEIGHT - 4);
       await delay(350);
-      const clip = { x: 0, y: Math.round(box.y) - 6, width: 36, height: 36 };
+      const clip = { x: Math.round(box.x), y: Math.max(0, Math.round(box.y) - 4), width: 36, height: 36 };
       pictures.push({ label: tile.state, png: zoomedCrop(await page.capture(clip), { x: 0, y: 0, width: clip.width * scale, height: clip.height * scale }, 8 / scale), width: 144 });
     }
     rows.push({ label: `${scale}x (${scale === 1 ? "100%" : "200%"})`, pictures });
