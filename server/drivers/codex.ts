@@ -395,7 +395,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         active.set(threadId, waiting);
         if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
         announced = true;
-        emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
+        if (turn.retryRead) await warm.close(threadId, "read-only retry");
+        else emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
         const slot = await codexLaunchSlot(stopSignal.signal);
         if (slot && !stopRequested) return slot;
         slot?.(); authBridge?.close();
@@ -516,11 +517,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         ) } };
 
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
-        if (turn.retryRead) await warm.close(threadId, "read-only retry");
         const contract = plan || turn.retryRead ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: await codexOwnLoginNow(config.cli, ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
-        const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot(attempt);
+        const releaseSlot = reused ? () => {} : (turn.retryRead ? null : tryCodexLaunchSlot()) ?? await waitForLaunchSlot(attempt);
         if (!releaseSlot) return;
         const connection = reused?.connection ?? new CodexConnection(spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
           cwd: turn.cwd ?? homedir(),

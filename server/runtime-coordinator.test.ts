@@ -123,7 +123,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
       } });
       return { ok: true, text: ok ? "42" : "I couldn't read it", evidence: { toolCalls: ok ? 1 : messages.length - 1, errors: ok ? [] : [output] } };
     }
-    return { coordinator, open, host, source, file, read };
+    return { coordinator, open, host, source, file, read, messages };
   }
 
   it.each([["head", '{"2": 1.0,"1":"\\u0041"}'], ["tail", "[1,2]"]])("waits for an empty file and verifies literal GNU %s output", async (program, text) => {
@@ -142,18 +142,21 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
 
   it.each([true, false])("publishes a retry reply and success only after verification: %s", accepted => {
     const publish = vi.fn(), emit = checkedReadEvents(() => accepted)(publish);
-    const event = { provider: "codex", threadId: "chat", turnId: "retry", eventId: "1", createdAt: "" } as const;
+    const event = { provider: "codex", threadId: "chat", turnId: "retry", eventId: "1", itemId: "read", createdAt: "" } as const;
+    emit({ ...event, type: "item.started", itemType: "tool", title: "cat /work/result" });
+    emit({ ...event, type: "item.output", itemType: "tool", text: "42" });
+    emit({ ...event, type: "item.completed", itemType: "tool", ok: true, output: "42" });
     emit({ ...event, type: "content.delta", streamKind: "assistant_text", delta: "4" });
     emit({ ...event, type: "item.completed", itemType: "assistant_text", text: "42" });
     expect(publish).not.toHaveBeenCalled();
     emit({ ...event, type: "turn.completed", ok: true });
     emit({ ...event, type: "turn.completed", ok: true });
-    expect(publish.mock.calls.map(([row]) => row.text ?? row.ok)).toEqual(accepted ? ["42", true] : [false]);
+    expect(publish.mock.calls.map(([row]) => row.text ?? row.output ?? row.title ?? row.ok)).toEqual(accepted ? ["cat /work/result", "42", "42", true] : [false]);
   });
 
-  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "interrupted", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
+  it.each(["answer", "wrong answer", "redacted", "partial", "duplicate", "cancel", "replaced", "interrupted", "published", "downgrade"])("rechecks one queued read after restart: %s", async scenario => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
-    const { coordinator, open, host, file, read } = fixture(cwd);
+    const { coordinator, open, host, file, read, messages } = fixture(cwd);
     coordinator.endTurn("root", read(false));
     expect(coordinator.node("root")?.status).toBe("queued");
     coordinator.close();
@@ -172,12 +175,25 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
       }
       await vi.waitFor(() => expect(host.runs[0]?.composed.retryRead).toBeTypeOf("function"));
       after.endTurn("root", { ok: true, text: "late" });
-      if (scenario === "interrupted") {
+      if (scenario === "interrupted" || scenario === "published") {
+        if (scenario === "published") {
+          read(true);
+          messages.at(-1)!.turnId = "retry";
+          messages.push({ role: "bot", kind: "text", id: "reply", requestMessageId: "request", turnId: "retry", text: "42", at: Date.now() });
+        }
         after.close();
         const next = open();
-        expect(next.node("root")?.outcome).toBe("interrupted");
+        expect(next.node("root")?.outcome).toBe(scenario === "published" ? "done" : "interrupted");
         next.close();
       } else {
+        if (scenario === "replaced") {
+          const result = read(true);
+          const tool = messages.pop()!.tool!;
+          expect(host.runs[0].composed.retryRead?.(result, tool)).toBe(true);
+          writeFileSync(file, "new contents");
+          expect(host.runs[0].composed.retryRead?.(result, tool)).toBe(false);
+          return;
+        }
         if (scenario === "cancel") after.cancelDirect(chief.threadId);
         else {
           const invalid = new Map([["redacted", '{"token":"private"}'], ["partial", JSON.stringify(Array(41).fill(1))], ["duplicate", '{"item":"hidden","item":42}']]);
@@ -188,7 +204,7 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
         expect(after.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : scenario === "answer" ? "completed" : "failed");
       }
       expect(host.runs).toHaveLength(1);
-    } finally { if (scenario !== "interrupted") after.close(); await removeTempDir(cwd); }
+    } finally { if (!["interrupted", "published"].includes(scenario)) after.close(); await removeTempDir(cwd); }
   });
 
   it.each([[0.51, ""], [0.99, "42"], [0.99, "private 42"]] as const)("checks partial results at confidence %s, reply %s", async (pTop, text) => {
@@ -209,12 +225,12 @@ describe.skipIf(process.platform === "win32")("recovering a missing input", () =
     } finally { coordinator.close(); await removeTempDir(cwd); }
   });
 
-  it.each(["outward", "permission denied", "cancelled", "path prefix"])("leaves %s alone", async reason => {
+  it.each(["outward", "permission denied", "cancelled", ".old", "+draft", "@draft"])("leaves %s alone", async reason => {
     const cwd = mkdtempSync(join(tmpdir(), "read-"));
     const { coordinator, source, read } = fixture(cwd);
     try {
       if (reason === "cancelled") source.requestCancelled = true;
-      if (reason === "path prefix") source.text += ".old";
+      if ([".old", "+draft", "@draft"].includes(reason)) source.text += reason;
       const result = read(false, reason === "permission denied" ? reason : undefined);
       const outward = reason === "outward" ? ["send"] : [];
       coordinator.endTurn("root", { ...result, evidence: { ...result.evidence, outward } });

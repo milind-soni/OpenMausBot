@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute, normalize } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,15 +14,16 @@ import { previewIsPartial } from "../tool-summary.ts";
 
 type Read = { key: string; file: string; value?: string };
 type Context = { cwd?: string; scope: unknown; messages: Message[] };
+type Tool = NonNullable<Message["tool"]>;
 
-function readOf(tool: NonNullable<Message["tool"]>, context: Context, source: Message): Read | undefined {
+function readOf(tool: Tool, context: Context, source: Message): Read | undefined {
   const { name, input = "", output = "", ok } = tool;
   if (!tool.itemId || ok === undefined || previewIsPartial(input) || previewIsPartial(output)) return;
   const args = JSON.parse(input), result = JSON.parse(output);
   const command = /^\/bin\/(?:zsh|bash|sh) -lc '([^']+)'$/.exec(name)?.[1] ?? name;
   const [, program, file] = /^(cat|head|tail) (\/[\w./-]+)$/.exec(command) ?? [];
   const value = typeof result?.output === "string" && result.output.trim();
-  if (!file || !isAbsolute(file) || normalize(file) !== file || dirname(file) !== context.cwd || !source.text?.match(/\/[\w./-]+/g)?.includes(file) ||
+  if (!file || !isAbsolute(file) || normalize(file) !== file || dirname(file) !== context.cwd || !source.text?.split(/\s+/).includes(file) ||
       args?.command !== name || args.cwd !== context.cwd || !value || result.exitCode !== (ok ? 0 : 1)) return;
   if (!ok && value !== `${program}: ${file}: No such file or directory` &&
       (program === "cat" || value !== `${program}: cannot open '${file}' for reading: No such file or directory`)) return;
@@ -31,20 +33,29 @@ function readOf(tool: NonNullable<Message["tool"]>, context: Context, source: Me
 
 export const READ_AGAIN = "Resume the original request once. Retry only the failed read with the same input. Use its result to answer the original question. Do not write, send, or delegate.";
 
-export function checkedReadEvents(verify: (text: string) => boolean) {
+export function checkedReadEvents(verify: (text: string, tool: Tool) => boolean) {
   return (publish: RuntimeEventListener): RuntimeEventListener => {
+    const tools: RuntimeEvent[] = [];
     let reply: Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }> | undefined;
     let ended = false;
     return event => {
-      if (ended || (event.type === "content.delta" && event.streamKind === "assistant_text") ||
-          (event.type === "item.completed" && event.itemType === "assistant_image")) return;
+      if (ended) return;
+      if ((event.type === "item.started" || event.type === "item.completed") && event.itemType === "tool" && tools.length < 3) tools.push(event);
       if (event.type === "item.completed" && event.itemType === "assistant_text") { reply = event; return; }
+      if (event.type.startsWith("item.") || event.type.startsWith("subagent.") || event.type === "content.delta" || event.type === "turn.progress") return;
       if (event.type === "turn.completed") {
         ended = true;
         if (event.ok) {
+          const [start, finish] = tools;
           let valid = false;
-          try { valid = !!reply && reply.threadId === event.threadId && reply.turnId === event.turnId && !isClientCancellation(reply.text) && verify(reply.text); } catch {}
+          try {
+            valid = tools.length === 2 && start?.type === "item.started" && finish?.type === "item.completed" && finish.itemType === "tool" &&
+              start.itemId === finish.itemId && !!reply && !isClientCancellation(reply.text) &&
+              [start, finish, reply].every(row => row.threadId === event.threadId && row.turnId === event.turnId) &&
+              verify(reply.text, { name: start.title ?? "", input: start.input, itemId: start.itemId, ok: finish.ok, output: finish.output });
+          } catch {}
           if (!valid || !reply) return publish({ ...event, ok: false, stopReason: "The retry did not produce a verified read." });
+          tools.forEach(publish);
           publish(reply);
         }
       }
@@ -55,8 +66,13 @@ export function checkedReadEvents(verify: (text: string) => boolean) {
 
 type Advisor = () => Pick<Decider, "choose"> | undefined;
 
+function unchanged(path: string, before: BigIntStats) {
+  const after = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return after?.dev === before.dev && after.ino === before.ino && after.ctimeNs === before.ctimeNs;
+}
+
 export function readRecovery(contextFor: (assignment: Assignment) => Context | undefined, advisor?: Advisor) {
-  function inspect(assignment: Assignment, result: HostTurnResult, phase?: "first" | "retry") {
+  function inspect(assignment: Assignment, result: HostTurnResult, phase?: "first" | "retry", staged?: Tool, published = false) {
     const evidence = result.evidence;
     if (!result.ok || result.approvalAsk || result.stalled || result.cap || result.cards || result.question ||
         evidence?.filesChanged?.length || evidence?.outward?.length || !evidence?.toolCalls) return;
@@ -64,12 +80,17 @@ export function readRecovery(contextFor: (assignment: Assignment) => Context | u
       const context = contextFor(assignment);
       const source = context?.messages.findLast(row => row.role === "user");
       if (!context || !source || source.id !== assignment.sourceMessageId || source.via || source.relayed || source.peerAsk ||
-          source.requestCancelled || !source.requestPending || source.peopleOnly || source.fromApp || source.attachments?.length) return;
+          source.requestCancelled || (!source.requestPending && !published) || source.peopleOnly || source.fromApp || source.attachments?.length) return;
       const since = assignment.startedAt ?? assignment.createdAt;
       const rows = context.messages.slice(context.messages.indexOf(source) + 1).filter(row => !phase || (phase === "retry" ? row.at >= since : row.at < since));
       if (rows.some(row => row.requestMessageId !== source.id || row.card || row.attachments?.length || row.from ||
           !["activity", "text", "digest"].includes(row.kind))) return;
       const reads: Read[] = [];
+      if (staged) {
+        const read = readOf(staged, context, source);
+        if (!read) return;
+        reads.push(read);
+      }
       for (const row of rows) {
         if (!row.tool) continue;
         if (!row.turnId && !row.tool.itemId && row.tool.ok && row.tool.name.startsWith("notice:") && !row.tool.input && !row.tool.output) continue;
@@ -107,22 +128,35 @@ export function readRecovery(contextFor: (assignment: Assignment) => Context | u
         if (signal.aborted || !decision?.ok || decision.answers.choice !== "check" || decision.answers.pTop < 0.9 || decision.answers.margin < 0.6) return false;
       }
       for (let attempt = 0; ; attempt++) {
-        const info = await lstat(check.file).catch(() => undefined);
+        const info = await lstat(check.file, { bigint: true }).catch(() => undefined);
         if (info && !info.isFile()) return false;
-        if (info?.size) return !signal.aborted && current()?.key === check.key;
+        if (info?.size) {
+          const folder = dirname(check.file), directory = await lstat(folder, { bigint: true }).catch(() => undefined);
+          if (!directory?.isDirectory() || signal.aborted || current()?.key !== check.key) return false;
+          return () => unchanged(check.file, info) && unchanged(folder, directory);
+        }
         if (attempt >= 15 || signal.aborted) return false;
         await delay(1000, undefined, { signal });
       }
     },
-    verified(assignment: Assignment, result: HostTurnResult) {
-      const reads = inspect(assignment, result, "retry");
+    verified(assignment: Assignment, result: HostTurnResult, staged?: Tool, published = false) {
+      const reads = inspect(assignment, result, "retry", staged, published);
       const read = reads?.length === 1 && reads[0];
       if ((assignment.evidence?.toolCalls ?? 0) > 1) {
-        const first = inspect(assignment, { ok: true, text: assignment.result, evidence: assignment.evidence }, "first");
+        const first = inspect(assignment, { ok: true, text: assignment.result, evidence: assignment.evidence }, "first", undefined, published);
         if (!first?.slice(0, -1).every(prior => prior.value && (assignment.result.includes(prior.value) || result.text.includes(prior.value)))) return false;
       }
       return !!read && !!read.value && read.key === assignment.evidence?.pendingRead &&
         result.text.trim() !== assignment.result.trim() && result.text.includes(read.value);
+    },
+    published(assignment: Assignment) {
+      try {
+        const rows = contextFor(assignment)?.messages.filter(row => row.at >= assignment.startedAt! && row.requestMessageId === assignment.sourceMessageId);
+        const reply = rows?.findLast(row => row.role === "bot" && row.kind === "text");
+        if (!reply?.turnId || !reply.text || !rows?.some(row => row.turnId === reply.turnId && row.tool?.ok && row.tool.itemId)) return;
+        const result = { ok: true, text: reply.text, evidence: { toolCalls: 1, okToolCalls: 1 } };
+        if (this.verified(assignment, result, undefined, true)) return result;
+      } catch { return; }
     },
   };
 }

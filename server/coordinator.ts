@@ -139,7 +139,7 @@ export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
 
 /** `note` is `text` without the brief, for a room whose transcript already has the words; `restartNote` already leads `text`. */
 export interface ComposedTurn {
-  retryRead?: (result: HostTurnResult) => boolean;
+  retryRead?: (result: HostTurnResult, tool: NonNullable<import("./store.ts").Message["tool"]>) => boolean;
   text: string;
   note: string;
   restartNote: string;

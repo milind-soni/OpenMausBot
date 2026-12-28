@@ -52,16 +52,18 @@ queued ──admit──> running ──turn ends──> completed | failed | ca
 ### Missing inputs in direct chats
 
 On a local server, `OMB_RECOVER_READS` opts in a comma-separated list of bot IDs. By default no bot retries.
-For a direct Codex request with one failed `cat`, `head` or `tail` of an absolute path named in the request, the host
+For a direct Codex request with one failed `cat`, `head` or `tail` of a standalone absolute path in the request, the host
 can wait up to 15 seconds for a missing file in the working folder. Only a nonempty regular file qualifies.
 The same assignment gets at most one read-only turn with MCP and web search disabled. The command and folder must
-match and the new reply must contain the read result. The host withholds the retry reply and success event
-until that check passes. A missing result or interrupted retry ends in failure.
+match and the new reply must contain the read result. The host withholds tool previews, the retry reply and
+the success event until verification. It compares the file and folder identity and change times with those at
+readiness. This can reject unrelated folder changes. Codex still opens the path itself in its read-only sandbox.
 This check suits short literal reads. It cannot verify a summary or delivery to another person.
 
 On disk, pending reads use `running` with `restart: "rerun"` so older servers stop them as interrupted
 on rollback. A server that recognizes `pendingRead` restores the queued state only while the continuation
-is still present. Dispatch consumes it before starting the retry.
+is still present. Dispatch consumes it before starting the retry. After a crash the host can reconcile a
+saved reply with the matching read in the same turn and request. Without that evidence an interrupted retry fails.
 
 `OMB_RECOVER_READS_ADVICE=1` also considers a final missing input after successful reads of other requested files.
 The enabled decision helper gets a count and two flags, with a 2.5-second timeout. Only a strong recommendation

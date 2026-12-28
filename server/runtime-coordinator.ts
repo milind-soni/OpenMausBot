@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { ENGINE_RECOVERY, cleanExit } from "./host/engine-recovery.ts";
 import { READ_AGAIN } from "./host/read-recovery.ts";
+import type { Message } from "./store.ts";
 
 import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
 import { eventOrigin, OUTSIDE_EVENT, type WorkOrigin } from "./peer-provenance.ts";
@@ -225,6 +226,11 @@ export class RuntimeCoordinator implements Coordinator {
       } catch (error) {
         this.log(`delegations.json not imported: ${String(error)}`);
       }
+    }
+    if (this.readRecovery) for (const root of this.store.all({ nonTerminal: true, roots: true })) {
+      if (!root.evidence?.pendingRead || root.status !== "running" || root.executions !== 2) continue;
+      const saved = this.readRecovery.published(root);
+      if (saved) this.runtime.end(root.id, saved);
     }
     this.runtime.open();
   }
@@ -767,7 +773,8 @@ export class RuntimeCoordinator implements Coordinator {
 
   private async run(a: Assignment, input: RunInput, signal: AbortSignal): Promise<RunResult> {
     const retry = a.evidence?.pendingRead;
-    if (retry && (a.executions !== 2 || input.turn !== "continued" || !await this.readRecovery?.ready(a, signal) ||
+    const unchanged = retry && a.executions === 2 && input.turn === "continued" && await this.readRecovery?.ready(a, signal);
+    if (retry && (!unchanged ||
         signal.aborted || this.store.hasOtherRootInThreadSince(a.assignee.destination.threadId, a.createdAt, a.id) ||
         this.host.validate(view(a)) || this.host.levelOf(view(a)).level !== a.level)) {
       return { kind: "failed", outcome: "stalled", text: "The original read could not be safely resumed." };
@@ -804,10 +811,11 @@ export class RuntimeCoordinator implements Coordinator {
         : input.continuation ? `${continuationLine(input.continuation)}\n${input.envelope}` : input.envelope;
     const note = resumed || root ? body : envelopeNote(body);
     const evidence = (result: HostTurnResult) => result.evidence ? { evidence: result.evidence } : {};
-    const verified = (result: HostTurnResult) => !signal.aborted && !handoffQuestion(result) &&
-      this.readRecovery?.verified(a, result) === true && !this.store.hasOtherRootInThreadSince(node.threadId, a.createdAt, a.id);
+    const verified = (result: HostTurnResult, tool?: Message["tool"]) => !signal.aborted && !handoffQuestion(result) &&
+      this.readRecovery?.verified(a, result, tool) === true && !this.store.hasOtherRootInThreadSince(node.threadId, a.createdAt, a.id);
     const result = await this.host.run(node, resumed, signal,
-      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...(retry ? { retryRead: verified } : {}) });
+      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn,
+        ...(unchanged ? { retryRead: (result, tool) => unchanged() && verified(result, tool) } : {}) });
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
     if (retry && !verified(result)) {
       return { kind: "failed", outcome: "stalled", text: "The retry did not produce a verified read." };

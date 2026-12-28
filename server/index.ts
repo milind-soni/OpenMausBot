@@ -3806,7 +3806,7 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
     if (signal.aborted) { abort(); return; }
     void startTurn(bot.id, composed.text, {
       threadId: node.threadId, cardContinuation: true, continuesRun: composed.turn !== "first",
-      ...(composed.retryRead ? { retryRead: checkedReadEvents(text => composed.retryRead!({ ok: true, ...handoffReply(savedReplyText(text, bot.id)), evidence: turnEvidence(turnRows(node)) })), requestMessageId: node.sourceMessageId } : ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
+      ...(composed.retryRead ? { retryRead: checkedReadEvents((text, tool) => composed.retryRead!({ ok: true, ...handoffReply(savedReplyText(text, bot.id)), evidence: { toolCalls: 1 } }, tool)), requestMessageId: node.sourceMessageId } : ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
       ...(ownRequest ? {} : { origin: actingPeople.handedOrigin(node.origin ?? OUTSIDE, node.id) }),
       unattended: isUnattended(bot.id, node.threadId),
       coordination: { id: node.id, resumed: false, settle: finish },
