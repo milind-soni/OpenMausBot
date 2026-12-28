@@ -53,3 +53,7 @@ export function untriedBackups(backups: Backup[], current: Backup, attempted: Ba
 export function recoveryAttempts(previous: Backup[] = [], failed: Backup, selected: Backup): Backup[] {
   return [...previous, failed, selected];
 }
+
+export function waitForStartupAck(backups: Backup[], current: Backup, attempted?: Backup[]): boolean {
+  return attempted?.length ? untriedBackups(backups, current, attempted).length > 0 : backups.length > 0;
+}
