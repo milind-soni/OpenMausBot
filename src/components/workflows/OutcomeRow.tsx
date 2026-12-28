@@ -1,3 +1,4 @@
+import {ResultSources} from "./JobMemory";
 import { TeachResult } from "./TeachResult";
 import { ResultEvidence } from "./ResultEvidence";
 import { useEffect, useRef, useState } from "react";
@@ -73,6 +74,7 @@ function Review({origin,runId}:Props) {
       <button type="button" className={option} disabled={busy} onClick={()=>void send("accepted")}>{t("workflow.useful")}</button>
       <button type="button" className={option} disabled={busy} onClick={()=>void send("changes")}>{t("workflow.changes")}</button>
     </> : <button type="button" className={option} disabled={busy} onClick={()=>void send("reversed")}>{t("workflow.undo")}</button>)}
+    {view && <ResultSources id={view.id}/>}
     {view && result?.evidence && <ResultEvidence key={result.id} workflowId={view.id} resultId={result.id} />}
     {work && view?.results.slice(1).map(row=>row.evidence && <div key={row.id} className="flex w-full flex-wrap items-center gap-1">
       <time>{new Date(row.at).toLocaleString(intlLocale())}</time><ResultEvidence workflowId={view.id} resultId={row.id}/>

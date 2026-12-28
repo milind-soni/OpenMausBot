@@ -70,3 +70,18 @@ it("never labels room notes as private",async()=>{
   expect(node.textContent).toContain("Shared with this room");
   expect(node.textContent).not.toContain("Private note");
 });
+
+it("rechecks a choice before use and clears both values on a stale answer",async()=>{
+  const field={field:"price",version:"ver",status:"disputed",canEdit:true,steps:["quote"],
+    candidates:[{value:"USD 10",id:"a",revision:"rev",source:"Orders"},{value:"EUR 10",id:"b",revision:"r2",source:"Billing"}]};
+  await show();
+  api.mockResolvedValueOnce({...context,authorities:[field]});
+  await click("Search");
+  await click("USD 10");
+  api.mockRejectedValueOnce({status:409});
+  await click("Use once");
+  expect(api.mock.calls[3]?.[0]).toBe("/api/workflows/one/resolve-source");
+  expect(JSON.parse(api.mock.calls[3]![1].body)).toMatchObject({expectedRevision:3,input:{id:"a",revision:"rev",scope:"once",version:"ver"}});
+  expect(node.textContent).not.toContain("USD 10");
+  expect(node.textContent).not.toContain("EUR 10");
+});

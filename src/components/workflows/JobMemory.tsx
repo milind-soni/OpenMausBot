@@ -1,7 +1,8 @@
+import {SourceChoice} from "./SourceChoice";
 import {listenLiveFrames} from "@/lib/live-events";
 import {JobSource} from "./JobSource";
 import {useEffect,useRef,useState} from "react";
-import type {JobChoice,JobContext,JobFact,JobMemoryChange} from "../../../shared/workflows";
+import type {JobChoice,JobContext,JobFact,JobMemoryChange,SourceChange} from "../../../shared/workflows";
 import {intlLocale,t} from "@/lib/i18n";
 import {api} from "@/state/api";
 import {workflowPost} from "@/lib/workflows";
@@ -16,7 +17,10 @@ export function JobMemory(target:Target & {reload?:()=>void}){
   const query=new URLSearchParams(filter).toString();
   return <Panel key={query} query={query} reload={target.reload}/>;
 }
-function Panel({query,reload}:{query:string;reload?:()=>void}){
+export function ResultSources({id}:{id:string}){
+  return <Panel key={id} direct={id} query=""/>;
+}
+function Panel({query,reload,direct}:{direct?:string;query:string;reload?:()=>void}){
   const [jobs,setJobs]=useState<JobChoice[]>();
   const [job,setJob]=useState<JobContext>();
   const [search,setSearch]=useState("");
@@ -48,7 +52,7 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
     window.addEventListener("focus",recheck);
     return ()=>{window.clearInterval(timer);window.removeEventListener("focus",recheck)};
   },[job,submitted]);
-  async function show(id?:string,term="",change?:JobMemoryChange){
+  async function show(id?:string,term="",change?:JobMemoryChange|SourceChange){
     const token=++seq.current;
     setBusy(true);setError(false);setJob(undefined);setJobs(undefined);
     try{
@@ -59,7 +63,8 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
       }
       const path="/"+encodeURIComponent(id);
       if(change && job){
-        await workflowPost(path+"/change-memory",{input:change,expectedRevision:job.revision,requestId:crypto.randomUUID()});
+        const suffix="field" in change?(change.action==="clear"?"/clear-source":"/resolve-source"):"/change-memory";
+        await workflowPost(path+suffix,{input:change,expectedRevision:job.revision,requestId:crypto.randomUUID()});
         reload?.();
         if(token!==seq.current)return;
       }
@@ -68,8 +73,8 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
     }catch{if(token===seq.current)setError(true)}
     finally{if(token===seq.current)setBusy(false)}
   }
-  if(!jobs && !job && !busy && !error) return <button type="button" className={button+" self-start text-ink-secondary"} onClick={()=>void show()}>{t("job.open")}</button>;
-  const empty=job && !job.always.length && !job.lessons.length && !job.previous.length;
+  if(!jobs && !job && !busy && !error) return <button type="button" className={button+" self-start text-ink-secondary"} onClick={()=>void show(direct)}>{t(direct?"source.open":"job.open")}</button>;
+  const empty=job && !job.authorities?.length && !job.always.length && !job.lessons.length && !job.previous.length;
   const fact=(item:JobFact)=><Fact shared={job?.audience.kind==="room"} key={item.id+item.revision} item={item} change={change=>void show(job!.id,submitted,change)}/>;
   return <section className="grid min-w-0 gap-2 text-[13px] text-ink-secondary [overflow-wrap:anywhere]" aria-busy={busy}>
     <div className="flex flex-wrap items-center justify-between"><strong className="text-ink">{job?.title??t("job.choose")}</strong>
@@ -81,13 +86,18 @@ function Panel({query,reload}:{query:string;reload?:()=>void}){
       <button type="button" className={button} onClick={()=>void show(choice.id)}>{choice.title}</button>
       <span>{t(choice.audience.kind==="private"?"job.private":choice.audience.kind==="department"?"job.department":"job.room")}</span>
     </div>)}
-    {job && <>
+    {direct && job && <>
+      {job.authorities?.map(data=><SourceChoice key={data.field+data.version} data={data} change={value=>void show(job.id,"",value)}/>)}
+      {!job.authorities?.length && <p>{t("source.hint")}</p>}
+    </>}
+    {!direct && job && <>
       <JobSource job={job}/>
       <button type="button" className={button+" justify-self-start"} onClick={()=>void show()}>{t("job.choose")}</button>
       <div className="flex gap-1"><input aria-label={t("job.prompt")} className={field} placeholder={t("job.prompt")} value={search}
         maxLength={100} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();void show(job.id,search)}}}/>
         <button className={button} type="button" onClick={()=>void show(job.id,search)}>{t("job.search")}</button>
       </div>
+      {job.authorities?.map(data=><SourceChoice key={data.field+data.version} data={data} change={value=>void show(job.id,submitted,value)}/>)}
       {job.memoryOff && <p>{t("job.off")}</p>}
       {empty && <p>{t(submitted?"job.noMatches":"job.empty")}</p>}
       {!!job.always.length && <><h4 className="font-medium text-ink">{t("job.always")}</h4>{job.always.map(fact)}</>}
