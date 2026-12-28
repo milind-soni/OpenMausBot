@@ -758,7 +758,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
 
   // Simple on desktop: one round monitor button beside the model (Watch while a screen is live, this toggle otherwise).
   const simpleDesktop = !advanced && !phone, welcome = useChatWelcome(bot, messages, simpleDesktop && mayWrite && !inForkPanel && !shell), headerFade = useHeaderFade(scrollRef, simpleDesktop && !inForkPanel, bot.threadId, following && Boolean(bot.busy));
-  const computerButton = !phoneMenu && <button
+  const computerButton = !phoneMenu && !inForkPanel && <button
     data-tour="computer"
     onClick={(event) => { if (!state.computerOpen) rememberComputerPanelOpen({ botId: bot.id, opener: event.currentTarget, tabs: event.detail === 0 }); dispatch({ type: "toggleComputer" }); }}
     className={cn(

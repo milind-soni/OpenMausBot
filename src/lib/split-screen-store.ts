@@ -28,6 +28,7 @@ type MessageListener = (event: MessageEvent) => void;
 
 const listeners = new Set<() => void>();
 const messageListeners = new Map<string, Set<MessageListener>>();
+const paneMessages = new Map<string, readonly Message[]>();
 let current: SplitScreenSnapshot = { left: null, right: null };
 let returnFocusEl: HTMLElement | null = null;
 
@@ -128,6 +129,15 @@ export function emitSplitScreenMessage(threadId: string, message: Message, patch
   const set = messageListeners.get(threadId);
   if (!set) return;
   for (const listener of set) listener({ kind: "message", threadId, message, patch });
+}
+
+export function setSplitScreenMessages(threadId: string, messages: readonly Message[] | null): void {
+  if (messages === null) paneMessages.delete(threadId);
+  else paneMessages.set(threadId, messages);
+}
+
+export function getSplitScreenMessages(threadId: string): readonly Message[] | undefined {
+  return paneMessages.get(threadId);
 }
 
 export function emitSplitScreenActive(threadId: string, activeLeafId: string): void {

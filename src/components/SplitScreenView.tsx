@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { listenLiveFrames } from "@/lib/live-events";
 import { groupDisplayName } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
-import { subscribeSplitScreenThread, useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
+import { setSplitScreenMessages, subscribeSplitScreenThread, useSplitScreenStore, type SplitScreenThread } from "@/lib/split-screen-store";
 import { TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { threadPagesNewestFirst } from "@/state/message-history";
 import { isNewChatThread } from "@/state/new-chat";
@@ -171,6 +171,14 @@ function usePaneMessages(threadId: string, retryKey: number): PaneState {
       unsubscribe();
     };
   }, [threadId, retryKey, reloadKey]);
+
+  useEffect(() => {
+    if (state.threadId === threadId) setSplitScreenMessages(threadId, state.messages);
+  }, [threadId, state.threadId, state.messages]);
+
+  useEffect(() => () => {
+    setSplitScreenMessages(threadId, null);
+  }, [threadId]);
 
   return state;
 }

@@ -1,5 +1,5 @@
 import { sendEdit } from "./send-edit";
-import { emitSplitScreenActive, emitSplitScreenMessage, useSplitScreenStore } from "@/lib/split-screen-store";
+import { emitSplitScreenActive, emitSplitScreenMessage, getSplitScreenMessages, useSplitScreenStore } from "@/lib/split-screen-store";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, saveSettings, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
@@ -802,13 +802,14 @@ function patchGroupCard(state: AppState, groupId: string, messageId: string, pat
   };
 }
 
-function cardMessages(state: AppState, botId: string, groupId?: string, threadId?: string): Message[] | undefined {
+function cardMessages(state: AppState, botId: string, groupId?: string, threadId?: string): readonly Message[] | undefined {
   const panel = state.forkPanel;
   if (threadId && panel?.threadId === threadId && panel.kind === (groupId ? "group" : "bot") && panel.ownerId === (groupId ?? botId)) {
     return panel.messages;
   }
   const host = groupId ? state.groups.find((group) => group.id === groupId) : state.bots.find((bot) => bot.id === botId);
-  return !threadId || host?.threadId === threadId ? host?.messages : undefined;
+  if (!threadId || host?.threadId === threadId) return host?.messages;
+  return getSplitScreenMessages(threadId);
 }
 
 function patchThreadCard(state: AppState, action: { botId: string; messageId: string; threadId?: string; groupId?: string }, patch: Partial<OptionCardData>): AppState {
@@ -2066,6 +2067,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         : stateRef.current.bots.find((b) => b.id === action.botId);
       return { host, card: cardMessages(stateRef.current, action.botId, action.groupId, action.threadId)?.find((m) => m.id === action.messageId)?.card, inRoom: !!action.groupId };
     };
+    const emitSplitCardPatch = (threadId: string | undefined, messageId: string, patch: Partial<OptionCardData>) => {
+      if (!threadId) return;
+      const existing = getSplitScreenMessages(threadId)?.find((m) => m.id === messageId);
+      if (!existing?.card) return;
+      emitSplitScreenMessage(threadId, { ...existing, card: { ...existing.card, ...patch } }, true);
+    };
     const persistCard = (botId: string, messageId: string, patch: Partial<OptionCardData>, threadId?: string) => {
       serverFetch(`/api/bots/${botId}/cards/${messageId}`, {
         method: "PATCH",
@@ -2378,6 +2385,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "answerCard": {
           const { host, card, inRoom } = cardTarget(action);
+          emitSplitCardPatch(action.threadId, action.messageId, {
+            answered: action.answer,
+            ...(card?.requestId ? { pendingAnswer: action.answer } : inRoom ? {} : { dismissed: true }),
+          });
           void waitForExecutionSettings(executionBotsBeforeAction, action.threadId)
             .then(async () => {
               if (card?.requestId && host) {
@@ -2404,6 +2415,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             })
             .catch((error) => {
               if (card?.requestId && host) {
+                emitSplitCardPatch(action.threadId, action.messageId, { answered: undefined, pendingAnswer: undefined });
                 rawDispatch({ type: "answerCardFailed", botId: action.botId, messageId: action.messageId, answer: action.answer, threadId: action.threadId, groupId: action.groupId });
               }
               showError(error);
@@ -2412,6 +2424,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "dismissCard": {
           const { host, card, inRoom } = cardTarget(action);
+          emitSplitCardPatch(action.threadId, action.messageId, { dismissed: true });
           if (card?.requestId && host) {
             api(`/api/threads/${action.threadId ?? host.threadId}/respond`, {
               method: "POST",
