@@ -332,8 +332,7 @@ const appConfigSchema = z.object({
   rooms: roomConfigSchema.optional(),
   mcp: mcpConfigSchema.optional(),
   context: z.object({
-    compactAt: z.number().positive().max(10_000_000).optional(),
-    summaryTimeoutMs: z.number().int().min(1).max(1_800_000).optional(),
+    compactAt: z.number().positive().max(10_000_000).optional(), summaryTimeoutMs: z.number().int().min(1).max(1_800_000).optional(),
     autoCompact: z.boolean().optional(),
   }).extend(roomContextSettings).extend(replaySettings).optional(),
   /** Memory upkeep timing, for bots with Memory upkeep switched on. */

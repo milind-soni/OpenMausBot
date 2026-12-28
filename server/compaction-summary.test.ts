@@ -102,6 +102,7 @@ it("aborts a timed-out helper and uses the labelled deterministic fallback", asy
   }));
   expect(await draftSummary(history, { signal: new AbortController().signal, generateText, timeoutMs: 20 })).toBe(deterministicSummary(history));
   expect(generateText.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+  expect(generateText.mock.calls[0]![1], "or the engine stops at its own limit first").toMatchObject({ timeoutMs: 20 });
 });
 
 it("Stop prevents a late helper result from being committed, even if it ignores cancellation", async () => {
