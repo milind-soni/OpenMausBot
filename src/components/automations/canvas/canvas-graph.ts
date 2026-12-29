@@ -38,19 +38,33 @@ function botState(run: RoutineRun): StepState {
   return BOT_STATE[run.status];
 }
 
-/** What one run did at each step. A run that never started leaves the bot and its results untouched; a report that is
- * still waiting for a turn in its chat to end counts as running; a report posted to its chat counts as delivered even
- * when the run failed, and a failed run with no report delivered nothing. */
+/** Its check found nothing new, so the run ended before its bot started. */
+export const endedAtCheck = (run: RoutineRun): boolean => run.status === "completed" && run.report?.state === "quiet" && !run.threadId;
+
+/** Its reply is meant for another chat than the conversation it worked in; the brief keeps no report of what it took. */
+const reportsElsewhere = (run: RoutineRun): boolean =>
+  run.target === "bot" && run.deliver !== "brief" && run.resultsThreadId !== undefined && run.resultsThreadId !== run.threadId;
+
+/** A report still waiting for a turn in its chat to end counts as running, and one posted there as delivered even when
+ * the run failed. A failed run with no report delivered nothing. A reply meant for another chat, with no report of
+ * reaching it, claims nothing. */
+function resultState(run: RoutineRun, bot: StepState): StepState | undefined {
+  if (run.report?.state === "pending") return "running";
+  if (run.report?.state === "posted") return "done";
+  if (bot === "failed" || bot === "skipped") return "skipped";
+  if (bot !== "done" && bot !== "partial") return undefined;
+  return run.report || !reportsElsewhere(run) ? "done" : undefined;
+}
+
+/** What one run did at each step. A run that never started, or that its check ended, leaves the bot and its results
+ * untouched. */
 export function runStates(run: RoutineRun | undefined): Partial<Record<StepId, StepState>> {
   if (!run) return {};
-  const bot = botState(run);
   if (run.status === "queued") return { trigger: "waiting" };
   if (run.status === "missed") return { trigger: "skipped" };
-  const result: StepState | undefined = run.report?.state === "pending" ? "running"
-    : run.report?.state === "posted" ? "done"
-      : bot === "failed" || bot === "skipped" ? "skipped"
-        : run.report || bot === "done" || bot === "partial" ? "done"
-          : undefined;
+  if (endedAtCheck(run)) return { trigger: "done" };
+  const bot = botState(run);
+  const result = resultState(run, bot);
   return { trigger: "done", bot, ...(result ? { result } : {}) };
 }
 

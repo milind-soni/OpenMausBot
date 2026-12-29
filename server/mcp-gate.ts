@@ -12,6 +12,7 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarg
 import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
 import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured } from "./mcp-trim.ts";
+import { joinPrivateValue, readPrivateConfig } from "./mcp-private-config.ts";
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
@@ -31,12 +32,12 @@ function gateEnvironment(): NodeJS.ProcessEnv {
   try {
     const key = process.argv[3];
     if (process.argv.length !== 4 || process.argv[2] !== "--config-env" || !key || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(key)) throw new Error();
-    const value = JSON.parse(process.env[key] ?? "");
+    const value = readPrivateConfig(process.env[key]) as Record<string, unknown> | null;
     if (!value || typeof value !== "object" || Array.isArray(value)
       || !["OMB_GATE_NAME", "OMB_GATE_UPSTREAM"].every(name => typeof value[name] === "string")
       || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_SEARCH !== "string")
       || !Object.entries(value).every(([name, setting]) => GATE_ENV_KEYS.includes(name) && typeof setting === "string")) throw new Error();
-    return value;
+    return value as Record<string, string>;
   } catch {
     process.stderr.write("mcp-gate: invalid private configuration\n"); process.exit(1);
   }
@@ -97,7 +98,7 @@ interface Upstream {
 function upstreamSpec(): Upstream {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(gateEnv.OMB_GATE_UPSTREAM ?? "");
+    parsed = JSON.parse(joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM"));
   } catch {
     fail("OMB_GATE_UPSTREAM is not valid JSON");
   }
@@ -455,7 +456,7 @@ function fromClient(line: string) {
 // MCP app's view needs the live handshake, so those always wait for it.
 const front = createListFront({ file: observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
   toClient: (line) => process.stdout.write(`${line}\n`), toServer: fromClient, onListed: () => noteToolsListed(NAME),
-  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: gateEnv.OMB_GATE_UPSTREAM }) });
+  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM") }) });
 function out(line: string): void { front.fromServer(line); }
 
 function fromUpstream(line: string): void {
@@ -598,7 +599,9 @@ const upstream: GateUpstream = builtin
       process.stdin.pause();
     },
   })
-  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit });
+  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit })
+    // node throws some refusals instead of reporting them on the child, such as an argument longer than the system allows.
+    .catch((error) => fail(`could not start ${spec.command}: ${String(error)}`));
 
 process.on("SIGTERM", () => leave(0));
 process.on("SIGINT", () => leave(0));

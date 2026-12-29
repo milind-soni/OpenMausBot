@@ -30,6 +30,30 @@ export function reopenForAsk(bot: BotRecord, task: TaskRecord, at: number): void
   bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
 }
 
+export function clearSurfaces(tasks: readonly TaskRecord[]): void {
+  for (const task of tasks) {
+    task.surface = undefined;
+    task.surfaceSource = undefined;
+  }
+}
+
+export function titleFromFirstMessage(task: TaskRecord, title: string): void {
+  task.title = title;
+  Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
+}
+
+export type ReadCursor = Pick<TaskRecord, "lastReadMessageId">;
+
+/** Reading a conversation also ends the mark a person made to keep it unread. */
+export function readUpTo(bot: BotRecord, tasks: readonly TaskRecord[], cursors: ReadonlyMap<string, ReadCursor>): void {
+  for (const task of tasks) {
+    Object.assign(task, cursors.get(task.threadId));
+    task.unread = false;
+    delete task.heldUnread;
+  }
+  bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
+}
+
 export function unreadTargetTask(bot: BotRecord, active: TaskRecord | undefined, unread: boolean | undefined): TaskRecord | undefined {
   if (unread !== true) return active && !active.routineRunId ? active : undefined;
   if (active && !active.routineRunId && active.archivedAt === undefined) return active;

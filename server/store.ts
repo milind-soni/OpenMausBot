@@ -43,7 +43,7 @@ import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sha
 import { isLinearPath, ThreadCache, type ThreadState } from "./thread-cache.ts"; import { openCardPath, type JudgedRow } from "./open-card-path.ts"; import { branchEnd, type BranchEnd } from "./branch-end.ts";
 import { lastMessageId, messagesBefore, newestMessageId } from "./thread-history.ts";
 import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
-import { buildTask, newTaskIdentity, reopenForAsk, taskCountsAsBotUnread, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
+import { buildTask, clearSurfaces, newTaskIdentity, readUpTo, reopenForAsk, taskCountsAsBotUnread, threadTitleFrom, titleFromFirstMessage, type ReadCursor, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
 import { repairLegacyWorkThreads } from "./legacy-work-threads.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts";
 import { branchLeafFrom, branchPath } from "../shared/conversation-branch.ts";
@@ -1993,16 +1993,19 @@ export class Store {
     return this.patchTask(botId, threadId, { link: url, linkAuto: true });
   }
 
+  /** Marks these conversations read, each up to its cursor, in one save: all of them or, when it fails, none. */
+  readThreads(botId: string, cursors: ReadonlyMap<string, ReadCursor>): void {
+    const bot = this.own(botId), read = bot?.tasks?.filter((task) => cursors.has(task.threadId)) ?? [];
+    if (!bot || !read.length) return;
+    this.commitBotChange(bot, "the read marks", threadsChanged(read), () => readUpTo(bot, read, cursors));
+    this.emit({ type: "bot", botId, ...(read.length === 1 ? { threadId: read[0]!.threadId } : { threadIds: read.map((task) => task.threadId) }) });
+  }
+
   clearAutoSurfacePins(botId: string, destination: Destination): number {
     const bot = this.own(botId);
     const stale = bot?.tasks?.filter((task) => task.surface !== undefined && task.surfaceSource === "auto" && task.surface !== destination) ?? [];
     if (!bot || !stale.length) return 0;
-    this.commitBotChange(bot, "the threads' destinations", threadsChanged(stale), () => {
-      for (const task of stale) {
-        task.surface = undefined;
-        task.surfaceSource = undefined;
-      }
-    });
+    this.commitBotChange(bot, "the threads' destinations", threadsChanged(stale), () => clearSurfaces(stale));
     this.emit({ type: "bot", botId, threadIds: stale.map((task) => task.threadId) });
     return stale.length;
   }
@@ -2168,10 +2171,7 @@ export class Store {
     const bot = this.own(botId), title = titleFromMessage(text);
     const task = threadId ? this.taskByThread(botId, threadId) : this.activeTask(botId);
     if (!bot || !task || task.titleMode === "manual" || task.titleFromFirstMessage || (task.title !== UNTITLED_TASK && task.title !== UNTITLED_THREAD) || title === UNTITLED_TASK) return null;
-    this.commitBotChange(bot, "the thread's title", threadChanged(task), () => {
-      task.title = title;
-      Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
-    }, undefined, true);
+    this.commitBotChange(bot, "the thread's title", threadChanged(task), () => titleFromFirstMessage(task, title), undefined, true);
     this.emit({ type: "bot", botId, threadIds: [task.threadId] });
     return task;
   }
