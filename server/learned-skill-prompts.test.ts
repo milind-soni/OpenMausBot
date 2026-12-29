@@ -13,6 +13,9 @@ describe("a lasting rule for how to do a kind of task", () => {
   it("is written to that task's skill in the same turn, in the person's own words", () => {
     for (const prompt of [LEARN_RULES_PROMPT, LEARN_PROMPT]) {
       expect(prompt).toContain(TASK_RULES_PROMPT);
+      expect(prompt).toContain("remember a task rule for future chats counts even when they only want an acknowledgment");
+      expect(prompt).toContain("Check the save result before confirming. If the change is pending or failed, say so.");
+      expect(prompt).toContain("replace the superseded rule and keep the rest");
       expect(prompt).toContain("Change your own learned skills whenever the person corrects or extends how their task is done; change an imported, library or shared skill only when the user explicitly asks to revise that exact name.");
       expect(prompt).not.toContain("Create new skills; update an existing learned skill only when");
     }
