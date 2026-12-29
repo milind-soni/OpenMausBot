@@ -1253,9 +1253,10 @@ describe("createOpenAIChatRuntime transient retries", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   });
 
-  it("keeps an exhausted quota terminal even with a 429 inside the reply", async () => {
+  it.each(["", "The upstream service rejected this request. ".repeat(5)])("keeps an exhausted quota terminal even with a 429 inside the reply (%#)", async (prefix) => {
     let requests = 0;
-    const limited = 'data: {"error":{"code":429,"message":"You exceeded your current quota."}}\n\n';
+    const error = { code: 429, message: prefix + "You exceeded your current quota." };
+    const limited = `data: ${JSON.stringify({ error })}\n\n`;
     const events = await runRetryTurn(() => ++requests === 1 ? sse(limited) : answer());
     expect(requests).toBe(1);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
