@@ -3,8 +3,8 @@
 // anything is copied, so what the bot has here wins over what the line kept, and is made live there at the switch, once
 // this computer is frozen: the bot is never live in both places, nor left live in neither.
 //
-// Only a line that says the bot is here, of a bot that is live here, is this move's: one that names this computer, or a
-// server of the person's own the bot came here from, by this computer's own record of its arrival. Until the switch,
+// Only a line that says the bot is here, of a bot that is live here, is this move's: one that names this computer, or
+// another place of the person's own the bot came here from, by this computer's own record of its arrival. Until the switch,
 // letting go of it leaves the line it was.
 const ID = /^[\w-]{1,128}$/u, SERVER = /^place-s[0-9a-f]{8}$/u;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -58,7 +58,7 @@ export function createLines({ local, installation, session }) {
       let held = kept.filter((line) => live(line.id));
       for (const { id, movedTo: { team } } of lines) {
         if (!live(id)) continue;
-        if (SERVER.test(team.id) ? (await local.call("GET", route(id))).body?.arrived?.from?.id !== team.id : team.id !== `computer-${mine}`) continue;
+        if (team.id !== `computer-${mine}` && (await local.call("GET", route(id))).body?.arrived?.from?.id !== team.id) continue;
         held.push({ id, team: { id: team.id, name: String(team.name ?? "").trim().slice(0, 80) || "this computer" }, ...(late ? { late: true } : {}) });
       }
       keep(held);

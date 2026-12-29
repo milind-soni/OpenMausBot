@@ -162,6 +162,7 @@
   "src/mascot-preview.tsx",
   "src/media-cards-preview.tsx",
   "src/meeting-preview.tsx",
+  "src/move-ask-preview.tsx",
   "src/move-preview.tsx",
   "src/onboarding-preview.tsx",
   "src/one-home-preview.tsx",
