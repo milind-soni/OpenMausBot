@@ -28,6 +28,7 @@ afterEach(() => {
 });
 
 function pendingUpload() {
+  vi.spyOn(crypto, "randomUUID").mockReturnValue("abc12345-1111-2222-3333-abcdef123456");
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {

@@ -77,7 +77,13 @@ export function createPostiz(deps: PostizDeps) {
     try {
       const servers = { ...deps.cfg().mcpServers };
       const before = entry();
-      if (next) servers[POSTIZ_SERVER] = next; else delete servers[POSTIZ_SERVER];
+      if (next) {
+        servers[POSTIZ_SERVER] = {
+          ...next,
+          ...(before?.optIn ? { optIn: true } : {}),
+          ...(before?.accessPending ? { accessPending: true, enabled: false } : {}),
+        };
+      } else delete servers[POSTIZ_SERVER];
       deps.persistMcpServers(servers);
       if (next && before === undefined && deps.team.team && !deps.team.scopes.recorded("mcp", POSTIZ_SERVER)) deps.team.scopes.set("mcp", POSTIZ_SERVER, "team");
       // A sign-in belongs to one address.

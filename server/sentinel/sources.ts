@@ -1,6 +1,6 @@
 // SQLite opens read-only, never `immutable`: both databases run in WAL mode and recent rows live in the -wal file,
 // which immutable skips. Handles close after each short query so a scan never blocks the app's checkpoint.
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -97,7 +97,8 @@ function withoutNames(text: string, names: string[]): string {
 }
 
 export interface LogOffset {
-  ino: number;
+  /** Every digit of the file's id on its disk. A number was saved by an earlier version. */
+  ino: string | number;
   offset: number;
   /** Newest createdAt already read, so a log rewritten through a rename is not read twice. */
   hwm: number;
@@ -154,8 +155,10 @@ export function readLogTail(file: string, previous: LogOffset | undefined): { li
     return null;
   }
   try {
-    const { size, ino } = statSync(file);
-    const continues = previous !== undefined && previous.ino === ino && previous.offset <= size;
+    const stat = fstatSync(fd, { bigint: true });
+    const size = Number(stat.size), ino = String(stat.ino);
+    const sameFile = previous !== undefined && (typeof previous.ino === "number" ? previous.ino === Number(stat.ino) : previous.ino === ino);
+    const continues = sameFile && previous.offset <= size;
     const start = continues ? previous.offset : previous ? 0 : Math.max(0, size - FIRST_READ_BYTES);
     // a rewritten file starts over at 0; its kept tail was read before
     const skipThrough = continues ? -Infinity : previous?.hwm ?? -Infinity;

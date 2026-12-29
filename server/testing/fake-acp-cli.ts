@@ -933,6 +933,7 @@ function playReasoningTurn() {
 }
 
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => {
   buf += c;
   let nl;
