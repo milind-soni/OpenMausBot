@@ -41,7 +41,7 @@ import type { BotRecord, Message, Store } from "../store.ts";
 import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import {
-  readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
+  readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillDir, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
   type WorkspaceSkillBot,
 } from "../workspace-skills.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
@@ -206,7 +206,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
         if (dirname(folder) === library) roots.add(folder);
       }
     }
-    for (const skill of workspaceSkillsForBot(wsBot(bot), new Set(resolved.map((skill) => skill.name)))) roots.add(skill.folder);
+    // Only skills stored by Skill Finder: a linked folder can be a shared directory (a bare script's folder is its parent),
+    // and mounting that would show the bot everything else in it.
+    for (const skill of workspaceSkillsForBot(wsBot(bot), new Set(resolved.map((skill) => skill.name)))) {
+      if (skill.folder === workspaceSkillDir(skill.name)) roots.add(skill.folder);
+    }
     const list = [...roots].sort();
     return list.length ? { skillReadRoots: list } : {};
   };
