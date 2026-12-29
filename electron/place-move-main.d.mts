@@ -31,7 +31,7 @@ export function installPlaceMove(deps: {
   ownPlaces(): { places(): any[] | null; place(key: string): any | null; knows(key: string): boolean; look?(): void } | null;
   cloud?(): { origin: string; open(): Promise<any>; done?(): void } | null;
   arrived?(botId: string, fromKey: string): void;
-  toCloud?: { has(botId: string): boolean; leave(botId: string): void };
+  toCloud?: { has(botId: string): boolean; leave(botId: string): void; settle?(): Promise<void> };
   installation(): Promise<string | null>;
   journal: Store;
   sendState(file: string): Store;

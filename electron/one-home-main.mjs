@@ -293,7 +293,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
-    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.leave([botId]) },
+    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.leave([botId]), settle: () => botMove.settle() },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) pageOf(win)?.send?.("place-move:changed"); } });

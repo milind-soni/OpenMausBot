@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import nativeText from "./native-text.cjs";
-import { createTeamMove, ownHold, parseTeamMoves } from "./team-move.mjs";
+import { createTeamMove, ownHold, parseTeamMoves, RETRY_MS } from "./team-move.mjs";
 import { QUEUE_POLL_MS, switchOn } from "./one-home.mjs";
 
 export const MY_CLOUD = Object.freeze({ id: "my-cloud", name: "My Cloud" });
@@ -23,7 +23,8 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  * @param {{
  *   journal: { read(): unknown, write(value: unknown): void },
  *   local: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> },
- *   send: { move(options: { final?: boolean, scope: string }): Promise<unknown>, check(options: { scope: string }): Promise<{ ok: boolean }> },
+ *   send: { move(options: { final?: boolean, scope: string }): Promise<unknown>, check(options: { scope: string }): Promise<{ ok: boolean }>,
+ *     halfway?(): Record<string, { team?: string, line?: true }>, settled?(ids: string[]): void, leaveLines?(ids: string[], mine: { id: string, name: string }): Promise<string[]> },
  *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> }>,
  *   lease?: { take(): Promise<null | { name: string }>, release(): Promise<void> },
  *   ready(): boolean,
@@ -38,7 +39,8 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  *   t?(key: string, params?: Record<string, string | number>): string,
  *   elsewhere?: { going(botId: string): unknown, leave(botId: string): void },
  * }} deps `elsewhere`: the moves of one bot to another place: whether one has this bot now, and letting go of one that
- * stopped. `ready`: My Cloud is there to move to. `lease`: one computer at a time runs the heavy part of a move there.
+ * stopped. `send.halfway`: the copies a move here made on My Cloud that have not arrived (cloud-send-halfway.mjs).
+ * `ready`: My Cloud is there to move to. `lease`: one computer at a time runs the heavy part of a move there.
  * `installation`: this computer as My Cloud names it, so a bot that came back from My Cloud goes there again onto the line
  * it left, held as coming back and made live at the switch, never live in neither place.
  */
@@ -97,6 +99,36 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     const ids = moves().filter((move) => move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id));
     if (ids.length) leave(await gone(ids));
   }
+  const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
+  /** What a move that stopped had made on My Cloud becomes this computer's line there, now or, when My Cloud does not
+   * answer, at a later look, also after a restart. Never of a bot on its way (its move waits for this to end before it
+   * holds anything there), one that arrived, or one that is no longer on this computer: that copy may be all there is. */
+  let settling = null, settleLater = null, missed = 0, closed = false;
+  async function settleOnce() {
+    const marks = send.halfway?.() ?? {}, ids = Object.keys(marks);
+    if (!ids.length) return;
+    const lastOf = (id) => moves().findLast((move) => list(move.bots).some((bot) => bot.id === id));
+    const listed = await local.call("GET", "/api/bots?messages=0");
+    if (!listed.ok) throw new Error("OpenMausBot on this computer did not answer.");
+    const here = new Map(list(listed.body?.bots).map((bot) => [bot?.id, bot]));
+    const over = ids.filter((id) => lastOf(id)?.phase === "done" || !here.has(id) || (here.get(id).movedTo?.team?.id === MY_CLOUD.id && here.get(id).movedTo.state === "moved"));
+    if (over.length) send.settled(over);
+    const left = ids.filter((id) => !over.includes(id) && !marks[id].line && !(lastOf(id) && !lastOf(id).stopped));
+    if (!left.length || !ready()) return;
+    const ours = await team();
+    if (!ours) throw new Error("this computer has no name for My Cloud yet");
+    const waiting = await send.leaveLines(left, { id: ours, name: await label() });
+    if (waiting.length) throw new Error(`${waiting.length} not taken yet`);
+  }
+  function settle() {
+    return settling ??= settleOnce().then(() => { missed = 0; }, (error) => {
+      log(`bot move: what a stopped move left on My Cloud is seen to later (${error?.message ?? error})`);
+      if (closed || settleLater) return;
+      const again = () => { settleLater = null; void settle(); }, ms = RETRY_MS[Math.min(missed++, RETRY_MS.length - 1)];
+      if (timers) settleLater = timers.set(again, ms);
+      else { settleLater = setTimeout(again, ms); settleLater.unref?.(); }
+    }).finally(() => { settling = null; });
+  }
   /** My Cloud reaches the folders of the bots that moved through this computer; while lending can't take them yet, a later look does. */
   let lending = false;
   async function lendWaiting() {
@@ -134,18 +166,23 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
           note(move.bot.id, { codeError: said, projects: { ...projects, [botId]: { ...projects?.[botId], said } } });
           return Object.assign(new Error(said), { final: true });
         } })] : []));
-    const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
     const self = async () => ({ id: await team() });
     /** A bot that came back here from My Cloud left its line there: that line is held as coming back before anything is
      * copied, so the copy brings it up to date rather than writing into a line that stays hidden. */
     async function holdLines() {
       const { id: team } = await self();
       if (!team) return;
-      const there = await session(), name = await label(), returning = new Set(list(current().returning));
+      await settling;
+      const there = await session(), name = await label(), returning = new Set(list(current().returning)), marks = send.halfway?.() ?? {};
       // Every line this move ever held there, kept after a failed pass lets it go: such a line is there, so any answer
       // but a clear hold stops the pass rather than move the bot into a line that stays hidden.
-      const known = new Set(list(current().linesThere));
+      const known = new Set([...list(current().linesThere), ...ids().filter((id) => marks[id]?.line)]);
       for (const id of ids()) {
+        // Being made this computer's line when that was cut short: let go of, so it is the copy it was.
+        if (marks[id]?.team && !marks[id].line) {
+          const freed = await there.call("DELETE", `/api/bot-moves/${id}?${ownHold(marks[id].team, "moving")}`);
+          if (!freed.ok && freed.status !== 404 && freed.status !== 409) throw Object.assign(new Error(freed.body?.error ?? "My Cloud did not answer."), { status: freed.status });
+        }
         const held = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "returning", team: { id: team, name } });
         // Written down as each is held, so a pass that stops half-way still knows every line it holds.
         if (held.ok && held.body?.movedTo?.back) {
@@ -238,6 +275,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
           const webhooks = held.flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
           const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });
+          send.settled?.(ids());
           const going = new Set(ids());
           const bots = list((await local.call("GET", "/api/bots?messages=0").catch(() => null))?.body?.bots);
           // The working folders go with the person's say in the move step: a choice made before the step said nothing lends them.
@@ -251,6 +289,8 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         await lease?.release().catch(() => {});
         const after = current(), lines = list(after.returning);
         if (after.phase === "done" || after.dropped || after.stopped) for (const project of code()) await project.drop();
+        // Not waited for: with My Cloud away, the line here says at once that the move stopped.
+        if (after.stopped) void settle();
         if (!lines.length || after.phase === "switch" || after.phase === "done" || after.teamDone || !(after.dropped || (after.phase === "copy" && (after.retryAt || after.stopped)))) return;
         const kept = await letGo(lines);
         note(move.bot.id, { returning: kept.length ? kept : undefined });
@@ -270,7 +310,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
   };
 
   return {
-    kick: () => leaveGone().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(() => engine.kick()).finally(lendWaiting),
+    kick: () => leaveGone().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(() => engine.kick()).finally(lendWaiting).finally(settle),
+    /** What a stopped move left on My Cloud, seen to now (settle, above): before another move goes there. */
+    settle,
     /** Another move of these bots began: no choice that stopped has them any more. */
     leave,
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
@@ -341,6 +383,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         journal.write({ ...now, moves: now.moves.filter((entry) => !stopped.some((move) => move.bot.id === entry.bot.id)) });
       }
       onChange();
+      void settle();
     },
     /** This account's My Cloud ended: the bots that moved there are here again as they went. */
     async back(account) {
@@ -366,6 +409,10 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       });
       if (left.length !== kept.moves.length || left.some((entry, at) => entry !== kept.moves[at])) journal.write({ ...kept, moves: left });
     },
-    close: () => engine.close(),
+    close: () => {
+      closed = true;
+      if (settleLater && !timers) clearTimeout(settleLater);
+      engine.close();
+    },
   };
 }

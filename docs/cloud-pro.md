@@ -2957,7 +2957,10 @@ use, submodules, files that go through a Git filter, a commit with a `.env` file
 names one kind of computer can't hold, or more than a move carries (500 MB, 20,000
 files). Where the code goes, lending the folder is off unless turned on. Code that
 fails twice to be carried stops the move, and the next confirm says it stays, so
-the bot can go without it. The routes answer only the owner's session, and on a
+the bot can go without it. A copy the stopped move had already made on My Cloud
+becomes the line that says the bot lives on this computer
+(`electron/cloud-send-halfway.mjs`), as soon as My Cloud answers; a bot that was
+there before, or that the person copied there, stays as it is. The routes answer only the owner's session, and on a
 computer only its own app: no paired phone can read a project there.
 **Move everything** leaves the code where it is.
 

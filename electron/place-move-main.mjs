@@ -130,7 +130,8 @@ export function moveFacts({ bot, instances, there, folder }) {
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
  * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
- * `toCloud`: the moves of chosen bots to My Cloud: whether one has this bot now, and taking it out of one that stopped.
+ * `toCloud`: the moves of chosen bots to My Cloud: whether one has this bot now, taking it out of one that stopped, and
+ * `settle`, seeing to what a stopped one left there.
  * `publish()`: the moves changed, for the page. `blocked()`: every bot of this computer is moving, or has moved, to one
  * home: no bot moves alone then, and one on its way that has not reached its switch stops.
  */
@@ -217,6 +218,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     to: other,
     forgotten: (key) => key !== CLOUD && ownPlaces()?.knows(key) === false,
     journal, sendState, now, log, t,
+    before: async (key) => { if (key === CLOUD) await toCloud.settle?.(); },
     onChange: () => { settle(); told(); publish(); },
     ...engineDeps,
   });

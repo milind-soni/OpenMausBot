@@ -7,7 +7,7 @@ const reply = (status, body = {}) => ({ ok: status < 400, status, body });
 const bots = (count) => Array.from({ length: count }, (_, i) => ({ id: `b${i}`, name: `Bot ${i}` }));
 
 /** This computer's server (each bot holds or goes on as it is told), the send, My Cloud's session, and the clock's timers. */
-function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, elsewhere, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
+function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, elsewhere, halfway, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
   let journal = null, clock = 1_000;
   const timers = [];
   const w = {
@@ -48,6 +48,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
     send: {
       async move(options) { w.passes.push({ ...options }); },
       async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
+      ...halfway,
     },
     session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
     ready, lease, sleep, ...(installation ? { installation } : {}), ...(elsewhere ? { elsewhere } : {}),
@@ -784,4 +785,80 @@ test("a choice takes no bot another move has, and ends one of its bots' moves el
   w.move.start(bots(2));
   await settle(w);
   assert.deepEqual([phases(w), left], [[["done", false, ["b1"]]], ["b1"]]);
+});
+
+/** What the send keeps of the copies a move made there (cloud-send-halfway.mjs), and My Cloud's answer to making them lines. */
+function copies(marks, answer = () => []) {
+  const kept = { marks, asked: [], halfway: () => structuredClone(marks), settled(ids) { for (const id of ids) delete marks[id]; },
+    async leaveLines(ids, mine) { kept.asked.push([ids, mine]); const waiting = await answer(ids); for (const id of ids) if (!waiting.includes(id)) marks[id] = { team: mine.id, line: true }; return waiting; } };
+  return kept;
+}
+const ran = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("a choice that stops makes the copies it left on My Cloud this computer's line; while it still tries, they are left alone", async () => {
+  const halfway = copies({ b0: {} }), untouched = [];
+  const w = world({ halfway, installation: async () => "abc", untouched, checks: [new Error("lost")] });
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(w.journal.moves[0].failing, true);
+  assert.deepEqual(halfway.asked, [], "it still tries");
+  untouched.push("b0");
+  await w.move.retry();
+  await ran();
+  assert.equal(w.journal.moves[0].stopped, true);
+  assert.deepEqual(halfway.asked, [[["b0"], { id: "computer-abc", name: "MacBook Air" }]]);
+  await settle(w);
+  assert.equal(halfway.asked.length, 1, "once a line, nothing is asked again");
+});
+
+test("My Cloud not taking it is asked again later, also once the app opens again with the choice gone from its journal", async () => {
+  let away = true;
+  const halfway = copies({ b0: {} }, async (ids) => { if (away) throw new Error("fetch failed"); return ids.slice(1); });
+  const w = world({ halfway, installation: async () => "abc" });
+  w.away = new Map([["b0", { state: "moved", team: { id: "place-s12345678", name: "Garage" } }]]);
+  await w.move.kick();
+  await w.move.kick();
+  assert.equal(w.timers.length, 1, "one look at a time");
+  away = false;
+  w.timers.splice(0)[0].work();
+  await ran();
+  assert.deepEqual([halfway.marks.b0.line, w.timers.length], [true, 0]);
+});
+
+test("a copy whose bot got there, or is no longer on this computer, is never hidden", async () => {
+  const halfway = copies({ b0: {}, b1: {} });
+  const w = world({ halfway, installation: async () => "abc" });
+  w.away = new Map([["b0", { state: "moved", team: MY_CLOUD }]]);
+  await w.move.kick();
+  assert.deepEqual([halfway.asked, halfway.marks], [[], {}]);
+  halfway.marks.b2 = {};
+  w.move.start([{ id: "b2", name: "Bot 2" }]);
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.deepEqual([halfway.asked, halfway.marks], [[], {}], "arrived");
+});
+
+test("a next move waits until the line is made before it holds it, and a line made half-way is let go of first", async () => {
+  let made, asked;
+  const wait = new Promise((resolve) => { made = resolve; }), began = new Promise((resolve) => { asked = resolve; });
+  const halfway = copies({ b0: {} }, async () => { asked(); await wait; return []; });
+  const w = world({ halfway, installation: async () => "abc", cloudAnswer: (_method, _route, body) => reply(200, { v: 1, ...(body?.state === "returning" ? { movedTo: { back: true } } : {}) }) });
+  w.away = new Map([["b0", { state: "moved", team: { id: "place-s12345678", name: "Garage" } }]]);
+  const looking = w.move.settle();
+  await began;
+  w.away.clear();
+  w.move.start(bots(1));
+  await ran();
+  assert.deepEqual(w.cloud, [], "nothing is held there meanwhile");
+  made();
+  await looking;
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.equal(w.cloud[0][2].state, "returning");
+
+  const half = copies({ b0: { team: "computer-abc" } });
+  const v = world({ halfway: half, installation: async () => "abc", cloudAnswer: (method) => (method === "DELETE" ? reply(200) : reply(409, { error: "Bot 0 is already here.", here: true })) });
+  v.move.start(bots(1));
+  await settle(v);
+  assert.deepEqual(v.cloud.slice(0, 2).map(([method, route]) => `${method} ${route}`), ["DELETE /api/bot-moves/b0?team=computer-abc&state=moving", "POST /api/bot-moves/b0"]);
 });

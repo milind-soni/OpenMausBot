@@ -1,6 +1,7 @@
 // One move at a time has a bot, end to end: a move to My Cloud that stopped, and the same bot on its way to a server of the
 // person's own, or the other way round, with "Try again" pressed in between. Whatever is pressed and in which order, the
-// bot is live in one place at the end and never in two. Main's own wiring (scripts/testing/cloud-send-fixture.ts); no network.
+// bot is live in one place at the end and never in two. And what a move to My Cloud that stopped had made there already:
+// it becomes the line of this computer, unless a person put the bot there. Main's own wiring (scripts/testing/cloud-send-fixture.ts); no network.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -157,3 +158,99 @@ it("the other way round: a move to the server that stopped, then My Cloud, then 
   await nowhereTwice(bot, "cloud");
   expect(await botOn(garage.as, bot.id)).toBeUndefined();
 }, hostTimeout(240_000));
+
+/** A bot whose move to My Cloud stopped after its copy there was made: its project can't go any more by then.
+ * `stopping`: just before the try that stops it. */
+async function halfway(name: string, stopping = () => {}) {
+  const { bot, stuck, free } = await working(name);
+  await fx.call("cloud-send:move-code", "local", [bot.id]);
+  let making = false;
+  const earlier = fx.intercept;
+  fx.intercept = (url, init) => {
+    if (!making && init.method === "POST" && /\/api\/cloud-send\/|\/api\/bots(?:\/|$)/u.test(url) && String(url).includes(fx.cloudBase)) { making = true; stuck(); }
+    return earlier?.(url, init) ?? null;
+  };
+  await toCloud([bot]);
+  await expect.poll(() => (cloudMove(bot.id) as { failing?: boolean } | undefined)?.failing, { timeout: 60_000, interval: 25 }).toBe(true);
+  fx.intercept = earlier;
+  expect(live(await botOn(fx.onCloud, bot.id)), "between two tries the copy is as it always was").toBe(true);
+  stopping();
+  await again();
+  await expect.poll(() => cloudMove(bot.id)?.stopped, { timeout: 60_000, interval: 25 }).toBe(true);
+  free();
+  return bot;
+}
+const lineOf = async (bot: Bot) => { const there = await botOn(fx.onCloud, bot.id); return there ? { hidden: there.hidden === true, state: there.movedTo?.state ?? "", team: there.movedTo?.team.id.replace(/^computer-.+$/u, "computer") ?? "" } : null; };
+const THIS_COMPUTER = { hidden: true, state: "moved", team: "computer" };
+
+it("stopped after its copy was made: the copy becomes this computer's line, the bot goes to the server, and then to My Cloud", async () => {
+  const bot = await halfway("Ott");
+  await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  expect(await where(bot.id)).toBe("here");
+  expect((await fx.onCloud("POST", `/api/bots/${bot.id}/messages`, { text: "Hello?" })).status, "the line takes no turn").toBe(409);
+  await toGarage(bot);
+  await ends(() => placeView(bot.id)?.state, "done");
+  await nowhereTwice(bot, "garage");
+  expect(await lineOf(bot)).toEqual(THIS_COMPUTER);
+  await fx.call("place-move:start", "local", bot.id, "cloud");
+  await expect.poll(() => { const view = placeView(bot.id); return view?.state === "refused" ? view.error : `${view?.to?.key} ${view?.state}`; }, { timeout: 120_000, interval: 50 }).toBe("cloud done");
+  await nowhereTwice(bot, "cloud");
+}, hostTimeout(300_000));
+
+it("stopped after its copy was made, and tried again: it arrives on My Cloud, live there alone", async () => {
+  const bot = await halfway("Pia");
+  await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  await again();
+  await ends(() => cloudMove(bot.id)?.phase, "done");
+  await nowhereTwice(bot, "cloud");
+}, hostTimeout(240_000));
+
+it("My Cloud away as the move stops, and the app opened again: the copy becomes the line once My Cloud answers, and not of a bot that got there", async () => {
+  const away = () => { fx.intercept = (url) => { if (url.startsWith(fx.cloudBase)) throw new TypeError("fetch failed"); return null; }; };
+  /** Everything of a try but what makes the line: My Cloud goes as the move stops. */
+  const going = () => { fx.intercept = (url, init) => { if (url.startsWith(fx.cloudBase) && /\/api\/bot-moves\/[\w-]+$/u.test(url) && (init.method ?? "GET") === "GET") throw new TypeError("fetch failed"); return null; }; };
+  const bot = await halfway("Quin", going), other = await halfway("Rio", going);
+  away();
+  await toGarage(bot);
+  await ends(() => placeView(bot.id)?.state, "done");
+  await fx.relaunch();
+  await garageReady();
+  await fx.oneHome.kick();
+  fx.intercept = null;
+  expect([live(await botOn(fx.onCloud, bot.id)), live(await botOn(fx.onCloud, other.id))], "nobody could tell My Cloud yet").toEqual([true, true]);
+  // The other one goes there after all, before anything looks at what was left.
+  await again();
+  await ends(() => cloudMove(other.id)?.phase, "done");
+  await fx.oneHome.kick();
+  await expect.poll(() => lineOf(bot), { timeout: 60_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  await nowhereTwice(bot, "garage");
+  await nowhereTwice(other, "cloud");
+}, hostTimeout(400_000));
+
+it("a bot a person copied to My Cloud, before the move or after it stopped, stays there as it is", async () => {
+  const before = await working("Sol");
+  expect((await fx.olderSend({ keys: [`bot:${before.bot.id}`] })).error).toBeUndefined();
+  await garageReady();
+  expect(live(await botOn(fx.onCloud, before.bot.id))).toBe(true);
+  await fx.call("cloud-send:move-code", "local", [before.bot.id]);
+  before.stuck();
+  await toCloud([before.bot]);
+  await expect.poll(() => cloudMove(before.bot.id)?.stopped, { timeout: 60_000, interval: 50 }).toBe(true);
+  before.free();
+  const after = await halfway("Tam");
+  await expect.poll(() => lineOf(after), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  expect((await fx.olderSend({ keys: [`bot:${after.id}`] })).error).toBeUndefined();
+  await garageReady();
+  await fx.oneHome.kick();
+  await quiet();
+  expect([await where(before.bot.id), await where(after.id)]).toEqual(["here+cloud", "here+cloud"]);
+}, hostTimeout(300_000));
+
+it("Move everything after a move that stopped half-way: the bot is live on My Cloud, not a line of the computer it left", async () => {
+  const bot = await halfway("Uma");
+  await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  await fx.call("cloud-send:move-everything", "local");
+  await expect.poll(async () => { await fx.oneHome.kick(); return existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string }).phase : ""; }, { timeout: 200_000, interval: 500 }).toBe("done");
+  expect(live(await botOn(fx.onCloud, bot.id))).toBe(true);
+  expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
+}, hostTimeout(300_000));
