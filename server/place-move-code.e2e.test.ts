@@ -12,7 +12,7 @@ import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
 import { shownFolder } from "../electron/move-lending.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
-import { commit, digest, put, repository, run, state } from "./move-code/testing.ts";
+import { commit, digest, PLAIN_GIT, put, repository, run, state } from "./move-code/testing.ts";
 import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -156,9 +156,9 @@ const GOES = (folder: string) => `The code in ${folder} goes along, with its unc
 const status = (folder: string) => { const { head, branch, status: said } = state(folder); return { head, branch, status: said.split("\n") }; };
 
 beforeAll(async () => {
-  fx = await launchOwnHomeFixture();
-  garage = await fx.addServer("Garage server", { FAKE_CLAUDE_DUMP: dumpOf("Garage") });
-  studio = await fx.addServer("Studio", { FAKE_CLAUDE_DUMP: dumpOf("Studio") });
+  fx = await launchOwnHomeFixture({ env: PLAIN_GIT });
+  garage = await fx.addServer("Garage server", { ...PLAIN_GIT, FAKE_CLAUDE_DUMP: dumpOf("Garage") });
+  studio = await fx.addServer("Studio", { ...PLAIN_GIT, FAKE_CLAUDE_DUMP: dumpOf("Studio") });
   const [garageEnv, studioEnv, mine] = await Promise.all([garage.base, studio.base, fx.desktopBase].map(described));
   [garageKey, studioKey, laptopEnv] = [ownPlaceKey(garageEnv!.environmentId), ownPlaceKey(studioEnv!.environmentId), mine!.environmentId];
   for (const place of [garageEnv, studioEnv, mine]) expect(place!.capabilities.botCode).toBe(1);

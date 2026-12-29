@@ -134,6 +134,20 @@ describe("a project on the move", () => {
     expect(state(folder)).toEqual(state(src));
     expect(run(folder, "show", ":crlf.txt")).toBe("one\ntwo\n");
   });
+
+  it("arrives with nothing changed where Git writes every text with CRLF, as Git for Windows does", async () => {
+    const settings = join(at.root, "settings"), plain = process.env.GIT_CONFIG_GLOBAL;
+    writeFileSync(settings, "[core]\n\tautocrlf = true\n");
+    put(src, "a.txt", "one\nstaged\n");
+    run(src, "add", "a.txt");
+    put(src, "new.txt", "new\n");
+    const was = state(src);
+    process.env.GIT_CONFIG_GLOBAL = settings;
+    let folder: string, there: ReturnType<typeof state>;
+    try { ({ folder } = await carry({ from: src, dataDir })); there = state(folder); } finally { process.env.GIT_CONFIG_GLOBAL = plain; }
+    expect(there).toEqual(was);
+    expect([readFileSync(join(folder, "a.txt"), "utf8"), readFileSync(join(folder, "picture.bin"))]).toEqual(["one\r\nstaged\r\n", readFileSync(join(src, "picture.bin"))]);
+  });
 });
 
 describe("what stays behind", () => {

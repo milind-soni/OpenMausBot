@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { shownFolder } from "../electron/move-lending.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { commit, digest, put, repository, run, state } from "./move-code/testing.ts";
+import { commit, digest, PLAIN_GIT, put, repository, run, state } from "./move-code/testing.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = CloudSendFixture["local"];
@@ -17,7 +17,7 @@ let fx: CloudSendFixture;
 /** What the last turn on My Cloud was started with. */
 const dump = join(mkdtempSync(join(tmpdir(), "omb-code-turn-")), "turn.json");
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { OMB_ENVIRONMENT_LABEL: "MacBook Air" },
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "MacBook Air" },
     cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
   fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
 }, hostTimeout(90_000));
