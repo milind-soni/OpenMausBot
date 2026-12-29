@@ -13,7 +13,7 @@ import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = CloudSendFixture["local"];
-type Row = { id: string; role: string; kind?: string; text?: string; card?: { requestId?: string; options: string[]; dismissed?: boolean; moveAsk?: MoveAskCard } };
+type Row = { id: string; role: string; kind?: string; text?: string; tool?: { name: string; ok?: boolean; output?: string }; threadRef?: { threadId: string }; card?: { requestId?: string; options: string[]; dismissed?: boolean; moveAsk?: MoveAskCard } };
 type Bot = { id: string; threadId: string; name: string; hidden?: boolean; busy?: boolean; activity?: string; movedTo?: { state: string; back?: boolean } };
 
 const ON = "Carrying on over here.";
@@ -79,7 +79,7 @@ beforeAll(async () => {
   writeFileSync(scripts, JSON.stringify({
     "you now run on": [],
     "PLANE": [move(null, "Finish chapter four.")], "TO-CLOUD": [move("my cloud", "Finish chapter four.")], "TO-HOME": [move("the Mac mini", "Finish chapter four.")], "COME-BACK": [move("this computer", "Finish chapter five.")],
-    "TO-SERVER": [move("my server", "Finish chapter four.")],
+    "HAND-ON": [{ name: "coordinate_bots", server: "agents", input: { bot_ids: ["Worker"], message: "TO-CLOUD: move to my cloud.", reply: "none" } }],
     "SLOWLY": [move("my cloud", "Finish chapter four."), { name: "Bash", input: { command: "sleep" }, hold: true, release }],
   }));
   writeFileSync(replies, JSON.stringify({ "you now run on": ON }));
@@ -217,8 +217,17 @@ it("a routine, a webhook and another bot's hand-off never raise a card, whatever
   expect((await fx.local("POST", `/api/routines/${id}/run`)).status).toBeLessThan(300);
   const hook = (await fx.local("POST", "/api/webhooks", { name: "Leads", prompt: "TO-CLOUD: move to my cloud.", botId: bot.id })).body;
   expect((await fetch(hook.credential.url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "one" }, body: JSON.stringify({ text: "TO-CLOUD" }) })).status).toBe(202);
-  const runs = async () => ((await fx.local("GET", "/api/routines")).body.runs ?? []) as Array<{ botId?: string; status: string }>;
+  const runs = async () => ((await fx.local("GET", "/api/routines")).body.runs ?? []) as Array<{ botId?: string; threadId?: string; status: string }>;
   await expect.poll(async () => { const mine = (await runs()).filter((run) => run.botId === bot.id); return mine.length >= 2 && mine.every((run) => !["queued", "running"].includes(run.status)); }, { timeout: 120_000, interval: 200, message: JSON.stringify(await runs()) }).toBe(true);
+  const lead = await made("Lead");
+  await write(fx.local, lead, "HAND-ON: pass it to Worker.");
+  // The engine tried to call the tool in each of the three; none of them was offered it.
+  const answers = async () => {
+    const own = (await runs()).filter((run) => run.botId === bot.id).map((run) => run.threadId!), given = (await rows(fx.local, bot)).flatMap((row) => row.threadRef ? [row.threadRef.threadId] : []);
+    const all = await Promise.all([...own, ...given].map((threadId) => rows(fx.local, { ...bot, threadId })));
+    return all.flat().flatMap((row) => row.tool?.name === "ask_to_move" && row.tool.ok === false ? [row.tool.output] : []);
+  };
+  await expect.poll(answers, { timeout: 60_000, interval: 200 }).toEqual(Array(3).fill("Unknown tool: ask_to_move"));
   expect((await fx.local("GET", "/api/move-asks")).body.asks.filter((entry: { botId: string }) => entry.botId === bot.id)).toEqual([]);
   expect(await where(bot.id)).toBe("laptop");
 }, hostTimeout(300_000));
