@@ -21,7 +21,7 @@ import { createRefusedModelRetry } from "./host/refused-model-retry.ts";
 import { compactionReading, knownContextWindow } from "./context-budget.ts"; import { accountCompactWindow } from "./drivers/claude-account-window.ts";
 import { RoomContextTracker, roomCompactTokens, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts"; import { admitRoomThread, askedRoomThreadId, createRoomPostEligibility, roomPostThread, titlePostThread } from "./host/room-post-thread.ts"; import { createRoomPlanStore } from "./room-plan-store.ts"; import { createInternalRoomPlanRoutes } from "./routes/room-plan.ts";
-import { createRoomSessions } from "./host/room-sessions.ts"; import { createRoomSetupEngines, createRoomSpeakers, type RoomSpeaker } from "./host/room-speaker.ts"; import { createSubagentMessages } from "./host/subagent-messages.ts";
+import { createRoomSessions } from "./host/room-sessions.ts"; import { canDispatchRoomSpeaker, createRoomSetupEngines, createRoomSpeakers, type RoomSpeaker } from "./host/room-speaker.ts"; import { createSubagentMessages } from "./host/subagent-messages.ts";
 import { LentComputers, provenRequestPerson, SharedComputers, sharedComputerOperation } from "./shared-computers.ts"; import { lentScreenResult } from "./lent-screen-guidance.ts"; import { DeviceLinks } from "./device-links.ts"; import { createLentMcp, isLentMcpPath } from "./lent-mcp.ts"; import { createSignedInMcp } from "./signed-in-mcp.ts";
 import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, createCloudRoutineAuthors, ownerOnlyConversation, requestCheckBack, type CheckBackWake } from "./cloud-lending.ts"; import { createOwnHome, oneOwner, selfHostedPersonName } from "./own-home.ts"; import { isMultiPersonWorkspace, speakerViewer, workspaceReactor, type Requester } from "./workspace-people.ts"; import { createPlacesElsewhere } from "./places-elsewhere.ts"; import { createPlacesElsewhereRoutes } from "./routes/places-elsewhere.ts"; import { assertRoomFolder } from "./room-folder.ts"; import { cloudConnectedAppsBrokerUrl, startCloudHomeConnectedApps, stopCloudHomeConnectedApps } from "./cloud-connected-apps.ts"; import { cloudOwnerSession as ownerSessionOnCloud, mcpLinkPlace } from "./mcp-link-place.ts"; import { createTeamConnectionsHost } from "./host/team-connections-host.ts"; import { createCloudLendingTurns } from "./host/cloud-lending-turns.ts"; import { createTeamConnectionRoutes } from "./routes/team-connections.ts"; import { runsOnOwnSubscription } from "./engine-homes/own-claude.ts"; import { setTeamModels } from "./team-coordination-rules.ts"; import { createSettingsApps } from "./routes/settings-own-apps.ts";
 import { botMemoryInputs, createLendingMemory } from "./lending-memory.ts"; import { createMemoryScanWorker } from "./lending-memory-worker.ts";
@@ -9853,12 +9853,12 @@ async function runClaimedGroupMemberTurn(
     ? await externalContext(bot.id, roomRequest.text ?? "", group.id, contextRequest?.signal) : "";
   // A private chat reaches a room only through the explicit, disclosed session_search, never automatically; Hindsight is the owner's own choice to share its bank with rooms.
   const roomRecalled = cardContinuation ? "" : [await autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName }), hindsightRoomRecall, roomLookup].filter(Boolean).join("\n\n");
-  const heldBeforeDispatch = roomHeld(store.group(group.id), bot.id);
+  const dispatchGroup = store.group(group.id), heldBeforeDispatch = roomHeld(dispatchGroup, bot.id);
   if (
     heldBeforeDispatch ||
     isCancelled?.() ||
     // This thread's own speaker: another thread's member claiming meanwhile moves the room-wide busyBotId, never this turn.
-    groupSpeakers.get(threadId) !== roomSpeaker ||
+    !canDispatchRoomSpeaker(dispatchGroup, roomSpeaker, groupSpeakers.get(threadId)) ||
     !store.roomActivities.of(bot.id, threadId).busy
   ) {
     const ownsSpeaker = groupSpeakers.get(threadId) === roomSpeaker;
