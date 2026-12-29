@@ -114,7 +114,7 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
 } {
   const attached = splitMessageAttachments(attachments);
   const links = collectMessageFiles(text);
-  const linkedName = (link: GalleryFile) => attachmentBasename(link.shownPath ?? link.path);
+  const linkedName = (link: GalleryFile) => attachmentBasename(localFilePath(link.path) ?? link.path);
   const linkedNames = new Set(links.map(linkedName));
   const delivered: Record<string, string> = {};
   const files: GalleryFile[] = [];
