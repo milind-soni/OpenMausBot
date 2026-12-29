@@ -99,16 +99,7 @@ describe("inbox names", () => {
     expect(inboxFileName(prefixed)).toBe(prefixed);
   });
 
-  it("preserves duplicate suffixes at the byte limit when placing copies in an inbox", async () => {
-    const long = `aaaa${"कि".repeat(38)}.pdf`;
-    const names = inboxFileNames([long, long]);
-    expect(names[0]).not.toBe(names[1]);
-    for (const name of names) {
-      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
-      expect(inboxFileName(name)).toBe(name);
-    }
-    expect(names[1].endsWith("-2.pdf")).toBe(true);
-
+  it("keeps duplicate suffixes when the extension takes up the byte budget", () => {
     const hugeExt = `a.${"x".repeat(198)}`;
     const hugeExtNames = inboxFileNames([hugeExt, hugeExt]);
     expect(hugeExtNames[0]).not.toBe(hugeExtNames[1]);
@@ -116,6 +107,21 @@ describe("inbox names", () => {
       expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
       expect(inboxFileName(name)).toBe(name);
     }
+  });
+
+  const long = `aaaa${"कि".repeat(38)}.pdf`;
+  const prefix = "a".repeat(190);
+  it.each([
+    [long, long, "-2.pdf"],
+    [`${prefix} .xq${"\u0301".repeat(4)}`, `${prefix}.x`, "-2.x"],
+  ])("keeps both inbox copies when truncation causes a collision (%#)", async (first, second, suffix) => {
+    const names = inboxFileNames([first, second]);
+    expect(names[0]).not.toBe(names[1]);
+    for (const name of names) {
+      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
+      expect(inboxFileName(name)).toBe(name);
+    }
+    expect(names[1]!.endsWith(suffix)).toBe(true);
 
     const root = mkdtempSync(join(tmpdir(), "omb-inbox-dup-"));
     try {

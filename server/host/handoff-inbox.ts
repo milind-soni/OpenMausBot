@@ -58,12 +58,15 @@ function cutToBytes(text: string, max: number): string {
 export function inboxFileName(name: string): string {
   const flat = name.normalize("NFKC").replace(/[\\/]/g, "_").replace(/[^\p{L}\p{M}\p{N} ._()+@,-]/gu, "_").replace(/\s+/g, " ").trim().replace(/^[.\s\p{M}]+/u, "");
   const extension = /^\.[A-Za-z0-9]{1,10}$/.test(extname(flat)) ? extname(flat) : "";
-  const rawStem = flat.slice(0, flat.length - extension.length).replace(/[. ]+$/, "");
+  const rawStem = flat.slice(0, flat.length - extension.length);
   const maxStemBytes = NAME_MAX_BYTES - Buffer.byteLength(extension, "utf8");
-  let stem = cutToBytes(rawStem, maxStemBytes).replace(/[. ]+$/, "") || "file";
-  if (!WINDOWS_DEVICE.test(`${stem}${extension}`)) return `${stem}${extension}`;
-  stem = cutToBytes(rawStem, maxStemBytes - 1).replace(/[. ]+$/, "") || "file";
-  return `_${stem}${extension}`;
+  function fit(bytes: number): string {
+    const stem = cutToBytes(rawStem, bytes).replace(/[. ]+$/, "") || "file";
+    // A cut can expose a short extension. Clean its stem now so placement won't change the chosen name.
+    return extension ? stem + extension : stem.replace(/[. ]+(\.[A-Za-z0-9]{1,10})$/, "$1");
+  }
+  const bounded = fit(maxStemBytes);
+  return WINDOWS_DEVICE.test(bounded) ? `_${fit(maxStemBytes - 1)}` : bounded;
 }
 
 /** Names as they land in one folder: a second file of the same name gets `-2`, case-insensitively. */
