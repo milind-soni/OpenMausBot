@@ -1,6 +1,6 @@
 // What one bot watches and follows, as it goes along when the bot moves to another place of its person: the record the
 // old home gives, what the new one makes of it, and what a restored backup keeps for the way home. The two homes go one
-// after the other: off there, here, on here (docs/memory.md, "A move or a restored backup").
+// after the other: off there, here, on here (docs/memory.md, "A move").
 import { watchedApp } from "./apps/index.ts";
 import { keyOf, rowOf, sameAccount } from "./context.ts";
 import { listenerFor } from "./sift.ts";
