@@ -3,11 +3,13 @@
 // (electron/place-move-main.mjs) and a real repository. What a project may hold and what is refused is in
 // server/move-code/move-code.test.ts; here it is the move around it: out, back, carried on, stopped half-way, and with a
 // place from before code went along. Disposable homes; no network; no Electron.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { installationOf } from "../electron/one-home-main.mjs";
 import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
+import { shownFolder } from "../electron/move-lending.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
 import { commit, digest, put, repository, run, state } from "./move-code/testing.ts";
@@ -24,6 +26,8 @@ let garageKey = "", studioKey = "", laptopEnv = "";
 let logs = "";
 /** The servers that answer as one from before code went along. */
 const older = new Set<OwnServer>();
+/** Runs once, just before main tells the server a bot leaves to switch. */
+let atSwitch: (() => Promise<unknown>) | null = null;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const described = async (base: string) => (await (await fetch(`${base}/.well-known/openmausbot/environment`)).json()) as { environmentId: string; capabilities: Record<string, number> };
@@ -67,6 +71,7 @@ function wire(): Main {
   const localRequest = async (route: string, init: RequestInit = {}) => { alive(); return fetch(`${fx.desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": fx.ownerCapability } }); };
   const windowFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
     alive();
+    if (atSwitch && String(init.body).includes('"state":"place-moved"')) { const work = atSwitch; atSwitch = null; await work(); }
     const old = [...older].some((server) => String(url).startsWith(`${server.base}/`));
     if (old && /\/api\/bot-moves\/[\w-]+\/code/u.test(String(url))) return Response.json({ error: "not found" }, { status: 404 });
     const said = await fx.windowFetch(url, init);
@@ -142,13 +147,11 @@ async function working(name: string): Promise<{ bot: Bot; src: string }> {
 }
 const projectsOn = (dataDir: string, bot: Bot) => join(dataDir, "workspaces", bot.id, "moved-projects");
 const under = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
-/** Nothing of a carrying is left on any of the three. */
-function tidy(bot: Bot) {
-  for (const dataDir of [fx.desktopDataDir, garage.dataDir, studio.dataDir]) {
-    expect(under(join(projectsOn(dataDir, bot), ".arriving")), dataDir).toEqual([]);
-    expect(under(join(dataDir, "tmp", "move-code")), dataDir).toEqual([]);
-  }
-}
+/** Nothing of a carrying is left on any of the three: removed as soon as the move is over. */
+const tidy = (bot: Bot) => expect.poll(() => [fx.desktopDataDir, garage.dataDir, studio.dataDir].flatMap((dataDir) => [join(projectsOn(dataDir, bot), ".arriving"), join(dataDir, "tmp", "move-code")])
+  .flatMap((folder) => under(folder).map((name) => join(folder, name))), { timeout: 30_000, interval: 50 }).toEqual([]);
+/** A folder here, as main names it to the page. */
+const named = (folder: string) => shownFolder(folder, homedir());
 const GOES = (folder: string) => `The code in ${folder} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`;
 const status = (folder: string) => { const { head, branch, status: said } = state(folder); return { head, branch, status: said.split("\n") }; };
 
@@ -170,7 +173,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   const was = status(src), before = digest(src);
   let moved: Awaited<ReturnType<typeof moveTo>>;
   expect(twice(await watching(bot.id, async () => { moved = await moveTo(bot, garageKey); }))).toEqual([]);
-  expect(moved!.code).toEqual({ goes: true, line: GOES(src) });
+  expect(moved!.code).toEqual({ goes: true, line: GOES(named(src)) });
   expect(digest(src), "the folder here is as it was, to the byte").toBe(before);
   const there = join(projectsOn(garage.dataDir, bot), "rover");
   expect((await botOn(garage.as, bot.id))?.cwd).toBe(there);
@@ -178,7 +181,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   expect(readFileSync(join(there, "a.txt"), "utf8")).toBe("one\nstaged\nedited\n");
   expect([existsSync(join(there, ".env")), existsSync(join(there, "ignored"))]).toEqual([false, false]);
   expect(run(there, "remote", "get-url", "origin").trim()).toBe("https://git.example.test/project.git");
-  tidy(bot);
+  await tidy(bot);
   await turn(garage.as, bot, "Go on there.");
   expect(ranIn(garage), "the chat it had goes on in the new checkout").toBe(realpathSync(there));
 
@@ -192,18 +195,18 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   expect(status(next)).toEqual(garageWas);
   expect(digest(there), "what it leaves stays as it was").toBe(left);
   expect(under(projectsOn(fx.desktopDataDir, bot)), "nothing of it is kept here").toEqual([]);
-  tidy(bot);
+  await tidy(bot);
   await turn(studio.as, bot, "And here.");
   expect(ranIn(studio)).toBe(realpathSync(next));
 
   // Back: the folder here still has the edits the bot left with, so it is not a clean one and nothing in it changes.
   const kept = digest(src), home = await moveTo(bot, "computer");
   const mine = join(projectsOn(fx.desktopDataDir, bot), "rover");
-  expect(home.project).toEqual({ how: "own", folder: mine, left: src });
+  expect(home.project).toEqual({ how: "own", folder: named(mine), left: named(src) });
   expect(digest(src)).toBe(kept);
   expect(status(mine)).toEqual(garageWas);
   expect((await botOn(fx.local, bot.id))?.cwd).toBe(mine);
-  tidy(bot);
+  await tidy(bot);
   await turn(fx.local, bot, "Home again.");
 }, hostTimeout(400_000));
 
@@ -215,13 +218,13 @@ it("back to a clean folder: the commits and edits made away are in it, and the b
   put(there, "away.txt", "from away\n"); commit(there, "away");
   put(there, "draft.txt", "not committed\n");
   const { project } = await moveTo(bot, "computer");
-  expect(project).toEqual({ how: "forward", folder: src });
+  expect(project).toEqual({ how: "forward", folder: named(src) });
   expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
   expect(run(src, "log", "-1", "--format=%s").trim()).toBe("away");
   expect(status(src)).toEqual(status(there));
   expect([readFileSync(join(src, ".env"), "utf8"), readFileSync(join(src, "ignored", "build.txt"), "utf8")], "what stayed here is still here").toEqual(["SECRET=never-carried", "stays"]);
+  await tidy(bot);
   expect(under(projectsOn(fx.desktopDataDir, bot))).toEqual([]);
-  tidy(bot);
 }, hostTimeout(300_000));
 
 /** Starts the move, and has the app killed as it reaches `point` (the write that would say so never lands). */
@@ -252,11 +255,11 @@ it.each(POINTS)("going out, the app killed as the move reaches %s goes on from i
   expect(under(projectsOn(garage.dataDir, bot)).filter((name) => name !== ".arriving"), "one checkout").toEqual([basename(cwd)]);
   expect(status(cwd)).toEqual(was);
   expect(digest(src)).toBe(before);
-  tidy(bot);
+  await tidy(bot);
   await main.page("place-move:seen", bot.id);
 }, hostTimeout(240_000));
 
-it.each(["placed", "switching"] as const)("coming back, the app killed as the move reaches %s brings the folder up to date once", async (point) => {
+it.each(["placed", "switching", "teamDone"] as const)("coming back, the app killed as the move reaches %s brings the folder up to date once", async (point) => {
   const { bot, src } = await working(`Back-${point}`);
   commit(src, "all in");
   await moveTo(bot, garageKey);
@@ -268,12 +271,12 @@ it.each(["placed", "switching"] as const)("coming back, the app killed as the mo
   main = wire();
   await placesKnown();
   const second = await watching(bot.id, async () => { await main.moves.kick(); await settled(bot.id, ["done", "failed", "refused"]); });
-  expect(view(bot.id), logs.slice(-3000)).toMatchObject({ state: "done", project: { folder: src } });
+  expect(view(bot.id), logs.slice(-3000)).toMatchObject({ state: "done", project: { folder: named(src) } });
   expect(twice([...first, ...second])).toEqual([]);
   expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
   expect(status(src)).toEqual(status(there));
+  await tidy(bot);
   expect(under(projectsOn(fx.desktopDataDir, bot))).toEqual([]);
-  tidy(bot);
   await main.page("place-move:seen", bot.id);
 }, hostTimeout(300_000));
 
@@ -293,7 +296,61 @@ it.each(["copy", "freeze", "final", "check", "switch"] as const)("cancelled at %
   expect(await where(bot.id)).toBe("computer");
   expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
   expect(digest(src)).toBe(before);
-  tidy(bot);
+  await tidy(bot);
+}, hostTimeout(240_000));
+
+it("coming back, cancelled or let go of before the switch: the clean folder here is as it was, to the byte, and brought up to date by the move that ends well", async () => {
+  const { bot, src } = await working("Turner");
+  commit(src, "all in");
+  await moveTo(bot, garageKey);
+  const there = (await botOn(garage.as, bot.id))!.cwd!;
+  put(there, "away.txt", "away\n"); commit(there, "away");
+  put(there, "draft.txt", "draft\n");
+  const before = digest(src);
+  let asked = false, answered: boolean | null = null;
+  main.beforeJournalWrite = (value) => {
+    if (asked || (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id)?.phase !== "switch") return;
+    asked = true;
+    setImmediate(() => { void main.page("place-move:cancel", bot.id).then((said) => { answered = said.cancelled; }); });
+  };
+  await agree(bot, "computer");
+  await expect.poll(() => view(bot.id) === null && answered !== null, { timeout: 90_000, interval: 25 }).toBe(true);
+  main.beforeJournalWrite = null;
+  expect([answered, await where(bot.id), digest(src)]).toEqual([true, "garage", before]);
+  await tidy(bot);
+
+  // The garage lets go of the bot at the last moment, and it works on before the next try.
+  atSwitch = () => garage.as("DELETE", `/api/bot-moves/${bot.id}`);
+  await agree(bot, "computer");
+  await settled(bot.id, ["failed", "done", "refused"]);
+  expect(atSwitch, "it had come as far as the switch").toBeNull();
+  expect(view(bot.id), logs.slice(-3000)).toMatchObject({ state: "failed" });
+  expect([await where(bot.id), digest(src)]).toEqual(["garage", before]);
+  put(there, "more.txt", "more\n"); commit(there, "more");
+  await main.page("place-move:retry");
+  await settled(bot.id, ["done", "refused"]);
+  expect(view(bot.id), logs.slice(-3000)).toMatchObject({ state: "done", project: { how: "forward", folder: named(src) } });
+  expect(status(src)).toEqual(status(there));
+  await tidy(bot);
+  await main.page("place-move:seen", bot.id);
+}, hostTimeout(300_000));
+
+it.each([
+  ["this computer let go of its line", async (bot: Bot) => { await fx.local("DELETE", `/api/bot-moves/${bot.id}`); }, "forward"],
+  ["the copy that came is gone", async (bot: Bot) => { rmSync(join(projectsOn(fx.desktopDataDir, bot), ".arriving"), { recursive: true, force: true }); }, null],
+] as const)("coming back, %s as the server switched: the bot is live here all the same, never nowhere", async (what, happens, how) => {
+  const { bot, src } = await working(what.includes("line") ? "Liner" : "Loser");
+  commit(src, "all in");
+  await moveTo(bot, garageKey);
+  const there = (await botOn(garage.as, bot.id))!.cwd!;
+  put(there, "away.txt", "away\n"); commit(there, "away");
+  const before = digest(src);
+  atSwitch = () => happens(bot);
+  const { project } = await moveTo(bot, "computer");
+  expect(await where(bot.id)).toBe("computer");
+  expect(project).toEqual(how ? { how, folder: named(src) } : undefined);
+  if (!how) expect(digest(src)).toBe(before);
+  expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
 }, hostTimeout(240_000));
 
 it("the place it leaves let go of the bot before the switch: nothing switches, and the next try carries the code as it is then", async () => {
@@ -315,7 +372,7 @@ it("the place it leaves let go of the bot before the switch: nothing switches, a
   const next = (await botOn(studio.as, bot.id))!.cwd!;
   expect(status(next)).toEqual(status(there));
   expect(existsSync(join(next, "meanwhile.txt"))).toBe(true);
-  tidy(bot);
+  await tidy(bot);
   await main.page("place-move:seen", bot.id);
 }, hostTimeout(300_000));
 
@@ -323,7 +380,7 @@ it("a server from before code went along: the step says so, and the bot moves as
   const { bot, src } = await working("Vintage"), before = digest(src);
   older.add(garage);
   const { code } = await moveTo(bot, garageKey);
-  expect(code).toEqual({ goes: false, line: `${src} stays where it is: Garage server needs an update first.` });
+  expect(code).toEqual({ goes: false, line: `${named(src)} stays where it is: Garage server needs an update first.` });
   expect(await where(bot.id)).toBe("garage");
   expect(under(projectsOn(garage.dataDir, bot))).toEqual([]);
   expect(digest(src)).toBe(before);
@@ -337,16 +394,16 @@ it("code that can't go any more after the yes stops the move with nothing change
   await main.page("place-move:start", bot.id, garageKey);
   await settled(bot.id, ["done", "failed", "refused"]);
   expect(view(bot.id)).toMatchObject({ state: "refused", code: "code",
-    error: `Merger didn't move, because its code can't go along any more. ${src} stays where it is: a merge or rebase in it isn't finished. To move Merger without it, start the move again.` });
+    error: `Merger didn't move, because its code can't go along any more. ${named(src)} stays where it is: a merge or rebase in it isn't finished. To move Merger without it, start the move again.` });
   expect(await where(bot.id)).toBe("computer");
   expect(await botOn(garage.as, bot.id), "nothing was copied").toBeUndefined();
   await main.page("place-move:cancel", bot.id);
   await expect.poll(() => view(bot.id), { timeout: 30_000, interval: 25 }).toBeNull();
   const { code } = await moveTo(bot, garageKey);
-  expect(code).toEqual({ goes: false, line: `${src} stays where it is: a merge or rebase in it isn't finished.` });
+  expect(code).toEqual({ goes: false, line: `${named(src)} stays where it is: a merge or rebase in it isn't finished.` });
   expect(await where(bot.id)).toBe("garage");
   expect(digest(src)).toBe(before);
-  tidy(bot);
+  await tidy(bot);
 }, hostTimeout(240_000));
 
 it("a bot with no folder says nothing of code, and one in a folder that is no project says it stays", async () => {
@@ -355,5 +412,5 @@ it("a bot with no folder says nothing of code, and one in a folder that is no pr
   const folder = join(fx.root, "projects", "papers");
   mkdirSync(folder, { recursive: true });
   expect((await fx.local("PATCH", `/api/bots/${plain.id}`, { cwd: folder })).status).toBe(200);
-  expect((await main.page("place-move:facts", plain.id, garageKey)).code).toEqual({ goes: false, line: `${folder} stays where it is: it isn't a Git project with a commit.` });
+  expect((await main.page("place-move:facts", plain.id, garageKey)).code).toEqual({ goes: false, line: `${named(folder)} stays where it is: it isn't a Git project with a commit.` });
 }, hostTimeout(60_000));

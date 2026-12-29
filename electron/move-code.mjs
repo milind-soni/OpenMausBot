@@ -134,11 +134,16 @@ export function createCodeCarrier({ botId, id, source, target, refuse, sleep = n
         await parts(from, to, pack, said.body.received);
       }
     },
+    /** Whether it is there whole, ready for its place; changes nothing. One that is not starts the move again from the copy. */
+    async ready() {
+      const said = await answered((await target()).call, `${route}/place`, { id, ready: true }, { sleep });
+      if (!said.ok || said.body?.ready !== true) throw Object.assign(failed(said), { restart: true });
+    },
     /** Puts it in its place, and the bot there works in it. Asked again, the same answer. A copy that is no longer there
      * starts the move again from the copy. */
     async place() {
       const said = await answered((await target()).call, `${route}/place`, { id }, { sleep });
-      if (!said.ok || !said.body?.placed) throw Object.assign(failed(said), { restart: true });
+      if (!said.ok || !said.body?.placed) throw Object.assign(failed(said), { restart: true, held: said.body?.held, gone: said.body?.gone });
       const { how, folder, left } = said.body.placed;
       return { how: String(how), folder: String(folder), ...(typeof left === "string" ? { left } : {}) };
     },

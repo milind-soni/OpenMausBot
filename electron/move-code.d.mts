@@ -13,6 +13,7 @@ export function codeForCloud(input: { bots: Array<{ id: string; folder: string |
 export function createCodeCarrier(deps: { botId: string; id: string; source(): Promise<CodeSource>; target(): Promise<CodeTarget>; refuse(look: { why: string; params: Record<string, string> }): Error; sleep?(ms: number): Promise<void>; log?(line: string): void }): {
   prepare(): Promise<void>;
   carry(): Promise<void>;
+  ready(): Promise<void>;
   place(): Promise<CodePlaced>;
   drop(ends?: Array<() => Promise<Pick<CodeSource, "call">>>): Promise<void>;
 };

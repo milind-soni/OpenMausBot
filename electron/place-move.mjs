@@ -13,7 +13,9 @@
 //   - The copy at the destination is made held (hidden, no turns) from its first write, and is live only by the switch.
 //   - A bot too big to carry is refused before anything is copied.
 //   - The Git project it works in goes along when the person agreed to it (move-code.mjs): carried while the bot is held,
-//     and put in its place at the destination, where the copy is held too, just before the switch.
+//     and put in its place at the destination, where the copy is held too, just before the switch. Coming back to this
+//     computer it is placed just after it, as that may change the person's own folder: a move that ends before its switch
+//     leaves that as it was.
 //   - The person can cancel until the switch: the decision is kept in the journal, every request of the move reads it
 //     first, and the request under way is aborted.
 //
@@ -551,9 +553,26 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       }
     }
 
+    /** Its code, in its place on this computer before the bot is live here. With none here any more the bot arrives without
+     * it rather than live nowhere: where it left still has all of it. */
+    async function placeHere() {
+      const place = () => code.place().then((placed) => { note(botId, { placed }); });
+      try {
+        await place().catch(async (error) => {
+          if (error?.held !== false) throw error;
+          await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: { id: origin.id, name: origin.name } });
+          await place();
+        });
+      } catch (error) {
+        if (!error?.gone) throw error;
+        log(`place move: ${move.bot.name}'s code is no longer here, and stays on ${origin.name}`);
+      }
+    }
+
     /** The bot is made live where it goes, after the place it left switched. Forward only: a line there that is no longer
      * held for this move is held again first, as the bot is live nowhere until this answers. */
     async function arrive() {
+      if (code && arrivesHere && !moveOf(botId)?.placed) await placeHere();
       const on = list(moveOf(botId)?.held).filter((key) => typeof key === "string" && AUTOMATION.test(key));
       const ask = () => call(there, "POST", route, { v: 1, state: said.arriving.arrived, team: { id: origin.id, name: origin.name }, on });
       let arrived = await ask();
@@ -651,7 +670,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         async done() {
           const going = moveOf(botId);
           if (!going?.switching) {
-            await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); if (code) { const placed = await whileHeld(code.place); note(botId, { placed }); } if (far) await stillComing(); })
+            await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); if (code && arrivesHere) await whileHeld(code.ready); else if (code) { const placed = await whileHeld(code.place); note(botId, { placed }); } if (far) await stillComing(); })
               .catch((error) => { throw Object.assign(error, error?.cancelled ? {} : { restart: true }); });
           }
           const decided = note(botId, (kept) => (kept.cancelled ? null : { ...kept, switching: true }));

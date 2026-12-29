@@ -57,8 +57,11 @@ it("a bot's project goes from one place to the other, its chats go on in the new
   const to = await place("garage", "server", { ...coming, cwd: src, tasks: [{ threadId: "t1", cwd: src, resumeCursors: { claude: "old" } }, { threadId: "t2", cwd: "/elsewhere" }] } as never);
   expect(await lookAtCode({ botId: BOT, source: from, there: await codeThere(BOT, to) })).toEqual({ goes: true });
   const code = carrier(from, to);
-  await code.prepare(); await code.carry();
-  expect(to.bot.cwd, "until it is placed, the bot there works where it did").toBe(src);
+  await code.prepare();
+  await expect(code.ready()).rejects.toMatchObject({ restart: true });
+  await code.carry();
+  await code.ready();
+  expect(to.bot.cwd, "until it is placed, ready or not, the bot there works where it did").toBe(src);
   const placed = await code.place(), there = join(to.dataDir, "workspaces", BOT, "moved-projects", "app");
   expect(placed).toEqual({ how: "own", folder: there });
   expect(await code.place(), "asked again, the same answer").toEqual(placed);

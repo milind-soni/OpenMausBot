@@ -7,7 +7,8 @@
 //   GET    part    a part of that pack
 //   POST   part    a part of a pack arriving here
 //   POST   stage   unpacks and checks what arrived, beside everything else
-//   POST   place   puts it in its place and points the bot at it, just before the bot is live here
+//   POST   place   puts it in its place and points the bot at it, just before the bot is live here; with `ready`, says
+//                  only whether it could
 //   DELETE         removes what the move left unfinished here
 //
 // Reading and unpacking can take minutes: an answer that is not ready is 202, and asked again with the same `ask`.
@@ -35,7 +36,8 @@ const lookSchema = z.object({ ...base, there: thereSchema });
 const packSchema = z.object({ ...base, id: ID, there: thereSchema });
 const packed = z.object({ size: z.number().int().min(1).max(CODE_LIMITS.pack), sha256: SHA });
 const stageSchema = z.object({ ...base, id: ID, manifest: manifestSchema, pack: packed });
-const placeSchema = z.object({ ...base, id: ID });
+/** `ready`: only whether it could be placed now. */
+const placeSchema = z.object({ ...base, id: ID, ready: z.boolean().optional() });
 const partSchema = z.object({ id: ID, offset: z.coerce.number().int().min(0).max(CODE_LIMITS.pack), length: z.coerce.number().int().min(1).max(FILE_PART_BYTES) });
 const putSchema = z.object({ id: ID, sha256: SHA, offset: z.coerce.number().int().min(0).max(CODE_LIMITS.pack) });
 
@@ -126,9 +128,11 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     return { status: 200, body: { v: 1, staged: true } };
   }
 
-  async function put(bot: Bot, id: string): Promise<Answer> {
+  const GONE: Answer = { status: 409, body: { error: "None of the project's code is here for this move.", gone: true } };
+  async function put(bot: Bot, { id, ready }: z.infer<typeof placeSchema>): Promise<Answer> {
+    if (ready) return await staged(dataDir, bot.id, id) ? { status: 200, body: { v: 1, ready: true } } : GONE;
     const placed = await place(dataDir, bot.id, id, deps.selfKind === "computer" ? bot.cwd ?? null : null);
-    if (!placed) return { status: 409, body: { error: "None of the project's code is here for this move." } };
+    if (!placed) return GONE;
     if (placed.how === "own") {
       const mine = join(dataDir, "workspaces", bot.id, PROJECTS_DIR), before = bot.cwd;
       if (before !== placed.folder) store.patchBot(bot.id, { cwd: placed.folder });
@@ -193,9 +197,9 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     const body = schema.safeParse(await readBody(req, 4 * 1024 * 1024));
     if (!body.success) return json(res, 400, { error: `send { v: 1, ask, … } as ${what} takes it` });
     const held = bot.movedTo as { back?: true; state?: string } | undefined;
-    if (what === "place" && deps.selfKind !== "cloud" && !held?.back) return json(res, 409, { error: "This bot is not coming here." });
+    if (what === "place" && deps.selfKind !== "cloud" && !held?.back) return json(res, 409, { error: "This bot is not coming here.", held: false });
     const answer = await job(bot.id, `${what}-${body.data.ask}`, () => (what === "look" ? look(bot, body.data as z.infer<typeof lookSchema>) : what === "pack" ? pack(bot, body.data as z.infer<typeof packSchema>)
-      : what === "stage" ? unpack(bot, body.data as z.infer<typeof stageSchema>) : put(bot, (body.data as z.infer<typeof placeSchema>).id)));
+      : what === "stage" ? unpack(bot, body.data as z.infer<typeof stageSchema>) : put(bot, body.data as z.infer<typeof placeSchema>)));
     return json(res, answer.status, answer.body);
   };
 }

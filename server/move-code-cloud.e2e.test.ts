@@ -2,9 +2,11 @@
 // main's own wiring between them, as the page's channels start it (scripts/testing/cloud-send-fixture.ts). The move with a
 // server of the person's own, and its crashes, are in server/place-move-code.e2e.test.ts. Disposable homes; no network.
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { shownFolder } from "../electron/move-lending.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { commit, digest, put, repository, run, state } from "./move-code/testing.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -12,13 +14,17 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 type Side = CloudSendFixture["local"];
 type Bot = { id: string; name: string; threadId: string; cwd?: string; hidden?: boolean; movedTo?: { state: string } };
 let fx: CloudSendFixture;
+/** What the last turn on My Cloud was started with. */
+const dump = join(mkdtempSync(join(tmpdir(), "omb-code-turn-")), "turn.json");
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { OMB_ENVIRONMENT_LABEL: "MacBook Air" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { OMB_ENVIRONMENT_LABEL: "MacBook Air" },
+    cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
   fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
 }, hostTimeout(90_000));
-afterAll(async () => { await fx?.close(); });
+afterAll(async () => { await fx?.close(); rmSync(dirname(dump), { recursive: true, force: true }); });
 
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Bot[]).find((bot) => bot.id === id);
+const named = (folder: string) => shownFolder(folder, homedir());
 const under = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
 const moves = () => { const file = join(dirname(fx.journalFile), "bot-moves.json"); return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { moves: Array<{ phase: string; stopped?: boolean; bots: Bot[] }> }).moves : []; };
 const facts = async (bots: Bot[]) => (await fx.call<{ facts: { code: { goes: number; lines: string[] } } }>("cloud-send:move-changes", "local", bots.map((bot) => bot.id))).facts.code;
@@ -33,7 +39,7 @@ async function working(name: string) {
 it("the code of each bot that has some goes with the choice, and comes back with one of them", async () => {
   const ada = await working("Ada"), bo = await working("Bo");
   const was = [state(ada.src), state(bo.src)], before = [digest(ada.src), digest(bo.src)];
-  expect(await facts([ada.bot, bo.bot])).toEqual({ goes: 2, lines: [`The code in ${ada.src}, ${bo.src} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
+  expect(await facts([ada.bot, bo.bot])).toEqual({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
   await fx.call("cloud-send:move-bots", "local", [ada.bot.id, bo.bot.id], { folder: false });
   await expect.poll(() => moves().length > 0 && moves().every((move) => move.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
   expect([digest(ada.src), digest(bo.src)], "the folders here are as they were, to the byte").toEqual(before);
@@ -41,9 +47,14 @@ it("the code of each bot that has some goes with the choice, and comes back with
     const there = (await botOn(fx.onCloud, bot.id))!;
     expect(there.cwd).toMatch(new RegExp(`${bot.id}[\\\\/]moved-projects[\\\\/]${bot.name.toLowerCase()}$`, "u"));
     expect(state(there.cwd!)).toEqual(was[at]);
-    expect(under(join(dirname(there.cwd!), ".arriving"))).toEqual([]);
+    await expect.poll(() => under(join(dirname(there.cwd!), ".arriving")), { timeout: 30_000, interval: 50 }).toEqual([]);
   }
-  expect(under(join(fx.desktopDataDir, "tmp", "move-code"))).toEqual([]);
+  await expect.poll(() => under(join(fx.desktopDataDir, "tmp", "move-code")), { timeout: 30_000, interval: 50 }).toEqual([]);
+
+  // Ada goes on there, in the checkout that came with it.
+  const cwd = (await botOn(fx.onCloud, ada.bot.id))!.cwd!;
+  expect((await fx.onCloud("POST", `/api/bots/${ada.bot.id}/messages`, { text: "Go on.", threadId: ada.bot.threadId })).status).toBe(202);
+  await expect.poll(() => (existsSync(dump) ? realpathSync((JSON.parse(readFileSync(dump, "utf8")) as { cwd: string }).cwd) : null), { timeout: 60_000, interval: 100 }).toBe(realpathSync(cwd));
 
   // Bo comes back with a commit; the folder here had edits of its own, so the code comes in a checkout of its own.
   const there = (await botOn(fx.onCloud, bo.bot.id))!.cwd!;
@@ -55,7 +66,7 @@ it("the code of each bot that has some goes with the choice, and comes back with
   const view = () => fx.placeMove.views().find((entry) => entry.bot.id === bo.bot.id);
   await expect.poll(() => view()?.state, { timeout: 120_000, interval: 100 }).toSatisfy((said: string) => ["done", "refused", "failed"].includes(said));
   const mine = join(fx.desktopDataDir, "workspaces", bo.bot.id, "moved-projects", "bo");
-  expect(view()).toMatchObject({ state: "done", project: { how: "own", folder: mine, left: bo.src } });
+  expect(view()).toMatchObject({ state: "done", project: { how: "own", folder: named(mine), left: named(bo.src) } });
   expect(await botOn(fx.local, bo.bot.id)).toMatchObject({ cwd: mine });
   expect(run(mine, "log", "-1", "--format=%s").trim()).toBe("from My Cloud");
   expect(state(bo.src)).toEqual(kept);
@@ -69,7 +80,7 @@ it("code that can't go stays, and one that can't any more stops the choice with 
   await expect.poll(() => moves().some((move) => move.stopped), { timeout: 60_000, interval: 100 }).toBe(true);
   expect(await botOn(fx.onCloud, bot.id)).toBeUndefined();
   expect((await botOn(fx.local, bot.id))?.movedTo).toBeUndefined();
-  expect(await facts([bot])).toEqual({ goes: 0, lines: [`${src} stays where it is: a merge or rebase in it isn't finished.`] });
+  expect(await facts([bot])).toEqual({ goes: 0, lines: [`${named(src)} stays where it is: a merge or rebase in it isn't finished.`] });
   await fx.call("cloud-send:move-bots", "local", [bot.id], { folder: false });
   await expect.poll(async () => (await botOn(fx.local, bot.id))?.movedTo?.state, { timeout: 120_000, interval: 100 }).toBe("moved");
   expect((await botOn(fx.onCloud, bot.id))?.cwd ?? "").not.toMatch(/moved-projects/u);
