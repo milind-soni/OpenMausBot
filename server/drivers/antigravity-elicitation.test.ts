@@ -319,6 +319,21 @@ describe("parseAntigravityElicitationForm", () => {
         },
       },
     })).toBeNull();
+    // Array field carrying unsupported array-level constraints such as `contains` or `prefixItems`.
+    for (const extra of [{ contains: { const: "1" } }, { prefixItems: [{ const: "1" }] }, { uniqueItems: "yes" }]) {
+      expect(parseAntigravityElicitationForm({
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: {
+              ...multiChoiceField,
+              ...extra,
+            },
+          },
+        },
+      })).toBeNull();
+    }
   });
 
   it("disambiguates comma-colliding multi-select titles and handles 15 adversarial labels in bounded time", () => {

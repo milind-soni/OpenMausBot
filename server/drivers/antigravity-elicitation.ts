@@ -22,6 +22,7 @@ import {
   MAX_ELICITATION_TOTAL_OPTION_CHARS,
   parseChoiceEntry,
   UNSAFE_FIELD,
+  validateArrayFieldSchema,
   validateArrayItemsSchema,
   withinStringLimits,
   type ChoiceEntry,
@@ -56,7 +57,7 @@ function rawChoiceEntries(property: Record<string, unknown>): readonly ChoiceEnt
     if (Number(hasOneOf) + Number(hasAnyOf) !== 1) return null;
     entries = hasOneOf ? property.oneOf : property.anyOf;
   } else if (property.type === "array") {
-    if (property.oneOf != null || property.anyOf != null || property.enum != null || property.const !== undefined) return null;
+    if (!validateArrayFieldSchema(property)) return null;
     const items = plainRecord(property.items);
     const validatedLimits = items ? validateArrayItemsSchema(items) : null;
     if (!items || !validatedLimits || items.enum != null) return null;

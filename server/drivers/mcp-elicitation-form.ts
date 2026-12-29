@@ -99,6 +99,21 @@ const ARRAY_ITEMS_KEYS = new Set([
   "pattern",
 ]);
 
+const ARRAY_FIELD_KEYS = new Set([
+  "type",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "items",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+]);
+
 type PatternToken =
   | { kind: "anchor"; src: string; min: number; max: number; lazy: boolean }
   | { kind: "atom"; src: string; min: number; max: number; lazy: boolean }
@@ -565,6 +580,12 @@ export function parseChoiceEntry(value: unknown): ChoiceEntry | null {
   };
 }
 
+/** Validates an array field's own keywords, rejecting unsupported constraints such as `contains` or `prefixItems`. */
+export function validateArrayFieldSchema(field: Record<string, unknown>): boolean {
+  if (!Object.keys(field).every((key) => ARRAY_FIELD_KEYS.has(key))) return false;
+  return field.uniqueItems === undefined || typeof field.uniqueItems === "boolean";
+}
+
 /** Validates an array field's `items` schema, rejecting unsupported keywords and returning its string limits. */
 export function validateArrayItemsSchema(items: Record<string, unknown>): ElicitationLimits | null {
   if (!Object.keys(items).every((key) => ARRAY_ITEMS_KEYS.has(key))) return null;
@@ -760,7 +781,7 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
         fields.push({ name, kind: "string", ...limitsOf, ask: { ...base, options: [] } });
       }
     } else if (field.type === "array") {
-      if (hasEnum || hasOneOf || hasAnyOf) return null;
+      if (!validateArrayFieldSchema(field)) return null;
       const items = arrayItemsOptions(field.items);
       if (!items) return null;
       const minItems = limits.minItems ?? 0;

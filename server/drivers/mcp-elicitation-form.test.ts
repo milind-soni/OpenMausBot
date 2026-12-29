@@ -447,10 +447,47 @@ describe("mcp-elicitation-form", () => {
       },
     })).toBeNull();
 
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          items: { type: "string", enum: ["a", "b"] },
+          contains: { const: "a" },
+        },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          items: { type: "string", enum: ["a", "b"] },
+          prefixItems: [{ const: "a" }],
+        },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          items: { type: "string", enum: ["a", "b"] },
+          uniqueItems: "yes",
+        },
+      },
+    })).toBeNull();
+
     const valid = elicitationForm({
       type: "object",
       properties: {
-        tags: { type: "array", items: { type: "string", enum: ["a", "b"], maxLength: 1, pattern: "^[a-z]$" } },
+        tags: {
+          type: "array",
+          uniqueItems: true,
+          items: { type: "string", enum: ["a", "b"], maxLength: 1, pattern: "^[a-z]$" },
+        },
       },
       required: ["tags"],
     });
