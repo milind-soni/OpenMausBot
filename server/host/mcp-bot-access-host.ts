@@ -104,6 +104,8 @@ export type McpAccessFailure = {
   written?: string[];
   notWritten?: string[];
   view?: McpAccessView;
+  /** An undo that failed can be sent again with this: it goes on from what was saved. */
+  undo?: string;
 };
 export type McpAccessResult<T> = { ok: true; value: T } | McpAccessFailure;
 
@@ -148,7 +150,8 @@ const UNDO_KEPT = 20;
 /** Undo tokens live in this process only: a restart, a removal of the server or an edit of it ends them. */
 const UNDO_MS = 30 * 60_000;
 
-type Snapshot = { name: string; plan: McpAccessPlan; after: string; identity: string; at: number };
+/** What an undo writes, while the server and its bots are still as `after` found them. `restoreTo`: the switch from before an undo that stopped part way. */
+type Snapshot = { name: string; back: McpAccessPlan; after: string; at: number; restoreTo?: boolean };
 
 const STATUS_OF_REFUSAL: Record<McpAccessRefusal["kind"], number> = { locked: 409, "unknown-bots": 400, "not-editable": 403, limit: 400, busy: 409, invariant: 500 };
 
@@ -246,9 +249,9 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
   const stepName = (caller: McpAccessCaller, id: string) => (seen(caller, id) ? `bot:${id}` : "bot:other");
 
   /** Saves a plan so that the server stays closed until every bot is where it should be. The first write turns it Off and marks the selection
-   * as unfinished (both durable before any bot is touched), each bot is saved, and the last write restores the switch and clears the mark.
-   * A failure leaves the server Off and marked, and says from what was read back what is and is not saved. */
-  function commit(name: string, server: StoredMcpServer, plan: McpAccessPlan, caller: McpAccessCaller, undoable: boolean): McpAccessResult<McpAccessApplied> {
+   * as unfinished (both durable before any bot is touched), each bot is saved, and the last write sets the switch to `restoreTo` and clears the mark.
+   * A failure leaves the server Off and marked, says from what was read back what is and is not saved, and returns what is `left` to write. */
+  function commit(name: string, server: StoredMcpServer, plan: McpAccessPlan, caller: McpAccessCaller, { undoable, restoreTo }: { undoable: boolean; restoreTo: boolean }): { result: McpAccessResult<McpAccessApplied>; left?: McpAccessPlan } {
     const written: string[] = [];
     const byBot = new Map<string, McpAccessPlan["patches"]>();
     for (const patch of plan.patches) byBot.set(patch.id, [...byBot.get(patch.id) ?? [], patch]);
@@ -256,7 +259,6 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
     const steps = [...(resumed ? [] : ["server"]), ...[...byBot.keys()].map((id) => stepName(caller, id)), "server"];
     const changes: Array<{ id: string; name: string; before: McpBotSelection; after: McpBotSelection }> = [];
     const nextOptIn = plan.optIn ? plan.optIn.to : server.optIn === true;
-    const restoreTo = resumed ? false : server.enabled;
     const save = (state: { enabled: boolean; pending: boolean }) => deps.persistServers({ ...deps.servers(), [name]: serverWith(server, { ...state, optIn: nextOptIn }) });
     const failed = (error: unknown): McpAccessFailure => {
       deps.changed(name);
@@ -271,8 +273,10 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
       return { ok: false, status: 500, code: "partial", error: `Saving stopped part way (${cause}). ${name} is ${now}${found.ok && found.value.accessPending ? ", and cannot be turned on until the selection is saved again" : ""}.`,
         written, notWritten: steps.slice(written.length), ...(view ? { view } : {}) };
     };
+    const waiting = new Set(byBot.keys());
     try {
       if (!resumed) { save({ enabled: false, pending: true }); written.push("server"); }
+      endUndos(name);
       for (const [id, patches] of byBot) {
         const bot = deps.bots().find((candidate) => candidate.id === id);
         if (!bot) throw new Error("a bot was removed while saving");
@@ -283,6 +287,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
           else set.mcpOptIns = patch.to ?? undefined;
         }
         deps.patchBot(id, set);
+        waiting.delete(id);
         written.push(stepName(caller, id));
         changes.push({ id, name: bot.name, before, after: { mcpServers: set.mcpServers ?? bot.mcpServers, mcpOptIns: "mcpOptIns" in set ? set.mcpOptIns : bot.mcpOptIns } });
       }
@@ -290,20 +295,26 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
       written.push("server");
     } catch (error) {
       if (changes.length) caller.record?.(changes);
-      return failed(error);
+      return { result: failed(error), left: { ...plan, optIn: null, patches: plan.patches.filter((patch) => waiting.has(patch.id)) } };
     }
     deps.changed(name);
     if (changes.length) caller.record?.(changes);
     const after = entry(name);
-    if (!after.ok) return after;
+    if (!after.ok) return { result: after };
     const view = viewOf(name, after.value, caller);
-    let undo: string | undefined;
-    if (undoable) {
-      undo = deps.newId();
-      undos.set(undo, { name, plan, after: fingerprintOf(after.value), identity: identityOf(after.value), at: deps.now() });
-      for (const key of [...undos.keys()].slice(0, Math.max(0, undos.size - UNDO_KEPT))) undos.delete(key);
-    }
-    return { ok: true, value: { view, written, gains: plan.gains.filter((id) => seen(caller, id)), losses: plan.losses.filter((id) => seen(caller, id)), ...(undo ? { undo } : {}) } };
+    const undo = undoable ? deps.newId() : undefined;
+    if (undo) keepUndo(undo, { name, back: invertMcpAccessPlan(plan), after: fingerprintOf(after.value), at: deps.now() });
+    return { result: { ok: true, value: { view, written, gains: plan.gains.filter((id) => seen(caller, id)), losses: plan.losses.filter((id) => seen(caller, id)), ...(undo ? { undo } : {}) } } };
+  }
+
+  function keepUndo(token: string, snapshot: Snapshot): void {
+    undos.set(token, snapshot);
+    for (const key of [...undos.keys()].slice(0, Math.max(0, undos.size - UNDO_KEPT))) undos.delete(key);
+  }
+
+  /** One change is undone at a time: a newer one ends the undo of those before it. */
+  function endUndos(name: string): void {
+    for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
   }
 
   function held<T>(run: () => McpAccessResult<T>): McpAccessResult<T> {
@@ -345,34 +356,40 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
         }
         const planned = planFor(name, found.value, request, caller);
         if (!planned.ok) return planned;
-        if (isEmptyMcpAccessPlan(planned.value) && !found.value.accessPending) return { ok: true, value: { view: viewOf(name, found.value, caller), written: [], gains: [], losses: [] } };
-        return commit(name, found.value, planned.value, caller, fingerprint !== null);
+        const resumed = found.value.accessPending === true;
+        if (isEmptyMcpAccessPlan(planned.value) && !resumed) return { ok: true, value: { view: viewOf(name, found.value, caller), written: [], gains: [], losses: [] } };
+        // A resumed selection has only the rest to write, so there is no whole change to undo; and it was off, so it stays off.
+        return commit(name, found.value, planned.value, caller, { undoable: fingerprint !== null && !resumed, restoreTo: !resumed && found.value.enabled }).result;
       });
     },
 
-    /** Puts back what an earlier change found, while nothing has changed since: the same server, the same bots, and what a save needs. */
+    /** Puts back what an earlier change found, while nothing has changed since: the same server, the same bots, and what a save needs.
+     * One that stops part way keeps its token for the rest. */
     undo(name: string, token: string, caller: McpAccessCaller): McpAccessResult<McpAccessApplied> {
       return held(() => {
         const snapshot = undos.get(token);
         if (!snapshot || snapshot.name !== name || deps.now() - snapshot.at > UNDO_MS) return { ok: false, status: 410, error: "This can no longer be undone." };
         const found = entry(name);
         if (!found.ok) { undos.delete(token); return { ok: false, status: 410, error: "This can no longer be undone." }; }
-        if (identityOf(found.value) !== snapshot.identity || fingerprintOf(found.value) !== snapshot.after) {
+        if (fingerprintOf(found.value) !== snapshot.after) {
           undos.delete(token);
           return { ok: false, status: 409, code: "stale", error: "This server or its bots changed after that, so it was not undone.", view: viewOf(name, found.value, caller) };
         }
-        const plan = invertMcpAccessPlan(snapshot.plan);
-        const blocked = allowed(name, found.value, plan, caller);
-        if (blocked) return blocked;
-        const result = commit(name, found.value, plan, caller, false);
-        if (result.ok || result.code !== "not_saved") undos.delete(token);
-        return result;
+        const blocked = allowed(name, found.value, snapshot.back, caller);
+        if (blocked) return { ...blocked, undo: token };
+        const restoreTo = snapshot.restoreTo ?? found.value.enabled;
+        const { result, left } = commit(name, found.value, snapshot.back, caller, { undoable: false, restoreTo });
+        if (result.ok) return result;
+        const now = entry(name);
+        if (!now.ok || !left) return result;
+        keepUndo(token, result.code === "not_saved" ? snapshot : { name, back: left, after: fingerprintOf(now.value), at: deps.now(), restoreTo });
+        return { ...result, undo: token };
       });
     },
 
     /** Invalidate Undo and clear grants for an absent server. A fixed list keeps the name, as it always has. */
     forget(name: string): McpAccessForgotten {
-      for (const [token, snapshot] of undos) if (snapshot.name === name) undos.delete(token);
+      endUndos(name);
       return clearMcpBotGrants(name, deps.bots(), deps.patchBot);
     },
   };

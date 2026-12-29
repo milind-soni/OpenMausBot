@@ -143,14 +143,15 @@ export function McpServersCard({ bot, patchDraft }: {
   const dispatch = useStoreDispatch();
   const { servers: all, error, refresh } = useMcpServers();
   const servers = all ? mcpServersOfBot(all, bot.id) : null;
-  const mounted = new Set((servers ? mcpServersForBot(servers, bot) : []).map((server) => server.name));
-  const usesAll = !usesFixedMcpList(bot);
+  const switching = useMcpSwitch();
+  const shown = switching.shown(bot, servers ?? []);
+  const mounted = new Set((servers ? mcpServersForBot(servers, shown) : []).map((server) => server.name));
+  const usesAll = !usesFixedMcpList(shown);
 
-  const switching = useMcpSwitch(bot.id);
   const send = (action: McpPickerAction) => {
     if (!servers || error) return;
     if (!patchDraft) {
-      void switching.send(action);
+      switching.send(bot.id, action);
       return;
     }
     if ("all" in action) {
@@ -199,7 +200,7 @@ export function McpServersCard({ bot, patchDraft }: {
               </div>
               <Switch
                 checked={mounted.has(server.name)}
-                disabled={!server.enabled || error || switching.busy}
+                disabled={!server.enabled || error}
                 aria-label={t("botAccess.mcpAllow", { name: server.name })}
                 onClick={() => send({ name: server.name, on: !mounted.has(server.name) })}
                 className="disabled:cursor-not-allowed"
@@ -215,7 +216,7 @@ export function McpServersCard({ bot, patchDraft }: {
           <Plus size={14} /> {t("botAccess.mcpAdd")}
         </button>
         {!usesAll && servers && servers.length > 0 && (
-          <button type="button" disabled={error || switching.busy} onClick={() => send({ all: true })} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+          <button type="button" disabled={error} onClick={() => send({ all: true })} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
             {t(!patchDraft && servers.some((server) => server.optIn) ? "botAccess.mcpUseAllSelected" : "botAccess.mcpUseAll")}
           </button>
         )}

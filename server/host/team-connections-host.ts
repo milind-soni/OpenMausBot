@@ -35,7 +35,7 @@ import { allowsTool, canUseMcpServer, type ToolScope } from "../../shared/tool-s
 
 type Bot = { id: string; name: string; connectorTools?: Parameters<typeof Composio.mcpIntegration>[1]["connectorTools"]; connectorScopes?: ConnectorScopes; composio?: boolean; toolScope?: ToolScope };
 type Integration = { command: string; args: string[]; env: Record<string, string> };
-type McpBot = { id: string; name: string; mcpServers?: string[] };
+type McpBot = { id: string; name: string; mcpServers?: string[]; mcpOptIns?: string[] };
 
 export interface TeamConnectionsHostDeps {
   team: CloudTeam | null;

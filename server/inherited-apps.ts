@@ -10,11 +10,12 @@ export interface AppGrants {
   connectorTools?: Record<string, ConnectorToolGrant>;
   connectorScopes?: ConnectorScopes;
   mcpServers?: string[];
+  mcpOptIns?: string[];
 }
 
 type Placed = Pick<OwnedBot, "createdBy" | "reportsTo" | "defaultBot"> & { visibility?: BotVisibility; section?: string; hidden?: boolean };
 
-const GRANTS = ["composio", "connectorTools", "connectorScopes", "mcpServers"] as const;
+const GRANTS = ["composio", "connectorTools", "connectorScopes", "mcpServers", "mcpOptIns"] as const;
 
 /** The connected apps a bot a Chief creates starts with: a copy of the Chief's own grants and levels, never more.
  * Security: only a bot with the Chief's owner and exactly the Chief's audience (its department's people counted,

@@ -46,6 +46,7 @@ export function accessFailureBody(failure: McpAccessFailure): Record<string, unk
     ...(failure.written ? { written: failure.written } : {}),
     ...(failure.notWritten ? { notWritten: failure.notWritten } : {}),
     ...(failure.view ? { view: failure.view } : {}),
+    ...(failure.undo ? { undo: failure.undo } : {}),
   };
 }
 

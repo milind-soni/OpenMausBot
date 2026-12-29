@@ -53,16 +53,16 @@ export function AppsPage({ bot, derived }: PageContext) {
   const { servers: allServers, error: mcpError } = useMcpServers(!placed);
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
-  const mounted = new Set(mcpServersForBot(servers, bot).map((server) => server.name));
+  const switching = useMcpSwitch();
+  const mounted = new Set(mcpServersForBot(servers, switching.shown(bot, servers)).map((server) => server.name));
 
   const toggle = (app: BotApp) => {
     const next = appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null);
     if (Object.keys(next).length > 0) patch(next);
   };
-  const switching = useMcpSwitch(bot.id);
   const toggleServer = (name: string) => {
-    if (bot.busy || mcpError || switching.busy) return;
-    void switching.send({ name, on: !mounted.has(name) });
+    if (bot.busy || mcpError) return;
+    switching.send(bot.id, { name, on: !mounted.has(name) });
   };
   const note = !canUseConnectedApps
     ? t("botSettings.simple.appsCannot", { name: bot.name })
@@ -108,7 +108,7 @@ export function AppsPage({ bot, derived }: PageContext) {
                 color={bot.color}
                 checked={mounted.has(server.name)}
                 aria-label={t("botSettings.simple.appToggle", { name: bot.name, app: server.name })}
-                disabled={!server.enabled || Boolean(bot.busy) || mcpError || switching.busy}
+                disabled={!server.enabled || Boolean(bot.busy) || mcpError}
                 onClick={() => toggleServer(server.name)}
                 className="disabled:cursor-not-allowed"
               />
