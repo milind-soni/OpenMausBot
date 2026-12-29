@@ -37,8 +37,10 @@ export function inspectOutput(root: string, supplied: string, claims?: Record<st
 } {
   const unavailable = { issue: "I couldn't verify that file in this task's private folder." };
   if (!/\.(?:csv|json)$/i.test(supplied) || supplied.length > 1024) return unavailable;
-  const path = relative(root, resolve(root, supplied));
   try {
+    const target = resolve(root, supplied);
+    const local = relative(root, target);
+    const path = local.startsWith(".." + sep) || isAbsolute(local) ? relative(realpathSync(root), target) : local;
     const bytes = privateBytes(root, path);
     if (!bytes) return unavailable;
     const file = { path, sha256: createHash("sha256").update(bytes).digest("hex") };

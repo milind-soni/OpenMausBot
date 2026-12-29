@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -43,6 +43,18 @@ it("refuses missing, large, linked, hidden and out-of-task files without exposin
   for (const name of [outside, "../secret.json", "alias.json", ".hidden.json", "missing.json", "big.json"]) {
     expect(inspectOutput(root, name)).toEqual({ issue: expect.stringContaining("private folder") });
   }
+});
+
+it.skipIf(process.platform === "win32")("accepts the canonical path of a task beneath an aliased temp directory", () => {
+  const physical = join(folder, "temp");
+  const alias = join(folder, "alias");
+  mkdirSync(join(physical, "task"), { recursive: true });
+  symlinkSync(physical, alias);
+  const workspace = join(alias, "task");
+  const file = join(workspace, "result.json");
+  writeFileSync(file, "[]");
+  expect(inspectOutput(workspace, realpathSync(file))).toEqual(inspectOutput(workspace, file));
+  expect(inspectOutput(workspace, realpathSync(file)).file?.path).toBe("result.json");
 });
 
 it.skipIf(process.platform === "win32")("refuses symlinks in the path", () => {
