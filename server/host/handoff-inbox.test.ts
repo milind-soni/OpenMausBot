@@ -1,5 +1,8 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { inboxAssignmentPart, inboxDisplayPath, inboxFileName, inboxFileNames, inboxSenderPart, samePath, withinPath } from "./handoff-inbox.ts";
+import { inboxAssignmentPart, inboxDisplayPath, inboxFileName, inboxFileNames, inboxSenderPart, placeInInbox, samePath, withinPath } from "./handoff-inbox.ts";
 
 describe("comparing inbox paths", () => {
   it("is exact where file names are, and ignores case and slash direction on Windows", () => {
@@ -76,5 +79,32 @@ describe("inbox names", () => {
     expect(inboxAssignmentPart("3f2a-91", false)).toBe("3f2a-91");
     expect(inboxAssignmentPart("3f2a-91", true)).toBe("3f2a-91-returned");
     expect(inboxAssignmentPart("../x", true)).toBe("x-returned");
+  });
+
+  it("preserves duplicate suffixes at the byte limit when placing copies in an inbox", async () => {
+    const long = `aaaa${"कि".repeat(38)}.pdf`;
+    const names = inboxFileNames([long, long]);
+    expect(names[0]).not.toBe(names[1]);
+    for (const name of names) {
+      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
+      expect(inboxFileName(name)).toBe(name);
+    }
+    expect(names[1].endsWith("-2.pdf")).toBe(true);
+
+    const root = mkdtempSync(join(tmpdir(), "omb-inbox-dup-"));
+    try {
+      const firstSource = join(root, "first.pdf");
+      const secondSource = join(root, "second.pdf");
+      writeFileSync(firstSource, "first");
+      writeFileSync(secondSource, "second");
+      const place = { root, fromPart: "ana", assignmentPart: "a1" };
+      const firstPath = await placeInInbox(place, firstSource, names[0]!);
+      const secondPath = await placeInInbox(place, secondSource, names[1]!);
+      expect(firstPath).not.toBe(secondPath);
+      expect(readFileSync(firstPath, "utf8")).toBe("first");
+      expect(readFileSync(secondPath, "utf8")).toBe("second");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
