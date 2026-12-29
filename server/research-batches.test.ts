@@ -8,6 +8,8 @@ const next = "0 qualified.\n\n**Next batch:**\n- Keep scanning the remaining phr
 
 it("requires a continuous request and a concrete handoff between the two active responders", () => {
   const run = roomBatchHandoff(request, members)!;
+  expect(roomBatchHandoff(request + " No tools or @ mentions.", members)?.note).toContain("Do not add @mentions");
+  expect(run.note).toContain("address them by @name");
   expect(run.next(next, "outsider", both)).toBe(false);
   expect(run.next(next, "scout", new Set(["reviewer"]))).toBe(false);
   expect(run.next(next, "scout", both)).toBe(true);

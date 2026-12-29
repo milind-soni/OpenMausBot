@@ -15,8 +15,11 @@ export const BATCH_NOTE = "Work through the requested batches. A batch summary i
 export function roomBatchHandoff(request: string, memberIds: string[], turnsPerMember?: number) {
   if (memberIds.length !== 2 || turnsPerMember !== undefined || !wantsBatches(request)) return undefined;
   const seen = new Set<string>();
+  const noMentions = /\b(?:no|without|avoid|do not|don['’]t)\b[^.!?\n]{0,160}(?:@\s*mentions?\b|\bmention(?:s|ing)?\b)/i.test(request);
+  const route = noMentions ? "Do not add @mentions. Follow the requested reply format exactly."
+    : "When the other member has the next step, address them by @name with the concrete next action if the requested format permits it. Do not mention them just to acknowledge or summarize.";
   return {
-    note: "\n\n" + BATCH_NOTE + " When the other member has the next step, address them by @name with the concrete next action. Do not mention them just to acknowledge or summarize.",
+    note: "\n\n" + BATCH_NOTE + " " + route,
     next(reply: string, other: string, spoken: Set<string>): boolean {
       if (!memberIds.includes(other) || !spoken.has(other) || seen.size >= 2 || reply.length > 4000 || PAUSE.test(reply) || /[@\x60]|^\s*>/m.test(reply)) return false;
       const next = /(?:^|\n)\s*(?:\*\*)?next batch(?:\*\*)?:(?:\*\*)?\s*(?:[-*•]\s*)?((?:keep (?:scanning|searching)|scan|search|review|check|process|research)\s+[^\n]{3,200})/i.exec(reply);
