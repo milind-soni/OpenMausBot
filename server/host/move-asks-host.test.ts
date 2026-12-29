@@ -223,14 +223,22 @@ describe("who may say yes", () => {
     expect(f.answer("allow")).toBe(true);
     expect(f.ask().state, "no place yet, so a yes moves nothing").toBe("asking");
     await f.act({ act: "suggest", places: PLACES });
-    expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Move", "Cancel"], subtitle: expect.stringContaining("Keep your computer awake") });
+    // Named, but nobody read yet what of the bot's project goes along: a phone can't agree to what it doesn't say.
+    expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Cancel"], subtitle: "To move Scout, open this chat in the app on your computer." });
+    expect(f.refusal(PHONE, "allow")).toContain("on your computer");
+    f.answer("allow");
+    expect(f.ask().state).toBe("asking");
+    const code = { goes: true, lines: ["The code in ~/book goes along."], folder: "~/book" };
+    expect((await f.act({ act: "code", place: "s11111111", code })).body.ask, "of another place").not.toHaveProperty("code");
+    await f.act({ act: "code", place: "cloud", code });
+    expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Move", "Cancel"], subtitle: "The code in ~/book goes along. It starts once Scout is done answering. Keep your computer awake until the move is done." });
     expect(f.refusal(PAGE, "allow")).toContain("on your computer");
     expect(f.refusal({ kind: "session", scopes: ["admin"] } as unknown as RequestAuth, "answer")).toContain("on your computer");
     expect(f.refusal({ ...PHONE, trust: "service" } as unknown as RequestAuth, "allow")).toContain("on your computer");
     expect(f.refusal(PAGE, "deny")).toBeNull();
     expect(f.refusal(PHONE, "allow")).toBeNull();
     f.answer("allow");
-    expect(f.ask(), "this computer's own app runs it").toMatchObject({ state: "waiting", place: CLOUD, by: LAPTOP, phone: true });
+    expect(f.ask(), "this computer's own app runs it").toMatchObject({ state: "waiting", place: CLOUD, by: LAPTOP, phone: true, code });
     expect(f.told).toHaveBeenCalledTimes(2);
     expect((await f.act({ act: "accept", place: CLOUD, by: MINI })).status, "one computer runs it").toBe(409);
   });
@@ -246,6 +254,21 @@ describe("who may say yes", () => {
     f.told.mockClear();
     // Its app couldn't: the card asks again, and this computer's app is asked to name a place a phone here could confirm.
     expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it." });
+    expect(f.told).toHaveBeenCalledTimes(1);
+  });
+
+  it("asked again after a try that didn't start, what was read of the project is read again before a phone may agree", async () => {
+    const f = fixture();
+    f.raise();
+    await f.act({ act: "suggest", places: PLACES });
+    await f.act({ act: "code", place: "cloud", code: null });
+    expect(f.card()[0]!.card!.options).toEqual(["Move", "Cancel"]);
+    f.answer("allow");
+    f.told.mockClear();
+    await f.act({ act: "refused", error: "Its code can't go along." });
+    expect(f.ask()).toMatchObject({ state: "asking", place: CLOUD, error: "Its code can't go along." });
+    expect(f.ask()).not.toHaveProperty("code");
+    expect(f.card()[0]!.card!.options).toEqual(["Cancel"]);
     expect(f.told).toHaveBeenCalledTimes(1);
   });
 

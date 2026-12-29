@@ -1,7 +1,7 @@
 // Dev-only gallery of the card a bot puts up when its person asks it to move, served at /move-ask-preview.html; not in
 // the packaged app. It mounts the real chat over a fixed store with no server behind it, and the desktop app's own
 // answers over fixed places.
-// ?state=cloud|server|home|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|past|lent|setup-free|setting-up|overtaken|cancelled|declined|offer-declined&skin=midnight|daylight
+// ?state=cloud|server|home|code|code-reading|code-history|code-server|code-stays|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|past|lent|setup-free|setting-up|overtaken|cancelled|declined|offer-declined&skin=midnight|daylight
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { MoveAskCard } from "../shared/move-ask";
@@ -25,16 +25,22 @@ const MINI: PlaceMoveTarget = { key: "s0a1b2c3d", kind: "home-computer", name: "
 const VPS: PlaceMoveTarget = { key: "s1b2c3d4e", kind: "own-server", name: "Studio server", state: "ready" };
 const OLD: PlaceMoveTarget = { key: "s2c3d4e5f", kind: "own-server", name: "Old box", state: "update" };
 const NOTE = "Finish the last two chapters of the report, then send the link.";
+const GOES = { goes: true, lines: ["The code in ~/work/report goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] };
 const OFFERED = "The first three chapters are saved. I work only while this computer is on, and the card shows a way to go on without it.";
 const ON_CLOUD = { id: "my-cloud", name: "My Cloud" };
 const FREE = { status: "connected", account: { id: "a1", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" } };
 const CLOUD = { key: "cloud", kind: "my-cloud", name: "My Cloud" } as const;
 
-interface Scene { ask: Partial<MoveAskCard>; said: string; reply?: string; places?: PlaceMoveTarget[]; cloud?: "ready" | "setup" | null; move?: Partial<PlaceMoveView>; far?: true; browser?: true; after?: string; lives?: { id: string; name: string }; lent?: true; account?: unknown }
+interface Scene { ask: Partial<MoveAskCard>; said: string; reply?: string; places?: PlaceMoveTarget[]; cloud?: "ready" | "setup" | null; move?: Partial<PlaceMoveView>; far?: true; browser?: true; after?: string; lives?: { id: string; name: string }; lent?: true; account?: unknown; code?: { goes: boolean; lines: string[] } | "reading" }
 const SCENES: Record<string, Scene> = {
   cloud: { ask: {}, said: "I'm getting on a plane, keep going without my laptop." },
   server: { ask: { to: "studio server" }, said: "Move to my studio server." },
   home: { ask: { to: "the Mac mini" }, said: "Move to the Mac mini." },
+  code: { ask: {}, said: "I'm getting on a plane, keep going without my laptop.", code: GOES },
+  "code-reading": { ask: {}, said: "I'm getting on a plane, keep going without my laptop.", code: "reading" },
+  "code-history": { ask: {}, said: "I'm getting on a plane, keep going without my laptop.", code: { goes: true, lines: [...GOES.lines, "Older commits in ~/work/report contain .env, and those go along."] } },
+  "code-server": { ask: { to: "studio server" }, said: "Move to my studio server.", code: GOES },
+  "code-stays": { ask: { to: "the Mac mini" }, said: "Move to the Mac mini.", code: { goes: false, lines: ["~/work/report stays where it is: code doesn't go along to or from another computer of yours."] } },
   back: { ask: { to: "this computer" }, said: "Come back to this computer.", far: true },
   pick: { ask: { to: "my server" }, said: "Move to my server.", places: [VPS, OLD, { ...VPS, key: "s3d4e5f6a", name: "Berlin", state: "offline" }, MINI] },
   setup: { ask: { offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
@@ -82,13 +88,14 @@ const known: PlaceMoveState = {
 if (!scene.browser) {
   Object.assign(window, { ogb: { platform: "darwin", placeMove: {
     state: async () => known, onChanged: () => () => {}, ask: async () => ({ accepted: true }), cancel: async () => ({ cancelled: true, moves: [] }), retry: async () => ({ moves: [] }), seen: async () => ({ moves: [] }),
-    facts: async (_id: string, key: string) => ({ bot: { id: "rover", name: "Rover" }, to: { key, name: "Studio server" }, ai: null, folder: scene.far ? null : "~/work/report", ...(scene.far ? { from: { key: "cloud", name: "My Cloud" } } : {}) }),
+    facts: async (_id: string, key: string) => ({ bot: { id: "rover", name: "Rover" }, to: { key, name: "Studio server" }, ai: null, folder: scene.far ? null : "~/work/report", code: scene.code ?? null, ...(scene.far ? { from: { key: "cloud", name: "My Cloud" } } : {}) }),
   }, ...(scene.cloud === "setup" ? {
     remoteClient: { active: false },
     cloudAccount: { state: async () => scene.account ?? { status: "signed-out" }, onState: () => () => {}, offer: async () => ({ recommended: "pro", plans: [{ tier: "pro", amount: 1500 }] }) },
     desktopNotices: { state: async () => ({ cloud: true, seen: [] }) },
   } : {}), cloudSendPage: {
     moveChanges: async () => ({ facts: { teammates: [], folder: "~/work/report", folders: 1, engine: null, tools: [], skills: [], hidden: [] }, lending: { folderLent: scene.lent === true, terminal: false, paused: false } }),
+    moveCode: () => { const code = scene.code; return code === "reading" ? new Promise(() => {}) : Promise.resolve(code ? { goes: code.goes ? 1 : 0, lines: code.lines } : null); },
   } } });
 }
 

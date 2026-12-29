@@ -43,6 +43,7 @@ export const CHECK_PASSES: number;
 export const RETRY_MS: number[];
 export const BUSY_POLL_MS: number;
 export function parseTeamMoves(value: unknown): { v: 1; moves: TeamMove[] };
+export function ownHold(team: string, state: "moving" | "returning"): string;
 export function routinesOn(held: unknown): string[];
 
 export interface TeamMoveIo {

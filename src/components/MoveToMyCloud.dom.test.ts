@@ -98,6 +98,7 @@ it("a bot's menu offers Move to My Cloud, and it goes after one confirm", async 
 });
 
 const facts = { folder: "~/code/app", folders: 1, engine: "Ollama", tools: ["git"], skills: ["weekly-digest"], hidden: ["~/.claude"], teammates: ["Proofreader"] };
+const plainFacts = async () => ({ facts: { ...facts, engine: null, tools: [], skills: [], hidden: [], teammates: [] }, lending: noLending });
 const noLending = { paused: false, folderLent: false, terminal: false };
 
 it("before Move, says what changes for the bot from its real setup, four lines at most until asked for more", async () => {
@@ -133,6 +134,86 @@ it("the folder is lent by default, commands only when turned on, and the choice 
   expect(q("[data-move-change=folder]")!.textContent).toBe("~/code/app stays on this computer, out of My Cloud's reach.");
   await click(all("button").find((button) => button.textContent === "Move") ?? null);
   expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: true, together: false });
+});
+
+it("with code that goes along the folder is not lent unless turned on, and Move says so", async () => {
+  const moveCode = vi.fn(async () => ({ goes: 1, lines: ["The code in ~/code/app goes along."] }));
+  window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(q("[data-move-change=code]")!.textContent).toBe("The code in ~/code/app goes along.");
+  expect(q("[data-move-change=folder]")).toBeNull();
+  expect(q('[data-move-choice="folder"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+  expect(moveCode).toHaveBeenCalledWith(["ada"]);
+  await click(all("button").find((button) => button.textContent === "Move") ?? null);
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: false, together: false, code: true });
+});
+
+const moveButton = () => all("button").find((button) => button.textContent === "Move") as HTMLButtonElement;
+
+it("what else changes shows at once, and Move waits until it is known whether the code goes along", async () => {
+  let known: (said: { goes: number; lines: string[] }) => void = () => {};
+  window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode: () => new Promise((resolve) => { known = resolve; }) } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(all("[data-move-change]").map((line) => line.textContent)).toEqual(["Reading the code to see if it can go along…", "My Cloud can't run commands on this computer."]);
+  expect(q('[data-move-choice="folder"]'), "the folder is asked about once its code is known to stay").toBeNull();
+  expect(moveButton().disabled).toBe(true);
+  await act(async () => known({ goes: 0, lines: ["~/code/app stays where it is."] }));
+  expect(all("[data-move-change]").map((line) => line.dataset.moveChange)).toEqual(["folder", "code", "commands"]);
+  expect(moveButton().disabled).toBe(false);
+  await click(moveButton());
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: true, commands: false, together: false });
+});
+
+it("code that is read before the rest is not left behind unsaid: Move waits for both", async () => {
+  let known = (): void => {};
+  window.ogb = { cloudSendPage: { ...page, moveCode: async () => ({ goes: 1, lines: ["The code goes."] }), moveChanges: async () => { await new Promise<void>((resolve) => { known = resolve; }); return plainFacts(); } } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(moveButton().disabled).toBe(true);
+  await act(async () => known());
+  expect(q("[data-move-change=code]")!.textContent).toBe("The code goes.");
+  await click(moveButton());
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: false, together: false, code: true });
+});
+
+it("code that could not be read is not promised, and holds nothing up; nor does a bot that works in no folder", async () => {
+  window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode: async () => { throw new Error("gone"); } } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(all("[data-move-change]").map((line) => line.dataset.moveChange)).toEqual(["folder", "commands"]);
+  await click(moveButton());
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: true, commands: false, together: false });
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  window.ogb = { cloudSendPage: { ...page, moveChanges: async () => ({ facts: { ...facts, folder: null, folders: 0 }, lending: noLending }), moveCode: () => new Promise(() => {}) } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(moveButton().disabled).toBe(false);
+});
+
+it("in the chooser, Move waits from the tick on until the code of the bots ticked is read", async () => {
+  const known: Array<(said: { goes: number; lines: string[] }) => void> = [];
+  const moveCode = vi.fn(() => new Promise<{ goes: number; lines: string[] }>((resolve) => { known.push(resolve); }));
+  window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode } } as never;
+  await render(named(4));
+  const move = () => q("[data-move-chosen]") as HTMLButtonElement;
+  await click(q('[data-move-bot="b1"]'));
+  await act(async () => known[0]!({ goes: 1, lines: ["One goes."] }));
+  expect(move().disabled).toBe(false);
+  await click(q('[data-move-bot="b3"]'));
+  expect(move().disabled, "what was said of the first says nothing of both").toBe(true);
+  await vi.waitFor(() => expect(moveCode).toHaveBeenLastCalledWith(["b1", "b3"]));
+  await act(async () => known[1]!({ goes: 1, lines: ["One goes."] }));
+  expect(move().disabled).toBe(false);
+  await click(move());
+  expect(page.moveBots).toHaveBeenCalledWith(["b1", "b3"], { folder: false, commands: false, together: false, code: true });
 });
 
 it("offers nothing already lent, and says so: a folder inside one lent and commands on leave only the facts", async () => {

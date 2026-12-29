@@ -41,6 +41,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
     if (body.act === "go" && card.state === "waiting") card.state = w.wrote ? "overtaken" : w.busy ? "waiting" : "moving";
     if (body.act === "cancel" && card.state !== "moved") card.state = "cancelled";
     if (body.act === "refused") Object.assign(card, { state: "asking", error: body.error });
+    if (body.act === "code") card.code = body.code;
     if (body.act === "suggest") card.place = body.places.find((place) => place.state === "ready");
     if (body.act === "moved") Object.assign(card, { state: "moved", wentOn: body.wentOn });
     if (body.act === "arrived") {
@@ -66,13 +67,15 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         journal = structuredClone(value);
       } },
       livesOn: async () => w.lives, open: async (key) => (w.down.has(key) ? null : { name: key, environmentId: `env-${key}`, session: session(key) }), places: async () => [HERE, CLOUD, VPS],
-      begin: async (_botId, key) => {
+      begin: async (_botId, key, code) => {
+        w.took = code;
         if (w.engine === "silent") throw new TypeError("fetch failed");
         if (w.engine === "refuses") throw new Error("Hetzner has other people on it, so bots don't move there.");
         w.begun += 1;
         w.cards[key] ??= { ...w.cards[w.lives] };
         w.going = { key, name: key };
       },
+      agreed: () => w.agreed ?? null, code: async (_botId, key) => { w.read = [...(w.read ?? []), key]; return w.code; },
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
       now: () => clock, timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1); } },
       log: (line) => w.logs.push(line),
@@ -266,6 +269,70 @@ test("a journal this release can't read is empty, and entries it doesn't know ar
   for (const value of [null, {}, { v: 2, asks: [{}] }, { v: 1, asks: "x" }]) assert.deepEqual(parseMoveAsks(value), []);
   const good = { id: "a", botId: "b", at: "computer", to: { key: "cloud" }, phase: "wait" };
   assert.deepEqual(parseMoveAsks({ v: 1, asks: [good, { ...good, phase: "fly" }, { ...good, at: "/etc" }] }), [good]);
+});
+
+const GOES = { goes: true, lines: ["The code in ~/work goes along."], folder: "~/work" };
+test("the project the card said goes along does so after a restart too; one it said nothing of stays", async () => {
+  const w = world();
+  Object.assign(w, { busy: true, agreed: { folder: "~/work" }, code: GOES });
+  await w.asks.accept({ ...CARD, code: true }, SERVER);
+  // The app is killed while the bot still answers: what this page last showed is gone with it.
+  w.asks.close();
+  Object.assign(w, { agreed: null, busy: false });
+  w.open();
+  await w.asks.kick();
+  await w.settle();
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+  const silent = world();
+  Object.assign(silent, { agreed: { folder: "~/work" }, code: GOES });
+  await silent.asks.accept(CARD, SERVER);
+  assert.deepEqual([silent.begun, silent.took, silent.read], [1, null, undefined]);
+});
+
+test("a promised project that can't go any more stops the move with why, before anything starts; so does another folder", async () => {
+  const stays = { goes: false, lines: ["~/work stays where it is: a merge or rebase in it isn't finished."] };
+  for (const [now, said] of [[stays, `Rover didn't move, because its code can't go along any more. ${stays.lines[0]} To move Rover without it, start the move again.`],
+    [{ ...GOES, folder: "~/other" }, "Rover didn't move, because its code can't go along any more. To move Rover without it, start the move again."], [null, "Rover didn't move, because its code can't go along any more. To move Rover without it, start the move again."]]) {
+    const w = world();
+    Object.assign(w, { busy: true, agreed: { folder: "~/work" } });
+    await w.asks.accept({ ...CARD, code: true }, SERVER);
+    Object.assign(w, { busy: false, code: now });
+    await w.wake();
+    assert.deepEqual([w.begun, state(w, "computer"), w.cards.computer.error, w.lives], [0, "asking", said, "computer"]);
+  }
+  // Nobody could say just now: the move itself asks before it copies anything.
+  const w = world();
+  w.agreed = { folder: "~/work" };
+  await w.asks.accept({ ...CARD, code: true }, SERVER);
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+});
+
+test("a page that says the project goes, when this app knows of no such word, has it read again first", async () => {
+  const w = world();
+  w.code = GOES;
+  await w.asks.accept({ ...CARD, code: true }, SERVER);
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+  const no = world();
+  no.code = { goes: false, lines: ["It stays."] };
+  await assert.rejects(no.asks.accept({ ...CARD, code: true }, SERVER), { message: "Rover didn't move, because its code can't go along any more. It stays. To move Rover without it, start the move again." });
+  assert.deepEqual([no.begun, parseMoveAsks(no.journal)], [0, []]);
+});
+
+test("a phone learns what of the project goes along with the place, and its yes takes just that", async () => {
+  const w = world();
+  w.code = GOES;
+  await w.asks.kick();
+  assert.deepEqual([w.cards.computer.place.key, w.cards.computer.code], ["cloud", GOES]);
+  await w.asks.kick();
+  assert.deepEqual(w.read, ["cloud"], "read once");
+  Object.assign(w.cards.computer, { state: "waiting", by: "env-computer", phone: true });
+  await w.asks.kick();
+  await w.settle();
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+  // Not read, not said: the card waits for a word, and the phone can't confirm meanwhile.
+  const quiet = world();
+  await quiet.asks.kick();
+  assert.equal("code" in quiet.cards.computer, false);
 });
 
 test("the computer the bot was on sent all its bots to My Cloud meanwhile: the card is told there, whether it still waited or was moving", async () => {

@@ -86,6 +86,8 @@ const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("suggest"), places: placesSchema }),
   // `by`: the computer whose app asks, which runs the move and names the place in its own words.
   z.object({ act: z.literal("accept"), place, by: z.string().regex(/^[\w-]{1,128}$/u) }),
+  // What the app read of the bot's project for a move to that place; null when it works in no folder.
+  z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10), folder: z.string().max(300).optional() }).nullable() }),
   z.object({ act: z.literal("go") }),
   z.object({ act: z.literal("cancel") }),
   z.object({ act: z.literal("refused"), error: z.string().max(500) }),
@@ -93,7 +95,7 @@ const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("arrived"), place }),
 ]);
 export type MoveAskAct = z.infer<typeof bodySchema>;
-const SEND = 'send { act }: "suggest" with places, "accept" (and by) or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
+const SEND = 'send { act }: "suggest" with places, "code" with place and code, "accept" (and by) or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
 const NOT_OWNER = "Only this place's owner moves a bot to or from it.";
 const ON_COMPUTER = "Confirm it in the app on your computer: open this chat there.";
 
@@ -134,13 +136,15 @@ export function createMoveAsks(deps: MoveAsksDeps) {
   /** The person's newest line in the conversation: the card is about that one, or it is overtaken. */
   const newestLine = (threadId: string) => store.activePath(threadId).findLast((message) => message.kind === "text" && personWrote(message))?.id;
 
+  /** A phone may say yes: the app named the place, and read what of the bot's project goes along. */
+  const confirmable = (ask: MoveAskCard) => Boolean(ask.place) && ask.code !== undefined;
   function words(ask: MoveAskCard, bot: string): { title: string; subtitle: string; options: string[] } {
     const names = { bot, place: ask.place?.name ?? "" };
     const title = !ask.place ? moveAskText("moveAsk.where", names) : moveAskText(ask.place.kind === "this-computer" ? "placeMove.back.title" : "placeMove.confirm.title", names);
     const outcome = moveAskOutcome(ask);
     if (outcome) return { title, subtitle: moveAskText(outcome, names), options: [] };
     // "Cancel", not "Not now": a phone app sends an option it doesn't know as a refusal as a yes.
-    return ask.place ? { title, subtitle: moveAskText("moveAsk.onPhone", names), options: ["Move", "Cancel"] }
+    return confirmable(ask) ? { title, subtitle: [...(ask.code?.lines ?? []), moveAskText("moveAsk.onPhone", names)].join(" "), options: ["Move", "Cancel"] }
       : { title, subtitle: moveAskText("moveAsk.onComputer", names), options: ["Cancel"] };
   }
 
@@ -190,7 +194,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     const state = before?.card!.moveAsk!.state;
     if (state === "declined") return { status: 200, body: { text: "They chose Not now, so you stay here. Carry on here, and don't ask again unless they do." } };
     if (before && state === "asking") {
-      const { place: _place, error: _error, to: _to, ...ask } = before.card!.moveAsk!;
+      const { place: _place, code: _code, error: _error, to: _to, ...ask } = before.card!.moveAsk!;
       put(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
     } else if (before) return { status: 200, body: { text: "They already answered that card. End your turn now." } };
     else {
@@ -208,12 +212,12 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that they can confirm it on the card, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
   }
 
-  /** Nobody but the person at the app confirms one: a phone paired with this computer may, once the app named the place. */
+  /** Nobody but the person at the app confirms one: a phone paired with this computer may, once the app named the place and read the bot's project. */
   function respondRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
     if (behavior === "deny") return null;
     const ask = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card?.moveAsk;
     if (!ask) return null;
-    return auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice !== undefined && ask.place ? null : ON_COMPUTER;
+    return auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice !== undefined && confirmable(ask) ? null : ON_COMPUTER;
   }
 
   /** An answer on the card itself (`respondRefusal` let it through). True when it was one of these. */
@@ -221,7 +225,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && candidate.card.moveAsk);
     if (!message) return false;
     const ask = message.card!.moveAsk!;
-    if (behavior === "allow" && ask.state === "asking" && ask.place) { settle(threadId, message, "waiting", { by: deps.self, phone: true }); deps.tellApp(); }
+    if (behavior === "allow" && ask.state === "asking" && confirmable(ask)) { settle(threadId, message, "waiting", { by: deps.self, phone: true }); deps.tellApp(); }
     else if (behavior !== "allow" && moveAskOpen(ask.state)) { if (ask.state === "asking") settle(threadId, message, "declined", { declinedAt: now() }); else settle(threadId, message, "cancelled"); deps.tellApp(); }
     return true;
   }
@@ -258,9 +262,10 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     switch (body.act) {
       case "suggest": {
         if (ask.state !== "asking") return ask;
-        const found = suggestMovePlace(ask.to, body.places), { place: _place, ...rest } = ask;
+        const found = suggestMovePlace(ask.to, body.places), { place: _place, code: _code, ...rest } = ask;
         return put(threadId, message, { ...rest, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}) });
       }
+      case "code": return ask.state === "asking" && ask.place?.key === body.place ? put(threadId, message, { ...ask, code: body.code }) : ask;
       case "accept": {
         // Pressed twice on one computer; another computer's yes, or this one's phone, stands.
         if (ask.state !== "asking") return ask.state === "waiting" && !ask.phone && ask.by === body.by && ask.place?.key === body.place.key ? ask : "This card is no longer open.";
@@ -273,10 +278,10 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, "cancelled") : ask;
       case "refused": {
         if (ask.state !== "waiting" && ask.state !== "moving") return ask;
-        const { by, phone: _phone, place: _place, ...rest } = ask;
+        const { by, phone: _phone, place: _place, code: _code, ...rest } = ask;
         // It asks again. A place another computer's app named is not one this computer's phone could confirm: its own app names one.
         const again = put(threadId, message, { ...rest, ...(by === deps.self && ask.place ? { place: ask.place } : {}), state: "asking", error: body.error });
-        if (!again.place) deps.tellApp();
+        deps.tellApp();
         return again;
       }
       case "moved": return ask.state !== "waiting" && ask.state !== "moving" ? ask : put(threadId, message, { ...ask, state: "moved", ...(body.wentOn === undefined ? {} : { wentOn: body.wentOn }) });

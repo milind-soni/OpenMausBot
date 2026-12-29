@@ -20,17 +20,18 @@ import { backRows, moveActions, MoveActionItems, MoveToFlyout, RowMoveNote, useR
 
 const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove : undefined);
 
-/** What the confirm says stays behind or stays off, most missed first. Simple shows the two that matter most. */
+/** What the confirm says of the bot's code, then what stays behind or stays off, most missed first (Simple shows the two
+ * that matter most). */
 export function backLines(facts: PlaceMoveFacts | null, names: { bot: string; from: string }, advanced: boolean): string[] {
   const lines = [
     facts?.ai ? t("placeMove.back.ai", { bot: names.bot, ai: facts.ai.name }) : null,
     facts?.webhooks ? t("placeMove.confirm.webhooksOff") : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return advanced ? lines : lines.slice(0, 2);
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 2))];
 }
 
-/** What the confirm says of a bot this computer carries from one place to another: what stays behind or stays off, most
+/** What the confirm says of a bot this computer carries from one place to another: its code, what stays behind or stays off, most
  * missed first (Simple shows the one that matters most), and always that this computer carries it. */
 export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string; from: string }, toCloud: boolean, advanced: boolean, kind?: PlaceMoveTarget["kind"]): string[] {
   const lines = [
@@ -38,7 +39,7 @@ export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string;
     !toCloud && facts?.webhooks ? t("placeMove.relay.webhooksOff", { place: names.place }) : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return [...(advanced ? lines : lines.slice(0, 1)), ...homeLine(kind, names.bot), t("placeMove.relay.carries")];
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 1)), ...homeLine(kind, names.bot), t("placeMove.relay.carries")];
 }
 
 /** "Move to" for a bot that lives on another place of the person's own: this computer, or another of those places,
