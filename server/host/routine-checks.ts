@@ -154,6 +154,8 @@ export interface RoutineChecksDeps {
   watched?(app: MailApp, accountId: string): { since: number; done: number } | null;
   /** Whether a bot that watches or follows took this email. */
   takenByWatch?(app: MailApp, accountId: string, id: string): boolean;
+  /** Gives a bot the answers in the conversations it follows, before this sorts them: `takenByWatch` says which it took. */
+  toFollower?(app: MailApp, accountId: string, emails: readonly EmailHeader[]): void;
   /** When this Cloud home last woke from a sleep; null when it has not, or never sleeps. */
   sleptUntil?(): number | null;
 }
@@ -520,8 +522,12 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
           || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook && !leftToBot.has("outlook"));
         if (mailRead) {
           read.push("mail");
-          const emails = [...new Map(ours(found).map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
           const judged = new Set([...(entry.judged ?? []), ...held]);
+          for (const app of ["gmail", "outlook"] as const) {
+            const account = accountOf(app);
+            if (account !== undefined) deps.toFollower?.(app, account, found.filter((email) => (email.app ?? "gmail") === app && !judged.has(email.id)));
+          }
+          const emails = [...new Map(ours(found).map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
           const plan = planMail({ now: at, emails, judged });
           const waiting = plan.waiting.length;
           const advanced = waiting || more || mailFailed || skippedMail || heldMail ? undefined : at;

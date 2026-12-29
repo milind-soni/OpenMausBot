@@ -88,7 +88,7 @@ const gmailSender: Sender = {
   adds: "watch.card.emailQuoted",
 };
 
-const listed = (email: EmailHeader, app: string, accountId: string): Happening => ({
+export const listed = (email: EmailHeader, app: string, accountId: string): Happening => ({
   eventId: `check:${email.id}`, app, accountId, itemId: email.id, subjectId: email.threadId, from: email.from, title: email.subject, preview: email.preview, at: email.at,
 });
 

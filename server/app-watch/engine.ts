@@ -6,6 +6,7 @@ import { clip } from "../host/text-clip.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
 import { watchedApp } from "./apps/index.ts";
+import { listed } from "./apps/mail.ts";
 import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
 import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
 import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
@@ -39,6 +40,8 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   tick(): Promise<void>;
   /** Since when a bot tells this account's news itself (Infinity: none can now), and up to when no news waits to be told: null when neither is so. */
   watched(app: string, accountId: string): { since: number; done: number } | null;
+  /** The inbox check found these: answers to a bot that may tell them now are that bot's, and from here on `state.seen`. */
+  toFollower(app: MailApp, accountId: string, emails: readonly EmailHeader[]): void;
   /** The inbox check told the person this email. */
   told(app: MailApp, accountId: string, email: EmailHeader): void;
   /** The person wants this watch no more; false when there is none. */
@@ -360,10 +363,23 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     }
   };
 
+  /** The bot that wrote tells an answer with its next one ready; the inbox check would only show it. */
+  function toFollower(app: MailApp, accountId: string, emails: readonly EmailHeader[]): void {
+    const live = ctx.hears(), answers = emails.map((email) => listed(email, app, accountId)).filter((one) => {
+      const listener = listenerFor(live, one);
+      return listener && "followed" in listener && listener.followed.startedAt <= one.at && ctx.able(listener.followed);
+    });
+    try {
+      if (answers.length) take(answers);
+    } catch (error) {
+      warn("an answer stays with the inbox check", error);
+    }
+  }
+
   /** So no bot tells it again, also one that begins to follow its conversation later. */
-  function told(app: MailApp, accountId: string, { id: itemId, threadId: subjectId, from, subject: title, at }: EmailHeader): void {
+  function told(app: MailApp, accountId: string, email: EmailHeader): void {
     if (!deps.on()) return;
-    const happening: Happening = { eventId: "", app, accountId, itemId, subjectId, from, title, preview: "", at }, listener = listenerFor(ctx.live(), happening);
+    const happening = listed(email, app, accountId), listener = listenerFor(ctx.live(), happening);
     try {
       ctx.change((data) => ({ ...data, seen: [...data.seen, seenKey(happening)] }));
       if (listener && "followed" in listener && !appOf(listener.followed).neverNews(happening, ctx.knownOwn(listener.followed), true)) ctx.settle({ items: [], answered: ctx.answeredBy(happening, listener.followed) });
@@ -431,7 +447,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     },
     lost: lose,
 
-    sent, told,
+    sent, toFollower, told,
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),

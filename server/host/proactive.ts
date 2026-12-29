@@ -212,6 +212,7 @@ export function createProactive(deps: ProactiveDeps) {
     ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
     sleptUntil: () => cloudPowerNow()?.sleptUntil() ?? null,
     watched: (app, accountId) => appWatch?.watched(app, accountId) ?? null, takenByWatch: (app, accountId, itemId) => appWatch?.state.seen({ app, accountId, itemId }) === true,
+    toFollower: (app, accountId, emails) => appWatch?.toFollower(app, accountId, emails),
     sorted: (routineId, count) => {
       if (heldRoutineOf(deps.routines(), routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },

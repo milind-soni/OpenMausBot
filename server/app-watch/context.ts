@@ -123,10 +123,10 @@ export function createContext(deps: AppWatchDeps) {
   const conversation = async (row: Place, subjectId: string, since: number, round?: Round) =>
     appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row), round);
 
-  /** `id`: the message that settles this. Another bot's unfinished one stays for `recover`. */
-  function settle({ items, answered = [], offered = [], id }: Pick<Settles, "items"> & Partial<Sending>): void {
+  /** `id`: the message that settles this. Another bot's unfinished one stays for `recover`. `untold`: given back, in the same save. */
+  function settle({ items, answered = [], offered = [], id }: Pick<Settles, "items"> & Partial<Sending>, untold: readonly Item[] = []): void {
     change(({ sending, ...data }) => ({
-      ...data,
+      ...giveBack(data, untold),
       ...(sending && sending.id !== id ? { sending } : {}),
       items: data.items.filter((item) => !items.includes(keyOf(item))),
       followed: data.followed.map((one) => ({ ...one, ...(answered.includes(one.id) ? { answeredAt: now() } : {}), ...(offered.includes(one.id) ? { followUpAt: now() } : {}) })),
@@ -157,8 +157,7 @@ export function createContext(deps: AppWatchDeps) {
     settle({ items: items.map(keyOf), answered: items.filter(({ happening }) => happening.automatic !== undefined).flatMap(({ happening }) => {
       const listener = listenerFor(rows, happening);
       return answeredBy(happening, listener && "followed" in listener ? listener.followed : undefined);
-    }) });
-    if (untold) change((data) => giveBack(data, items));
+    }) }, untold ? items : []);
   }
 
   function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {
