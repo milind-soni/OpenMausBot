@@ -305,3 +305,21 @@ it("a leave comes again until routines.json can be read, and then deletes the pr
   expect([on(own), on(shared), on(byName)], "hers gone, the team's on, and off on the bot she had by name and came off first").toEqual([undefined, true, false]);
   expect([shared, byName].map((id) => writers()[id])).toEqual([CLOUD_NOBODY_KEY, CLOUD_NOBODY_KEY]);
 }, hostTimeout(180_000));
+
+it("a leave gets past a bot whose stored visibility can't be read, and opens it to nobody", async () => {
+  const dora = { email: "dora@acme.test", role: "member" as const };
+  expect((await team.pair(dora)).token).toBeTruthy();
+  expect((await team.as(owner, "PUT", `/api/bots/${ledger.id}/access`, { everyone: "none", people: { [dora.email]: "chat", [BEN.email]: "chat" } })).status).toBe(200);
+  const seesLedger = async (token: string) => (await botsOf(token)).some((bot) => bot.id === ledger.id);
+  expect(await seesLedger(ben)).toBe(true);
+  type Saved = { id: string; visibility?: unknown; access?: unknown };
+  const saved = () => JSON.parse(readFileSync(dataDir("bots.json"), "utf8")) as Saved[];
+  await team.relaunch({}, () => writeFileSync(dataDir("bots.json"), JSON.stringify(saved().map((bot) => (bot.id === ledger.id ? { ...bot, visibility: {} } : bot)))));
+  expect([await seesLedger(ben), await seesLedger(owner)], "only the Admins see it").toEqual([false, true]);
+
+  expect((await team.signed("POST", "/api/cloud/team/member-left", { email: dora.email })).status).toBe(200);
+  expect(await seesLedger(ben)).toBe(false);
+  await until(() => !JSON.stringify(saved()).includes(dora.email), 10_000);
+  expect((await team.as(owner, "PATCH", `/api/bots/${ledger.id}/access`, { people: { [BEN.email]: "chat" } })).status).toBe(200);
+  expect(await seesLedger(ben), "until its sharing is set again").toBe(true);
+}, hostTimeout(180_000));

@@ -21,7 +21,7 @@ import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalF
 import { knownContextWindow } from "../context-budget.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { mountsLoopback, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, serversWaitedFor, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
@@ -37,7 +37,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { gateQueryTools, limitUngatedOutput } from "../mcp-gate-config.ts";
+import { connectsItself, gateQueryTools, limitUngatedOutput } from "../mcp-gate-config.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
@@ -418,7 +418,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false; const waitedFor = serversWaitedFor();
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
@@ -1189,7 +1189,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 held.continuationSilence.unref?.();
               }
               const currentRetry = retryState.get(threadId) ?? retry;
-              const failedMcp = failedCustomMcp(o.mcp_servers, session.turn?.input.integrations?.custom); if (failedMcp.mcpFailed?.length) session.customMcpFailed = true;
+              const failedMcp = failedCustomMcp(o.mcp_servers, session.turn?.input.integrations?.custom); if (failedMcp.mcpFailed?.length) session.customMcpFailed = true; waitedFor.note(o.mcp_servers, session.turn?.input.integrations?.custom, firstInit && !spare ? Date.now() - spawnedAt : null);
               emit({ ...base(threadId, currentTurnId()), type: "session.started", sessionId: o.session_id, model: o.model, ...(currentRetry.rebuilt ? { rebuilt: true } : {}), ...failedMcp, ...(firstInit && !spare ? { startup: claudeStartup(spawnedAt, clockDir) } : {}) });
               if (currentRetry.rebuilt) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: rebuiltSessionNotice("Claude Code") });
               currentRetry.rebuilt = false;
@@ -1696,7 +1696,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           localComputerMcp: true, nativeCompaction: true,
           hooks: true, askTool: { kind: "mcp", server: ASK_SERVER, name: ASK_TOOL },
         },
-        sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
+        connectsUrlMcp: (_name, server) => waitedFor.has(server.url) && connectsItself(server.url, environment()), sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
         steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
         interruptTurn: async (threadId, turnId) => { if (!turnId) launches.stop(threadId); active.get(threadId)?.stop(); }, // a turn whose id is known has its process
         respondToRequest: async (threadId, requestId, decision) => {

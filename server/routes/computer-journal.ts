@@ -1,3 +1,4 @@
+import { fromEarlierTurn } from "../host/computer-call-gate.ts";
 import { hostScope, parseJournalEntry, type JournalCapability, type JournalScope } from "../saved-steps/journal.ts";
 import type { JournalEntry } from "../saved-steps/driver-wire.ts";
 import { COMPUTER_JOURNAL_PATH } from "../saved-steps/journal-tap.ts";
@@ -29,6 +30,7 @@ export function createComputerJournalRoutes(deps: {
     if (!scope && !place) return json(res, 403, { error: "only a host computer turn journals" });
     const savedSteps = scope !== null && deps.enabled();
     if (!place && !savedSteps) return json(res, 200, { ok: true, recorded: false });
+    if (fromEarlierTurn(url.searchParams.get("arrived"), deps.capability)) return json(res, 200, { ok: true, recorded: false });
     const entry = parseJournalEntry(await deps.readBody());
     if (!entry) return savedSteps ? json(res, 400, { error: "malformed journal entry" }) : json(res, 200, { ok: true, recorded: false });
     if (place) deps.desk!.record(deps.capability, entry, place);

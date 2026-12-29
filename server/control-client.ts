@@ -73,7 +73,7 @@ export interface ControlClient {
 
 const DISENGAGED: ControlState = { held: false, helpOpen: false };
 const UNCONFIRMED: ControlState = { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
-const TURN_ENDED: ControlState = { held: true, helpOpen: false, blockedReason: CONTROL_TURN_ENDED };
+export const TURN_ENDED: ControlState = { held: true, helpOpen: false, blockedReason: CONTROL_TURN_ENDED };
 
 export function controlRefusal(state: Pick<ControlState, "reason" | "blockedReason">): string {
   return state.blockedReason ?? (state.reason === "person" ? CONTROL_REFUSAL_PLAIN : CONTROL_UNCONFIRMED);

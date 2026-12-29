@@ -164,16 +164,17 @@ export type MsLeft = (state: ControlState) => number;
 
 /** Serialized: the check is async, and answering frame N+1 before frame N would reorder the agent's protocol stream. */
 export function createGateInterceptor(options: {
-  check: (frame: unknown, msLeft: MsLeft) => Promise<ControlState>;
+  /** `arrivedAt`: when the agent sent the call, which may have waited behind others since. */
+  check: (frame: unknown, msLeft: MsLeft, arrivedAt: number) => Promise<ControlState>;
   /** `checked`: a tools/call the check let through. */
   forward: (line: string, checked?: boolean) => void | Promise<void>;
   refuse: (line: string) => void;
   actWithinMs?: number;
-}): (line: string) => Promise<void> {
+}): (line: string, arrivedAt?: number) => Promise<void> {
   const actWithinMs = options.actWithinMs ?? CONTROL_ACT_WITHIN_MS;
   let queue: Promise<void> = Promise.resolve();
-  return (line: string) => {
-    const arrivedAt = Date.now();
+  return (line, arrivedAt = Date.now()) => {
+    const queuedAt = Date.now();
     queue = queue.then(async () => {
       let frame: any = null;
       try {
@@ -187,9 +188,9 @@ export function createGateInterceptor(options: {
       const checkingAt = Date.now();
       const msLeft: MsLeft = ({ startupMs = 0 }) => {
         const now = Date.now();
-        return arrivedAt - now + Math.min(CONTROL_WAIT_MS, actWithinMs + Math.min(startupMs, Math.max(0, now - checkingAt)));
+        return queuedAt - now + Math.min(CONTROL_WAIT_MS, actWithinMs + Math.min(startupMs, Math.max(0, now - checkingAt)));
       };
-      const state = await options.check(frame, msLeft).catch((): ControlState => ({ held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED }));
+      const state = await options.check(frame, msLeft, arrivedAt).catch((): ControlState => ({ held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED }));
       if (!state.held && msLeft(state) >= 0) {
         // A relayed call is checked once, when it arrives; the next frame's check waits until it has acted.
         await options.forward(line, true);
@@ -210,17 +211,17 @@ export function createGateInterceptor(options: {
 export interface McpBridgeInterceptorOptions {
   answer: (line: string) => void;
   forward: (line: string, checked?: boolean) => void | Promise<void>;
-  gate?: { check: (frame: unknown, msLeft: MsLeft) => Promise<ControlState> };
+  gate?: { check: (frame: unknown, msLeft: MsLeft, arrivedAt: number) => Promise<ControlState> };
 }
 
 /** The bundled cua-driver (through at least v0.22.1) answers MCP `ping` with -32601, so ping is answered here. */
 export function createMcpBridgeInterceptor(
   options: McpBridgeInterceptorOptions,
-): (line: string) => void | Promise<void> {
+): (line: string, arrivedAt?: number) => void | Promise<void> {
   const afterPing = options.gate
     ? createGateInterceptor({ check: options.gate.check, forward: options.forward, refuse: options.answer })
     : (line: string) => options.forward(line);
-  return (line: string) => {
+  return (line, arrivedAt) => {
     let frame: any = null;
     try {
       frame = JSON.parse(line);
@@ -233,7 +234,7 @@ export function createMcpBridgeInterceptor(
       }
       return;
     }
-    return afterPing(line);
+    return afterPing(line, arrivedAt);
   };
 }
 
@@ -383,7 +384,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     ? createJournalTap({ post: postJournal(options.journal.url, options.journal.token) })
     : null;
   const front = createListFront({ file: options.listCache, label: options.label, waitMs: listWaitFromEnv(), secrets: secretValues({ ...env, ...process.env }),
-    toClient: (line) => process.stdout.write(line + "\n"), toServer: (line) => fromClient(line) });
+    toClient: (line) => process.stdout.write(line + "\n"), toServer: (line, sentAt) => fromClient(line, sentAt) });
   const reply = createReplyQueue(tap, (written) => front.fromServer(written));
   const answer = (line: string) => reply(line, line);
   const logList = (line: string) => process.stderr.write(`${options.label}: ${line}\n`);
@@ -526,10 +527,10 @@ export function runMcpBridge(options: BridgeOptions): void {
     sending = sending.then(() => send(line, checked)).catch(() => {});
     return sending;
   };
-  const check = async (frame: unknown, msLeft: MsLeft): Promise<ControlState> => {
+  const check = async (frame: unknown, msLeft: MsLeft, arrivedAt: number): Promise<ControlState> => {
     if (!client) return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
     const asked = childGone ? null : child;
-    const state = await client.state(true, { ...options.gate?.describe?.(frame), ...(childGone ? { takes: "" } : {}) });
+    const state = await client.state(true, { ...options.gate?.describe?.(frame), ...(childGone ? { takes: "" } : {}), arrived: String(arrivedAt) });
     const sameChild = !childGone && child === asked;
     if (state.held || sameChild || ownNames.has((frame as { params?: { name?: string } }).params?.name ?? "")) return state;
     if (state.takeSequence === undefined || (discovery && initializeParams === undefined)) {
@@ -541,7 +542,7 @@ export function runMcpBridge(options: BridgeOptions): void {
       return { held: true, helpOpen: false, blockedReason: mayStillCome ? CONTROL_RESTARTING : respawn?.stopped ?? CONTROL_UNCONFIRMED };
     }
     // The gate refuses when a person took this computer after that count, and says the count it went by.
-    const current = await client.state(true, { takes: String(state.takeSequence) });
+    const current = await client.state(true, { takes: String(state.takeSequence), arrived: String(arrivedAt) });
     if (!current.held && current.takeSequence !== state.takeSequence) return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
     return current.held ? current : state;
   };
@@ -551,7 +552,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     ...(client ? { gate: { check } } : {}),
   });
   let pendingInput = Promise.resolve();
-  function fromClient(line: string): void {
+  function fromClient(line: string, arrivedAt = Date.now()): void {
     toolLists.observeRequest(line);
     if (discovery && childGone) {
       let request;
@@ -567,8 +568,8 @@ export function runMcpBridge(options: BridgeOptions): void {
         return;
       }
     }
-    tap?.request(line);
-    const completion = intercept(line);
+    tap?.request(line, arrivedAt);
+    const completion = intercept(line, arrivedAt);
     if (completion) pendingInput = completion;
   }
   const inbound = createLineSplitter((line) => front.fromClient(line));

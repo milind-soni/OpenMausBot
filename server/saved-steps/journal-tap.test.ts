@@ -23,6 +23,16 @@ describe("journal tap", () => {
     expect(done).toBe(true);
   });
 
+  it("says when the agent sent the call, not when it was answered", async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const arrived: number[] = [];
+    const tap = createJournalTap({ post: async (_entry, _signal, arrivedAt) => { arrived.push(arrivedAt); } });
+    tap.request(call(1));
+    vi.setSystemTime(4_000);
+    await tap.response(reply(1));
+    expect(arrived).toEqual([1_000]);
+  });
+
   it("defaults arguments to an empty object", async () => {
     const posted: JournalEntry[] = [];
     const tap = createJournalTap({ post: async (entry) => { posted.push(entry); } });
@@ -82,19 +92,19 @@ describe("journal tap", () => {
     const cancelled = vi.fn();
     const body = new ReadableStream({ pull: () => {}, cancel: cancelled });
     const fetchImpl = vi.fn(async () => new Response(body));
-    await postJournal("http://127.0.0.1:1/j", "tok", fetchImpl as unknown as typeof fetch)({ tool: "click", arguments: {}, result: { isError: false } }, new AbortController().signal);
+    await postJournal("http://127.0.0.1:1/j", "tok", fetchImpl as unknown as typeof fetch)({ tool: "click", arguments: {}, result: { isError: false } }, new AbortController().signal, 7);
     expect(cancelled).toHaveBeenCalledTimes(1);
     await postJournal("http://127.0.0.1:1/j", "tok", (async () => new Response(null)) as unknown as typeof fetch)(
-      { tool: "click", arguments: {}, result: { isError: false } }, new AbortController().signal);
+      { tool: "click", arguments: {}, result: { isError: false } }, new AbortController().signal, 7);
   });
 
-  it("posts JSON with the bearer token and the caller's signal", async () => {
+  it("posts JSON with the bearer token, the caller's signal and when the call was sent", async () => {
     const fetchImpl = vi.fn(async () => new Response("{}"));
     const controller = new AbortController();
     const entry: JournalEntry = { tool: "click", arguments: {}, result: { isError: false } };
-    await postJournal("http://127.0.0.1:1/j", "tok", fetchImpl as unknown as typeof fetch)(entry, controller.signal);
+    await postJournal("http://127.0.0.1:1/j?for=desk", "tok", fetchImpl as unknown as typeof fetch)(entry, controller.signal, 7);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("http://127.0.0.1:1/j");
+    expect(url).toBe("http://127.0.0.1:1/j?for=desk&arrived=7");
     expect(init).toMatchObject({ method: "POST", signal: controller.signal });
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer tok");
     expect(JSON.parse(init.body as string)).toEqual(entry);
