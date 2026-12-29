@@ -26,6 +26,9 @@ describe("the place a person's words name", () => {
     expect(matchMovePlace("my home computer", [cloud, mini, studio])).toBeNull();
     expect(matchMovePlace("the moon", [cloud, vps, mini])).toBeNull();
     expect(matchMovePlace("server or home", [cloud, vps, mini])).toBeNull();
+    const box = (name: string, key: string): MovePlace => ({ ...vps, name, key });
+    expect(matchMovePlace("my server", [box("Studio server", "s44444444"), box("Berlin", "s55555555")]), "a kind in one's name picks neither").toBeNull();
+    expect(matchMovePlace("studio", [box("Studio server", "s44444444"), box("Berlin", "s55555555")])?.key).toBe("s44444444");
     expect(matchMovePlace("", [cloud])).toBeNull();
     expect(matchMovePlace("???", [cloud])).toBeNull();
   });

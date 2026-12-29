@@ -315,7 +315,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       const view = cardMove(botId);
       return view ? { key: view.to.key, name: view.to.name, ...(view.state === "refused" ? { refused: view.error ?? t("native.placeMove.failed", { bot: view.bot.name, place: view.to.name }) } : {}) } : null;
     },
-    letGo: (botId, key) => { if (!botMove.of(botId)) placeMove.cancel(botId); },
+    letGo: (botId) => { if (!botMove.of(botId)) placeMove.cancel(botId); },
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({

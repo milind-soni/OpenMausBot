@@ -14231,6 +14231,7 @@
   "moveAsk.cancelled": "Taşıma iptal edildi.",
   "moveAsk.closable": "Artık bu bilgisayarı kapatabilirsin.",
   "moveAsk.writeToGoOn": "Orada devam etmek için {bot} adlı bota yaz.",
+  "moveAsk.notFromHere": "{bot} bu bilgisayardan taşınmadı, bu yüzden bu bilgisayar onu taşıyamaz.",
   "placeMove.relay.webhooksOff": "Webhook'ları sen açana kadar {place} üzerinde kapalı kalır.",
   "placeMove.line.failedRelay": "{bot} henüz {place} üzerine taşınamadı. {from} üzerinde çalışmaya devam ediyor.",
   "placeMove.row.moving": "{place} sunucusuna taşınıyor…",

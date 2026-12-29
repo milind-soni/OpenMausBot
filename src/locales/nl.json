@@ -14547,6 +14547,7 @@
   "moveAsk.cancelled": "Verplaatsing geannuleerd.",
   "moveAsk.closable": "Je kunt deze computer nu sluiten.",
   "moveAsk.writeToGoOn": "Schrijf {bot} om daar verder te gaan.",
+  "moveAsk.notFromHere": "{bot} is niet vanaf deze computer verhuisd, dus deze computer kan {bot} niet verplaatsen.",
   "placeMove.relay.webhooksOff": "De webhooks blijven op {place} uit tot je ze aanzet.",
   "placeMove.line.failedRelay": "{bot} kon nog niet naar {place} worden verplaatst. De bot werkt nog op {from}.",
   "placeMove.row.moving": "Wordt naar {place} verplaatst…",

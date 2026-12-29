@@ -35,7 +35,7 @@ export function parseMoveAsks(value) {
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string): Promise<unknown>,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
- *   letGo(botId: string, key: string): void,
+ *   letGo(botId: string): void,
  *   changed?(): void,
  *   lookMs?: number,
  *   now?(): number,
@@ -104,16 +104,17 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
       return next(entry, "move");
     },
     async move(entry) {
+      // Where it lives decides, before anything an engine says: one may still hold an earlier try that was refused.
+      const lives = await livesOn(entry.botId);
+      if (lives === entry.to.key) return next(entry, "arrive");
       const going = moving(entry.botId);
       if (going?.key === entry.to.key) {
         if (!going.refused) return lookMs;
         tell(entry, { act: "refused", error: going.refused.slice(0, 500) });
-        letGo(entry.botId, entry.to.key);
+        letGo(entry.botId);
         return undefined;
       }
-      const lives = await livesOn(entry.botId);
       if (lives === null) return again(entry);
-      if (lives === entry.to.key) return next(entry, "arrive");
       // A copy of the chat that went ahead of the bot says it is moving: it is told too, once, if that place answers.
       await say(entry.to.key, entry, { act: "cancel" }).catch(() => null);
       return tell(entry, { act: "cancel" });

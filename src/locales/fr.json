@@ -5739,6 +5739,7 @@
   "moveAsk.cancelled": "Déplacement annulé.",
   "moveAsk.closable": "Vous pouvez maintenant fermer cet ordinateur.",
   "moveAsk.writeToGoOn": "Écrivez à {bot} pour continuer là-bas.",
+  "moveAsk.notFromHere": "{bot} n'est pas parti de cet ordinateur, qui ne peut donc pas le déplacer.",
   "placeMove.relay.webhooksOff": "Ses webhooks restent désactivés sur {place} jusqu'à ce que vous les activiez.",
   "placeMove.line.failedRelay": "{bot} n'a pas encore pu passer sur {place}. Il continue de travailler sur {from}.",
   "placeMove.row.moving": "Déplacement vers {place}…",

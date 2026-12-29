@@ -5941,6 +5941,7 @@
   "moveAsk.cancelled": "Umzug abgebrochen.",
   "moveAsk.closable": "Du kannst diesen Computer jetzt zuklappen.",
   "moveAsk.writeToGoOn": "Schreib {bot}, um dort weiterzumachen.",
+  "moveAsk.notFromHere": "{bot} ist nicht von diesem Computer umgezogen, daher kann dieser Computer den Umzug nicht machen.",
   "placeMove.relay.webhooksOff": "Seine Webhooks bleiben auf {place} aus, bis du sie einschaltest.",
   "placeMove.line.failedRelay": "{bot} konnte noch nicht auf {place} umziehen. Es arbeitet weiter auf {from}.",
   "placeMove.row.moving": "Zieht auf {place} um…",

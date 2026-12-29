@@ -15,7 +15,7 @@ export function createMoveAsks(deps: {
   places(): Promise<MovePlace[]>;
   begin(botId: string, key: string): Promise<unknown>;
   moving(botId: string): { key: string; name: string; refused?: string } | null;
-  letGo(botId: string, key: string): void;
+  letGo(botId: string): void;
   changed?(): void;
   lookMs?: number;
   now?(): number;

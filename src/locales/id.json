@@ -14883,6 +14883,7 @@
   "moveAsk.cancelled": "Pemindahan dibatalkan.",
   "moveAsk.closable": "Sekarang Anda bisa menutup komputer ini.",
   "moveAsk.writeToGoOn": "Tulis ke {bot} untuk melanjutkan di sana.",
+  "moveAsk.notFromHere": "{bot} tidak pindah dari komputer ini, jadi komputer ini tidak bisa memindahkannya.",
   "placeMove.relay.webhooksOff": "Webhook-nya tetap mati di {place} sampai Anda menyalakannya.",
   "placeMove.line.failedRelay": "{bot} belum bisa pindah ke {place}. Bot ini tetap bekerja di {from}.",
   "placeMove.row.moving": "Pindah ke {place}…",

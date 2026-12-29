@@ -14099,6 +14099,7 @@
   "moveAsk.cancelled": "移動をキャンセルしました。",
   "moveAsk.closable": "もうこのコンピューターを閉じても大丈夫です。",
   "moveAsk.writeToGoOn": "移動先で続けるには {bot} にメッセージを送ってください。",
+  "moveAsk.notFromHere": "{bot} はこのコンピューターから移ったものではないため、ここからは移せません。",
   "placeMove.relay.webhooksOff": "Webhook はオンにするまで、{place} ではオフのままです。",
   "placeMove.line.failedRelay": "{bot} はまだ {place} に移動できませんでした。{from} で動き続けています。",
   "placeMove.row.moving": "{place} に移動中…",

@@ -13647,6 +13647,7 @@
   "moveAsk.cancelled": "ยกเลิกการย้ายแล้ว",
   "moveAsk.closable": "ตอนนี้คุณปิดคอมพิวเตอร์เครื่องนี้ได้แล้ว",
   "moveAsk.writeToGoOn": "เขียนถึง {bot} เพื่อทำต่อที่นั่น",
+  "moveAsk.notFromHere": "{bot} ไม่ได้ย้ายออกจากคอมพิวเตอร์เครื่องนี้ เครื่องนี้จึงย้ายให้ไม่ได้",
   "placeMove.relay.webhooksOff": "เว็บฮุกของบอทจะปิดอยู่บน {place} จนกว่าคุณจะเปิด",
   "placeMove.line.failedRelay": "ยังย้าย {bot} ไปที่ {place} ไม่ได้ บอทยังทำงานอยู่บน {from}",
   "placeMove.row.moving": "กำลังย้ายไป {place}…",

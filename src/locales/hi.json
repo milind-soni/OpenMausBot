@@ -5599,6 +5599,7 @@
   "moveAsk.cancelled": "ले जाना रद्द किया गया।",
   "moveAsk.closable": "अब आप यह कंप्यूटर बंद कर सकते हैं।",
   "moveAsk.writeToGoOn": "वहाँ आगे बढ़ने के लिए {bot} को लिखें।",
+  "moveAsk.notFromHere": "{bot} इस कंप्यूटर से नहीं गया था, इसलिए यह कंप्यूटर उसे नहीं ले जा सकता।",
   "placeMove.relay.webhooksOff": "इसके वेबहुक {place} पर तब तक बंद रहते हैं जब तक आप उन्हें चालू न करें।",
   "placeMove.line.failedRelay": "{bot} अभी {place} पर नहीं जा सका। यह {from} पर काम करता रहेगा।",
   "placeMove.row.moving": "{place} पर ले जाया जा रहा है…",

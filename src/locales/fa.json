@@ -3132,6 +3132,7 @@
   "moveAsk.cancelled": "انتقال لغو شد.",
   "moveAsk.closable": "حالا می‌توانید این کامپیوتر را ببندید.",
   "moveAsk.writeToGoOn": "برای ادامه در آنجا به {bot} پیام بدهید.",
+  "moveAsk.notFromHere": "{bot} از این کامپیوتر منتقل نشده، پس این کامپیوتر نمی‌تواند آن را جابه‌جا کند.",
   "placeMove.relay.webhooksOff": "وب‌هوک‌هایش روی {place} خاموش می‌مانند تا وقتی روشنشان کنید.",
   "placeMove.line.failedRelay": "{bot} هنوز نتوانست به {place} منتقل شود. همچنان روی {from} کار می‌کند.",
   "placeMove.row.moving": "در حال انتقال به {place}…",

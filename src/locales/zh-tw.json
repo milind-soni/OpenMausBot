@@ -13379,6 +13379,7 @@
   "moveAsk.cancelled": "已取消移動。",
   "moveAsk.closable": "現在可以闔上這台電腦了。",
   "moveAsk.writeToGoOn": "傳訊息給 {bot} 即可在那裡繼續。",
+  "moveAsk.notFromHere": "{bot} 不是從這台電腦移走的，所以這台電腦無法移動它。",
   "placeMove.relay.webhooksOff": "它的 Webhook 在 {place} 上會保持關閉，直到你開啟為止。",
   "placeMove.line.failedRelay": "{bot} 暫時還無法移到 {place}。它仍在 {from} 上運作。",
   "placeMove.row.moving": "正在移到 {place}…",

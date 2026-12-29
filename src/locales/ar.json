@@ -14554,6 +14554,7 @@
   "moveAsk.cancelled": "أُلغي النقل.",
   "moveAsk.closable": "يمكنك إغلاق هذا الكمبيوتر الآن.",
   "moveAsk.writeToGoOn": "اكتب إلى {bot} للمتابعة هناك.",
+  "moveAsk.notFromHere": "لم ينتقل {bot} من هذا الكمبيوتر، لذا لا يمكن لهذا الكمبيوتر نقله.",
   "placeMove.relay.webhooksOff": "تبقى خطافات الويب الخاصة به متوقفة على {place} حتى تشغّلها.",
   "placeMove.line.failedRelay": "تعذّر نقل {bot} إلى {place} حتى الآن. لا يزال يعمل على {from}.",
   "placeMove.row.moving": "جارٍ النقل إلى {place}…",

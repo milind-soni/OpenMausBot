@@ -8891,6 +8891,7 @@
   "moveAsk.cancelled": "Перенос отменён.",
   "moveAsk.closable": "Теперь этот компьютер можно закрыть.",
   "moveAsk.writeToGoOn": "Напишите {bot}, чтобы продолжить там.",
+  "moveAsk.notFromHere": "{bot} переехал не с этого компьютера, поэтому этот компьютер не может его перенести.",
   "placeMove.relay.webhooksOff": "Его вебхуки остаются выключенными на {place}, пока вы их не включите.",
   "placeMove.line.failedRelay": "{bot} пока не удалось перенести на {place}. Он продолжает работать на {from}.",
   "placeMove.row.moving": "Переезжает на {place}…",

@@ -7866,6 +7866,7 @@
   "moveAsk.cancelled": "Đã hủy chuyển.",
   "moveAsk.closable": "Giờ bạn có thể đóng máy tính này.",
   "moveAsk.writeToGoOn": "Viết cho {bot} để tiếp tục ở đó.",
+  "moveAsk.notFromHere": "{bot} không chuyển đi từ máy tính này nên máy tính này không thể chuyển nó.",
   "placeMove.relay.webhooksOff": "Webhook của nó vẫn tắt trên {place} cho đến khi bạn bật lên.",
   "placeMove.line.failedRelay": "Chưa thể chuyển {bot} sang {place}. Bot vẫn làm việc trên {from}.",
   "placeMove.row.moving": "Đang chuyển sang {place}…",

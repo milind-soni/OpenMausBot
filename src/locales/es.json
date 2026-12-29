@@ -8206,6 +8206,7 @@
   "moveAsk.cancelled": "Mudanza cancelada.",
   "moveAsk.closable": "Ya puedes cerrar este ordenador.",
   "moveAsk.writeToGoOn": "Escribe a {bot} para seguir allí.",
+  "moveAsk.notFromHere": "{bot} no se movió desde este ordenador, así que este ordenador no puede moverlo.",
   "placeMove.relay.webhooksOff": "Sus webhooks se quedan apagados en {place} hasta que los actives.",
   "placeMove.line.failedRelay": "{bot} aún no pudo moverse a {place}. Sigue trabajando en {from}.",
   "placeMove.row.moving": "Moviéndose a {place}…",

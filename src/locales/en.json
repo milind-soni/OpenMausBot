@@ -15291,6 +15291,7 @@
   "moveAsk.cancelled": "Move cancelled.",
   "moveAsk.closable": "You can close this computer now.",
   "moveAsk.writeToGoOn": "Write to {bot} to carry on there.",
+  "moveAsk.notFromHere": "{bot} didn't move from this computer, so this computer can't move it.",
   "placeMove.relay.webhooksOff": "Its webhooks stay off on {place} until you turn them on.",
   "placeMove.line.failedRelay": "{bot} couldn't move to {place} yet. It's still working on {from}.",
   "placeMove.row.moving": "Moving to {place}…",

@@ -52,6 +52,9 @@ const KIND_WORDS: ReadonlyArray<readonly [MovePlaceKind, RegExp]> = [
   ["own-server", / (?:server|vps|box) /],
 ];
 
+/** Words that say what kind of place it is, never which one: "my server" is not "Studio server" when there are two. */
+const KIND_ONLY = /\b(?:cloud|server|vps|box|home|house|other|computer|mac|macbook|pc|laptop|machine|desktop)\b/gu;
+
 /** The one place the person's words name, by its name first and then by its kind; null when none or several fit. */
 export function matchMovePlace(said: string | undefined, places: readonly MovePlace[]): MovePlace | null {
   const asked = words(said ?? "").replace(/^ (?:the|my|our) (?=.*\p{L}.* )(?!cloud |laptop |computer |mac |macbook |pc )/u, " ");
@@ -60,7 +63,7 @@ export function matchMovePlace(said: string | undefined, places: readonly MovePl
   const named = places.filter((place) => words(place.name).trim());
   const exact = named.filter((place) => words(place.name) === asked);
   if (exact.length) return only(exact);
-  const within = named.filter((place) => asked.includes(words(place.name)) || words(place.name).includes(asked));
+  const within = named.filter((place) => asked.includes(words(place.name)) || (asked.replace(KIND_ONLY, "").trim() && words(place.name).includes(asked)));
   if (within.length) return only(within);
   const kinds = new Set(KIND_WORDS.filter(([, pattern]) => pattern.test(asked)).map(([kind]) => kind));
   return kinds.size ? only(places.filter((place) => kinds.has(place.kind))) : null;

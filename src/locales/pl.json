@@ -8841,6 +8841,7 @@
   "moveAsk.cancelled": "Przenoszenie anulowane.",
   "moveAsk.closable": "Możesz już zamknąć ten komputer.",
   "moveAsk.writeToGoOn": "Napisz do {bot}, aby tam kontynuować.",
+  "moveAsk.notFromHere": "{bot} nie został przeniesiony z tego komputera, więc ten komputer nie może go przenieść.",
   "placeMove.relay.webhooksOff": "Jego webhooki pozostają wyłączone na {place}, dopóki ich nie włączysz.",
   "placeMove.line.failedRelay": "Nie udało się jeszcze przenieść {bot} na {place}. Dalej działa na {from}.",
   "placeMove.row.moving": "Przenoszenie na {place}…",
