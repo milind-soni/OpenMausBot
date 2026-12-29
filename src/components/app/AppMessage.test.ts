@@ -10,6 +10,7 @@ import { ROOM_VIEW_ONLY, type AppDocument, type AppPayload } from "../../../shar
 import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
 import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { getDraft, getDraftAttachments, setDraft, setDraftAttachments } from "@/lib/drafts";
+import { onRowGrown } from "@/lib/row-growth";
 import { createAppPool, type AppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
 import { fitHeights } from "./fit-heights";
@@ -244,6 +245,41 @@ describe("a page in the reply (fit)", () => {
     });
   });
 
+  it("drawn again at another width, opens at the height it said there, not at the one it last had", async () => {
+    let resized = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(element: Element) {
+        const callback = this.callback;
+        if (element.hasAttribute("data-app")) resized = () => callback([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const turnTo = (to: number) => act(async () => { width = to; resized(); });
+    const says = (height: number) => fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height } });
+    pool = createAppPool({ limit: 1 });
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await handshake();
+    await turnTo(390);
+    await says(900);
+    await turnTo(760);
+    await says(256);
+    expect(box()).toBe("256px");
+
+    const other = pool.acquire("t1:other", { evict: async () => {} });
+    await settle();
+    await fromView({ jsonrpc: "2.0", id: toView.find((message) => message.method === "ui/resource-teardown").id, result: {} });
+    expect(await other).toBe(true);
+    await settle();
+    expect(find("[data-page-skeleton]")).not.toBeNull();
+    expect(box()).toBe("256px");
+    await turnTo(390);
+    expect(box()).toBe("900px");
+    await turnTo(500);
+    expect(box(), "never seen this wide: the last one it had, rather than nothing").toBe("256px");
+  });
+
   it("a known page going in above the reading place moves nothing: its first size is not a change", async () => {
     await mount(row(htmlPayload({ fit: true, height: undefined })));
     await handshake();
@@ -251,19 +287,18 @@ describe("a page in the reply (fit)", () => {
     act(() => root.unmount());
     const scroller = document.createElement("div");
     scroller.className = "glass-scroller";
-    Object.defineProperties(scroller, { scrollHeight: { value: 5000 }, clientHeight: { value: 800 } });
-    scroller.scrollTop = 1000;
     document.body.appendChild(scroller);
     scroller.appendChild(host);
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      const top = this === scroller ? 0 : -900, height = this === scroller ? 800 : 256;
-      return { top, bottom: top + height, left: 0, right: 760, width: 760, height, x: 0, y: top, toJSON() {} } as DOMRect;
-    });
+    const grown = vi.fn();
+    onRowGrown(scroller, grown);
     forgetAppRowsInMemoryOnly();
     root = createRoot(host);
     await mount(row(htmlPayload({ fit: true, height: undefined })));
     expect(box()).toBe("256px");
-    expect(scroller.scrollTop).toBe(1000);
+    expect(grown).not.toHaveBeenCalled();
+    await handshake();
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 300 } });
+    expect(grown.mock.calls).toEqual([[find("[data-app]"), 44]]);
     act(() => root.unmount());
     document.body.appendChild(host);
     scroller.remove();
@@ -285,22 +320,15 @@ describe("a page in the reply (fit)", () => {
     expect(document.activeElement).toBe(find("[data-page-open]"));
   });
 
-  it("after a click in the page, leaves the keyboard alone when the open button cannot be pointed at; after the keyboard opened it, gives it back", async () => {
+  it("leaves the keyboard in the message box when the person had moved on to it before the page closed", async () => {
+    const box = document.body.appendChild(document.createElement("textarea"));
     await mount(row(htmlPayload({ fit: true, height: undefined })));
-    await handshake();
-    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 300 } });
-    const opener = () => find<HTMLButtonElement>("[data-page-open]")!;
-    opener().style.pointerEvents = "none";
-    await engage();
-    await fromView({ jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} });
-    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    await act(async () => { find<HTMLButtonElement>("[data-page-open]")!.click(); });
+    box.focus();
+    await act(async () => { document.querySelector<HTMLButtonElement>("[data-page-close]")!.click(); });
     expect(document.querySelector("[data-page-fullscreen]")).toBeNull();
-    expect(document.activeElement).not.toBe(opener());
-    // Enter on the focused button: a click with no pointer behind it.
-    await act(async () => { opener().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
-    expect(document.querySelector("[data-page-fullscreen]")).not.toBeNull();
-    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(document.activeElement).toBe(opener());
+    expect(document.activeElement).toBe(box);
+    box.remove();
   });
 
   it("grows to the page's own height past the card's cap, opens again at it, and paints on the chat's background", async () => {

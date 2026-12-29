@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
-import { checkBotPage } from "./chat-apps.ts";
+import { createChatApps, type ChatApps } from "./chat-apps.ts";
 import type { CdpTransport } from "./browser/cdp/transport.ts";
 import type { ChromeProcess, LaunchOptions } from "./browser/chrome/launch.ts";
 import type { EgressGate } from "./browser/egress/gate.ts";
@@ -14,8 +14,26 @@ import { checkHost, checkPage, pageCheckRefusal, sourceLine, withRecorder, type 
 const CHART = "<div style=\"display:flex;gap:8px;align-items:end;height:160px\"><div style=\"width:40px;height:60%;background:var(--color-text-info)\"></div><div style=\"width:40px;height:90%;background:var(--color-text-info)\"></div></div><p>Signups by month</p>";
 const passed: PageCheck = { width: 728, contentHeight: 190, loops: false, console: [], png: "iVBOR", cut: false };
 
-/** A PageChrome that is there and draws nothing; checkBotPage's own tests hand `run` the work. */
+/** A PageChrome that is there and draws nothing: what a check asks to be drawn is `run`'s to see. */
 const present = (available = true): PageChrome => ({ available: async () => available, draw: async () => { throw new Error("unused"); }, close: async () => {} });
+
+const dataDir = mkdtempSync(join(tmpdir(), "omb-check-unit-"));
+afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+const opened: ChatApps[] = [];
+afterEach(() => { for (const apps of opened.splice(0)) apps.close(); });
+
+/** show_html's check in a conversation where pages sit in the reply, with nothing shown in it yet. */
+function checking(options: { chrome?: PageChrome | null; fit?: boolean } = {}) {
+  const run = vi.fn(async (_input: Parameters<typeof checkPage>[0]) => passed);
+  const chrome = options.chrome === undefined ? present() : options.chrome;
+  const shows = () => { throw new Error("a check shows nothing"); };
+  const apps = createChatApps({
+    store: { groupByThread: () => undefined, messagesFor: () => [], appendMessage: shows, patchMessage: shows },
+    dataDir, sweeps: false, fit: () => options.fit ?? true, ...(chrome ? { checks: chrome } : {}), runCheck: run,
+  });
+  opened.push(apps);
+  return { run, chrome, check: (input: Record<string, unknown>) => apps.checkPage(input, { botId: "bot-scout", threadId: "thread-scout" }) };
+}
 
 describe("a page check", () => {
   it("puts its recorder right after the sandbox's CSP, before anything of the page's", () => {
@@ -25,12 +43,9 @@ describe("a page check", () => {
     expect(checked.indexOf("window.__ombCheck")).toBeLessThan(checked.indexOf("boom()"));
   });
 
-  it("gives the page the stock skin's variables, on the chat's ground", () => {
-    const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: "<p>x</p>" });
-    expect(withRecorder(srcdoc, "dark")).toContain("--color-text-info:#7fc0ff;");
-    expect(withRecorder(srcdoc, "dark")).toContain("--color-background-primary:#121212;");
-    expect(withRecorder(srcdoc, "light")).toContain("--color-background-primary:#fcfcfc;");
-    expect(withRecorder(srcdoc, "light")).toContain("background:#fcfcfc");
+  it("draws the page on the chat's ground, dark or light", () => {
+    expect(checkHost("<p>x</p>", "dark")).toContain("background:#171717;color-scheme:dark");
+    expect(checkHost("<p>x</p>", "light")).toContain("background:#ffffff;color-scheme:light");
   });
 
   it("draws the page in a frame sandboxed to scripts alone, its document escaped into the attribute", () => {
@@ -48,18 +63,25 @@ describe("a page check", () => {
   });
 
   it("checks html at the reply's width in dark by default, and refuses a viewport height before starting Chrome", async () => {
-    const run = vi.fn(async () => passed);
-    const chrome = present();
-    const result = await checkBotPage({ tool: "show_html", check: true, html: CHART }, { chrome, run });
-    expect(result).toEqual({ ok: true, check: passed, refusal: null });
+    const { check, run, chrome } = checking();
+    expect(await check({ tool: "show_html", check: true, html: CHART })).toEqual({ ok: true, check: passed, refusal: null });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ chrome, width: 728, theme: "dark" }));
-    await checkBotPage({ html: CHART, width: 20, appearance: "light" }, { chrome, run });
+    await check({ html: CHART, width: 20, appearance: "light" });
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ width: 240, theme: "light" }));
     run.mockClear();
-    expect(await checkBotPage({ html: "<div style=\"height:100vh\"></div>" }, { chrome, run })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("100vh") });
-    expect(await checkBotPage({ html: CHART }, { chrome: present(false), run })).toMatchObject({ ok: false, status: 503 });
-    expect(await checkBotPage({ html: CHART }, { chrome: null, run })).toMatchObject({ ok: false, status: 503 });
-    expect(await checkBotPage({ path: "site" }, { chrome, run })).toMatchObject({ ok: false, status: 400 });
+    expect(await check({ html: "<div style=\"height:100vh\"></div>" })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("100vh") });
+    expect(await check({ path: "site" })).toMatchObject({ ok: false, status: 400 });
+    expect(run).not.toHaveBeenCalled();
+    for (const missing of [checking({ chrome: present(false) }), checking({ chrome: null })]) {
+      expect(await missing.check({ html: CHART })).toMatchObject({ ok: false, status: 503 });
+      expect(missing.run).not.toHaveBeenCalled();
+    }
+  });
+
+  it("has nothing to check where a page gets a card of its own", async () => {
+    const { check, run } = checking({ fit: false });
+    expect(await check({ html: CHART })).toEqual({ ok: false, status: 400,
+      error: "check: this page is shown in a card of its own, not in the reply, so there is nothing to check here. Show it without check." });
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -75,12 +97,12 @@ describe("a page check", () => {
   });
 
   it("hands the check the bot's own HTML to count lines in, but not a jsx page's", async () => {
-    const run = vi.fn(async (_input: Parameters<typeof checkPage>[0]) => passed);
-    await checkBotPage({ html: CHART }, { chrome: present(), run });
+    const { check, run } = checking();
+    await check({ html: CHART });
     const call = run.mock.lastCall![0];
     expect(call.source).toBe(CHART);
-    expect(call.srcdoc).toContain(CHART);
-    await checkBotPage({ jsx: "export default function Page() { return <p>Hi</p>; }" }, { chrome: present(), run });
+    expect(call.doc.srcdoc).toContain(CHART);
+    await check({ jsx: "export default function Page() { return <p>Hi</p>; }" });
     expect(run.mock.lastCall).not.toHaveProperty("0.source");
   });
 });
@@ -114,8 +136,8 @@ describe("what a checked page may reach", () => {
   });
 });
 
-/** A Chrome that answers the check's commands and draws nothing. */
-function fakeChrome(log: string[]) {
+/** A Chrome that answers the check's commands and draws nothing; it is gone once `leaves` settles. */
+function fakeChrome(log: string[], leaves: Promise<void> = Promise.resolve()) {
   const launches: LaunchOptions[] = [];
   const launch = vi.fn(async (options: LaunchOptions): Promise<ChromeProcess> => {
     launches.push(options);
@@ -140,7 +162,7 @@ function fakeChrome(log: string[]) {
       close: () => { if (!closed) { closed = true; for (const closer of closers) closer("closed"); } },
     };
     const exit = { code: 0, signal: null };
-    const done = async () => { log.push("chrome closed"); transport.close(); return exit; };
+    const done = async () => { log.push("chrome closing"); await leaves; log.push("chrome closed"); transport.close(); return exit; };
     return { pid: 1, argv: [], transport, version: { product: "Fake", userAgent: "", protocolVersion: "1.3", revision: "" }, exited: new Promise(() => {}), output: () => "", close: done, kill: done } as unknown as ChromeProcess;
   });
   const gate = vi.fn(async (): Promise<EgressGate> => ({ port: 41_000, close: async () => { log.push("gate closed"); } }));
@@ -148,10 +170,8 @@ function fakeChrome(log: string[]) {
 }
 
 describe("the check's Chrome", () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "omb-check-unit-"));
-  afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
-  const make = (log: string[], extra: Partial<Parameters<typeof createPageChrome>[0]> = {}) => {
-    const fake = fakeChrome(log);
+  const make = (log: string[], extra: Partial<Parameters<typeof createPageChrome>[0]> = {}, leaves?: Promise<void>) => {
+    const fake = fakeChrome(log, leaves);
     const chrome = createPageChrome({ dataDir, resolve: async () => "chrome.exe", launch: fake.launch, gate: fake.gate, sweepAtStart: false, totalMemory: 8 * 1024 ** 3, ...extra });
     return { chrome, ...fake };
   };
@@ -225,6 +245,24 @@ describe("the check's Chrome", () => {
     await chrome.draw(5_000, async () => {});
     await vi.waitFor(() => expect(log).toContain("chrome closed"));
     await chrome.close();
+  });
+
+  it.each([
+    { left: "after its last check", last: (chrome: PageChrome) => chrome.draw(5_000, async () => {}) },
+    { left: "at a check's deadline", last: (chrome: PageChrome) => expect(chrome.draw(100, () => new Promise(() => {}))).rejects.toThrow(/longer than/) },
+  ])("waits, when closed, for a Chrome that began to leave $left", async ({ last }) => {
+    const log: string[] = [];
+    let gone: () => void = () => {};
+    const { chrome } = make(log, { totalMemory: 2 * 1024 ** 3 }, new Promise<void>((done) => { gone = done; }));
+    await last(chrome);
+    await vi.waitFor(() => expect(log).toContain("chrome closing"));
+    let closed = false;
+    const closing = chrome.close().then(() => { closed = true; });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(closed).toBe(false);
+    gone();
+    await closing;
+    expect(log).toEqual(expect.arrayContaining(["chrome closed", "gate closed"]));
   });
 
   it("looks for Chrome once, off the request path, and says when there is none", async () => {

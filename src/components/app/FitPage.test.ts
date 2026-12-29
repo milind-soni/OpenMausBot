@@ -3,70 +3,48 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
+import { onRowGrown } from "@/lib/row-growth";
 import { fitOpenClass, useHoldReadingPlace } from "./FitPage";
-import { createFitHeights, fitHeightKey } from "./fit-heights";
+import { createFitHeights, currentFitLook, fitHeightKey } from "./fit-heights";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 760, width: 760, height, x: 0, y: top, toJSON() {} }) as DOMRect;
-
-/** A transcript scrolled to 1000 of 5000, its view 0..800 on screen, with one row whose top sits at `top`. */
-function transcript(top: number) {
-  const scroller = document.createElement("div");
-  scroller.className = "glass-scroller";
-  document.body.appendChild(scroller);
-  Object.defineProperties(scroller, { scrollHeight: { value: 5000 }, clientHeight: { value: 800 } });
-  scroller.scrollTop = 1000;
-  vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(0, 800));
-  const host = document.createElement("div");
-  scroller.appendChild(host);
-  const root = createRoot(host);
-  let rowHeight = 0;
-  function Row({ height }: { height: number | null }) {
-    const row = useRef<HTMLDivElement | null>(null);
-    useHoldReadingPlace(row, height);
-    return createElement("div", { ref: (el: HTMLDivElement | null) => {
-      row.current = el;
-      if (el) el.getBoundingClientRect = () => rect(top, rowHeight);
-    } });
-  }
-  const render = (height: number | null) => act(() => { rowHeight = height ?? 0; root.render(createElement(Row, { height })); });
-  return { scroller, render, done: () => { act(() => root.unmount()); scroller.remove(); } };
-}
-
 describe("holding the reading place", () => {
-  it("moves the transcript by a row's growth only when the row was wholly above the view before it grew", () => {
-    // Ended at -200 before it grew by 300: wholly above, so what is read moves down by 300 unless the transcript follows.
-    const above = transcript(-300);
-    above.render(100);
-    above.render(400);
-    expect(above.scroller.scrollTop).toBe(1300);
-    above.done();
-    // Reaches into the view: the person may be reading it, so it grows downward where it is.
-    const straddling = transcript(-50);
-    straddling.render(100);
-    straddling.render(400);
-    expect(straddling.scroller.scrollTop).toBe(1000);
-    straddling.done();
-  });
-
-  it("holds nothing until the row's size is settled (its width read), so the first size is never a change", () => {
-    const above = transcript(-900);
-    above.render(null);
-    above.render(400);
-    expect(above.scroller.scrollTop).toBe(1000);
-    above.render(500);
-    expect(above.scroller.scrollTop).toBe(1100);
-    above.done();
+  it("tells the transcript by how much the row grew or shrank, and never of its first size", () => {
+    const scroller = document.body.appendChild(document.createElement("div"));
+    scroller.className = "glass-scroller";
+    const grown: Array<[Element, number]> = [];
+    const stop = onRowGrown(scroller, (row, by) => grown.push([row, by]));
+    const root = createRoot(scroller.appendChild(document.createElement("div")));
+    function Row({ height }: { height: number | null }) {
+      const row = useRef<HTMLDivElement | null>(null);
+      useHoldReadingPlace(row, height);
+      return createElement("div", { ref: row, "data-row": "" });
+    }
+    const render = (height: number | null) => act(() => root.render(createElement(Row, { height })));
+    render(null);
+    render(400);
+    expect(grown).toEqual([]);
+    render(500);
+    render(500);
+    render(450);
+    const row = scroller.querySelector("[data-row]");
+    expect(grown).toEqual([[row, 100], [row, -50]]);
+    stop();
+    render(600);
+    expect(grown).toHaveLength(2);
+    act(() => root.unmount());
+    scroller.remove();
   });
 });
 
-describe("the open button over a page with no gutter", () => {
-  it("is shown and can be tapped on a touch screen, and stays for the keyboard elsewhere", () => {
-    expect(fitOpenClass(false)).toContain("pointer-coarse:opacity-100");
-    expect(fitOpenClass(false)).toContain("pointer-coarse:pointer-events-auto");
-    expect(fitOpenClass(false)).toContain("focus-visible:pointer-events-auto");
-    expect(fitOpenClass(false)).toContain("h-9 w-9");
+describe("the button that opens a page", () => {
+  it("shows to a mouse over the page, to the keyboard and on touch screens, at a size a finger can hit, with or without a gutter", () => {
+    for (const gutter of [true, false]) {
+      const classes = fitOpenClass(gutter).split(" ");
+      expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover/fit:opacity-100", "focus-visible:opacity-100", "touch:opacity-100", "size-9", "touch:size-11"]));
+      expect(classes.filter((name) => name.includes("pointer-events"))).toEqual([]);
+    }
   });
 });
 
@@ -85,6 +63,18 @@ describe("the heights a page said in this browser", () => {
     expect(heights.get(fitHeightKey("m1:d1:0", 760, { ...look, theme: "stock:light" }))).toBeUndefined();
     expect(heights.get(fitHeightKey("m1:d1:0", 760, { ...look, fontPx: 18 }))).toBeUndefined();
     expect(heights.get(fitHeightKey("m1:d2:1", 760, look))).toBeUndefined();
+  });
+
+  it("are kept apart by the theme worn over a skin and by the font it brings", () => {
+    const page = document.body.appendChild(document.createElement("div"));
+    page.setAttribute("data-skin", "midnight");
+    const plain = currentFitLook(page);
+    page.setAttribute("data-theme", "forest");
+    const themed = currentFitLook(page);
+    page.style.setProperty("--font-sans", '"Lora", serif');
+    const lettered = currentFitLook(page);
+    page.remove();
+    expect(new Set([plain, themed, lettered].map((worn) => fitHeightKey("m1:d1:0", 760, worn))).size).toBe(3);
   });
 
   it("survive a reload through this browser's storage, keep the most recently used, and live on in memory when storage refuses", async () => {

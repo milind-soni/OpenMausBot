@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { AppDocument, AppUse } from "../shared/app.ts";
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
+import { launchChrome } from "./browser/chrome/launch.ts";
 import { isBrowserProcess, listProcesses, userDataDirOf } from "./browser/chrome/processes.ts";
 import { createPageChrome } from "./page-chrome.ts";
 import { checkPage, pageCheckRefusal } from "./page-check.ts";
@@ -41,63 +43,114 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     await new Promise((done) => server.close(done));
     rmSync(dataDir, { recursive: true, force: true });
   });
-  const srcdoc = (html: string) => botHtmlDocument({ messageId: "check", rev: 0, html }).srcdoc;
-  const check = (doc: string, width = 728, theme: "light" | "dark" = "dark", limitMs?: number) =>
-    checkPage({ chrome, srcdoc: doc, width, theme, ...(limitMs ? { limitMs } : {}) });
+  const page = (html: string, uses?: AppUse[]): AppDocument => botHtmlDocument({ messageId: "check", rev: 0, html, ...(uses ? { uses } : {}) });
+  /** A document as it stands, without the reply's own policy or helper. */
+  const bare = (srcdoc: string): AppDocument => ({ ...page(""), srcdoc });
+  const check = (doc: AppDocument, width = 728, theme: "light" | "dark" = "dark", limitMs?: number) =>
+    checkPage({ chrome, doc, width, theme, ...(limitMs ? { limitMs } : {}) });
 
   it("returns a picture, the content's height and a quiet console for a finished chart", async () => {
-    const drawn = await check(srcdoc(CHART));
+    const drawn = await check(page(CHART));
     expect(drawn.png.length).toBeGreaterThan(100);
     expect(drawn.contentHeight).toBeGreaterThan(160);
     expect(drawn.contentHeight).toBeLessThan(400);
     expect(drawn.loops).toBe(false);
     expect(pageCheckRefusal(drawn)).toBeNull();
-    const phone = await check(srcdoc(CHART), 390, "light");
+    const phone = await check(page(CHART), 390, "light");
     expect(phone.loops).toBe(false);
     expect(phone.contentHeight).toBeLessThan(400);
   }, 120_000);
 
   it("hears a script error and a height that follows the frame", async () => {
-    const broken = await check(srcdoc("<p>x</p><script>draw()</script>"), 390, "light");
+    const broken = await check(page("<p>x</p><script>draw()</script>"), 390, "light");
     expect(broken.console.some((line) => line.level === "error" && /draw/.test(line.text))).toBe(true);
     const bot = "<p>Signups</p>\n<div id=\"plot\"></div>\n<script>drawChart(plot)</script>";
     // An error's line counted in the bot's own HTML, as show_html's check hands it over.
-    const counted = await checkPage({ chrome, srcdoc: srcdoc(bot), width: 728, theme: "dark", source: bot });
+    const counted = await checkPage({ chrome, doc: page(bot), width: 728, theme: "dark", source: bot });
     expect(counted.console.find((line) => line.level === "error")?.text).toMatch(/drawChart is not defined \(line 3\)$/);
-    const chatty = await check(srcdoc("<script>for (let i = 0; i < 500; i++) console.log(i); draw()</script>"), 390);
+    const chatty = await check(page("<script>for (let i = 0; i < 500; i++) console.log(i); draw()</script>"), 390);
     expect(chatty.console.filter((line) => line.level === "log")).toHaveLength(40);
     expect(pageCheckRefusal(chatty)).toMatch(/draw/);
     // Grows its own box to the frame's height and a bit more, every time the frame grows.
-    const growing = await check(srcdoc("<div id=b>grows</div><script>function f(){b.style.height=(innerHeight+40)+'px'}f();addEventListener('resize',f)</script>"));
+    const growing = await check(page("<div id=b>grows</div><script>function f(){b.style.height=(innerHeight+40)+'px'}f();addEventListener('resize',f)</script>"));
     expect(growing.loops).toBe(true);
+  }, 120_000);
+
+  it("tells a page taller than its picture from one that would grow without end", async () => {
+    const tall = await check(page("<div style=\"height:6000px\">A long report</div>"));
+    expect(tall).toMatchObject({ loops: false, cut: true });
+    expect(tall.contentHeight).toBeGreaterThanOrEqual(6_000);
+    expect(pageCheckRefusal(tall)).toBeNull();
+    const endless = await check(page("<div id=b>grows</div><script>function f(){b.style.height=(innerHeight+5000)+'px'}f();addEventListener('resize',f)</script>"));
+    expect(endless.loops).toBe(true);
+  }, 120_000);
+
+  it("answers the page as the reply does, so what waits for an answer is drawn, in the reply's colours", async () => {
+    const drawn = await check(page(`<p id="said">waiting</p><div id="box"></div><script>
+mausbot.setContext("ready").then(async () => {
+  await mausbot.state.set("seen", { count: 1 });
+  console.log(JSON.stringify([await mausbot.state.get("seen"), await mausbot.state.keys(), mausbot.theme]));
+  console.log(getComputedStyle(document.documentElement).getPropertyValue("--color-background-primary"));
+  said.textContent = "ready";
+  box.style.height = "300px";
+});
+</script>`, ["state"]), 728, "light");
+    expect(drawn.console.map((line) => line.text)).toEqual(["[{\"count\":1},[\"seen\"],\"light\"]", "#ffffff"]);
+    expect(drawn.contentHeight).toBeGreaterThan(300);
+    expect(pageCheckRefusal(drawn)).toBeNull();
+  }, 120_000);
+
+  it("reads none of the bot's data for a page nobody has seen, and does not hold that against the page", async () => {
+    const query = "<p>Sales</p><script>mausbot.data.query('select 1')</script>";
+    const declared = await check(page(query, ["data"]));
+    expect(declared.console).toEqual([{ level: "warning", text: expect.stringContaining("mausbot.data.query is not called while a page is only being checked") }]);
+    expect(pageCheckRefusal(declared)).toBeNull();
+    // Shown in the reply, this one would be refused its data too: the page's own fault, and it is told now.
+    expect(pageCheckRefusal(await check(page(query)))).toMatch(/did not declare "data"/);
   }, 120_000);
 
   it("never reaches this computer, a metadata service or a file, even from a page without the reply's own CSP", async () => {
     const at = `http://127.0.0.1:${port}`;
-    const page = `<!doctype html><html><body><p>hostile</p>
+    const hostile = `<!doctype html><html><body><p>hostile</p>
 <img src="${at}/img"><iframe src="${at}/frame"></iframe><iframe src="file:///C:/Windows/win.ini"></iframe><iframe src="file:///etc/passwd"></iframe>
 <script>fetch("${at}/fetch").catch(()=>{});fetch("http://169.254.169.254/latest/meta-data/").catch(()=>{});fetch("http://localhost:${port}/name").catch(()=>{});
 try{top.location="${at}/top"}catch(e){}</script></body></html>`;
-    const drawn = await check(page);
+    const drawn = await check(bare(hostile));
     const blocked = drawn.console.find((line) => line.text.startsWith("Blocked"))?.text ?? "";
     expect(blocked).toMatch(/127\.0\.0\.1/);
     expect(blocked).toMatch(/metadata|169\.254\.169\.254/);
-    const leaving = await check(`<!doctype html><p>bye</p><script>setTimeout(()=>{location.href="${at}/self"},50)</script>`);
+    const leaving = await check(bare(`<!doctype html><p>bye</p><script>setTimeout(()=>{location.href="${at}/self"},50)</script>`));
     expect(pageCheckRefusal(leaving)).toMatch(/leave its own document for http:\/\/127\.0\.0\.1:\d+\/self/);
     expect(hits).toEqual([]);
   }, 120_000);
 
-  it("kills a page that hangs, or eats memory, inside the deadline, and the next check still runs", async () => {
-    for (const html of ["<script>for(;;){}</script>", "<script>const a=[];for(;;)a.push(new Array(1e6).fill(Math.random()))</script>"]) {
+  it("kills a page that hangs inside the deadline, and the next check still runs", async () => {
+    const started = Date.now();
+    await expect(check(page("<script>for(;;){}</script>"), 728, "dark", 8_000)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(11_000);
+    expect((await check(page(CHART))).loops).toBe(false);
+  }, 120_000);
+
+  // The page would take 800 MB, and this Chrome gives a page 256: what is under test is a page that dies of memory, never
+  // the memory of the computer the tests run on. A command that starts Chrome with one flag more needs a POSIX shell.
+  it.skipIf(process.platform === "win32")("fails a page that runs out of memory inside the deadline, and the next check still runs", async () => {
+    const small = createPageChrome({
+      dataDir, resolve: async () => CHROME!, sweepAtStart: false, env,
+      launch: (options) => launchChrome({ ...options, wrap: { command: "/bin/sh", args: ["-c", "exec \"$0\" \"$@\" --js-flags=--max-old-space-size=256"] } }),
+    });
+    try {
       const started = Date.now();
-      await expect(check(srcdoc(html), 728, "dark", 8_000)).rejects.toThrow();
+      const greedy = "<script>const kept=[];for(let i=0;i<100;i++)kept.push(new Array(1e6).fill(Math.random()));console.log('kept it all')</script>";
+      await expect(checkPage({ chrome: small, doc: page(greedy), width: 728, theme: "dark", limitMs: 8_000 })).rejects.toThrow();
       expect(Date.now() - started).toBeLessThan(11_000);
+      expect((await checkPage({ chrome: small, doc: page(CHART), width: 728, theme: "dark" })).loops).toBe(false);
+    } finally {
+      await small.close();
     }
-    expect((await check(srcdoc(CHART))).loops).toBe(false);
   }, 120_000);
 
   it("leaves no Chrome and no profile behind once closed", async () => {
-    await check(srcdoc(CHART));
+    await check(page(CHART));
     await chrome.close();
     const temp = join(dataDir, "browser", "temp");
     let left: string[] = [];

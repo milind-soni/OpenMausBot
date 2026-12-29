@@ -204,6 +204,32 @@ describe("a row's slot", () => {
     act(() => inner.unmount());
   });
 
+  it("asks again on its way into view for a frame the pool took back while it was still ahead", async () => {
+    const pool = createAppPool({ limit: 2 });
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    host.appendChild(scroller);
+    const inner = createRoot(scroller);
+    const states: Record<string, boolean> = {};
+    const fitRow = (id: string) => createElement(Row, { key: id, id, pool, auto: true, onState: (live: boolean) => { states[id] = live; }, evict: async () => {}, scrollerMarginPx: 900 });
+    act(() => inner.render(createElement("div", null, [fitRow("seen"), fitRow("ahead"), fitRow("next")])));
+    const band = (row: number) => 2 * row, view = (row: number) => 2 * row + 1;
+    const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await intersect(view(0), true);
+    await intersect(band(0), true);
+    await intersect(band(1), true);
+    await intersect(view(1), false);
+    await intersect(band(2), true);
+    await intersect(view(2), false);
+    await settled();
+    expect(states).toEqual({ seen: true, ahead: false, next: true });
+    // Scrolled to without ever leaving the band ahead of the view.
+    await intersect(view(1), true);
+    await settled();
+    expect(states).toEqual({ seen: true, ahead: true, next: false });
+    act(() => inner.unmount());
+  });
+
   it("an older row waits for Open app", async () => {
     const pool = createAppPool({ limit: 3 });
     let live = false;

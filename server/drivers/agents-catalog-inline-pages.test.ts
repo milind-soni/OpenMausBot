@@ -21,7 +21,7 @@ it("leaves the tool list as it was with the switch off, and swaps only show_html
   expect(on.description).toBe(INLINE_SHOW_HTML_DESCRIPTION);
   expect(on.description).toContain("never repeat its content");
   expect(Object.keys(on.inputSchema.properties as object)).toEqual(expect.arrayContaining(["check", "width", "check_id", "height"]));
-  expect(Object.keys(on.inputSchema.properties as object)).not.toContain("frameless");
+  for (const unused of ["frameless", "fallback_text"]) expect(Object.keys(on.inputSchema.properties as object)).not.toContain(unused);
   const others = (profile: Partial<CatalogProfile>) => JSON.stringify(tools(profile).filter((tool) => tool.name !== "show_html"));
   expect(others({ inlinePages: true })).toBe(others({}));
 });

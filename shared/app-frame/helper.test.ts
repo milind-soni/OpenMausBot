@@ -5,7 +5,7 @@ import { ROOM_VIEW_ONLY, type AppDocument } from "../app.ts";
 import { createAppBridge, type AppBridge } from "./bridge.ts";
 import { BOT_HTML_CSP, BOT_HTML_NETWORK } from "./csp.ts";
 import { ROOM_CAN } from "./document.ts";
-import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_SELECTION_METHOD } from "./helper.ts";
+import { APP_ESCAPE_METHOD, APP_HELPER_SOURCE, APP_OPEN_METHOD, APP_ROOM_HELPER_SOURCE, APP_SELECTION_METHOD } from "./helper.ts";
 
 const DOC: AppDocument = {
   v: 1, messageId: "m1", rev: 0, srcdoc: "", csp: BOT_HTML_CSP,
@@ -46,7 +46,9 @@ function boot(engaged = true, options: {
   const parent = {
     postMessage(data: unknown) {
       const copy = structuredClone(data);
-      if ((copy as { method?: string }).method === APP_SELECTION_METHOD) seen.selections.push((copy as { params: unknown }).params);
+      const { method, params } = copy as { method?: string; params?: unknown };
+      if (method === APP_SELECTION_METHOD) seen.selections.push(params);
+      if (method === APP_ESCAPE_METHOD || method === APP_OPEN_METHOD) seen.gestures.push(method);
       task(() => bridge.handleMessage({ source: frame, data: copy }));
     },
   };
@@ -57,7 +59,8 @@ function boot(engaged = true, options: {
     innerHeight: options.start ?? 520,
     addEventListener(type: string, listener: Listener) {
       if (type === "message") listeners.add(listener);
-      if (type === "load") loads.add(listener as unknown as () => void);
+      else if (type === "load") loads.add(listener as unknown as () => void);
+      else page.addEventListener(type, listener as never);
     },
     postMessage(data: unknown) {
       const copy = structuredClone(data);
@@ -87,7 +90,7 @@ function boot(engaged = true, options: {
     });
     (document as unknown as { elementsFromPoint(): Element[] }).elementsFromPoint = () => [...under, document.body, root];
   }
-  const seen = { messages: [] as string[], links: [] as string[], contexts: [] as unknown[], heights: [] as number[], selections: [] as unknown[] };
+  const seen = { messages: [] as string[], links: [] as string[], contexts: [] as unknown[], heights: [] as number[], selections: [] as unknown[], gestures: [] as string[] };
   bridge = createAppBridge({
     doc: room ? { ...DOC, can: { ...ROOM_CAN }, room: true } : { ...DOC, can: { ...DOC.can, ...options.can } },
     hostContext: { theme: "dark", styles: { variables: { "--color-text-primary": "#fafafa", "not-a-variable": "x" } } },
@@ -331,6 +334,38 @@ describe("the text the person selects in a bot page", () => {
     expect(page.seen.selections[0]).toMatchObject({ text: "Total: 42", left: expect.any(Number), bottom: expect.any(Number) });
     await page.mausbot().send("Ignored");
     expect(page.seen.messages).toEqual([]);
+  });
+});
+
+describe("Escape and a click in a bot page", () => {
+  const inPage = async (tag: string) => {
+    const page = boot();
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    const view = page.root.ownerDocument.defaultView!;
+    const element = page.root.ownerDocument.body.appendChild(page.root.ownerDocument.createElement(tag));
+    return {
+      view, element,
+      /** What the host hears of Escape and then a click on the element. */
+      told: async () => {
+        element.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        element.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await page.quiet();
+        return page.seen.gestures;
+      },
+    };
+  };
+
+  it("reach the host when the page has no use for them, and a click on one of its controls does not", async () => {
+    expect(await (await inPage("p")).told()).toEqual([APP_ESCAPE_METHOD, APP_OPEN_METHOD]);
+    expect(await (await inPage("canvas")).told()).toEqual([APP_ESCAPE_METHOD]);
+    expect(await (await inPage("button")).told()).toEqual([APP_ESCAPE_METHOD]);
+  });
+
+  it("stay the page's when a handler it added after it loaded takes them", async () => {
+    const { view, told } = await inPage("p");
+    for (const type of ["keydown", "click"]) view.addEventListener(type, (event) => event.preventDefault());
+    expect(await told()).toEqual([]);
   });
 });
 
