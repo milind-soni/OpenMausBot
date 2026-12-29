@@ -65,7 +65,11 @@ export async function readWholeListing(chunks: AsyncIterable<Uint8Array>): Promi
 /** Everything below `dir`, in the order of a recursive listing of it. */
 export function entriesBelow(listing: WholeListing, dir: string): TreeEntry[] {
   const below: TreeEntry[] = [], start = dir ? dir.length + 1 : 0;
+  // Security: a listing that repeats nested folders would otherwise double at every level.
+  const walked = new Set<string>();
   const walk = (folder: string) => {
+    if (walked.has(folder)) return;
+    walked.add(folder);
     for (const entry of listing.folders.get(folder) ?? []) {
       below.push({ ...entry, path: entry.path.slice(start) });
       if (entry.kind === "folder") walk(entry.path);

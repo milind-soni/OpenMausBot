@@ -52,6 +52,12 @@ describe("a repository's whole listing", () => {
     expect(seen.pieces).toBeLessThan(json.length / 65_536 / 2);
     await expect(readWholeListing(inPieces(JSON.stringify({ sha, tree: [folder("")] }), 65_536))).rejects.toThrow();
   });
+
+  it("goes into a folder once however often it is listed", async () => {
+    const nested = Array.from({ length: 20 }, (_, i) => folder(Array.from({ length: i + 1 }, () => "a").join("/")));
+    const listing = (await readWholeListing(inPieces(JSON.stringify({ sha, tree: nested.flatMap((one) => [one, one]) }), 65_536)))!;
+    expect(entriesBelow(listing, "")).toHaveLength(40);
+  });
 });
 
 it("finds the skills of a big repository in three requests", async () => {
