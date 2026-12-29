@@ -6860,7 +6860,7 @@
   "botAccess.browser.windowsUnavailable": "這台 Windows 電腦尚未支援：請使用 `openmausbot browser install` 安裝瀏覽器。",
   "botAccess.browser.modelUnsupported": "這個機器人目前的模型無法使用內建瀏覽器。",
   "botAccess.browser.off": "「執行位置」已設為關閉，因此這個機器人沒有瀏覽器。請在「畫面」面板中選擇其他位置，讓它擁有瀏覽器。",
-  "botAccess.browser.enabled": "這個機器人有自己的瀏覽器和自己的登入資訊。關閉瀏覽器後，機器人仍可重新開啟它。若要阻止機器人再次開啟瀏覽器，請關閉此開關。",
+  "botAccess.browser.enabled": "這個機器人有自己的瀏覽器和自己的登入資訊。關閉瀏覽器後，機器人仍可重新開啟它。若要阻止機器人再次開啟瀏覽器，請先停止進行中的回合，再關閉此開關。",
   "botAccess.browser.disabled": "讓這個機器人無法使用內建瀏覽器。",
   "botAccess.browser.allow": "為這個機器人提供內建瀏覽器",
   "botAccess.browser.offShort": "「執行位置」設為「關閉」，因此這個機器人沒有瀏覽器",

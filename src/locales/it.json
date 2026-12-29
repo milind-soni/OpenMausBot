@@ -7766,7 +7766,7 @@
   "botAccess.browser.disabledInSettings": "Il browser integrato è disattivato in Impostazioni → Desktop e browser.",
   "botAccess.browser.modelUnsupported": "Il modello attuale di questo bot non può usare il browser integrato.",
   "botAccess.browser.off": "“Funziona su” è impostato su Disattivato, quindi questo bot non ha un browser. Scegli un altro luogo nel pannello Schermo per dargliene uno.",
-  "botAccess.browser.enabled": "Questo bot ha un proprio browser, con i propri accessi. Il bot può riaprire il browser dopo che lo chiudi. Disattiva questa opzione per impedirlo.",
+  "botAccess.browser.enabled": "Questo bot ha un proprio browser, con i propri accessi. Il bot può riaprire il browser dopo che lo chiudi. Per evitarlo, interrompi l’eventuale turno in corso e disattiva questa opzione.",
   "botAccess.browser.disabled": "Il browser integrato resta non disponibile per questo bot.",
   "botAccess.browser.allow": "Dai a questo bot un browser integrato",
   "botAccess.browser.offShort": "“Funziona su” è impostato su Disattivato, quindi questo bot non ha un browser",

@@ -6685,5 +6685,5 @@
   "decider.meetings.tip": "Jev kann auswählen, wer antwortet, wenn die KI des Meetings es nicht kann.",
   "liveConnection.offlineBrief": "Du bist offline.",
   "liveConnection.helpBrief": "Noch immer keine Verbindung.",
-  "botAccess.browser.enabled": "Dieser Bot hat einen eigenen Browser mit eigenen Anmeldungen. Er kann ihn nach dem Schließen wieder öffnen. Schalte diesen Schalter aus, um das zu verhindern."
+  "botAccess.browser.enabled": "Dieser Bot hat einen eigenen Browser mit eigenen Anmeldungen. Er kann ihn nach dem Schließen wieder öffnen. Um das zu verhindern, stoppe zuerst eine laufende Antwort des Bots und schalte dann diesen Schalter aus."
 }

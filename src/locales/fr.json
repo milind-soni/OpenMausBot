@@ -6052,5 +6052,5 @@
   "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel.",
   "liveConnection.offlineBrief": "Vous êtes hors ligne.",
   "liveConnection.helpBrief": "Toujours pas de connexion.",
-  "botAccess.browser.enabled": "Ce bot a son propre navigateur et ses propres identifiants. Il peut rouvrir le navigateur après sa fermeture. Désactivez cette option pour l’en empêcher."
+  "botAccess.browser.enabled": "Ce bot a son propre navigateur et ses propres identifiants. Il peut rouvrir le navigateur après sa fermeture. Pour l’éviter, arrêtez le tour du bot s’il est en cours, puis désactivez cette option."
 }
