@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import type { Message } from "@/state/store";
 import { t } from "@/lib/i18n";
+import { inStore } from "@/testing/in-store";
 import { ConnectorCard } from "./ConnectorCard";
 
-const view = (connector: Partial<NonNullable<Message["connector"]>>) => renderToStaticMarkup(createElement(ConnectorCard, {
+const view = (connector: Partial<NonNullable<Message["connector"]>>) => renderToStaticMarkup(inStore(createElement(ConnectorCard, {
   botId: "atlas",
   threadId: "thread",
   message: {
@@ -16,7 +17,7 @@ const view = (connector: Partial<NonNullable<Message["connector"]>>) => renderTo
     at: 1,
     connector: { slug: "github", label: "GitHub", description: "Read pull requests", status: "required", resumeKey: "resume1", ...connector },
   },
-}));
+})));
 
 describe("ConnectorCard ask card", () => {
   it("asks for the sign-in in the shared ask card, the app its title in clear ink", () => {

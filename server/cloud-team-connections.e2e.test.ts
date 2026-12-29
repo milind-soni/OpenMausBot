@@ -11,6 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { CLOUD_HOST, launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { startFakeHttpMcp, type FakeHttpMcp } from "./testing/fake-http-mcp-server.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -28,6 +29,7 @@ const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_D
 process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";
 process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/marker-replies.json";`;
 const LINK = "https://cloud.example.test/cloud/team/team-acme-1";
+const startupProbeClock = new URL("./testing/startup-probe-clock-hooks.mjs", import.meta.url).href;
 
 let fx: CloudSendFixture, team: CloudTeamFixture, broker: BrokerFake, mail: FakeHttpMcp, notes: FakeHttpMcp, oauth: FakeOAuth;
 let owner = "", admin = "", ada = "", cleo = "";
@@ -39,7 +41,7 @@ beforeAll(async () => {
   mail = await startFakeHttpMcp({ tools: [{ name: "read_inbox" }] });
   oauth = await startFakeOAuth();
   notes = await startFakeHttpMcp({ tools: [{ name: "read_notes" }], acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
-  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" } } });
+  fx = await launchCloudSendFixture({ onePasswordToken: TOKEN, broker, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env: { OMB_BOT_BOX: "0" }, execArgv: ["--import", startupProbeClock] } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -95,6 +97,7 @@ async function turn(token: string, threadId: string, text: string, options: { ro
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && ((await messages(token, threadId)).body.messages as unknown[]).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns(((await messages(token, threadId)).body.messages as object[]).slice(before))).toEqual([]);
   const seen = dump();
   return { ...seen, servers: Object.keys(seen.mcpConfig?.mcpServers ?? {}), config: JSON.stringify(seen.mcpConfig ?? {}), thread: JSON.stringify((await messages(token, threadId)).body) };
 }
@@ -361,12 +364,13 @@ it("signs Cleo in to a notes server of her own, and only her chat gets her token
   });
   expect(page).toBe("200 Signed in. You can close this tab and return to OpenMausBot.");
   expect((await team.as(cleo, "GET", "/api/team/my-connections")).body.mcp).toEqual(expect.arrayContaining([expect.objectContaining({ name: "notes", connected: true, how: "sign-in" })]));
-  const cleos = await turn(cleo, cleoThread, "Read my notes.");
-  const token = /Bearer ([\w.-]+)/.exec(JSON.stringify((cleos.mcpConfig.mcpServers as Record<string, unknown>).notes))?.[1];
-  expect(oauth.isValid(`Bearer ${token}`)).toBe(true);
+  const cleos = await turn(cleo, cleoThread, "Read my notes.", { calls: [{ name: "read_notes", server: "notes", input: {} }] });
+  const used = notes.seenHeaders.at(-1)!.authorization!, asked = notes.seenHeaders.length;
+  expect(oauth.isValid(used)).toBe(true);
+  expect(cleos.config, "her engine never holds it").not.toContain(used.slice("Bearer ".length));
   const adas = await turn(ada, adaThread, "Read the notes.");
   expect(adas.servers).not.toContain("notes");
-  expect(adas.config).not.toContain(token!);
+  expect(notes.seenHeaders.slice(asked).filter((headers) => headers.authorization)).toEqual([]);
   expect((await team.signed("GET", "/api/cloud/team/admin")).body.people.mcp.notes).toEqual([CLEO.email]);
 }, hostTimeout(120_000));
 
@@ -537,7 +541,7 @@ it("skips automatic personal MCP probes after setup and restart while still prob
 
     personal.seenHeaders.length = 0;
     rmSync(join(team.home, ".openmausbot", "mcp-app-catalog.json"));
-    await team.relaunch();
+    await team.relaunch({ OMB_TEST_STARTUP_PROBE_CLOCK: "1" });
     await expect.poll(teamHasApps, { timeout: 40_000 }).toBe(true);
     expect(shared.toolsLists).toBe(2);
     expect.soft(personal.seenHeaders, "after restart with a cold app catalog").toEqual([]);

@@ -747,7 +747,7 @@ describe("harness HTTP API", () => {
       expect(counted.status).toBe(200);
       expect(counted.headers.get("cache-control")).toBe("private, no-store");
       expect(await counted.json()).toEqual({ cloudComputers: 1, teamComputers: teams });
-      expect(boatRouteCalls).toEqual([{ method: "GET", path: "/sandboxes?limit=200" }]);
+      expect(boatRouteCalls).toEqual([{ method: "GET", path: "/sandboxes?limit=200&namePrefix=ogb-" }]);
     } finally {
       fx.managedBoatRows = [];
       if (botId) await api("DELETE", `/api/bots/${botId}`).catch(() => undefined);

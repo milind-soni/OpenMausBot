@@ -138,7 +138,7 @@ async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json 
   const deadline = Date.now() + timeoutMs;
   const sentSession = upstreamSessionId;
   try {
-    return await relayOnce(message, timeoutMs);
+    return await relayOnce(message, deadline);
   } catch (error) {
     // 404 on a transport id means the service dropped it (its Session was replaced): the id is dead for good, so open a
     // fresh transport and ask once more rather than fail every app call until this process restarts.
@@ -146,15 +146,15 @@ async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json 
     if (upstreamSessionId === sentSession) {
       upstreamSessionId = "";
       if (initializeMessage) {
-        await relayOnce(initializeMessage, Math.max(1, Math.min(INITIALIZE_RELAY_TIMEOUT_MS, deadline - Date.now())));
-        await relayOnce({ jsonrpc: "2.0", method: "notifications/initialized" }, Math.max(1, deadline - Date.now())).catch(() => {});
+        await relayOnce(initializeMessage, Math.min(deadline, Date.now() + INITIALIZE_RELAY_TIMEOUT_MS));
+        await relayOnce({ jsonrpc: "2.0", method: "notifications/initialized" }, deadline).catch(() => {});
       }
     }
-    return relayOnce(message, Math.max(1, deadline - Date.now()));
+    return relayOnce(message, deadline);
   }
 }
 
-async function relayOnce(message: Json, timeoutMs: number): Promise<Json | null> {
+async function relayOnce(message: Json, deadline: number): Promise<Json | null> {
   if (!UPSTREAM) throw new Error("connected apps are unavailable");
   const response = await relayFetch(UPSTREAM, {
     method: "POST",
@@ -163,10 +163,11 @@ async function relayOnce(message: Json, timeoutMs: number): Promise<Json | null>
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       ...upstreamHeaders,
+      "x-omb-relay-deadline": String(deadline),
       ...(upstreamSessionId ? { "mcp-session-id": upstreamSessionId } : {}),
     },
     body: JSON.stringify(message),
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
   }, RELAY_TIMEOUT_MS);
   try {
     const nextSession = response.headers.get("mcp-session-id");
@@ -251,6 +252,7 @@ async function showConnectorCards(items: ConnectorRequest[]): Promise<{ notes: s
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ botId: BOT_ID, threadId: THREAD_ID, items, resumeKey: randomUUID() }),
+    redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
   const body = (await response.json().catch(() => ({}))) as { error?: unknown; authConfigNote?: unknown; connectedNote?: unknown; nothingToSignIn?: unknown };
@@ -265,6 +267,7 @@ async function findApps(query: string): Promise<string> {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ botId: BOT_ID, threadId: THREAD_ID, query }),
+    redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
   const body = (await response.json().catch(() => ({}))) as { error?: unknown; text?: unknown };

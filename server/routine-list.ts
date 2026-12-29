@@ -10,7 +10,7 @@ import { weekRuns } from "./routine-recovery.ts";
 import { cloneSchedule } from "./routine-schedules.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
-/** A run as it is held, its own args included: what a failed save rolls back to. */
+/** A run as it is held, its own args and SDK tenant included: what a failed save rolls back to. */
 export function heldRun(run: RoutineRun): RoutineRun {
   return {
     ...run,
@@ -20,7 +20,7 @@ export function heldRun(run: RoutineRun): RoutineRun {
 }
 
 export function cloneRun(run: RoutineRun): RoutineRun {
-  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, ...shown } = heldRun(run);
+  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, ...shown } = heldRun(run);
   return shown;
 }
 
@@ -30,6 +30,11 @@ export function cloneRoutine(routine: Routine): Routine {
     schedule: cloneSchedule(routine.schedule),
     attachments: cloneAttachments(routine.attachments),
   };
+}
+
+/** Copies of the runs that pass the test, newest first: what `listRuns()` gives. */
+export function runsNewestFirst(runs: readonly RoutineRun[], wanted: (held: Readonly<RoutineRun>) => boolean): RoutineRun[] {
+  return runs.filter(wanted).sort((a, b) => b.scheduledFor - a.scheduledFor).map(cloneRun);
 }
 
 /** Each routine's runs, in the order they are held: one pass over the runs, whatever the number of routines. A run whose
@@ -46,19 +51,27 @@ export function runsByRoutine<T extends { routineId: string }>(runs: readonly T[
 /** A copy of the routine without its package stamp, with its failures in a row, its spacing, its week and its warning.
  * `runs` is every run held or only this routine's own in the order they are held: each reading below leaves out another
  * routine's runs itself, so both give the same answer. */
-export function routineWithHealth(routine: Routine, runs: readonly RoutineRun[], now: () => number): Routine {
+export function routineWithHealth(routine: Routine, runs: readonly RoutineRun[], now: () => number, warningForReset?: (engine: string) => string | undefined): Routine {
   const outcomes = outcomesNewestFirst(runs, routine.id);
   const success = outcomes.findIndex(run => run.status === "completed");
   const failures = success < 0 ? outcomes.length : success;
   const { installedPackage: _installedPackage, ...visible } = cloneRoutine(routine);
-  const warning = routineHostWarning(routine), week = weekRuns(runs, routine.id, now()), spaced = noStartSpacing(routine, runs);
+  if (visible.schedule.type === "limit_reset") {
+    const warning = warningForReset?.(visible.schedule.engine);
+    if (warning) {
+      visible.resetWarning = warning;
+      visible.nextRunAt = null;
+      visible.schedule.at = null;
+    }
+  }
+  const warning = visible.resetWarning ?? routineHostWarning(routine), week = weekRuns(runs, routine.id, now()), spaced = noStartSpacing(routine, runs);
   return { ...visible, ...(failures ? { failureStreak: failures } : {}), ...(spaced ? { noStartStreak: spaced.streak } : {}), ...(week ? { weekRuns: week } : {}), ...(warning ? { warning } : {}) };
 }
 
 /** What `listRoutines()` gives: the runs are read once, and each routine's health comes from its own. */
-export function routinesWithHealth(routines: readonly Routine[], runs: readonly RoutineRun[], now: () => number): Routine[] {
+export function routinesWithHealth(routines: readonly Routine[], runs: readonly RoutineRun[], now: () => number, warningForReset?: (engine: string) => string | undefined): Routine[] {
   const own = runsByRoutine(runs);
-  return routines.map((routine) => routineWithHealth(routine, own.get(routine.id) ?? [], now));
+  return routines.map((routine) => routineWithHealth(routine, own.get(routine.id) ?? [], now, warningForReset));
 }
 
 /** The run `listRuns()` lists first under this id, without listing them: the one scheduled latest, and of two scheduled

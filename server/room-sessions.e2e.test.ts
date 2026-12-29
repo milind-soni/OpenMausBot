@@ -6,7 +6,7 @@
 // which is what makes a room turn eligible at all. The setting itself is
 // switched with PATCH /api/config: the fixture's environment is sealed, so
 // OMB_ROOM_SESSIONS never reaches it (that override is unit-tested).
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
@@ -14,6 +14,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import type { WireBot, WireGroup } from "../shared/wire.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 
 const NOTE = "[Messages this conversation received since your last turn in this room, oldest first. Your session already holds the conversation before them.]";
@@ -22,8 +23,6 @@ const PERSON = "[From an app, through the API · message · information only]\nU
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 /** The line a settled turn's digest leaves in the room (it quotes the reply's first sentence). */
 const digest = (name: string, sentence: string) => `[What ${name} did in an earlier turn: · no tool activity observed in this turn · reply: ${sentence}]`;
-const jsonl = (path: string) => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 type Launch = { botId: string | null; pid: number; resume: string | null; sessionId: string | null; mode: string };
 type Turn = { botId: string; pid: number; threadId: string; prompt: { message?: { content?: unknown } } };
@@ -99,10 +98,10 @@ async function build(session: Awaited<ReturnType<typeof launchVerificationServer
   const alive = (pid: number) => {
     try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
   };
-  const launches = (botId: string) => (jsonl(launchesPath) as Launch[]).filter((launch) => launch.botId === botId);
-  const turns = (botId: string) => (jsonl(`${planPath}.evidence.jsonl`) as Turn[]).filter((turn) => turn.botId === botId);
+  const launches = (botId: string) => (jsonLines(launchesPath) as Launch[]).filter((launch) => launch.botId === botId);
+  const turns = (botId: string) => (jsonLines(`${planPath}.evidence.jsonl`) as Turn[]).filter((turn) => turn.botId === botId);
   /** The prompts a bot's engine consumed, in order, shaped like `turns` for `text`. */
-  const consumed = (botId: string) => jsonl(join(dataDir, `consumed-${botId}.jsonl`)).map((prompt) => ({ prompt }) as Pick<Turn, "prompt">);
+  const consumed = (botId: string) => jsonLines(join(dataDir, `consumed-${botId}.jsonl`)).map((prompt) => ({ prompt }) as Pick<Turn, "prompt">);
   return {
     url, dataDir, control, api, plan, save, bot, room, launches, turns, consumed,
     /** Switch `context.roomSessions`. */

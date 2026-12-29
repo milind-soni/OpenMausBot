@@ -10,6 +10,12 @@ describe("a schema as a model is shown it", () => {
     expect(compactAdvertisedSchema({ type: "object", additionalProperties: { type: "string" } })).toEqual({ type: "object", additionalProperties: { type: "string" } });
   });
 
+  it("leaves out additionalProperties: false where no property is offered, and keeps it beside one", () => {
+    expect(compactAdvertisedSchema({ type: "object", properties: {}, additionalProperties: false })).toEqual({ type: "object", properties: {} });
+    const one = { type: "object", properties: { a: { type: "string" } }, additionalProperties: false };
+    expect(compactAdvertisedSchema(one)).toEqual(one);
+  });
+
   it("leaves out bounds at the safe-integer limits, and keeps every other bound", () => {
     const count = { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER };
     expect(compactAdvertisedSchema({ type: "object", properties: { count } })).toEqual({ type: "object", properties: { count: { type: "integer" } } });

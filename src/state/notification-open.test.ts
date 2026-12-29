@@ -107,7 +107,7 @@ beforeAll(() => {
   });
 });
 afterAll(() => vi.unstubAllGlobals());
-async function launch() {
+async function launch(early: () => void = () => {}) {
   server = structuredClone(scout);
   // A previous scenario must not decide which bot this launch restores.
   localStorage.setItem(LAST_CONVERSATION_KEY, firstBot);
@@ -115,6 +115,7 @@ async function launch() {
   document.body.append(container);
   root = createRoot(container);
   flushSync(() => root.render(createElement(StoreProvider, null, createElement(Probe))));
+  flushSync(early);
   await settle();
   stream().send({ kind: "hello", resumed: false, cursor: "run:0" });
   await settle();
@@ -204,6 +205,20 @@ describe("live updates during a thread switch", () => {
     flushSync(() => openTaskRow(dispatch, scoutNow(), "left-behind"));
     expect(reads()).toEqual(["left-behind"]);
     expect(ids()).toEqual(["question", "reply"]);
+  });
+
+  it("does not greet as new what the person has on screen when only the bot itself changed", async () => {
+    server = { ...server, tasks: server.tasks!.map((task) => ({ ...task, unread: task.threadId === "left-behind" })) };
+    stream().send({ kind: "bot", bot: structuredClone(server) });
+    flush();
+    flushSync(() => openTaskRow(dispatch, scoutNow(), "left-behind"));
+    expect(unread("left-behind")).toBe(false);
+    const motion = state.mascotMotion?.nonce;
+    // The read is still on its way, so the server's bot says unread, and the frame carries no conversation.
+    stream().send({ kind: "bot", tasksPartial: true, bot: { ...server, name: "Scout 2", unread: true, tasks: [] } });
+    flush();
+    expect(scoutNow()).toMatchObject({ name: "Scout 2", unread: false });
+    expect(state.mascotMotion?.nonce).toBe(motion);
   });
 
   it.each(["reply", "manual mark"])("keeps a later unread %s after the read", async (source) => {
@@ -344,7 +359,7 @@ describe("opening a bot with threads hidden", () => {
   it("lands on a search hit in another thread by the switch alone, with the whole thread", async () => {
     await threadsShown(false);
     await landOnSearchHit({
-      botId: "scout", name: "Scout", threadId: "finished", messageId: "hit", role: "bot", kind: "text", at: 3,
+      botId: "scout", threadId: "finished", messageId: "hit",
       snippet: "the side job is done", matchStart: 4, matchLength: 8, onActivePath: true,
     }, state, dispatch, false);
     await settle();
@@ -389,12 +404,12 @@ describe("a click on a bot's message", () => {
 });
 
 describe("launching the app on a bot", () => {
-  async function relaunch(shown: boolean) {
+  async function relaunch(shown: boolean, early?: () => void) {
     flushSync(() => root.unmount());
     flushSync(() => { setAdvancedMode(true); setShowThreads(shown); });
     firstBot = "scout";
     requests.length = 0;
-    await launch();
+    await launch(early);
   }
 
   it("opens its main thread while threads are hidden, leaving the reply the bot was left on unread", async () => {
@@ -407,6 +422,13 @@ describe("launching the app on a bot", () => {
     expect(scoutNow().threadId).toBe("main-chat");
     expect(unread("left-behind")).toBe(true);
     expect(threadsWhenTreeHidden(scoutNow(), {}).map((task) => task.threadId)).toContain("left-behind");
+  });
+
+  it("moves nowhere behind a Skills window opened while it was starting, so the window stays", async () => {
+    await relaunch(false, () => dispatch({ type: "showSkills" }));
+    expect(state.selectedId).toBe("scout");
+    expect(sent().some((request) => request.startsWith("/api/bots/scout/tasks/"))).toBe(false);
+    expect(state.skillsFinder).toEqual({ botId: undefined });
   });
 
   it("keeps the bot where it was while threads are shown, as it always has", async () => {

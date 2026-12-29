@@ -15,9 +15,11 @@ import { CHATS_BODY_MAX } from "./cloud-send-chats.ts";
 import { personKey } from "./person-key.ts";
 import { botProfileSettings, type RequestAuth } from "./request-auth.ts";
 import { routineWhereOf } from "./routine-list.ts";
+import { RoutineScheduleError } from "./routine-schedules.ts";
 import type { RoutineManager } from "./routines.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./routes/table.ts";
 import type { SessionRecord, SessionRegistry } from "./sessions.ts";
+import type { RuleRefusal } from "./team-rules.ts";
 
 const BOT_ID = /^[\w-]{8,128}$/u;
 const KIND_BODY_MAX = 8 * 1024 * 1024;
@@ -114,6 +116,8 @@ export interface TeamMoveInDeps {
   library(): Record<string, unknown>;
   starters: { get(threadId: string): string | undefined; set(threadId: string, person: string | undefined): void };
   now?: () => number;
+  /** Why the team's rules let this person make no bot, or null. */
+  makeRefusal?(auth: RequestAuth): RuleRefusal | null;
 }
 
 export function createTeamMoveIn(deps: TeamMoveInDeps) {
@@ -229,6 +233,8 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
       if (held && held.person !== person) return json(res, 409, { error: `Someone else is moving this bot into ${deps.team.name}.` });
       if (held?.state === "done") return json(res, 200, { v: 1, done: true, name: held.name });
       if (!held && deps.store.bot(bot.id)) return json(res, 409, { error: `${deps.team.name} already has this bot.` });
+      const refused = deps.store.bot(bot.id) ? null : deps.makeRefusal?.(auth);
+      if (refused) return json(res, 403, refused);
       if (!held) {
         const who = personLabel(label, auth.session.email);
         const taken = deps.store.bots.some((other) => other.id !== bot.id && same(other.name, bot.name));
@@ -252,7 +258,12 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
         const id = /^routine:([\w-]{1,128})$/u.exec(key)?.[1];
         const routine = id ? routineWhereOf(routines, (held) => held.id === id && held.botId === bot) : undefined;
         if (!routine || routine.enabled) continue;
-        if (routines!.update(routine.id, { enabled: true })) switched++;
+        // One whose time can't come here stays off. Refusing the move for it would hold the bot at both ends for good.
+        try { if (routines!.update(routine.id, { enabled: true })) switched++; }
+        catch (error) {
+          if (!(error instanceof RoutineScheduleError)) throw error;
+          console.warn(`[team] routine ${routine.id} stayed off after its bot moved in: ${error.message}`);
+        }
       }
       moves[bot] = { ...live.move, state: "done", doneAt: now() };
       save();

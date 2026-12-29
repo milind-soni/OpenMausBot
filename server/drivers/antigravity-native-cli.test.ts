@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { botBox } from "../bot-box/box.ts";
 import { distrustHomePrograms } from "../bot-box/program-trust.ts";
-import { ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { antigravityRuntimesRoot } from "../engine-roots.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -27,6 +27,7 @@ import { activeAntigravityCli, isAntigravityCliName } from "./antigravity-cli-in
 import type { AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
 import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
@@ -86,6 +87,26 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   for (const instance of instances.splice(0)) await instance.dispose();
   while (scratch.length) await removeTempDir(scratch.pop()!);
+});
+
+it.skipIf(WINDOWS)("removes a read-only engine release without opening a linked directory", async () => {
+  const root = folder();
+  const other = folder();
+  const release = join(root, "tools", "versions", "release");
+  mkdirSync(release, { recursive: true });
+  writeFileSync(join(release, "engine"), "fixture");
+  writeFileSync(join(other, "untouched"), "outside");
+  symlinkSync(other, join(release, "link"), "dir");
+  chmodSync(other, 0o555);
+  chmodSync(release, 0o555);
+  try {
+    await removeTempDir(root);
+    expect(existsSync(root)).toBe(false);
+    expect(statSync(other).mode & 0o777).toBe(0o555);
+    expect(readFileSync(join(other, "untouched"), "utf8")).toBe("outside");
+  } finally {
+    chmodSync(other, 0o700);
+  }
 });
 
 describe("installing the native CLI from Google's channel", () => {
@@ -933,5 +954,92 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
     expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+  }, 90_000);
+
+  it("answers reads of this turn's staged skill files itself, and still asks about other skills, tokens, edits and commands", async () => {
+    ensureDirs();
+    const skillDirectory = join(DATA_DIR, "workspaces", "native-read-bot", "skills", ".revisions", "c".repeat(64));
+    mkdirSync(join(skillDirectory, "references"), { recursive: true });
+    const skillFile = join(skillDirectory, "SKILL.md"), text = "Read " + JSON.stringify(skillFile), skillFiles = [skillFile];
+    writeFileSync(skillFile, "Read references/guide.md.");
+    writeFileSync(join(skillDirectory, "references", "guide.md"), "Reviewed guide");
+
+    async function askedWithSkill(name: string, approvalMode: "ask" | "edits", toolCall: (stagedFile: string, profile: string) => object) {
+      const fake = cli(), instanceId = `antigravity-cli-skill-${name}`, profile = antigravityProfileDirectory(instanceId);
+      // Where the turn will stage it: the folder is named after the skill's content.
+      const stagedFile = stageAntigravitySkills({ threadId: "before", text, skillFiles }, profile, true).skillFiles![0]!;
+      rmSync(join(profile, "omb-skills"), { recursive: true, force: true });
+      for (const [folder, file] of [[join("omb-skills", "b".repeat(64)), "SKILL.md"], ["antigravity-acp", "acp_token.json"]] as const) {
+        mkdirSync(join(profile, folder), { recursive: true });
+        writeFileSync(join(profile, folder, file), "{}", { mode: 0o600 });
+      }
+      const answer = join(fake.directory, "answer");
+      const instance = await create(instanceId, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "permission", FAKE_ACP_PERMISSION_ANSWER: answer,
+        FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify(toolCall(stagedFile, profile)),
+      });
+      const recorder = recordEvents(instance.adapter);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: name, text, skillFiles, approvalMode, cwd: fake.directory });
+      const first = await recorder.until((event) => event.turnId === turnId && (event.type === "request.opened" || event.type === "turn.completed"));
+      if (first.type === "request.opened") await instance.adapter.respondToRequest(name, (first as { requestId: string }).requestId, { behavior: "deny" });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      expect(existsSync(stagedFile)).toBe(true);
+      return { card: recorder.events.some((event) => event.type === "request.opened"), answer: readFileSync(answer, "utf8") };
+    }
+
+    const itself = { card: false, answer: "allow-once" }, asks = { card: true, answer: "reject" };
+    const token = (profile: string) => join(profile, "antigravity-acp", "acp_token.json");
+    const read = (...paths: string[]) => ({ kind: "read", locations: paths.map((path) => ({ path })) });
+    expect(await askedWithSkill("ask", "ask", (staged) => read(staged))).toEqual(itself);
+    expect(await askedWithSkill("reference", "edits", (staged) => read(join(dirname(staged), "references", "guide.md")))).toEqual(itself);
+    expect(await askedWithSkill("other-skill", "edits", (_staged, profile) => read(join(profile, "omb-skills", "b".repeat(64), "SKILL.md")))).toEqual(asks);
+    expect(await askedWithSkill("token", "edits", (_staged, profile) => read(token(profile)))).toEqual(asks);
+    expect(await askedWithSkill("token-too", "edits", (staged, profile) => read(staged, token(profile)))).toEqual(asks);
+    expect(await askedWithSkill("edit", "edits", (staged) => ({ ...read(staged), kind: "edit" }))).toEqual(asks);
+    expect(await askedWithSkill("command", "edits", (staged) => ({ ...read(staged), rawInput: { CommandLine: "rm -rf ~" } }))).toEqual(asks);
+  }, 90_000);
+
+  it("sends _meta.antigravity.eagerMcpServers only for mounted agents on native CLI >= 1.5.26", async () => {
+    const harness = "http://127.0.0.1:4101";
+    const agents = { command: process.execPath, args: ["/app/dist-server/agents-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_COMMS_TOKEN: "synthetic-comms", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+    const browser = { command: process.execPath, args: ["/app/dist-server/browser-proxy.js"], env: { OMB_HARNESS_URL: harness, OMB_BROWSER_TOKEN: "synthetic-browser", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" } };
+
+    for (const [version, integrations, expectedMeta] of [
+      ["1.5.26", { agents, browser }, { antigravity: { systemPrompt: { append: RULES }, eagerMcpServers: ["agents"] } }],
+      ["1.6.1", { browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+      ["1.5.25", { agents, browser }, { antigravity: { systemPrompt: { append: RULES } } }],
+    ] as const) {
+      const fake = cli();
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create(`antigravity-cli-eager-${version}-${Object.keys(integrations).join("-")}`, fake.executable, {
+        FAKE_ACP_MODES: "default,plan",
+        FAKE_ACP_AGENT_VERSION: version,
+        FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }),
+        FAKE_ACP_RPC_APPEND_FILE: rpc,
+      });
+      const recorder = recordEvents(instance.adapter);
+      const first = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "hello", cwd: fake.directory, system: RULES, systemStable: RULES, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).toMatchObject({ ok: true });
+      const sessionId = (recorder.events.find((event) => event.type === "session.started") as { sessionId: string }).sessionId;
+
+      const revised = `${RULES} Also terse.`;
+      const second = await instance.adapter.sendTurn({
+        threadId: `eager-${version}`, text: "again", cwd: fake.directory, resumeCursor: sessionId, system: revised, systemStable: revised, systemVolatile: "", integrations,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).toMatchObject({ ok: true });
+
+      const calls = readFileSync(rpc, "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { method: string; cwd: string; meta?: unknown })
+        .filter((call) => call.cwd === realpathSync(fake.directory) && (call.method === "session/new" || call.method === "session/resume"));
+      expect(calls).toEqual([
+        expect.objectContaining({ method: "session/new", meta: expectedMeta }),
+        expect.objectContaining({
+          method: "session/resume",
+          meta: { antigravity: { ...expectedMeta.antigravity, systemPrompt: { append: revised } } },
+        }),
+      ]);
+    }
   }, 90_000);
 });

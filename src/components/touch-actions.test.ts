@@ -15,7 +15,8 @@ const styles = readFileSync(stylesPath, "utf8");
 // Keyed by file and a class-string snippet, so a stale entry fails instead of silently widening.
 const notActions: Array<{ file: string; snippet: string; why: string }> = [
   { file: "components/ChatView.tsx", snippet: "self-end pb-1 text-[12px] font-medium leading-4 tabular-nums", why: "message timestamp, informational" },
-  { file: "components/RoomTextMessage.tsx", snippet: "self-end pb-1 text-[12px] font-medium leading-4 tabular-nums", why: "message timestamp, informational" },
+  { file: "components/RoomTextMessage.tsx", snippet: "select-none text-[12px] font-medium leading-4 tabular-nums", why: "message timestamp, informational" },
+  { file: "components/team/TeamLine.tsx", snippet: "select-none self-end whitespace-nowrap pb-2.5 text-[13px]", why: "message timestamp, informational" },
   { file: "components/AttachmentPreview.tsx", snippet: "group-hover/image:opacity-100", why: "zoom hint; the whole image is the tap target" },
   { file: "components/remote-desktop-panel.tsx", snippet: "bg-black/65 py-2", why: "caption; the whole preview is the tap target" },
   { file: "components/routines/CalendarSidebar.tsx", snippet: "text-[9px]", why: "'Drag' hint badge, not a control" },
@@ -29,7 +30,6 @@ const notActions: Array<{ file: string; snippet: string; why: string }> = [
   { file: "components/SidebarThreadLabels.tsx", snippet: "transition-opacity duration-[120ms] group-hover/label:opacity-0", why: "the status mark making room for the hover ✕; nothing to tap" },
   { file: "components/RichTable.tsx", snippet: "min-w-0 truncate pe-2 text-[12px] tabular-nums transition-opacity group-hover/table:opacity-0", why: "the row count making room for the table card's hover plate; nothing to tap" },
   { file: "components/BotPlaceMark.tsx", snippet: "text-ink-secondary opacity-0 transition-opacity duration-150", why: "where a bot lives, not a control: on a touch screen it shows only while it says something (working, asleep, can't be reached), since a device icon on every phone row is noise; a screen reader hears it on every row" },
-  { file: "components/PlacesRail.tsx", snippet: "h-2 opacity-0 group-hover/tile:opacity-100", why: "decorative pill beside a rail tile on hover; the tile is the tap target and has its own focus ring" },
   { file: "components/BotProfileAvatarCard.tsx", snippet: "-top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-hairline/50 bg-menu", why: "expression name tooltip in the Mascot picker; the expression button itself is the tap target and carries the name in its aria-label" },
 ];
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { allowedScopes, type SignInAllowList } from "../account-signin.ts";
 import type { SessionRecord } from "../sessions.ts";
-import type { RouteHandler } from "./pass.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
 import { createSpeechStream } from "./speech-stream.ts";
 import { createSmtpEnrollment, speechAccount } from "./speech-smtp.ts";
 
@@ -18,6 +18,7 @@ const finish = begin.extend({ match: z.string().regex(/^\d{6}$/), proof: z.strin
 const beginOnly = begin.transform(mac => ({ ...mac, match: undefined, proof: undefined }));
 type Options = {
   record: (id: string) => Pick<SessionRecord, "id" | "email" | "userId" | "membershipAuthority" | "installation" | "token" | "moveIn" | "teamRole" | "scopes" | "cookieOnly" | "owner" | "audience"> | null;
+  desktop?: boolean;
   personal?: boolean;
   teamId?: string;
   portalReady?: () => boolean;
@@ -38,19 +39,22 @@ export function createSpeechRegistration(options: Options & {
   db: () => DatabaseSync;
   smtp: Parameters<typeof createSmtpEnrollment>[2];
 }) {
+  // Desktop identity is supplied only by the authenticated companion, never by the Mac's request body.
+  let desktopHost: string | undefined;
+  const origin = options.desktop ? () => desktopHost ?? null : options.origin;
   let enrollment: ReturnType<typeof createSmtpEnrollment> | undefined;
-  const registry = () => enrollment ??= createSmtpEnrollment(options.db(), options.origin, options.smtp, options.teamId);
+  const registry = () => enrollment ??= createSmtpEnrollment(options.db(), origin, options.smtp, options.teamId);
   function member(id: string) {
     const session = options.record(id);
     if (!session || session.id !== id || session.installation || !session.scopes.includes("client")) return;
     if (options.personal) {
       if (options.teamId !== undefined || options.portalReady || !session.cookieOnly || !session.scopes.includes("admin") ||
           session.audience === "guest" || session.token || session.moveIn || session.teamRole || session.membershipAuthority ||
-          session.email || session.userId || !session.owner || !options.origin()) return;
+          session.email || session.userId || !session.owner || !origin()) return;
       return { ...session, email: session.owner, personalOwner: true as const };
     }
     if (!session.email ||
-        !speechAccount(session, options.origin(), options.teamId)) return;
+        !speechAccount(session, origin(), options.teamId)) return;
     if (options.teamId !== undefined) {
       if (!options.teamId || options.portalReady || !session.teamRole || session.token || session.moveIn) return;
     } else if (options.portalReady) {
@@ -60,12 +64,20 @@ export function createSpeechRegistration(options: Options & {
   }
   function find(sessionId: string, device: string) {
     const session = member(sessionId);
-    const account = session && speechAccount(session, options.origin(), options.teamId);
+    const account = session && speechAccount(session, origin(), options.teamId);
     if (account) return registry().find(account, device);
   }
-  const stream = createSpeechStream(options.origin, find);
+  const stream = createSpeechStream(origin, find);
   const route: RouteHandler = async ctx => {
     const { method, path, auth, req, res, json, readBody } = ctx;
+    if (options.desktop) {
+      if (!path.startsWith("/api/speech/devices/")) return PASS;
+      if (auth.kind !== "session" || auth.via !== "bearer" || !auth.speechDevice || !auth.speechHost ||
+          !/^desktop:[0-9a-f]{32}$/.test(auth.speechHost) || (desktopHost && desktopHost !== auth.speechHost)) {
+        return json(res, 403, { code: "speech_registration_denied" });
+      }
+      desktopHost = auth.speechHost;
+    }
     const completing = path === "/api/speech/devices/finish";
     const checking = path === "/api/speech/devices/status";
     if (method !== "POST" || (!checking && !completing && path !== "/api/speech/devices/begin")) return stream.route(ctx);
@@ -78,7 +90,7 @@ export function createSpeechRegistration(options: Options & {
     if (checking) {
       const parsed = status.safeParse(body);
       if (!parsed.success) return invalid();
-      const account = speechAccount(session, options.origin(), options.teamId);
+      const account = speechAccount(session, origin(), options.teamId);
       if (parsed.data.session !== session.id || !account) return deny();
       try {
         const saved = registry().find(account, parsed.data.device);

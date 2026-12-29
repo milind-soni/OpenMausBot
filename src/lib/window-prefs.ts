@@ -2,6 +2,7 @@
 // the preference's setter, and every setter reports the current values back so a bot can read them. Some live behind the
 // desktop app's bridge; where that bridge is absent they read as undefined, which the server takes as "not here".
 import { WINDOW_PREFS, type WindowPrefFrame, type WindowPrefId, type WindowPrefValue } from "../../shared/app-settings";
+import { asAdmin } from "./admin-scope";
 import { usageDataOn } from "./usage-data";
 import { saveUsageData } from "./privacy-switches";
 import { applyChatWidth, readChatWidth } from "./chat-width";
@@ -121,9 +122,10 @@ export function reportWindowPrefs(): void {
   if (report) clearTimeout(report);
   report = setTimeout(() => {
     report = null;
-    void windowPrefValues()
-      .then((values) => serverFetch("/api/window-prefs", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) }))
-      .catch(() => undefined);
+    void asAdmin("/api/window-prefs", async () => {
+      const values = await windowPrefValues();
+      return serverFetch("/api/window-prefs", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) });
+    }, null).catch(() => undefined);
   }, 200);
 }
 

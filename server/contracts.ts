@@ -225,6 +225,8 @@ export interface SendTurnInput {
   mcpFromUserConfig?: boolean;
   /** Claude Code loads the person's own `~/.claude/skills` from this folder's `.claude/skills` (`--add-dir`). */
   userSkillsDir?: string;
+  /** When false, Codex must not load personal `$CODEX_HOME/skills` or `~/.agents/skills` for this turn. Absent means on. */
+  codexUserSkills?: boolean;
   /** Harness-selected SKILL.md files available to this turn; a driver may stage their folders for native file access. */
   skillFiles?: readonly string[];
   /** The shared library skill folders this bot may read, for an engine in the bot box, which hides the rest of the data folder. */
@@ -291,6 +293,8 @@ export interface ProviderAdapter {
     effortLevels?: readonly EffortLevel[];
     /** The driver validates and applies model-specific variant IDs per session. */
     modelVariants?: boolean;
+    /** The adapter verifies the requested variant against the live session before prompting. */
+    sessionModelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
     /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
@@ -319,6 +323,10 @@ export interface ProviderAdapter {
     /** The tool the model asks the person with: its question and choices become a card they answer with a tap. */
     askTool?: ToolIdentity;
   };
+  /** Whether a turn reaches this URL server of integrations.custom by OpenMausBot's own plain connection (mcp-remote-proxy.ts),
+   * so the app's own try of its address holds for the turn. Absent where the engine connects by itself, or where its own
+   * settings may name a proxy the app can't see. */
+  connectsUrlMcp?(name: string, server: RemoteMcpSpec): boolean;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
   /** Never throws for a vanished ask: `unavailable` means nobody could take the answer, and the caller treats it as a deny. */
@@ -406,6 +414,8 @@ export interface ProviderSnapshot {
   /** Signed in, by a sign-in or a key set on the server, to an account whose plan cannot run this engine here (Grok
    * Build on a Free account): `authenticationUnavailableReason` says so in English for clients that do not know this. */
   paidPlanRequired?: "login" | "api-key";
+  /** Ready only on models of the person's own, set up in the engine's CLI: its own account would add the rest. */
+  ownModelsOnly?: true;
   state: "available" | "unavailable";
   reason?: string;
   /** `reason` as a code the desktop app translates; the English `reason` stays for everyone else. */
@@ -572,6 +582,8 @@ export interface ModelCatalog {
     contextWindow?: number;
     /** Discovery hints; the native session revalidates these before each turn. */
     variants?: ModelVariantOption[];
+    /** The last read of the list did not look this model up: `variants` are an earlier read's, and only the session can refuse one. */
+    variantsUnconfirmed?: true;
     /** Effort levels this model accepts when narrower/wider than the engine default. */
     effortLevels?: readonly EffortLevel[];
     /** The organization of the signed-in account turned this model off: the engine would answer with another. */
@@ -580,6 +592,8 @@ export interface ModelCatalog {
     needsCliUpdate?: string;
     /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
     older?: true;
+    /** The vendor's small model where its name doesn't say so, and the level short replies run at on it. */
+    quick?: { variant: string };
     imageInput?: false;
     local?: LocalModelFacts;
   }>;
@@ -700,6 +714,10 @@ export interface ProviderInstance {
   readonly quickModelsUsable?: () => boolean;
   /** Refresh a live catalog without recreating the provider instance. */
   readonly refreshModels?: () => Promise<void>;
+  /** Awaited before this instance's model list is sent, so a catalog it refreshes is the one the caller reads. */
+  prepareModelList?(): Promise<void>;
+  /** Reads one model's variant choices and merges them into the live catalog; false means none were confirmed. */
+  readonly discoverModelVariants?: (model: string) => Promise<boolean>;
   /** Set while the last run's catalog is still refreshing; a turn awaits it, listen does not. */
   readonly startupModelRefresh?: Promise<void>;
   /** Optional first-party runtime installation and account setup. */
@@ -723,8 +741,12 @@ export interface ProviderInstance {
    * when this sign-in has none to report. Rejects when the read could not finish. Security: through the CLI only, never
    * by reading its stored login. */
   readonly readPlanUsage?: () => Promise<unknown>;
+  /** Whether the plan lists this model at no charge, so it keeps running once the plan's allowance is used up. */
+  readonly freeOfPlanLimit?: (model: string) => boolean;
   readonly adapter: ProviderAdapter;
-  snapshot(): Promise<ProviderSnapshot>;
+  /** `fresh`: something that can change the status happened, or a person asked again. An answer kept from before then does
+   * not do. */
+  snapshot(options?: { fresh?: boolean }): Promise<ProviderSnapshot>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** A warm tool-free conversation, where the engine can keep one. */

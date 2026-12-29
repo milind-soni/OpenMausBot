@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStoreActions } from "@/state/store-select";
 import { Check, Copy, ExternalLink, Loader2, LogIn, X } from "lucide-react";
-import { api, ApiError } from "@/state/store";
+import { api, ApiError, type InstanceInfo } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { CopySignInLink, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
-import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
+import { deviceSignInHasCode, deviceSignInLink, deviceSignInPastedBack, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
 import { signInOutcome, type SignInOutcome } from "../../shared/sign-in-outcome";
 import { CodexMark } from "./ProviderIcons";
 import { PaidPlanNotice } from "./PaidPlanNotice";
@@ -46,8 +46,15 @@ export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
     case "kimiAgent": return "kimi";
     case "minimaxCodeAgent": return "minimax";
     case "copilotAgent": return "copilot";
+    case "devinAgent": return "devin";
     default: return "codex";
   }
+}
+
+/** The engine signs in through this panel: with a code to enter on its page, a link alone, or something to paste back. */
+export function deviceSignInOffered(instance: Pick<InstanceInfo, "driverKind" | "authentication">): boolean {
+  const method = instance.authentication?.method;
+  return method === "device-code" || (method === "paste-code" && deviceSignInPastedBack(deviceSignInProvider(instance.driverKind)));
 }
 
 export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"description" | "start" | "enterCode" | "open" | "security" | "connected" | "connectedAccount" | "failed" | "invalidChallenge", LocaleKey>> = {
@@ -118,6 +125,18 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     failed: "engineSetup.grokBuild.failed",
     invalidChallenge: "engineSetup.grokBuild.invalidChallenge",
   },
+  devin: {
+    description: "engineSetup.devin.description",
+    start: "engineSetup.devin.start",
+    // Devin's page is opened, not given a code: what it ends on is pasted back below.
+    enterCode: "engineSetup.devin.pasteBack",
+    open: "engineSetup.devin.open",
+    security: "engineSetup.devin.security",
+    connected: "engineSetup.devin.connected",
+    connectedAccount: "engineSetup.devin.connectedAccount",
+    failed: "engineSetup.devin.failed",
+    invalidChallenge: "engineSetup.devin.invalidChallenge",
+  },
 };
 
 export function deviceFlowUnavailable(cause: unknown): boolean {
@@ -150,7 +169,41 @@ export function chatgptPlanLink(value: string | null): string | null {
 
 const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg border border-black/20 bg-white px-3 py-2 text-[13px] font-semibold text-black hover:opacity-85 disabled:opacity-50";
 
-export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
+/** Takes what the provider's page ended on: null once the sign-in is settled, or why it was never tried. */
+type PasteBackHandler = (pasted: string) => Promise<string | null>;
+
+/** Security: what is pasted signs the account in, so it is typed like a key, sent once, and never shown again. */
+function PasteBack({ provider, busy, onSubmit }: { provider: DeviceSignInProvider; busy: boolean; onSubmit: PasteBackHandler }) {
+  const [pasted, setPasted] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
+  const id = useId();
+  return (
+    <form data-paste-back="" className="space-y-1.5" onSubmit={(event) => {
+      event.preventDefault();
+      const text = pasted.trim();
+      if (!text || busy) return;
+      setPasted("");
+      setRefused(null);
+      void onSubmit(text).then(setRefused);
+    }}>
+      <label htmlFor={id} className="block text-[12px] text-ink-secondary">{t(DEVICE_SIGN_IN_COPY[provider].enterCode)}</label>
+      <div className="flex gap-2">
+        <input id={id} type="password" value={pasted} onChange={(event) => setPasted(event.target.value)} autoComplete="off" spellCheck={false}
+          className="min-w-0 flex-1 rounded-lg border border-hairline/40 bg-inset px-3 py-1.5 font-mono text-[13px] text-ink outline-none focus:border-accent-border" />
+        <button type="submit" disabled={busy || !pasted.trim()} className="ui-button ui-button-primary shrink-0">
+          {t(busy ? "engineSetup.pasteBack.checking" : "claudeSignIn.inApp.finish")}
+        </button>
+      </div>
+      {refused && <p role="alert" className="text-[12px] text-danger">{refused}</p>}
+    </form>
+  );
+}
+
+export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex", stepsOnly = false, onPasted, busy = false }: {
+  auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider; stepsOnly?: boolean;
+  onPasted?: PasteBackHandler;
+  busy?: boolean;
+}) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
   // On another place's page the provider's page opens in this computer's browser; the link can go to another one.
   const remotePlace = useRemoteSignInPlace();
@@ -158,7 +211,7 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
   const link = browserPkce ? chatgptPlanLink(auth.authorizationUrl) : deviceSignInLink(provider, auth.authorizationUrl, auth.userCode);
   const copyLabel = t(codeCopy === "failed" ? "common.copyFailed" : "engineSetup.device.copyCode");
 
-  if (auth.phase !== "waiting" && signInReason(auth) === "plan_required") return <div role="status"><PaidPlanNotice method="login" /></div>;
+  if (auth.phase !== "waiting" && signInReason(auth) === "plan_required") return <div role="status"><PaidPlanNotice provider={provider} method="login" /></div>;
   if (auth.phase !== "waiting") {
     const label = auth.phase === "succeeded" ? t(copy.connected)
       : auth.phase === "cancelled" ? t(browserPkce ? "engineSetup.chatgpt.cancelled" : "engineSetup.device.cancelled")
@@ -198,23 +251,27 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
         {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
       </a>
       {remotePlace && <CopySignInLink link={link} />}
-      <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
-        <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
-      </p>
+      {onPasted && deviceSignInPastedBack(provider) ? <PasteBack provider={provider} busy={busy} onSubmit={onPasted} /> : (
+        <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
+          <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
+        </p>
+      )}
       {auth.expiresAt && Number.isFinite(Date.parse(auth.expiresAt)) && (
         <p className="text-[11px] text-ink-secondary">{t(!codeShown ? "engineSetup.chatgpt.expires" : "engineSetup.device.expires", { time: new Date(auth.expiresAt).toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
       )}
-      <p className="text-[11px] leading-relaxed text-ink-secondary">{t(browserPkce ? "engineSetup.chatgpt.security" : copy.security)}</p>
+      {!stepsOnly && <p className="text-[11px] leading-relaxed text-ink-secondary">{t(browserPkce ? "engineSetup.chatgpt.security" : copy.security)}</p>}
     </div>
   );
 }
 
 /** `autoStart` begins at once; `onDone` hears the outcome so an account list can close the panel. */
-export function DeviceSignIn({ instanceId, browserPkce = false, provider = "codex", autoStart = false, onDone, onStart }: {
+export function DeviceSignIn({ instanceId, browserPkce = false, provider = "codex", autoStart = false, stepsOnly = false, onDone, onStart }: {
   instanceId: string;
   browserPkce?: boolean;
   provider?: DeviceSignInProvider;
   autoStart?: boolean;
+  /** Without the small print. */
+  stepsOnly?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
   onStart?: () => void;
@@ -230,7 +287,8 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider === "minimax" ? "minimax_code" : provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider === "minimax" ? "minimax_code" : provider,
+      browserPkce ? "browser" : deviceSignInPastedBack(provider) ? "code" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
@@ -286,6 +344,25 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
     } finally { setBusy(false); }
   };
 
+  // The server answers once the login command has taken what was pasted, so a 200 is the sign-in itself.
+  const finish: PasteBackHandler = async (pasted) => {
+    if (!auth?.flowId) return null;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`${base}/complete`, { method: "POST", body: JSON.stringify({ flowId: auth.flowId, code: pasted }) });
+      setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
+      await refresh();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : failed;
+      // Only something that cannot be the answer at all leaves the sign-in open for another try.
+      if (signInReason(cause) === "wrong_code") return message;
+      if (deviceFlowUnavailable(cause)) setAuth(unavailableFlow(cause));
+      else setAuth({ phase: "failed", flowId: null, authorizationUrl: null, expiresAt: null, message });
+    } finally { setBusy(false); }
+    return null;
+  };
+
   const cancel = async () => {
     if (!auth?.flowId) return;
     setBusy(true);
@@ -313,7 +390,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
       {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
-      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
+      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} stepsOnly={stepsOnly} busy={busy} onPasted={finish} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
           {busy ? t("engineSetup.device.cancelling") : t("engineSetup.device.cancel")}
@@ -325,7 +402,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
         </button>
       )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
-      {!browserPkce && provider === "codex" && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (
+      {!browserPkce && provider === "codex" && (auth || !stepsOnly) && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (
         <p data-device-enable-note className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.device.enableNote")}</p>
       )}
     </div>

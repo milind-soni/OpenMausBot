@@ -5,7 +5,7 @@ import { CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { OUTSIDE, OUTSIDE_EVENT, requestWorkOrigin, type WorkOrigin } from "../peer-provenance.ts";
 import type { RoutineRun } from "../routines.ts";
-import { createOutsideLineage, outsideEvent, type OutsideLineageDeps } from "./outside-lineage.ts";
+import { createOutsideLineage, outsideEvent, routineRunOrigin, type OutsideLineageDeps } from "./outside-lineage.ts";
 
 function world(over: Partial<OutsideLineageDeps> = {}) {
   const lines = new Map<string, Array<Record<string, unknown>>>();
@@ -229,5 +229,35 @@ describe("confinement explanations follow the conversation language without choo
     expect(w.lineage.guestEngineRefusal("hook-run")).toContain(outside);
     expect(w.lineage.guestEngineRefusal("chat")).toContain(old);
     expect(w.lineage.guestEngineRefusal("chat")).not.toContain(prefix);
+  });
+});
+
+describe("the origin of the work a routine's run hands on", () => {
+  it("is the routine's, on the person's behalf, for a scheduled run", () => {
+    expect(routineRunOrigin({ routineId: "daily", triggerSource: "schedule" }, { shared: false })).toEqual({ kind: "routine", source: "routine", ref: "daily" });
+  });
+
+  it("is the person's own set-up for a webhook's run on instructions they wrote, and still an outside event's, so a Team Cloud would confine it", () => {
+    const run = webhookRun("hook-run", { ownInstructions: true });
+    expect(routineRunOrigin(run, { shared: false })).toEqual({ kind: "routine", source: "webhook", ref: "hook" });
+  });
+
+  it("stays outside for a webhook whose task came in the request, whatever the place", () => {
+    expect(routineRunOrigin(webhookRun("hook-run"), { shared: false })).toEqual({ kind: "outside", source: "webhook", ref: "hook" });
+  });
+
+  it("stays outside on a Team Cloud, where whoever wrote a webhook's instructions is not proven to be the person", () => {
+    expect(routineRunOrigin(webhookRun("hook-run", { ownInstructions: true }), { shared: true })).toEqual({ kind: "outside", source: "webhook", ref: "hook" });
+  });
+
+  it("does not promote app events or waits through webhook metadata", () => {
+    for (const eventSource of ["app", "wait"] as const) {
+      const run = webhookRun("hook-run", { ownInstructions: true, eventSource });
+      expect(routineRunOrigin(run, { shared: false }).kind).toBe("outside");
+    }
+  });
+
+  it("keeps a wait's follow-up a person's own turn set as it was", () => {
+    expect(routineRunOrigin(webhookRun("hook-run", { eventSource: "wait", waitSetBy: "owner" }), { shared: false })).toEqual({ kind: "outside", source: "routine", ref: "hook" });
   });
 });

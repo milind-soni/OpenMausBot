@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -33,17 +33,20 @@ it.skipIf(!python)("saves a portable Hermes CLI and probes version and ACP model
   };
   try {
     mkdirSync(join(root, "hermes_cli"), { recursive: true });
-    mkdirSync(home, { recursive: true });
+    const launchesDir = join(home, "launches");
+    mkdirSync(launchesDir, { recursive: true });
     symlinkSync(dirname(python!), join(root, "python_embedded"), "junction");
     writeFileSync(shim, '@echo off\r\n"%PYTHON_EXE%" -m hermes_cli.main %*\r\n');
     writeFileSync(join(root, "hermes_cli", "__init__.py"), "");
     writeFileSync(join(root, "cli-config.yaml.example"), "model:\n  default: fixture/model\n  provider: openrouter\n");
     writeFileSync(join(root, ".env.example"), "OPENROUTER_API_KEY=fixture-only\n");
-    writeFileSync(join(root, "hermes_cli", "main.py"), `import json, os, sys
+    // A file for each launch: the server probes with two at once, and Python on Windows appends one's line over the other's.
+    writeFileSync(join(root, "hermes_cli", "main.py"), `import json, os, sys, time
 from pathlib import Path
 home = Path(os.environ["HERMES_HOME"])
-with (home / "launches.jsonl").open("a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": sys.argv[1:], "root": os.environ["HERMES_ROOT"], "cwd": os.getcwd(), "home": str(home), "python": os.environ["HERMES_PYTHON"], "pip": os.environ["PIP_TARGET"], "terminal": os.environ["TERMINAL_CWD"], "foreign_key": os.environ.get("OPENAI_API_KEY")}) + "\\n")
+launch = home / "launches" / f"{time.time_ns()}-{os.getpid()}"
+launch.write_text(json.dumps({"args": sys.argv[1:], "root": os.environ["HERMES_ROOT"], "cwd": os.getcwd(), "home": str(home), "python": os.environ["HERMES_PYTHON"], "pip": os.environ["PIP_TARGET"], "terminal": os.environ["TERMINAL_CWD"], "foreign_key": os.environ.get("OPENAI_API_KEY")}), encoding="utf-8")
+launch.rename(f"{launch}.json")
 if "--version" in sys.argv:
     print("Hermes 1.4.17")
     sys.exit(0)
@@ -81,7 +84,7 @@ for line in sys.stdin:
     expect(hermes.snapshot).toMatchObject({ state: "available", version: "Hermes 1.4.17" });
     const models = await runControlOmb(["models", "--url", url]);
     expect(JSON.stringify(models)).toContain("fixture/model");
-    const launches = readFileSync(join(home, "launches.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const launches = readdirSync(launchesDir).filter((name) => name.endsWith(".json")).sort().map((name) => JSON.parse(readFileSync(join(launchesDir, name), "utf8")));
     expect(launches.some((launch) => launch.args[0] === "--version")).toBe(true);
     expect(launches.some((launch) => launch.args[0] === "acp")).toBe(true);
     expect(launches[0]).toMatchObject({ root, cwd: root, home, terminal: dataDir, foreign_key: null });

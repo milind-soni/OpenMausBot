@@ -301,6 +301,10 @@ export interface ShareToolContext {
   post(text: string, card: TemplateCard): string | null;
   /** On a Team Cloud, whether the person this turn acts for is an owner or admin there; true anywhere else. */
   actsForAdmin?: boolean;
+  /** On a Team Cloud, whether everyone this turn works for may see the bot; absent anywhere else. */
+  sees?(botId: string): boolean;
+  /** Why whoever this turn acts for may not have a bot made here, in words for the bot; null when they may. */
+  makeRefusal?: string | null;
   /** The person whose own GitHub this turn may use (in their own chat), when each person on the team connects it. */
   githubPerson?: string | null;
   /** The name the team's library records for whoever this turn acts for. */
@@ -342,7 +346,8 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
     if (department && (!ctx.bot.chiefOfStaff || !section)) return reply(403, "Only a department's Chief of Staff can share the department. Share yourself instead, or ask the person to use the department's Share.");
     try {
       if (body.action === "export") {
-        const target = department ? { scope: "department" as const, section, bots: deps.bots() } : { scope: "bot" as const, bot: ctx.bot };
+        const target = department ? { scope: "department" as const, section, bots: deps.bots().filter((bot) => bot.id === ctx.bot.id || ctx.sees?.(bot.id) !== false) }
+          : { scope: "bot" as const, bot: ctx.bot };
         const made = host.export(target, deps.routines(), ctx.bot);
         shown(ctx, made.card);
         const counts = made.card.counts;
@@ -353,6 +358,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         ].join("\n"));
       }
       if (body.action === "publish") {
+        if (ctx.actsForAdmin === false) return reply(403, "Only the team's owner or an admin can publish its templates. Tell the person.");
         const record = host.latest(ctx.bot.id, department ? "department" : "bot");
         if (!record) return reply(404, "There is no template to publish yet. Call share with action export first.");
         const card = await host.publish(record.id);
@@ -366,6 +372,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         const path = typeof body.path === "string" ? body.path.trim() : "";
         const given = link || path;
         if (!given || (link && path)) return reply(400, "Pass the url or the path the person gave you.");
+        if (ctx.makeRefusal) return reply(403, ctx.makeRefusal);
         if (!ctx.personMessage || !ctx.personMessage.includes(given)) {
           return reply(403, "Import only what the person linked in their own message just now. Ask them to paste the link or folder path in the chat.");
         }

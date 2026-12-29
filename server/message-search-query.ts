@@ -38,18 +38,18 @@ export function searchMessagesInDatabase(database: DatabaseSync, query: string, 
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   // SQLite's built-in lower() folds ASCII only; match the query and snippet's Unicode lowercase rules.
-  database.function("omb_search_lower", { deterministic: true }, (value) => typeof value === "string" ? value.toLowerCase() : null);
-  const pattern = `%${needle.replace(/([\\%_])/g, "\\$1")}%`;
+  database.function("omb_search_match", { deterministic: true }, (value) =>
+    Number(typeof value === "string" && value.toLowerCase().includes(needle)));
   const scope = threadId ? "thread_id = ? AND " : "";
   const statement = database.prepare(
     "SELECT thread_id, id, at, role, kind, text, json_extract(json, '$.tool.name') AS tool_name, json_extract(json, '$.from.name') AS from_name FROM messages " +
-      `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND omb_search_lower(text) LIKE ? ESCAPE '\\') ` +
-      "   OR (kind = 'activity' AND tool_name IS NOT NULL AND omb_search_lower(tool_name) LIKE ? ESCAPE '\\')) " +
+      `WHERE ${scope}((kind = 'text' AND text IS NOT NULL AND omb_search_match(text)) ` +
+      "   OR (kind = 'activity' AND tool_name IS NOT NULL AND omb_search_match(tool_name))) " +
       "ORDER BY at DESC LIMIT ?",
   );
   const rows = (threadId
-    ? statement.all(threadId, pattern, pattern, limit)
-    : statement.all(pattern, pattern, limit)) as Array<{
+    ? statement.all(threadId, limit)
+    : statement.all(limit)) as Array<{
     thread_id: string;
     id: string;
     at: number;

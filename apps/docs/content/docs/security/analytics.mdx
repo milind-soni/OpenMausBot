@@ -1,7 +1,6 @@
 ---
 title: Privacy and usage data
 description: The two privacy switches, exactly what each sends and stops, the variables that turn them off, every host MausBot contacts, and every event the app can send.
-icon: ChartColumn
 ---
 
 MausBot's privacy switches are in **Settings → Privacy**: **Off the grid** at the top, and the two detailed switches
@@ -108,6 +107,7 @@ Besides the AI providers, apps and servers you connect yourself (their own APIs,
 | `logos.composio.dev`, `www.google.com` (`/s2/favicons`) | Icons of apps the app does not ship a mark for | Always; each request names only the app or its site's domain (see Website icons) |
 | `github.com`, `api.github.com`, `objects.githubusercontent.com` | The desktop app's updates (`latest.yml` and the installer); the server's check for a newer release | Settings → This app → Updates. Neither sends an id: the desktop app no longer sends electron-updater's `x-user-staging-id`, as MausBot uses no staged rollouts |
 | `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open; the thread-rows switch (`announcements/thread-rows.json`), asked within a minute of the server starting and then hourly, while thread rows are on | Always; nothing about you is sent. `OMB_DISABLE_ANNOUNCEMENTS=1` stops the announcements file and the thread-rows switch, and `OMB_THREAD_ROWS=off` stops every ask for the switch |
+| `codeload.github.com` | One packed download of a GitHub repository you install a collection of skills from | Only when you install one; nothing about you is sent, and never your GitHub sign-in |
 | `models.dev` | Model names and prices for some engines | Always; nothing about you is sent |
 | `accounts.openmausbot.com`, `relay1.openmausbot.com` | Phone pairing and the relay, a server's public address, Cloud's clock check | Only when you use them |
 | `backend.composio.dev` | Connected apps, while you connect or use one | Only when you use them |
@@ -142,6 +142,9 @@ person's own GitHub CLI, when MausBot runs it for them, runs with `GH_TELEMETRY=
 This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own. The Grok Build engine
 runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
 opened from a run, with the SDK version and your operating system. It also checks Cursor's feature flags (Statsig).
+
+The GitHub Copilot engine runs GitHub's Copilot CLI, which sends usage events to GitHub under your account and your
+company's rules. MausBot tells GitHub its name and version, with those events and with each request to Copilot.
 
 Claude Code's own telemetry and error reporting are governed by Claude Code's settings, not by MausBot's switch: Claude
 Code's variable for them also turns off its feature flags, which some of its features need, MCP ones among them.
@@ -260,7 +263,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `bot_created` | You create a bot with New bot, or from a ready-made bot in Templates | `source`: `blank` (New bot), `template` (a starting role), `preset`; `template`: starting role, only when `source` is `template` |
 | `api_key_saved` | You save a key in Settings → AI → Other services, in the Screen panel, in the model picker, on the X card in Apps, from a bot's request in a chat, or by adding an OpenAI-compatible server | `provider`: key provider; `via`: `settings`, `computer_panel`, `model_picker`, `apps`, `chat_request`; `result`: `ok` (the provider accepted it), `rejected` (the provider refused it), `unverified` (saved, not checked), `error` (not saved) |
 | `api_key_removed` | You clear a key of your own in Settings → AI → Other services, the Screen panel, the model picker or the X card in Apps | `provider`: key provider; `via`: `settings`, `computer_panel`, `model_picker`, `apps` |
-| `engine_signed_in` | You finish signing in to an engine inside the app | `engine`: `claude`, `codex`, `grok`, `grok_build`, `kimi`, `mistral_vibe`, `minimax_code`, `copilot` (older versions also sent `cursor`); `method`: `code`, `device_code`, `browser` |
+| `engine_signed_in` | You finish signing in to an engine inside the app | `engine`: `claude`, `codex`, `grok`, `grok_build`, `kimi`, `mistral_vibe`, `minimax_code`, `copilot`, `devin` (older versions also sent `cursor`); `method`: `code`, `device_code`, `browser` |
 | `connector_connect` | A Connect you started in Connected apps ends | `app`: app; `result`: `connected` (the account it added works), `failed` or `expired` (that account failed or expired), `timed_out` (neither within two minutes) |
 | `app_snapshot` | Once a day, as described above | The properties in the snapshot table |
 | `cloud_card_shown` | The MausBot Cloud card is shown | `variant`: `signed_out`, `free` |
@@ -269,7 +272,8 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `cloud_howto` | The "Show me how" tip ends | `result`: `no_button`, `skipped`, `closed` |
 | `cloud_dialog_shown` | The first screen after the Cloud account check | `source` identifies the card (`app_card`), tip (`app_howto`), menu (`app_menu`), settings (`app_settings`), routine (`app_routines`), missed runs (`app_missed_runs`), published pages (`app_pages`), What's new (`app_whats_new_pro`, `app_whats_new_team`), Create a team in the account menu (`app_team_menu`), onboarding (`app_onboarding`) or popup (`update_popup`, `cloud_popup`). `view` is the screen. |
 | `cloud_dialog_view` | The dialog shows setup or a ready Cloud | `view` is `starting` or `ready`, with the dialog's `source`. |
-| `cloud_entry_shown` | At least half of an in-page Cloud offer button comes into view, once per mounted button | `source` as above. Menu items (`app_menu`, `app_team_menu`) have no visibility event. |
+| `cloud_entry_shown` | At least half of an in-page Cloud offer button or suggestion comes into view | `source` as above. Suggestions include `placement` (`chat_result` or `phone_paired`). Menu items (`app_menu`, `app_team_menu`) have no visibility event. |
+| `cloud_suggestion` | You open plans from a suggestion, dismiss it, or review moving a bot | `source`, `placement`, and `action` (`clicked`, `dismissed`, or `review_move`). |
 | `cloud_funnel` | You open Add a Cloud, go through its screens, or leave it. The app can see a new Cloud activate and become ready after you close the dialog. | `source` as above, `via` (`desktop`, `web`, `cloud_page`), `intent` (`buy`, `signin`), `step` (listed below). When relevant, the screen (`stage`), Cloud plan (`plan`, including `team` or `other`), whether a trial is offered or active (`trial`), whether signed in (`signed_in`), whether checkout is late (`late`) or setup is slow (`slow`), and a fixed status category (`reason`). |
 | `cloud_signin` | Signing in to MausBot Cloud inside the Add a Cloud dialog takes a step | `step`: `code_sent` (a sign-in code was emailed), `signed_in`, `browser` (Continue in browser); `source`: as for `cloud_dialog_shown` |
 | `cloud_checkout_opened` | The app starts checkout, starts browser sign-in toward checkout or requests a Cloud website link | `plan`: Cloud plan (for `via` `web`, the plan its link asks for: `pro`, or `team` for Start a Team); `trial`: true/false, from the dialog only; `source`: as for `cloud_dialog_shown`; `via`: only without the dialog: `web` (the plan's checkout on the Cloud website opened in a new tab), `cloud_page` (on a Cloud, or for Sign in, the Cloud website's own page for the account opened instead) |
@@ -302,7 +306,7 @@ it is used (OpenCode, OpenAI images, an added OpenAI-compatible server, an xAI k
 
 ## Cloud purchase steps
 
-The `cloud_funnel` event follows a request from an in-app button or menu. It records these steps when they happen.
+The `cloud_funnel` event follows a request from an in-app button or menu. When a suggestion opens the dialog, its `placement` follows the request. Bot names, IDs, routines and chat content stay out of these events. It records these steps when they happen.
 
 - `entered`, `screen`, `compared`, `plan_selected` and `signin_requested` cover entry, screen changes, plan comparison, selection and account-only sign-in.
 - `code_requested`, `code_resent`, `code_sent`, `code_submitted`, `browser_requested` and `signed_in` cover verification. The event never includes the email, code or browser address.

@@ -7,10 +7,13 @@ import type { SessionEndCode } from "../shared/session-end.ts";
 
 import { headerValue, parseCookies, platformBearer, secureTokenMatch } from "./request-credentials.ts";
 export { parseCookies } from "./request-credentials.ts";
+import { pairedSpeechCredentials } from "./paired-speech-auth.ts";
+export { pairedSpeechHost } from "./paired-speech-auth.ts";
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
 import type { Scope, SessionRecord, SessionRegistry, TicketPurpose } from "./sessions.ts";
-import { denyReason as companionDenial, isCompanionNotice, isNativeConsentRoute } from "../companion/src/routes.ts";
+import { denyReason as companionDenial, isCompanionNotice, isNativeConsentRoute, isSpeechRegistration } from "../companion/src/routes.ts";
+import { CLIENT_BOT_FIELDS } from "../shared/phone-writes.ts";
 import type { ServerTextParams } from "../shared/server-text.ts";
 import { userError, type UserError, type UserErrorKey } from "./user-errors.ts";
 
@@ -31,6 +34,7 @@ export type RequestAuth =
   }
   | {
     speechDevice?: string;
+    speechHost?: string;
     kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[];
     /** Set only on a browser link ticket: the copy of MausBot the ticket was issued to. */
     installation?: string;
@@ -386,7 +390,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET"], path: /^\/api\/events$/ },
   // reads that carry no secrets
   { methods: ["GET"], path: /^\/api\/bots$/ },
-  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+$/ },
+  { methods: ["GET"], path: /^\/api\/bots\/[\w-]+(?:\/threads\/(?!unread$)[\w-]+)?$/ }, // or one of its conversations by id, as this viewer's list shows it
   { methods: ["GET"], path: /^\/api\/team-map$/ },
   // Members need instance capabilities (queueing) to steer running turns; the route itself requires only a valid session.
   { methods: ["GET"], path: /^\/api\/instances$/ },
@@ -532,9 +536,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/team-move-in$/ },
   // a Team Cloud member's own connections: only the session's own person, never a value back
   { methods: ["GET", "POST", "DELETE"], path: /^\/api\/telegram$/ },
-  { methods: ["GET"], path: /^\/api\/team\/my-connections$/ },
+  { methods: ["GET"], path: /^\/api\/team\/(?:my-connections|rules)$/ },
   { methods: ["POST"], path: /^\/api\/team\/my-connections\/(?:apps\/[\w-]{1,64}\/connect|mcp\/[a-z][a-z0-9_-]{0,31}\/sign-in)$/ },
-  { methods: ["PUT"], path: /^\/api\/team\/my-connections\/mcp\/[a-z][a-z0-9_-]{0,31}\/key$/ },
+  { methods: ["PUT"], path: /^\/api\/team\/my-connections\/mcp\/[a-z][a-z0-9_-]{0,31}\/(?:key|bound-key)$/ },
   { methods: ["DELETE"], path: /^\/api\/team\/my-connections\/(?:apps\/[\w-]{1,64}|mcp\/[a-z][a-z0-9_-]{0,31})$/ },
   // a Team Cloud member's own saved secrets, by name only: the handler lists and deletes the session's own alone (routes/vault.ts)
   { methods: ["GET"], path: /^\/api\/vault$/ },
@@ -565,7 +569,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["GET"], path: /^\/api\/team\/people\/p_[\w-]{22}\/picture$/ },
   { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/reports-to$/ },
   // a Team Cloud bot's sharing: the handler lets only someone who can edit the bot change it
-  { methods: ["PUT"], path: /^\/api\/bots\/[\w-]+\/access$/ },
+  { methods: ["PUT", "PATCH"], path: /^\/api\/bots\/[\w-]+\/access$/ },
   // Bulk copy and Undo of connected-app access: the handler requires edit on the source and every target bot.
   { methods: ["POST"], path: /^\/api\/bots\/access\/bulk-(?:apply|undo)$/ },
   // a bot's API: anyone who sees the bot reads whether it is on; the handler lets only someone who can edit the bot change it
@@ -657,10 +661,7 @@ export function mausbotMayReach(method: string, path: string, features: { shared
 }
 
 /** A client may change how a bot looks, never what it may do. */
-const CLIENT_BOT_PATCH_FIELDS = new Set([
-  "unread", "pinned", "pinnedMessageId", "color", "mascotExpression", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial",
-  "avatarUrl", "avatarCrop", "avatarZoom", "avatarFocusX", "avatarFocusY", "sidebarHidden", "welcomed",
-]);
+const CLIENT_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set(CLIENT_BOT_FIELDS);
 /** How a bot looks to everyone who sees it. */
 const SHARED_LOOK_FIELDS = new Set([
   "color", "mascotExpression", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial", "avatarUrl", "avatarCrop", "avatarZoom", "avatarFocusX", "avatarFocusY",
@@ -676,19 +677,7 @@ export function clientBotPatchViolation(body: unknown, ownMausBot = false, teamM
   return null;
 }
 
-const PAIRED_DEVICE_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
-  ...CLIENT_BOT_PATCH_FIELDS, "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers",
-  "cwd", "browser", "recordBrowserSteps", "xResearch", "composio", "connectorScopes", "computer", "cloudBackend",
-  "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads",
-]);
-export function pairedDeviceBotPatchViolation(body: unknown): string | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return "body";
-  // Security: This computer hands a bot the desktop's own screen and keyboard, so it is chosen at the desktop only.
-  const { computer, cloudBackend } = body as Record<string, unknown>;
-  if (computer !== undefined && !["cloud", "vm", "browser", "off"].some(choice => choice === computer)) return "computer";
-  if (cloudBackend !== undefined && cloudBackend !== "box" && cloudBackend !== "vps") return "cloudBackend";
-  return Object.keys(body).find((key) => !PAIRED_DEVICE_BOT_PATCH_FIELDS.has(key)) ?? null;
-}
+export { phoneBotPatchViolation as pairedDeviceBotPatchViolation } from "../shared/phone-writes.ts";
 
 /** All a paired device or a Team Cloud move-in may give a bot it makes or brings in: who the bot is, how it looks, its
  * own playbooks, projects and library skills, and which of this place's models it runs on. Everything else (what it may
@@ -901,24 +890,21 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
     if (session.installation && !mausbotMayReach(method, path, options.features ?? {}, member)) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: "admin" }));
     }
-    const teamPhoneFolder = session.membershipAuthority === "team" && session.memberCheckedAt !== undefined &&
-      !session.installation && isFolderEdit(method, path);
-    const needed = session.installation || teamPhoneFolder ? "client" : requiredScope(method, path, options.features ?? {}, member);
+    // Which bot's folders and whose group chat a team member may change is the handler's to say.
+    const teamHandler = session.membershipAuthority === "team" && !session.installation &&
+      ((session.memberCheckedAt !== undefined && isFolderEdit(method, path)) || (method === "DELETE" && /^\/api\/groups\/[\w-]+$/.test(path)));
+    const needed = session.installation || teamHandler ? "client" : requiredScope(method, path, options.features ?? {}, member);
     if (!session.scopes.includes(needed) && !(session.installation && session.scopes.includes("admin"))) {
       return deny(403, options.scopeRefusal?.(method, path) ?? userError("serverError.auth.lacksScope", { scope: needed }));
     }
-    let speechDevice: string | undefined;
-    if (isNativeConsentRoute(method, path) && headerValue(req.headers.host) === "companion-relay.invalid") {
-      speechDevice = headerValue(req.headers["x-openmausbot-companion-device"]);
-      if (via !== "bearer" || !speechDevice || !/^[\w-]{1,128}$/.test(speechDevice) ||
-          !secureTokenMatch(headerValue(req.headers["x-openmausbot-companion-auth"]), options.companionMutationToken ?? "")) {
-        return deny(403, userError("serverError.auth.invalidCompanion"));
-      }
-    }
+    const speechRoute = isSpeechRegistration(method, path) ? "registration" :
+      isNativeConsentRoute(method, path) ? "consent" : null;
+    const speech = pairedSpeechCredentials(req, speechRoute, via, session, options.companionMutationToken);
+    if (!speech) return deny(403, userError("serverError.auth.invalidCompanion"));
     // Redeeming a ticket does not renew: an unattended open stream or link must not keep a session alive.
     if (via !== "ticket") options.sessions.renew(session.id);
     const scopes: readonly Scope[] = session.installation ? ["client"] : session.scopes;
-    return { auth: { kind: "session", session, via, scopes, ...(speechDevice ? { speechDevice } : {}), ...(installation ? { installation } : {}) }, status: 401, error: "" };
+    return { auth: { kind: "session", session, via, scopes, ...speech, ...(installation ? { installation } : {}) }, status: 401, error: "" };
   }
 
   // A removed member's invalid credential must not fall back to loopback owner.

@@ -19,6 +19,7 @@ import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
 import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
+import { assignmentsChanged, endChiefOverrides } from "../library-chief-choices.ts";
 import { libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
@@ -37,7 +38,7 @@ import { modelInvocableSkills } from "../skill-model-invocation.ts";
 import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
+import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import {
   readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
@@ -161,6 +162,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const shareBotsNow = (): ShareBot[] =>
     store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: audienceOf(bot) }));
   const patchAssigned = (botId: string, assignedSkills: string[]) => {
+    endChiefOverrides(botId, assignmentsChanged(store.bot(botId)?.assignedSkills, assignedSkills));
     store.patchBot(botId, { assignedSkills });
   };
   /** The bot's audience, narrowed to the room's (its bots and its floor) when the conversation is a room. */
@@ -214,7 +216,10 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
     importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
-      nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
+      nativeSkillFolders(engineOf(instance), {
+        claudeUserSkills: claudeUserSkillsEnabled(cfg),
+        codexUserSkills: codexUserSkillsEnabled(cfg),
+      }));
   /** The ones of those the turn's prompt lists and links into its task folder; it searches for the rest. */
   const listedImports = (bot: BotRecord, available: readonly ImportedSkillView[]) => listedImportedSkills(bot.id, available, aboutBot(bot));
 
@@ -233,7 +238,11 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** Outside a turn, what the bot's main conversation would load. */
   const nativesFor = (bot: BotRecord, threadId = bot.threadId, instance = deps.instanceOf?.(bot.modelSelection.instanceId), cwd?: string | null) => {
     const engine = engineOf(instance);
-    return engine ? nativeSkills(engine, { claudeUserSkills: claudeUserSkillsEnabled(cfg), cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd }) : [];
+    return engine ? nativeSkills(engine, {
+      claudeUserSkills: claudeUserSkillsEnabled(cfg),
+      codexUserSkills: codexUserSkillsEnabled(cfg),
+      cwd: cwd === undefined ? threadFolder(bot, threadId) : cwd,
+    }) : [];
   };
 
   /** What the project a turn works in ships for any agent; none for an engine that cannot read files. `cwd` undefined:

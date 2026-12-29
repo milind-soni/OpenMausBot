@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { publishedMessages, replyProblems } from "../harness/text-items.testkit.ts";
@@ -490,6 +491,7 @@ describe("PiDriver turns (fake CLI)", () => {
       images: [{ type: "image", data: base64, mimeType: "image/png" }],
     });
 
+    await flushNativeLog("t-pi-native-image");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-pi-native-image.ndjson"), "utf8");
     expect(nativeLog).not.toContain(base64);
     expect(nativeLog).toContain(`[image data: ${base64.length} base64 chars]`);
@@ -831,6 +833,18 @@ describe("PiDriver turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
     expect(done).toMatchObject({ ok: false, stopReason: "failed" });
     expect(instance.adapter.hasSession("t-exit")).toBe(false);
+  });
+
+  it("redacts credential-shaped text from the stderr shown when pi exits before replying", async () => {
+    const token = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    await create("exit-early", { FAKE_PI_EXIT_STDERR: `Error: request failed with api key ${token} and webhook signing secret whsec_${"A".repeat(32)}\n` });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-exit-redact", text: "hi" });
+    const done = await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    expect(done).toMatchObject({ ok: false, stopReason: "failed" });
+    const error = recorder.events.find((e) => e.type === "runtime.error");
+    expect(error?.message).toContain("pi exited before replying");
+    expect(error?.message).not.toContain(token);
+    expect(error?.message).not.toContain(`whsec_${"A".repeat(32)}`);
   });
 
   it("fails the turn when omp reports the prompt failed before the agent started", async () => {

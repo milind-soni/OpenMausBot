@@ -1,5 +1,8 @@
 import { userError } from "./user-errors.ts";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { allowLongUpload, paceUploads as pace, type UploadPace } from "../electron/upload-pace.mjs";
+
+export { allowLongUpload };
 
 export const BODY_DEADLINE_MS = 55_000;
 /** The slowest upload still let through: past this pace a large body is cut off, never held open. */
@@ -25,3 +28,6 @@ export function holdBodyDeadline(req: IncomingMessage, res: ServerResponse, base
   req.once("end", () => clearTimeout(timer));
   req.once("close", () => clearTimeout(timer));
 }
+
+/** How long an upload may take on one of this server's listeners: electron/upload-pace.mjs. */
+export const paceUploads = (server: Server, limit?: UploadPace): void => pace(server, limit, TIMED_OUT);

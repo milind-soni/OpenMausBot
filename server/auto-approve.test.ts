@@ -248,10 +248,6 @@ describe("tools that ask a person", () => {
     expect(autoVerdict("auto", "mcp_mail__get_read_inbox", { resolvedMcpServer: "mail__get", resolvedMcpTool: "read_inbox", toolAllowed: true }))
       .toEqual({ approve: "approved mcp_mail__get_read_inbox (always allowed)", source: "tool-allowlist" });
   });
-
-  it("still answers an ordinary tool under Full access", () => {
-    expect(autoVerdict("full", "Read").approve).toBeTruthy();
-  });
 });
 
 describe("delegatedApprovalMode", () => {

@@ -15,7 +15,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRequestFor, threadRowsFile, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataEngineSpillPath, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedVmHomeRuntimePath, excludedWalkPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRequestFor, threadRowsFile, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -87,7 +87,7 @@ function forEachAnyStagedEntry(stagedDir: string, manifest: AnyStagedManifest, v
 }
 
 /** The existing maintenance gate owns exclusivity until this worker has exited; `signal` stops the worker, and the export fails.
- * Keep synchronous file validation/fsync intact, but off the request thread. */
+ * File validation is synchronous, so it stays off the request thread. */
 export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions, signal?: AbortSignal): Promise<CreatedWorkspaceBackup> {
   flushLaterSaves();
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
@@ -125,6 +125,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   const job = newJob(dataDir, jobId);
   const snapshot = join(job.directory, "snapshot");
   folder(join(snapshot, "data"));
+  const copyScratch = Buffer.allocUnsafe(256 * 1024);
   const entries: Entry[] = [];
   const foldedPaths = new Map<string, string>();
   const warnings = ["Stop external editors and managed desktops before exporting; files written outside this server cannot be frozen by the backup gate.", "Conversation text and user files are not redacted and may contain secrets you pasted. Keep the encrypted backup private.", RESTORE_WARNING];
@@ -233,7 +234,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               writeJson(destination, value);
             }
             copied = { size: lstatSync(destination).size, mode: 0o600, sha256: hashFile(destination) };
-          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination);
+          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination, false, copyScratch);
           bytes += copied.size;
           if (DATA_TABLES.test(path)) dataBytes += copied.size;
           if (bytes > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes, dataBytes);
@@ -491,7 +492,7 @@ export function commitPendingWorkspaceRestore(dataDir: string, id: string) {
   const metadata = readStagedWorkspaceBackup(dataDir, id);
   const manifest = validateAnyStaged(join(jobPath(dataDir, id), "staged"));
   // Adapt before persisting a restart request: a broken legacy file must not trap later boots.
-  prepareRestore(dataDir, id, manifest);
+  prepareRestore(dataDir, id, manifest, "trial");
   writeJson(join(root, "pending-restore.json"), { id });
   return { id, restartRequired: true as const, summary: metadata.summary };
 }
@@ -540,7 +541,7 @@ function rollback(dataDir: string, journal: RestoreJournal): void {
   }
 }
 
-function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest): string {
+function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest, purpose: "trial" | "install"): string {
   assertLocalAuthOutsideSnapshot(dataDir, [], manifest.summary.scope === "core-only");
   const job = jobPath(dataDir, id);
   const stagedDir = join(job, "staged");
@@ -560,7 +561,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
       return;
     }
     ensurePrivateDir(dirname(destination), prepared, preparedDirs);
-    if (copyRegular(join(stagedDir, "data", entry.path), destination, true, copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
+    if (copyRegular(join(stagedDir, "data", entry.path), destination, purpose === "install", copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
     if (entry.size <= MAX_METADATA_BYTES && INSTRUCTION_FILE.test(entry.path)) instructionFiles.push({ path: entry.path, size: entry.size, mode: entry.mode });
     if (/^messages-[^/]+\.json$/.test(entry.path)) legacyMessageFiles.push(entry.path);
   });
@@ -770,7 +771,7 @@ export function applyPendingWorkspaceRestore(dataDir: string, { checked = false,
   }
   const staged = join(jobPath(dataDir, pending.id), "staged");
   const manifest = checked ? readAnyStagedManifest(staged) : validateAnyStaged(staged); onChecked();
-  const prepared = prepareRestore(dataDir, pending.id, manifest);
+  const prepared = prepareRestore(dataDir, pending.id, manifest, "install");
   const coreOnlyRestore = manifest.summary.scope === "core-only";
   const journal: RestoreJournal = {
     id: pending.id, phase: "applying",
@@ -814,5 +815,5 @@ export function removeWorkspaceBackupJob(dataDir: string, id: string): void {
 }
 
 export function omittedFromWorkspaceBackup(path: string): boolean {
-  return excluded(path.split("/")[0]) || excludedWorkspaceAuthPath(path) || excludedVmHomeRuntimePath(path) || ephemeralWorkspaceTokenPath(path) || redownloadedOrgLibraryPath(path) || dataEngineSpillPath(path);
+  return excluded(path.split("/")[0]) || excludedWalkPath(path);
 }

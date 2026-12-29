@@ -244,6 +244,37 @@ describe("readBotActivity", () => {
     ]);
   });
 
+  it("gives a run two approvals compete for to the first one recorded, and keeps the other as its own row", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", summary: "git status" });
+    decision({ at: "2026-09-07T09:00:02.000Z", requestId: "r2", summary: "git diff" });
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:02.100Z", true);
+    expect(read().map((row) => [row.requestId, row.summary, row.outcome])).toEqual([
+      ["r1", "git status", "ran"],
+      ["r2", "git diff", "allowed"],
+    ]);
+  });
+
+  it("gives an approval as near to one run as to another to the run that started first", () => {
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t1", "i2", "Bash", "2026-09-07T09:00:02.000Z", true);
+    decision({ at: "2026-09-07T09:00:01.000Z", requestId: "r1", summary: "git status" });
+    expect(read().map((row) => [row.at, row.requestId])).toEqual([
+      ["2026-09-07T09:00:02.000Z", undefined],
+      ["2026-09-07T09:00:00.000Z", "r1"],
+    ]);
+  });
+
+  it("attaches an approval to the run in its own thread when another thread ran the same tool nearer to it", () => {
+    decision({ at: "2026-09-07T09:00:00.000Z", threadId: "t2", requestId: "r2", summary: "git diff" });
+    decision({ at: "2026-09-07T09:00:00.500Z", threadId: "t1", requestId: "r1", summary: "git status" });
+    toolRun("t1", "i1", "Bash", "2026-09-07T09:00:00.000Z", true);
+    toolRun("t2", "i1", "Bash", "2026-09-07T09:00:01.000Z", true);
+    expect(read({ threadIds: ["t1", "t2"] }).map((row) => [row.threadId, row.requestId, row.summary, row.outcome])).toEqual([
+      ["t2", "r2", "git diff", "ran"],
+      ["t1", "r1", "git status", "ran"],
+    ]);
+  });
+
   it("ignores other bots' decisions and threads it was not asked about", () => {
     decision({ at: "2026-09-07T09:00:00.000Z", requestId: "r1", botId: "b2", summary: "not mine" });
     toolRun("t2", "i1", "Read", "2026-09-07T09:00:00.000Z", true);

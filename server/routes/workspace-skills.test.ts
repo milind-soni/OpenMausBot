@@ -48,3 +48,81 @@ describe("a workspace skill route and a path segment that is not valid percent-e
     expect(reply.status).toBe(404);
   });
 });
+
+describe("POST /api/workspace-skills/import collision handling", () => {
+  const skillText = (version: string, body = "Do work.") =>
+    `---\nname: check-lists\ndescription: Checklist helper\nmetadata:\n  version: "${version}"\n---\n\n${body}\n`;
+
+  const upload = (version: string, body?: string) => ([{
+    path: "check-lists/SKILL.md",
+    base64: Buffer.from(skillText(version, body), "utf8").toString("base64"),
+  }]);
+
+  it("returns 409 conflicts on ask, then resolves via merge-scope, update, or explicit rename", async () => {
+    const handler = routes();
+    const first = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { files: upload("1.0.0"), scope: { allBots: false, departments: [], bots: ["bot-a"] }, onCollision: "ask" },
+    });
+    expect(first.status).toBe(201);
+
+    const askIdentical = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { files: upload("1.0.0"), scope: { allBots: false, departments: [], bots: ["bot-b"] }, onCollision: "ask" },
+    });
+    expect(askIdentical.status).toBe(409);
+    expect(askIdentical.body.conflicts).toMatchObject([
+      { name: "check-lists", identical: true, existingVersion: "1.0.0", incomingVersion: "1.0.0" },
+    ]);
+
+    // Pasted text imports also respect onCollision: "ask".
+    const askText = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { text: skillText("2.0.0", "Updated text."), scope: { allBots: false, departments: [], bots: ["bot-b"] }, onCollision: "ask" },
+    });
+    expect(askText.status).toBe(409);
+    expect(askText.body.conflicts).toMatchObject([
+      { name: "check-lists", identical: false, existingVersion: "1.0.0", incomingVersion: "2.0.0" },
+    ]);
+
+    const merged = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { files: upload("1.0.0"), scope: { allBots: false, departments: [], bots: ["bot-b"] }, onCollision: "merge-scope" },
+    });
+    expect(merged.status).toBe(201);
+    expect((merged.body.skills as Array<{ name: string; scope: { bots: string[] } }>)[0]).toMatchObject({
+      name: "check-lists",
+      scope: { bots: ["bot-a", "bot-b"] },
+    });
+
+    const updated = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { files: upload("2.0.0", "New body."), scope: { allBots: false, departments: ["Ops"], bots: [] }, onCollision: "update" },
+    });
+    expect(updated.status).toBe(201);
+    expect((updated.body.skills as Array<{ name: string; scope: { departments: string[]; bots: string[] } }>)[0]).toMatchObject({
+      name: "check-lists",
+      scope: { departments: ["Ops"], bots: ["bot-a", "bot-b"] },
+    });
+
+    // Omitting onCollision keeps legacy rename behavior for older callers.
+    const legacy = await callRoute(handler, {
+      method: "POST",
+      path: "/api/workspace-skills/import",
+      auth: owner,
+      body: { files: upload("2.0.0", "Legacy copy.") },
+    });
+    expect(legacy.status).toBe(201);
+    expect((legacy.body.skills as Array<{ name: string }>)[0]!.name).toBe("check-lists-2");
+  });
+});

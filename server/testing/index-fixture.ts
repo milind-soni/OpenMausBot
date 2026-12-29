@@ -55,7 +55,7 @@ export const FAKE_MCP_SERVER = join(SERVER_DIR, "testing", "fake-mcp-server.ts")
 // Picked, not reserved: useIndexServer() picks again when another process already listens there.
 export let PORT = workerPort(18800, 10_000);
 export let BASE = `http://127.0.0.1:${PORT}`;
-export let WEBHOOK_PORT = workerPort(39000, 10_000);
+export let WEBHOOK_PORT = workerPort(28800, 3_900);
 export let WEBHOOK_BASE = `http://127.0.0.1:${WEBHOOK_PORT}`;
 export const TEST_CAPABILITY_KEY = "index-fixture-internal-capability";
 
@@ -1282,7 +1282,7 @@ export function useIndexServer(options: { starterChief?: boolean; hooks?: string
       }, Object.getOwnPropertyDescriptors(read));
       syncBuiltinESMExports();
     `)}`;
-    const start = () => spawn(process.execPath, ["--import", browserPrelude, ...(options.hooks ?? []).flatMap((hook) => ["--import", pathToFileURL(join(SERVER_DIR, "testing", hook)).href]), join(SERVER_DIR, "index.ts")], {
+    const start = () => spawn(process.execPath, ["--import", browserPrelude, ...["exit-with-parent.mjs", ...(options.hooks ?? [])].flatMap((hook) => ["--import", pathToFileURL(join(SERVER_DIR, "testing", hook)).href]), join(SERVER_DIR, "index.ts")], {
       cwd: ROOT,
       env: {
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),

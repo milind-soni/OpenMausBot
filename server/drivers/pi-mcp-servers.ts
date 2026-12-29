@@ -3,6 +3,7 @@ import { canUseMcpServer, parseToolScope } from "../../shared/tool-scope.ts";
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { appMountFor, customServerGate, gateServer, mcpStdioServer } from "../mcp-gate-config.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { remoteMcpSpec } from "../mcp-http.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { CALL_TOOL } from "../mcp-directory.ts";
@@ -75,10 +76,11 @@ export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | 
     const gated = gateServer({ name, server, toolScope: parsed.scope, threadId: turn.threadId, nodeEnv: NODE_ENV_FLAG, directory, ...customServerGate(name, name in (turn.integrations?.custom ?? {}), turn.integrations?.customResultBudgets), apps: appMountFor(name, turn) });
     const stdio = gated ?? mcpStdioServer(server, { nodeEnv: NODE_ENV_FLAG, ...(directory ? { directory: { name } } : {}) });
     if (!stdio) throw new Error("Pi MCP server configuration is invalid");
+    const start = directStart({ ...stdio, args: stdio.args ?? [] });
     const original = server as { scope?: string };
     // A turn can't run without the agents server: give it the start time every other engine gives it. No other server
     // carries a start time of its own, so a custom server's config can't set one.
-    servers[name] = { ...stdio, ...(original.scope ? { scope: original.scope } : {}), ...(name === "agents" ? { startupMs: agentsStartupMs() } : {}), ...(name === "icloudcalendar" ? { asks: ICLOUD_CALENDAR_ASKS } : {}), ...(directory ? { directory: true } : {}) };
+    servers[name] = { ...start, ...(original.scope ? { scope: original.scope } : {}), ...(name === "agents" ? { startupMs: agentsStartupMs() } : {}), ...(name === "icloudcalendar" ? { asks: ICLOUD_CALENDAR_ASKS } : {}), ...(directory ? { directory: true } : {}) };
   }
   return Object.keys(servers).length ? servers : null;
 }

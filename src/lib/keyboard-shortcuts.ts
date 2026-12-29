@@ -74,6 +74,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "F"],
       },
       {
+        id: "zoom-in",
+        description: "Zoom in",
+        macKeys: ["⌘", "="],
+        winKeys: ["Ctrl", "="],
+      },
+      {
+        id: "zoom-out",
+        description: "Zoom out",
+        macKeys: ["⌘", "-"],
+        winKeys: ["Ctrl", "-"],
+      },
+      {
+        id: "zoom-reset",
+        description: "Actual size",
+        macKeys: ["⌘", "0"],
+        winKeys: ["Ctrl", "0"],
+      },
+      {
         id: "toggle-inbox",
         description: "Open or close the Inbox",
         macKeys: ["⌘", "⇧", "E"],
@@ -220,8 +238,21 @@ export function shortcutGroupsFor(sendKey: SendKey): readonly ShortcutGroup[] {
   }));
 }
 
-export function isSidebarToggle(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented">): boolean {
-  return !event.defaultPrevented && event.key === "\\" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
+const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
+const IN_DIALOG = "dialog, [role=dialog], [role=alertdialog]";
+
+export function isSidebarToggle(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented"> & {
+    isComposing?: boolean;
+    target?: EventTarget | null;
+  },
+): boolean {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return false;
+  if (event.key !== "\\" || (!event.metaKey && !event.ctrlKey)) return false;
+  const target = event.target;
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(IN_DIALOG)) return false;
+  if (typeof document !== "undefined" && document.querySelector(MODAL_OPEN)) return false;
+  return true;
 }
 
 /**
@@ -234,9 +265,6 @@ export function botCycleStep(event: Pick<KeyboardEvent, "key">): 1 | -1 | null {
   if (event.key === "[" || event.key === "{") return -1;
   return null;
 }
-
-const MODAL_OPEN = 'dialog[open], [aria-modal="true"]';
-const IN_DIALOG = "dialog, [role=dialog], [role=alertdialog]";
 
 /** ⌘[ / ⌘] on macOS, Ctrl+[ / Ctrl+] elsewhere: back (-1) or forward (1) through the places opened, 0 to consume it inside a dialog, or null for other keys. */
 export function viewHistoryStep(

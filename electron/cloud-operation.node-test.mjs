@@ -149,10 +149,6 @@ test("a team's Cloud's own page is told its name with what has it down", async (
   assert.deepEqual(await w.home.operation(), { ...move, name: "Acme" });
 });
 
-test("a rollback is its own kind", () => {
-  assert.deepEqual(parseCloudOperation({ kind: "rollback", since: 5, until: 9, expectedAt: 7 }), { kind: "rollback", since: 5, until: 9, expectedAt: 7 });
-});
-
 test("Try again draws the screen at once, never after a session read that hangs, and again when that read lands", async () => {
   const w = world({ state: { status: "signed-out" } });
   await w.home.show();

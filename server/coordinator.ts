@@ -24,6 +24,7 @@ export type CoordinateBotsCall = {
   projectId?: string;
   /** The assignment whose question the message answers, instead of new work. */
   answers?: string;
+  amend?: true;
   /** Files that travel with the work, already in the attachment store (server/host/handoff-files.ts). */
   files?: readonly PassedFile[];
   /** start_thread's report_back: the one target is the sender's own new thread, run on this model. */
@@ -34,6 +35,9 @@ export type CoordinateBotsCall = {
   helper?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
+  /** handoff continue: the ended hand-off this follows up. The message is new work in that hand-off's thread, never
+   * relayed into other work running there or a question parked there. */
+  continues?: string;
 };
 
 export type { LegacyThreadResolver };
@@ -79,6 +83,9 @@ export interface HandoffView {
   /** While its turn runs: the teammates' questions that turn was resumed with. */
   carrying?: string[];
   cards?: string[];
+  independent?: true;
+  reviewDeferred?: true;
+  hasPendingAmendments?: true;
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
   /** The original message of a direct person request, assigned by the host. */
@@ -142,6 +149,7 @@ export interface ComposedTurn {
   text: string;
   note: string;
   restartNote: string;
+  returnedReportIds?: readonly string[];
   turn: "first" | "resume" | "rerun" | "answered" | "continued";
 }
 
@@ -163,7 +171,8 @@ export interface CoordinatorHost {
   /** For a root this is the person's own conversation continuing: person-visible, never internal. */
   run(node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult>;
   report(child: HandoffView, parent?: HandoffView): void;
-  changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>): void;
+  /** Includes terminal roots even when their own turn skips report delivery. IDs may repeat. */
+  changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>, terminalRootIds: ReadonlySet<string>): void;
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
@@ -220,6 +229,8 @@ export interface Coordinator {
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
+  amendAssignment(id: string, text: string): boolean;
+  isolateAmendment(id: string): boolean;
   status(id: string): StatusView | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
@@ -229,6 +240,9 @@ export interface Coordinator {
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */
   outstandingFor(threadId: string): HandoffView[];
+  /** The conversation waits on work it handed out, or its own direct turn will be resumed. Cheap to ask for thousands of
+   * conversations in a row. */
+  workPending(threadId: string): boolean;
   /** Running assignments whose turn happens in this thread; reads only that thread's rows, so it stays cheap to ask often. */
   runningIn(threadId: string): HandoffView[];
   beginTurn(req: BeginTurnRequest): HandoffView;
@@ -268,6 +282,8 @@ export interface Coordinator {
   /** The person stopped one hand-off, not the conversation that made it: that work and everything it handed on end as the
    * person's stop, and its requester hears it was stopped and goes on. Undefined for no such hand-off. */
   stopHandoff(id: string): "stopped" | "ended" | undefined;
+  /** True only while stopHandoff ends one hand-off: the other work in its thread goes on. */
+  stoppingOneHandoff(): boolean;
   /** The next start goes on with this thread's turn, so a shutdown's "cut" line would be false. */
   continuesAfterRestart(threadId: string): boolean;
   note(id: string): string | undefined;
@@ -286,8 +302,9 @@ export interface Coordinator {
 /** A plan's limit on handing out work. */
 export interface HandoffLimit {
   /** Why handing work to this bot is refused now, in words for the model that asked; null when it may go. `open` counts the
-   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line. */
-  refusal(botId: string, open: () => number, origin?: "user" | "outside"): string | null;
+   * hand-offs not yet ended; `origin` is whether the work traces to a person's own typed line, `from` the conversation it is
+   * handed from. */
+  refusal(botId: string, open: () => number, origin?: "user" | "outside", from?: string): string | null;
 }
 
 export interface CoordinatorOptions {

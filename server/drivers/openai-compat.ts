@@ -7,6 +7,7 @@ import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
 import { lmStudioV1Catalog } from "./local-inject.ts";
+import { openAIReplacement } from "./model-not-found.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
@@ -81,12 +82,13 @@ const DEFAULT_KEY_ENV = "OPENAI_COMPAT_API_KEY";
  * model or routing. */
 const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);
 
+/** OpenAI's small models since GPT-5.6. They reason at medium unless told not to, and Chat Completions takes their tool
+ * calls only at `none`: https://developers.openai.com/api/docs/models/gpt-6-luna */
+const openAIQuick = (id: string) => /^gpt-[\d.]+-luna\b/i.test(id) ? { quick: { variant: "none" } } : {};
+
 const OPENAI_MODELS: ModelCatalog = {
-  default: "gpt-5",
-  options: [
-    { id: "gpt-5", label: "gpt-5" },
-    { id: "gpt-5-mini", label: "gpt-5-mini" },
-  ],
+  default: "gpt-6.2-sol",
+  options: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map((id) => ({ id, label: id, ...openAIQuick(id) })),
 };
 
 /** Gemini takes a clip inline in the request; a larger one keeps going as sampled frames. */
@@ -154,7 +156,8 @@ function positiveTokens(value: unknown): number | undefined {
 }
 
 /** The window a /models row advertises: OpenRouter's context_length and top_provider.context_length, vLLM's
- * max_model_len and the like. A serving provider may cap the usable window below the model's nominal one. */
+ * max_model_len and the like. A serving provider may cap the usable window below the model's nominal one.
+ * LiteLLM reports only max_input_tokens, on the row or under model_info; its max_tokens is the output budget. */
 export function advertisedContextWindow(row: Record<string, unknown>): number | undefined {
   const limits = ["context_length", "context_window", "max_model_len", "max_context_length", "contextWindow"].map((key) => positiveTokens(row[key]));
   const provider = row.top_provider;
@@ -165,7 +168,9 @@ export function advertisedContextWindow(row: Record<string, unknown>): number | 
     limits.push(positiveTokens(nested.context_window), positiveTokens(nested.context_length));
   }
   const valid = limits.filter((value): value is number => value !== undefined);
-  return valid.length ? Math.min(...valid) : undefined;
+  if (valid.length) return Math.min(...valid);
+  const info = row.model_info;
+  return positiveTokens(row.max_input_tokens) ?? (info && typeof info === "object" ? positiveTokens((info as Record<string, unknown>).max_input_tokens) : undefined);
 }
 
 function isOpenRouterUrl(url: string): boolean {
@@ -238,6 +243,12 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
   };
 }
 
+/** `openmausbot setup` saves the model a connection was made on: once OpenAI shuts it down, its replacement stands in. */
+function withLiveModel(config: OpenAICompatConfig): OpenAICompatConfig {
+  const replacement = config.model ? openAIReplacement(config.url, config.model) : null;
+  return replacement ? { ...config, model: replacement } : config;
+}
+
 export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -255,7 +266,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
   defaultConfig: () => decodeConfig({}),
 
   async create(input) {
-    const { config } = input;
+    const config = withLiveModel(input.config);
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
     const savedKey =
@@ -324,8 +335,10 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const takesEffort = (id: string, row: OpenRouterModelRow) => config.catalog === "openai" ? OPENAI_REASONING.test(id)
       : openRouter && Array.isArray(row.supported_parameters) && row.supported_parameters.includes("reasoning");
     const apiEffort = (model: string, variant: string | undefined) => {
+      const option = catalog.options.find((option) => option.id === model);
+      if (variant && variant === option?.quick?.variant) return { reasoning_effort: variant };
       const selected = reasoningFor(model);
-      const listed = catalog.options.find((option) => option.id === model)?.variants;
+      const listed = option?.variants;
       // An OpenAI or OpenRouter level the model no longer lists is left out, as before, so a saved level never fails the turn.
       if (variant && (config.catalog === "openai" || openRouter) && !(selected?.choices ?? listed ?? []).some((choice) => choice.id === variant)) return {};
       const explicit = reasoningBody(selected, variant);
@@ -405,6 +418,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             ...(contextWindow ? { contextWindow } : {}),
             ...(takesEffort(id, row) ? { variants: EFFORT_CHOICES } : {}),
             ...(config.catalog === "openai" || glm ? {} : { custom: true }),
+            ...(config.catalog === "openai" ? openAIQuick(id) : {}),
           });
         }
         if (!options.length) return;

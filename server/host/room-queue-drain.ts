@@ -5,7 +5,7 @@ import {
 import { pressedTarget } from "../replies.ts";
 import { settleChatFollowups } from "../message-db.ts";
 import { reopenCancelledPress } from "../chat-widgets.ts";
-import { failedTurnTool } from "../../shared/failed-turn.ts";
+import { failedTurnRow as failedTurnTool } from "../limit-lines.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { Message, Store } from "../store.ts";
 import { queuedTurnTrigger, type UsageTrigger } from "../usage-ledger.ts";

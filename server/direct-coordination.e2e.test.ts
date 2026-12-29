@@ -1,15 +1,17 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { request } from "../scripts/mcp-server.ts";
+import { TRANSIENT_RETRY_TEXT } from "./host/chief-notices.ts";
 import { rebuiltSessionNotice } from "./resume-recovery.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { onOwnServer, sharedServer, type ServerTurn } from "./testing/shared-server.ts";
 import { openSse } from "./testing/sse.ts";
 
 /** A fixture turn's launch instructions plus its own message, where changed parts arrive when the process was kept warm. */
@@ -22,48 +24,64 @@ const told = (turn: any): string => {
 const withHandedLine = (before: any[], botId: string, threadId: string) => [...before,
   expect.objectContaining({ role: "bot", kind: "activity", threadRef: expect.objectContaining({ botId, threadId }), tool: expect.objectContaining({ nameCode: "chat.notice.askedMe" }) })];
 
-/** With OMB_TEST_DESKTOP_OWNER_TOKEN it runs as the desktop app runs it, every change carrying the app's owner capability. */
-async function fixture(test: (f: any) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = {}) {
+/** The fake engine's one-shot replies, which it looks up at each call; without the file it has none. */
+const textRoutes = join(tmpdir(), `omb-direct-coordination-routes-${process.pid}.json`);
+const launch = (fakeEnv: NodeJS.ProcessEnv = {}) =>
+  launchVerificationServer({ ...process.env, FAKE_CLAUDE_TEXT_ROUTES: textRoutes, ...fakeEnv }, undefined, undefined, undefined, undefined, { scripted: true });
+const onSharedServer = sharedServer(launch);
+
+/** A test with an environment of its own runs on a server of its own.
+ * With OMB_TEST_DESKTOP_OWNER_TOKEN it runs as the desktop app runs it, every change carrying the app's owner capability. */
+async function fixture(test: (f: any) => Promise<void>, fakeEnv: NodeJS.ProcessEnv = {}, ownServer = Object.keys(fakeEnv).length > 0) {
   const desktopOwner = fakeEnv.OMB_TEST_DESKTOP_OWNER_TOKEN;
   const realFetch = globalThis.fetch;
   if (desktopOwner) globalThis.fetch = (input, init = {}) => realFetch(input, { ...init,
     headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": desktopOwner } });
-  try { await fixtureSession(test, fakeEnv); } finally { globalThis.fetch = realFetch; }
+  const run = (turn: ServerTurn) => withTeam(turn, test);
+  try { await (ownServer ? onOwnServer(() => launch(fakeEnv), run) : onSharedServer(run)); } finally { globalThis.fetch = realFetch; }
 }
 
-async function fixtureSession(test: (f: any) => Promise<void>, fakeEnv: NodeJS.ProcessEnv) {
-  const session = await launchVerificationServer({ ...process.env, ...fakeEnv }, undefined, undefined, undefined, undefined, { scripted: true });
+/** For a test that changes a provider's settings. */
+const fixtureOnOwnServer = (test: (f: any) => Promise<void>) => fixture(test, {}, true);
+
+async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Promise<void>) {
   const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
   const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
-  try {
-    const chief = (await cli("new-bot", "--name", "Clive", "--section", "Leadership")).bot;
-    const lead = (await cli("new-bot", "--name", "Engineering lead", "--section", "Engineering")).bot;
-    const specialist = (await cli("new-bot", "--name", "Reviewer", "--section", "Engineering")).bot;
-    await api(`/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true }, "PATCH");
-    const planPath = join(session.info.dataDir, "room-plan.json");
-    const plan: Record<string, any> = {
-      [chief.id]: { steps: [{ arguments: { bot_ids: [lead.id], message: "Implement and independently verify the CSV export" } }], reply: "Assigned to Engineering", resumeReply: "The requested CSV export is implemented and verified" },
-      [lead.id]: { steps: [{ arguments: { bot_ids: [specialist.id], message: "Independently verify the CSV export" } }], reply: "Sent for verification", resumeReply: "Implemented and reviewer confirmed checks" },
-      [specialist.id]: { reply: "CSV boundary cases verified" },
-    };
-    const save = () => writeFileSync(planPath, JSON.stringify(plan));
-    const nodes = () => readHandoffs(session.info.dataDir);
-    const eventsOf = (id: string): string[] => {
-      const db = new DatabaseSync(join(session.info.dataDir, "runtime.db"), { readOnly: true });
-      try {
-        return (db.prepare("SELECT kind FROM assignment_events WHERE assignment_id = ? ORDER BY id").all(id) as Array<{ kind: string }>).map(row => row.kind);
-      } finally { db.close(); }
-    };
-    const evidence = () => existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
-    const messages = async (threadId: string) => (await api(`/api/threads/${threadId}/messages`)).messages;
-    const start = async () => { save(); return cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Please have Engineering build and independently verify a CSV export. Own the result."); };
-    const wait = () => cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "30");
-    await test({ session, cli, api, chief, lead, specialist, plan, save, start, wait, nodes, eventsOf, evidence, messages });
-  } finally { await session.close(); }
+  const chief = (await cli("new-bot", "--name", "Clive", "--section", "Leadership")).bot;
+  const lead = (await cli("new-bot", "--name", "Engineering lead", "--section", "Engineering")).bot;
+  const specialist = (await cli("new-bot", "--name", "Reviewer", "--section", "Engineering")).bot;
+  await api(`/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true }, "PATCH");
+  const planPath = join(session.info.dataDir, "room-plan.json");
+  const evidencePath = `${planPath}.evidence.jsonl`;
+  rmSync(evidencePath, { force: true });
+  const plan: Record<string, any> = {
+    [chief.id]: { steps: [{ arguments: { bot_ids: [lead.id], message: "Implement and independently verify the CSV export" } }], reply: "Assigned to Engineering", resumeReply: "The requested CSV export is implemented and verified" },
+    [lead.id]: { steps: [{ arguments: { bot_ids: [specialist.id], message: "Independently verify the CSV export" } }], reply: "Sent for verification", resumeReply: "Implemented and reviewer confirmed checks" },
+    [specialist.id]: { reply: "CSV boundary cases verified" },
+  };
+  const save = () => writeFileSync(planPath, JSON.stringify(plan));
+  const nodes = () => readHandoffs(session.info.dataDir).filter(own);
+  const eventsOf = (id: string): string[] => {
+    const db = new DatabaseSync(join(session.info.dataDir, "runtime.db"), { readOnly: true });
+    try {
+      return (db.prepare("SELECT kind FROM assignment_events WHERE assignment_id = ? ORDER BY id").all(id) as Array<{ kind: string }>).map(row => row.kind);
+    } finally { db.close(); }
+  };
+  const evidence = () => existsSync(evidencePath) ? readFileSync(evidencePath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(own) : [];
+  const messages = async (threadId: string) => (await api(`/api/threads/${threadId}/messages`)).messages;
+  const start = async () => { save(); return cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Please have Engineering build and independently verify a CSV export. Own the result."); };
+  const wait = () => cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "30");
+  /** Until the test ends: the server may be shared. */
+  const limitThreads = async (maxConcurrentPerBot: number) => {
+    const before = (await api("/api/config")).threads.maxConcurrentPerBot;
+    onTestFinished(() => api("/api/config", { threads: { maxConcurrentPerBot: before } }, "PUT"));
+    await api("/api/config", { threads: { maxConcurrentPerBot } }, "PUT");
+  };
+  await test({ session, dir, cli, api, chief, lead, specialist, plan, save, start, wait, nodes, eventsOf, evidence, messages, limitThreads });
 }
 
 it("sends cross-bot work onward without resuming either sender", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "sent-work-ready");
+  const gate = join(f.dir, "sent-work-ready");
   f.plan[f.chief.id] = { steps: [{ arguments: {
     bot_ids: [f.lead.id], message: "Own the release and send final QA to Reviewer.", thread: "new", reply: "none",
   } }], reply: "Release sent" };
@@ -207,8 +225,8 @@ it("lets a teammate the person replies to answer there itself, when the person a
 }), 60_000);
 
 it.each([false, true])("starts independent work immediately and frees the Chief while waiting (source fails: %s)", fail => fixture(async f => {
-  const sourceGate = join(f.session.info.dataDir, "source-ready");
-  const childGate = join(f.session.info.dataDir, "child-ready");
+  const sourceGate = join(f.dir, "source-ready");
+  const childGate = join(f.dir, "child-ready");
   f.plan[f.chief.id].gateFile = sourceGate;
   f.plan[f.chief.id].fail = fail;
   f.plan[f.lead.id] = { gateFile: childGate, reply: "CSV export implemented and checked", expectContextIncludes: ["[LIVE TEAMMATES]", `[id: ${f.specialist.id}]`] };
@@ -301,7 +319,7 @@ it.each(["resume", "stop", "failed resume", "failed root"] as const)("keeps a gu
   const threadId = f.chief.activeTaskId;
   const sendId = randomUUID();
   const route = `/api/bots/${f.chief.id}/requests/${sendId}`;
-  const gate = join(f.session.info.dataDir, "guarded-coordination.gate");
+  const gate = join(f.dir, "guarded-coordination.gate");
   const evidence: unknown[] = [{ fixture: f.session.info, action }];
   const api = async (method: string, path: string, body?: unknown, expected = 200) => {
     const response = await fetch(f.session.info.url + path, { method,
@@ -430,11 +448,13 @@ it("opens a fresh thread on a teammate with coordinate_bots thread \"new\" and g
   expect(child.threadId).not.toBe(f.lead.activeTaskId);
   expect(await f.messages(f.lead.activeTaskId)).toEqual(withHandedLine(originalLead, f.lead.id, child.threadId));
   expect(f.evidence().map((turn: any) => turn.botId)).toEqual([f.chief.id, f.lead.id, f.chief.id]);
-  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied" && message.tool.output === "NEW_THREAD_RESULT verified")).toBe(true);
+  const chiefChat = await f.messages(f.chief.activeTaskId);
+  expect(chiefChat.filter((message: any) => message.role === "bot" && message.text === "The fresh thread reported back")).toHaveLength(1);
+  expect(JSON.stringify(chiefChat)).not.toContain("NEW_THREAD_RESULT verified");
 }), 45_000);
 
 it("closes a thread \"new\" opened once its result is back, and opens it again for a follow-up sent to it", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "follow-up.gate");
+  const gate = join(f.dir, "follow-up.gate");
   const opening = [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "FRESH_BRIEF verify the CSV export yourself", thread: "new" } }], reply: "Opened a fresh thread" },
     { reply: "The fresh thread reported back" },
@@ -505,7 +525,7 @@ it("leaves one quiet line in the teammate's main chat for a hand-off, which open
 
 it("reruns an identical brief with rework=true in the archived thread \"new\" opened, which leaves the archive while it runs", () => fixture(async f => {
   const brief = "REWORK_BRIEF run the export check";
-  const gate = join(f.session.info.dataDir, "rework.gate");
+  const gate = join(f.dir, "rework.gate");
   const opening = [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: brief, thread: "new" } }], reply: "Opened a fresh thread" },
     { reply: "The fresh thread reported back" },
@@ -563,7 +583,7 @@ it("lets the opener list and close a thread \"new\" opened after it was archived
 }), 60_000);
 
 it("keeps a thread \"new\" opened open when a person wrote in it before its result came back", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "person-wrote.gate");
+  const gate = join(f.dir, "person-wrote.gate");
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "JOINED_BRIEF verify the CSV export yourself", thread: "new" } }], reply: "Opened a fresh thread" },
     { reply: "The fresh thread reported back" },
@@ -578,7 +598,8 @@ it("keeps a thread \"new\" opened open when a person wrote in it before its resu
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.output === "JOINED_RESULT verified"), { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.text === "The fresh thread reported back").length, { timeout: 15_000 }).toBe(1);
+  expect(JSON.stringify(await f.messages(f.chief.activeTaskId))).not.toContain("JOINED_RESULT verified");
   await expect.poll(async () => (await leadTask(child.threadId)).busy, { timeout: 15_000 }).toBeFalsy();
   stream.close();
   expect(stream.frames.some(frame => frame.kind === "bot" && frame.bot?.id === f.lead.id
@@ -703,7 +724,7 @@ async function roomPostsIn(f: any, roomId: string) {
 }
 
 it("does not treat self-opened work or an abandoned human branch as new human authority", () => fixture(async f => {
-  await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
+  await f.limitThreads(1);
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
   const post = (message: string, expectError = false) => ({ tool: "post_to_room", arguments: { group_id: room.id, message }, expectError });
   f.plan[f.chief.id] = { turns: [
@@ -850,7 +871,7 @@ it.each<[string, NodeJS.ProcessEnv]>([
 ])("on %s, hands a follow-up sent while the teammate still works to its running turn, and one result comes back", (_where, env) => fixture(async f => {
   expect((await f.api("/.well-known/openmausbot/environment", undefined, "GET")).capabilities.selfUpdate)
     .toBe(env.OMB_TEST_DESKTOP_OWNER_TOKEN ? "desktop-managed" : "operator");
-  const gate = join(f.session.info.dataDir, "first-request.gate");
+  const gate = join(f.dir, "first-request.gate");
   f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Export implemented, with the header row" }] };
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export" } }], reply: "Assigned the build" },
@@ -905,7 +926,7 @@ it("runs two assignments to one teammate from one turn in its thread, one after 
 }), 60_000);
 
 it("starts a later send in a parallel work thread while the teammate's standing thread is busy, instead of queueing it", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "first-assignment.gate");
+  const gate = join(f.dir, "first-assignment.gate");
   f.plan[f.lead.id] = { gateFile: gate, reply: "Done" };
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Implement the CSV export", reply: "none" } }], reply: "Assigned the build" },
@@ -997,8 +1018,8 @@ it.each<[string, Record<string, unknown>, string]>([
 }), 60_000);
 
 it("dispatches to a spare recipient thread without waiting for unrelated work", () => fixture(async f => {
-  await f.api("/api/config", { threads: { maxConcurrentPerBot: 2 } }, "PUT");
-  const gate = join(f.session.info.dataDir, "unrelated-work.gate");
+  await f.limitThreads(2);
+  const gate = join(f.dir, "unrelated-work.gate");
   f.plan[f.lead.id] = { gateFile: gate, progress: "Unrelated work started", reply: "Unrelated work completed" };
   f.save();
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
@@ -1017,8 +1038,9 @@ it("dispatches to a spare recipient thread without waiting for unrelated work", 
 }), 45_000);
 
 it("queues a recipient at capacity, preserving its existing task and resuming only the pinned parent", () => fixture(async f => {
-  await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
-  f.plan[f.lead.id] = { turns: [{ delayMs: 2500, reply: "Unrelated work completed" }, { reply: "Coordinated work completed" }] };
+  await f.limitThreads(1);
+  const gate = join(f.dir, "unrelated-work.gate");
+  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "Unrelated work completed" }, { reply: "Coordinated work completed" }] };
   f.save();
   await f.cli("send", "--bot", f.lead.id, "--task", f.lead.activeTaskId, "--text", "My unrelated task");
   await f.start();
@@ -1028,6 +1050,7 @@ it("queues a recipient at capacity, preserving its existing task and resuming on
     return { busy: chief.busy, waitingForTeammates: chief.waitingForTeammates };
   }, { timeout: 15_000 }).toEqual({ busy: false, waitingForTeammates: true });
   const next = await f.api(`/api/bots/${f.chief.id}/tasks`, { title: "Other conversation" });
+  writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
   expect(await f.messages(next.task.threadId)).toEqual([]);
   expect((await f.messages(f.lead.activeTaskId)).some((message: any) => message.text === "Unrelated work completed")).toBe(true);
@@ -1041,7 +1064,7 @@ const assigningTurnEnded = (f: any) => expect.poll(async () => {
 }, { timeout: 15_000 }).toEqual({ busy: false, waitingForTeammates: true });
 
 it("runs a message sent while a teammate works, keeps the assignment, and names it in that turn", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "steered-assignment-ready");
+  const gate = join(f.dir, "steered-assignment-ready");
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   f.plan[f.chief.id] = { turns: [
     { steps: structuredClone(f.plan[f.chief.id].steps), reply: "Assigned to Engineering" },
@@ -1077,10 +1100,14 @@ it("runs a message sent while a teammate works, keeps the assignment, and names 
     expect.objectContaining({ requestMessageId: original.id }),
   ]);
   expect(told(resumed)).toContain("Finish reporting this original request");
+  const job = await f.api(`/api/threads/${f.chief.activeTaskId}/job?since=0`);
+  expect(job.nodes.find((node: any) => node.id === assignment.parentId)).toMatchObject({
+    personRoot: true, sourceMessageId: original.id, status: "completed",
+  });
 }), 60_000);
 
 it("parks a message behind outstanding teammate work when the bot opts in, then runs it after", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "parked-assignment-ready");
+  const gate = join(f.dir, "parked-assignment-ready");
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   f.plan[f.chief.id] = { turns: [
     { steps: structuredClone(f.plan[f.chief.id].steps), reply: "Assigned to Engineering" },
@@ -1113,7 +1140,8 @@ it("parks a message behind outstanding teammate work when the bot opts in, then 
 it("runs a teammate's hand-off to the Chief in the Chief's work thread for that sender, cancelling no live coordination", () => fixture(async f => {
   const ops = (await f.cli("new-bot", "--name", "Ops", "--section", "Leadership")).bot;
   const assign = structuredClone(f.plan[f.chief.id].steps);
-  f.plan[f.lead.id] = { delayMs: 6000, reply: "CSV export implemented" };
+  const gate = join(f.dir, "export-ready");
+  f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented" };
   // Turns whose order nothing pins pick their entry by what they were asked.
   f.plan[f.chief.id] = { script: [
     { key: "assign", match: ["Please have Engineering build"], steps: assign, reply: "Assigned to Engineering" },
@@ -1138,6 +1166,7 @@ it("runs a teammate's hand-off to the Chief in the Chief's work thread for that 
   expect(chief.tasks.find((task: any) => task.threadId === note.threadId)).toMatchObject({ title: "@Ops · work", openedBy: { botId: ops.id, kind: "work" } });
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.peerAsk?.botId === ops.id || String(message.text ?? "").includes("Nightly note"))).toBe(false);
   expect(f.nodes().find((node: any) => node.id === assignment.id).status).not.toBe("cancelled");
+  writeFileSync(gate, "finish after the note was handled");
 
   await expect.poll(() => f.nodes().find((node: any) => node.id === assignment.id)?.status, { timeout: 25_000 }).toBe("completed");
   await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).some((message: any) => message.tool?.name === "Engineering lead replied"), { timeout: 15_000 }).toBe(true);
@@ -1147,7 +1176,7 @@ it("runs a teammate's hand-off to the Chief in the Chief's work thread for that 
 }), 60_000);
 
 it("stops a waiting source and the teammate already working for it, with no late result and no pill", () => fixture(async f => {
-  const childGate = join(f.session.info.dataDir, "child-ready");
+  const childGate = join(f.dir, "child-ready");
   f.plan[f.lead.id] = { gateFile: childGate, reply: "Finished after the source was stopped" };
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.parentId)?.status, { timeout: 15_000 }).toBe("running");
@@ -1168,7 +1197,7 @@ it("stops a waiting source and the teammate already working for it, with no late
 
 it("deleting the waiting source cancels its tree and never recreates the deleted conversation", () => fixture(async f => {
   // The teammate holds its reply until the source is gone, however slowly the runner settles the Chief's own turn.
-  const childGate = join(f.session.info.dataDir, "child-ready");
+  const childGate = join(f.dir, "child-ready");
   f.plan[f.lead.id] = { gateFile: childGate, reply: "Must not return to a deleted task" };
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.parentId)?.status, { timeout: 15_000 }).toBe("running");
@@ -1192,8 +1221,8 @@ it("deleting the waiting source cancels its tree and never recreates the deleted
 
 it("withholds direct results when the sender's peers list cuts the teammate off mid-turn", () => fixture(async f => {
   // Revoke while the teammate's engine is inside its turn: a "running" record is written at dispatch, before setup.
-  const ready = join(f.session.info.dataDir, "private-work.ready");
-  const gate = join(f.session.info.dataDir, "private-work.gate");
+  const ready = join(f.dir, "private-work.ready");
+  const gate = join(f.dir, "private-work.gate");
   f.plan[f.lead.id] = { readyFile: ready, gateFile: gate, reply: "PRIVATE_ENGINEERING_RESULT" };
   await f.start();
   await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
@@ -1234,7 +1263,7 @@ it("retains returned direct reports for follow-up turns but rechecks reach befor
 }), 45_000);
 
 it("runs the owed direct follow-up while the same bot works in another thread", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "hold-gate");
+  const gate = join(f.dir, "hold-gate");
   f.plan[f.chief.id] = { script: [
     { key: "hold", match: ["Run the long independent check."], gateFile: gate, reply: "The hold finished" },
     { key: "resume", match: ["Your downstream room requests have settled."], reply: "The follow-up ran while the hold worked" },
@@ -1302,7 +1331,7 @@ async function onLoopbackEngine(f: any, answer: (res: ServerResponse) => void): 
   return () => new Promise<void>(resolve => llm.close(() => resolve()));
 }
 
-it("continues a teammate's step cap in place and stops it once it makes no progress", () => fixture(async f => {
+it("continues a teammate's step cap in place and stops it once it makes no progress", () => fixtureOnOwnServer(async f => {
   let calls = 0;
   const close = await onLoopbackEngine(f, res => {
     // Never a final answer: one more tool call, every round.
@@ -1334,7 +1363,7 @@ it("continues a teammate's step cap in place and stops it once it makes no progr
   } finally { await close(); }
 }), 90_000);
 
-it("tells the Chief a teammate's provider refused the turn, in the provider's words", () => fixture(async f => {
+it("tells the Chief a teammate's provider refused the turn, in the provider's words", () => fixtureOnOwnServer(async f => {
   const close = await onLoopbackEngine(f, res => {
     res.writeHead(429, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Rate limit reached for loop-model: 30 requests per minute" } }));
@@ -1351,8 +1380,8 @@ it("tells the Chief a teammate's provider refused the turn, in the provider's wo
   } finally { await close(); }
 }), 45_000);
 
-it("keeps a teammate working through a provider settings save that does not touch its engine", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "lead-ready");
+it("keeps a teammate working through a provider settings save that does not touch its engine", () => fixtureOnOwnServer(async f => {
+  const gate = join(f.dir, "lead-ready");
   f.plan[f.lead.id] = { gateFile: gate, reply: "CSV export implemented and checked" };
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
@@ -1371,11 +1400,11 @@ it("keeps a teammate working through a provider settings save that does not touc
   }
 }), 45_000);
 
-it("tells the Chief a teammate's turn stopped because its engine's settings changed", () => fixture(async f => {
-  const gate = join(f.session.info.dataDir, "lead-ready");
-  f.plan[f.lead.id] = { gateFile: gate, reply: "Never reached" };
+it("tells the Chief a teammate's turn stopped because its engine's settings changed", () => fixtureOnOwnServer(async f => {
+  const ready = join(f.dir, "lead-ready");
+  f.plan[f.lead.id] = { readyFile: ready, gateFile: join(f.dir, "never"), reply: "Never reached" };
   await f.start();
-  await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
+  await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
   await f.api("/api/config", { anthropic: { key: "fixture-anthropic-key" } }, "PATCH");
   expect((await f.wait()).status).toBe("settled");
   const child = f.nodes().find((node: any) => node.botId === f.lead.id);
@@ -1386,19 +1415,20 @@ it("tells the Chief a teammate's turn stopped because its engine's settings chan
   expect(resumed.prompt.message.content).not.toContain("The coordinated turn was interrupted");
 }), 45_000);
 
-// Each title reply is keyed to the job it names, so a thread named from the wrong message would show it.
-const titledHandoffs = () => {
-  const routes = join(mkdtempSync(join(tmpdir(), "omb-handed-title-")), "routes.json");
-  writeFileSync(routes, JSON.stringify({
+/** The one-shot replies of this test: the first marker a prompt holds picks one. */
+const answerOneShots = (routes: Record<string, string>) => {
+  writeFileSync(textRoutes, JSON.stringify(routes));
+  onTestFinished(() => rmSync(textRoutes, { force: true }));
+};
+
+it("names a thread a teammate opened from the job it was handed, once, unless the sender named it", () => fixture(async f => {
+  // Each title reply is keyed to the job it names, so a thread named from the wrong message would show it.
+  answerOneShots({
     "User: Implement the CSV export": "CSV export build",
     "User: Add the header row": "Header row follow-up",
     "User: Spec the PDF export": "PDF export spec",
     "User: Run the release QA": "Named by the model",
-  }));
-  return { FAKE_CLAUDE_TEXT_ROUTES: routes };
-};
-
-it("names a thread a teammate opened from the job it was handed, once, unless the sender named it", () => fixture(async f => {
+  });
   f.plan[f.lead.id] = { turns: [{ reply: "Export implemented" }, { reply: "Header row added" }] };
   f.plan[f.specialist.id] = { turns: [{ reply: "PDF spec written" }, { reply: "QA passed" }] };
   f.plan[f.chief.id] = { turns: [
@@ -1427,16 +1457,13 @@ it("names a thread a teammate opened from the job it was handed, once, unless th
     .toEqual(expect.arrayContaining(["PDF export spec", "Release QA"]));
   expect((await tasksOf(f.lead.id)).find((task: any) => task.threadId === work.threadId).title).toBe("@Clive · CSV export build");
   expect((await tasksOf(f.specialist.id)).map((task: any) => task.title)).not.toContain("Named by the model");
-}, titledHandoffs()), 90_000);
+}), 90_000);
 
 // The small model's word is the fixture's: what matters here is what the runtime does with it.
-const withStatusAnswer = (answer: string) => {
-  const routes = join(mkdtempSync(join(tmpdir(), "omb-status-reply-")), "routes.json");
-  writeFileSync(routes, JSON.stringify({ "<teammate_reply>": answer }));
-  return { FAKE_CLAUDE_TEXT_ROUTES: routes };
-};
+const answerStatus = (answer: string) => answerOneShots({ "<teammate_reply>": answer });
 
 it("spends no requester turn on a reply that only acknowledged, and the reply stays in its thread", () => fixture(async f => {
+  answerStatus("ACK");
   f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "FYI: the mailbox moved." } }], reply: "I told the lead.", resumeReply: "This is just a confirmation, no action needed." };
   f.plan[f.lead.id] = { reply: "Noted, thanks." };
   await f.start();
@@ -1446,13 +1473,149 @@ it("spends no requester turn on a reply that only acknowledged, and the reply st
   expect(messages.some((message: any) => message.text === "This is just a confirmation, no action needed.")).toBe(false);
   expect(messages.find((message: any) => message.roomRequest?.phase === "result")?.tool?.output).toBe("Noted, thanks.");
   expect(f.nodes().every((node: any) => node.status === "completed")).toBe(true);
-}, withStatusAnswer("ACK")));
+}));
 
 it("wakes the requester for a reply that carries something, in any language", () => fixture(async f => {
+  answerStatus("NEEDS");
   f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Hast du die IMAP-Zugangsdaten?" } }], reply: "Ich habe gefragt.", resumeReply: "Es sind keine hinterlegt." };
   f.plan[f.lead.id] = { reply: "Nein, ich habe nichts gespeichert." };
   await f.start();
   expect((await f.wait()).status).toBe("settled");
   expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id)).toHaveLength(2);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "Es sind keine hinterlegt.")).toBe(true);
-}, withStatusAnswer("NEEDS")));
+}));
+
+it("reviews independent direct jobs by default as each report arrives", () => fixture(async f => {
+  const later = join(f.session.info.dataDir, "independent-later");
+  f.plan[f.chief.id] = { turns: [
+    { expectContextIncludes: ["Own the result."], steps: [
+      { arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } },
+      { arguments: { bot_ids: [f.specialist.id], message: "Check inventory independently.", thread: "new" } },
+    ], reply: "Both checks started." },
+    { expectContextIncludes: ["CATALOG_REPORT_READY"], reply: "Catalog verified early." },
+    { expectContextIncludes: ["INVENTORY_REPORT_READY"], reply: "Inventory verified separately." },
+  ] };
+  f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
+  f.plan[f.specialist.id] = { gateFile: later, reply: "INVENTORY_REPORT_READY" };
+  const visible = async () => (await f.messages(f.chief.activeTaskId)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  try {
+    await f.start();
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Catalog verified early.");
+    expect(f.nodes().find((n: any) => n.botId === f.specialist.id)?.status).toBe("running");
+    expect(await visible()).not.toContain("Inventory verified separately.");
+    writeFileSync(later, "ready");
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Inventory verified separately.");
+    const messages = await visible();
+    expect(messages.filter((line: string) => line === "Catalog verified early.")).toHaveLength(1);
+    expect(messages.filter((line: string) => line === "Inventory verified separately.")).toHaveLength(1);
+    const evidence = f.evidence().filter((turn: any) => turn.botId === f.chief.id);
+    const final = evidence.find((turn: any) => turn.resumed && told(turn).includes("INVENTORY_REPORT_READY"));
+    expect(final).toBeTruthy();
+    expect(told(final)).not.toContain("CATALOG_REPORT_READY");
+  } finally { writeFileSync(later, "ready"); }
+}), 60_000);
+
+// The CLI ends between turns here, so the second start reads the chat's history instead of its session.
+it("gives the Chief's second start the report whose review failed", () => fixture(async f => {
+  f.plan[f.chief.id] = { turns: [
+    { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } }], reply: "Check started." },
+    { expectContextIncludes: ["CATALOG_REPORT_READY"], failWith: "Scripted failure of the review" },
+    { expectContextIncludes: [TRANSIENT_RETRY_TEXT, "CATALOG_REPORT_READY"], reply: "Catalog verified." },
+  ] };
+  f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
+  await f.start();
+  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).map((line: any) => line.text), { timeout: 60_000 }).toContain("Catalog verified.");
+}, { FAKE_CLAUDE_MODE: "dead-session", FAKE_CLAUDE_EXIT_AFTER_TURN: "1" }), 90_000);
+
+it("drains twenty Chief chat messages together without stopping, losing, or duplicating background work", () => fixture(async f => {
+  const chiefGate = join(f.session.info.dataDir, "chief-inbox-after-dispatch");
+  const aGate = join(f.session.info.dataDir, "chief-inbox-job-a");
+  const bGate = join(f.session.info.dataDir, "chief-inbox-job-b");
+  const chiefFolder = join(f.session.info.dataDir, "workspaces", f.chief.id);
+  mkdirSync(chiefFolder, { recursive: true });
+  writeFileSync(join(chiefFolder, "inventory-draft.txt"), "draft");
+  writeFileSync(join(chiefFolder, "inventory-reviewed.txt"), "reviewed");
+  const chat = f.chief.activeTaskId;
+  const send = (text: string, sendId: string, followUp?: "queue") => f.api(`/api/bots/${f.chief.id}/messages`, { text, threadId: chat, sendId, followUp });
+  const visible = async () => (await f.messages(chat)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  const job = (bot: string) => f.nodes().find((n: any) => n.parentId && n.botId === bot);
+  const numbered = [
+    "星期天办公室开门吗？", "目录加一列地区。",
+    "预计多少行？", "另外单独核对上个月的库存。",
+    "库存用最终台账，不要用草稿。", "目录标题短一点。",
+    "下周一是几号？", "库存只能查，不要改。",
+    "目录用公制。", "SKU 是什么意思？",
+    "库存要把退货也算上。", "目录保存为 CSV。",
+    "毛重和净重有什么区别？", "库存里数量为零的行保留。",
+    "目录用 UTF-8 编码。", "表格软件能打开 CSV 吗？",
+    "库存报告标出异常。", "空白单元格是什么意思？",
+    "目录不要重新排序。", "那个改成蓝色。",
+  ];
+  try {
+    f.plan[f.chief.id] = { script: [
+      { key: "start", match: ["Please start the catalog."], steps: [
+        { arguments: { bot_ids: [f.lead.id], message: "Build the catalog", thread: "new" } },
+      ], gateFile: chiefGate, reply: "Catalog started." },
+      { key: "review-a", match: ["CATALOG_CHECK_READY"], reply: "Catalog complete." },
+      { key: "rework-b", match: ["INVENTORY_UNREVIEWED_DRAFT"], steps: [
+        { tool: "attach_file", arguments: { path: "inventory-draft.txt" } },
+        { arguments: { bot_ids: [f.specialist.id], message: "Verify the inventory anomalies against the final ledger", thread: "new", rework: true } },
+      ], reply: "INVENTORY_CHIEF_DRAFT" },
+      { key: "review-b", match: ["INVENTORY_CHECK_READY"], reply: "Inventory complete.",
+        steps: [{ tool: "attach_file", arguments: { path: "inventory-reviewed.txt" } }] },
+    ] };
+    f.plan[f.lead.id] = { reply: "CATALOG_CHECK_READY", gateFile: aGate, echoSteered: true };
+    f.plan[f.specialist.id] = { script: [
+      { key: "inventory-draft", match: ["Check last month's inventory, read-only"], reply: "INVENTORY_UNREVIEWED_DRAFT", gateFile: bGate, echoSteered: true },
+      { key: "inventory-amended", match: ["The requester added changes while you worked", "Inventory update: final ledger only"], reply: "INVENTORY_UNREVIEWED_DRAFT" },
+      { key: "inventory-corrected", match: ["Verify the inventory anomalies against the final ledger"], reply: "INVENTORY_CHECK_READY" },
+    ] };
+    f.save();
+    await send("Please start the catalog.", randomUUID());
+    await expect.poll(() => job(f.lead.id)?.status, { timeout: 20_000 }).toBe("running");
+    const a = job(f.lead.id);
+    f.plan[f.chief.id].script.push({ key: "twenty", match: ["Message 1 of 20:", "Message 20 of 20:", numbered[0], numbered[19]],
+      steps: [
+        { arguments: { bot_ids: [f.lead.id], thread: a.threadId, amend: true, message: "Catalog update: regional column, short title, metric units, UTF-8 CSV, preserve row order." } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "new", message: "Check last month's inventory, read-only" },
+          capture: { inventoryThread: '"threadId"\\s*:\\s*"([^"]+)"' } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "{{inventoryThread}}", amend: true, message: "Inventory update: final ledger only; include returns, zero quantities and anomalies." } },
+      ], reply: "SKU 是库存单位。你想把哪个任务的内容改成蓝色？" });
+    f.save();
+    for (const [index, text] of numbered.entries()) {
+      expect((await send(text, `chief-inbox-test-message-${index}`, index % 2 ? "queue" : undefined)).queued).toBe(true);
+    }
+    writeFileSync(chiefGate, "ready");
+    await expect.poll(visible, { timeout: 25_000 }).toContain("SKU 是库存单位。你想把哪个任务的内容改成蓝色？");
+    expect(job(f.lead.id)?.status).toBe("running");
+    await expect.poll(() => job(f.specialist.id)?.status, { timeout: 20_000 }).toBe("running");
+    const b = job(f.specialist.id);
+    const userLines = (await f.messages(chat)).filter((line: any) => line.role === "user").map((line: any) => line.text);
+    expect(userLines.slice(-20)).toEqual(numbered);
+    const round = f.evidence().find((turn: any) => turn.planKey === "twenty");
+    expect(round).toBeTruthy();
+    numbered.forEach((line, i) => expect(told(round)).toContain(`Message ${i + 1} of 20:\n\n${line}`));
+    const receipts = round.evidence.filter((entry: any) => entry.step).map((entry: any) => JSON.parse(entry.response.result.content[0].text).receipts[0]);
+    expect(receipts[0]).toMatchObject({ requestId: a.id, outcome: "injected" });
+    expect(receipts[2]).toMatchObject({ requestId: b.id, outcome: expect.stringMatching(/^(injected|queued)$/) });
+    expect(f.nodes().filter((n: any) => n.parentId)).toHaveLength(2);
+    writeFileSync(bGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Inventory complete.");
+    expect(job(f.lead.id)?.status).toBe("running");
+    writeFileSync(aGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Catalog complete.");
+    await expect.poll(async () => (await f.messages(chat))
+      .filter((line: any) => line.turnTerminal && Number.isFinite(line.turnCompletedAt))
+      .map((line: any) => line.text), { timeout: 10_000 }).toEqual(expect.arrayContaining(["Inventory complete.", "Catalog complete."]));
+    const results = await visible();
+    const transcript = await f.messages(chat);
+    expect(transcript.filter((line: any) => /INVENTORY_(UNREVIEWED|CHIEF)_DRAFT/.test(line.text ?? line.tool?.output ?? "")).map((line: any) => [line.kind, line.text, line.tool?.output, line.roomRequest])).toEqual([]);
+    const files = transcript.flatMap((line: any) => (line.attachments ?? []).map((file: any) => file.name));
+    expect(files).not.toContain("inventory-draft.txt");
+    expect(files.filter((name: string) => name === "inventory-reviewed.txt")).toHaveLength(1);
+    expect(results.filter((line: string) => line === "Catalog complete.")).toHaveLength(1);
+    expect(results.filter((line: string) => line === "Inventory complete.")).toHaveLength(1);
+  } finally {
+    for (const gate of [chiefGate, aGate, bGate]) writeFileSync(gate, "ready");
+  }
+}), 90_000);

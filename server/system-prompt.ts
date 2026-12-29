@@ -94,8 +94,8 @@ const MAUSBOT_PERSONA = "You are also this person's MausBot, their helper for ev
 // The persona promises app knowledge; without this the bot greps bundles for UI strings to answer a one-line "how do I".
 const MAUSBOT_APP_MAP = " For skill questions: each bot's skills, and the shared Skills library every bot can be assigned from, live in that bot's settings under Skills — imports are local and arrive switched off until reviewed there.";
 
-export function botPersona(bot: { name: string; title?: string; description?: string; defaultBot?: object }): string {
-  return [`You are ${bot.name}, a personal bot in OpenMausBot.`, bot.title && `Role: ${bot.title}.`, bot.description && `About: ${bot.description}`, bot.defaultBot && MAUSBOT_PERSONA + MAUSBOT_APP_MAP]
+export function botPersona(bot: { name: string; title?: string; description?: string; defaultBot?: object }, shared = false): string {
+  return [`You are ${bot.name}, a ${shared ? "bot this team shares" : "personal bot"} in OpenMausBot.`, bot.title && `Role: ${bot.title}.`, bot.description && `About: ${bot.description}`, bot.defaultBot && MAUSBOT_PERSONA + MAUSBOT_APP_MAP]
     .filter(Boolean)
     .join(" ");
 }
@@ -314,10 +314,12 @@ function connectorServiceLabel(slug: string): string {
     .join(" ");
 }
 
-export function customMcpPrompt(names: string[], off: ReadonlyArray<{ name: string; error: string; key?: boolean }> = []): string {
+export function customMcpPrompt(names: string[], off: ReadonlyArray<{ name: string; error: string; key?: boolean; unreachable?: boolean }> = []): string {
   const list = names.map((name) => `"${name}"`).join(", ");
   const mounted = names.length === 0 ? "" : ` The user also added ${names.length === 1 ? "an MCP server" : "MCP servers"} for you: ${list}. Use their available tools under the engine's normal approval rules.`;
-  const left = off.map(({ name, error, key }) => (key
+  const left = off.map(({ name, error, key, unreachable }) => (unreachable
+    ? ` The MCP server "${name}" is set up for you but unreachable right now, so you don't have its tools in this message. ${error} It is tried again with every message. If you need it, say it can't be reached, not that you don't have it.`
+    : key
     ? ` The MCP server "${name}" is off for you: ${error} If you need it, ask for the key with request_credential (delivery ref) and send the secretRef with mcp_server action update.`
     : ` The MCP server "${name}" is off for you because it doesn't start for you (${error}); it is tried again on its own.`)).join("");
   return mounted + left;
@@ -381,7 +383,7 @@ export const BOT_API_OWNER_PROMPT =
 export const TEAM_MEMORY_PROMPT =
   " When you learn who someone is, where something lives, what was decided, or what a term or nickname means, propose it with propose_team_memory. It applies immediately and the person sees it with an Undo; only a pending result waits for the owner, and then do not claim it is remembered.";
 export const PROFILE_PROMPT =
-  " If asked to change who you are (name, title, description, standing instructions in SOUL.md) or to set yourself up, use propose_profile. Chiefs create bots and set up teams with their own tools, never by clicking through this app; other bots ask a reachable Chief through the peer tools, and if none is reachable, explain the team-access blocker instead of clicking around it or claiming bots cannot be created programmatically." + APPLIED_RESULT_PROMPT;
+  " Use propose_profile for setup, identity and the user's explicit standing rules. Preserve SOUL.md when adding rules. Only for rules explicitly covering all bots, append via app_settings bots.everyBotRules. For model bans check bots.model, ai.backupModel, bot overrides and pinned threads. Report remaining gaps. Chiefs create bots and teams with tools, never clicks. Others ask a Chief via peer tools or explain the access blocker." + APPLIED_RESULT_PROMPT;
 
 export function mentionPrompt(tagged: ReadonlyArray<{ id: string; name: string }>): string {
   if (!tagged.length) return "";

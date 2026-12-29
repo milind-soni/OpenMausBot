@@ -755,10 +755,14 @@ describe("an AI that is signed out", () => {
     ]);
   });
 
-  it("names a Team Cloud by its own name in the sign-out notice", () => {
-    const { instance } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind" });
+  it("on a team says only what carries on, by the team's name, and never which other bots wait", () => {
+    const payroll = { id: "payroll", name: "Layoff plan", modelSelection: CLAUDE_ON };
+    const { instance, told } = takeover({ where: "on the Cloud", cloud: true, team: "Northwind", botsOn: () => [payroll] as never });
     signedOut(instance);
-    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on Northwind yet. Sign in in Settings → AI to use it.");
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBeNull();
+    expect(told).toEqual([]);
+    expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out", backup: on("codex", "gpt-6") }))
+      .toBe("Claude isn't signed in on Northwind yet, so Kai is using Codex meanwhile. Sign in in Settings → AI to use Claude.");
   });
 
   it("picks no AI by itself for it, so with no backup chosen the AI is tried as usual", () => {

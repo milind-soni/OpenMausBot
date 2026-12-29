@@ -2,7 +2,8 @@
 // Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: zod in place of Effect Schema,
 // a flat model list with CLI floors and prices in place of capability profiles and adapter schemas.
 //
-// To add a model: edit model-manifest.json, bump `updatedAt`, open a PR. `scripts/check-model-manifest.mjs` runs in CI.
+// To add a model, or a row of a vendor's shutdown table to `retired`: edit model-manifest.json, bump `updatedAt`, open a
+// PR. `scripts/check-model-manifest.mjs` runs in CI.
 import { z } from "zod";
 
 // Claude Code's `[1m]` suffix selects a model's 1M-token context.
@@ -81,6 +82,14 @@ const priceEntry = (objectOf: ObjectOf) => objectOf({
 }).refine((entry) => entry.changes === undefined || entry.changes.every((change, index, all) => index === 0 || all[index - 1]!.from < change.from),
   "price changes must be in date order");
 
+/** A row of a vendor's shutdown table, added once `on` has passed: until then the vendor still serves the model. */
+const retiredEntry = (objectOf: ObjectOf) => objectOf({
+  on: z.string().regex(DAY),
+  models: z.array(z.string().max(MODEL_ID_MAX).regex(PRICE_KEY)).min(1).max(40),
+  replacement: z.string().max(MODEL_ID_MAX).regex(PRICE_KEY),
+  source: z.string().max(300).regex(/^https:\/\//),
+});
+
 const hasNoFutureDate = (now: number) => (updatedAt: string) => Date.parse(updatedAt) <= now + FUTURE_TOLERANCE_MS;
 
 function manifestSchema(objectOf: ObjectOf, nowMs: number) {
@@ -96,6 +105,7 @@ function manifestSchema(objectOf: ObjectOf, nowMs: number) {
       antigravity: engineSchema("antigravity", objectOf).optional(),
     }),
     prices: z.record(z.string().max(MODEL_ID_MAX).regex(PRICE_KEY), priceEntry(objectOf)).optional(),
+    retired: z.array(retiredEntry(objectOf)).max(200).optional(),
   });
 }
 

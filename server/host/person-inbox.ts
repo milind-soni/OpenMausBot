@@ -55,13 +55,14 @@ const itemSchema = z.object({
   text: z.string().max(400),
   at: z.number(),
   answered: z.boolean().optional(),
-  seen: z.boolean().optional(),
+  seen: z.boolean().optional(), unreadRevision: z.string().optional(),
   /** The person marked it done: news they need nothing more from. */
   done: z.boolean().optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), homes: z.record(person, z.object({ botId: id, threadId: id })), items: z.array(itemSchema).max(MAX_ITEMS) });
 
 export type Item = z.infer<typeof itemSchema>;
+const archiveKey = (item: Item) => JSON.stringify([item.id, item.unreadRevision]);
 type Origin = NonNullable<Item["origin"]>;
 type Teammate = { key: string; email: string; name: string };
 export type Passed = { status: number; text: string };
@@ -73,6 +74,7 @@ export interface Delivery {
   from: { name: string; email?: string; botId?: string };
   via?: { botId: string; name: string };
   reason?: InboxItem["reason"];
+  work?: InboxItem["work"];
   to?: Item["to"];
   asker?: string;
   origin?: Origin;
@@ -103,6 +105,8 @@ export interface PersonInboxDeps {
   person(key: string): Teammate | undefined;
   /** What one person may read, as their own session would. */
   sees(person: string, threadId: string): boolean;
+  /** Whether one person sees this bot at all. */
+  seesBot(person: string, botId: string): boolean;
   /** Whether one person may write in a room thread, as their own session would; absent: whoever sees it. */
   posts?(person: string, threadId: string): boolean;
   /** Sends a notification as it is, past `route`. */
@@ -147,10 +151,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`person inbox: ${file} is unreadable; starting fresh`);
     }
   }
+  const write = (next: Item[]) => { writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items: next })}\n`, { mode: 0o600 }); };
   const save = () => {
     items = items.filter((item) => now() - item.at < KEEP_MS).slice(-MAX_ITEMS);
     try {
-      writeFileAtomic(file, `${JSON.stringify({ version: 1, homes, items })}\n`, { mode: 0o600 });
+      write(items);
     } catch (error) {
       console.warn(`person inbox: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -163,13 +168,18 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return store.bots.find((bot) => bot.chiefOfStaff && own(bot)) ?? store.bots.find((bot) => Boolean(bot.defaultBot?.person) && own(bot)) ?? null;
   }
 
+  /** A current teammate's own bot, made now for one who never had it. */
+  function ownBotOf(person: string): BotRecord | null {
+    const teammate = team ? deps.person(person) : undefined;
+    if (!teammate) return null;
+    if (!representativeOf(person)) deps.ensureOwnBot?.(teammate.email);
+    return representativeOf(person);
+  }
+
   /** The person's inbox: the one it was, while its bot still represents them, else their own chat with that bot (the one
    * their brief was in first), else a new one. */
   function home(person: string): { bot: BotRecord; threadId: string } | null {
-    if (!team || !deps.person(person)) return null;
-    const email = representativeOf(person) ? undefined : deps.person(person)?.email;
-    if (email) deps.ensureOwnBot?.(email);
-    const bot = representativeOf(person);
+    const bot = ownBotOf(person);
     if (!bot) return null;
     const standing = standingHome(person, bot);
     if (standing?.kept) return { bot, threadId: standing.threadId };
@@ -213,7 +223,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
   }
 
   function titleOf(origin: Origin): string {
-    const group = origin.groupId ? store.groupByThread(origin.threadId) : undefined;
+    const group = store.groupByThread(origin.threadId);
     if (group) return group.name;
     const bot = store.bot(origin.botId);
     const task = store.taskByThread(origin.botId, origin.threadId);
@@ -285,6 +295,19 @@ export function createPersonInbox(deps: PersonInboxDeps) {
   }
   const openAsks = (threadId: string): number => waitingAsks(threadId).length;
 
+  /** "Bob shared Lent with you" goes for good once its reader no longer sees that bot: in one person's inbox as it is
+   * read, or in everyone's, whose open lists are then read again. */
+  function dropUnshared(reader?: string): void {
+    const gone = items.filter((item) => (!reader || item.person === reader) && item.kind === "notice" && item.origin && !deps.seesBot(item.person, item.origin.botId) && line(item)?.inbox?.reason === "shared");
+    if (!gone.length) return;
+    items = items.filter((item) => !gone.includes(item));
+    save();
+    for (const item of gone) {
+      if (!item.seen && store.messagesFor(item.threadId).at(-1)?.id === item.id) store.patchTask(item.botId, item.threadId, { unread: false });
+      if (!reader) touch(item.threadId);
+    }
+  }
+
   function notifyItem(item: Item, title: string, kind: Notification["kind"], body: string): void {
     const bot = store.bot(item.botId);
     if (!bot || bot.notifications === false) return;
@@ -317,7 +340,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         // The message it points at: the newest one in the conversation it came from, so a client can put the person there.
         ? { origin: { ...origin, title: titleOf(origin), ...(origin.messageId ? {} : focusOf(origin.threadId)) } }
         : {}),
-      ...(delivery.to ? { replies: true as const } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}),
+      ...(delivery.to ? { replies: true as const } : {}), ...(delivery.reason ? { reason: delivery.reason } : {}), ...(delivery.work ? { work: true as const } : {}),
       ...(delivery.assistant ? { assistant: true as const } : {}),
     };
     const posted = store.appendMessage(at.threadId, delivery.card
@@ -482,10 +505,13 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     }
   }) : () => {};
 
+  const archiveMatch = (item: Item, person: string, threadId: string) => item.person === person && !item.seen
+    && item.kind !== "ask" && !item.requestId && (item.threadId === threadId || item.origin?.threadId === threadId);
   return {
     home,
     personOf,
     isHomeOf,
+    touch,
     deliver,
     route,
     answeredIn,
@@ -500,7 +526,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
         return item ? { item, created: true } : null;
       }
       store.patchMessage(open.threadId, open.id, { text: delivery.text, ...(posted.inbox ? { inbox: reasoned({ ...posted.inbox, from: delivery.from, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, ...delivery.origin } } : {}) }, delivery.reason) } : {}) });
-      Object.assign(open, { text: oneLine(delivery.text, 400), from: delivery.from.name.slice(0, 200), origin: delivery.origin, at: now(), seen: false });
+      Object.assign(open, { text: oneLine(delivery.text, 400), from: delivery.from.name.slice(0, 200), origin: delivery.origin, at: now(), seen: false, unreadRevision: crypto.randomUUID() });
       if (delivery.from.email) open.fromEmail = delivery.from.email; else delete open.fromEmail;
       save();
       touch(open.threadId);
@@ -527,6 +553,12 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     openAsks,
     waitingAsks,
+    dropUnshared: () => dropUnshared(),
+    /** Whose inboxes hold this person's open request for this bot. */
+    accessAsked(botId: string, person: string): string[] {
+      return items.filter((item) => item.kind === "ask" && !item.origin && item.fromEmail && deps.personKeyOf(item.fromEmail) === person
+        && line(item)?.card?.accessRequest?.botId === botId && askWaits(item)).map((item) => item.person);
+    },
     /** A task's wire when it is a person's inbox: that it is, how many asks wait on them there, and when its list changed. */
     wire(threadId: string): InboxTask {
       if (!personOf(threadId)) return {};
@@ -535,9 +567,10 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     /** This person's inbox as it lists its lines; null for someone without one. */
     view(person: string): InboxView | null {
+      dropUnshared(person);
       const at = homes[person];
       if (!at || personOf(at.threadId) !== person) {
-        const bot = team && deps.person(person) ? representativeOf(person) : null;
+        const bot = ownBotOf(person);
         return bot ? { botId: bot.id, threadId: null, rows: [], anchor: null } : null;
       }
       const lines = new Map(store.messagesFor(at.threadId).map((message) => [message.id, message]));
@@ -567,7 +600,12 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     markRead(person: string, id: string, read = true): boolean {
       const item = items.find((one) => one.person === person && one.id === id);
       if (!item) return false;
-      if (Boolean(item.seen) !== read) { item.seen = read; save(); touch(item.threadId); }
+      if (Boolean(item.seen) !== read) {
+        item.seen = read;
+        if (!read) item.unreadRevision = crypto.randomUUID();
+        save();
+        touch(item.threadId);
+      }
       return true;
     },
     /** The person read every line of their inbox that still waits on them; an ask stays open, only unmarked as new. */
@@ -587,7 +625,24 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     },
     /** What arrived in this person's inbox that they have not opened yet and still waits on them, newest first. */
     unseen(person: string): Item[] {
+      dropUnshared(person);
       return items.filter((item) => item.person === person && !item.seen && !settled(item)).sort((a, b) => b.at - a.at);
+    },
+    archiveItems(person: string, threadId: string): string[] {
+      return items.filter((item) => archiveMatch(item, person, threadId)).map(archiveKey);
+    },
+    archiveSeen(person: string, threadId: string, ids: readonly string[]): void {
+      const selected = new Set(ids);
+      const matched: Item[] = [];
+      const next = items.map((item) => {
+        if (!selected.has(archiveKey(item)) || !archiveMatch(item, person, threadId)) return item;
+        matched.push(item);
+        return { ...item, seen: true };
+      });
+      if (!matched.length) return;
+      write(next);
+      for (const item of matched) item.seen = true;
+      for (const id of new Set(matched.map(item => item.threadId))) touch(id);
     },
     /** The person opened or wrote in this conversation: what waited there for them is seen. */
     seen(person: string, threadId: string): void {

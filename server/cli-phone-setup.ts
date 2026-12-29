@@ -43,90 +43,69 @@ export async function runPhoneSetup(
   const signIn = async (): Promise<boolean> => {
     try {
       if (await deps.accountReady?.(options)) {
-        io.log("Your saved OpenMausBot account can be reused. The connection will be checked when the server starts.");
+        io.log("Using your saved OpenMausBot account.");
         return true;
       }
-      io.log("Sign in to an OpenMausBot account using an emailed code. This is separate from your AI provider account.");
+      io.log("Sign in to an OpenMausBot account with a code sent by email. It is separate from your AI's account.");
       if (await deps.login(options, io) === 0) return true;
     } catch (error) {
       if (error instanceof SetupCancelled) throw error;
       // Account errors can carry credentials or URLs: never echo them into terminal logs.
     }
-    io.log("Phone access could not be prepared. Your AI provider setup is still saved; you can try phone setup later.");
+    io.log("Phone access could not be set up. Your AI is still saved, and you can add the phone later.", "problem");
     return false;
   };
   for (;;) {
-    const device = await io.choose("Use OpenMausBot on your phone?", [
+    const device = await io.choose("Use MausBot on your phone too?", [
       "Skip for now",
-      "iPhone / iPad — native app or Safari",
+      "iPhone or iPad — app or Safari",
       "Android — app or browser",
     ], 0);
     if (device === 0) return skip();
     const phone: PhoneKind = device === 1 ? "ios" : "android";
     if (options.tunnel) return await signIn() ? selected(phone) : skip();
     if (options.tailscale) {
-      io.log("Keep Tailscale connected on both this computer and your phone, on the same tailnet.");
+      io.log("Keep Tailscale connected on this computer and your phone, on the same tailnet.");
       return selected(phone);
     }
     const existing = options.publicUrl ? normalizePhoneOrigin(options.publicUrl) : null;
     if (existing) {
-      io.log("Your configured HTTPS address will be checked before a phone pairing link is shown.");
+      io.log("Your HTTPS address is checked before a code for the phone is shown.");
       return selected(phone, { publicUrl: existing });
     }
-    io.log("This server listens only on this computer. A localhost or LAN-IP link will not connect your phone.");
+    io.log("MausBot listens only on this computer, so your phone needs a way in.");
     let back = false;
     while (!back) {
       const route = await io.choose("How should your phone reach this computer?", [
-        "Managed HTTPS address — protected by pairing",
-        "Existing Tailscale — only your tailnet",
-        "Existing HTTPS address — advanced",
-        "Back to phone choice",
+        "A MausBot web address — public, and only paired devices get in",
+        "Tailscale — only your tailnet",
+        "Your own HTTPS address — for a proxy you already run",
+        "Back",
         "Skip for now",
       ], 4);
       if (route === 4) return skip();
       if (route === 3) { back = true; continue; }
       if (route === 0) {
-        io.log("This creates a public HTTPS endpoint through Cloudflare. Chat and settings require device pairing; the sign-in page and basic server identity are public.");
-        io.log("Starting it may download the Cloudflare connector. It stays active while OpenMausBot runs; stop OpenMausBot to close the connection.");
-        if (!await io.confirm("Allow this managed public endpoint and connector download?", false)) continue;
+        io.log("This opens a public HTTPS address through Cloudflare for as long as MausBot runs. Chat and settings need a paired device; the sign-in page and basic server identity are public. It may download the Cloudflare connector.");
+        if (!await io.confirm("Allow this public endpoint and the download?", false)) continue;
         if (!await signIn()) return skip();
         return selected(phone, { tunnel: true, tailscale: false, publicUrl: undefined });
       }
       if (route === 1) {
-        io.log("Tailscale must already be installed and signed in on this computer and phone, with HTTPS certificates enabled for the tailnet.");
-        if (!await io.confirm("Allow OpenMausBot to serve HTTPS to your tailnet while it runs?", false)) continue;
+        io.log("Tailscale must already be installed and signed in on this computer and your phone, with HTTPS certificates turned on for the tailnet.");
+        if (!await io.confirm("Allow MausBot to serve HTTPS to your tailnet while it runs?", false)) continue;
         return selected(phone, { tailscale: true, tunnel: false, publicUrl: undefined });
       }
-      io.log("Use an HTTPS reverse proxy you already configured for this server. Enter only its origin, without a password, pairing code, path, query or fragment.");
-      const answer = await io.ask("Existing HTTPS address (Enter goes back): ");
+      io.log("Give the address of an HTTPS proxy that already points at this server: the address alone, without a password, code or path.");
+      const answer = await io.ask("HTTPS address (Enter goes back): ");
       if (!answer.trim()) continue;
       const origin = normalizePhoneOrigin(answer);
       if (!origin) {
-        io.log("Enter a non-localhost HTTPS origin, such as https://maus.example.com. The address was not saved.");
+        io.log("That is not a public HTTPS address like https://maus.example.com, so it was not saved.", "problem");
         continue;
       }
-      io.log("This does not create a proxy or open a LAN listener. Its connection will be checked before pairing.");
+      io.log("It is checked before a code for the phone is shown.");
       return selected(phone, { publicUrl: origin, tunnel: false, tailscale: false });
     }
   }
-}
-
-/** The URL is an origin, never the invitation carrying its one-time credential. */
-export function phonePairingInstructions(
-  phone: PhoneKind,
-  input: { origin: string | null; ready: boolean },
-): string[] {
-  const origin = input.origin ? normalizePhoneOrigin(input.origin) : null;
-  if (!input.ready || !origin) {
-    return ["Phone access is not ready yet. No phone QR should be shown until the HTTPS connection is verified.",
-      "Your local OpenMausBot can still be used on this computer."];
-  }
-  return [
-    phone === "ios"
-      ? "On iPhone or iPad, scan the QR with Camera to open Safari. If you already have the OpenMausBot iOS app, use its pairing scanner or paste the full pairing link there."
-      : "On Android, open the OpenMausBot app and scan the QR with its pairing scanner. The QR is an app link, so Camera will not open it in a browser.",
-    `Or open ${origin}/pair on your phone and enter the code.`,
-    "Choose Connect on the phone. Scanning a QR does not mean the phone is paired.",
-    "The code works once and expires after 10 minutes. This phone receives client access: chat and approvals, not settings or pairing administration.",
-  ];
 }

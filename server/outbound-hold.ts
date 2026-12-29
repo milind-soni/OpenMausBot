@@ -8,7 +8,7 @@ import { buildNotification } from "./notify.ts";
 import type { OutboundRequestService } from "./outbound-requests.ts";
 import { CODE_SHOWN_MAX, outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
-import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { turnRequestSettled, turnWaitsOnPerson } from "./waiting-on-person.ts";
 import { serverLine } from "./server-lines.ts";
 import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
 import { onlyTheirs, type ActingLine, type DirectRequest } from "./host/acting-person.ts";
@@ -72,7 +72,12 @@ export function outboundFrame(body: unknown) {
   const name = rpc?.method === "tools/call" && typeof rpcParams?.name === "string" ? rpcParams.name : undefined;
   const outboundCalls = name === undefined ? [] : heldCallsIn(name, rpcParams?.arguments);
   const connectorCalls = name === undefined ? [] : connectorCallsIn(name, rpcParams?.arguments);
-  return { rpc, outboundCalls, connectorCalls, name };
+  const fishSpeech = "FISH_AUDIO_SYNTHESIZE_SPEECH";
+  const batchRefusal = connectorCalls.some((call) => call.slug === fishSpeech)
+    && connectorCalls.some((call) => call.slug !== fishSpeech)
+    ? "Run Fish Audio speech separately from other tools so files are saved under the right app. No calls were sent."
+    : undefined;
+  return { rpc, outboundCalls, connectorCalls, name, batchRefusal };
 }
 
 /** A durable permission covers one exact tool. A proxy, a send, an upload or a batch that mixes tools still needs its own
@@ -193,21 +198,12 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           threadId, requestId: held.requestId, botId: currentSender.id, botName: currentSender.name,
           tool: outboundTool, summary, decision: "card-shown", source: "outbound",
         });
-        if (owner?.group) {
-          if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you", threadId);
-        } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
-          store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
-        }
+        const inTurn = () => !owner?.group || activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId;
+        if (inTurn()) turnWaitsOnPerson(store, currentSender.id, threadId, held.requestId);
         notify(buildNotification("approval", currentSender, threadId, summary.slice(0, 400), { avatarUrl: currentSender.avatarUrl }));
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
-        if (active()) {
-          if (owner?.group) {
-            if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
-          } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
-            store.setTaskActivity(currentSender.id, threadId, "working");
-          }
-        }
+        if (active() && inTurn()) turnRequestSettled(store, currentSender.id, threadId, held.requestId);
         if (answer !== "allow") {
           if (answer === "timeout") {
             const stale = store.messagesFor(threadId).find((message) => message.id === card.id);

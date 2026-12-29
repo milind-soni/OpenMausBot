@@ -1,4 +1,4 @@
-import type { HelperFollowupField } from "./helper-followup.ts";
+import type { HelperFollowupFacts, HelperFollowupField } from "./helper-followup.ts";
 import type { MausColor } from "./wire.ts";
 
 /** MausBot: every person's built-in helper. A new install's first bot (its Chief of Staff too); an existing place or
@@ -20,10 +20,21 @@ export interface DefaultBotFields {
   welcomed?: boolean;
 }
 
+/** The server operator's own words for MausBot's first messages, in one language: plain text, never markup. What is left
+ * out, MausBot says in its own words. */
+export interface HelperWords {
+  intro?: string[];
+  /** The message after the intro, by the AI MausBot found to think with. */
+  followup?: Partial<Record<HelperFollowupFacts["ai"], string>>;
+}
+
 export interface HelperIntroField extends HelperFollowupField {
   /** MausBot's introduction. Clients that know it say it in the viewer's language with example asks; `text` is the
    * English fallback the model and older clients read. */
   helperIntro?: true;
+  /** On an intro: the operator's words by lowercase language tag, as they were when the conversation began. A viewer
+   * whose language is not there reads "en". `text` then has the "en" words too, or the first language's without "en". */
+  helperWords?: Record<string, HelperWords>;
 }
 
 export const defaultBotPerson = (bot: DefaultBotFields): string => bot.defaultBot?.person?.trim().toLowerCase() ?? "";

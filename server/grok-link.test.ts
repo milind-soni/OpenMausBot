@@ -105,8 +105,9 @@ describe("the MCP link on My Cloud", () => {
     expect(readFileSync(keyFile!, "utf8").trim(), "the new link's own secret").not.toBe(SECRET);
     await move.end();
     writeFileSync(keyFile!, `${SECRET}\n`);
-    make();
-    await vi.waitFor(() => expect(existsSync(keyFile!)).toBe(false));
+    // Asked after the start's own turn with the kept secret, so it answers once that is over.
+    expect(await make().release(`${BASE}${GROK_LINK_PATH_PREFIX}other`)).toBe("none");
+    expect(existsSync(keyFile!)).toBe(false);
     expect(dials, "a kept secret of an ended link never attaches").toHaveLength(2);
   });
 

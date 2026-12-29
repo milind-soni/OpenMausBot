@@ -141,7 +141,7 @@ export function useAppGrants({ status, emailConnected, inventoryReady }: { statu
     setChanging(null);
   };
 
-  return { canChange, appConnected, change: setChanging, dismiss, done, changing: canChange ? changing : null, bots };
+  return { canChange, startingBot, appConnected, change: setChanging, dismiss, done, changing: canChange ? changing : null, bots };
 }
 
 export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {

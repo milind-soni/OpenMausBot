@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { productName } from "@/lib/brand";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
@@ -12,7 +13,6 @@ import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
   ToolCallsRow, UniversalPinsRow, UpdatesRow, AutoUpdatesRow,
 } from "../../AppSettingsRows";
-import { ChromeRailRow } from "../../ChromeRailToggle";
 import { ConnectedWorkspacesSettings } from "../../ConnectedWorkspacesSettings";
 import { LendComputerSwitch } from "../../LendComputerSwitch";
 import { CustomThemesSettings } from "../../CustomThemesSettings";
@@ -27,19 +27,19 @@ import { SkinPicker } from "../../SkinPicker";
 import { TalkShortcutRow } from "../../TalkShortcutRow";
 import { skinName, useSkinChoice, ThemeRow } from "../../ThemeRow";
 import { WindowFrameRow } from "../../WindowFrameRow";
+import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { resolveSkin } from "@/lib/skins";
 import { versionLine } from "../settings-context";
+import { remoteMacShortcuts } from "../settings-index";
 import { useSettingsShell } from "../settings-shell";
 import { PlaceBadge } from "../SettingsNav";
 import { InertRow, useSwitchToComputer } from "../inert";
 import { AdvancedPagePart, AdvancedSection } from "../AdvancedSection";
 import { useOtherPlaces } from "../settings-context";
 
-/** A row this page can't change because it lives on This computer: not on the app's own home page (main's home:page). */
-const elsewhere = (bridge: unknown, ctx: { desktop: boolean; here: boolean; home: boolean; client: boolean }) => ctx.desktop && !ctx.client && !ctx.here && !ctx.home && !bridge;
-
 export function AppPage() {
   const { ctx } = useSettingsShell();
+  const remoteMac = remoteMacShortcuts(ctx, window.ogb?.platform);
   const dispatch = useStoreDispatch();
   const [about, setAbout] = useState(false);
   const desk = ctx.desktop && !ctx.client;
@@ -62,11 +62,11 @@ export function AppPage() {
     )}
     {/* Simple keeps language and notifications here, since General is an Advanced page. */}
     {!ctx.advanced && (
-      <SettingsGroup label={t("settings.app.languageNotifications")} block="typing">
+      <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.app.languageNotifications")} block="typing">
         <SettingsRows selectWidth={208}>
           <LanguageRow simple />
           <NotificationRows simple />
-          <PointAndAskRow />
+          <PointAndAskRow remoteMac={remoteMac} />
         </SettingsRows>
       </SettingsGroup>
     )}
@@ -89,6 +89,15 @@ export function AppPage() {
         </div>
       </SettingsRows>
     </SettingsGroup>
+    {ctx.teamLayout && !SIMPLE_ONLY && (
+      <SettingsGroup block="advanced-mode">
+        <SettingsRows>
+          <SettingRow title={t("settings.advancedMode.title")} subtitle={t("settings.advancedMode.tooltip")}>
+            <Switch checked={false} aria-label={t("settings.advancedMode.title")} data-settings-advanced-switch="" onClick={() => setAdvancedMode(true)} />
+          </SettingRow>
+        </SettingsRows>
+      </SettingsGroup>
+    )}
     <AboutDialog open={about} onClose={() => setAbout(false)} />
   </>;
 }
@@ -134,14 +143,17 @@ function PlacesFromHere() {
 
 export function GeneralPage() {
   const { ctx, place, go } = useSettingsShell();
+  const remoteMac = remoteMacShortcuts(ctx, window.ogb?.platform);
   return <>
     <AdvancedPagePart anchor="typing"><SettingsGroup label={t("settings.simple.group.typing")} block="typing">
       <SettingsRows selectWidth={208}>
         <LanguageRow simple />
         <SendKeyRow simple />
         <FollowUpRow simple />
-        {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
-        <PointAndAskRow />
+        {!window.ogb?.talkShortcut && ctx.desktop && !ctx.client && !ctx.home && (ctx.cloud || remoteMac)
+          ? <InertRow title={t("settings.search.talk")} />
+          : <TalkShortcutRow remoteMac={remoteMac} />}
+        <PointAndAskRow remoteMac={remoteMac} />
       </SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="notifications"><SettingsGroup label={t("notifications.title")} block="notifications"
@@ -157,8 +169,9 @@ export function GeneralPage() {
 }
 
 export function PrivacyPage() {
-  return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
-    <SettingsRows><OffTheGridRow /><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+  const { ctx } = useSettingsShell();
+  return <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.general.privacy")} block="privacy">
+    <SettingsRows>{(ctx.admin || !ctx.teamLayout) && <OffTheGridRow />}<UsageDataRow /><DailyCheckinRow /></SettingsRows>
   </SettingsGroup>;
 }
 
@@ -176,16 +189,16 @@ export function AppearancePage() {
   const { ctx, place, go, anchor } = useSettingsShell();
   const [themes, setThemes] = useState(anchor === "themes");
   return <>
-    <SettingsGroup label={t("settings.appearance.look")} block="look">
+    <SettingsGroup label={ctx.teamLayout ? undefined : t("settings.appearance.look")} block="look">
       <SettingsRows>
         <ThemeRow simple />
         <ThemePickerRow open={themes} onToggle={() => setThemes((open) => !open)} />
         {themes && <div data-settings-block="themes" className="p-4"><SkinPicker /></div>}
         <ColorUserBubblesRow simple />
-        {!ctx.client && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
+        {!ctx.client && !ctx.teamLayout && <SettingsLinkRow title={t("placeLook.sidebarColor")} value={place.name} badge={<PlaceBadge place={place} size={14} />} onClick={() => go("overview", "sidebar")} data={{ "data-settings-door": "sidebar-color" }} />}
       </SettingsRows>
     </SettingsGroup>
-    <CustomThemesSettings />
+    {!ctx.teamLayout && <CustomThemesSettings />}
     <SettingsGroup label={t("settings.appearance.chat")} block="chat">
       <SettingsRows>
         {!ctx.client && <ToolCallsRow />}
@@ -198,7 +211,6 @@ export function AppearancePage() {
     {/* The window's layout controls are Advanced. */}
     <AdvancedSection anchor="appearance"><SettingsGroup label={t("settings.appearance.layout")} block="appearance">
       <SettingsRows>
-        <ChromeRailRow />
         <WindowFrameRow />
         <ShowThreadsRow />
         <SidebarToolsLayoutRow />

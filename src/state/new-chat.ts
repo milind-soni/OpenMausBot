@@ -4,13 +4,32 @@ import { isBotLimitRefusal } from "@/lib/bot-limit";
 import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
 import { optimisticUserMessage } from "./optimistic-send";
-import type { Action, AppState, Bot, Message } from "./store";
+import type { Action, AppState, Bot, Message, ModelSelection } from "./store";
+import { rememberOwnChat, teamChats } from "./team-chats";
 
 /** The first message sent in a blank chat, drawn at once while its conversation is made; `failed` when that could not be. */
 export type NewChatPending = { message: Message; failed?: string };
 /** A blank new chat with one bot: shown in place of its open conversation and made into one by the first send. */
 export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[]; pending?: NewChatPending };
 type HeldAction = Extract<Action, { type: "setModel" } | { type: "updateTask" }>;
+const heldModel = (action: HeldAction) => action.type === "setModel" ? action.selection : action.patch.modelSelection;
+const resetsApproval = (action: HeldAction) => action.type === "setModel" ? action.resetApprovalToAsk : action.patch.resetApprovalToAsk;
+
+/** The choices a conversation still needs when it was created on the model the last of `held` picked:
+ * no model, and no approval level that a later Ask reset replaced. */
+function settingsBesideReplacement(held: HeldAction[]): HeldAction[] {
+  const lastReset = held.findLastIndex(resetsApproval);
+  return held.flatMap((action, index) => {
+    if (action.type === "setModel") return [];
+    const { modelSelection: _applied, resetApprovalToAsk: _reset, ...patch } = action.patch;
+    if (index <= lastReset) {
+      delete patch.approvalMode;
+      delete patch.autoApprove;
+      delete patch.acknowledgeLocalAuto;
+    }
+    return Object.keys(patch).length ? [{ ...action, patch }] : [];
+  });
+}
 /** Makes the conversation a bot's blank chat stands for, as its first send would, and answers with its thread. */
 export type MakeNewChatAction = { type: "makeNewChat"; botId: string; threadId: string; onMade: (threadId: string) => void; onError?: () => void };
 /** `prepareNewChat`: the person is typing in the bot's blank chat, so its conversation may be made and its engine started
@@ -22,7 +41,7 @@ const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeamBots", "showDirect", "showAnnouncements", "showSkills"]);
+const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeam", "showTeamBots", "showDirect", "showAnnouncements"]);
 
 /** The reducer's first step: `done` when the action belongs to the blank chat alone and the rest of the reducer must not
  * see it. */
@@ -74,8 +93,9 @@ type Effects = {
   state: () => AppState;
   rawDispatch: Dispatch<Action>;
   dispatch: Dispatch<Action>;
-  /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. */
-  create: (botId: string, projectId: string | undefined, key: string) => Promise<{ bot: Bot }>;
+  /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. `task` is that
+   * conversation; `bot` shows whichever one is the bot's active one, which another device may have changed. */
+  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; task?: { threadId: string }; replacementApplied?: true }>;
   /** Makes the conversation ahead, kept out of the lists until it has a message; answers null where the server does not. */
   prepare: (botId: string, projectId: string | undefined, key: string) => Promise<{ prepared?: string | null }>;
   /** Removes a conversation made ahead that its blank chat never sent into. */
@@ -114,15 +134,54 @@ export function createNewChat(effects: Effects) {
   const make = (open: NewChat) => {
     heldWhileMaking.set(open.session, open.held);
     const ahead = prepared.get(open.session)?.threadId ?? Promise.resolve(null);
-    prepared.delete(open.session);
-    const made = ahead.catch(() => null).then(() => effects.create(open.botId, open.projectId, keyOf(open.session))).then(({ bot }) => {
+    const team = teamChats()?.teamId;
+    let submitted: HeldAction | undefined;
+    const made = ahead.catch(() => null).then(() => {
+      const held = heldWhileMaking.get(open.session) ?? open.held;
+      submitted = held.findLast(heldModel);
+      return effects.create(open.botId, open.projectId, keyOf(open.session), submitted && heldModel(submitted));
+    }).then(({ bot, task, replacementApplied }) => {
+      const threadId = task?.threadId ?? bot.threadId;
+      prepared.delete(open.session);
+      if (team) rememberOwnChat(team, threadId);
       const now = effects.state().newChat;
-      if (now?.session === open.session && now.botId === open.botId) effects.dispatch({ type: "taskSwitched", bot });
-      for (const held of heldWhileMaking.get(open.session) ?? open.held) effects.dispatch({ ...held, threadId: bot.threadId });
-      return bot.threadId;
+      if (now?.session === open.session && now.botId === open.botId) {
+        if (bot.threadId === threadId) effects.dispatch({ type: "taskSwitched", bot });
+        else {
+          effects.dispatch({ type: "botPatched", bot });
+          effects.dispatch({ type: "switchTask", botId: bot.id, threadId });
+        }
+      }
+      const all = heldWhileMaking.get(open.session) ?? open.held;
+      const applied = replacementApplied && submitted ? all.indexOf(submitted) + 1 : 0;
+      const held = [...settingsBesideReplacement(all.slice(0, applied)), ...all.slice(applied)];
+      let reset: ReturnType<typeof heldModel>;
+      held.forEach((action, index) => {
+        const selection = heldModel(action);
+        if (!selection) {
+          reset = undefined;
+          effects.dispatch({ ...action, threadId });
+          return;
+        }
+        if (reset?.instanceId !== selection.instanceId || reset?.model !== selection.model) reset = undefined;
+        if (resetsApproval(action)) reset = selection;
+        const next = held[index + 1];
+        if (!next || !heldModel(next)) {
+          effects.dispatch({ ...action, threadId,
+            ...(reset ? action.type === "setModel" ? { resetApprovalToAsk: true } : { patch: { ...action.patch, resetApprovalToAsk: true } } : {}) });
+        } else if (action.type === "updateTask") {
+          const { modelSelection: _superseded, resetApprovalToAsk: _reset, ...patch } = action.patch;
+          if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId });
+        }
+      });
+      return threadId;
     });
     making.set(open.session, made);
-    void made.finally(() => { making.delete(open.session); heldWhileMaking.delete(open.session); }).catch(() => {});
+    void made.finally(() => {
+      making.delete(open.session);
+      heldWhileMaking.delete(open.session);
+      if (prepared.has(open.session)) leftBehind();
+    }).catch(() => {});
     return made;
   };
   const run = (action: Action): boolean => {
@@ -169,7 +228,7 @@ export function createNewChat(effects: Effects) {
       action.onError?.();
       return true;
     }
-    const sending = { ...action, sendId: action.sendId ?? randomUuid() };
+    const sending = { ...action, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
     const first = !open.pending || open.pending.failed ? sending : null;
     if (first) {
       firstSends.set(open.session, first);

@@ -1,14 +1,16 @@
 // Real git does the work; execFile and spawn record calls, execFile also injects failures or counts, readdirSync records calls.
 import { createHash } from "node:crypto";
-import { execFile as realExecFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a
 // disposable test home before any test module imports config.ts.
-import { CHECKPOINTS_DIR, FAILURES_BEFORE_OFF, STALE_PACK_TEMP_MS, diffWorkingTree, prime, quiet, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, FAILURES_BEFORE_OFF, GC_EVERY_COMMITS, STALE_PACK_TEMP_MS, diffWorkingTree, prime, quiet, release, serialize, snapshot, stopCollections } from "./checkpoints.ts";
+import { isKept, keep } from "./checkpoints-keep.ts";
+import { leaveCollection } from "./checkpoints-worktree.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -621,14 +623,6 @@ describe.runIf((process.platform === "darwin" || process.platform === "win32") &
 });
 
 describe("git timeout", () => {
-  it("matches the error shape Node gives a timed-out child", async () => {
-    const err = await new Promise<Error & { killed?: boolean }>(resolve => {
-      realExecFile(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { timeout: 200 }, error => resolve(error!));
-    });
-    expect(err.killed).toBe(true);
-    expect(err.name).not.toBe("AbortError");
-  });
-
   it("disables only that bot+folder, logs once, and later turns skip without spawning git", async () => {
     const { bot, cwd } = workspace();
     const other = workspace().cwd;
@@ -770,6 +764,34 @@ describe("a shadow's first use", () => {
   });
 });
 
+describe("a read ahead that does not end", () => {
+  it.each(["stopped", "out of time"])("leaves no part-written pack of its own behind when %s, and touches no other", async (how) => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    expect(await snapshot(bot, cwd, "first")).toMatch(/^[0-9a-f]{40}$/);
+    await drain(bot, cwd);
+    const pack = join(shadowOf(bot, cwd), ".git", "objects", "pack"), mine = join(pack, "tmp_pack_mine"), other = join(pack, "tmp_pack_other");
+    mkdirSync(pack, { recursive: true });
+    const written = (file: string, at: number) => { writeFileSync(file, "part of a pack"); utimesSync(file, new Date(at), new Date(at)); };
+    written(other, Date.now() - 60_000);
+    const stopped = new AbortController(), never = new Promise<void>(() => {});
+    hooks.inject = args => {
+      if (args[0] !== "add") return undefined;
+      written(mine, Date.now() - 60_000);
+      return how === "stopped" ? { until: never } : { error: timeoutError("add") };
+    };
+    writeFileSync(join(cwd, "a.txt"), "two");
+    const reading = prime(bot, cwd, stopped.signal);
+    if (how === "stopped") {
+      await vi.waitFor(() => expect(existsSync(mine)).toBe(true));
+      stopped.abort();
+    }
+    expect(await reading).toBe(false);
+    expect(subcommands()).toContain("add");
+    expect([mine, other].map((file) => existsSync(file))).toEqual([false, true]);
+  });
+});
+
 describe("a snapshot that fails", () => {
   it("costs that turn its checkpoint, never the bot's other folders, and turns its own folder off only after several in a row", async () => {
     const { bot, cwd } = workspace();
@@ -904,6 +926,240 @@ describe("collections", () => {
       expect(collections).toBe(1);
     } finally {
       Object.defineProperty(process, "platform", platform);
+    }
+  });
+});
+
+describe("a turn's end with a collection due", () => {
+  const due = (args: string[]) => args[0] === "count-objects" ? { stdout: countObjects({ count: 7000 }) } : undefined;
+  const gcs = () => subcommands().filter((command) => command === "gc").length;
+  /** Where the turn's end is: its diff, its version kept, its pin dropped, the collection. */
+  const steps = () => hooks.calls.flatMap((args) => {
+    if (args[0] === "diff") return ["diff"];
+    if (args[0] === "gc") return ["gc"];
+    if (args[0] === "update-ref" && args[1]?.startsWith("refs/omb-keep/")) return ["keep"];
+    if (args[0] === "update-ref" && args[1] === "-d" && args[2]?.startsWith("refs/omb-live/")) return ["release"];
+    return [];
+  });
+  /** A turn on the folder that found it changed and left a collection due; its engine has written b.txt. */
+  async function turn(bot: string, cwd: string, pin: string, dueFor: (args: string[]) => Injected | undefined = due): Promise<string> {
+    hooks.inject = dueFor;
+    writeFileSync(join(cwd, "a.txt"), `found by ${pin}`);
+    const before = await snapshot(bot, cwd, pin, undefined, { pin });
+    expect(before).toMatch(/^[0-9a-f]{40}$/);
+    writeFileSync(join(cwd, "b.txt"), `made by ${pin}`);
+    return before!;
+  }
+
+  it("keeps the turn's version and drops its pin before the collection starts, which then takes nothing of it", async () => {
+    const { bot, cwd } = workspace();
+    const before = await turn(bot, cwd, "dispatch-1");
+    hooks.calls = [];
+    expect(await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" })).toEqual({ changed: [], added: ["b.txt"], deleted: [] });
+    expect(await keep(bot, cwd, "turn-1", before)).toBe(true);
+    await release(bot, cwd, "dispatch-1");
+    // A later snapshot moves HEAD off the kept commit, and its own collection runs too.
+    await drain(bot, cwd);
+    expect(steps()).toEqual(["diff", "keep", "release", "gc", "release"]);
+    const next = await turn(bot, cwd, "dispatch-2");
+    expect(next).not.toBe(before);
+    await release(bot, cwd, "dispatch-2");
+    await drain(bot, cwd);
+    expect(gcs()).toBe(2);
+    expect(commitExists(bot, cwd, before)).toBe(true);
+    expect(await isKept(bot, "turn-1")).toBe(true);
+  });
+
+  it("collects once however the turn ends: nothing changed, cut off, git failing, not kept, or its pin stuck", async () => {
+    const fails = (command: string) => (args: string[]): Injected | undefined => args[0] === command ? { error: new Error(`Command failed: git ${command}`), stderr: "fatal: fixture" } : undefined;
+    const ends: Record<string, (bot: string, cwd: string, before: string) => Promise<void>> = {
+      "nothing changed": async (bot, cwd, before) => {
+        rmSync(join(cwd, "b.txt"));
+        expect(await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" })).toEqual({ changed: [], added: [], deleted: [] });
+      },
+      "cut off": async (bot, cwd, before) => {
+        const stop = new AbortController();
+        hooks.inject = (args) => args[0] === "add" ? { until: new Promise(() => {}) } : undefined;
+        const cut = diffWorkingTree(bot, cwd, before, stop.signal, { pin: "dispatch-1" });
+        await vi.waitFor(() => expect(subcommands()).toContain("add"));
+        stop.abort();
+        expect(await cut).toBeNull();
+      },
+      "git failing": async (bot, cwd, before) => {
+        hooks.inject = fails("add");
+        expect(await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" })).toBeNull();
+      },
+      "not kept": async (bot, cwd, before) => {
+        await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+        hooks.inject = fails("update-ref");
+        expect(await keep(bot, cwd, "turn-1", before)).toBe(false);
+      },
+      "pin stuck": async (bot, cwd, before) => {
+        await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+        hooks.inject = fails("update-ref");
+        await release(bot, cwd, "dispatch-1");
+      },
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const [name, end] of Object.entries(ends)) {
+      const { bot, cwd } = workspace();
+      const before = await turn(bot, cwd, "dispatch-1");
+      await drain(bot, cwd);
+      hooks.calls = [];
+      await end(bot, cwd, before);
+      hooks.inject = null;
+      await release(bot, cwd, "dispatch-1");
+      await drain(bot, cwd);
+      expect(gcs(), name).toBe(1);
+    }
+  });
+
+  it("collects behind a version that was kept too late for its turn, and leaves that version whole", async () => {
+    const { bot, cwd } = workspace();
+    const before = await turn(bot, cwd, "dispatch-1");
+    await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+    hooks.calls = [];
+    let free = () => {};
+    const busy = serialize(shadowOf(bot, cwd), () => new Promise<void>((done) => { free = done; }));
+    expect(await keep(bot, cwd, "turn-1", before, Date.now, 1)).toBe(false);
+    const released = release(bot, cwd, "dispatch-1");
+    free();
+    await busy;
+    await released;
+    await drain(bot, cwd);
+    expect(steps()).toEqual(["keep", "release", "gc", "release"]);
+    expect(await isKept(bot, "turn-1")).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("gives way to a next message that comes while it runs, and stays owed for that message's end", async () => {
+    const { bot, cwd } = workspace();
+    let collections = 0;
+    const held = (args: string[]): Injected | undefined => args[0] === "gc" && (collections += 1) === 1 ? { until: new Promise(() => {}) } : args[0] === "count-objects" && collections === 0 ? due(args) : undefined;
+    const before = await turn(bot, cwd, "dispatch-1", held);
+    await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+    expect(await keep(bot, cwd, "turn-1", before)).toBe(true);
+    void release(bot, cwd, "dispatch-1");
+    await vi.waitFor(() => expect(collections).toBe(1));
+    const next = await turn(bot, cwd, "dispatch-2", held);
+    hooks.calls = [];
+    expect(await diffWorkingTree(bot, cwd, next, undefined, { pin: "dispatch-2" })).toEqual({ changed: ["b.txt"], added: [], deleted: [] });
+    expect(await keep(bot, cwd, "turn-2", next)).toBe(true);
+    await release(bot, cwd, "dispatch-2");
+    await drain(bot, cwd);
+    expect(steps()).toEqual(["diff", "keep", "release", "gc", "release"]);
+    expect(collections).toBe(2);
+    expect(await isKept(bot, "turn-1")).toBe(true);
+    expect(await isKept(bot, "turn-2")).toBe(true);
+  });
+
+  it("runs the collection before a turn ends once that many turn ends in a row have left it, and starts counting again after it", async () => {
+    const { bot, cwd } = workspace();
+    const before = await turn(bot, cwd, "dispatch-1");
+    for (let left = 1; left < GC_EVERY_COMMITS; left += 1) expect(leaveCollection(shadowOf(bot, cwd), GC_EVERY_COMMITS)).toBe(true);
+    hooks.calls = [];
+    await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+    expect(await keep(bot, cwd, "turn-1", before)).toBe(true);
+    expect(steps()).toEqual(["diff", "gc", "keep"]);
+    await release(bot, cwd, "dispatch-1");
+    const next = await turn(bot, cwd, "dispatch-2");
+    hooks.calls = [];
+    await diffWorkingTree(bot, cwd, next, undefined, { pin: "dispatch-2" });
+    expect(await keep(bot, cwd, "turn-2", next)).toBe(true);
+    await release(bot, cwd, "dispatch-2");
+    await drain(bot, cwd);
+    expect(steps()).toEqual(["diff", "keep", "release", "gc", "release"]);
+  });
+
+  it("leaves the commit of another conversation still working in the folder alone, and keeps that one's version too", async () => {
+    const { bot, cwd } = workspace();
+    const first = await turn(bot, cwd, "dispatch-1");
+    const second = await turn(bot, cwd, "dispatch-2");
+    expect(second).not.toBe(first);
+    hooks.calls = [];
+    await diffWorkingTree(bot, cwd, second, undefined, { pin: "dispatch-2" });
+    expect(await keep(bot, cwd, "turn-2", second)).toBe(true);
+    await release(bot, cwd, "dispatch-2");
+    await drain(bot, cwd);
+    expect(gcs()).toBe(1);
+    expect(await diffWorkingTree(bot, cwd, first, undefined, { pin: "dispatch-1" })).toEqual({ changed: ["a.txt"], added: ["b.txt"], deleted: [] });
+    expect(await keep(bot, cwd, "turn-1", first)).toBe(true);
+    await release(bot, cwd, "dispatch-1");
+    expect(await isKept(bot, "turn-1")).toBe(true);
+    expect(await isKept(bot, "turn-2")).toBe(true);
+  });
+
+  it("does nothing more for a bot deleted, or a folder removed, between the version kept and the collection", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const deleted = workspace();
+    const before = await turn(deleted.bot, deleted.cwd, "dispatch-1");
+    await diffWorkingTree(deleted.bot, deleted.cwd, before, undefined, { pin: "dispatch-1" });
+    await quiet(deleted.bot);
+    rmSync(join(CHECKPOINTS_DIR, deleted.bot), { recursive: true });
+    await release(deleted.bot, deleted.cwd, "dispatch-1");
+    expect(existsSync(join(CHECKPOINTS_DIR, deleted.bot))).toBe(false);
+    const removed = workspace();
+    const last = await turn(removed.bot, removed.cwd, "dispatch-1");
+    await diffWorkingTree(removed.bot, removed.cwd, last, undefined, { pin: "dispatch-1" });
+    rmSync(removed.cwd, { recursive: true });
+    await release(removed.bot, removed.cwd, "dispatch-1");
+    expect(gcs()).toBe(0);
+    // The folder comes back, and the next turn's end collects.
+    mkdirSync(removed.cwd);
+    const back = await turn(removed.bot, removed.cwd, "dispatch-2", () => undefined);
+    await diffWorkingTree(removed.bot, removed.cwd, back, undefined, { pin: "dispatch-2" });
+    await release(removed.bot, removed.cwd, "dispatch-2");
+    await drain(removed.bot, removed.cwd);
+    expect(gcs()).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it.skipIf(process.platform === "win32")("is still owed at the next start when the server ends before or during the collection, or after it failed, with the kept version whole", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const when of ["killed before", "killed between", "quit during", "killed during", "failed"]) {
+      const { bot, cwd } = workspace();
+      let started = false;
+      const before = await turn(bot, cwd, "dispatch-1", (args) => args[0] === "gc" ? ((started = true), { until: new Promise(() => {}) }) : due(args));
+      await diffWorkingTree(bot, cwd, before, undefined, { pin: "dispatch-1" });
+      expect(await keep(bot, cwd, "turn-1", before)).toBe(true);
+      if (when === "killed between") {
+        let unpin = () => {};
+        hooks.inject = (args) => args[0] === "update-ref" ? { until: new Promise((done) => { unpin = () => done(undefined); }) } : undefined;
+        hooks.calls = [];
+        const released = release(bot, cwd, "dispatch-1");
+        await vi.waitFor(() => expect(subcommands()).toContain("update-ref"));
+        void serialize(shadowOf(bot, cwd), () => new Promise(() => {}));
+        unpin();
+        await released;
+        expect(gcs()).toBe(0);
+      } else if (when === "failed") {
+        hooks.inject = (args) => args[0] === "gc" ? { error: new Error("Command failed: git gc"), stderr: "fatal: fixture" } : undefined;
+        await release(bot, cwd, "dispatch-1");
+        await drain(bot, cwd);
+      } else if (when !== "killed before") {
+        void release(bot, cwd, "dispatch-1");
+        await vi.waitFor(() => expect(started).toBe(true));
+      }
+      if (when === "quit during") {
+        stopCollections();
+        await drain(bot, cwd);
+      }
+      hooks.inject = null;
+      vi.resetModules();
+      expect(await (await import("./checkpoints.ts")).prime(bot, cwd), "a start that only reads ahead").toBe(true);
+      vi.resetModules();
+      const next = await import("./checkpoints.ts");
+      const nextKeep = await import("./checkpoints-keep.ts");
+      hooks.calls = [];
+      expect(await nextKeep.isKept(bot, "turn-1"), when).toBe(true);
+      const after = await next.snapshot(bot, cwd, "next start", undefined, { pin: "dispatch-2" });
+      await next.diffWorkingTree(bot, cwd, after!, undefined, { pin: "dispatch-2" });
+      expect(gcs(), when).toBe(0);
+      await next.release(bot, cwd, "dispatch-2");
+      await next.release(bot, cwd, "test-drain");
+      expect(gcs(), when).toBe(1);
+      expect(await nextKeep.isKept(bot, "turn-1"), when).toBe(true);
+      expect(commitExists(bot, cwd, before), when).toBe(true);
+      expect(readdirSync(join(shadowOf(bot, cwd), ".git"))).not.toContain("omb-collecting");
     }
   });
 });

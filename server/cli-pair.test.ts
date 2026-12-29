@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runPair, type CliOptions } from "./cli.ts";
@@ -99,6 +99,26 @@ describe("openmausbot pair", () => {
   it("an explicit --public-url wins over the advertised address", async () => {
     expect(await runPair({ ...options, publicUrl: explicitOrigin })).toBe(0);
     expect(printed()).toContain(`Link           ${explicitOrigin}/pair#code=${code}`);
+  });
+
+  it("prints the admin origin's own link too, where the server names one", async () => {
+    const adminUrl = `http://127.0.0.1:8798/pair#code=${code}`;
+    const answered = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const response = await answered(input, init);
+      return init?.method === "POST" ? Response.json({ ...await response.json() as object, adminUrl }) : response;
+    });
+    expect(await runPair(options)).toBe(0);
+    expect(printed()).toContain(`Link           ${advertisedOrigin}/pair#code=${code}\nSDK customers  ${adminUrl} `);
+  });
+
+  it("sends --token-file's token to the pairing route alone, and never prints it", async () => {
+    const tokenFile = join(dataDir, "admin-token");
+    writeFileSync(tokenFile, "omb_sess_fixture\n");
+    expect(await runPair({ ...options, tokenFile })).toBe(0);
+    const carried = fetchMock.mock.calls.filter(([, init]) => new Headers(init?.headers).get("authorization") !== null).map(([url]) => new URL(String(url)));
+    expect(new Set(carried.map((url) => url.href))).toEqual(new Set([`http://127.0.0.1:${options.port}/api/auth/pairing`]));
+    expect(printed()).not.toContain("omb_sess_fixture");
   });
 
   it("--phone mints a chat-only code", async () => {

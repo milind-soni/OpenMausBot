@@ -3,7 +3,7 @@
 // conversation is in, the order and the cursor come from the shared rule (packages/phone-protocol/src/thread-list.ts);
 // nothing here decides them again. The lists are built from memory: every conversation is still held there.
 import {
-  afterThreadCursor, formatThreadCursor, isGuarded, listedThreads, sortedForPaging, threadListCursor,
+  afterThreadCursor, formatThreadCursor, isGuarded, listedThreads, sortedForPaging, threadListCursor, threadState,
   type ThreadListCandidate, type ThreadListCursor, type ThreadListGuards,
 } from "../shared/wire.ts";
 
@@ -100,6 +100,29 @@ export function pageBotTasks<T extends PageableTask>(tasks: readonly T[], option
       settledMore: listed.settled.filter((task) => !sent.has(task.threadId)).length,
     },
   };
+}
+
+/**
+ * A bot's conversations for a client that asked for no finished automation runs (`?runs=active`), in the order given:
+ * every conversation that is not a run's, and the runs still running, waiting on a person or on teammates, with armed
+ * work, unread or pinned, and those in `keep`. `threadCounts` comes only with a list that lacks something, and says
+ * so: a list without it is whole, and a run it does not name is gone. No ordinary conversation is left out here, so
+ * `settledMore` is 0.
+ */
+export function withoutFinishedRuns<T extends PageableTask>(tasks: readonly T[], options: FirstPageOptions = {}): { tasks: T[]; threadCounts: BotThreadCounts } | null {
+  const guards = guardsWith(tasks, options.guards);
+  const keep = new Set(options.keep);
+  const sent = tasks.filter((task) => !task.routineRunId || task.unread === true || task.pinned === true || keep.has(task.threadId)
+    // A run parked until a computer frees up is neither busy nor waiting on the person. One that ended on an error is over.
+    || (task.activity !== undefined && task.activity !== "idle" && task.activity !== "dead") || isGuarded(task.threadId, guards));
+  if (sent.length === tasks.length) return null;
+  const now = options.now ?? Date.now();
+  const threadCounts: BotThreadCounts = { open: 0, settled: 0, archived: 0, runs: 0, settledMore: 0 };
+  for (const task of tasks) {
+    const state = task.routineRunId ? "runs" : threadState(task, now, guards);
+    if (state !== "deleted") threadCounts[state] += 1;
+  }
+  return { tasks: sent, threadCounts };
 }
 
 export interface ThreadPageOptions {

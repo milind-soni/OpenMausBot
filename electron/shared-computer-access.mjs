@@ -207,6 +207,11 @@ const hostEnvironment = () => standardHostEnvironment();
 
 export const validCommandSeconds = value => value === undefined || (Number.isInteger(value) && value >= 1 && value <= MAX_COMMAND_SECONDS);
 
+/** Windows PowerShell 5.1 escapes nothing in an argument it passes on, and puts it in quotes only if some white space in it
+ * follows an even number of `"`, escaped or not: the leading space makes sure of that. The newline keeps a last backslash
+ * from escaping the closing quote. */
+const powerShellArgument = text => ` ${text}\n`.replace(/(\\*)"/g, '$1$1\\"');
+
 export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECONDS) {
   if (typeof command !== "string" || !command.trim() || command.length > 8000) throw new Error("Give a command of at most 8000 characters");
   if (!validCommandSeconds(seconds)) throw new Error(`Give timeout_seconds as a whole number from 1 to ${MAX_COMMAND_SECONDS}`);
@@ -217,14 +222,15 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
     const windows = process.platform === "win32";
     // PowerShell searches third-party modules before its own cmdlets, so a cold `echo` can exhaust the deadline: prefer built-ins
     // first and avoid cmdlets in the outer wrapper. A ScriptBlock wrapper would lose native failure status, so a child CLI runs
-    // the original text under a UTF-8 console code page.
+    // the original text under a UTF-8 console code page. It gets the text as -Command: with -EncodedCommand, Windows PowerShell
+    // 5.1 writes errors and progress to a pipe as CLIXML, even with -OutputFormat Text.
     const script = windows
-      ? `try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8 } catch { }; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
+      ? `try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8 } catch { }; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; $command = $env:OMB_LENT_COMMAND; $env:OMB_LENT_COMMAND = $null; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -Command $command; exit $LASTEXITCODE`
       : command;
     const child = spawn(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", script] : ["-c", script], {
       cwd, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
       // Without PATHEXT, PowerShell treats even .exe files as documents; PYTHONIOENCODING keeps redirected Python streams in UTF-8 without altering default file open() encodings.
-      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}), ...(windows ? { PYTHONIOENCODING: "utf-8" } : {}) },
+      env: { ...hostEnvironment(), ...(PATH ? { PATH } : {}), ...(windows ? { PYTHONIOENCODING: "utf-8", OMB_LENT_COMMAND: powerShellArgument(command) } : {}) },
     });
     const chunks = []; let bytes = 0; let reason; let keepOutput = false; let settled = false;
     const graces = [];

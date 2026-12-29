@@ -69,7 +69,7 @@ const workspaceEntrySchema = z.object({
   plugin: z.object({ name: z.string(), version: z.string().optional() }).optional().catch(undefined),
 });
 
-type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
+export type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
 const workspaceIndexSchema = z.record(z.string(), workspaceEntrySchema);
 
 const linkedFolderSchema = z.object({
@@ -123,16 +123,19 @@ function sha256Hex(text: string): string {
 }
 
 export function readWorkspaceIndex(dataDir: string = DATA_DIR): Record<string, WorkspaceEntry> {
+  const index: Record<string, WorkspaceEntry> = Object.create(null);
   try {
     const parsed = workspaceIndexSchema.safeParse(JSON.parse(readFileSync(indexPath(dataDir), "utf8")));
-    if (!parsed.success) return {};
-    return Object.fromEntries(Object.entries(parsed.data).filter(([name]) => isSkillName(name)));
+    if (parsed.success) {
+      for (const [name, entry] of Object.entries(parsed.data)) if (isSkillName(name)) index[name] = entry;
+    }
   } catch {
-    return {};
+    return index;
   }
+  return index;
 }
 
-function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
+export function writeWorkspaceIndex(index: Record<string, WorkspaceEntry>, dataDir: string = DATA_DIR): void {
   const root = workspaceSkillsRoot(dataDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   writeFileAtomic(indexPath(dataDir), `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 });
@@ -213,7 +216,7 @@ function scanLinkedFolderItems(dataDir: string): { folders: LinkedSkillFolder[];
   return { folders, skills, diskById };
 }
 
-function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
+export function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: { uses: number; lastUsedAt?: number }): WorkspaceSkillItem {
   const dir = workspaceSkillDir(entry.name, dataDir);
   const files = entry.files.length ? ["SKILL.md", ...entry.files] : listRelativeFiles(dir);
   return {

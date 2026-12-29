@@ -92,6 +92,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   set_main_thread: "activity.tool.team.setMainThread",
   chat_folders: "activity.tool.team.chatFolders",
   coordinate_bots: "activity.tool.team.coordinateBots",
+  handoff: "activity.tool.team.handoff",
   create_bot: "activity.tool.team.createBot",
   create_room: "activity.tool.team.createRoom",
   create_trigger: "activity.tool.team.createTrigger",
@@ -108,6 +109,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   hindsight_recall: "activity.tool.team.hindsightRecall",
   hindsight_reflect: "activity.tool.team.hindsightReflect",
   hindsight_retain: "activity.tool.team.hindsightRetain",
+  call_phone: "activity.tool.team.callPhone",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",
@@ -372,6 +374,14 @@ export function readBotActivity(input: {
   const runs = threadIds.flatMap((threadId) => readToolRuns(eventsDir, threadId));
   const decisions = foldDecisions(readDecisions(dataDir, DECISION_SCAN).filter((row) => row.botId === botId));
 
+  const runsByThreadAndTool = new Map<string, ActivityRow[]>();
+  for (const run of runs) {
+    const key = JSON.stringify([run.threadId, run.tool]);
+    const group = runsByThreadAndTool.get(key);
+    if (group) group.push(run);
+    else runsByThreadAndTool.set(key, [run]);
+  }
+
   const matched = new Set<ActivityRow>();
   const rows: ActivityRow[] = [...runs];
   for (const decision of decisions) {
@@ -381,8 +391,8 @@ export function readBotActivity(input: {
     }
     const askedAt = Date.parse(decision.at);
     let best: ActivityRow | null = null;
-    for (const run of runs) {
-      if (matched.has(run) || run.threadId !== decision.threadId || run.tool !== decision.tool) continue;
+    for (const run of runsByThreadAndTool.get(JSON.stringify([decision.threadId, decision.tool])) ?? []) {
+      if (matched.has(run)) continue;
       const delta = Date.parse(run.at) - askedAt;
       if (delta < -MATCH_BEFORE_MS || delta > MATCH_AFTER_MS) continue;
       if (!best || Math.abs(delta) < Math.abs(Date.parse(best.at) - askedAt)) best = run;

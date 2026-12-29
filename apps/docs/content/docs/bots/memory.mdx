@@ -1,0 +1,77 @@
+---
+title: Memory
+description: What your bots remember, and how to correct it.
+---
+
+Your bots keep notes, so you don’t have to repeat yourself. The notes are plain text, and you can read, change or delete every line.
+
+## Tell a bot something
+
+Say it in the chat. The bot writes it down as it answers.
+
+<Prompts>
+<Prompt>Remember: we never run classes on Sundays.</Prompt>
+<Prompt>Remember this for all my bots: write prices in pounds.</Prompt>
+<Prompt>What do you know about the Old Mill?</Prompt>
+<Prompt>Forget what I said about Sundays.</Prompt>
+</Prompts>
+
+“Forget” removes every note that mentions it, and your bots don’t learn it again until you ask them to.
+
+Bots also notice lasting facts by themselves, a couple of minutes after a chat goes quiet.
+
+## Know who reads which notes
+
+| Notes | Who reads them | For example |
+|---|---|---|
+| **Everywhere** | One bot, in all its conversations | “Ada likes short answers” |
+| **This thread** | One bot, in that conversation only | “Tom holds 14 March until Friday” |
+| **Department memory** | Every bot in a department | “The Old Mill has a sink in the room” |
+| **About me** | All your bots | “Prices are in pounds” |
+
+A bot’s main chat has no separate notes. What you tell it there goes to **Everywhere**.
+
+## Read and correct them
+
+<Steps>
+<Step>
+Click the bot’s picture at the top of its chat, then the gear.
+</Step>
+<Step>
+Open **What it remembers** and edit the text. It saves as you type.
+</Step>
+</Steps>
+
+<Shot name="memory" alt="What Scout remembers: notes for this conversation, and notes it uses everywhere" />
+
+The shared notes are kept elsewhere:
+
+- **Department memory**: click your picture at the bottom left, open **Team map**, and look in the department’s menu. When a bot adds a note, the chat says so, with **Undo**. To check each one first, set **Bot notes** to **Ask me first**.
+- **About me**: in [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), open **Settings** → **You and your bots** → **About you**.
+
+## Tidy up, or turn it off
+
+Each night MausBot archives notes past their date, merges exact doubles, and crosses out what a newer note contradicts. If your computer is asleep, it does this the next time it wakes.
+
+In Advanced mode, **Memory** in the bot’s settings has the controls:
+
+- **Tidy up now** does it straight away.
+- Switch off **Memory upkeep** to stop the noticing and tidying.
+- Switch off **Let this bot use memory** to stop all of it. The notes stay, unread.
+- **Changes** lists every edit, by you or the bot, with **Undo**.
+
+## Good to know
+
+- Passwords and keys are taken out before a note is saved. Keep them in the [Vault](/docs/security/passwords).
+- When you share a bot, its notes and chats stay with you.
+- Bots learn from group chats only if you turn on **Learn from group chats**.
+
+<Accordions>
+<Accordion title="Where the files are, and how much a bot reads">
+
+The notes are Markdown files on the computer that runs MausBot, in `~/.openmausbot/workspaces/<bot id>/`. `MEMORY.md` is **Everywhere**. The `memory` folder holds longer notes by topic, and the archive.
+
+Before every answer a bot reads the first 200 lines of `MEMORY.md`. It looks up the rest, and your earlier conversations, when a message needs them.
+
+</Accordion>
+</Accordions>

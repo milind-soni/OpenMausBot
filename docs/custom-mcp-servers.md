@@ -227,8 +227,13 @@ has nothing to work on. Background checks never do this.
   response, and are left out of workspace backups. They belong to the server's address: changing the
   address or removing the server drops them. **Sign out** revokes them when
   the server offers that, then forgets them.
-- **Refresh.** A token is refreshed shortly before it expires. If the server
-  refuses the refresh, the server goes back to **Needs sign-in**.
+- **Refresh.** A token is refreshed shortly before it expires, and when the
+  server stops taking it, also in the middle of a long task: a bot reaches a
+  server you signed in to through OpenMausBot, which adds the token to each
+  call. The AI engine never gets the token itself. If the server refuses the
+  refresh, the server goes back to **Needs sign-in**. A sign-in that came
+  without a refresh token goes to the engine as it is and works until it
+  ends; then sign in again.
 
 #### Signing in from another computer
 
@@ -438,6 +443,21 @@ server's row in Settings says who it is off for, and it is tried again on its
 own every half hour (one that started is checked again every six hours). The
 checks are kept in `<data>/mcp-health.json`.
 
+A URL server whose address takes no connection (refused, no such host, or no
+answer) is left out too, so messages don't wait about 20 seconds for it. MausBot
+finds out with its own connection, tried twice over about three seconds when it
+starts, when the server is added or changed, and when a bot's AI reports that it
+did not connect or you stop a reply. Only a TCP connection is opened: no request
+or key goes out. Each message tries the address again for up to 0.3 seconds, so
+the server is back in the next message after it answers. You hear about it once,
+in one line for all such servers, and the bot knows the tool can't be reached. A
+server that accepts the connection stays in, however slow it is. This is only
+for bots on Codex, Pi and API models, whose URL servers MausBot connects to
+itself. Bots on Claude and other AIs keep the server as before, since their AI may
+have its own way there. So do bots that run boxed, or whose AI has an HTTP proxy
+set or runs that server from its own settings, and servers each person connects
+themselves on a team.
+
 ### Servers with hundreds of tools
 
 Some servers offer more tools than a model can usefully read at once: Whop's
@@ -492,6 +512,9 @@ through the box's credential broker, and so does Test (docs/bot-box.md). Some se
 engines' own MCP clients add such fields: a bot connecting by itself got "Tool
 not found" for every tool of a server that passed Test. Claude Code still
 connects by itself, since its handshake has only fields the MCP spec defines.
+Its calls and the connector's to a server you signed in to pass through
+OpenMausBot's own address, where the sign-in is added and renewed (see
+Refresh above).
 
 Through the connector, a server's own error for a call (a missing argument,
 an unknown id) reaches the bot with its code and words, so it can fix the
@@ -499,9 +522,9 @@ call; the server's address and header values are removed from it first, and
 connection failures stay generic. A tool call may take as long as the
 engine allows (the connector adds no deadline of its own, except for the
 tool search used by bots that cannot search tools themselves, two minutes).
-An HTTP 401 tells the bot to send the message again (a sign-in is refreshed
-when a message starts) and, if that fails, to sign in again or check the
-server's header values in Plugins → MCP servers.
+After an HTTP 401 a sign-in is renewed and the call sent once more. If the
+server refuses that one too, or refuses a key, the bot is told to sign in
+again or to check the server's header values in Plugins → MCP servers.
 
 ### Which bot made a call, on a server that runs on a lent computer
 
@@ -685,7 +708,9 @@ engine can mount custom MCP servers gets the enabled tools on its next task.
   (Node's own env-proxy switch stays off, `NODE_USE_ENV_PROXY=0`, since
   Node 24's fetch hangs on a plain http request sent through it); loopback
   and `NO_PROXY` hosts are reached directly. Proxies set only in macOS
-  System Settings are not read.
+  System Settings are not read. A server you signed in to is reached the way
+  its sign-in was: through `HTTPS_PROXY` where OpenMausBot itself runs with
+  `NODE_USE_ENV_PROXY=1`, directly otherwise.
 - **Testing is bounded.** A command is stopped after the handshake (or eight
   seconds), its output is capped, and its stderr is never sent to the UI. It
   inherits none of OpenMausBot's workspace or provider credentials; only the

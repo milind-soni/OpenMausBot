@@ -1,7 +1,7 @@
 // Server: --url, --port, OPENMAUSBOT_URL or OMB_PORT, else the desktop ports. A credential never travels while a server
 // is being looked for; it comes from OPENMAUSBOT_TOKEN or --token-file only (a command line leaks).
-import { readFileSync } from "node:fs";
-
+import { tokenInEnv, tokenInFile } from "../given-token.ts";
+import { DISCOVERY_PORTS } from "../listen-url.ts";
 import { EXIT, flag, HeadlessError, usageError, type Flags } from "./args.ts";
 import { BOT_SHELL_HINT } from "./bot-shell.ts";
 import type { SavedServers } from "./saved-servers.ts";
@@ -20,8 +20,6 @@ export interface ClientDeps {
   /** What `openmausbot login` saved; absent in a bot's shell, which never uses the person's sign-in. */
   saved?: SavedServers;
 }
-
-const DISCOVERY_PORTS = [8799, 18799, 28799];
 
 let mcpModule: Promise<McpModule> | undefined;
 
@@ -51,17 +49,9 @@ export interface HeadlessClient {
 /** Never printed. */
 export function readToken(flags: Flags, env: NodeJS.ProcessEnv): string | undefined {
   const file = flag(flags, "token-file");
-  if (file !== undefined) {
-    let token: string;
-    try {
-      token = readFileSync(file, "utf8").trim();
-    } catch (error) {
-      throw usageError(`--token-file ${file} could not be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
-    }
-    if (!token) throw usageError(`--token-file ${file} is empty`);
-    return token;
-  }
-  return env.OPENMAUSBOT_TOKEN?.trim() || undefined;
+  const given = file === undefined ? tokenInEnv(env) : tokenInFile(file);
+  if (given && "problem" in given) throw usageError(given.problem);
+  return given?.token;
 }
 
 export function namedServer(flags: Flags, env: NodeJS.ProcessEnv): { url: string } | { port: string } | undefined {

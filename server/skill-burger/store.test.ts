@@ -8,7 +8,10 @@ import { burgerSource } from "../../shared/skill-burger/saved.ts";
 import { DATA_DIR } from "../config.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillListed, workflowSkillsPrompt } from "./store.ts";
+import {
+  findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removedWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill,
+  saverOf, workflowSkillListed, workflowSkillsPrompt,
+} from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -140,4 +143,14 @@ it("saving the same run again from the same bot gives back the burger it already
   const again = saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
   expect(again).toEqual(first);
   expect(listWorkflowSkills(root)).toHaveLength(1);
+});
+
+it("keeps what a removal took away for a day, and nothing of a removal it refused", () => {
+  const { root, bot, botIds } = fixture();
+  saveWorkflowSkill({ workflow, name: "sales-email", origin: bot, savedBy: "ada@acme.test", botIds, root });
+  expect(removeWorkflowSkill("sales-email", "0".repeat(64), root)).toEqual({ stale: true });
+  expect(removedWorkflowSkill("sales-email", root)).toBeNull();
+  expect(removeWorkflowSkill("sales-email", undefined, root)).toEqual({ removed: true });
+  expect(removedWorkflowSkill("sales-email", root)).toMatchObject({ workflow, botId: bot, saver: "ada@acme.test" });
+  expect(removedWorkflowSkill("sales-email", root, Date.now() + 25 * 60 * 60_000)).toBeNull();
 });

@@ -24,7 +24,7 @@ export interface SuggestedReplyDeps {
   messages(threadId: string): readonly SuggestionRow[];
   busy(botId: string, threadId: string): boolean;
   /** The bot's own engine on its smallest model, or null when it has none. */
-  writer(botId: string): { generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<string> } | null;
+  writer(botId: string, auth: RequestAuth): { generateText(prompt: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<string> } | null;
 }
 
 const body = z.object({ botId: z.string().min(1).max(200), threadId: z.string().min(1).max(200), after: z.string().min(1).max(200), count: z.number().int().min(1).max(SUGGESTION_MAX_COUNT).optional() }).strict();
@@ -60,7 +60,7 @@ export function createSuggestedReplyRoutes(deps: SuggestedReplyDeps): RouteHandl
     };
     if (!deps.enabled()) return json(res, 200, { text: null, texts: [], off: true });
     const exchange = current();
-    const writer = exchange ? deps.writer(botId) : null;
+    const writer = exchange ? deps.writer(botId, auth) : null;
     if (!exchange || !writer) return json(res, 200, { text: null, texts: [] });
     // One in flight per thread and size: a phone asking for three must not cancel the computer's one-line ask.
     const key = `${threadId}\u001f${count}`;

@@ -172,12 +172,14 @@ export async function synthesize(text: string, voiceId: string, key: string, sig
   return { bytes, mime: "audio/wav" };
 }
 
+export const tooLong = () => new DeepSeekSpeechError(`DeepSeek hears at most ${ASR_MAX_SECONDS} seconds at once.`, 413);
+
 export async function transcribe(audio: Uint8Array, key: string, signal?: AbortSignal): Promise<string> {
   if (!key) throw new DeepSeekSpeechError("Add a DeepSeek API key in Settings → AI → Other services to dictate with DeepSeek.", 409);
   if (audio.byteLength > ASR_MAX_BYTES) throw new DeepSeekSpeechError("DeepSeek hears at most 8 MiB of audio at once.", 413);
   const wav = readWav(audio);
   if (!wav || wav.format !== 1 || wav.bitsPerSample !== 16) throw new DeepSeekSpeechError("DeepSeek needs a 16-bit PCM WAV recording.", 400);
-  if (wav.seconds > ASR_MAX_SECONDS) throw new DeepSeekSpeechError(`DeepSeek hears at most ${ASR_MAX_SECONDS} seconds at once.`, 413);
+  if (wav.seconds > ASR_MAX_SECONDS) throw tooLong();
   const form = new FormData();
   form.append("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: "audio/wav" }), "speech.wav");
   const response = await request("/tools/asr", {

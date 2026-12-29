@@ -32,7 +32,7 @@ import { roomThreadSummaries } from "../message-db-thread-summaries.ts";
 import type { RoomThreadCloser, RoomThreadOwner, RoomThreadSummariesResponse } from "../../shared/room-threads.ts";
 import { messageTextRefusal } from "../message-text.ts";
 import { prepareRoomPointed, roomPickBots, type RoomPick } from "../room-pointed.ts";
-import { refusalBody } from "../user-errors.ts";
+import { refusalBody, userError } from "../user-errors.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { personOf, pressedTarget, promptWithReply, type PersonName } from "../replies.ts";
 import { clientGroupPatchViolation, fromPairedDevice, pairedDeviceGroupPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
@@ -42,7 +42,7 @@ import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId, parseStopId, sendFingerprint, StopReceipts, taskCreationKey, type SendSequencer } from "../send-idempotency.ts";
 import type { SkillReview } from "../skill-review.ts";
 import { assertWithinBudget } from "../spend.ts";
-import { mentionedBots, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
+import { mentionedBots, toWireGroupTask, type BotRecord, type GroupRecord, type GroupTaskPatch, type Message, type Store } from "../store.ts";
 import { roomLeadId, steerMeantForSpeaker } from "../room-steer-addressee.ts";
 import type { ThreadStarters } from "../thread-starters.ts";
 import { extractSteerImages } from "../turn-images.ts";
@@ -55,6 +55,7 @@ import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { MeetingLineHandlers } from "./room-meeting.ts";
 import { parseMeetingCutOff } from "../../shared/meeting-cut-off.ts";
+import { MAX_READ_THREADS } from "../../shared/read-threads.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
@@ -63,7 +64,7 @@ export type MessagePage = { messages: Array<Message | Record<string, unknown>>; 
 
 export interface ChannelRouteDeps extends MeetingLineHandlers {
   pairedDesktop?: boolean;
-  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
+  admitSpeech?: import("./speech-approvals.ts").AdmitSpeech; ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   sessionLive?(sessionId: string): boolean;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
@@ -104,11 +105,13 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
+  prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this room (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   /** A Team Cloud: marks the room read or unread for this person alone and answers the room as they see it; null where a
    * room is read once for everyone. */
   personMarkRoom?(auth: RequestAuth, room: GroupRecord, unread: boolean, threadId?: string): WireGroup | null;
+  /** A Team Cloud: who may manage the group they made. */ groupMakers?: Pick<import("../host/group-makers.ts").GroupMakers, "manages" | "patchRefusal" | "othersGroup">;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
   /** Whether this person may read the conversation; a room's threads all show where nobody's reading is narrowed. */
@@ -144,8 +147,6 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
 }
 
 const createGroupTaskRequestSchema = z.object({ title: z.string().optional(), activate: z.boolean().optional() });
-/** The most threads one read request may name. */
-const MAX_READ_THREADS = 500;
 
 type StopAnswer = { status: 200 | 403 | 409; body: { ok: true } | { error: string; code?: "stop_not_yours" } };
 
@@ -204,7 +205,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
-        return json(res, 200, { group: own(groupWithThread(group)), task: existing } satisfies RoomTaskCreateResponse);
+        return json(res, 200, { group: own(groupWithThread(group)), task: toWireGroupTask(existing) } satisfies RoomTaskCreateResponse);
       }
       const restarting = deps.restarting?.();
       if (restarting) return json(res, 409, { error: restarting, code: "restarting" });
@@ -222,7 +223,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const archived = url.searchParams.get("archived") === "1";
       const threadIds = (group.tasks ?? [{ threadId: group.threadId, archivedAt: undefined }]).filter((task) => (archived || task.archivedAt === undefined) && (deps.threadShown?.(auth, task.threadId) ?? true))
         .map((task) => task.threadId);
-      return json(res, 200, { threads: roomThreadSummaries(threadIds) } satisfies RoomThreadSummariesResponse);
+      return json(res, 200, { threads: roomThreadSummaries(threadIds, url.searchParams.get("spoken") === "1") } satisfies RoomThreadSummariesResponse);
     }
 
     m = path.match(/^\/api\/groups\/([\w-]+)\/tasks\/delete$/);
@@ -290,13 +291,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported channel thread setting" });
       const existing = store.groupTaskByThread(group.id, m[2]);
       if (!existing || (deps.threadShown && !deps.threadShown(auth, m[2]))) return json(res, 404, { error: "no such channel task" });
-      const pinning = body.pinned !== undefined;
-      const renaming = body.title !== undefined;
+      const pinning = body.pinned !== undefined, renaming = body.title !== undefined;
       const limiting = Object.prototype.hasOwnProperty.call(body, "turnTimeoutMinutes");
-      const archiving = body.archivedAt !== undefined;
-      const closing = body.closed !== undefined;
-      const owning = Object.prototype.hasOwnProperty.call(body, "owner");
-      const pinningMessage = Object.prototype.hasOwnProperty.call(body, "pinnedMessageId");
+      const archiving = body.archivedAt !== undefined, closing = body.closed !== undefined;
+      const owning = Object.hasOwn(body, "owner"), pinningMessage = Object.hasOwn(body, "pinnedMessageId");
       if (!pinning && !renaming && !limiting && !archiving && !closing && !owning && !pinningMessage) return json(res, 400, { error: "unsupported channel thread setting" });
       if (closing && typeof body.closed !== "boolean") return json(res, 400, { error: "closed must be true or false" });
       if (pinning && typeof body.pinned !== "boolean") return json(res, 400, { error: "pinned must be a boolean" });
@@ -344,10 +342,12 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ...(owning ? { owner: resolvedOwner } : {}),
       };
       const before = { ...(existing.owner ? { owner: existing.owner } : {}), ...(existing.closedAt !== undefined ? { closedAt: existing.closedAt } : {}) };
-      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
+      const markRead = typeof patch.archivedAt === "number" && existing.archivedAt === undefined && deps.prepareArchiveRead?.(auth, m[2]);
+      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], markRead ? { ...patch, archiveReadId: markRead.archiveReadId } : patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
+      if (markRead) markRead();
       if (Object.keys(patch).length) deps.threadChanged?.(messageSender(auth), m[2], before, { ...(task.owner ? { owner: task.owner } : {}), ...(task.closedAt !== undefined ? { closedAt: task.closedAt } : {}) });
-      return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
+      return json(res, 200, { task: toWireGroupTask(task) } satisfies RoomTaskUpdateResponse);
     }
     if (m && method === "DELETE") {
       const group = store.group(m[1]);
@@ -362,17 +362,19 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
 
     m = path.match(/^\/api\/groups\/([\w-]+)$/);
     if (m && method === "PATCH") {
+      const makers = deps.groupMakers?.manages(auth, store.group(m[1])) ? deps.groupMakers : undefined;
       const body = await readBody(req);
-      if (auth.kind === "session" && !auth.scopes.includes("admin")) {
+      const refused = makers?.patchRefusal(auth, store.group(m[1]), body);
+      if (refused) return json(res, refused.status, refused.body);
+      if (!makers && auth.kind === "session" && !auth.scopes.includes("admin")) {
         const field = clientGroupPatchViolation(body);
         if (field) return json(res, 403, { error: `forbidden: this session may rename or mark a room, not change "${field}" (needs the admin scope)` });
       }
       const pairedField = fromPairedDevice(req, auth) ? pairedDeviceGroupPatchViolation(body) : null;
       if (pairedField) return json(res, 403, { error: `"${pairedField}" is changed on your computer` });
       const renamed = store.group(m[1]);
-      if (renamed && body && typeof body === "object" &&
-        ((body.name !== undefined && body.name !== renamed.name) || (body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "")))) {
-        const notYours = cloudThreadRefusal(auth, renamed.threadId);
+      if (!makers && renamed && body && typeof body === "object" && ((body.name !== undefined && body.name !== renamed.name) || (body.bulletin !== undefined && body.bulletin !== (renamed.bulletin ?? "")))) {
+        const notYours = cloudThreadRefusal(auth, renamed.threadId) ?? deps.groupMakers?.othersGroup(auth, renamed);
         if (notYours) return json(res, 403, { error: notYours });
       }
       if (deps.personMarkRoom && auth.kind === "session" && renamed && typeof body?.unread === "boolean") {
@@ -445,13 +447,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     m = path.match(/^\/api\/groups\/([\w-]+)$/);
     if (m && method === "DELETE") {
       const group = store.group(m[1]);
-      if (!group) return json(res, 404, { error: "no such room" });
-      if (phoneSecretSubmissions.hasGroup(group.id)) {
-        return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
-      }
-      if (groupIsWorking(group)) {
-        return json(res, 409, { error: "this channel is working — stop that turn first" });
-      }
+      if (!group) return json(res, 404, { error: "no such channel" });
+      if (!auth.scopes.includes("admin") && !deps.groupMakers?.manages(auth, group)) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
+      if (phoneSecretSubmissions.hasGroup(group.id)) return json(res, 409, userError("serverError.group.savingCredential"));
+      if (groupIsWorking(group)) return json(res, 409, userError("serverError.group.deleteBusy"));
       const threadIds = new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
       const stagedSkillCleanups = [...threadIds].flatMap(stagedSkillCleanupsForThread);
       for (const threadId of threadIds) {
@@ -513,11 +512,6 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const meetingId: string | undefined = body.meetingId;
       const threadId = body.threadId ?? group.threadId;
       const trigger = usageTriggerFor(auth);
-      try {
-        assertWithinBudget(cfg, DATA_DIR);
-      } catch (error) {
-        return json(res, 409, { error: error instanceof Error ? error.message : String(error), code: "spend_cap" });
-      }
       const ownsThread = group.dm
         ? group.threadId === threadId
         : Boolean(store.groupTaskByThread(group.id, threadId));
@@ -592,9 +586,14 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
               throw Object.assign(new Error("this message reached the running turn but could not be recorded; review the result before sending it again"), { status: 409 });
             }
           }
+          try {
+            assertWithinBudget(cfg, DATA_DIR);
+          } catch (error) {
+            return { code: "spend_cap", error: error instanceof Error ? error.message : String(error) };
+          }
           const current = store.group(group.id);
           if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          const refusal = target && checkRoomSpeech(deps, auth, current, target, body, req.aborted || res.destroyed);
+          const refusal = target && checkRoomSpeech(deps, { auth, req, res }, current, target, body);
           if (refusal) return refusal;
           const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
           if (!ownsTarget) {

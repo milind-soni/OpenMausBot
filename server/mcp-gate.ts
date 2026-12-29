@@ -12,12 +12,14 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarg
 import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
 import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured } from "./mcp-trim.ts";
+import { joinPrivateValue, readPrivateConfig } from "./mcp-private-config.ts";
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, TOOL_LIMIT_ENV, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
+import { fileStart } from "./mcp-inline-start.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
 import { createBuiltinUpstream, matchBuiltinUpstream, type GateUpstream } from "./mcp-gate-builtin.ts";
 import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
@@ -30,12 +32,12 @@ function gateEnvironment(): NodeJS.ProcessEnv {
   try {
     const key = process.argv[3];
     if (process.argv.length !== 4 || process.argv[2] !== "--config-env" || !key || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(key)) throw new Error();
-    const value = JSON.parse(process.env[key] ?? "");
+    const value = readPrivateConfig(process.env[key]) as Record<string, unknown> | null;
     if (!value || typeof value !== "object" || Array.isArray(value)
       || !["OMB_GATE_NAME", "OMB_GATE_UPSTREAM"].every(name => typeof value[name] === "string")
       || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_SEARCH !== "string")
       || !Object.entries(value).every(([name, setting]) => GATE_ENV_KEYS.includes(name) && typeof setting === "string")) throw new Error();
-    return value;
+    return value as Record<string, string>;
   } catch {
     process.stderr.write("mcp-gate: invalid private configuration\n"); process.exit(1);
   }
@@ -96,7 +98,7 @@ interface Upstream {
 function upstreamSpec(): Upstream {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(gateEnv.OMB_GATE_UPSTREAM ?? "");
+    parsed = JSON.parse(joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM"));
   } catch {
     fail("OMB_GATE_UPSTREAM is not valid JSON");
   }
@@ -260,17 +262,35 @@ async function createChildUpstream(
   env: NodeJS.ProcessEnv,
   options: { name: string; onLine(line: string): void; onExit(code: number): void },
 ): Promise<GateUpstream> {
-  // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
-  const resolved = resolveCliSpawn(target.command, target.args ?? []);
+  const start = fileStart({ command: target.command, args: target.args ?? [] });
   // Exit listeners cannot wait for an import. Load Windows tree cleanup before starting the child.
   const killCliTree = process.platform === "win32" ? (await import("./procs.ts")).killCliTree : undefined;
-  const child = spawn(resolved.command, resolved.args, {
-    stdio: ["pipe", "pipe", "pipe"],
-    env,
-    shell: false,
-    // a console app spawned from the desktop shell flashes a window otherwise
-    ...(process.platform === "win32" ? { windowsHide: true } : {}),
-  });
+  const launch = (args: string[]) => {
+    // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
+    const resolved = resolveCliSpawn(target.command, args);
+    const started = spawn(resolved.command, resolved.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env,
+      shell: false,
+      // a console app spawned from the desktop shell flashes a window otherwise
+      ...(process.platform === "win32" ? { windowsHide: true } : {}),
+    });
+    started.on("error", (error) => {
+      start?.remove();
+      process.stderr.write(`mcp-gate(${options.name}): could not start ${resolved.command}: ${String(error)}\n`);
+      options.onExit(1);
+    });
+    started.stderr.pipe(process.stderr);
+    readStdioLines(started.stdout, (line) => {
+      if (unread && !start?.waiting()) unread = undefined;
+      options.onLine(line);
+    });
+    return started;
+  };
+  /** What a server started from its file was sent before it is known to run, for the second start if it never does. */
+  let unread: string[] | undefined = start ? [] : undefined;
+  let ended = false;
+  let child = launch(start?.args ?? target.args ?? []);
 
   // The real server must not outlive its gate: a launcher (npx, a shell) does not pass a signal on to what it started, so
   // each process below the gate is signalled itself. On Windows only taskkill /T reaps a tree.
@@ -285,6 +305,7 @@ async function createChildUpstream(
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => stopping ??= (async () => {
     captureTree();
+    start?.remove();
     if (killCliTree) {
       await killCliTree(child, TREE_STOP_GRACE_MS);
       return;
@@ -294,19 +315,29 @@ async function createChildUpstream(
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   })();
 
-  child.on("error", (error) => {
-    process.stderr.write(`mcp-gate(${options.name}): could not start ${resolved.command}: ${String(error)}\n`);
-    options.onExit(1);
-  });
-  child.stderr.pipe(process.stderr);
-  readStdioLines(child.stdout, options.onLine);
-  child.on("exit", (code, signal) => options.onExit(code ?? (signal ? 1 : 0)));
+  const exited = (code: number | null, signal: NodeJS.Signals | null) => options.onExit(code ?? (signal ? 1 : 0));
+  if (!start) child.on("exit", exited);
+  else {
+    child.stdin.on("error", () => {});
+    child.on("exit", (code, signal) => {
+      const neverRan = start.waiting();
+      start.remove();
+      if (!neverRan || stopping) return exited(code, signal);
+      process.stderr.write(`mcp-gate(${options.name}): the server did not read its program from the file, so it is started as configured\n`);
+      child = launch(target.args ?? []);
+      child.on("exit", exited);
+      for (const line of unread ?? []) child.stdin.write(`${line}\n`);
+      unread = undefined;
+      if (ended) child.stdin.end();
+    });
+  }
 
   return {
-    send(line: string) { child.stdin.write(`${line}\n`); },
-    endInput() { child.stdin.end(); captureTree(); },
+    send(line: string) { unread?.push(line); child.stdin.write(`${line}\n`); },
+    endInput() { ended = true; child.stdin.end(); captureTree(); },
     stop,
     stopSync() {
+      start?.remove();
       if (stopping) return;
       if (killCliTree) void killCliTree(child);
       else {
@@ -425,7 +456,7 @@ function fromClient(line: string) {
 // MCP app's view needs the live handshake, so those always wait for it.
 const front = createListFront({ file: observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
   toClient: (line) => process.stdout.write(`${line}\n`), toServer: fromClient, onListed: () => noteToolsListed(NAME),
-  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: gateEnv.OMB_GATE_UPSTREAM }) });
+  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM") }) });
 function out(line: string): void { front.fromServer(line); }
 
 function fromUpstream(line: string): void {
@@ -568,7 +599,11 @@ const upstream: GateUpstream = builtin
       process.stdin.pause();
     },
   })
-  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit });
+  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit })
+    // node throws some refusals instead of reporting them on the child, such as an argument longer than the system allows.
+    // Its words for a value with a NUL byte quote that value.
+    .catch((error) => fail(error?.code === "ERR_INVALID_ARG_VALUE" ? "could not start the server: its command, arguments or variables have a value no program can be given, such as one with a NUL byte"
+      : `could not start ${spec.command}: ${String(error)}`));
 
 process.on("SIGTERM", () => leave(0));
 process.on("SIGINT", () => leave(0));

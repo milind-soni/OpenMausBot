@@ -60,7 +60,10 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
   const provider = deviceSignInProvider(instance?.driverKind ?? "");
   const base = `/api/instances/${encodeURIComponent(id)}`;
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
 
   const done = useCallback(async (counted = true) => {
     if (counted) engineSignedIn(method === "paste-code" ? "claude" : provider,
@@ -93,8 +96,12 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
     if (place) connectAiStep("sign_in_started", place, { driverKind: instance?.driverKind ?? "" });
     try {
       if (terminal) {
-        await api(`${base}/auth/terminal`, { method: "POST", body: JSON.stringify({}) });
-        return setSlot({ kind: "terminal" });
+        try {
+          await api(`${base}/auth/terminal`, { method: "POST", body: JSON.stringify({}) });
+          return setSlot({ kind: "terminal" });
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 500 || method !== "paste-code") throw error;
+        }
       }
       const { auth }: { auth: DeviceSignInStatus } = await api(`${base}/auth/start`, { method: "POST" });
       if (auth.phase === "succeeded") return void await done();
@@ -244,7 +251,8 @@ export function SignInPill({ pill, instance, name = instance?.displayName ?? "",
   if (slot.kind === "paste") return <PasteSlot name={name} onSubmit={(code) => void submit(code)} />;
   if (slot.kind === "code") return <CodeSlot code={slot.code} />;
   const action = instance && engineReady(instance) ? "use" : pillWay(instance, way);
-  const label = setUp && (action === "install" || action === "dialog") ? t("onboarding.meet.setUp", { name })
+  const label = action === "use" && instance?.driverKind !== "opencodeGo" ? t("onboarding.meet.continueWith", { name })
+    : setUp && (action === "install" || action === "dialog") ? t("onboarding.meet.setUp", { name })
     : action === "install" ? t("onboarding.meet.install", { name })
     : action === "sign-in" ? t("onboarding.meet.signIn", { name })
     : instance ? t("onboarding.meet.connectNamed", { name }) : t("onboarding.meet.connectAi");

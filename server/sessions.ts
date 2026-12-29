@@ -22,6 +22,8 @@ import { INSTALLATION_PATTERN, isInstallation, type SessionEndCode, type Session
 import { EndedSessions, endedSchema, installationGroup, InstallationRemovals, personEmail, removedSchema } from "./session-ends.ts";
 export { ENDED_KEEP_MS, ENDED_MAX } from "./session-ends.ts";
 import { SessionTickets, type TicketPurpose } from "./session-tickets.ts";
+import { generatePairingCode, generatePairingCredential, isPairingCredential } from "./pairing-secret.ts";
+export { generatePairingCode, generatePairingCredential, isPairingCredential } from "./pairing-secret.ts";
 import { isPkceChallenge, pkceChallengeOf, sameText } from "./pkce.ts";
 
 export type Scope = "admin" | "client";
@@ -87,8 +89,9 @@ const sessionSchema = z.object({
   /** A team session the Admin's roster check (cloud-team-roster.ts) last found its member in the team, at this role: it ends
    * within the hour of that, so a browser or app in use stays signed in with no new pairing. */
   vouchedAt: z.number().optional(),
-  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token. */
-  cookieOnly: z.literal(true).optional(),
+  /** A browser sign-in (PairingCode `browser`): accepted only as its browser's cookie, never as a bearer token.
+   * `bearer`: its token was handed over in an answer (a script, a terminal, a phone), not set as a cookie. */
+  cookieOnly: z.literal(true).optional(), bearer: z.literal(true).optional(),
   owner: z.string().max(254).optional(),
   /** A Team Cloud's sign-in for moving one bot in (server/team-move-in.ts): it reaches that bot's move routes only. */
   moveIn: z.string().regex(/^[\w-]{1,128}$/).optional(),
@@ -105,6 +108,10 @@ const sessionSchema = z.object({
    * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
    * home (own-home.ts `guests`). */
   audience: z.enum(["own", "guest"]).optional().catch(undefined),
+  /** Security: opened by a browser, straight into an HttpOnly cookie no other port of its host is sent, with an admin code
+   * asked for by someone who could already be issued a platform tenant's keys (platform/app-admin.ts). Only such a sign-in
+   * changes tenants from the app. */
+  madeOnServer: z.literal(true).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
   pairedAgainAt: z.number().optional(),
   /** The copy of MausBot this session belongs to, from the code it redeemed. */
@@ -171,6 +178,8 @@ export interface PairingCode {
   renewal?: true;
   /** A member's own code (from their email session): the session it opens is that member's, under the live sign-in list. */
   account?: { email: string; userId?: string };
+  /** Asked for by someone who could be issued a platform tenant's keys: see SessionRecord. */
+  madeOnServer?: true;
   /** The one-click page's S256 PKCE challenge: only an exchange that presents its verifier redeems the code. */
   challenge?: string;
 }
@@ -205,29 +214,6 @@ function sameDigest(a: string, b: string): boolean {
   const left = Buffer.from(a, "hex");
   const right = Buffer.from(b, "hex");
   return left.length === right.length && timingSafeEqual(left, right);
-}
-
-/** 12 symbols, rejection-sampled so every symbol is equally likely. */
-export function generatePairingCode(): string {
-  const limit = Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
-  let code = "";
-  while (code.length < PAIRING_CODE_LENGTH) {
-    for (const byte of randomBytes(PAIRING_CODE_LENGTH)) {
-      if (byte >= limit) continue;
-      code += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length];
-      if (code.length === PAIRING_CODE_LENGTH) break;
-    }
-  }
-  return code;
-}
-
-/** 9 + 43 characters: the Android companion checks that length exactly. */
-export function generatePairingCredential(): string {
-  return `${PAIRING_CREDENTIAL_PREFIX}${randomBytes(32).toString("base64url")}`;
-}
-
-export function isPairingCredential(value: string): boolean {
-  return value.startsWith(PAIRING_CREDENTIAL_PREFIX);
 }
 
 /** `listed`: for a session listing, where a copy of MausBot shows by its group key only (never its installation ID). */
@@ -275,8 +261,9 @@ export class SessionRegistry {
   private readonly tickets: SessionTickets;
   private failures: Failures = new Map();
   private codeFailures: Failures = new Map();
-  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
+  private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean | "guarded"; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
+  prepareTeamPairing?: (member: TeamMember) => void;
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
@@ -330,13 +317,16 @@ export class SessionRegistry {
   }
 
   /** Atomic write, owner-only, directory owner-only. */
-  private persist(): void {
+  private persist(sessions = this.sessions): void {
     if (this.closed) throw new Error("Session registry is closed.");
     const dir = dirname(this.options.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const file = { version: 1, sessions: this.sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
+    const file = { version: 1, sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
     writeFileAtomic(this.options.file, JSON.stringify(file, null, 2) + "\n", { mode: 0o600 });
-    this.syncDirectory();
+    try { this.syncDirectory(); } catch (error) {
+      if (sessions === this.sessions) throw error;
+      console.warn("The pairing was saved but directory sync failed.");
+    }
   }
 
   /** Call after HTTP/stream shutdown. Never remove the open marker before the reduced set is saved. */
@@ -427,7 +417,7 @@ export class SessionRegistry {
     }
   }
 
-  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true } = {}): { id: string; code: string; credential: string; expiresAt: number } {
+  openPairing(input: { scopes?: Scope[]; label?: string; ttlMs?: number; tokenTtlMs?: number; browser?: boolean; owner?: string; member?: TeamMember; memberCheckedAt?: number; homeAddress?: string; audience?: ShareAudience; installation?: string; renewal?: true; account?: { email: string; userId?: string }; challenge?: string; restore?: true; madeOnServer?: boolean } = {}): { id: string; code: string; credential: string; expiresAt: number } {
     this.prune();
     const now = this.now();
     this.copyRemoved(input.installation, input.member?.email ?? input.account?.email, input.restore === true && input.renewal !== true);
@@ -446,6 +436,7 @@ export class SessionRegistry {
       ...(input.browser ? { browser: true as const, ...(input.owner ? { owner: input.owner } : {}) } : {}),
       ...(input.member ? { member: input.member, ...(input.memberCheckedAt !== undefined ? { memberCheckedAt: input.memberCheckedAt } : {}) } : {}),
       ...(input.tokenTtlMs !== undefined && !input.browser && !input.member ? { tokenTtlMs: input.tokenTtlMs } : {}),
+      ...(input.madeOnServer ? { madeOnServer: true as const } : {}),
       ...(input.homeAddress ? { homeAddress: input.homeAddress } : {}), ...(input.audience ? { audience: input.audience } : {}),
       ...(isInstallation(input.installation) && !input.browser ? { installation: input.installation, ...(input.renewal ? { renewal: true as const } : {}) } : {}),
       ...(input.challenge && isPkceChallenge(input.challenge) && !input.browser ? { challenge: input.challenge } : {}),
@@ -562,7 +553,7 @@ export class SessionRegistry {
     source: string;
     fallbackLabel?: string;
     attemptId?: string;
-    browser?: boolean;
+    browser?: boolean; /** The caller sets the token as this browser's cookie (`guarded`: one no other port of this host is sent); without it the session is marked `bearer`. */ cookie?: boolean | "guarded";
     userAgent?: string;
     platform?: SessionClientPlatform;
     /** The copy of MausBot presenting the code. A code bound to another installation is a wrong code. */
@@ -579,9 +570,9 @@ export class SessionRegistry {
     if (read.kind === "wrong" && read.problem !== "notACode") return { ok: false, status: 400, code: PAIRING_INPUT_PROBLEM_CODE[read.problem], ...userError(PAIRING_INPUT_PROBLEM_KEY[read.problem]) };
     // A credential is hashed as presented: normalizePairingCode folds 0 to O and 1 to I, which would merge distinct secrets.
     const presented = sha256(read.kind === "credential" ? read.credential : read.kind === "code" ? read.code : normalizePairingCode(input.code));
-    const browser = input.browser === true;
+    const browser = input.browser === true, cookie = input.cookie ?? false;
     const attemptId = typeof input.attemptId === "string" && /^[\w-]{8,64}$/.test(input.attemptId) ? input.attemptId : null;
-    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && sameDigest(r.codeHash, presented)) : undefined;
+    const replay = attemptId ? this.replays.find((r) => r.attemptId === attemptId && r.browser === browser && r.cookie === cookie && sameDigest(r.codeHash, presented)) : undefined;
     if (replay) return replay.result;
     const unnamed = unnamedSource(input.source);
     const lock = unnamed ? { locked: false, retryAfterMs: 0 } : this.lockState(this.codeFailures, input.source);
@@ -598,24 +589,24 @@ export class SessionRegistry {
       else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
       return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     }
-    const [pairing] = this.pairings.splice(index, 1);
+    const pairing = this.pairings[index]!;
     this.codeFailures.delete(input.source);
-    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    if (this.personal(pairing.scopes)) {
+      this.pairings.splice(index, 1);
+      return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    }
     // Security: only a code made for a copy of MausBot, or a pasted one redeemed from MausBot's own origin, makes a MausBot
     // session (an ordinary device never claims a copy's ID), and redeeming never lifts a removal (openPairing's `restore` does).
     const installation = pairing.installation ?? (input.fromExtension === true && !browser && isInstallation(input.installation) ? input.installation : undefined);
     if (installation && this.removals.removed(installation, pairing.member?.email ?? pairing.account?.email)) {
+      this.pairings.splice(index, 1);
       return { ok: false, status: 403, code: "installation_removed", ...userError("serverError.auth.installationRemoved") };
     }
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
     const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
     const deviceKind = inferSessionDeviceKind({
-      browser,
-      userAgent: input.userAgent,
-      platform: input.platform,
-      label,
-      fallbackLabel: input.fallbackLabel,
+      browser, userAgent: input.userAgent, platform: input.platform, label, fallbackLabel: input.fallbackLabel,
     });
     const record: SessionRecord = {
       id: randomUUID(),
@@ -626,32 +617,38 @@ export class SessionRegistry {
       createdAt: now,
       lastSeenAt: now,
       expiresAt: pairing.member ? teamSessionExpiresAt(checkedAt, now + SESSION_TTL_MS) : now + Math.min(pairing.tokenTtlMs ?? SESSION_TTL_MS, SESSION_MAX_AGE_MS),
-      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}),
+      ...(pairing.tokenTtlMs !== undefined ? { token: true as const } : {}), ...(cookie ? {} : { bearer: true as const }),
       ...(pairing.browser ? { cookieOnly: true as const, ...(pairing.owner ? { owner: pairing.owner } : {}) } : {}),
       ...(pairing.member ? { email: pairing.member.email, teamRole: pairing.member.role, membershipAuthority: "team" as const } : {}),
       ...(pairing.member && pairing.memberCheckedAt !== undefined ? { memberCheckedAt: pairing.memberCheckedAt } : {}),
       ...(pairing.homeAddress ? { homeAddress: pairing.homeAddress } : {}), ...(pairing.audience ? { audience: pairing.audience } : {}),
       ...(installation ? { installation } : {}),
+      ...(pairing.madeOnServer && cookie === "guarded" && pairing.scopes.includes("admin") && !installation && !pairing.member && !pairing.account
+        && pairing.tokenTtlMs === undefined && pairing.audience !== "guest" ? { madeOnServer: true as const } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
-    if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
+    if (pairing.member) this.prepareTeamPairing?.(pairing.member);
+    const next = pairing.member && pairing.memberCheckedAt === undefined ? this.memberChecked(pairing.member, now) : this.sessions.slice();
+    next.push(record);
+    this.persist(next);
+    this.pairings.splice(index, 1);
+    for (const [i, session] of this.sessions.entries()) if (session !== next[i]) Object.assign(session, next[i]);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
-    this.persist();
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
-    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
+    if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, cookie, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
   }
 
   /** The Admin vouched for a member just now: the sessions their own codes opened (their phones) live on another hour.
    * One whose role changed since is left to end. */
-  private memberChecked(member: TeamMember, now: number): void {
-    for (const session of this.sessions) {
-      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) continue;
-      session.memberCheckedAt = now;
-      session.expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
-    }
+  private memberChecked(member: TeamMember, now: number): SessionRecord[] {
+    return this.sessions.map(session => {
+      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) return session;
+      const expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
+      return { ...session, memberCheckedAt: now, expiresAt };
+    });
   }
 
   /** The team members the roster check asks about: those with a session used within the last hour (never a script's token

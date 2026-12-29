@@ -1,7 +1,8 @@
 import nativeText from "./native-text.cjs";
 
 // Retain the Windows notification-area identity across app restarts.
-export function createSystemTray({ Tray, Menu, nativeImage, iconPath, getWindow, onQuit, t = nativeText.englishText.t }) {
+/** `chatBubble`: Chat Bubble, a checkbox for the small window that stays on top of other apps. */
+export function createSystemTray({ Tray, Menu, nativeImage, iconPath, getWindow, onQuit, chatBubble = null, t = nativeText.englishText.t }) {
   const tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 }),
     "889af657-21b5-4ec9-b5d0-cb798cbdfd30");
   let hidden = false, lent = false;
@@ -17,6 +18,7 @@ export function createSystemTray({ Tray, Menu, nativeImage, iconPath, getWindow,
   };
   const label = () => lent || tray.setContextMenu(Menu.buildFromTemplate([
     { label: t("native.tray.open"), click: show },
+    ...(chatBubble ? [{ id: "chat-bubble", label: t("native.menu.chatBubble"), type: "checkbox", checked: chatBubble.checked(), click: () => chatBubble.onToggle(!chatBubble.checked()) }] : []),
     { type: "separator" },
     { label: t("native.tray.quit"), click: onQuit },
   ]));

@@ -6,6 +6,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
+import { messageFileDisposition } from "../message-file.ts";
+import { LONG_TEXT } from "../testing/slow-stream.ts";
 import { createPlaceProxy, frameForBot, listenPlacePort, parsePlaceSession, placedPath, placedRequest, relayFrames, type PlaceProxy } from "./place-proxy.ts";
 
 const TOKEN = "omb_sess_test-token-0123456789";
@@ -224,6 +226,19 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
 });
 
 describe("the bot's live stream", () => {
+  it("passes every frame on to a page slower than My Cloud, long text outside ASCII included", async () => {
+    const count = 150;
+    streamTo = (res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (let id = 0; id < count; id++) res.write(`id: s:${id}\ndata: ${JSON.stringify({ kind: "message", threadId: "t1", message: { id: `m${id}`, role: "bot", kind: "text", text: LONG_TEXT } })}\n\n`);
+      res.end();
+    };
+    const answer = await ask("/api/places/cloud/events?bot=cloud%3Ascout", { signal: AbortSignal.timeout(20_000) });
+    await new Promise((done) => setTimeout(done, 1_000)); // the page is busy, and the sockets between them fill up
+    const text = await answer.text();
+    expect([...text.matchAll(/^id: s:(\d+)$/gm)].map((match) => Number(match[1]))).toEqual(Array.from({ length: count }, (_, id) => id));
+  }, 30_000);
+
   it("passes each of the bot's frames on as it arrives, in the page's ids, and nothing of My Cloud's other bots", async () => {
     let more!: () => void;
     const later = new Promise<void>((done) => { more = done; });
@@ -361,6 +376,21 @@ describe("what the fix round closed", () => {
       expect(headers.get("x-content-type-options"), type).toBe("nosniff");
       expect(headers.get("content-security-policy"), type).toBe("sandbox; default-src 'none'");
     }
+  });
+
+  it("keeps the name of a file My Cloud serves when it is outside ASCII, and nothing else from its header", async () => {
+    const disposition = async (upstream: string) => {
+      answerWith = (_req, res) => void res.writeHead(200, { "content-type": "application/pdf", "content-disposition": upstream }).end("%PDF");
+      const answer = await ask("/api/threads/cloud%3At1/messages/m1/file", { method: "POST", body: JSON.stringify({ path: "/data/x" }) });
+      await answer.arrayBuffer();
+      return answer.headers.get("content-disposition");
+    };
+    for (const name of ["売上報告.pdf", "Résumé (final).pdf"]) expect(await disposition(messageFileDisposition(name)), name).toBe(messageFileDisposition(name));
+    for (const broken of ["a b<c>.pdf", "bad%ZZ.pdf", "bad%FF.pdf"]) expect(await disposition(`attachment; filename="x.pdf"; filename*=UTF-8''${broken}`), broken).toBe("attachment; filename=\"x.pdf\"");
+    // A name that spells a header parameter is still only a name.
+    const posing = "report; filename*=UTF-8''evil.exe; x.pdf";
+    expect(await disposition(messageFileDisposition(posing))).toBe("attachment; filename=\"report\"; filename*=UTF-8''report%3B%20filename%2A%3DUTF-8%27%27evil.exe%3B%20x.pdf");
+    expect(await disposition(`attachment; filename="${posing}"`)).not.toContain("evil.exe;");
   });
 
   it("answers neither a paired phone nor a shared server's loopback, and a header My Cloud's token can't match is a plain refusal", async () => {

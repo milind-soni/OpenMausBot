@@ -13,6 +13,11 @@ const CONTEXT_REFUSALS: ReadonlySet<unknown> = new Set(["context_length_exceeded
 /** Strata's chat-completions refusal is a plain 400 whose counts live in the message text
  * ("request exceeds the context window: prompt (N tokens) leaves no room to answer in the context (M); …"). */
 const STRATA_CONTEXT_WINDOW = /request exceeds the context window/i;
+/** vLLM, OpenRouter and DeepSeek name the window only in the message of a generic 400. vLLM's "maximum context length is N
+ * tokens and your request has …" is about the max_tokens the person set instead. */
+const WINDOW_EXCEEDED = /\bmaximum context length is (\d+) tokens\. However, (?:you requested|your prompt contains)\b/i;
+/** What the same sentence counted: the prompt, or the prompt with the room asked for the answer. "At least N" is no count. */
+const WINDOW_ASKED = /\byour prompt contains (\d+)|\byou requested (?:about )?(\d+) tokens/i;
 const STRATA_PROMPT_TOKENS = /prompt \((\d+) tokens\)/;
 const STRATA_CONTEXT_TOKENS = /in the context \((\d+)\)/;
 
@@ -36,25 +41,26 @@ export function refusesRequestSize(status: number, body: string): boolean {
   if (status !== 400) return false;
   const error = bodyError(body);
   if (error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type)) return true;
+  if (WINDOW_EXCEEDED.test(bodyMessage(body))) return true;
   // Strata: same 400, but the type is the generic one and only the message names the window.
   return error?.type === "invalid_request_error" && STRATA_CONTEXT_WINDOW.test(bodyMessage(body));
 }
 
-/** The window a refused request was counted against: llama.cpp's n_ctx, its context per slot; Strata's message text. */
+/** The window a refused request was counted against: llama.cpp's n_ctx, its context per slot; the others' message text. */
 export function refusedWindow(body: string): number | undefined {
   const field = bodyError(body)?.n_ctx;
   if (typeof field === "number" && Number.isSafeInteger(field) && field > 0) return field;
-  const text = STRATA_CONTEXT_TOKENS.exec(bodyMessage(body))?.[1];
+  const message = bodyMessage(body), text = STRATA_CONTEXT_TOKENS.exec(message)?.[1] ?? WINDOW_EXCEEDED.exec(message)?.[1];
   const window = text === undefined ? undefined : Number(text);
   return typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : undefined;
 }
 
 /** The share of a refused request that fits the window its provider counted (llama.cpp's n_ctx of n_prompt_tokens;
- * Strata's message counts). */
+ * the others' message counts). */
 export function shareThatFits(body: string): number | undefined {
   const window = refusedWindow(body), field = bodyError(body)?.n_prompt_tokens;
-  const match = typeof field === "number" ? undefined : STRATA_PROMPT_TOKENS.exec(bodyMessage(body));
-  const prompt = typeof field === "number" ? field : match?.[1] === undefined ? undefined : Number(match[1]);
+  const asked = WINDOW_ASKED.exec(bodyMessage(body)), counted = STRATA_PROMPT_TOKENS.exec(bodyMessage(body))?.[1] ?? asked?.[1] ?? asked?.[2];
+  const prompt = typeof field === "number" ? field : counted === undefined ? undefined : Number(counted);
   if (window === undefined || typeof prompt !== "number" || prompt < window) return undefined;
   return window / prompt * WINDOW_FILLED_BY_RESEND;
 }

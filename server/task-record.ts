@@ -24,8 +24,33 @@ export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routine
 
 export function reopenForAsk(bot: BotRecord, task: TaskRecord, at: number): void {
   delete task.archivedAt;
+  delete task.archiveReadId;
   delete task.closedBy;
   task.askedAt = at;
+  bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
+}
+
+export function clearSurfaces(tasks: readonly TaskRecord[]): void {
+  for (const task of tasks) {
+    task.surface = undefined;
+    task.surfaceSource = undefined;
+  }
+}
+
+export function titleFromFirstMessage(task: TaskRecord, title: string): void {
+  task.title = title;
+  Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
+}
+
+export type ReadCursor = Pick<TaskRecord, "lastReadMessageId">;
+
+/** Reading a conversation also ends the mark a person made to keep it unread. */
+export function readUpTo(bot: BotRecord, tasks: readonly TaskRecord[], cursors: ReadonlyMap<string, ReadCursor>): void {
+  for (const task of tasks) {
+    Object.assign(task, cursors.get(task.threadId));
+    task.unread = false;
+    delete task.heldUnread;
+  }
   bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
 }
 
@@ -54,12 +79,13 @@ export type NewThreadLevel = "ask" | "full" | { from: ApprovalMode };
 const levelFrom = (bot: BotRecord, mode: ApprovalMode) => ({ approvalMode: mode, autoApprove: mode === "auto", alwaysAllow: [...(bot.alwaysAllow ?? [])] });
 
 export function buildTask(bot: BotRecord, title?: string, projectId?: string, openedBy?: TaskOpenedBy,
-  approvalMode?: NewThreadLevel, modelSelection?: ModelSelection, cwd?: string | null, creationKey?: string): TaskRecord {
+  approvalMode?: NewThreadLevel, modelSelection?: ModelSelection, cwd?: string | null, creationKey?: string, replacementApplied = false): TaskRecord {
   return {
     ...newTaskIdentity(threadTitleFrom(title), creationKey),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(projectId ? { projectId } : {}),
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),
+    ...(replacementApplied && modelSelection ? { replacementApplied: structuredClone(modelSelection) } : {}),
     resumeCursors: {},
     ...(modelSelection && !sameModelSelection(modelSelection, bot.modelSelection) ? { modelSelection: structuredClone(modelSelection) } : {}),
     ...(typeof approvalMode === "string" ? { approvalMode, autoApprove: false, alwaysAllow: [] } : approvalMode ? levelFrom(bot, approvalMode.from) : botLevel(bot)),
