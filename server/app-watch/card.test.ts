@@ -94,7 +94,7 @@ describe("the roundup card", () => {
 
   it("says when it was a busy day, and when they need the person now", () => {
     const { card, summary } = roundupCard({ app: "Gmail", lines: lines.slice(0, 4), count: 4, busy: true, urgent: true });
-    expect(summary).toBe("In your Gmail, this can't wait until morning");
+    expect(summary).toBe("Important in your Gmail");
     expect(captions(stored(card))).toEqual(["It was a busy day, so I didn't look closely at each of these."]);
   });
 });

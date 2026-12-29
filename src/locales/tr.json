@@ -14651,7 +14651,7 @@
   "suggestion.card.first": "Yararlı bir şey fark ettiğimde haber vereceğim. Ne sıklıkta olacağını Ayarlar'dan değiştirebilirsiniz.",
   "server.suggestions.stopped": "Son öneriler kullanılmadığı için öneri sunmayı bıraktım. Ayarlar'dan yeniden açabilirsiniz.",
   "watch.card.new": "{app} içinde yeni",
-  "watch.card.urgent": "{app} içindeki bu konu sabaha kadar bekleyemez",
+  "watch.card.urgent": "{app} içinde önemli",
   "watch.card.more": "ve {count} tane daha",
   "watch.card.busy": "Yoğun bir gündü, bu yüzden her birine ayrıntılı bakmadım.",
   "watch.card.noAnswerToday": "Bugün yazabileceğim kadarını yazdım, bu yüzden yanıt hazırlamadım.",

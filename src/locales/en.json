@@ -16070,7 +16070,7 @@
   "resultTemplate.total": "Total",
   "resultTemplate.try": "Try sample",
   "watch.card.new": "New in your {app}",
-  "watch.card.urgent": "In your {app}, this can't wait until morning",
+  "watch.card.urgent": "Important in your {app}",
   "watch.card.more": "and {count} more",
   "watch.card.busy": "It was a busy day, so I didn't look closely at each of these.",
   "watch.card.noAnswerToday": "I've written all I can for today, so I prepared no answer.",

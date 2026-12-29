@@ -8155,7 +8155,7 @@
   "suggestion.card.first": "Tôi sẽ lên tiếng khi thấy điều gì hữu ích. Bạn có thể đổi tần suất trong Cài đặt.",
   "server.suggestions.stopped": "Tôi đã ngừng đưa ra gợi ý vì những gợi ý gần đây không được dùng đến. Bạn có thể bật lại trong Cài đặt.",
   "watch.card.new": "Mới trong {app} của bạn",
-  "watch.card.urgent": "Trong {app} của bạn, việc này không thể đợi đến sáng",
+  "watch.card.urgent": "Quan trọng trong {app} của bạn",
   "watch.card.more": "và {count} mục nữa",
   "watch.card.busy": "Hôm nay khá bận nên tôi chưa xem kỹ từng mục.",
   "watch.card.noAnswerToday": "Hôm nay tôi đã viết hết mức có thể nên không soạn sẵn câu trả lời.",

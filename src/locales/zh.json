@@ -14159,7 +14159,7 @@
   "suggestion.card.first": "发现有用的事情时，我会告诉你。你可以在「设置」中调整频率。",
   "server.suggestions.stopped": "最近的建议没有被采用，所以我不再提供建议。你可以在「设置」中重新开启。",
   "watch.card.new": "你的 {app} 有新内容",
-  "watch.card.urgent": "你的 {app} 中有事等不到早上",
+  "watch.card.urgent": "你的 {app} 有重要内容",
   "watch.card.more": "还有 {count} 条",
   "watch.card.busy": "今天内容较多，所以没有逐条仔细看。",
   "watch.card.noAnswerToday": "我今天能写的已用完，所以没有准备回复。",

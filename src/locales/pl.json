@@ -9131,7 +9131,7 @@
   "suggestion.card.first": "Odezwę się, gdy zauważę coś przydatnego. Częstotliwość możesz zmienić w Ustawieniach.",
   "server.suggestions.stopped": "Nie podsuwam już propozycji, bo ostatnie nie zostały wykorzystane. Możesz włączyć je ponownie w Ustawieniach.",
   "watch.card.new": "Nowe w {app}",
-  "watch.card.urgent": "W {app} to nie może czekać do rana",
+  "watch.card.urgent": "Ważne w {app}",
   "watch.card.more": "i jeszcze {count}",
   "watch.card.busy": "To był pracowity dzień, więc nie wszystko zostało dokładnie sprawdzone.",
   "watch.card.noAnswerToday": "Dzisiejszy limit pisania jest już wykorzystany, więc nie ma przygotowanej odpowiedzi.",

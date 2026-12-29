@@ -15649,7 +15649,7 @@
   "suggestion.card.first": "도움이 될 만한 것이 보이면 알려 드릴게요. 얼마나 자주 알릴지는 설정에서 바꿀 수 있어요.",
   "server.suggestions.stopped": "최근 제안이 사용되지 않아 제안을 멈췄어요. 설정에서 다시 켤 수 있어요.",
   "watch.card.new": "{app} 새 소식",
-  "watch.card.urgent": "{app}에 아침까지 기다릴 수 없는 일이 있어요",
+  "watch.card.urgent": "{app} 중요한 소식",
   "watch.card.more": "외 {count}건",
   "watch.card.busy": "오늘은 양이 많아서 하나하나 자세히 보지는 못했어요.",
   "watch.card.noAnswerToday": "오늘 쓸 수 있는 만큼 다 써서 답장을 준비하지 않았어요.",

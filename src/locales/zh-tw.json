@@ -15046,7 +15046,7 @@
   "suggestion.card.first": "發現有用的事情時，我會告訴你。你可以在「設定」中調整頻率。",
   "server.suggestions.stopped": "最近的建議沒有被採用，所以我不再提供建議。你可以在「設定」中重新開啟。",
   "watch.card.new": "你的 {app} 有新內容",
-  "watch.card.urgent": "你的 {app} 中有事等不到早上",
+  "watch.card.urgent": "你的 {app} 有重要內容",
   "watch.card.more": "還有 {count} 則",
   "watch.card.busy": "今天內容較多，所以沒有逐則仔細看。",
   "watch.card.noAnswerToday": "我今天能寫的已用完，所以沒有準備回覆。",

@@ -8496,7 +8496,7 @@
   "suggestion.card.first": "Te avisaré cuando vea algo útil. Puedes cambiar la frecuencia en Ajustes.",
   "server.suggestions.stopped": "He dejado de hacer sugerencias porque las últimas no se usaron. Puedes volver a activarlas en Ajustes.",
   "watch.card.new": "Novedades en tu {app}",
-  "watch.card.urgent": "En tu {app}, esto no puede esperar hasta mañana",
+  "watch.card.urgent": "Importante en tu {app}",
   "watch.card.more": "y {count} más",
   "watch.card.busy": "Ha sido un día con mucho movimiento, así que no he mirado cada uno a fondo.",
   "watch.card.noAnswerToday": "Ya he escrito todo lo que puedo por hoy, así que no he preparado una respuesta.",

@@ -15259,7 +15259,7 @@
   "suggestion.card.first": "Saya akan memberi tahu saat menemukan sesuatu yang berguna. Anda dapat mengubah seberapa sering di Pengaturan.",
   "server.suggestions.stopped": "Saya berhenti memberi saran karena saran terakhir tidak dipakai. Anda dapat mengaktifkannya lagi di Pengaturan.",
   "watch.card.new": "Baru di {app} Anda",
-  "watch.card.urgent": "Di {app} Anda, ini tidak bisa menunggu sampai pagi",
+  "watch.card.urgent": "Penting di {app} Anda",
   "watch.card.more": "dan {count} lagi",
   "watch.card.busy": "Hari ini sibuk, jadi saya tidak melihat semuanya dengan teliti.",
   "watch.card.noAnswerToday": "Batas menulis saya hari ini sudah habis, jadi saya tidak menyiapkan balasan.",

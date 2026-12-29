@@ -6050,7 +6050,7 @@
   "suggestion.card.first": "Je vous ferai signe quand je verrai quelque chose d'utile. Vous pouvez changer la fréquence dans les paramètres.",
   "server.suggestions.stopped": "J'ai arrêté de faire des suggestions, car les dernières n'ont pas été utilisées. Vous pouvez les réactiver dans les paramètres.",
   "watch.card.new": "Du nouveau dans votre {app}",
-  "watch.card.urgent": "Dans votre {app}, ceci ne peut pas attendre demain matin",
+  "watch.card.urgent": "Important dans votre {app}",
   "watch.card.more": "et {count} de plus",
   "watch.card.busy": "La journée a été chargée, je n'ai donc pas tout regardé en détail.",
   "watch.card.noAnswerToday": "J'ai écrit tout ce que je pouvais aujourd'hui, je n'ai donc pas préparé de réponse.",

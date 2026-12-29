@@ -112,8 +112,8 @@ describe("gathering", () => {
     w.watcher();
     for (const subject of ["One", "Two", "Three", "Four"]) w.arrive(subject);
     await w.seconds(10);
-    expect(w.said("mailer-main")).toEqual(["In your Gmail, this can't wait until morning\n\nDana: One\n\nDana: Two\n\nDana: Three\n\nDana: Four"]);
-    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: "In your Gmail, this can't wait until morning", urgent: true }]);
+    expect(w.said("mailer-main")).toEqual(["Important in your Gmail\n\nDana: One\n\nDana: Two\n\nDana: Three\n\nDana: Four"]);
+    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: "Important in your Gmail", urgent: true }]);
     expect(w.count("write")).toBe(0);
   });
 

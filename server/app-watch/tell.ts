@@ -145,7 +145,7 @@ const settles = (ctx: Context, all: readonly Loaded[]) =>
 function tellTogether(ctx: Context, all: readonly Loaded[]): void {
   const lines = all.map(({ happening, body }) => lineOf(ctx.safe(happening, body)));
   const { row } = all[0]!;
-  ctx.post(row, roundupCard({ app: appOf(row).name(row.app), lines, count: all.length, urgent: true, language: ctx.deps.language() }), true, settles(ctx, all));
+  ctx.post(row, roundupCard({ app: appOf(row).name(row.app), lines, count: all.length, urgent: !all[0]!.heard.followed, language: ctx.deps.language() }), true, settles(ctx, all));
 }
 
 export const lineOf = ({ who, title }: { who: string; title: string }) => (title ? `${who}: ${title}` : who);

@@ -14269,7 +14269,7 @@
   "suggestion.card.first": "役に立ちそうなことに気づいたらお知らせします。頻度は設定で変更できます。",
   "server.suggestions.stopped": "最近の提案が使われなかったため、提案を停止しました。設定でもう一度オンにできます。",
   "watch.card.new": "{app} の新着",
-  "watch.card.urgent": "{app} に、朝まで待てないものがあります",
+  "watch.card.urgent": "{app} の重要な新着",
   "watch.card.more": "ほか {count} 件",
   "watch.card.busy": "今日は件数が多かったため、一つひとつを詳しくは見ていません。",
   "watch.card.noAnswerToday": "今日書ける分を使い切ったため、返信は用意していません。",

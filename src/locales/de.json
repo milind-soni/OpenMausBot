@@ -6683,7 +6683,7 @@
   "suggestion.card.first": "Ich melde mich, wenn mir etwas Nützliches auffällt. Wie oft, kannst du in den Einstellungen ändern.",
   "server.suggestions.stopped": "Ich mache keine Vorschläge mehr, da die letzten nicht genutzt wurden. Du kannst sie in den Einstellungen wieder einschalten.",
   "watch.card.new": "Neu in {app}",
-  "watch.card.urgent": "Das in {app} kann nicht bis morgen früh warten",
+  "watch.card.urgent": "Wichtig in {app}",
   "watch.card.more": "und {count} weitere",
   "watch.card.busy": "Es war viel los, deshalb habe ich mir nicht jedes davon genau angesehen.",
   "watch.card.noAnswerToday": "Mein Tagespensum an Texten ist aufgebraucht, deshalb habe ich keine Antwort vorbereitet.",
