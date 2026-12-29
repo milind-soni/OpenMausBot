@@ -148,4 +148,9 @@ describe("a reply in the terminal", () => {
   it("stacks a table that cannot fit as columns", () => {
     expect(drawn("| Plan | Price | Notes |\n|--|--|--|\n| Free | $0 | One bot |\n| Pro | $20 | More |", 14)).toBe("Plan: Free\nPrice: $0\nNotes: One bot\n\nPlan: Pro\nPrice: $20\nNotes: More");
   });
+
+  it("keeps every line of a cell when a table is stacked", () => {
+    expect(drawn("| Plan | Monthly<br>price | Notes |\n|--|--|--|\n| Pro | $20 | One bot<br>Three seats<br/>Mail |\n| Free | | None |", 20))
+      .toBe("Plan: Pro\nMonthly price: $20\nNotes: One bot\n  Three seats\n  Mail\n\nPlan: Free\nMonthly price: \nNotes: None");
+  });
 });

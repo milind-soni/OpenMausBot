@@ -112,7 +112,10 @@ function table(node: Table, columns: number, context: Context): Line[] {
     const [head = [], ...body] = rows;
     return body.flatMap((row, at) => [
       ...(at > 0 ? [[]] : []),
-      ...row.flatMap((cell, column) => hang([...(head[column] ?? []), span(": ", theme.muted)], [span("  ")], split(cell)[0] ?? [], columns)),
+      ...row.flatMap((cell, column) => {
+        const label = split(head[column] ?? []).flatMap((line, index) => [...(index > 0 ? [span(" ")] : []), ...line]);
+        return split(cell).flatMap((line, index) => hang(index === 0 ? [...label, span(": ", theme.muted)] : [span("  ")], [span("  ")], line, columns));
+      }),
     ]);
   }
   const widths = columnWidths(natural, room);
