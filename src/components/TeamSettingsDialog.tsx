@@ -24,7 +24,7 @@ import { api, desktopApprovalBridge, persistBotUpdate } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
 import { GLOBAL_EFFORT_LEVELS, type EffortLevel } from "../../shared/wire";
-import { saveAccess } from "./bot-access/access";
+import { changeAccess } from "./bot-access/access";
 import { useTeamName } from "./bot-access/ShareBotButton";
 import { approvalModeOptions } from "./ApprovalModeSelector";
 import { LocalComputerAutoWarning } from "./LocalComputerAutoWarning";
@@ -118,7 +118,7 @@ export function TeamSettingsDialog({ team, onClose }: { team: string; onClose: (
         const row = change?.kind === "access" ? planAccess(latest, change) : null;
         if (row?.status === "skip") throw new Error(row.reason);
         if (row?.status === "unchanged") return "unchanged";
-        if (row?.status === "apply" && "access" in row) dispatch({ type: "botPatched", bot: await saveAccess(bot.id, row.access) });
+        if (row?.status === "apply" && "access" in row) dispatch({ type: "botPatched", bot: await changeAccess(bot.id, row.access) });
       },
     });
     setResults(outcome);
