@@ -32,7 +32,7 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "team-slack-messages.json", "team-direct",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
   "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups",
-  "decider-log",
+  "decider-log", "phone-notifications.json",
   "cloud-owner.json", "cloud-limits.json",
   "sync",
   "claude-user-skills",

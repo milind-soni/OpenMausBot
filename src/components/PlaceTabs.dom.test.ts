@@ -24,7 +24,7 @@ const expand = vi.fn(async () => {});
 
 async function mount() {
   root = createRoot(host);
-  await act(async () => { await refreshPlaces(); root!.render(createElement(PlacesRail, { chrome: true })); });
+  await act(async () => { await refreshPlaces(); root!.render(createElement(PlacesRail)); });
   await act(async () => { await Promise.resolve(); });
 }
 const tabs = () => host.querySelector<HTMLElement>("[data-place-tabs]");
@@ -80,7 +80,7 @@ it("a click on a tab switches to that place through main, and a right-click open
   expect(expand, "the view covers the window while the menu is open").toHaveBeenLastCalledWith(true);
 });
 
-it("folds to marks when the names don't fit the bar, all but the place on screen, and names them again in a wider one", async () => {
+it("folds to marks when the names don't fit and names each tab again in a wider bar", async () => {
   // happy-dom lays nothing out: say the row overflows.
   Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => 900 });
   await mount();
@@ -94,18 +94,25 @@ it("folds to marks when the names don't fit the bar, all but the place on screen
   expect(host.querySelectorAll("[data-place-tab-name]")).toHaveLength(2);
 });
 
-it("folded, the place on screen keeps its name, cut short if it must be; the others are marks alone", async () => {
+it("keeps all compact tabs and the add button in place while the selected name changes", async () => {
   Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => 900 });
-  rail = { ...rail, places: [...TWO, place("vps", "Office", { kind: "server" })] };
+  rail = { ...rail, places: [...TWO, place("team", "SupaMaus Team", { kind: "team" })] };
   await mount();
-  expect(tabs()!.getAttribute("data-place-tabs")).toBe("marks");
-  expect([...host.querySelectorAll("[data-place-tab]")].map((node) => node.querySelector("[data-place-tab-name]")?.textContent ?? null)).toEqual(["This computer", null, null]);
-  expect(tab("local")!.className.split(" "), "it gives way before the marks do").toEqual(expect.arrayContaining(["max-w-44", "min-w-7", "shrink"]));
-  expect(tab("home")!.className.split(" ")).toEqual(expect.arrayContaining(["w-7", "shrink-0"]));
-  // A click names the place being opened instead, at once.
-  workspaces.open.mockImplementationOnce(() => new Promise(() => {}));
-  await act(async () => { tab("vps")!.click(); await Promise.resolve(); });
-  expect([...host.querySelectorAll("[data-place-tab]")].map((node) => node.querySelector("[data-place-tab-name]")?.textContent ?? null)).toEqual([null, null, "Office"]);
+  const caption = host.querySelector("[data-place-tab-caption]")!;
+  expect(caption.textContent).toBe("This computer");
+  const add = host.querySelector("[data-rail-add]");
+  const buttons = ["local", "home", "team"].map(id => tab(id)!);
+  for (const [index, name] of [[1, "My Cloud"], [2, "SupaMaus Team"], [0, "This computer"]] as const) {
+    workspaces.open.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => buttons[index]!.click());
+    expect(caption.textContent).toBe(name);
+    expect(host.querySelector("[data-rail-add]")).toBe(add);
+    for (const button of buttons) {
+      expect(button.className.split(" ")).toEqual(expect.arrayContaining(["w-7", "shrink-0"]));
+      expect(button.querySelector("[data-place-tab-name]")).toBeNull();
+    }
+  }
+  expect(workspaces.open.mock.calls).toEqual([["home"], ["team"], ["local"]]);
 });
 
 it("a place that can't be used is a quiet tab: offline, ended, its sign-in over or this app's access removed; its mark and name faded", async () => {
@@ -150,11 +157,20 @@ it("past eight, ⋯ at the tabs' end opens the searchable list under it", async 
   expect(host.querySelector("[data-rail-more]")!.className).toContain("top-full");
 });
 
-it("back at the window's edge once main says there is no room in the bar", async () => {
+it("renders nothing without a tab bridge, even with a populated workspace list", async () => {
+  Object.assign(window, { ogb: { workspaces } });
+  await mount();
+  expect(host.childElementCount).toBe(0);
+  expect(expand).not.toHaveBeenCalled();
+});
+
+it("unmounts the switcher when the room disappears and restores tabs when it returns", async () => {
   await mount();
   await act(async () => tell(null));
   expect(tabs()).toBeNull();
-  expect(host.querySelector("[data-rail-place]")).not.toBeNull();
+  expect(host.childElementCount).toBe(0);
+  await act(async () => tell(ROOM));
+  expect(tabs()).not.toBeNull();
 });
 
 it("zoomed out, the strip still reads as the strip: the tabs stay at its left, not where they sit over a covered window", async () => {
@@ -183,4 +199,65 @@ it("a switch moves no tab: each name keeps the room it takes in the chosen tab's
     expect(name.className.split(" ")).toEqual(expect.arrayContaining(["col-start-1", "row-start-1"]));
   }
   expect(tab("home")!.getAttribute("aria-label"), "a screen reader hears the name once").toBe("My Cloud: needs you, Cloud");
+});
+
+it("a slow wake shows elapsed time and Back cancels the pending switch", async () => {
+  workspaces.open.mockImplementationOnce(() => new Promise(() => {}));
+  await mount();
+  vi.useFakeTimers();
+  try {
+    await act(async () => tab("home")!.click());
+    const back = () => host.querySelector<HTMLButtonElement>("[data-rail-back]");
+    expect(back()).toBeNull();
+    rail = { ...rail, switching: { id: "home", waking: true } };
+    await act(async () => { await refreshPlaces(); vi.advanceTimersByTime(1000); });
+    expect(host.querySelector("[data-rail-veil] [role=status]")?.textContent).toContain("Waking My Cloud");
+    expect(back()?.textContent).toBe("Back to This computer");
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    expect(host.querySelector("[data-rail-veil]")?.textContent).toContain("Taking a little longer than usual. 10s");
+    await act(async () => back()!.click());
+    expect(workspaces.open.mock.calls).toEqual([["home"], ["local"]]);
+    expect(host.querySelector("[data-rail-veil]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a late list from an earlier switch cannot put the busy mark back", async () => {
+  await mount();
+  let release!: (state: RailState) => void;
+  workspaces.places.mockImplementationOnce(() => new Promise<RailState>(resolve => { release = resolve; }));
+  const pending = refreshPlaces();
+  const earlier: RailState = { ...rail, switching: { id: "home", waking: true } };
+  rail = { ...rail, places: TWO.map<RailPlace>(place => ({ ...place, active: place.id === "home" ? true : undefined })) };
+  await act(async () => { await refreshPlaces(); });
+  await act(async () => { release(earlier); await pending; });
+  expect(tab("home")!.getAttribute("aria-current")).toBe("page");
+  expect(tab("home")!.getAttribute("aria-busy")).not.toBe("true");
+});
+
+it("moves the tabs only when Electron actually resizes the view, including on rapid reversals", async () => {
+  let finish!: () => void;
+  workspaces.open.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const resize = (height: number) => {
+    vi.stubGlobal("innerHeight", height);
+    window.dispatchEvent(new Event("resize"));
+  };
+  try {
+    resize(ROOM.height);
+    await mount();
+    const nav = host.querySelector<HTMLElement>("[data-rail-tabs]")!;
+    const mark = tab("home")!.querySelector("span[style]")!;
+    await act(async () => tab("home")!.click());
+    expect(nav.style.left).toBe("0px");
+    expect(tab("home")!.contains(mark)).toBe(true);
+    resize(800);
+    expect(nav.style.left).toBe("80px");
+    await act(async () => finish());
+    expect(nav.style.left).toBe("80px");
+    resize(ROOM.height);
+    expect(nav.style.left).toBe("0px");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

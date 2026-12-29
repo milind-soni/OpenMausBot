@@ -5,14 +5,16 @@
 //  person's own) &mini=ready|reconnecting|offline|signed-out|outdated|kept (kept: rows read back from disk after a
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
 //  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px>
-//  &icons=1 (the avatars-only sidebar) &open=menu|search|namemenu|make (opens that once the page is up; make: the
-//  Mac mini's ＋, which makes a bot there and opens it here) &q=<words> (with open=search)
+//  &icons=1 (the avatars-only sidebar) &open=menu|search|namemenu|make|usage:<ai>|computer (opens that once the page is up; make: the
+//  Mac mini's ＋, which makes a bot there and opens it here)
+//  &q=<words> (with open=search) &usage=none|fine|near|out (what the foot's rings read: each AI's limits and this computer's resources)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
+import type { EngineLimit } from "@/lib/limit-resets";
 import type { RailPlace, RailState } from "@/lib/places";
+import type { SystemResources } from "@/lib/system-resources";
 import type { OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 import { BotAvatar } from "@/components/Avatar";
-import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import { loadLocale } from "@/lib/i18n";
 import { setAdvancedMode } from "@/lib/interface-mode";
@@ -24,12 +26,40 @@ const params = new URLSearchParams(location.search);
 const one = <T extends string>(name: string, values: readonly T[]): T => values.find((value) => value === params.get(name)) ?? values[0]!;
 const flag = params.get("flag") !== "0", icons = params.get("icons") === "1", count = Number(params.get("places") ?? 3), width = Number(params.get("width")) || null;
 const mini = one("mini", ["ready", "reconnecting", "offline", "signed-out", "outdated", "kept"] as const);
+const usage = one("usage", ["none", "fine", "near", "out"] as const);
 const cloud = one("cloud", ["ready", "asleep", "waking", "signed-out"] as const);
 setAdvancedMode(params.get("mode") === "advanced");
 applySkinChoice(params.get("skin") === "daylight" ? "daylight" : "midnight");
 await loadLocale(params.get("lang") ?? "en");
 
 const NOW = Date.now(), AT = NOW - 40 * 60_000, MINI = "s9f3a61c2";
+const HOUR = 3_600_000, GB = 1024 ** 3;
+/** The AIs' limits and this computer's resources for the foot's rings, by how close they are to their limits. */
+const ai = (engine: string, name: string, driver: EngineLimit["driver"], windows: NonNullable<EngineLimit["windows"]>): EngineLimit => {
+  const fullest = [...windows].sort((left, right) => right.usedPercent - left.usedPercent)[0]!;
+  return { engine, name, driver, window: fullest.window, usedPercent: fullest.usedPercent, resetsAt: fullest.resetsAt, blocked: false, windows };
+};
+const USAGE: Record<typeof usage, { engines: EngineLimit[]; system: SystemResources }> = {
+  none: { engines: [], system: { memory: { totalBytes: 0, freeBytes: 0 }, cpu: { cores: 0, usedPercent: null }, disk: null, at: 0 } },
+  fine: { engines: [
+    ai("claude", "Claude", "claude", [{ window: "5-hour", usedPercent: 4, resetsAt: NOW + 2 * HOUR }, { window: "weekly", usedPercent: 12, resetsAt: NOW + 60 * HOUR }]),
+    ai("codex", "Codex", "codex", [{ window: "weekly", usedPercent: 4, resetsAt: NOW + 148 * HOUR }]),
+    ai("antigravity", "Antigravity", "antigravity", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Gemini Models" }, { window: "weekly", usedPercent: 1, resetsAt: NOW + 116 * HOUR, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Claude and GPT models" }, { window: "weekly", usedPercent: 38, resetsAt: NOW + 53 * HOUR, meter: "Claude and GPT models" }]),
+  ], system: { memory: { totalBytes: 48 * GB, freeBytes: 27.4 * GB }, cpu: { cores: 18, usedPercent: 7 }, disk: { totalBytes: 994.6 * GB, freeBytes: 387.9 * GB }, at: NOW } },
+  near: { engines: [
+    ai("claude", "Claude", "claude", [{ window: "5-hour", usedPercent: 72, resetsAt: NOW + HOUR }, { window: "weekly", usedPercent: 81, resetsAt: NOW + 60 * HOUR }]),
+    ai("codex", "Codex", "codex", [{ window: "5-hour", usedPercent: 45, resetsAt: NOW + 4 * HOUR }, { window: "weekly", usedPercent: 62, resetsAt: NOW + 53 * HOUR }]),
+    ai("antigravity", "Antigravity", "antigravity", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Gemini Models" }, { window: "weekly", usedPercent: 99, resetsAt: NOW + 116 * HOUR, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Claude and GPT models" }, { window: "weekly", usedPercent: 38, resetsAt: NOW + 53 * HOUR, meter: "Claude and GPT models" }]),
+  ], system: { memory: { totalBytes: 48 * GB, freeBytes: 12.5 * GB }, cpu: { cores: 18, usedPercent: 31 }, disk: { totalBytes: 994.6 * GB, freeBytes: 29.8 * GB }, at: NOW } },
+  out: { engines: [
+    ai("claude", "Claude", "claude", [{ window: "5-hour", usedPercent: 72, resetsAt: NOW + HOUR }, { window: "weekly", usedPercent: 81, resetsAt: NOW + 60 * HOUR }]),
+    { ...ai("codex", "Codex", "codex", [{ window: "5-hour", usedPercent: 100, resetsAt: NOW + 40 * 60_000 }, { window: "weekly", usedPercent: 100, resetsAt: NOW + 53 * HOUR }]), blocked: true, held: true },
+    ai("antigravity", "Antigravity", "antigravity", [{ window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Gemini Models" }, { window: "weekly", usedPercent: 99, resetsAt: NOW + 116 * HOUR, meter: "Gemini Models" },
+      { window: "5-hour", usedPercent: 0, resetsAt: NOW + HOUR, meter: "Claude and GPT models" }, { window: "weekly", usedPercent: 38, resetsAt: NOW + 53 * HOUR, meter: "Claude and GPT models" }]),
+  ], system: { memory: { totalBytes: 48 * GB, freeBytes: 4.4 * GB }, cpu: { cores: 18, usedPercent: 5 }, disk: { totalBytes: 994.6 * GB, freeBytes: 12.9 * GB }, at: NOW } },
+};
 const said = (id: string, minutes: number, text: string): Message => ({ id, at: AT + minutes * 60_000, role: "bot", kind: "text", text }) as Message;
 const bot = (id: string, name: string, color: string, title: string, line: string, over: Partial<Bot> = {}): Bot => ({
   title, description: "", notifications: true, unread: false, modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
@@ -94,7 +124,7 @@ Object.assign(window, { ogb: {
   },
   workspaces: { places: async () => (covered ? { places: [], add: rail.add } : rail), state: async () => ({ local: true, name: "This computer" }), menu: async () => { log("server menu"); }, open: async () => {}, add: async () => {},
     together: async (on: boolean) => on, recolor: async () => "saved", rename: async () => true, onChanged: () => () => {} },
-  rail: { expand: async () => {}, onSkin: () => () => {}, state: async () => ({ available: !covered, hidden: false }), onState: () => () => {}, setHidden: async (hidden: boolean) => ({ available: !covered, hidden }) },
+
 } });
 
 const realFetch = window.fetch.bind(window);
@@ -104,6 +134,11 @@ window.fetch = async (input, init) => {
   if (!path.startsWith("/api/")) return realFetch(input, init);
   if (making && path === `/api/places/${MINI}/bots`) { log("made", init?.body); madeOnMini(); return Response.json({ bot: nova }, { status: 201 }); }
   if (making && path === `/api/bots/${encodeURIComponent(nova.id)}`) return Response.json({ bot: nova });
+  if (usage !== "none" && path === "/api/instances") return Response.json({ instances: USAGE[usage].engines.map(({ engine }) => ({
+    instanceId: engine, snapshot: { authenticated: true, account: { email: "sam@example.com" } },
+  })) });
+  if (usage !== "none" && path === "/api/limit-resets") return Response.json({ checkedAt: NOW, engines: USAGE[usage].engines });
+  if (usage !== "none" && path === "/api/diagnostics/system") return Response.json(USAGE[usage].system);
   return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 };
 
@@ -116,7 +151,6 @@ function Gallery() {
   return (
     <StoreContext.Provider value={value as never}>
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" data-preview-covered={covered || undefined} style={width ? { width } : undefined}>
-        {!covered && <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>}
         <div className={icons ? "flex h-full shrink-0" : "flex h-full w-[280px] shrink-0 max-sm:w-full"}><Sidebar open onClose={() => {}} collapseToIcons={icons} /></div>
         <main className="relative flex min-w-0 flex-1 flex-col bg-canvas max-sm:hidden">
           {selected && <div className="flex h-[50px] shrink-0 items-center gap-2 px-4"><BotAvatar bot={selected} size={24} /><span className="truncate text-[14px] font-medium text-ink">{selected.name}</span></div>}

@@ -36,6 +36,7 @@ function engines(options: RuntimeRouterOptions = {}) {
   };
   const oldLive = { open: vi.fn(async () => undefined), action: vi.fn(async () => "agent-browser"), handBack: vi.fn(), closeForSession: vi.fn(), closeForOwner: vi.fn(), closeForBot: vi.fn(), closeAll: vi.fn() };
   const chrome = {
+    current: () => true,
     service: {
       agentRpc: vi.fn(async (_target: unknown, _method: string, _params: unknown, beforeDispatch?: () => void) => { beforeDispatch?.(); return "chrome"; }),
       previewFrame: vi.fn(async () => ({ png: "frame", format: "jpeg" })),
@@ -420,6 +421,43 @@ describe("which backend a profile's browser starts on", () => {
     const shown = pane(true);
     expect(backendFor(local, { backend: shown, wanted: () => true })).toBe(shown);
   });
+});
+
+describe("a Chrome engine whose bots can move between Chrome and Brave", () => {
+  const engine = async (run: (value: ChromeEngine, posted: Array<{ op?: string }>, backend: PaneBackend) => Promise<void>) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-chrome-engine-"));
+    const posted: Array<{ op?: string }> = [];
+    const backend = new PaneBackend(new PaneLink({ on: () => undefined, postMessage: (message) => posted.push(message) }), dataDir, async () => 0);
+    const value = new ChromeEngine({ dataDir, host: "desktop", env: {}, platform: "linux", egressPort: async () => 0, idleMs: () => 180_000, egressNotice: () => null, pane: { backend, wanted: () => false } });
+    try { await run(value, posted, backend); }
+    finally { await value.close(); await removeTempDir(dataDir); }
+  };
+
+  it("clears a deleted bot's pane partition once, after both of its browsers have stopped", () => engine(async (value, posted, backend) => {
+    vi.spyOn(backend, "used").mockReturnValue(true);
+    const stops = new Map<string, () => void>();
+    vi.spyOn(value.service, "erase").mockImplementation((key) => new Promise((resolve) => { stops.set(key, resolve); }));
+    const erased = value.erase({ kind: "bot", id: "a", partitionId: "" });
+    const cleared = () => posted.filter((message) => message.op === "erase").length;
+    stops.get("bot:a@brave")!();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(cleared()).toBe(0);
+    stops.get("bot:a")!();
+    expect(await erased).toBe(true);
+    expect(cleared()).toBe(1);
+  }));
+
+  it("writes an imported sign-in to one browser, and refuses the rest after a switch", () => engine(async (value) => {
+    let brave = false;
+    vi.spyOn(value.launcher, "startsBrave").mockImplementation(() => brave);
+    const written: string[] = [];
+    vi.spyOn(value.service, "running").mockImplementation(async (profile) => ({ browser: { connection: { root: { send: async () => { written.push(profile.key); brave = true; } } } } }) as never);
+    const cookies = Array.from({ length: 1_000 }, (_, n) => ({ name: `c${n}`, value: "v", domain: "example.com", path: "/", secure: true, httpOnly: false }));
+    const result = await value.cookieSink({ session: "s", key: "bot:a" }).write(cookies as never);
+    expect(written).toEqual(["bot:a"]);
+    expect(result.refused).toBeGreaterThan(0);
+    expect(result.written + result.refused).toBe(1_000);
+  }));
 });
 
 describe("deleting a bot's browser on the desktop app, pane off", () => {

@@ -57,8 +57,8 @@ function unquoteScalar(raw: string, stripComments = true): string {
       const c = value[i]!;
       if (c === "\\" && i + 1 < value.length) {
         const next = value[i + 1]!;
-        if (next === '"' || next === "\\" || next === "n") {
-          out += next === "n" ? "\n" : next;
+        if (next === '"' || next === "\\" || next === "n" || next === "r") {
+          out += next === "n" ? "\n" : next === "r" ? "\r" : next;
           i += 1;
           continue;
         }
@@ -108,7 +108,7 @@ export function yamlFrontmatterValue(value: string): string {
     !value.endsWith(":") &&
     !/[ \t]#/.test(value) &&
     !/["']$/.test(value);
-  return plain ? value : `"${value.replace(/(["\\\n])/g, (c) => (c === "\n" ? "\\n" : `\\${c}`))}"`;
+  return plain ? value : `"${value.replace(/(["\\\n])/g, (c) => (c === "\n" ? "\\n" : `\\${c}`)).replace(/\r/g, "\\r")}"`;
 }
 
 /** Minimal frontmatter reader for the required keys, shallow `metadata:`

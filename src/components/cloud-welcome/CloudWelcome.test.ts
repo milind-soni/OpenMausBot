@@ -130,6 +130,15 @@ describe("CloudWelcome on a Team Cloud", () => {
 });
 
 describe("CloudWelcome", () => {
+  it("offers goals on a new personal Cloud once a model is connected", () => {
+    fixture.state.config.onboarding.hintsSeen = ["cloud-welcome-shown", "cloud-welcome-bring"];
+    fixture.state.instances = [{ ...claude, snapshot: { state: "available", authenticated: true }, models: { default: "m", options: [] } }];
+    render();
+    expect(host.querySelectorAll("[data-goal]")).toHaveLength(4);
+    click("Start with a chat instead");
+    expect(welcome.current!.ended).toBe(true);
+  });
+
   it("on My Cloud the finished list still greets the Chief of Staff and stays until the person ends it", async () => {
     fixture.state.config.onboarding.hintsSeen = ["cloud-welcome-shown", "cloud-welcome-bring", "cloud-welcome-engine", "cloud-welcome-files"];
     fixture.state.instances = [claude, codex, credit];

@@ -34,7 +34,7 @@ export function readHostMemory(read: (path: string) => string = procText): HostM
     ...(!own && host.fullStall10 !== null ? { stallScope: "host" as const } : {}) };
 }
 
-function readMachineMemory(read: (path: string) => string): HostMemory | null {
+export function readMachineMemory(read: (path: string) => string = procText): HostMemory | null {
   let meminfo: string;
   try { meminfo = read("/proc/meminfo"); } catch { return null; }
   const field = (name: string) => { const found = new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(meminfo); return found ? Number(found[1]) * 1024 : null; };

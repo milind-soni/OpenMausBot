@@ -8,7 +8,8 @@ exact merge commit. Review and publish the draft when it is ready.
 The existing **Actions → Release → Run workflow** button remains available for
 reruns and recovery. It
 builds macOS (arm64 + x64, signed, notarized, stapled), Windows, and Ubuntu
-from a single pinned commit, verifies every artifact the way a user would
+from a single pinned commit (Apple notarizes the four macOS files at the same
+time, `scripts/notarize-mac.mjs`), verifies every artifact the way a user would
 receive it, and assembles the canonical draft in
 [OpenMausBot releases](https://github.com/milind-soni/OpenMausBot/releases).
 The exact same assets are also staged in the public legacy releases repo so
@@ -151,6 +152,13 @@ only to the canonical release. It is not a desktop updater artifact; the
 mirror checks permit that one extra file while still verifying the complete,
 byte-identical desktop asset set.
 
+The npm publish waits for your approval in the `npm-release` environment, which
+takes only `v*` tags. **Approve it once the release commit is on `main`**: the
+job refuses a commit that `main` doesn't contain. If you approved too early, run
+the failed job again after the commit lands. The package's trusted publisher on
+npmjs.com must name the same environment: workflow `npm-package.yml`,
+environment `npm-release`.
+
 ## SDK package on npm
 
 `@mausbot/sdk` (`packages/mausbot-sdk`) is released on its own, separately from
@@ -172,7 +180,7 @@ then:
   same tarball with `npm publish --access public --provenance`.
 
 A tag on a commit that is not on `main` stops before anything is built. A
-version with a hyphen (`0.2.0-rc.4`) is published under the dist-tag `next`.
+version with a hyphen (`0.2.0-rc.5`) is published under the dist-tag `next`.
 A plain version gets `latest`, applied by npm itself, which refuses to move
 `latest` back below a higher version. A version npm already has stops the run
 before anything is sent. Run the workflow by hand for a dry run. A manual run
@@ -185,7 +193,7 @@ workflow does not create a GitHub release: the `mausbot-sdk-v0.2.0-rc.1` to
 package's very first publish, though, very likely sets `latest` as well, even
 with `--tag next`. npm's documentation does not say this, but the registry
 records of new packages show it. So after the hand publish below, `latest` is
-probably 0.2.0-rc.3, and it stays there while CI publishes rc.4, rc.5 and so
+probably 0.2.0-rc.3, and it stays there while CI publishes rc.5, rc.6 and so
 on under `next`. Until a plain version exists, a bare
 `npm install @mausbot/sdk` gets whatever `latest` points at, and
 `npm install @mausbot/sdk@next` gets the newest prerelease. To make the bare
@@ -255,15 +263,16 @@ Menu names marked *(unverified)* are not quoted in those pages.
    (only a CI publish can have it), and CI can never publish 0.2.0-rc.3 again.
    Expect `next`, and very likely `latest`, on 0.2.0-rc.3.
 5. **Raise the version.** Set `packages/mausbot-sdk/package.json` to
-   `0.2.0-rc.4` in a pull request and merge it when green. Optionally run the
+   `0.2.0-rc.5` in a pull request and merge it when green. Optionally run the
    workflow by hand on `main` as a dry run.
 6. **Only now, add the trusted publisher.** A new one that has not published
    within 2 days expires and can no longer be used or edited; you would have to
-   delete it and add it again. Package page → **Settings** → **Trusted
-   Publisher** → **GitHub Actions** *(unverified wording: npm's page calls the
-   section "Trusted Publisher", with a "Select your publisher" choice)*. Fill in
-   exactly, since every field is case-sensitive and npm does not check them
-   when you save:
+   delete it and add it again (`npm trust list @mausbot/sdk` shows its ID,
+   `npm trust revoke @mausbot/sdk --id=<id>` deletes it). Package page →
+   **Settings** → **Trusted Publisher** → **GitHub Actions** *(unverified
+   wording: npm's page calls the section "Trusted Publisher", with a "Select
+   your publisher" choice)*. Fill in exactly, since every field is
+   case-sensitive and npm does not check them when you save:
    - Organization or user: `milind-soni`
    - Repository: `OpenMausBot`
    - Workflow filename: `mausbot-sdk.yml`
@@ -278,21 +287,24 @@ Menu names marked *(unverified)* are not quoted in those pages.
    npm trust github @mausbot/sdk --file mausbot-sdk.yml --repo milind-soni/OpenMausBot --env npm-sdk --allow-publish
    ```
 
-7. **Tag and approve.** On the merged `main` commit that carries rc.4:
+7. **Tag and approve.** On the merged `main` commit that carries rc.5:
 
    ```sh
-   git tag mausbot-sdk-v0.2.0-rc.4 <merged main commit>
-   git push origin mausbot-sdk-v0.2.0-rc.4
+   git tag mausbot-sdk-v0.2.0-rc.5 <merged main commit>
+   git push origin mausbot-sdk-v0.2.0-rc.5
    ```
 
    Then open the run under Actions, wait for "publish to npm" to ask for the
-   `npm-sdk` deployment, and approve it.
+   `npm-sdk` deployment, and approve it. Do this first publish within the 2 days
+   of step 6. Later ones can wait up to four weeks for your approval: the built
+   package is kept for 30 days. Reject a run that still waits once a newer
+   version is tagged, because approving it would move `next` back.
 8. **Verify.** Run `npm dist-tag ls @mausbot/sdk`: `next` should be on
-   0.2.0-rc.4. Run `npm view @mausbot/sdk@0.2.0-rc.4 dist.attestations`: it
+   0.2.0-rc.5. Run `npm view @mausbot/sdk@0.2.0-rc.5 dist.attestations`: it
    should print a provenance attestation, and the package page shows its
    provenance *(unverified wording)*.
 9. **Optionally move `latest`.** Run
-   `npm dist-tag add @mausbot/sdk@0.2.0-rc.4 latest`, then
+   `npm dist-tag add @mausbot/sdk@0.2.0-rc.5 latest`, then
    `npm dist-tag ls @mausbot/sdk` (see "What `latest` points at" above).
    Repeat after each release candidate if you want bare installs to follow.
 10. **Close the token door.** Package **Settings** → **Publishing access** →

@@ -198,13 +198,18 @@ type BotRecord = {
     await evaluate(`document.querySelector('[aria-label="Desktop for Ben"]').focus(); true`);
     await ui("press", "--keys", "Enter");
     await expect.poll(() => evaluate("document.querySelector('[data-bot-settings-section=access] > button')?.getAttribute('aria-expanded')")).toBe("true");
-    await click("Close settings");
+    const closeSettings = async () => {
+      await evaluate(`document.querySelector('[role="dialog"] [aria-label="Close settings"]').focus(); true`);
+      await ui("press", "--keys", "Enter");
+      await expect.poll(snapshot).not.toContain('dialog "Ben"');
+    };
+    await closeSettings();
     await expect.poll(() => evaluate("document.querySelectorAll('[data-team-canvas] [aria-label^=\"Desktop for \"]').length")).toBe(0);
     await click("Change default model for Ben");
     await expect.poll(() => evaluate("document.querySelector('[data-bot-settings-section=model] > button')?.getAttribute('aria-expanded')")).toBe("true");
     expect(await snapshot()).toContain("Default model");
     expect(await evaluate("Boolean(document.querySelector('[data-team-canvas]'))")).toBe(true);
-    await click("Close settings");
+    await closeSettings();
 
     // Membership changes go through the real dialog and server. A failed
     // mixed-Chief move must preserve every selected bot's original team.
@@ -295,7 +300,7 @@ type BotRecord = {
     await expect.poll(() => cardOrder("Delivery")).toEqual(originalOrder);
     await ui("press", "--keys", "Alt+ArrowDown");
     await expect.poll(() => cardOrder("Delivery")).toEqual(reordered);
-    expect(await bots()).toEqual(beforeReorder);
+    expect(await bots()).toEqual(beforeReorder.map((bot) => ({ ...bot, asOf: expect.any(String) })));
     expect(await messages(ben.id)).toEqual(transcript);
     receipts.order = await cardOrder("Delivery");
     const beforeArrange = await teamPosition("Delivery");

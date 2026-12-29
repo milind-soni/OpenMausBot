@@ -34,7 +34,7 @@ import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
   antigravityCliTakesHttpMcp,
-  antigravityCliToolBudget,
+  antigravityCliToolBudget, antigravityLazyMcpServers,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
@@ -262,6 +262,7 @@ const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   ownMcpOverHttp: "advertised",
   takesUnadvertisedHttpMcp: antigravityCliTakesHttpMcp,
   sessionToolBudget: antigravityCliToolBudget,
+  lazyMcpServers: antigravityLazyMcpServers,
   clientReadRoots: (turn, { instanceId, sessionId }) => {
     const output = antigravitySessionOutputDirectory(antigravityProfileDirectory(instanceId), sessionId);
     return [...(turn.skillFiles ?? []).map(dirname), ...(output ? [output] : [])];
@@ -345,8 +346,9 @@ const support: AcpSupport & Required<Pick<AcpSupport, "configureSession">> = {
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  // In `default` the native CLI asks before every edit; Auto-accept edits answers in-workspace edits,
-  // and native Auto answers safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
+  // In `default` the native CLI asks before every edit and every read outside its session folder. Reads of this turn's
+  // staged skills are answered at every level; Auto-accept edits answers in-workspace edits, and native Auto answers
+  // safe mounted built-in MCP calls while leaving host, device, connector and outbound calls interactive.
   allowsAlone: (instanceId, turn, toolCall, sessionConfig) => launched.get(instanceId)?.nativeCli === true
     && antigravityAllowsAlone(turn, toolCall, {
       nativeAutoActive: turn.threadId !== undefined

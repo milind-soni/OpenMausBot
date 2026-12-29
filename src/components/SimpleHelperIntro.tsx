@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
+import { useCanWriteIn } from "@/lib/cloud-guest";
 import { cn } from "@/lib/cn";
-import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
+import { introChips, introStaged, shownHelperWords, stageIntro, useWelcomingBot } from "@/lib/default-bot";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { offersNotificationChip, useNotificationStatus } from "@/lib/notification-status";
 import { activeLocale, t } from "@/lib/i18n";
@@ -16,6 +17,7 @@ import { BotAvatar } from "./Avatar";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX } from "./chat-bubble";
 import { loadAppCards } from "./bot-settings/useBotApps";
 import { engineReady } from "./EngineLibrary";
+import { WelcomeJobs } from "./WelcomeJobs";
 import { IntroChips } from "./HelperSetup";
 import { usePrefersReducedMotion } from "./mascot-clock";
 import { preloadConnectedApps } from "@/lib/connected-apps";
@@ -123,9 +125,11 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const welcoming = useWelcomingBot();
   const hidden = welcoming === botId;
   const bot = state.bots.find((candidate) => candidate.id === botId);
+  const writable = useCanWriteIn(threadId, bot?.yourAccess);
   const team = bot?.defaultBot?.person ? state.config?.team?.name : undefined;
   const person = greetingName(state.config?.profile?.name) || undefined;
-  const lines = introLines({ name: bot?.name ?? "MausBot", chief: Boolean(bot?.chiefOfStaff), person, team });
+  const words = shownHelperWords(message);
+  const lines = words?.intro ?? introLines({ name: bot?.name ?? "MausBot", chief: Boolean(bot?.chiefOfStaff), person, team });
   const look = useLookAround(!answered);
   const ai = thinksWith(bot, state.instances);
   const connects = whoConnectsAi(useTeamPeople());
@@ -165,7 +169,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const notifications = useNotificationStatus().status;
   if (hidden) return null;
 
-  const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];
+  const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [words?.followup?.[facts.ai] ?? followupLine(facts)] : [])];
   const chips = answered || shown < ALL || !facts ? [] : introChips({
     aiReady: ai === "own",
     ownBots: state.bots.filter((candidate) => !candidate.hidden && !candidate.defaultBot).length,
@@ -186,17 +190,22 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
           key={index}
           data-chat-bubble="simple"
           data-helper-line={index}
-          {...(index === 3 ? { "data-helper-followup": "" } : {})}
-          className={cn("w-fit", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
+          {...(index === lines.length ? { "data-helper-followup": "" } : {})}
+          className={cn("w-fit [overflow-wrap:anywhere]", SIMPLE_BUBBLE_MAX, SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: index > 0, below: index < bubbles.length - 1 }),
             staged && "animate-msg-in")}
         >
-          {text}
+          <bdi>{text}</bdi>
         </div>
       ))}
       {typing && bot && (
         <div role="status" data-helper-typing="" className="mt-1.5 flex items-center gap-2">
           <BotAvatar bot={bot} size={32} state="thinking" />
           <span className="text-[14px] leading-5 text-ink-tertiary">{t("helperIntro.typing")}</span>
+        </div>
+      )}
+      {!answered && shown === ALL && !state.config?.team && bot?.threadId === threadId && writable !== false && (
+        <div className="mt-2 w-full max-w-[35rem]">
+          <WelcomeJobs bot={bot} intro />
         </div>
       )}
       <IntroChips chips={chips} />

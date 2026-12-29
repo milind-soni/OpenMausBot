@@ -50,6 +50,19 @@ describe("a Vault key behind a vault: pointer in an MCP server", () => {
     expect(server.env.STRIPE_KEY).toBe(pointer);
   });
 
+  it("still gives the key when the time of its use can't be saved, and logs neither the key nor its name", () => {
+    const { store, keys, pointer } = setup();
+    vi.spyOn(store, "markUsed").mockImplementation(() => { throw new Error(`no room for Stripe secret key ${KEY}`); });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const server = stdio({ STRIPE_KEY: pointer });
+      expect(keys.resolve("stripe", server, "ledger")).toEqual({ ok: true, server: { ...server, env: { STRIPE_KEY: KEY } } });
+      expect(logged.mock.calls).toEqual([["[vault] Could not save when a tool server's key was last used."]]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("swaps a pointer inside a header, like Bearer vault:…, and an OAuth client secret", () => {
     const { keys, pointer } = setup();
     expect(keys.resolve("stripe", remote({ Authorization: `Bearer ${pointer}` }), "ledger")).toMatchObject({ ok: true, server: { headers: { Authorization: `Bearer ${KEY}` } } });

@@ -60,16 +60,10 @@ export function threadOrderAt(task: Pick<ThreadListCandidate, "lastThreadOrderAt
 
 /** The order clients draw a list they hold whole: pinned first, newest first, then the order given. */
 export function orderedThreadList<T extends { pinned?: boolean; lastThreadOrderAt?: number; createdAt?: number }>(tasks: readonly T[]): T[] {
-  return tasks
-    .map((task, index) => ({ task, index }))
-    .sort((a, b) => {
-      const pin = Number(b.task.pinned === true) - Number(a.task.pinned === true);
-      if (pin) return pin;
-      const recency = (b.task.lastThreadOrderAt ?? b.task.createdAt ?? 0) - (a.task.lastThreadOrderAt ?? a.task.createdAt ?? 0);
-      if (recency) return recency;
-      return a.index - b.index;
-    })
-    .map((entry) => entry.task);
+  return tasks.slice().sort((a, b) => {
+    const pin = Number(b.pinned === true) - Number(a.pinned === true);
+    return pin || (b.lastThreadOrderAt ?? b.createdAt ?? 0) - (a.lastThreadOrderAt ?? a.createdAt ?? 0);
+  });
 }
 
 /** 0 is the "until new activity" sentinel. The event stream never drops an expired snooze, so check the clock too. */
@@ -92,7 +86,7 @@ export function nextOpenThread<T extends OpenThreadCandidate>(tasks: readonly T[
   const own = tasks.filter((task) => !task.routineRunId);
   const open = own.filter((task) => task.archivedAt === undefined);
   const listed = open.filter((task) => inMainList(task, now));
-  return [listed, open, own].map((candidates) => orderedThreadList(candidates)[0]).find((task) => task !== undefined);
+  return orderedThreadList(listed.length ? listed : open.length ? open : own)[0];
 }
 
 /** Whether any guard holds for the conversation. */

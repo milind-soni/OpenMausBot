@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { confirmWarmSnapshot } from "./warm-snapshot.ts";
 import { sendTunnelJson } from "./tunnel-gzip.ts";
 
 export { gzipTunnelReplies } from "./tunnel-gzip.ts";
@@ -34,6 +35,7 @@ export function json(res: ServerResponse, status: number, body: unknown) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (!res.hasHeader?.("cache-control")) headers["cache-control"] = "no-store";
   if (!res.hasHeader?.("x-content-type-options")) headers["x-content-type-options"] = "nosniff";
+  if (status === 200 && confirmWarmSnapshot(res, data, headers)) return;
   if (sendTunnelJson(res, status, headers, data)) return;
   res.writeHead(status, headers);
   res.end(data);

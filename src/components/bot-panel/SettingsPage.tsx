@@ -8,6 +8,7 @@ import { modelLabel } from "@/lib/model-label";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
 import { CALL_MODES, callModeHint, effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
+import { imeComposing } from "@/lib/send-key";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { requestNotificationPermission } from "@/lib/notify";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -155,6 +156,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       onChange={(event) => setJobDraft(event.target.value)}
       onBlur={commitJob}
       onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
         if (event.key === "Enter") {
           event.preventDefault();
           event.currentTarget.blur();

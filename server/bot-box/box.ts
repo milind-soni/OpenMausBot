@@ -19,6 +19,7 @@ import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from ".
 import { boxWanted, detectBox, podmanContainer, serverImage, type BoxDetection, type BoxKind } from "./detect.ts";
 import { BOX_WARN_ONLY_CHECKS, mustPassFailures, type BotSandboxReason, type BotSandboxStatus } from "../../shared/bot-sandbox.ts";
 import { openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
+import { carriedEnvName } from "../mcp-server-env.ts";
 import { networkRoute } from "../network-route.ts";
 import { boxEnvironment } from "./env.ts";
 import { openHarnessGate, type HarnessGate } from "./harness-gate.ts";
@@ -29,6 +30,8 @@ import { RELAY_SOCKET_NAME, TEAM_FOLDER_KEPT, boxUploadsConversation, boxUploads
 import { openBoxRelay, type BoxRelay } from "./relay.ts";
 import { serverOnlyHomePaths, signInMasks } from "./sign-in-masks.ts";
 import { CACHE_ROOT_SWITCH, ensureToolCacheRoot, toolCacheEnvironment, toolCacheRoot, toolCachesOn } from "./tool-caches.ts";
+
+const SECRET_NAME = /(?:KEY|TOKEN|SECRET)$/;
 
 /** The loopback port inside a box that reaches the egress gate. The harness gate sits at the server's own port. */
 export const BOX_EGRESS_PORT = 3128;
@@ -189,8 +192,9 @@ export class BoxRunner {
     const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay);
     const brokered = this.broker(env, plan, request);
     try {
-      const vouched = (request.allowEnv ?? []).filter((name) => /(?:KEY|TOKEN|SECRET)$/.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
-      const unbrokered = [...new Set([...brokered.unbrokered, ...vouched])];
+      const vouched = (request.allowEnv ?? []).filter((name) => SECRET_NAME.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
+      const carried = Object.keys(brokered.env).flatMap((name) => carriedEnvName(name) ?? []).filter((name) => SECRET_NAME.test(name));
+      const unbrokered = [...new Set([...brokered.unbrokered, ...vouched, ...carried])];
       if (seccomp) extraFds.push(openSync(seccomp, "r"));
       return { command: this.options.bwrap, args: [...bwrapArgs(plan), "--", inner.command, ...inner.args], env: brokered.env, plan, token: brokered.token, release: brokered.release, unbrokered, extraFds };
     } catch (error) {

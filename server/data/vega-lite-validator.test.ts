@@ -49,6 +49,21 @@ describe("validateVegaLite", () => {
     expect(concat.width).toBeUndefined();
   });
 
+  it("refuses usermeta.embedOptions, which vega-embed would merge over the app's own ast: true", async () => {
+    for (const spec of [
+      { ...bar, usermeta: { embedOptions: { ast: false } } },
+      { ...bar, usermeta: { embedOptions: { patch: [{ op: "replace", path: "/width", value: 1 }] } } },
+      { layer: [{ ...bar, usermeta: { embedOptions: { ast: false } } }] },
+    ]) {
+      const error = await refused(spec);
+      expect(error.error.code).toBe("spec_invalid");
+      expect(error.error.message).toContain("embedOptions");
+      expect(error.error.hint).toBeTruthy();
+    }
+    const plain = await validateVegaLite({ ...bar, usermeta: { author: "a bot" } });
+    expect(plain.usermeta).toEqual({ author: "a bot" });
+  });
+
   it("refuses inline values, URLs and generators wherever they sit", async () => {
     for (const spec of [
       { ...bar, data: { values: [{ region: "a", amount: 1 }] } },

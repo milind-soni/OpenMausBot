@@ -22,7 +22,8 @@ pnpm exec vitest run server/cloud-team-bot-access.e2e.test.ts server/bot-access.
   stopping its room. Bob gets 403 on every write and nothing behind it changes; Cara chats and keeps her own routine;
   Dan changes instructions, apps and sharing but not the approval level, folder, computer, department, Chief, peers or
   visibility; Eve gets 404. A message another app relays (the guarded route's `onBehalfOf`) goes through only for
-  someone who can chat. Bob's live stream gets his new level with no sharing in it, then ends when he is removed; the
+  someone who can chat. Bob's live stream gets his new level with no sharing in it, then ends when he is removed. A
+  sharing change ends only the streams of the people it concerns, in each of their windows; the rest get the next event; the
   owner always edits, keeps editing after handing the bot on, and each person's own MausBot stays theirs. Bots made
   before levels keep exactly what their visibility gave. Asking to chat: someone who can't see the bot gets 404 and its
   owner 409; Bob's ask puts one card in Dan's inbox (the owner's, not an admin's), asking again adds none, Bob can't

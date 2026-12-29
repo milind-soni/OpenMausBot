@@ -367,6 +367,9 @@ const TEXT_TAG =
 const TEXT_ACTION =
   "inline-flex h-6 items-center rounded-full px-2 hover:bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
+/** A command without the reason its agent gave, which the opened row still has. */
+const withoutReason = (detail: string): string => detail.split("\nReason: ")[0]!;
+
 function firstLineOf(text: string): string {
   const line = text.split("\n", 1)[0] ?? "";
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
@@ -429,7 +432,7 @@ function CompactApprovalRow({
               onClick={toggle}
               className={cn(APPROVAL_CODE_CHIP, "text-left hover:bg-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus")}
             >
-              <span className="truncate">{detail}</span>
+              <span className="truncate">{withoutReason(detail)}</span>
             </button>
           </span>
         )}

@@ -55,6 +55,28 @@ describe("who may have a bot change its own setup", () => {
     expect([remove(BOB, NOTES), remove(CARA, HELPDESK), remove(null, HELPDESK)]).not.toContain(null);
   });
 
+  it("requires an admin or owner for department rename, delete, or reorder in a Chief's setup", () => {
+    const owner = key("olive@acme.test");
+    const withOwner = (behind: Array<string | null>) => right(behind, {
+      people: () => [
+        { email: "olive@acme.test", role: "owner" },
+        ...Object.keys(LEVELS).map((email) => ({ email, role: email.startsWith("ada") ? "admin" : "member" })),
+      ],
+    });
+    const plans = [
+      { operations: [], renameTeams: [{ from: "Old", to: "New" }] },
+      { operations: [], deleteEmptyTeams: ["Old"] },
+      { operations: [], sectionOrder: ["New", "Old"] },
+    ];
+    for (const plan of plans) {
+      expect(withOwner([ADA]).setup(TURN, plan)).toBeNull();
+      expect(withOwner([owner]).setup(TURN, plan)).toBeNull();
+      for (const behind of [[BOB], [CARA], [ADA, BOB], [null], []]) {
+        expect(withOwner(behind).setup(TURN, plan)).toContain("Only an admin can rename, delete, or reorder departments.");
+      }
+    }
+  });
+
   it("says when the author of a routine may no longer use a bot it runs, and leaves one nobody known wrote or who left alone", () => {
     const barred = (author: string | null, levels: Record<string, BotAccessLevel>) => right([], { routine: () => ({ author, botIds: ["helpdesk", "notes"] }), level: (_person, botId) => levels[botId]! }).barred("r1");
     expect([barred(CARA, { helpdesk: "chat", notes: "edit" }), barred(CARA, { helpdesk: "view", notes: "edit" }), barred(CARA, { helpdesk: "edit", notes: "none" })]).toEqual([false, true, true]);

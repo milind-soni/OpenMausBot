@@ -85,7 +85,7 @@ const STOPPED_WITH_IT: readonly string[] = [STOPPED_WITH_REQUEST, STOPPED_BEFORE
  * conversation, a turn that could not start) or its requester made carries another cause. `node` finds the requests above
  * `parent`. */
 export function stoppedByPerson(
-  child: Pick<HandoffView, "status" | "outcome" | "outcomeDetail">,
+  child: { status: string; outcome?: string; outcomeDetail?: string },
   parent?: Pick<HandoffView, "outcomeDetail" | "parentId">,
   node: (id: string) => Pick<HandoffView, "outcomeDetail" | "parentId"> | undefined = () => undefined,
 ): boolean {

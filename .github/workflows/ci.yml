@@ -102,6 +102,8 @@ jobs:
         run: node scripts/ci-scope.mjs
       - run: pnpm install --frozen-lockfile
       - name: Verify CI selection and documentation references
+        env:
+          OMB_VITEST_WORKERS: "4"
         run: pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts scripts/testing/no-shell-spawn.test.ts
       - name: Validate locale catalogs
         run: pnpm i18n:check
@@ -120,8 +122,11 @@ jobs:
       - name: Source guards
         # The tests that only read the source, here only: the vitest shards leave them out (SOURCE_GUARDS in
         # scripts/ci-scope.mjs). On Nov 3-4 2026 one of them was red on main for 11 hours, and each PR heard about it after
-        # about 70 minutes, once its shards had found a runner.
-        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts scripts/testing/source-coverage-map.test.ts scripts/testing/dependency-advisories.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
+        # about 70 minutes, once its shards had found a runner. Every other job waits for this one, so they run four files at
+        # once, one for each of the runner's vCPUs.
+        env:
+          OMB_VITEST_WORKERS: "4"
+        run: pnpm exec vitest run src/locales/ scripts/testing/file-size-ratchet.test.ts scripts/testing/index-route-ratchet.test.ts scripts/testing/store-read-ratchet.test.ts scripts/testing/tighten-ratchets.test.ts scripts/testing/comment-history.test.ts scripts/testing/lazy-server-modules.test.ts scripts/testing/duration-sequencer.test.ts scripts/testing/host-e2e.test.ts scripts/testing/ci-retry-list.test.ts scripts/testing/workflow-permissions.test.ts scripts/testing/source-coverage-map.test.ts scripts/testing/dependency-advisories.test.ts scripts/testing/phone-route-coverage.test.ts src/lib/copy-text.guard.test.ts src/components/Select.guard.test.ts --reporter=default --reporter=github-actions
 
   build:
     needs: static
@@ -148,6 +153,8 @@ jobs:
       - run: pnpm check:electron
       - name: production UI build
         run: pnpm exec vite build
+      - name: Every built file has a content type
+        run: node --experimental-strip-types scripts/check-built-file-types.ts
       - name: The bots' browsers' kernel memory limit, on a real kernel, as root
         # A Cloud home's root supervisor puts the bots' Chrome under a cgroup v2 memory limit (server/browser/memory-cgroup.ts):
         # here a memory-hungry child started through the real launcher must be killed by the kernel while the unprivileged
@@ -194,11 +201,7 @@ jobs:
         shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || matrix.os == 'ubuntu-latest' && needs.static.outputs.linux_shell || 'bash -e {0}' }}
     # scripts/testing/duration-sequencer.ts splits each platform's files by
     # their recorded seconds on that platform; a Linux or Windows shard runs
-    # four files at once. The cap catches a hang, not normal suite growth;
-    # Windows runners are about 1.45x slower and vary more. A macOS shard runs
-    # one file at a time and took 24 to 30 minutes in December 2026, so its cap
-    # is 40; more shards would wait, since the account runs five macOS jobs at
-    # a time.
+    # four files at once and a macOS shard runs two.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -642,6 +645,43 @@ jobs:
             .omb-scratch/verify-evidence/room-pages-*.png
           if-no-files-found: warn
           retention-days: 7
+
+  perf-counters:
+    needs: static
+    if: contains(needs.static.outputs.jobs, '"perf-counters"')
+    # Advisory, outside the required `test` matrix: one long reply streams into the real page, three times on the merge
+    # base and three times on the change, in turn (scripts/perf-gate). Counted work decides: server frames, file writes,
+    # disk syncs, database statements, React commits and renders. Times are only printed. --looks then compares the computed styles and the
+    # pixels of both pages.
+    name: performance counters (merge base against head, Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Let Chrome build its sandbox on this runner
+        # The same AppArmor rule as in ui-smoke.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Compare the counters and the look with the merge base
+        run: pnpm perf:gate --base origin/main --looks
+      - name: Upload the reports
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: perf-gate
+          path: .omb-scratch/perf-gate/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
 
   browser-identity:
     needs: static
