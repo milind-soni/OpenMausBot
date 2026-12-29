@@ -95,7 +95,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       return token;
     };
     /** The code each bot of the choice takes along, where the person agreed to it (move-code.mjs). */
-    const code = Object.entries(record(current().code) ? current().code : {}).flatMap(([botId, agreed]) => (ids().includes(botId) && typeof agreed?.id === "string"
+    const code = Object.entries(record(current().projects) ? current().projects : {}).flatMap(([botId, agreed]) => (ids().includes(botId) && typeof agreed?.id === "string"
       ? [createCodeCarrier({ botId, id: agreed.id, source: async () => ({ call: (method, route, body) => local.call(method, route, body), fetch: localFetch }), target: session, sleep, log,
         refuse: (look) => {
           const bot = list(current().bots).find((entry) => entry.id === botId)?.name ?? move.bot.name;
@@ -136,7 +136,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       engine: {
         async move(options) {
           await send.move({ final: options?.final === true, scope: await scope() });
-          if (options?.final === true) for (const project of code) await project.carry();
+          if (options?.final !== true || !code.length) return;
+          for (const project of code) await project.carry();
+          note(move.bot.id, { placed: undefined });
         },
         check: async () => send.check({ scope: await scope() }),
       },
@@ -237,7 +239,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       if (!fresh.length) return null;
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
-        ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { code: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
+        ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
         ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(lendWaiting).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
     },

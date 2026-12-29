@@ -7,7 +7,7 @@ const reply = (status, body = {}) => ({ ok: status < 400, status, body });
 const bots = (count) => Array.from({ length: count }, (_, i) => ({ id: `b${i}`, name: `Bot ${i}` }));
 
 /** This computer's server (each bot holds or goes on as it is told), the send, My Cloud's session, and the clock's timers. */
-function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, cloudAnswer = () => reply(200, { v: 1 }) } = {}) {
+function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
   let journal = null, clock = 1_000;
   const timers = [];
   const w = {
@@ -21,6 +21,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
   const local = {
     async call(method, route, body) {
       w.calls.push([method, route, body]);
+      if (route.includes("/code")) return code(method, route, w);
       if (route === "/api/cloud-send/scope") { w.scopes.push(body.bots); return reply(200, { v: 1, scope: `scope-${w.scopes.length}` }); }
       if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: w.chosen().filter((id) => !untouched.includes(id)).map((id) => ({ key: `bot:${id}`, kind: "bot", id, parts: {} })) });
       if (route === "/api/cloud-connections") return reply(200, { computer: { label: "MacBook Air" } });
@@ -550,4 +551,56 @@ test("a choice dropped while its check runs never reaches its switch", async () 
   assert.deepEqual(w.journal.moves, []);
   assert.equal(w.hold.has("b0"), false);
   assert.equal(w.cloud.some((call) => call.includes("arrived")), false);
+});
+
+/** Code that goes without trouble, with each step it took in `steps`. */
+const codeGoes = (steps, said = () => null) => (method, route, w) => {
+  const what = `${method} ${route.replace("/api/bot-moves/", "").replace(/\?.*/u, "")}`;
+  steps.push(what);
+  return said(what, w) ?? reply(200, what.endsWith("/there") ? { there: {} } : what.endsWith("/look") ? { goes: true } : what.endsWith("/pack") ? { goes: true, manifest: {}, pack: { size: 1, sha256: "0" } }
+    : what.endsWith("/stage") ? { staged: true } : what.endsWith("/place") ? { placed: { how: "own", folder: "/data/app" } } : {});
+};
+const withCode = (steps, said) => { const code = codeGoes(steps, said); let w; w = world({ code, cloudAnswer: (method, route) => (route.includes("/code") ? code(method, route, w) : reply(200, { v: 1 })) }); return w; };
+
+test("the code the person agreed to goes with its bot: looked at before the copy, carried while the bot is held, in its place before anything is on there", async () => {
+  const steps = [], w = withCode(steps, (what, world_) => { if (what.endsWith("/pack")) assert.equal(world_.holds.get("b0"), "moving"); if (what.endsWith("/look")) assert.equal(world_.passes.length, 0);
+    if (what.endsWith("/place")) assert.equal(world_.cloud.some(([method]) => method === "PATCH"), false); return null; });
+  w.move.start(bots(2), null, { code: { b0: "~/code/app" } });
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done", JSON.stringify(w.journal.moves[0]));
+  assert.deepEqual(steps, ["GET b0/code/there", "POST b0/code/look", "GET b0/code/there", "POST b0/code/pack", "POST b0/code/stage", "POST b0/code/place", "DELETE b0/code", "DELETE b0/code"], "only the bot whose code goes, and nothing is left at either end");
+});
+
+test("code that can't go any more once its bot is held: every bot goes on here, and the next look stops the choice with why", async () => {
+  let merging = false;
+  const steps = [], w = withCode(steps, (what) => { if (what.endsWith("/pack")) merging = true; return merging && /look|pack/u.test(what) ? reply(200, { goes: false, why: "busy" }) : null; });
+  w.move.start(bots(2), null, { code: { b1: "~/code/app" } });
+  await settle(w);
+  assert.equal(w.holds.size, 0);
+  w.advance(3_600_000);
+  await w.tick();
+  await settle(w);
+  assert.equal(w.holds.size, 0);
+  assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH"), []);
+  assert.equal(w.move.view().phase, "failed");
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: a merge or rebase in it isn't finished. To move Bot 1 without it, start the move again.");
+  assert.deepEqual(steps.slice(-2), ["DELETE b1/code", "DELETE b1/code"]);
+  const count = steps.length;
+  w.advance(3_600_000);
+  await w.tick();
+  assert.equal(steps.length, count, "and is not tried again by itself");
+});
+
+test("a project that can't be put in its place there switches nothing on, and the next try carries it again", async () => {
+  let refuse = true;
+  const steps = [], w = withCode(steps, (what) => (what.endsWith("/place") && refuse ? reply(500, { error: "disk" }) : null));
+  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  await settle(w);
+  assert.notEqual(w.journal.moves[0].phase, "done");
+  assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH"), []);
+  assert.equal([...w.holds.values()].includes("moved"), false, "it never lives nowhere");
+  refuse = false;
+  for (let tries = 0; tries < 5 && w.journal.moves[0].phase !== "done"; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.equal(steps.filter((step) => step.endsWith("/pack")).length, 2);
 });

@@ -2,9 +2,10 @@
 // can go before the person agrees, packed and carried once the bot is held, and put in its place just before the switch.
 // Both engines use it: place-move.mjs for one bot between the person's places, bot-move-main.mjs for bots to My Cloud.
 //
-// The code goes only when the step the person confirmed said so (`code` in the move's journal entry, the name both ends
-// know this carrying by). Once agreed it is never left behind quietly: a move whose code can't go any more stops, and says
-// why. The parts pass through this app's memory only, so a move this computer carries for two others leaves none here.
+// The code goes only when the step the person confirmed said so (`project` in the move's journal entry, with the name
+// both ends know this carrying by). Once agreed it is never left behind quietly: a move whose code can't go any more
+// stops, and says why. The parts pass through this app's memory only, so a move this computer carries for two others
+// leaves none here.
 import { randomUUID } from "node:crypto";
 
 import nativeText from "./native-text.cjs";

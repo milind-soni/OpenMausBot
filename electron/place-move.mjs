@@ -326,8 +326,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!asked.ok || typeof asked.body?.scope !== "string") throw noAnswer(fromKey, asked.status);
       return (token = asked.body.scope);
     };
-    const code = typeof move.code?.id === "string" ? createCodeCarrier({ botId, id: move.code.id, source: here.get, target: there.get, sleep: gate.sleep, log,
-      refuse: (look) => refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.code.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) }) }) : null;
+    const code = typeof move.project?.id === "string" ? createCodeCarrier({ botId, id: move.project.id, source: here.get, target: there.get, sleep: gate.sleep, log,
+      refuse: (look) => refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) }) }) : null;
     const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
       local: botOnlyRead(source),
@@ -773,7 +773,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const kept = parseTeamMoves(journal.read());
       journal.write({ v: 1, moves: [...kept.moves.filter((move) => move.bot.id !== bot.id && !(move.phase === "done" && move.told)),
         { bot: { id: bot.id, name: bot.name }, team: { id: place.id, name: place.name }, to: { key, environmentId: place.environmentId },
-          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, ...(typeof code?.folder === "string" ? { code: { id: randomUUID(), folder: code.folder.slice(0, 300) } } : {}), phase: "copy", startedAt: now() }] });
+          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, ...(typeof code?.folder === "string" ? { project: { id: randomUUID(), folder: code.folder.slice(0, 300) } } : {}), phase: "copy", startedAt: now() }] });
       onChange();
       return engine.kick();
     },

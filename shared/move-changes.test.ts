@@ -28,6 +28,17 @@ describe("what moving a bot to My Cloud changes for it", () => {
     expect(kinds({ folder: null })).not.toContain("folder");
   });
 
+  it("with code that goes along, says so instead of the folder, and lends the folder only when asked to", () => {
+    const facts: MoveFacts = { ...none, folder: "~/code/app", folders: 1, code: { goes: 1, lines: ["The code goes."] } };
+    expect(defaultMoveChoice(facts, off).folder).toBe(false);
+    expect(moveOffers(facts, off).folder, "still offered").toBe(true);
+    expect(moveChanges(facts, off, nothing).filter((line) => line.kind !== "commands")).toEqual([{ kind: "code", text: "The code goes." }]);
+    expect(moveChanges(facts, off, { ...nothing, folder: true }).map((line) => line.kind).slice(0, 2)).toEqual(["folder", "code"]);
+    const some = { ...facts, folders: 2, code: { goes: 1, lines: ["One goes.", "One stays."] } };
+    expect(defaultMoveChoice(some, off).folder, "a folder whose code stays is lent as before").toBe(true);
+    expect(moveChanges(some, off, nothing).filter((line) => line.kind !== "commands").map((line) => line.kind)).toEqual(["folder", "code", "code"]);
+  });
+
   it("names a local model engine only when it runs on one", () => {
     expect(moveChanges({ ...none, engine: "Ollama" }, off, nothing)).toEqual([{ kind: "engine", engine: "Ollama" }]);
     expect(kinds({ engine: null })).toEqual([]);

@@ -445,7 +445,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   /** The bots whose code the move step last said goes along, each with its folder as the step named it. */
   let agreedCode = {};
   async function codeOf(ids) {
-    const bots = ((await local.json("/api/bots?messages=0"))?.bots ?? []).filter((bot) => ids.includes(bot?.id)).map((bot) => ({ id: bot.id, folder: shownFolder(bot.cwd ?? null, homedir()) }));
+    const all = (await local.json("/api/bots?messages=0"))?.bots ?? [];
+    const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()) }] : []; });
     const mine = oneHomeCloud(account()?.state());
     const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
       signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;

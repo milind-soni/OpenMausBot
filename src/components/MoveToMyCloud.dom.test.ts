@@ -135,6 +135,19 @@ it("the folder is lent by default, commands only when turned on, and the choice 
   expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: true, together: false });
 });
 
+it("with code that goes along the folder is not lent unless turned on, and Move says so", async () => {
+  const moveChanges = vi.fn(async () => ({ facts: { ...facts, engine: null, tools: [], skills: [], hidden: [], teammates: [], code: { goes: 1, lines: ["The code in ~/code/app goes along."] } }, lending: noLending }));
+  window.ogb = { cloudSendPage: { ...page, moveChanges } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(q("[data-move-change=code]")!.textContent).toBe("The code in ~/code/app goes along.");
+  expect(q("[data-move-change=folder]")).toBeNull();
+  expect(q('[data-move-choice="folder"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+  await click(all("button").find((button) => button.textContent === "Move") ?? null);
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: false, together: false });
+});
+
 it("offers nothing already lent, and says so: a folder inside one lent and commands on leave only the facts", async () => {
   const moveChanges = vi.fn(async () => ({ facts: { ...facts, tools: [], skills: [], hidden: [], teammates: [], engine: null }, lending: { paused: false, folderLent: true, terminal: true } }));
   window.ogb = { cloudSendPage: { ...page, moveChanges } } as never;

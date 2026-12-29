@@ -140,6 +140,30 @@ it("a bot back here: the line says where it lives now, what stays off, and opens
   expect(q("[data-row-move-line]")!.textContent).toBe("Rover couldn't move to this computer yet. It's still working on Mac mini.");
 });
 
+it("a bot back here with its code: the line says where the code is, and which folder it left alone", async () => {
+  const done: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "done", step: "done", cancel: false };
+  const said: Array<[PlaceMoveView["project"], string | undefined]> = [
+    [{ how: "forward", folder: "~/code/app" }, "Its changes are in ~/code/app."],
+    [{ how: "own", folder: "~/bots/app" }, "Its code is in ~/bots/app."],
+    [{ how: "own", folder: "~/bots/app", left: "~/code/app" }, "~/code/app couldn't simply be brought up to date, so nothing in it was changed. The code is in ~/bots/app."],
+    [undefined, undefined],
+  ];
+  for (const [project, line] of said) {
+    state.now = { ...state.now, moves: [{ ...done, ...(project ? { project } : {}) }] };
+    await show(createElement(Notes));
+    expect(q("[data-row-move-project]")?.textContent).toBe(line);
+  }
+});
+
+it("the line of its code comes first, back here and carried on, in both modes", () => {
+  const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: { name: "Claude", kind: "claudeAgent" }, folder: null, webhooks: 1, code: { goes: true, line: "The code goes." } };
+  for (const on of [false, true]) {
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)).toHaveLength(on ? 4 : 3);
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)[0]).toBe("The code goes.");
+    expect(carriedLines(facts, { bot: "Rover", place: "Studio", from: "Mac mini" }, false, on)[0]).toBe("The code goes.");
+  }
+});
+
 it("Simple keeps the two lines that matter most; with nothing special, both modes say what stays where it is", () => {
   const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: null, folder: null, webhooks: 0 };
   expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, false)).toEqual(["Sign-ins and connected apps stay on Mac mini."]);

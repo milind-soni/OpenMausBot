@@ -2,7 +2,7 @@
 // checked under `.arriving/<id>/` first, so a checkout that stands in its place is always whole: placing it is one rename.
 // Nothing already there is written to, with one exception, on a computer a bot comes back to: the folder it worked in
 // there before is brought forward when that loses nothing (`forward`).
-import { lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { z } from "zod";
@@ -217,6 +217,8 @@ export async function place(dataDir: string, botId: string, id: string, previous
 
 /** Removes what this move left unfinished here, or every move of the bot; a placed checkout stays. */
 export async function dropArriving(dataDir: string, botId: string, id?: string): Promise<void> {
-  const folder = join(projects(dataDir, botId), ARRIVING);
+  const mine = projects(dataDir, botId), folder = join(mine, ARRIVING);
   await rm(id ? arrivingDir(dataDir, botId, id) : folder, { recursive: true, force: true });
+  // Only when nothing else is in them.
+  for (const empty of [folder, mine]) await rmdir(empty).catch(() => {});
 }
