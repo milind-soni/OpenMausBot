@@ -2926,6 +2926,11 @@ all arrived, and freezes this computer's copy so nothing runs in two places
 Import & export. [docs/verification/cloud-send.md](verification/cloud-send.md) has the
 tests.
 
+A bot that lived on My Cloud before and came back left its line there. The move
+holds that line as coming back, brings it up to date, and makes the bot live
+there again once this computer is frozen (`electron/one-home-lines.mjs`); a move
+that stops before that leaves the line as it was.
+
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
 (`server/move-changes.ts`, `shared/move-changes.ts`): teammates it handed work to
