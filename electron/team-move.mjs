@@ -152,7 +152,11 @@ export function createTeamMove(deps) {
   async function freeze(io, move) {
     let answer;
     try { answer = await io.myCloud.call("POST", `/api/bot-moves/${move.bot.id}`, { v: 1, state: "moving", team: { id: move.team.id, name: move.team.name } }); }
-    catch (error) { return failed(io, move, error, true); }
+    catch (error) {
+      const left = await failed(io, move, error, true);
+      // Refused for good, and nothing is held any more: no later try changes that.
+      return error?.final && left && !left.thaw ? update(move.bot.id, { stopped: true, retryAt: undefined }) : left;
+    }
     if (answer.status === 409 && typeof answer.body?.busy === "string") { later(BUSY_POLL_MS); return null; }
     if (!answer.ok || !record(answer.body?.movedTo)) return failed(io, move, new Error(sentence(answer.body?.error) ?? "My Cloud could not hold the bot."), true);
     return update(move.bot.id, { phase: "final", held: Array.isArray(answer.body.movedTo.held) ? answer.body.movedTo.held : [], frozenAt: now() });
@@ -210,7 +214,7 @@ export function createTeamMove(deps) {
         else if (move.phase === "final") move = await final(io, move);
         else if (move.phase === "check") move = await check(io, move);
         else if (move.phase === "switch") move = await switchOver(io, move);
-        if (move?.retryAt > now()) break;
+        if (move?.stopped || move?.retryAt > now()) break;
       }
     } finally { await io.close().catch(() => {}); }
   }

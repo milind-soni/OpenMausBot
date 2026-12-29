@@ -79,6 +79,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
     return answer.status === 0 || answer.status >= 500 ? null : answer;
   }
 
+  const gone = (answer) => answer.status === 409 && answer.body?.code === "moved";
+
   /** Each returns how long to wait before it is looked at again, or nothing once it wrote the next step down. */
   const steps = {
     /** The person's Move. `error`: why the card didn't take it, for the page that asked. */
@@ -96,6 +98,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
     async wait(entry) {
       const answer = await say(entry.at, entry, { act: "go" });
       if (!answer) return again(entry);
+      if (gone(answer)) return tell(entry, { act: "cancel" });
       const state = answer.ok ? answer.body?.ask?.state : null;
       if (state === "waiting") { tries.delete(entry.id); return lookMs; }
       return state === "moving" ? next(entry, "start") : drop(entry.id);
@@ -135,7 +138,10 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
       return tell(entry, { act: "moved", wentOn: answer.ok && answer.body?.ask?.wentOn === true });
     },
     async tell(entry) {
-      if (!(await say(entry.at, entry, entry.act))) return again(entry);
+      const answer = await say(entry.at, entry, entry.act);
+      // That computer's bots all went to My Cloud meanwhile, and the card with them: it is told there, or it says the move
+      // is under way for good.
+      if (!answer || (gone(answer) && entry.at !== "cloud" && !(await say("cloud", entry, entry.act)))) return again(entry);
       return drop(entry.id);
     },
   };

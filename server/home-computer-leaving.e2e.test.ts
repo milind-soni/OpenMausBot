@@ -77,6 +77,23 @@ it("its app moves one bot to My Cloud: the copy is there already, and this compu
   await expect.poll(() => where(next.id), { timeout: 120_000, interval: 200 }).toBe("laptop");
 }, hostTimeout(400_000));
 
+it("it hears so only as it asks for the bot: the move is over at once, with that reason, and nothing is left held", async () => {
+  const bot = await atHome("Sprout");
+  let asked = 0;
+  // Between the last look and the hold, the home computer's own app began.
+  fx.intercept = (url, init) => (url === `${desk.base}/api/bot-moves/${bot.id}` && init.method === "POST" && String(init.body).includes('"place-moving"') && asked++ === 0
+    ? new Response(JSON.stringify({ error: "Sprout is already moving to My Cloud.", leaving: "My Cloud" }), { status: 409, headers: { "content-type": "application/json" } }) : null);
+  await fx.call("place-move:start", "local", bot.id, "computer");
+  await expect.poll(() => state(bot.id), { timeout: 60_000, interval: 50 }).toSatisfy((now: string) => now === "refused" || now === "failed");
+  expect([asked, state(bot.id), move(bot.id)?.error]).toEqual([1, "refused", "Sprout is already moving to My Cloud."]);
+  expect(await where(bot.id)).toBe("home");
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  expect([asked, state(bot.id), (await desk.local("GET", `/api/bot-moves/${bot.id}`)).body?.movedTo ?? null], "nothing goes on by itself").toEqual([1, "refused", null]);
+  // Try again asks once more, and that one goes.
+  await fx.call("place-move:retry", "local");
+  await expect.poll(() => where(bot.id), { timeout: 120_000, interval: 200 }).toBe("laptop");
+}, hostTimeout(300_000));
+
 it("this computer holds a bot first: the move of everything waits for it, and copies no second one", async () => {
   const bot = await atHome("Rover");
   let kicked = false;

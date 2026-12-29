@@ -267,3 +267,16 @@ test("a journal this release can't read is empty, and entries it doesn't know ar
   const good = { id: "a", botId: "b", at: "computer", to: { key: "cloud" }, phase: "wait" };
   assert.deepEqual(parseMoveAsks({ v: 1, asks: [good, { ...good, phase: "fly" }, { ...good, at: "/etc" }] }), [good]);
 });
+
+test("the computer the bot was on sent all its bots to My Cloud meanwhile: the card is told there, whether it still waited or was moving", async () => {
+  for (const phase of ["wait", "move"]) {
+    const w = world({ at: SERVER, routes: { [SERVER]: (body) => (w.frozen ? { ok: false, status: 409, body: { error: "Its bots live on My Cloud now.", code: "moved" } } : (Object.assign(w.cards[SERVER], { state: body.act === "accept" ? "waiting" : w.busy ? "waiting" : "moving" }), ok({ v: 1, ask: w.cards[SERVER] }))) } });
+    w.busy = phase === "wait";
+    await w.asks.accept(CARD, "computer");
+    w.cards.cloud = { ...w.cards[SERVER] };
+    w.frozen = true;
+    if (phase === "move") w.going = { key: "computer", name: "Work laptop", refused: "Rover is already moving to My Cloud." };
+    await w.wake();
+    assert.deepEqual([w.cards.cloud.state, w.cards.cloud.error, parseMoveAsks(w.journal)], phase === "move" ? ["asking", "Rover is already moving to My Cloud.", []] : ["cancelled", undefined, []]);
+  }
+});

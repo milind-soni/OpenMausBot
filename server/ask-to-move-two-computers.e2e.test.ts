@@ -122,3 +122,17 @@ it("on to My Cloud, confirmed on the laptop while the bot still answers: one mov
   expect(await ended(bot)).toEqual({ where: ["cloud"], went: ["cloud"] });
   homeTookNone();
 }, hostTimeout(300_000));
+
+it("back to the laptop, while the home computer's own app sends everything to My Cloud: one live bot, and the card that came along doesn't stay on its way", async () => {
+  const bot = await askedAtHome("Juliet", "BACK-NOW: come back to this computer.", "computer", stall);
+  await expect.poll(async () => (await ask(desk.local, bot))?.state, { timeout: 60_000 }).toBe("moving");
+  await desk.call("one-home:keep-set", false);
+  await expect.poll(async () => { await desk.oneHome.kick(); return desk.oneHome.view()?.phase; }, { timeout: 180_000, interval: 250 }).toBe("done");
+  fx.intercept = null;
+  await fx.call("place-move:retry", "local");
+  await expect.poll(async () => (await ask(fx.onCloud, bot))?.state, { timeout: 120_000, interval: 200 }).toBe("asking");
+  expect(await ask(fx.onCloud, bot)).toMatchObject({ error: "Juliet is already moving to My Cloud." });
+  // The home computer keeps a stopped copy, which works nowhere.
+  expect((await desk.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
+  expect(await ended(bot)).toEqual({ where: ["home", "cloud"], went: [] });
+}, hostTimeout(400_000));
