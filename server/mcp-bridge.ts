@@ -528,8 +528,10 @@ export function runMcpBridge(options: BridgeOptions): void {
   };
   const check = async (frame: unknown, msLeft: MsLeft): Promise<ControlState> => {
     if (!client) return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
+    const asked = childGone ? null : child;
     const state = await client.state(true, { ...options.gate?.describe?.(frame), ...(childGone ? { takes: "" } : {}) });
-    if (state.held || !childGone || ownNames.has((frame as { params?: { name?: string } }).params?.name ?? "")) return state;
+    const sameChild = !childGone && child === asked;
+    if (state.held || sameChild || ownNames.has((frame as { params?: { name?: string } }).params?.name ?? "")) return state;
     if (state.takeSequence === undefined || (discovery && initializeParams === undefined)) {
       return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
     }

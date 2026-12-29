@@ -214,10 +214,10 @@ globalThis.setTimeout = (run, ms, ...rest) => {
 
   /** A bridge whose helper crashed and whose next one answers `initialize` only once let go. The first call that waits for
    * it runs out of time at once; `waited` says how long it was to wait. */
-  async function slowRestart() {
+  async function slowRestart(answers: Parameters<typeof startGate>[0] = [{}, { takeSequence: 0 }]) {
     const { home, log, entry, helper } = bridgeHome(`
   if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
-    const gate = await startGate([{}, { takeSequence: 0 }]);
+    const gate = await startGate(answers);
     const waited = join(home, "waited");
     const free = join(home, "free");
     writeFileSync(entry, `${readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`)}
@@ -253,6 +253,22 @@ ${readFileSync(helper, "utf8").replace('if (frame.method === "initialize") {', `
     expect(helperLog.match(/^start$/gm)).toHaveLength(2);
     expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash", "call look"]);
     expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=", "/control?takes=0"]);
+  }, 30_000);
+
+  it("asks the gate again when the new helper came up before the gate's first answer", async () => {
+    let answer!: (answer: GateAnswer) => void;
+    const taken = { held: true, blockedReason: CONTROL_HANDED_BACK };
+    const { log, gate, letGo, call, reply } = await slowRestart([{}, { takeSequence: 0 }, new Promise<GateAnswer>((settle) => { answer = settle; }), taken]);
+    call(3, "press");
+    await reply(3);
+    call(4, "look");
+    await vi.waitFor(() => expect(gate.asked).toHaveLength(3), 10_000);
+    letGo();
+    await vi.waitFor(() => expect(readFileSync(log, "utf8").match(/^initialized$/gm)).toHaveLength(2), 10_000);
+    answer({ takeSequence: 0 });
+    expect((await reply(4)).result.content[0].text).toBe(CONTROL_HANDED_BACK);
+    expect(gate.asked.at(-1)).toBe("/control?takes=0");
+    expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(["call crash"]);
   }, 30_000);
 
   it("says the helper stopped once a restart that outlasted a call has failed", async () => {
