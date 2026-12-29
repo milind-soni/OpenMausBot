@@ -43,7 +43,10 @@ it("the code of each bot that has some goes with the choice, and comes back with
   // What is read of another bot meanwhile takes nothing from what this step said.
   const other = (await fx.local("POST", "/api/bots", { name: "Di", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect(await facts([other])).toEqual({ goes: 0, lines: [] });
+  // Nor does Move, pressed while a larger choice is read and the last answer is still on the screen.
+  const wider = facts([ada.bot, bo.bot, other]);
   await fx.call("cloud-send:move-bots", "local", [ada.bot.id, bo.bot.id], { folder: false });
+  await wider;
   await expect.poll(() => moves().length > 0 && moves().every((move) => move.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
   expect([digest(ada.src), digest(bo.src)], "the folders here are as they were, to the byte").toEqual(before);
   for (const [at, { bot }] of [ada, bo].entries()) {

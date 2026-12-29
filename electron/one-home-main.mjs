@@ -455,19 +455,24 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   sendDeps.ipcMain.handle("cloud-send:move-changes", localPage("cloud-send:move-changes", async (ids) => {
     const asked = (Array.isArray(ids) ? ids.map(String) : []).filter((id) => /^[\w-]{1,128}$/u.test(id)).slice(0, 500);
     if (!asked.length) return null;
-    for (const id of asked) agreedCode.delete(id);
-    const got = await local.call("GET", `/api/cloud-send/changes?bots=${asked.map(encodeURIComponent).join(",")}`);
-    if (!got.ok || !got.body?.facts) return null;
-    const [lent, code] = await Promise.all([Promise.resolve().then(moveLending).catch(() => null), codeOf(asked).catch((error) => { log(`bot move: code not read (${error?.message ?? error})`); return { goes: {}, lines: [] }; })]);
-    for (const [id, folder] of Object.entries(code.goes)) agreedCode.set(id, folder);
-    const { paths, ...facts } = got.body.facts;
-    return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()), code: { goes: Object.keys(code.goes).length, lines: code.lines } },
-      lending: lendingFacts({ state: lent?.state ?? null, paused: lent?.paused === true, folders: Array.isArray(paths) ? paths : [], home: homedir() }) };
+    // The last answer stays on the page, and stands, until this one is read or fails.
+    let goes = {};
+    try {
+      const got = await local.call("GET", `/api/cloud-send/changes?bots=${asked.map(encodeURIComponent).join(",")}`);
+      if (!got.ok || !got.body?.facts) return null;
+      const [lent, code] = await Promise.all([Promise.resolve().then(moveLending).catch(() => null), codeOf(asked).catch((error) => { log(`bot move: code not read (${error?.message ?? error})`); return { goes: {}, lines: [] }; })]);
+      goes = code.goes;
+      const { paths, ...facts } = got.body.facts;
+      return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()), code: { goes: Object.keys(code.goes).length, lines: code.lines } },
+        lending: lendingFacts({ state: lent?.state ?? null, paused: lent?.paused === true, folders: Array.isArray(paths) ? paths : [], home: homedir() }) };
+    } finally { for (const id of asked) if (goes[id]) agreedCode.set(id, goes[id]); else agreedCode.delete(id); }
   }));
   // `options`, from the move step: `folder` false keeps the bots' working folders from being lent (they were before the
   // step showed it, and are whenever it says nothing); `commands` asks main's own dialog, which defaults to Cancel, to let
   // the person's Clouds run commands here, unless they may already. A grant that fails is said on the move's own line.
   sendDeps.ipcMain.handle("cloud-send:move-bots", onPage("cloud-send:move-bots", async (ids, options) => {
+    // What the step said as Move was pressed, whatever is read of the bots from here on.
+    const code = Object.fromEntries(agreedCode);
     if (!botMoveState().available) throw new Error(t("native.cloud.keepNoCloud"));
     const asked = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const bots = (await botsHere()).filter((bot) => asked.has(bot.id)).map((bot) => ({ id: bot.id, name: bot.name }));
@@ -484,7 +489,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     }
     choice.write({ v: 1, answered: true });
     await home.keep(true);
-    botMove.start(bots, oneHomeCloud(account()?.state())?.account ?? null, { keepFolders: options?.folder !== false, code: Object.fromEntries(agreedCode), ...(commandsError ? { commandsError } : {}) });
+    botMove.start(bots, oneHomeCloud(account()?.state())?.account ?? null, { keepFolders: options?.folder !== false, code, ...(commandsError ? { commandsError } : {}) });
     for (const bot of bots) agreedCode.delete(bot.id);
     return botMoveState();
   }));

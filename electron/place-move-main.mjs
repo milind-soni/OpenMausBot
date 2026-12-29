@@ -346,9 +346,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   // Asked on every page: anywhere but this computer's own the answer is nothing, never a throw.
   ipcMain.handle("place-move:state", (event) => (cloudPage(event) === "local" ? targets().catch(() => ({ on: false, places: [], moves: [] })) : { on: false, places: [], moves: [] }));
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
-  ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
+  async function factsOf(botId, key) {
     if (!ID.test(String(botId))) return null;
-    agreed.delete(String(botId));
     await readSelf();
     const bot = await botHere(String(botId));
     if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key)).catch(() => null).finally(settleSoon);
@@ -362,6 +361,10 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const folder = shownFolder(changes?.facts?.folder ?? null, homedir());
     const code = self ? await codeFacts(bot, { place: self, name: null }, { place, name: place.name }, folder) : null;
     return { ...moveFacts({ bot, instances, there, folder }), code: noted(bot.id, place.key, code && { ...code, folder }), to: { key: place.key, name: place.name } };
+  }
+  ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
+    let facts = null;
+    try { return (facts = await factsOf(botId, key)); } finally { if (!facts) agreed.delete(String(botId)); }
   }));
   ipcMain.handle("place-move:start", localPage("place-move:start", async (botId, key) => {
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
