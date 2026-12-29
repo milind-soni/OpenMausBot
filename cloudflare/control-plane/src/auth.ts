@@ -29,6 +29,8 @@ export function createAuth(
       max: 60,
       customRules: {
         "/email-otp/send-verification-otp": { window: 60, max: 5 },
+        "/email-otp/request-password-reset": { window: 60, max: 5 },
+        "/forget-password/email-otp": { window: 60, max: 5 },
         "/sign-in/email-otp": { window: 60, max: 10 },
       },
     },

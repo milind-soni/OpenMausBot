@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { json } from "./http";
 
-const OTP_SEND_PATH = "/api/auth/email-otp/send-verification-otp";
+const OTP_SEND_PATHS = new Set([
+  "/api/auth/email-otp/send-verification-otp",
+  "/api/auth/email-otp/request-password-reset",
+  "/api/auth/forget-password/email-otp",
+]);
 const RECIPIENT_WINDOW_MS = 15 * 60 * 1_000;
 const RECIPIENT_MAX_ATTEMPTS = 3;
 const RETENTION_MS = 24 * 60 * 60 * 1_000;
@@ -53,7 +57,7 @@ async function normalizedRecipient(request: Request): Promise<string | null> {
  */
 export async function limitedOTPResponse(request: Request, env: Env, url?: URL): Promise<Response | null> {
   const pathname = (url ?? new URL(request.url)).pathname;
-  if (request.method !== "POST" || pathname !== OTP_SEND_PATH) return null;
+  if (request.method !== "POST" || !OTP_SEND_PATHS.has(pathname)) return null;
 
   const email = await normalizedRecipient(request);
   if (!email) return null;
