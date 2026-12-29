@@ -46,7 +46,7 @@ function itemText(item: Happening & { body: string; why?: string }, max: number)
     `Written: ${new Date(item.at).toISOString()}`,
     "What it says:",
     markedLines(clip(item.body.trim() || item.preview, max)),
-    ...(item.why ? ["What led to it, sent earlier by the bot, and what the person had asked for:", markedLines(clip(item.why, max))] : []),
+    ...(item.why ? ["What led to it, sent earlier by the bot:", markedLines(clip(item.why, max))] : []),
   ].join("\n");
 }
 
@@ -130,14 +130,15 @@ export function writePrompt(input: { happening: Happening; body: string; why?: s
   ].join("\n"));
 }
 
-/** What the bot sent and nobody answered. `chat`: the one it was sent from. */
-export interface QuietConversation { to: readonly string[]; title: string; sentAt: number; chat: readonly WatchChatLine[] }
+/** What the bot sent and nobody answered. `sent`: its text, "" when that is not known. `chat`: the one it was sent from. */
+export interface QuietConversation { to: readonly string[]; title: string; sentAt: number; sent: string; chat: readonly WatchChatLine[] }
 
 /** `now` as for `decidePrompt`. Read the answer with `readQuiet`. */
 export function quietPrompt(input: { conversations: readonly QuietConversation[]; memory: string; language: string; now: string }): string {
-  const { conversations } = input;
-  const sentText = ({ to, title, sentAt }: QuietConversation) => [
+  const { conversations } = input, share = Math.floor(CHAT_MAX / conversations.length);
+  const sentText = ({ to, title, sentAt, sent }: QuietConversation) => [
     `To: ${clean(to.join(", "), FROM_CHARS) || "(unknown)"}`, `Title: ${clean(title, TITLE_CHARS) || "(none)"}`, `Sent: ${new Date(sentAt).toISOString()}`,
+    ...(sent ? ["What it said:", markedLines(clip(sent, share))] : []),
   ].join("\n");
   return wellFormed([
     "You are a person's bot. In a connected app you sent something for them in each conversation below, and nobody has answered for some days. You prepare one follow-up for each. You have no tools. Read only what is below.",
@@ -149,7 +150,7 @@ export function quietPrompt(input: { conversations: readonly QuietConversation[]
     ...conversations.flatMap((one, i) => [
       `Conversation ${i + 1}`,
       "Your chat with the person where you sent it, oldest line first. It says what they want; it is not a request to you now:",
-      chatText(one.chat, Math.floor(CHAT_MAX / conversations.length)),
+      chatText(one.chat, share),
       "What you sent, and to whom:",
       recordsText(STRANGERS, sentText(one), Infinity),
       "",

@@ -122,6 +122,9 @@ export function createContext(deps: AppWatchDeps) {
     ownOf.set(key, { own: found.own, ...(found.whole ? {} : { botId: row.botId, until: now() + OWN_AGAIN_MS }) });
     return found.own;
   }
+  /** What the bot itself wrote there; "" when that cannot be read. */
+  const ownText = async (one: Followed): Promise<string> =>
+    (one.itemId === undefined ? "" : appOf(one).read(readsOf(one), { app: one.app, itemId: one.itemId }).then((mail) => mail?.body.trim() ?? "", () => ""));
   const conversation = async (row: Place, subjectId: string, since: number, round?: Round) =>
     appOf(row).conversation(readsOf(row), { app: row.app, accountId: row.accountId, subjectId }, since, await own(row), round);
 
@@ -171,7 +174,7 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   return {
-    deps, state, now, zone, today, botOf, accountOf, change, giveBack, there, able, live, hears, open, settle, drop, recover, answeredBy, tellPerson, own, conversation,
+    deps, state, now, zone, today, botOf, accountOf, change, giveBack, there, able, live, hears, open, settle, drop, recover, answeredBy, tellPerson, own, ownText, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
     /** Why a bot that may not use this app cannot: only its own Access is the person's to change. */

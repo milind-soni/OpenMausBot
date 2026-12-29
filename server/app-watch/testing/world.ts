@@ -158,10 +158,10 @@ export function world(options: { start?: string; zone?: string } = {}) {
       return mail;
     },
     /** The bot sends an email: it is in the mailbox, and the engine hears of it. */
-    async send(botId: string, threadId: string, conversationId: string | undefined, more: Partial<SentMail> & { accountId?: string } = {}) {
-      const { accountId = "ca_1", ...mail } = more;
+    async send(botId: string, threadId: string, conversationId: string | undefined, more: Partial<SentMail> & { accountId?: string; body?: string } = {}) {
+      const { accountId = "ca_1", body = "", ...mail } = more;
       const sent = { app: "gmail" as const, account: accountId, to: ["dana@x.com"], subject: "Offer", ...(conversationId ? { conversationId } : {}), ...mail };
-      const { id: messageId } = w.mail(sent.subject, { threadId: conversationId ?? "unknown", from: ME, folder: "sent" }, accountId);
+      const { id: messageId } = w.mail(sent.subject, { threadId: conversationId ?? "unknown", from: ME, folder: "sent", body }, accountId);
       w.engine.sent(botId, threadId, [{ messageId, ...sent }]);
       await w.settle();
     },

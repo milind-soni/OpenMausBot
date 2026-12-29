@@ -76,8 +76,9 @@ async function offer(ctx: Context, prepare: Presses["offer"], botId: string, rea
     && rows.every((one) => ctx.ownAi(one) === prepared && waiting(ctx).some((other) => other.one.id === one.id && other.one.startedAt === one.startedAt));
   if (!quiet.length || !holds(quiet)) return;
   const writer = prepared ? ctx.deps.writer(botId) : null;
-  const answer = writer && ctx.spend(botId, "write") && await ctx.ask(botId, writer, quietPrompt({
-    conversations: quiet.map((one) => ({ to: one.to, title: one.title, sentAt: one.startedAt, chat: ctx.deps.chat(one.botId, one.threadId) })),
+  const sent = writer && ctx.spend(botId, "write") ? await Promise.all(quiet.map(ctx.ownText)) : null;
+  const answer = sent && await ctx.ask(botId, writer!, quietPrompt({
+    conversations: quiet.map((one, i) => ({ to: one.to, title: one.title, sentAt: one.startedAt, sent: sent[i]!, chat: ctx.deps.chat(one.botId, one.threadId) })),
     memory: ctx.deps.memory(botId), language: ctx.language(), now: ctx.nowText(),
   }), () => holds(quiet));
   if (!holds(quiet)) return;

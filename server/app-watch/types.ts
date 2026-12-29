@@ -133,7 +133,7 @@ export interface WatchedApp {
   /** Whether what goes to this address or login goes to the person, one of `own`. It does not tell who wrote something. */
   mine(who: string, own: readonly string[]): boolean;
   /** The whole item as text, and what the event may not have said about it. Null when it is gone. */
-  read(reads: AppReads, happening: Happening): Promise<{ body: string; bulk?: boolean; automatic?: boolean; sent?: boolean } | null>;
+  read(reads: AppReads, item: Pick<Happening, "app" | "itemId">): Promise<{ body: string; bulk?: boolean; automatic?: boolean; sent?: boolean } | null>;
   /** What was written in a conversation since `since`, and perhaps before, without drafts and the person's own automatic
    *  answers. `whole`: nothing since then is missing. */
   conversation(reads: AppReads, about: Pick<Happening, "app" | "accountId" | "subjectId">, since: number, own: readonly string[], round?: Round): Promise<{ said: Said[]; whole: boolean }>;
