@@ -377,4 +377,62 @@ describe("session slash commands and collision handling", () => {
     expect(rows.filter((row) => row.kind === "skill").map((row) => row.id)).toEqual(["offered-skill"]);
     expect(rows.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["schedule", "my_tool"]);
   });
+
+  it("preserves /chat at start and mid-message while reserving /chat against colliding ACP session commands", () => {
+    const chatCommand = { kind: "command" as const, id: "chat" as const, label: "/chat" as const, description: "Add another chat as context" };
+    const atStart = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      chatCommand,
+      skills: [],
+      sessionCommands: [
+        { name: "chat", description: "Colliding agent chat command" },
+        { name: "boost", description: "Deep reasoning mode" },
+      ],
+    });
+    expect(atStart.filter((row) => row.kind === "command").map((row) => row.id)).toEqual(["goal", "chat"]);
+    expect(atStart.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
+
+    const midMessage = assembleComposerSlashCommands({
+      query: "ch",
+      atStart: false,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      chatCommand,
+      skills: [{ name: "check", description: "Run checks" }],
+      sessionCommands: [{ name: "chat", description: "Colliding agent chat command" }, { name: "check-deep", description: "Deep check" }],
+    });
+    expect(midMessage.map((row) => `${row.kind}:${row.id}`)).toEqual(["command:chat", "skill:check"]);
+
+    const withoutOtherChats = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      chatCommand: null,
+      skills: [],
+      sessionCommands: [
+        { name: "chat", description: "Colliding agent chat command" },
+        { name: "boost", description: "Deep reasoning mode" },
+      ],
+    });
+    expect(withoutOtherChats.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
+  });
 });
