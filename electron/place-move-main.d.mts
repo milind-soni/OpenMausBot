@@ -20,6 +20,8 @@ export function moveFacts(input: { bot: { id: string; name: string; modelSelecti
   ai: { name: string; kind: string } | null;
   folder: string | null;
 };
+/** What the step says of the project the bot works in, and whether the person's yes takes it along. */
+export interface MoveCodeFacts { goes: boolean; line: string }
 
 export function installPlaceMove(deps: {
   ipcMain: { handle(channel: string, handler: (...args: any[]) => unknown): void };

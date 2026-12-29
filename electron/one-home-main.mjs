@@ -14,6 +14,7 @@ import { choosable, createBotMove } from "./bot-move-main.mjs";
 import { countCopy, createCloudCopy } from "./cloud-copy.mjs";
 import { createLinkHandover } from "./mcp-link-handover.mjs";
 import { createMoveLease } from "./move-lease.mjs";
+import { codeForCloud } from "./move-code.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
 import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
@@ -277,7 +278,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const botsHere = async () => choosable((await local.json("/api/bots?messages=0"))?.bots);
   const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
   const botMoves = jsonFile(() => join(dirname(journalFile()), "bot-moves.json"));
-  botMove = createBotMove({ journal: botMoves, local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
+  botMove = createBotMove({ journal: botMoves, local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation, t,
+    localFetch: (route, init) => localRequest(route, { ...init, signal: AbortSignal.timeout(120_000) }),
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
   // switch. A bot coming back from My Cloud, or carried to or from it, has an owner session of its own there, kept for the
@@ -440,14 +442,24 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   sendDeps.ipcMain.handle("cloud-send:bot-choices", onPage("cloud-send:bot-choices", async () => ({ bots: (await botsHere()).map((bot) => ({ id: bot.id, name: bot.name })) })));
   // What moving these bots changes for them, before the person presses Move: their setup from this computer's server,
   // and what this computer lends My Cloud now.
+  /** The bots whose code the move step last said goes along, each with its folder as the step named it. */
+  let agreedCode = {};
+  async function codeOf(ids) {
+    const bots = ((await local.json("/api/bots?messages=0"))?.bots ?? []).filter((bot) => ids.includes(bot?.id)).map((bot) => ({ id: bot.id, folder: shownFolder(bot.cwd ?? null, homedir()) }));
+    const mine = oneHomeCloud(account()?.state());
+    const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
+      signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;
+    return codeForCloud({ bots, source: { call: (method, route, body) => local.call(method, route, body) }, described, name: t("cloudSetup.myCloud"), t });
+  }
   sendDeps.ipcMain.handle("cloud-send:move-changes", localPage("cloud-send:move-changes", async (ids) => {
     const asked = (Array.isArray(ids) ? ids.map(String) : []).filter((id) => /^[\w-]{1,128}$/u.test(id)).slice(0, 500);
     if (!asked.length) return null;
     const got = await local.call("GET", `/api/cloud-send/changes?bots=${asked.map(encodeURIComponent).join(",")}`);
     if (!got.ok || !got.body?.facts) return null;
-    const lent = await Promise.resolve().then(moveLending).catch(() => null);
+    const [lent, code] = await Promise.all([Promise.resolve().then(moveLending).catch(() => null), codeOf(asked).catch((error) => { log(`bot move: code not read (${error?.message ?? error})`); return { goes: {}, lines: [] }; })]);
+    agreedCode = code.goes;
     const { paths, ...facts } = got.body.facts;
-    return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()) },
+    return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()), code: { goes: Object.keys(code.goes).length, lines: code.lines } },
       lending: lendingFacts({ state: lent?.state ?? null, paused: lent?.paused === true, folders: Array.isArray(paths) ? paths : [], home: homedir() }) };
   }));
   // `options`, from the move step: `folder` false keeps the bots' working folders from being lent (they were before the
@@ -470,7 +482,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     }
     choice.write({ v: 1, answered: true });
     await home.keep(true);
-    botMove.start(bots, oneHomeCloud(account()?.state())?.account ?? null, { keepFolders: options?.folder !== false, ...(commandsError ? { commandsError } : {}) });
+    botMove.start(bots, oneHomeCloud(account()?.state())?.account ?? null, { keepFolders: options?.folder !== false, code: agreedCode, ...(commandsError ? { commandsError } : {}) });
+    agreedCode = {};
     return botMoveState();
   }));
   sendDeps.ipcMain.handle("cloud-send:move-everything", onPage("cloud-send:move-everything", () => {

@@ -12,6 +12,8 @@
 //     learned about them. An app event stays too: it needs a connected app, and carrying one would stop it here.
 //   - The copy at the destination is made held (hidden, no turns) from its first write, and is live only by the switch.
 //   - A bot too big to carry is refused before anything is copied.
+//   - The Git project it works in goes along when the person agreed to it (move-code.mjs): carried while the bot is held,
+//     and put in its place at the destination, where the copy is held too, just before the switch.
 //   - The person can cancel until the switch: the decision is kept in the journal, every request of the move reads it
 //     first, and the request under way is aborted.
 //
@@ -32,7 +34,12 @@
 //
 // Security: `only` below is the whole of what a move may write at the destination; any other write is refused here, before
 // it is sent, whatever the send asked for.
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+
 import { createCloudSend } from "./cloud-send.mjs";
+import { codeLine, createCodeCarrier } from "./move-code.mjs";
+import { shownFolder } from "./move-lending.mjs";
 import { createTeamMove, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -94,6 +101,7 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   notThere: "native.placeMove.relay.notThere",
   liveThere: "native.placeMove.relay.liveThere",
   unchecked: "native.placeMove.relay.unchecked",
+  code: "native.moveCode.refused",
 });
 
 const coded = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
@@ -318,6 +326,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!asked.ok || typeof asked.body?.scope !== "string") throw noAnswer(fromKey, asked.status);
       return (token = asked.body.scope);
     };
+    const code = typeof move.code?.id === "string" ? createCodeCarrier({ botId, id: move.code.id, source: here.get, target: there.get, sleep: gate.sleep, log,
+      refuse: (look) => refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.code.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) }) }) : null;
     const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
       local: botOnlyRead(source),
@@ -589,7 +599,10 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
 
     return {
       engine: {
-        move: (options) => step(() => (options?.final === true ? whileHeld : (work) => work())(async () => send.get().send({ reason: "move", final: options?.final === true, scope: await scope() }))),
+        move: (options) => step(() => (options?.final === true ? whileHeld : (work) => work())(async () => {
+          await send.get().send({ reason: "move", final: options?.final === true, scope: await scope() });
+          if (options?.final === true) await code?.carry();
+        })),
         check: () => step(() => whileHeld(async () => send.get().check({ scope: await scope(), stopped: () => moveOf(botId)?.cancelled === true }))),
       },
       myCloud: {
@@ -627,8 +640,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       prepare: () => step(async () => {
         await movable();
         await bothMoveBots();
-        if (moveOf(botId)?.sized) return {};
-        return { sized: await fits() };
+        const sized = moveOf(botId)?.sized ? {} : { sized: await fits() };
+        await code?.prepare();
+        return sized;
       }),
       team: {
         begin: () => step(async () => { const begun = await heldThere(); note(botId, { there: true }); return begun; }),
@@ -637,7 +651,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         async done() {
           const going = moveOf(botId);
           if (!going?.switching) {
-            await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); if (far) await stillComing(); })
+            await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); if (code) { const placed = await whileHeld(code.place); note(botId, { placed }); } if (far) await stillComing(); })
               .catch((error) => { throw Object.assign(error, error?.cancelled ? {} : { restart: true }); });
           }
           const decided = note(botId, (kept) => (kept.cancelled ? null : { ...kept, switching: true }));
@@ -671,9 +685,11 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       /** Carried between two other places, the send's record of what went is deleted once the move is over (done, cancelled
        * or refused), unless another move between the same two places still uses it. */
       close: async () => {
-        if (!carried) return;
         const kept = moveOf(botId);
         if (kept && kept.phase !== "done" && !kept.cancelled && !kept.stopped) return;
+        // Past the gate a cancel closed.
+        await code?.drop([() => mine().session(), () => found().session()]);
+        if (!carried) return;
         if (moves().some((other) => other.bot.id !== botId && other.phase !== "done" && !other.cancelled && sourceKey(other) === fromKey && other.to?.key === toKey)) return;
         try { const store = pairStore(); if (store.remove) store.remove(); else store.write(null); } catch (error) { log(`place move: ${error?.message ?? error}`); }
       },
@@ -730,7 +746,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     return { bot: { id: move.bot.id, name: move.bot.name }, to: { key: move.to.key, name: move.team.name }, ...(leavesFar(move) ? { from: { key: sourceKey(move), name: move.from.name } } : {}),
       state, step: move.phase, cancel: !done && !move.switching && !move.cancelled,
       ...(at ? { progress: at } : {}), ...(error ? { error } : {}), ...(error && move.code ? { code: move.code } : {}), ...(error && (said ?? move.detail) ? { detail: said ?? move.detail } : {}),
-      ...(done && record(move.offHere) ? { offHere: move.offHere } : {}) };
+      ...(done && record(move.offHere) ? { offHere: move.offHere } : {}), ...(done && comesHere(move) && record(move.placed) && move.placed.how !== "same" ? { project: { how: move.placed.how, folder: shownFolder(move.placed.folder, homedir()), ...(move.placed.left ? { left: shownFolder(move.placed.left, homedir()) } : {}) } } : {}) };
   }
 
   return {
@@ -738,8 +754,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     /** Every move not closed yet, oldest first. */
     views: () => moves().filter((move) => !move.told && record(move.to) && record(move.from)).map(shown),
     /** Starts moving `bot` to the place with `key` from the place with the key `from` (this computer's, unless said); one
-     * already on its way there goes on. Neither end may be this computer: then it carries the bot between the two. */
-    start({ bot, key, from: fromKey = COMPUTER }) {
+     * already on its way there goes on. Neither end may be this computer: then it carries the bot between the two.
+     * `code`: the person agreed that the project in `code.folder` (as they read it) goes along. */
+    start({ bot, key, from: fromKey = COMPUTER, code = null }) {
       const origin = resolve(fromKey), place = resolve(key);
       if (!ID.test(String(bot?.id ?? "")) || typeof bot.name !== "string") throw refuse("gone", { bot: "", place: place?.name ?? "" });
       if (!origin || !place || fromKey === key) throw coded("unreachable", t("native.placeMove.notAPlace"));
@@ -756,7 +773,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const kept = parseTeamMoves(journal.read());
       journal.write({ v: 1, moves: [...kept.moves.filter((move) => move.bot.id !== bot.id && !(move.phase === "done" && move.told)),
         { bot: { id: bot.id, name: bot.name }, team: { id: place.id, name: place.name }, to: { key, environmentId: place.environmentId },
-          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, phase: "copy", startedAt: now() }] });
+          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, ...(typeof code?.folder === "string" ? { code: { id: randomUUID(), folder: code.folder.slice(0, 300) } } : {}), phase: "copy", startedAt: now() }] });
       onChange();
       return engine.kick();
     },

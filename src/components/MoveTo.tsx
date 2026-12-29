@@ -156,6 +156,7 @@ export function RowMoveNote({ move, shown = true, inset = 32 }: { move: PlaceMov
     {sending && <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />}
     <span dir="auto" data-row-move-line="" className="min-w-0">{line.text}</span>
     {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto" data-row-move-off-here="">{t("placeMove.line.offHere")}</span> : null}
+    {line.kind === "done" && move.project && <span dir="auto" data-row-move-project={move.project.how}>{move.project.left ? t("placeMove.line.codeLeft", { left: move.project.left, folder: move.project.folder }) : t(move.project.how === "forward" ? "placeMove.line.codeForward" : "placeMove.line.codeOwn", { folder: move.project.folder })}</span>}
     {move.state === "failed" && <button type="button" className={link} data-row-move-retry="" onClick={() => then(page?.retry())}>{t("cloudSend.strip.retry")}</button>}
     {line.kind === "failed" && move.detail && <CopyDetail text={`${line.text}\n${move.detail}`} />}
     {move.cancel && <button type="button" className="hover:text-ink" data-row-move-cancel="" onClick={() => then(page?.cancel(move.bot.id))}>{t(move.state === "refused" ? "cloudSend.strip.close" : "placeMove.cancel")}</button>}

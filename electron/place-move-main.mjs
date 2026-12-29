@@ -12,6 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
+import { codeLine, codeThere, lookAtCode, takesCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
 import { openServerSession, serverRequests } from "./own-home-main.mjs";
 import { bothSignals, createPlaceMove } from "./place-move.mjs";
@@ -290,6 +291,32 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const got = key === CLOUD ? await (await place.session()).call("GET", "/api/instances", undefined, { timeoutMs: ASK_MS }) : await answer(await place.read("/api/instances", { timeoutMs: ASK_MS }));
     return got.ok ? got.body : null;
   }
+  /** What each confirm said of the bot's code, by the bot: a yes to that confirm takes the code along, and only that. */
+  const agreed = new Map();
+  /** Whether the project in this bot's folder goes along, and the one line that says so; null when it has no folder.
+   * `from` and `going`: both places, and their names as the page says them (null for this computer). */
+  async function codeFacts(bot, from, going, folder) {
+    if (!folder) return null;
+    const session = async (place) => (place === self ? { call: async (method, route, body, options) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(options?.timeoutMs ?? ASK_MS), ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })) } : place.session());
+    const names = { folder, from: from.name, place: going.name };
+    const said = async (look, place = names.place) => ({ goes: look.goes, line: codeLine(look, { ...names, place }, t) });
+    try {
+      const [source, target] = await Promise.all([session(from.place), session(going.place)]);
+      const [there, here] = await Promise.all([target, source].map((side) => side.call("GET", ENVIRONMENT, undefined, { timeoutMs: ASK_MS })));
+      if (!takesCode(there.body)) return said({ goes: false, why: "update" });
+      if (!takesCode(here.body)) return said({ goes: false, why: "update" }, names.from);
+      const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target) });
+      return look && said(look);
+    } catch (error) {
+      log(`place move: ${bot.name}'s code was not read (${error?.message ?? error})`);
+      return said({ goes: false, why: "unread" });
+    }
+  }
+  const noted = (botId, key, code) => { if (code?.goes) agreed.set(botId, { key, folder: code.folder }); else agreed.delete(botId); return code && { goes: code.goes, line: code.line }; };
+  const agreedCode = (botId, key) => { const code = agreed.get(botId); agreed.delete(botId); return code?.key === key ? { folder: code.folder } : null; };
+  /** A folder on another place, as a page calls it: by its own name, as the path there says nothing here. */
+  const folderName = (folder) => (typeof folder === "string" ? folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? null : null);
+
   /** What the confirm says of a bot that lives on another place moving to the place with `key` (here, or carried on),
    * read at the place it is in over its owner's session. */
   async function factsFrom(line, key) {
@@ -301,7 +328,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const bot = list(bots.body?.bots).find((entry) => record(entry) && entry.id === line.id);
     if (!bots.ok || !bot) return null;
     const webhooks = list(hooks.body?.webhooks).filter((hook) => record(hook) && hook.botId === line.id && hook.enabled === true).length;
-    return { ...moveFacts({ bot, instances: instances.ok ? instances.body : null, there: ready, folder: null }), bot: { id: line.id, name: String(bot.name ?? line.name) },
+    const folder = folderName(bot.cwd), code = await codeFacts({ id: line.id, name: line.name }, { place: found.place, name: found.place.name }, { place: going, name: key === COMPUTER ? null : going.name }, folder);
+    return { ...moveFacts({ bot, instances: instances.ok ? instances.body : null, there: ready, folder: null }), code: noted(line.id, key, code && { ...code, folder }), bot: { id: line.id, name: String(bot.name ?? line.name) },
       to: { key, name: going.name }, from: { key: found.key, name: found.place.name }, webhooks };
   }
 
@@ -329,7 +357,9 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       local(`/api/cloud-send/changes?bots=${encodeURIComponent(bot.id)}`).catch(() => null),
       place.read("/api/instances", { timeoutMs: ASK_MS }).then(answer).then((got) => (got.ok ? got.body : null), () => null),
     ]);
-    return { ...moveFacts({ bot, instances, there, folder: shownFolder(changes?.facts?.folder ?? null, homedir()) }), to: { key: place.key, name: place.name } };
+    const folder = shownFolder(changes?.facts?.folder ?? null, homedir());
+    const code = self ? await codeFacts(bot, { place: self, name: null }, { place, name: place.name }, folder) : null;
+    return { ...moveFacts({ bot, instances, there, folder }), code: noted(bot.id, place.key, code && { ...code, folder }), to: { key: place.key, name: place.name } };
   }));
   ipcMain.handle("place-move:start", localPage("place-move:start", async (botId, key) => {
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
@@ -345,7 +375,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     if (bot.chiefOfStaff) throw new Error(t("native.placeMove.refused.chief", { bot: bot.name, place: place.name }));
     const takesIt = await takesBots(key);
     if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? "native.placeMove.refused.shared" : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", { bot: bot.name, place: place.name }));
-    void Promise.resolve().then(() => moves.start({ bot: { id: bot.id, name: bot.name }, key: place.key })).catch((error) => log(`place move: ${error?.message ?? error}`));
+    const code = agreedCode(bot.id, place.key);
+    void Promise.resolve().then(() => moves.start({ bot: { id: bot.id, name: bot.name }, key: place.key, code })).catch((error) => log(`place move: ${error?.message ?? error}`));
     return { started: true };
   }));
   /** Brings a bot back to this computer from the place this computer's own line says it lives on. The Chief of Staff
@@ -360,7 +391,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       const takesIt = await takesBots(from);
       if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? "native.placeMove.back.shared" : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", names));
     }
-    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key: COMPUTER, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
+    const code = agreedCode(line.id, COMPUTER);
+    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key: COMPUTER, from, code })).catch((error) => log(`place move: ${error?.message ?? error}`));
     return { started: true };
   }
   /** Carries a bot from the place this computer's own line says it lives on to another place of the person's own: this
@@ -380,7 +412,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const [going, found] = await Promise.all([goesTo(key), livesOn(line)]);
     if (!going) throw new Error(t("native.placeMove.unreachable", names));
     if (!found) throw new Error(t("native.placeMove.unreachable", { ...names, place: names.from }));
-    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
+    const code = agreedCode(line.id, key);
+    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key, from, code })).catch((error) => log(`place move: ${error?.message ?? error}`));
     return { started: true };
   }
   ipcMain.handle("place-move:cancel", localPage("place-move:cancel", (botId) => ({ cancelled: moves.cancel(String(botId)), moves: moves.views() })));

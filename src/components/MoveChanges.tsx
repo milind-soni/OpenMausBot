@@ -78,7 +78,7 @@ export function useMoveChanges(ids: readonly string[], bot: string | null): { vi
     {lines.length > 0 && <>
       <span className="font-medium text-ink" dir="auto">{bot ? t("cloudSend.changes.title", { bot }) : t("cloudSend.changes.titleMany")}</span>
       <span role="list" className="mt-1 flex flex-col gap-1">
-        {shown.map((line) => <span role="listitem" key={line.kind} data-move-change={line.kind} className="flex gap-2">
+        {shown.map((line, at) => <span role="listitem" key={`${line.kind}-${at}`} data-move-change={line.kind} className="flex gap-2">
           <span aria-hidden="true" className="mt-[9px] size-1 shrink-0 rounded-full bg-ink-tertiary" />
           <span dir="auto">{moveChangeText(line, value.facts)}</span>
         </span>)}

@@ -4,6 +4,8 @@
 // here one move carries a whole choice of bots to the "team" My Cloud, with the send kept to those bots (cloud-send.mjs).
 import { randomUUID } from "node:crypto";
 
+import { codeLine, createCodeCarrier } from "./move-code.mjs";
+import nativeText from "./native-text.cjs";
 import { createTeamMove, parseTeamMoves } from "./team-move.mjs";
 import { QUEUE_POLL_MS, switchOn } from "./one-home.mjs";
 
@@ -32,11 +34,13 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  *   timers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
  *   log?(line: string): void,
  *   installation?(): Promise<string | null>,
+ *   localFetch?(route: string, init?: RequestInit): Promise<Response>,
+ *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `ready`: My Cloud is there to move to. `lease`: one computer at a time runs the heavy part of a move there.
  * `installation`: this computer as My Cloud names it, so a bot that came back from My Cloud goes there again onto the line
  * it left, held as coming back and made live at the switch, never live in neither place.
  */
-export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null }) {
+export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null, localFetch = () => Promise.reject(new Error("no way to read this computer")), t = nativeText.englishText.t }) {
   const moves = () => parseTeamMoves(journal.read()).moves;
   const team = async () => { const mine = await installation(); return mine ? `computer-${mine}` : null; };
   /** Lets go of these lines at My Cloud (each is its line again, hidden, as it was before the move held it); the ids still
@@ -90,6 +94,15 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       token = asked.body.scope;
       return token;
     };
+    /** The code each bot of the choice takes along, where the person agreed to it (move-code.mjs). */
+    const code = Object.entries(record(current().code) ? current().code : {}).flatMap(([botId, agreed]) => (ids().includes(botId) && typeof agreed?.id === "string"
+      ? [createCodeCarrier({ botId, id: agreed.id, source: async () => ({ call: (method, route, body) => local.call(method, route, body), fetch: localFetch }), target: session, sleep, log,
+        refuse: (look) => {
+          const bot = list(current().bots).find((entry) => entry.id === botId)?.name ?? move.bot.name;
+          const said = t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: agreed.folder, from: null, place: MY_CLOUD.name }, t) });
+          note(move.bot.id, { codeError: said });
+          return Object.assign(new Error(said), { final: true });
+        } })] : []));
     const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
     const self = async () => ({ id: await team() });
     /** A bot that came back here from My Cloud left its line there: that line is held as coming back before anything is
@@ -121,7 +134,10 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     }
     return {
       engine: {
-        move: async (options) => send.move({ final: options?.final === true, scope: await scope() }),
+        async move(options) {
+          await send.move({ final: options?.final === true, scope: await scope() });
+          if (options?.final === true) for (const project of code) await project.carry();
+        },
         check: async () => send.check({ scope: await scope() }),
       },
       /** A hold, or its end, for each bot of the choice; a bot still answering is what the move waits for. */
@@ -148,6 +164,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         const carried = new Set(list(listed.body?.items).filter((item) => item?.kind === "bot").map((item) => item.id));
         const bots = list(current().bots).filter((bot) => carried.has(bot.id));
         if (!bots.length) throw Object.assign(new Error("These bots have nothing to move yet."), { final: true });
+        for (const project of code) await project.prepare();
         return { bots };
       },
       team: {
@@ -163,6 +180,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         /** My Cloud switches on what was on here, and keeps which computer the bots came from. */
         async done() {
           const there = await session();
+          // Nothing is switched on there until each project stands in its place: until then a failure starts the move again.
+          if (code.length && current().placed !== true) {
+            for (const project of code) await project.place();
+            note(move.bot.id, { placed: true });
+          }
           const held = list(current().held).filter((key) => typeof key === "string");
           for (const key of held) {
             const change = switchOn(key);
@@ -190,6 +212,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       close: async () => {
         await lease?.release().catch(() => {});
         const after = current(), lines = list(after.returning);
+        if (after.phase === "done" || after.dropped || after.stopped) for (const project of code) await project.drop();
         if (!lines.length || after.phase === "switch" || after.phase === "done" || after.teamDone || !(after.dropped || (after.phase === "copy" && (after.retryAt || after.stopped)))) return;
         const kept = await letGo(lines);
         note(move.bot.id, { returning: kept.length ? kept : undefined });
@@ -206,21 +229,22 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     kick: () => engine.kick().finally(lendWaiting),
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
      * `keepFolders`: false when the person chose not to lend the bots' working folders to My Cloud. `commandsError`: why
-     * letting the Clouds run commands here, asked for with this move, failed; the move's line says it. */
-    start(bots, account = null, { keepFolders = true, commandsError = null } = {}) {
+     * letting the Clouds run commands here, asked for with this move, failed; the move's line says it. `code`: the folder,
+     * as the person read it, of each bot whose code they agreed goes along, by the bot's id. */
+    start(bots, account = null, { keepFolders = true, commandsError = null, code = {} } = {}) {
       const moving = new Set(moves().filter((move) => move.phase !== "done" && !move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id)));
       const fresh = bots.filter((bot) => !moving.has(bot.id));
       if (!fresh.length) return null;
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
+        ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { code: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
         ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(lendWaiting).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
     },
-    /** The move's line, and why commands asked for with it weren't lent, when they weren't. */
+    /** The move's line, why commands asked for with it weren't lent, when they weren't, and why it stopped for its code. */
     view: () => {
-      const shown = engine.view();
-      const failed = shown ? moves().find((entry) => entry.bot.id === shown.bot.id)?.commandsError : undefined;
-      return shown && typeof failed === "string" ? { ...shown, commandsError: failed } : shown;
+      const shown = engine.view(), entry = shown ? moves().find((move) => move.bot.id === shown.bot.id) : null;
+      return shown ? { ...shown, ...(typeof entry?.commandsError === "string" ? { commandsError: entry.commandsError } : {}), ...(entry?.stopped && typeof entry.codeError === "string" ? { codeError: entry.codeError } : {}) } : shown;
     },
     seen: () => engine.seen(),
     retry: () => engine.retry(),

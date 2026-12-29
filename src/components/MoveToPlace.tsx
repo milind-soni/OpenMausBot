@@ -21,7 +21,7 @@ const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove 
 export function confirmLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string }, advanced: boolean): string[] {
   const lines = [
     facts?.ai ? t("placeMove.confirm.ai", { ...names, ai: facts.ai.name }) : null,
-    facts?.folder ? t("placeMove.confirm.folder", { folder: facts.folder }) : null,
+    facts?.code ? facts.code.line : facts?.folder ? t("placeMove.confirm.folder", { folder: facts.folder }) : null,
     t("placeMove.confirm.stays"),
   ].filter((line): line is string => line !== null);
   return advanced ? lines : lines.slice(0, 2);

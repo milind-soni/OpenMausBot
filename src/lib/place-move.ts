@@ -25,6 +25,9 @@ export interface PlaceMoveView {
   detail?: string;
   /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
   offHere?: { webhooks: string[]; tools: string[] };
+  /** Once it arrived on this computer with its code: brought to its folder here, or in a checkout of its own beside a folder that
+   * could not be (`left`). */
+  project?: { how: "forward" | "own"; folder: string; left?: string };
 }
 
 /** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
@@ -38,6 +41,8 @@ export interface PlaceMoveFacts {
   to: { key: string; name: string };
   ai: { name: string; kind: string } | null;
   folder: string | null;
+  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the line that says so. */
+  code?: { goes: boolean; line: string } | null;
   /** Coming from a place that is not this computer: where from, and how many of its webhooks are on there. */
   from?: { key: string; name: string };
   webhooks?: number;

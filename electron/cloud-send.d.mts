@@ -148,7 +148,9 @@ export interface CloudSendPageBridge extends CloudCopyBridge {
 /** Some of this computer's bots moving to My Cloud (bot-move-main.mjs). `bot`: the first of them, `bots`: how many go. */
 export interface BotMoveView { bot: { id: string; name: string }; team: { id: string; name: string }; phase: "moving" | "failed" | "done"; bots?: number;
   /** Letting the Clouds run commands here, asked for with this move, failed: why, in main's words. */
-  commandsError?: string }
+  commandsError?: string;
+  /** It stopped because the code that was to go along can't: why, in main's words. */
+  codeError?: string }
 export interface BotMoveState { available: boolean; moving: string[] }
 
 /** The switch "Keep this computer's bots on this computer" (one-home-main.mjs). `shown`: this person has a Cloud of their

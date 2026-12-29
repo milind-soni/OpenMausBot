@@ -23,6 +23,8 @@ export interface MoveFacts {
   hidden: string[];
   /** Bots that stay on this computer which they hand work to. */
   teammates: string[];
+  /** Their projects' code, read by main: how many go along, and the lines that say so, or why one stays. */
+  code?: { goes: number; lines: string[] };
 }
 
 /** What this computer lends My Cloud now (electron/move-lending.mjs). */
@@ -51,6 +53,7 @@ export interface MoveChoice {
 export type MoveChangeLine =
   | { kind: "teammates"; names: string[]; reach: boolean }
   | { kind: "folder"; folder: string; reach: "lent" | "paused" | "not-lent" }
+  | { kind: "code"; text: string }
   | { kind: "engine"; engine: string }
   | { kind: "commands"; tools: string[] }
   | { kind: "skills"; skills: string[]; hidden: string[] };
@@ -66,10 +69,13 @@ export function moveOffers(facts: MoveFacts, lending: MoveLending): { folder: bo
   };
 }
 
-/** The choice a move step opens with: the working folder lent, as moves did before this step showed it; commands and
- * the link only when the person turns them on. */
+/** Every working folder of the choice goes along as a copy of its own. */
+const allCodeGoes = (facts: MoveFacts) => facts.folders > 0 && (facts.code?.goes ?? 0) >= facts.folders;
+
+/** The choice a move step opens with: the working folder lent, as moves did before this step showed it, unless the code
+ * in it goes along; commands and the link only when the person turns them on. */
 export function defaultMoveChoice(facts: MoveFacts, lending: MoveLending): MoveChoice {
-  return { folder: moveOffers(facts, lending).folder, commands: false, together: false };
+  return { folder: moveOffers(facts, lending).folder && !allCodeGoes(facts), commands: false, together: false };
 }
 
 /** The lines that apply, most missed first. */
@@ -78,7 +84,8 @@ export function moveChanges(facts: MoveFacts, lending: MoveLending, choice: Move
   if (facts.teammates.length) lines.push({ kind: "teammates", names: facts.teammates, reach: lending.together === "on" || choice.together });
   if (facts.folder !== null) {
     const reach = lending.paused ? "paused" : lending.folderLent || choice.folder ? "lent" : "not-lent";
-    lines.push({ kind: "folder", folder: facts.folder, reach });
+    if (!allCodeGoes(facts) || choice.folder) lines.push({ kind: "folder", folder: facts.folder, reach });
+    for (const text of facts.code?.lines ?? []) lines.push({ kind: "code", text });
   }
   if (facts.engine) lines.push({ kind: "engine", engine: facts.engine });
   const commands = !lending.paused && (lending.terminal || choice.commands);
