@@ -169,9 +169,10 @@ export class WatchTriggers {
     for (const [triggerId, watches] of groupBy(working, (watch) => this.ids.get(sourceKey(watch)))) await this.match(triggerId, watches);
   }
 
-  /** Last in a pass, once the triggers are on. */
-  tellListening(): void {
+  /** Last in a pass, once the triggers are on; `off`: those that could not be switched on. */
+  tellListening(off: ReadonlySet<string>): void {
     for (const [triggerId, watches] of groupBy(this.live(), (watch) => this.ids.get(sourceKey(watch)))) {
+      if (off.has(triggerId)) continue;
       const passesOn = this.filters.get(triggerId);
       if (passesOn !== JSON.stringify(null) && passesOn !== JSON.stringify(conversationsFor(watches))) continue;
       for (const watch of watches) this.quietly(() => this.options.watches.listens?.(watch));

@@ -46,6 +46,26 @@ describe("an account that is connected again", () => {
     expect([told("Before"), told("Meanwhile"), told("After"), w.said("mailer-main").filter((one) => one === LOST).length]).toEqual([1, 1, 1, 1]);
   });
 
+  it("tells what came before the service told of the new one as soon as it does, once", async () => {
+    w.watcher();
+    await w.until("10:02");
+    expires();
+    connects();
+    await w.engine.goOn();
+    expect(watches()).toEqual([["mailer", "ca_2", "on"]]);
+    // No event: the service listened to neither.
+    const missed = w.mail("Meanwhile", {}, "ca_2");
+    await w.until("10:05");
+    expect(told("Meanwhile")).toBe(0);
+    w.engine.listens(w.engine.wanted()[0]!);
+    await w.settle();
+    await w.seconds(10);
+    expect(told("Meanwhile")).toBe(1);
+    w.event(missed, { accountId: "ca_2" });
+    await w.until("11:30");
+    expect(told("Meanwhile")).toBe(1);
+  });
+
   it("brings the answer to an email a bot sent, once and in its chat, and Send on an older message goes out there", async () => {
     w.bot("scout", "claude", "offer");
     await w.send("scout", "offer", "t1");

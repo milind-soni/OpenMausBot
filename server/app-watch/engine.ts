@@ -90,7 +90,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** Accounts that came here with a bot. Until the service tells of them here, their news reaches only the home the bot
    *  left, so they are checked right after that and not up to an hour later.
    *  shortcut: only until this server stops; after a restart in between, the hourly check finds that news. */
-  const arrived = new Set<string>(), due = new Map<string, number>();
+  const arrived = new Set<string>(), due = new Map<string, symbol>();
   const checkAccounts = createChecks(ctx, take, lose, goOn, due);
   /** The bots at work now. */
   const lanes = new Set<string>();
@@ -512,7 +512,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     listens(watch) {
       const key = accountKey(watch);
       if (!arrived.delete(key)) return;
-      due.set(key, now());
+      due.set(key, Symbol());
       void pass();
     },
     lost: lose,

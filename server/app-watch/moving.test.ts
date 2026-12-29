@@ -133,6 +133,35 @@ describe("a bot moves with what it watches", () => {
     expect([titles(cloud, "offer"), looks()]).toEqual([["About Re: Offer"], 2]);
   });
 
+  it("that look is still made when an earlier one has pages left", async () => {
+    home.watcher("scout");
+    await minutes(home, 1);
+    for (let i = 0; i < 150; i += 1) mail(`Mail ${i}`, { at: at("10:30") + i * 1_000 });
+    cloud.verdict = (title) => (title === "On the way" ? "now" : "roundup");
+    cloud.time("11:05");
+    move(home, cloud);
+    await cloud.settle();
+    expect(cloud.saved().checks[0]).toHaveProperty("page");
+    mail("On the way");
+    cloud.engine.listens(cloud.engine.wanted()[0]!);
+    await minutes(cloud, 3);
+    expect(titles(cloud)).toEqual(["About On the way"]);
+  });
+
+  it("that look is made once, also when the clock is set back before it", async () => {
+    await home.send("scout", "offer", "t1");
+    move(home, cloud);
+    await cloud.settle();
+    const [watch] = cloud.engine.wanted();
+    cloud.paused.add("scout");
+    cloud.engine.listens(watch!);
+    await cloud.settle();
+    vi.setSystemTime(Date.now() - 30 * 60_000);
+    cloud.paused.clear();
+    await minutes(cloud, 5);
+    expect(cloud.reads.filter((read) => read.includes(" list since "))).toHaveLength(1);
+  });
+
   it("news that went along untold and comes back untold is told at home", async () => {
     home.time("22:30");
     home.watcher("scout");

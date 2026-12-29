@@ -740,14 +740,18 @@ export class AppTriggerManager {
     });
     const wanted = new Set(this.triggers.map((trigger) => trigger.remote.triggerId).filter((id): id is string => Boolean(id)));
     for (const triggerId of this.watches?.triggerIds() ?? []) wanted.add(triggerId);
+    const off = new Set<string>();
     for (const triggerId of wanted) {
       const binding = bindings.get(triggerId);
       const desired = this.wantsEnabled(triggerId);
       if (binding && (binding.enabled !== desired || (desired && binding.remote?.state === "disabled"))) {
-        await this.options.broker.setEnabled(triggerId, desired).catch((error) => this.log(`could not switch ${triggerId}: ${String(error)}`));
+        await this.options.broker.setEnabled(triggerId, desired).catch((error) => {
+          off.add(triggerId);
+          this.log(`could not switch ${triggerId}: ${String(error)}`);
+        });
       }
     }
-    this.watches?.tellListening();
+    this.watches?.tellListening(off);
     const orphans = [...inventory.triggers.map((binding) => binding.triggerId), ...(inventory.unbound ?? []).map((instance) => instance.triggerId)]
       .filter((triggerId) => !wanted.has(triggerId));
     const removed = new Set(orphans);

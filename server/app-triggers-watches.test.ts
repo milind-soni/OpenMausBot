@@ -137,6 +137,20 @@ it("says that the service tells of what a watch wants only once it does", async 
   expect(heard[1]).toEqual(["t1", "t2", "t3"]);
 });
 
+it("does not say so of a trigger that could not be switched on", async () => {
+  const bots = watching(watch(["t1"])), listens = vi.fn();
+  const triggers = manager(bots.watches);
+  await triggers.reconcile();
+  bots.watches.listens = listens;
+  broker.harness.composio.instances.get(bots.bound.get("sales")!)!.disabled_at = new Date().toISOString();
+  vi.mocked(client.setEnabled).mockRejectedValueOnce(new BrokerError("down", 503));
+  await triggers.reconcile();
+  expect(client.setEnabled).toHaveBeenCalledOnce();
+  expect(listens).not.toHaveBeenCalled();
+  await triggers.reconcile();
+  expect(listens).toHaveBeenCalledOnce();
+});
+
 it("polls while only a watch exists", async () => {
   const bots = watching(watch(null));
   const triggers = manager(bots.watches);

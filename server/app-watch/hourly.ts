@@ -13,17 +13,17 @@ const TRY_AGAIN_MS = 15 * 60_000;
 
 export const accountKey = ({ app, accountId }: Pick<Check, "app" | "accountId">) => JSON.stringify([app, accountId]);
 
-/** `due`: accounts to check without waiting for the hour, by when that was asked. `take` stores what was found together with how far that got. `lose`: a watched account is not connected any more, also not
+/** `due`: accounts to check without waiting for the hour, each with the request that asked. `take` stores what was found together with how far that got. `lose`: a watched account is not connected any more, also not
  *  as another one, which `goOn` goes on with. */
-export function createChecks(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void, goOn: () => Promise<void>, due: Map<string, number>): () => Promise<void> {
+export function createChecks(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void, goOn: () => Promise<void>, due: Map<string, symbol>): () => Promise<void> {
   const failedAt = new Map<string, number>();
   return () => checkAccounts(ctx, take, lose, goOn, due, failedAt);
 }
 
-async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void, goOn: () => Promise<void>, due: Map<string, number>, failedAt: Map<string, number>): Promise<void> {
+async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void, goOn: () => Promise<void>, due: Map<string, symbol>, failedAt: Map<string, number>): Promise<void> {
   const rows = refreshChecks(ctx);
   await Promise.all(ctx.state.get().checks.map(async (check) => {
-    const { good, page } = check, now = ctx.now(), key = accountKey(check);
+    const { good, page } = check, now = ctx.now(), key = accountKey(check), asked = due.get(key);
     const row = rows.find((one) => sameAccount(one, check) && ctx.able(one));
     if (!row || !(page || due.has(key) || good > now || now - good >= HOUR) || Math.abs(now - (failedAt.get(key) ?? -Infinity)) < TRY_AGAIN_MS) return;
     try {
@@ -38,8 +38,8 @@ async function checkAccounts(ctx: Context, take: (found: readonly Happening[], n
         // At least a second further back each time, however many came in that second.
         ? { ...check, page: { until: Math.min(oldest, (page?.until ?? Infinity) - 1_000), startedAt } }
         : { ...rest, good: startedAt });
-      // One asked for meanwhile is still to come.
-      if (due.get(key)! <= now) due.delete(key);
+      // One asked for meanwhile is still to come, and an older page shows nothing new.
+      if (!page && due.get(key) === asked) due.delete(key);
       if (row.address === undefined) await ctx.own(row).catch(() => {});
     } catch (error) {
       failedAt.set(key, now);
