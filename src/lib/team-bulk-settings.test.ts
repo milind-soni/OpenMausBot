@@ -221,24 +221,24 @@ describe("who can use a department's bots", () => {
   const ADA = "ada@acme.test", BOB = "bob@acme.test", CARA = "cara@acme.test";
   const shared = (id: string, access: Bot["access"], fields: Partial<Bot> = {}) => bot(id, { access, yourAccess: "edit", reportsTo: ADA, ...fields });
 
-  it("sets everyone's level and one person's on each bot, keeping who else was added", () => {
+  it("sets everyone's level and one person's on each bot, naming nobody else", () => {
     const payroll = shared("payroll", { everyone: "none", people: { [CARA]: "edit" } });
     const ledger = shared("ledger", { everyone: "chat", people: { [BOB]: "chat" } });
     const plan = planTeamChange([payroll, ledger], instances, { kind: "access", everyone: "chat", person: { email: BOB, level: "chat" } });
     expect(plan).toEqual([
-      { bot: payroll, status: "apply", access: { everyone: "chat", people: { [CARA]: "edit", [BOB]: "chat" } } },
+      { bot: payroll, status: "apply", access: { everyone: "chat", people: { [BOB]: "chat" } } },
       { bot: ledger, status: "unchanged" },
     ]);
     expect(planTeamChange([ledger], instances, { kind: "access", person: { email: BOB, level: null } })).toEqual([
-      { bot: ledger, status: "apply", access: { everyone: "chat", people: {} } },
+      { bot: ledger, status: "apply", access: { people: { [BOB]: null } } },
     ]);
   });
 
-  it("never lowers someone who can already do more when adding them, and keeps the sharing's other fields", () => {
-    const payroll = shared("payroll", { everyone: "none", people: { [CARA]: "edit", [BOB]: "view" }, groups: { finance: "chat" } } as Bot["access"]);
-    const plan = planAccess(payroll, { kind: "access", everyone: "chat", person: { email: CARA, level: "chat" } });
-    expect(plan).toEqual({ bot: payroll, status: "apply", access: { everyone: "chat", people: { [CARA]: "edit", [BOB]: "view" }, groups: { finance: "chat" } } });
-    expect(planAccess(payroll, { kind: "access", person: { email: BOB, level: "chat" } })).toMatchObject({ access: { everyone: "none", people: { [CARA]: "edit", [BOB]: "chat" }, groups: { finance: "chat" } } });
+  it("never lowers someone who can already do more when adding them", () => {
+    const payroll = shared("payroll", { everyone: "none", people: { [CARA]: "edit", [BOB]: "view" } });
+    expect(planAccess(payroll, { kind: "access", everyone: "chat", person: { email: CARA, level: "chat" } })).toEqual({ bot: payroll, status: "apply", access: { everyone: "chat" } });
+    expect(planAccess(payroll, { kind: "access", person: { email: CARA, level: "chat" } })).toEqual({ bot: payroll, status: "unchanged" });
+    expect(planAccess(payroll, { kind: "access", person: { email: BOB, level: "chat" } })).toEqual({ bot: payroll, status: "apply", access: { people: { [BOB]: "chat" } } });
   });
 
   it("skips someone's own MausBot and a bot this person can't share, and never lists a bot's owner", () => {
@@ -249,12 +249,11 @@ describe("who can use a department's bots", () => {
     expect(plan.map((row) => row.status === "skip" ? row.reason : row.status)).toEqual(["it's someone's own MausBot", "you can't change who can use it", "unchanged"]);
   });
 
-  it("plans again from the bot's latest sharing, so a grant another admin removed after the preview stays removed", () => {
-    const previewed = shared("payroll", { everyone: "chat", people: { [CARA]: "chat" } });
-    const latest = shared("payroll", { everyone: "chat", people: {} });
-    const change = { kind: "access" as const, everyone: "none" as const };
-    expect(planTeamChange([previewed], instances, change)[0]).toMatchObject({ access: { everyone: "none", people: { [CARA]: "chat" } } });
-    expect(planAccess(latest, change)).toEqual({ bot: latest, status: "apply", access: { everyone: "none", people: {} } });
+  it("plans again from the bot's latest sharing, so whoever another admin let edit after the preview keeps that", () => {
+    const change = { kind: "access" as const, person: { email: CARA, level: "chat" as const } };
+    expect(planTeamChange([shared("payroll", { everyone: "none", people: {} })], instances, change)[0]).toMatchObject({ access: { people: { [CARA]: "chat" } } });
+    const latest = shared("payroll", { everyone: "none", people: { [CARA]: "edit" } });
+    expect(planAccess(latest, change)).toEqual({ bot: latest, status: "unchanged" });
   });
 
   it("saves each bot's sharing through its own request, one at a time, and never as a settings patch", async () => {
@@ -264,7 +263,7 @@ describe("who can use a department's bots", () => {
     const share = vi.fn(async () => undefined);
     expect(planNeedsLocalAutoConsent(plan)).toBe(false);
     expect(await applyTeamPlan(plan, persist, { share })).toEqual([{ bot: payroll, status: "applied" }]);
-    expect(share).toHaveBeenCalledWith(payroll, { everyone: "chat", people: {} });
+    expect(share).toHaveBeenCalledWith(payroll, { everyone: "chat" });
     expect(persist).not.toHaveBeenCalled();
     expect(await applyTeamPlan(plan, persist, { share: async () => "unchanged" }), "already set by the time it was sent").toEqual([{ bot: payroll, status: "unchanged" }]);
   });

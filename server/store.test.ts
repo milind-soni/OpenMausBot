@@ -344,6 +344,22 @@ describe("Store", () => {
     expect(room.section).toBe("Delivery");
   });
 
+  it("moves, archives or brings back a bot for its department only once that is saved", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ section: "Delivery" });
+    const told = vi.fn();
+    store.onChange(told);
+    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
+    for (const patch of [{ section: "Launch" }, { section: undefined }, { hidden: true }]) {
+      save.mockImplementationOnce(() => { throw new Error("disk unavailable"); });
+      expect(() => store.patchBot(bot.id, patch)).toThrow("disk unavailable");
+      expect({ section: bot.section, hidden: bot.hidden === true }).toEqual({ section: "Delivery", hidden: false });
+    }
+    expect(told).not.toHaveBeenCalled();
+    store.patchBot(bot.id, { section: "Launch", hidden: true });
+    expect(new Store(selection).bot(bot.id)).toMatchObject({ section: "Launch", hidden: true });
+  });
+
   it("deletes a populated team while preserving bots, archived members and room history across restart", () => {
     const store = new Store(selection);
     const bot = store.createBot({ section: "Studio" });

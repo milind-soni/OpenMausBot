@@ -50,7 +50,9 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
     const named = bot.reportsTo === address || bot.createdBy === address;
     const shared = accessOf(bot);
     const added = Object.hasOwn(shared.people, address);
-    if (!looked && !named && !added) continue;
+    // Its owner went in one save and its list in the next: a request that stopped in between left the address there.
+    const listed = typeof bot.visibility === "object" && bot.visibility.people.some((entry) => ownerEmail(entry) === address);
+    if (!looked && !named && !added && !listed) continue;
     let current = bot;
     if (looked || named) {
       const patch: Partial<BotRecord> = {
@@ -61,7 +63,7 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
       current = store.patchBot(bot.id, patch) ?? bot;
       if (looked) handedBack.push(current);
     }
-    if (added || (looked && bot.access !== undefined) || (looked && typeof bot.visibility === "object")) {
+    if (added || listed || (looked && bot.access !== undefined) || (looked && typeof bot.visibility === "object")) {
       const people = { ...shared.people };
       delete people[address];
       share(current, { everyone: shared.everyone, people });
