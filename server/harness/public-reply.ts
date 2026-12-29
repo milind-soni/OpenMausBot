@@ -18,8 +18,10 @@ export function publicReplyEvent(event: RuntimeEvent, speakerId?: string, botId?
 }
 
 export function wantsJsonOnly(request: string): boolean {
-  return /(?:^|[.!?]\s+)(?:please\s+)?(?:return|reply(?: with)?|respond(?: with)?|output|emit)\s+(?:only (?:valid |raw )?json|(?:valid |raw )?json only)(?=[.!?,:]|\s+(?:with|using|containing)\b|\s*$)/i.test(request)
-    && !/\b(?:markdown|fenced?|code block)\b/i.test(request);
+  if (!/\bjson\b/i.test(request)) return false;
+  const instruction = request.replace(/ ?\b(?:without|no) (?:markdown(?: fences)?|code (?:blocks?|fences?)|fences?)\b/gi, "");
+  return /(?:^|[.!?]\s+)(?:please\s+)?(?:return|reply(?: with)?|respond(?: with)?|output|emit)\s+(?:only (?:valid |raw )?json|(?:valid |raw )?json only)(?=[.!?,:]|\s+(?:with|using|containing)\b|\s*$)/i.test(instruction)
+    && !/\b(?:markdown|fenced?|code block)\b/i.test(instruction);
 }
 
 export function formatCompletedReply(event: RuntimeEvent, jsonOnly: boolean): RuntimeEvent {

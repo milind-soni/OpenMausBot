@@ -43,6 +43,7 @@ describe("JSON-only replies", () => {
   it("keeps the original number and string representations in one valid JSON block", () => {
     expect(wantsJsonOnly("Sort by ID. Return only JSON with keys id, name.")).toBe(true);
     expect(wantsJsonOnly("Please reply with JSON only.")).toBe(true);
+    expect(wantsJsonOnly("Return only valid JSON without Markdown fences.")).toBe(true);
     const body = '{"id":9007199254740993,"name":"a```b"}';
     const event = completed("```JSON\r\n" + body + "\r\n```");
     expect(formatCompletedReply(event, true)).toEqual(completed(body));

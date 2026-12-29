@@ -15,7 +15,9 @@ describe("a lasting rule for how to do a kind of task", () => {
       expect(prompt).toContain(TASK_RULES_PROMPT);
       expect(prompt).toContain("remember a task rule for future chats counts even when they only want an acknowledgment");
       expect(prompt).toContain("Check the save result before confirming. If the change is pending or failed, say so.");
+      expect(prompt).toContain("project or client restriction verbatim in the description");
       expect(prompt).toContain("replace the superseded rule and keep the rest");
+      expect(prompt).toContain("use the current skill revision over older chat examples");
       expect(prompt).toContain("Change your own learned skills whenever the person corrects or extends how their task is done; change an imported, library or shared skill only when the user explicitly asks to revise that exact name.");
       expect(prompt).not.toContain("Create new skills; update an existing learned skill only when");
     }
@@ -50,6 +52,7 @@ describe("a lasting rule for how to do a kind of task", () => {
 describe("a learned skill's format in a fresh chat", () => {
   it("wins over the general reply habits for its task", () => {
     expect(LEARNED_SKILLS_RULE).toContain("read its SKILL.md above before you reply and follow its format, order and required fields exactly: for that task it overrides your general reply habits (such as no recap, or at most one next step)");
+    expect(LEARNED_SKILLS_RULE).toContain("Use skill_manage for changes. Never edit SKILL.md directly.");
     expect(LEARNED_SKILLS_RULE).toContain("When the person corrects or extends how such a task is done, patch that skill in the same turn.");
     for (const habits of [REPLY_HABITS_PROMPT, replyHabitsPrompt(true)]) {
       expect(habits).toContain("at most one concrete next step, only when it clearly helps. A learned skill's format for a task wins over this habit: keep every section it requires, its next steps, owners and due dates included.");
