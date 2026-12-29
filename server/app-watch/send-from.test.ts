@@ -514,6 +514,14 @@ describe("the question in a chat", () => {
       expect(w.moves, "it is there already").toEqual([]);
     });
 
+    it("goes out when the person answers with an account's name that holds another's", async () => {
+      const w = setup();
+      w.services = { gmail: { accounts: [ACTIVE("ca_work", "Home Office"), ACTIVE("ca_home", "Home")] } };
+      show();
+      expect(await w.begins("Send it from Home")(sendDraft())).toContain("not sent");
+      expect(await w.begins("Home Office")(sendDraft())).toBeNull();
+    });
+
     it("goes out by an address the chat does not use, when the person saw it there", async () => {
       const w = setup();
       w.from.chosen(bot.id, thread, HOME);

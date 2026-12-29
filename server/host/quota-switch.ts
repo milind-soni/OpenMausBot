@@ -24,6 +24,7 @@ export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "co
   startOrQueueDirectMessage(
     botId: string, threadId: string, text: string, replyTo?: Message, sendId?: string, sender?: ResolvedSender,
     trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp,
+    mentions?: string[], apps?: string[], tagAnswers?: true, immediate?: boolean, typedAt?: number,
   ): Promise<unknown>;
 }
 
@@ -41,7 +42,9 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
     reset: (from, to) => hostedModels?.resetTask(from, to),
     busy: threadBusy,
     request: threadId => directRequestOwners.get(threadId),
-    resend: (botId, threadId, message, replyTo, spoken) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, message.wordsFrom !== undefined ? { wordsFrom: message.wordsFrom } : undefined),
+    resend: (botId, threadId, message, replyTo, spoken) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, message.wordsFrom !== undefined ? { wordsFrom: message.wordsFrom } : undefined,
+      // The person had seen nothing newer when they wrote it.
+      undefined, undefined, undefined, undefined, message.typedAt ?? message.at),
     signedOutNotice: deps.signedOutNotice,
   });
 

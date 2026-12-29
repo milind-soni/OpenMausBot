@@ -86,7 +86,8 @@ export function AppWatchSetting() {
         <SettingsEmptyRow>
           <span className="flex w-full flex-wrap items-center justify-between gap-3">
             <span role="alert" className="min-w-0 flex-1 text-danger">{problem}</span>
-            <button type="button" className="ui-button ui-button-sm" onClick={() => setAttempt((count) => count + 1)}>{t("common.tryAgain")}</button>
+            {/* A list read before a Start or Stop is done would show the old one after it. */}
+            <button type="button" className="ui-button ui-button-sm aria-disabled:cursor-wait aria-disabled:opacity-50" aria-disabled={saving || undefined} onClick={() => { if (!saving) setAttempt((count) => count + 1); }}>{t("common.tryAgain")}</button>
           </span>
         </SettingsEmptyRow>
       )}

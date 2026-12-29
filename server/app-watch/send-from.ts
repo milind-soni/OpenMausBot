@@ -202,7 +202,7 @@ export function createSendFrom(deps: SendFromDeps) {
     }).filter(({ id, card, mine, held }) => {
       // The person's newest words came after its card said where it goes from: "send it". Not when they chose or named another account.
       const seen = mine && card?.from && path.slice(0, Math.max(newest, 0)).some((message) => message.emailDraft?.draftId === id && message.emailDraft?.botId === botId && saw(message));
-      const elsewhere = mine && !isName(words, mine.name) && accounts.some((one) => one !== mine && mentions(words, one));
+      const elsewhere = mine && !isName(words, mine.name, mine.alias) && accounts.some((one) => one !== mine && mentions(words, one));
       if (mine && mine === answered) return seen && elsewhere;
       return !seen || (held && answered) || elsewhere;
     });

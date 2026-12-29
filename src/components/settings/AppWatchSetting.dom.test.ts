@@ -112,6 +112,23 @@ it("a list that could not be read can be asked for again", async () => {
   expect([container.querySelector('[role="alert"]'), container.textContent!.includes("Watches me@x.com")]).toEqual([null, true]);
 });
 
+it("does not read the list again while a Start is on its way, which would show the old one", async () => {
+  fixture.list = { available: true, watches: [WATCH], canWatch: [CAN], unchecked: true } as typeof fixture.list;
+  await show({ appWatch: "on" });
+  let answer = (_list: unknown) => {}, reads = 0;
+  fixture.after = new Promise((done) => { answer = done; }) as never;
+  await press("Start watching: Ada, shop@x.com");
+  fixture.reads.push(() => { reads += 1; return fixture.list; });
+  const again = () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Try again")!;
+  expect(again().getAttribute("aria-disabled")).toBe("true");
+  await act(async () => { again().click(); });
+  expect(reads).toBe(0);
+  await act(async () => { answer({ available: true, watches: [WATCH, { ...CAN, id: "w2" }], canWatch: [], unchecked: true }); });
+  expect(button("Stop: Ada, shop@x.com")).not.toBeNull();
+  await act(async () => { again().click(); });
+  expect(reads).toBe(1);
+});
+
 it("keeps the keyboard in the row after Start and Stop", async () => {
   await show({ appWatch: "on" });
   const started = button("Start watching: Ada, shop@x.com")!;
