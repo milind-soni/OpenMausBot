@@ -97,7 +97,18 @@ describe("what a person sees", () => {
     });
     expect(got.code).toBe(3);
     expect(got.text).toContain("Stopped the conversation");
+    expect(got.text).toContain("Thread: t1");
     expect(got.text).not.toMatch(/Answer it|openmausbot wait/);
+  });
+
+  it("keeps the thread ID when a timeout stops a job before a reply", async () => {
+    const got = await seen(["wait", "--bot", "mochi", "--timeout", "1s", "--on-timeout", "stop"], {
+      waited: { status: "timed-out", state: "timed-out", job: jobView("running"), messages: [] },
+    });
+    expect(got.code).toBe(4);
+    expect(got.text).toContain("Stopped the conversation after the timeout.");
+    expect(got.text).toContain("Thread: t1");
+    expect(got.text).not.toMatch(/keeps running|openmausbot wait/);
   });
 
   it("the engines that can be used, and what keeps the others", async () => {

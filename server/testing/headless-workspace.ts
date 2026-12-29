@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+
 import type { HeadlessIo } from "../headless/output.ts";
 import type { Depth } from "../terminal/style.ts";
 import type { Terminal } from "../terminal/terminal.ts";
@@ -38,7 +40,7 @@ export function workspaceCalls(waited: Rec = {}) {
       const result = { status: "settled", state: "completed", targetType: "bot", targetId: "mochi", taskId: "t1", hasMore: false, job: jobView("completed"),
         messages: [{ role: "bot", kind: "text", text: "**Acme** is cheapest: [table](table.md)" }], ...waited };
       hooks?.onProgress?.(result.job);
-      if (result.status === "timed-out") await new Promise((resolve) => setTimeout(resolve, args.timeout_seconds * 1_000));
+      if (result.status === "timed-out") vi.setSystemTime(Date.now() + args.timeout_seconds * 1_000);
       return result;
     }
     throw new Error(`unexpected tool ${name}`);

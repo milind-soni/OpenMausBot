@@ -1,14 +1,17 @@
 // The bytes a script, a pipe or CI reads: a published contract (docs/headless-cli.md).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { jobView, workspaceCalls, WORKSPACE_URL } from "../testing/headless-workspace.ts";
 import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";
 
+afterEach(() => { vi.useRealTimers(); });
+
 async function printed(argv: string[], waited: Record<string, unknown> = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const io: HeadlessIo = { out: (text) => out.push(text), err: (text) => err.push(text), readStdin: async () => "" };
+  if (waited.status === "timed-out") vi.useFakeTimers({ toFake: ["Date"] });
   const code = await runHeadless(argv, { io, env: { OPENMAUSBOT_URL: WORKSPACE_URL }, ...workspaceCalls(waited) });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
