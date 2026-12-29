@@ -327,6 +327,21 @@ describe("a move that does not go through", () => {
     expect(cloud.reads.filter((read) => read.includes("list since"))).toEqual([`ca_1 list since ${new Date(from + 60_000 - 30 * DAY - 10 * 60_000).toISOString()}`]);
   });
 
+  it("does not go back at all where the setting was off from the start", async () => {
+    home.on = false;
+    home.watcher("scout");
+    await minutes(home, 1);
+    expect(home.saved().checks).toEqual([{ app: "gmail", accountId: "ca_1", began: 0, good: 0 }]);
+    mail("While off");
+    await minutes(home, 1);
+    move(home, cloud);
+    await minutes(cloud, 70);
+    expect(cloud.allSaid()).toEqual([]);
+    mail("After");
+    await minutes(cloud, 70);
+    expect(titles(cloud)).toEqual(["About After"]);
+  });
+
   it("what came where the person switched it off after the move is told at home", async () => {
     await home.send("scout", "offer", "t1");
     move(home, cloud);

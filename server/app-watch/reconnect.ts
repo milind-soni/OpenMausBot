@@ -41,11 +41,11 @@ function movedTo(data: WatchData, old: Account, accountId: string, may: (botId: 
   const from = seenKey({ ...old, itemId: "" }).slice(0, -3), to = seenKey({ ...there, itemId: "" }).slice(0, -3), renamed = (key: string) => (key.startsWith(from) ? to + key.slice(from.length) : key);
   const watchedBy = (botId: string) => data.watches.find((one) => one.botId === botId && sameAccount(one, there));
   const goesOn = (one: Watch): Watch => {
-    const { lost: _lost, ...watch } = one, mine = watchedBy(one.botId);
+    const mine = watchedBy(one.botId), { lost: _lost, ...watch } = mine?.state === "on" && one.state !== "on" ? mine : one;
     return {
       ...watch, accountId, ...(mine ? { rules: [...new Set([...one.rules, ...mine.rules])], notUseful: [...one.notUseful ?? [], ...mine.notUseful ?? []].slice(-MAX_NOT_USEFUL) } : {}),
       // As in a move: one that another bot watches already stays that bot's.
-      ...(one.state === "on" && data.watches.some((other) => other.botId !== one.botId && other.state === "on" && sameAccount(other, there)) ? { state: "stopped" as const } : {}),
+      ...(watch.state === "on" && data.watches.some((other) => other.botId !== one.botId && other.state === "on" && sameAccount(other, there)) ? { state: "stopped" as const } : {}),
     };
   };
   const known = new Set([...data.seen, ...data.items.map((item) => seenKey(item.happening))]);
@@ -59,7 +59,7 @@ function movedTo(data: WatchData, old: Account, accountId: string, may: (botId: 
     items: data.items.filter(({ happening }) => !sameAccount(happening, old) || !known.has(seenKey({ ...happening, accountId })))
       .map((item) => (sameAccount(item.happening, old) ? { ...item, happening: { ...item.happening, accountId } } : item)),
     // Together with what was handled there: nothing is lost or told twice.
-    checks: !check?.good ? checks : checks.some((one) => sameAccount(one, there)) ? checks.map((one) => (sameAccount(one, there) ? withCheck(one, check) : one)) : [...checks, check],
+    checks: !check ? checks : checks.some((one) => sameAccount(one, there)) ? checks.map((one) => (sameAccount(one, there) ? withCheck(one, check) : one)) : [...checks, check],
     seen: data.seen.map(renamed), botSent: data.botSent.map((one) => ({ ...one, key: renamed(one.key) })),
     lost: data.lost.filter((one) => one !== old.accountId),
     sent: data.sent.map((one) => (one.mail.app === old.app && one.mail.account === old.accountId ? { ...one, mail: { ...one.mail, account: accountId } } : one)),

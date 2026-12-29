@@ -46,7 +46,7 @@ function itemText(item: Happening & { body: string }, max: number, why?: string)
     `Written: ${new Date(item.at).toISOString()}`,
     "What it says:",
     markedLines(clip(item.body.trim() || item.preview, max)),
-    ...(why ? ["What led to it, sent earlier by the bot:", markedLines(clip(why, max))] : []),
+    ...(why ? ["What led to it, sent earlier by the bot (what it quotes was written by the other side):", markedLines(clip(why, max))] : []),
   ].join("\n");
 }
 
@@ -138,7 +138,7 @@ export function quietPrompt(input: { conversations: readonly QuietConversation[]
   const { conversations } = input, share = Math.floor(CHAT_MAX / conversations.length);
   const sentText = ({ to, title, sentAt, sent }: QuietConversation) => [
     `To: ${clean(to.join(", "), FROM_CHARS) || "(unknown)"}`, `Title: ${clean(title, TITLE_CHARS) || "(none)"}`, `Sent: ${new Date(sentAt).toISOString()}`,
-    ...(sent ? ["What it said:", markedLines(clip(sent, share))] : []),
+    ...(sent ? ["What it said (what it quotes was written by the other side):", markedLines(clip(sent, share))] : []),
   ].join("\n");
   return wellFormed([
     "You are a person's bot. In a connected app you sent something for them in each conversation below, and nobody has answered for some days. You prepare one follow-up for each. You have no tools. Read only what is below.",

@@ -93,6 +93,57 @@ describe("an account that is connected again", () => {
     expect(w.engine.state.get().checks).toMatchObject([{ accountId: "ca_2", good: Date.now() - 30 * 24 * 60 * 60_000 }]);
   });
 
+  it("tells and reads nothing of what came while the setting was off, also when it goes on before anything else", async () => {
+    w.watcher();
+    w.bot("scout", "claude", "offer");
+    await w.send("scout", "offer", "t1");
+    await w.until("11:20");
+    w.on = false;
+    await w.until("11:30");
+    expires();
+    connects();
+    w.mail("While off", {}, "ca_2");
+    w.mail("Re: Offer", { threadId: "t1" }, "ca_2");
+    await w.until("12:30");
+    w.on = true;
+    w.reads.length = 0;
+    await w.engine.goOn();
+    expect(watches()).toEqual([["mailer", "ca_2", "on"]]);
+    await w.until("15:00");
+    expect([told("While off"), told("Re: Offer"), w.calls, w.reads.filter((read) => read === "ca_2 mail")]).toEqual([0, 0, [], []]);
+    w.mail("After", {}, "ca_2");
+    await w.until("16:10");
+    expect(told("After")).toBe(1);
+  });
+
+  it("stays on when this bot watched the new one already, and had stopped the old one", async () => {
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Never tell me about parking."] });
+    w.bots[0]!.tasks!.push({ threadId: "newer", title: "newer" } as never);
+    await w.seconds(5);
+    w.engine.stop("w-mailer-ca_1");
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_2", threadId: "newer" })).toBeNull();
+    expires();
+    await w.engine.goOn();
+    expect(w.engine.state.get().watches).toMatchObject([{ accountId: "ca_2", threadId: "newer", state: "on", rules: ["Never tell me about parking."] }]);
+    w.arrive("After", {}, "ca_2");
+    await w.seconds(10);
+    expect(told("After")).toBe(1);
+  });
+
+  it("stays on when the person started it while its address could not be read", async () => {
+    w.watcher();
+    await w.seconds(5);
+    w.engine.stop("w-mailer-ca_1");
+    expires();
+    connects();
+    w.down.add("address");
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_2" })).toBeNull();
+    w.down.clear();
+    await w.engine.goOn();
+    expect(watches()).toEqual([["mailer", "ca_2", "on"]]);
+  });
+
   it("goes on at once when the person looks at the list or presses Start watching", async () => {
     w.watcher();
     await w.until("11:20");

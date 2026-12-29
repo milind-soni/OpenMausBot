@@ -167,10 +167,10 @@ export function createPresses(ctx: Context, { sent, unfollow }: { sent(botId: st
 
   function notUseful(card: Card): void {
     const { app, accountId, from, about, body, itemId, at, followId } = card.rows[0]!;
-    const watch = itemId === undefined ? undefined : state.get().watches.find((one) => one.state === "on" && one.botId === card.botId && one.app === app && one.accountId === accountId);
-    if (!watch) {
+    const watch = state.get().watches.find((one) => one.state === "on" && one.botId === card.botId && one.app === app && one.accountId === accountId);
+    if (!watch || itemId === undefined) {
       if (followId) unfollow(followId);
-      return end(card.id, { key: followId ? "watch.card.stopped" : "watch.card.noted" });
+      return end(card.id, { key: followId && !watch ? "watch.card.stopped" : "watch.card.noted" });
     }
     const example = { from: clip(from, WORDS_MAX), title: clip(about, WORDS_MAX) };
     ctx.change((data) => ({ ...data, watches: data.watches.map((one) => (one.id === watch.id ? { ...one, notUseful: [...one.notUseful ?? [], example].slice(-MAX_NOT_USEFUL) } : one)) }));

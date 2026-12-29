@@ -645,6 +645,16 @@ describe("Don't on the quiet line", () => {
     expect(w.alerts).toEqual([]);
   });
 
+  it("Not useful promises no silence when the bot watches the account too", async () => {
+    await quiet({ id: "t1", to: "dana@x.com", subject: "Offer" });
+    w.watcher("scout");
+    w.press("scout-main", "Not useful");
+    expect([w.saved().followed[0]!.closed, last("scout-main")]).toEqual([true, "Got it. I'll keep that in mind."]);
+    w.arrive("Re: Offer", { threadId: "t1" });
+    await w.seconds(20);
+    expect(w.said("scout-main").at(-1)).toContain("About Re: Offer");
+  });
+
   it("Not useful closes its own alone, and the line changes with the last one", async () => {
     await answered();
     await w.send("scout", "scout-main", "t2");

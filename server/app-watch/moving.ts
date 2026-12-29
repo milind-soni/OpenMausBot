@@ -77,8 +77,8 @@ export function withPassedOn(data: WatchData, botId: string, now: number): Watch
 /** A check that also covers what `other`, of the same mail, had yet to find. */
 export const withCheck = (check: Check, other: Check | undefined): Check =>
   (other?.good ? { ...check, began: Math.min(check.began, other.began), left: Math.min(check.left ?? Infinity, other.left ?? Infinity, other.good) } : check);
-/** No further back than an email is followed. */
-export const withinReach = (check: Check, now: number): Check => ({ ...check, good: Math.max(check.good, now - FOLLOW_MS), ...(check.left === undefined ? {} : { left: Math.max(check.left, now - FOLLOW_MS) }) });
+/** No further back than an email is followed. One that starts afresh stays so. */
+export const withinReach = (check: Check, now: number): Check => (!check.good ? check : { ...check, good: Math.max(check.good, now - FOLLOW_MS), ...(check.left === undefined ? {} : { left: Math.max(check.left, now - FOLLOW_MS) }) });
 
 /** On here, from where the other place stopped, but no further back than an email is followed. */
 export function withArrived(data: WatchData, botId: string, { checks, ...record }: Moving, now: number, own = false): WatchData {
