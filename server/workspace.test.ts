@@ -361,6 +361,20 @@ describe("workspace", () => {
   const archive = () => readMemoryTopic(BOT, "archive.md") ?? "";
   const withinBudget = (text: string) => memoryLineCount(text) <= MEMORY_MAX_LINES && Buffer.byteLength(text, "utf8") <= MEMORY_MAX_BYTES;
 
+  it("does not duplicate an archive move when the old main file survives and the save is retried", () => {
+    const now = new Date(2026, 9, 3, 12);
+    const original = Array.from({ length: MEMORY_MAX_LINES }, (_, i) => "- 2026-09-01 · fact " + i).join("\n") + "\n";
+    const save = () => updateMemory(BOT, { action: "append", text: "a new fact" }, { now });
+    writeMemoryFile(BOT, original);
+    expect(save()).toMatchObject({ ok: true });
+    const first = archive();
+    expect(first).toContain("fact 0 · moved");
+    writeMemoryFile(BOT, original);
+    expect(save()).toMatchObject({ ok: true });
+    expect(archive()).toBe(first);
+    expect(readMemoryFile(BOT).text).toContain("a new fact");
+  });
+
   it("never refuses for size: a write to a full file moves the oldest entry to the archive, where search finds it", () => {
     const now = new Date(2026, 9, 3, 12);
     const entries = [

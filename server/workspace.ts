@@ -442,7 +442,7 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const { next, entry } = edit;
   const room = makeRoom(next, today, entry);
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
-  if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
+  if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)), { skipRepeatedMove: true });
   const revision = writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
   const unstruck = archived && !strikeArchived(botId, archived, today) ? archived.entry.raw : undefined;
@@ -548,12 +548,16 @@ function makeRoom(text: string, today: string, keep: string | undefined): { text
 }
 
 /** An unreadable archive fails the write instead of being replaced. */
-export function appendMemoryArchive(botId: string, lines: readonly string[]): void {
+export function appendMemoryArchive(botId: string, lines: readonly string[], options?: { skipRepeatedMove: boolean }): void {
   let head = "";
   try {
     head = readMemoryText(join(workspaceDir(botId), "memory", ARCHIVE_TOPIC));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (options?.skipRepeatedMove) {
+    const block = redactSecretsInText(lines.join("\n") + "\n", botId);
+    if (head === block || head.endsWith("\n" + block)) return;
   }
   writeMemoryTopic(botId, ARCHIVE_TOPIC, `${head}${head && !head.endsWith("\n") ? "\n" : ""}${lines.join("\n")}\n`);
 }

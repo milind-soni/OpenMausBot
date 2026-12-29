@@ -268,7 +268,8 @@ export function writeMemoryDoc(
   writeFileAtomic(absolute, after, { mode: 0o600 });
   const saved = readMemoryDoc(botId, path);
   if (!saved.exists || saved.text !== after) {
-    throw new MemoryStoreError("conflict", 409, "Could not confirm the saved memory. Read it again before retrying.");
+    throw new MemoryStoreError("conflict", 409, "Could not confirm the saved memory. Read it again before retrying.",
+      { currentHash: saved.hash, current: saved.text });
   }
   noteTopicWrite(botId);
   return { path, before: current.exists ? current.text : null, after, hash: saved.hash };
