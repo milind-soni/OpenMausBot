@@ -876,7 +876,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
   it("lets the app's own try of an address count once a first turn waited for it in vain, unless a proxy is set", async () => {
     await fx.create(undefined, { FAKE_CLAUDE_MCP_FAILED: "office" });
     const office = { type: "http" as const, url: "https://tools.office.example/mcp", headers: {} };
-    for (const name of ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]) vi.stubEnv(name, "");
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) vi.stubEnv(name, "");
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => { vi.useRealTimers(); });
     const countsAfter = async (threadId: string, waitedMs: number) => {
