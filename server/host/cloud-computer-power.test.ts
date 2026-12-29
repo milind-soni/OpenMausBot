@@ -439,14 +439,14 @@ describe("cloud computer power", () => {
       ["followed by a newer one in its conversation", (local: ReturnType<typeof createCloudComputerPower>) => local.attached(turn("t1", "g2"), "stuck")],
     ])("asks for no replacement for a turn that was %s while its computer was being woken", async (_how, end) => {
       const { local, seen } = healing({ rule: "met by this wait" });
-      const start = local.start(bot("stuck"), turn("t1"), { budgetMs: BUDGET });
+      const failed = expect(local.start(bot("stuck"), turn("t1"), { budgetMs: BUDGET })).rejects.toThrow(CLOUD_COMPUTER_DID_NOT_START);
       await vi.advanceTimersByTimeAsync(MINUTE);
       local.released(turn("t1", "g0"));
       end(local);
       await vi.advanceTimersByTimeAsync(BUDGET);
-      await start.catch(() => null);
       expect(seen.wakeBudgets).toHaveLength(1);
       expect(seen.replacements).toBe(0);
+      await failed;
       local.close();
     });
 
