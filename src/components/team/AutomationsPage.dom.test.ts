@@ -198,6 +198,11 @@ describe("one automation", () => {
     await open(auto("digest", { enabled: false }), { routines: [{ id: "digest", botId: "triage", enabled: false, heldFor: "no_engine" }] });
     expect(why()).toContain("none of your AI accounts is signed in");
   });
+  it("shows all four recent cycles required for weekly review", async () => {
+    const runs = Array.from({ length: 5 }, (_, i) => run("completed", { id: "cycle-" + i }));
+    await open(auto("digest", { runs }));
+    expect(sheet()!.querySelectorAll("[data-automation-run]")).toHaveLength(4);
+  });
   it("shows why a run failed, opens it, and counts it as seen", async () => {
     await open(auto("digest", { runs: [run("failed", { error: "The site is down.", threadId: "t1" })] }));
     expect(f.dispatch).toHaveBeenCalledWith({ type: "markRoutineRunSeen", runId: "run-failed" });

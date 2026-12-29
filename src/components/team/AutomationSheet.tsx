@@ -21,7 +21,7 @@ import { failureOf } from "./TeamPageRow";
 import { INPUT, TEXTAREA, WhenFields } from "./WhenFields";
 
 export const AUDIENCE = "mt-0 gap-1.5 ps-2 text-[13px] leading-5 text-ink-secondary";
-const RUNS_SHOWN = 3;
+const RUNS_SHOWN = 4; // Keep all four cycles needed for weekly review accessible.
 
 export const Problem = ({ children }: { children: ReactNode }) => (children ? <p role="alert" className="ps-2 text-[14px] leading-5 text-danger">{children}</p> : null);
 
