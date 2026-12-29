@@ -10,8 +10,8 @@ import { fixtureDataDir, turnCompleted, type FixtureDataDir } from "./testing.ts
 const windowsId = vi.hoisted(() => ({ of: undefined as (() => bigint) | undefined }));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof import("node:fs")>();
-  return { ...fs, statSync: (...args: Parameters<typeof fs.statSync>) => {
-    const stat = fs.statSync(...args)!;
+  return { ...fs, fstatSync: (...args: Parameters<typeof fs.fstatSync>) => {
+    const stat = fs.fstatSync(...args);
     if (windowsId.of) stat.ino = args[1]?.bigint ? windowsId.of() as never : Number(windowsId.of());
     return stat;
   } };

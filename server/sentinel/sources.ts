@@ -1,6 +1,6 @@
 // SQLite opens read-only, never `immutable`: both databases run in WAL mode and recent rows live in the -wal file,
 // which immutable skips. Handles close after each short query so a scan never blocks the app's checkpoint.
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -155,7 +155,7 @@ export function readLogTail(file: string, previous: LogOffset | undefined): { li
     return null;
   }
   try {
-    const stat = statSync(file, { bigint: true });
+    const stat = fstatSync(fd, { bigint: true });
     const size = Number(stat.size), ino = String(stat.ino);
     const sameFile = previous !== undefined && (typeof previous.ino === "number" ? previous.ino === Number(stat.ino) : previous.ino === ino);
     const continues = sameFile && previous.offset <= size;
