@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { formatQuestionAnswers, QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
 import { parseAntigravityElicitationForm } from "./antigravity-elicitation.ts";
-import { MAX_ELICITATION_OPTIONS } from "./mcp-elicitation-form.ts";
+import {
+  MAX_ELICITATION_OPTION_LENGTH,
+  MAX_ELICITATION_OPTIONS,
+  MAX_ELICITATION_TOTAL_OPTION_CHARS,
+} from "./mcp-elicitation-form.ts";
 
 const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
 
@@ -401,6 +405,43 @@ describe("parseAntigravityElicitationForm", () => {
       requestedSchema: {
         type: "object",
         properties: { q1: { type: "string", title: "Too many", oneOf: oversized } },
+      },
+    })).toBeNull();
+
+    const commaHeavy = Array.from({ length: 32 }, (_, index) => ({
+      const: String(index + 1),
+      title: `${"a, ".repeat(4_000)}${index}`,
+    }));
+    const t0 = performance.now();
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: { type: "array", title: "Heavy", items: { anyOf: commaHeavy } },
+        },
+      },
+    })).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(100);
+
+    const perOption = Math.min(3_000, MAX_ELICITATION_OPTION_LENGTH);
+    const totalOverCap = Math.floor(MAX_ELICITATION_TOTAL_OPTION_CHARS / perOption) + 1;
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "array",
+            title: "Too large total",
+            items: {
+              anyOf: Array.from({ length: totalOverCap }, (_, index) => ({
+                const: String(index + 1),
+                title: `${String(index).padStart(4, "0")}${"x".repeat(perOption - 4)}`,
+              })),
+            },
+          },
+        },
       },
     })).toBeNull();
   });

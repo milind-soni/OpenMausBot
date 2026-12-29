@@ -5,7 +5,9 @@ import {
   disambiguateMultiSelectChoices,
   elicitationContent,
   elicitationForm,
+  MAX_ELICITATION_OPTION_LENGTH,
   MAX_ELICITATION_OPTIONS,
+  MAX_ELICITATION_TOTAL_OPTION_CHARS,
 } from "./mcp-elicitation-form.ts";
 
 describe("mcp-elicitation-form", () => {
@@ -295,6 +297,13 @@ describe("mcp-elicitation-form", () => {
       "^a{1,2000}$",
       "^a\\1$",
       "a+?a+?$",
+      "a+a+$",
+      "^a+a+$",
+      "a+b?a+$",
+      "a+a*$",
+      "\\w+\\d+$",
+      ".*a+$",
+      "[^@\\s]+\\.[^@\\s]+$",
       "^a?a?a?a?a?.*b$",
       "^\\cA+\\x01+\\x01+$",
       "^\\001+\\x01+\\x01+$",
@@ -351,6 +360,18 @@ describe("mcp-elicitation-form", () => {
       expect(elicitationContent(fields!, good)).toEqual({ value: good });
       expect(elicitationContent(fields!, bad)).toBeNull();
     }
+
+    // Accepted multi-segment patterns evaluate in linear time even on long near-matches.
+    const emailFields = elicitationForm({
+      type: "object",
+      properties: { value: { type: "string", pattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" } },
+      required: ["value"],
+    });
+    expect(emailFields).not.toBeNull();
+    const nearMatch = `a@${".".repeat(5_000)} x`;
+    const t0 = performance.now();
+    expect(elicitationContent(emailFields!, nearMatch)).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 
   it("validates titled-choice subschemas and rejects unsupported keywords or violated constraints", () => {
@@ -518,5 +539,41 @@ describe("mcp-elicitation-form", () => {
     expect(performance.now() - t1).toBeLessThan(200);
     expect(collided.options.at(-1)?.label).toBe('"opt0000, opt0001"');
     expect(collided.choiceValues.get('"opt0000, opt0001"')).toBe("combined");
+
+    // Comma-heavy long labels stay linear in disambiguateMultiSelectChoices and are capped at schema parse time.
+    const commaHeavy = Array.from({ length: 32 }, (_, index) => ({
+      label: `${"a, ".repeat(4_000)}${index}`,
+      value: String(index),
+    }));
+    const t2 = performance.now();
+    const heavyRes = disambiguateMultiSelectChoices(commaHeavy);
+    expect(performance.now() - t2).toBeLessThan(150);
+    expect(heavyRes.options).toHaveLength(32);
+
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: commaHeavy.map((entry) => entry.label) } } },
+    })).toBeNull();
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "string", enum: ["x".repeat(MAX_ELICITATION_OPTION_LENGTH + 1)] } },
+    })).toBeNull();
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        pick: {
+          type: "string",
+          oneOf: [{ const: "ok", title: "x".repeat(MAX_ELICITATION_OPTION_LENGTH + 1) }],
+        },
+      },
+    })).toBeNull();
+
+    const perOption = 3_000;
+    const countOverTotal = Math.floor(MAX_ELICITATION_TOTAL_OPTION_CHARS / perOption) + 1;
+    const totalHeavy = Array.from({ length: countOverTotal }, (_, index) => `${String(index).padStart(4, "0")}${"x".repeat(perOption - 4)}`);
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: totalHeavy } } },
+    })).toBeNull();
   });
 });

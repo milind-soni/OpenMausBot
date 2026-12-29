@@ -62,8 +62,11 @@ const MAX_PATTERN_REPEAT = 200;
 const MAX_PATTERN_BRANCHES = 256;
 const MAX_PATTERN_BRANCHES_WITH_UNBOUNDED = 16;
 const MAX_PATTERN_UNBOUNDED = 6;
+const MAX_PATTERN_NFA_STATES = 512;
 const MAX_MULTI_SELECT_STATES = 1024;
 export const MAX_ELICITATION_OPTIONS = 256;
+export const MAX_ELICITATION_OPTION_LENGTH = 4_096;
+export const MAX_ELICITATION_TOTAL_OPTION_CHARS = 65_536;
 
 const CHOICE_ENTRY_KEYS = new Set([
   "const",
@@ -153,21 +156,75 @@ function parseRegexEscape(pattern: string, index: number, inCharClass: boolean):
   return null;
 }
 
-/** A pattern the card may run synchronously: flat atoms, bounded branching, no groups/alternation/backreferences. */
-function safePattern(pattern: string): boolean {
-  if (pattern.length > MAX_PATTERN_LENGTH) return false;
+type NfaState =
+  | { kind: "anchor"; anchor: "^" | "$" | "\\b" | "\\B" }
+  | { kind: "char"; match: (ch: string) => boolean; optional: boolean; loop: boolean };
+
+const isWordCode = (code: number): boolean =>
+  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+
+function anchorMatches(anchor: "^" | "$" | "\\b" | "\\B", value: string, pos: number): boolean {
+  if (anchor === "^") return pos === 0;
+  if (anchor === "$") return pos === value.length;
+  const prevWord = pos > 0 && isWordCode(value.charCodeAt(pos - 1));
+  const nextWord = pos < value.length && isWordCode(value.charCodeAt(pos));
+  return anchor === "\\b" ? prevWord !== nextWord : prevWord === nextWord;
+}
+
+function testCompiledPattern(states: readonly NfaState[], value: string): boolean {
+  const accept = states.length;
+  const anchoredStart = states[0]?.kind === "anchor" && states[0].anchor === "^";
+  let curr = new Uint8Array(accept + 1);
+  let next = new Uint8Array(accept + 1);
+
+  for (let pos = 0; pos <= value.length; pos += 1) {
+    if (pos === 0 || !anchoredStart) curr[0] = 1;
+    let anyActive = false;
+    for (let s = 0; s < accept; s += 1) {
+      if (!curr[s]) continue;
+      anyActive = true;
+      const st = states[s]!;
+      if (st.kind === "anchor") {
+        if (anchorMatches(st.anchor, value, pos)) curr[s + 1] = 1;
+      } else if (st.optional) {
+        curr[s + 1] = 1;
+      }
+    }
+    if (curr[accept]) return true;
+    if (pos === value.length) return false;
+    if (!anyActive && anchoredStart) return false;
+
+    next.fill(0);
+    const ch = value[pos]!;
+    for (let s = 0; s < accept; s += 1) {
+      if (!curr[s]) continue;
+      const st = states[s]!;
+      if (st.kind === "char" && st.match(ch)) {
+        next[st.loop ? s : s + 1] = 1;
+      }
+    }
+    const swap = curr;
+    curr = next;
+    next = swap;
+  }
+  return false;
+}
+
+/** Parses and compiles a safe flat pattern into a bounded linear-time NFA; returns null for unsafe or unsupported syntax. */
+function compileSafePattern(pattern: string): readonly NfaState[] | null {
+  if (pattern.length > MAX_PATTERN_LENGTH) return null;
   const tokens: PatternToken[] = [];
   let i = 0;
   while (i < pattern.length) {
     const ch = pattern[i]!;
-    if (ch === "(" || ch === ")" || ch === "|") return false;
+    if (ch === "(" || ch === ")" || ch === "|") return null;
     let token: PatternToken;
     if (ch === "^" || ch === "$") {
       token = { kind: "anchor", src: ch, min: 1, max: 1, lazy: false };
       i += 1;
     } else if (ch === "\\") {
       const escaped = parseRegexEscape(pattern, i, false);
-      if (!escaped) return false;
+      if (!escaped) return null;
       token = escaped.kind === "literal"
         ? { kind: "literal", char: escaped.char, src: escaped.src, min: 1, max: 1, lazy: false }
         : { kind: escaped.kind, src: escaped.src, min: 1, max: 1, lazy: false };
@@ -179,20 +236,20 @@ function safePattern(pattern: string): boolean {
       while (j < pattern.length && pattern[j] !== "]") {
         if (pattern[j] === "\\") {
           const escaped = parseRegexEscape(pattern, j, true);
-          if (!escaped) return false;
+          if (!escaped) return null;
           j += escaped.len;
         } else {
           j += 1;
         }
       }
-      if (j >= pattern.length) return false;
+      if (j >= pattern.length) return null;
       token = { kind: "atom", src: pattern.slice(i, j + 1), min: 1, max: 1, lazy: false };
       i = j + 1;
     } else if (ch === ".") {
       token = { kind: "atom", src: ".", min: 1, max: 1, lazy: false };
       i += 1;
     } else if (ch === "*" || ch === "+" || ch === "?" || (ch === "{" && /^\{\d+(,\d*)?\}/.test(pattern.slice(i)))) {
-      return false;
+      return null;
     } else {
       token = { kind: "literal", char: ch, src: ch, min: 1, max: 1, lazy: false };
       i += 1;
@@ -222,7 +279,7 @@ function safePattern(pattern: string): boolean {
           const min = Number(match[1]);
           const max = match[2] === undefined ? min : match[3] === "" ? Infinity : Number(match[3]);
           if (min > MAX_PATTERN_REPEAT || (Number.isFinite(max) && (max < min || max > MAX_PATTERN_REPEAT))) {
-            return false;
+            return null;
           }
           token.min = min;
           token.max = max;
@@ -238,48 +295,139 @@ function safePattern(pattern: string): boolean {
     tokens.push(token);
   }
 
+  const anchoredStart = tokens[0]?.kind === "anchor" && tokens[0].src === "^";
   let nonBarrierUnbounded = 0;
   let totalUnbounded = 0;
   let branchProduct = 1;
+  let sawMandatorySinceUnbounded = true;
   for (let idx = 0; idx < tokens.length; idx += 1) {
     const token = tokens[idx]!;
     if (token.max === Infinity) {
+      if (!sawMandatorySinceUnbounded) return null;
       totalUnbounded += 1;
-      if (totalUnbounded > MAX_PATTERN_UNBOUNDED) return false;
+      if (totalUnbounded > MAX_PATTERN_UNBOUNDED) return null;
       const next = tokens[idx + 1];
-      const endTerminated = !token.lazy && next?.kind === "anchor" && next.src === "$" && idx + 1 === tokens.length - 1;
+      const endTerminated =
+        !token.lazy &&
+        next?.kind === "anchor" &&
+        next.src === "$" &&
+        idx + 1 === tokens.length - 1 &&
+        (nonBarrierUnbounded === 0 || anchoredStart);
       let barrierTerminated = false;
       if (!token.lazy && next?.kind === "literal" && next.min >= 1) {
         try {
           barrierTerminated = !new RegExp(`^(?:${token.src})$`).test(next.char);
         } catch {
-          return false;
+          return null;
         }
       }
       if (!endTerminated && !barrierTerminated) {
         nonBarrierUnbounded += 1;
-        if (nonBarrierUnbounded > 1) return false;
+        if (nonBarrierUnbounded > 1) return null;
       }
-    } else if (token.max > token.min) {
-      branchProduct *= token.max - token.min + 1;
-      if (branchProduct > MAX_PATTERN_BRANCHES) return false;
+      sawMandatorySinceUnbounded = false;
+    } else {
+      if (token.kind !== "anchor" && token.min >= 1) {
+        sawMandatorySinceUnbounded = true;
+      }
+      if (token.max > token.min) {
+        branchProduct *= token.max - token.min + 1;
+        if (branchProduct > MAX_PATTERN_BRANCHES) return null;
+      }
     }
   }
-  return nonBarrierUnbounded === 0 || branchProduct <= MAX_PATTERN_BRANCHES_WITH_UNBOUNDED;
+  if (nonBarrierUnbounded !== 0 && branchProduct > MAX_PATTERN_BRANCHES_WITH_UNBOUNDED) return null;
+
+  try {
+    new RegExp(pattern);
+  } catch {
+    return null;
+  }
+
+  const states: NfaState[] = [];
+  for (const token of tokens) {
+    if (token.kind === "anchor") {
+      if (states.length + 1 > MAX_PATTERN_NFA_STATES) return null;
+      states.push({ kind: "anchor", anchor: token.src as "^" | "$" | "\\b" | "\\B" });
+      continue;
+    }
+    const optionalCount = Number.isFinite(token.max) ? token.max - token.min : 0;
+    const hasLoop = token.max === Infinity;
+    if (states.length + token.min + optionalCount + (hasLoop ? 1 : 0) > MAX_PATTERN_NFA_STATES) return null;
+    let match: (ch: string) => boolean;
+    if (token.kind === "literal") {
+      const target = token.char;
+      match = (ch) => ch === target;
+    } else if (token.src === ".") {
+      match = (ch) => ch !== "\n" && ch !== "\r" && ch !== "\u2028" && ch !== "\u2029";
+    } else {
+      let atomRe: RegExp;
+      try {
+        atomRe = new RegExp(`^(?:${token.src})$`);
+      } catch {
+        return null;
+      }
+      match = (ch) => atomRe.test(ch);
+    }
+    for (let k = 0; k < token.min; k += 1) {
+      states.push({ kind: "char", match, optional: false, loop: false });
+    }
+    for (let k = 0; k < optionalCount; k += 1) {
+      states.push({ kind: "char", match, optional: true, loop: false });
+    }
+    if (hasLoop) {
+      states.push({ kind: "char", match, optional: true, loop: true });
+    }
+  }
+  return states;
 }
 
-function hasCommaPrefixInSet(label: string, labelSet: ReadonlySet<string>): boolean {
+interface CommaPrefixTrieNode {
+  children: Map<string, CommaPrefixTrieNode>;
+  terminal: boolean;
+}
+
+function buildCommaPrefixTrie(labels: readonly string[]): CommaPrefixTrieNode {
+  const root: CommaPrefixTrieNode = { children: new Map(), terminal: false };
+  for (const label of labels) {
+    let node = root;
+    let start = 0;
+    while (true) {
+      const idx = label.indexOf(", ", start);
+      const segment = idx === -1 ? label.slice(start) : label.slice(start, idx);
+      let next = node.children.get(segment);
+      if (!next) {
+        next = { children: new Map(), terminal: false };
+        node.children.set(segment, next);
+      }
+      node = next;
+      if (idx === -1) break;
+      start = idx + 2;
+    }
+    node.terminal = true;
+  }
+  return root;
+}
+
+function hasCommaPrefixInTrie(label: string, root: CommaPrefixTrieNode): boolean {
   let idx = label.indexOf(", ");
+  if (idx === -1) return false;
+  let node: CommaPrefixTrieNode | undefined = root;
+  let start = 0;
   while (idx !== -1) {
-    if (labelSet.has(label.slice(0, idx))) return true;
-    idx = label.indexOf(", ", idx + 2);
+    node = node.children.get(label.slice(start, idx));
+    if (!node) return false;
+    if (node.terminal) return true;
+    start = idx + 2;
+    idx = label.indexOf(", ", start);
   }
   return false;
 }
 
 function hasCommaPrefixCollision(labels: readonly string[]): boolean {
-  const labelSet = new Set(labels);
-  return labels.some((label) => hasCommaPrefixInSet(label, labelSet));
+  if (!labels.some((label) => label.includes(", "))) return false;
+  const trie = buildCommaPrefixTrie(labels);
+  return labels.some((label) => hasCommaPrefixInTrie(label, trie));
 }
 
 /** Ensures multi-select labels are prefix-free under `", "` joining while preserving each label's schema value. */
@@ -287,15 +435,17 @@ export function disambiguateMultiSelectChoices(
   entries: ReadonlyArray<{ label: string; value: string; description?: string }>,
 ): { options: AskQuestionOption[]; choiceValues: Map<string, string> } {
   const baseLabels = entries.map((entry) => entry.label);
-  const baseSet = new Set(baseLabels);
   let resolvedLabels = baseLabels;
-  if (baseLabels.some((label) => hasCommaPrefixInSet(label, baseSet))) {
-    const candidate = baseLabels.map((label) =>
-      hasCommaPrefixInSet(label, baseSet) ? JSON.stringify(label) : label,
-    );
-    resolvedLabels = new Set(candidate).size === candidate.length && !hasCommaPrefixCollision(candidate)
-      ? candidate
-      : baseLabels.map((label) => JSON.stringify(label));
+  if (baseLabels.some((label) => label.includes(", "))) {
+    const baseTrie = buildCommaPrefixTrie(baseLabels);
+    if (baseLabels.some((label) => hasCommaPrefixInTrie(label, baseTrie))) {
+      const candidate = baseLabels.map((label) =>
+        hasCommaPrefixInTrie(label, baseTrie) ? JSON.stringify(label) : label,
+      );
+      resolvedLabels = new Set(candidate).size === candidate.length && !hasCommaPrefixCollision(candidate)
+        ? candidate
+        : baseLabels.map((label) => JSON.stringify(label));
+    }
   }
   const choiceValues = new Map<string, string>();
   const options: AskQuestionOption[] = entries.map((entry, index) => {
@@ -398,10 +548,13 @@ export function decodeMultiSelectAnswer(
 /** Validates one titled-choice `oneOf`/`anyOf` branch, rejecting unsupported keywords or `const` violating limits. */
 export function parseChoiceEntry(value: unknown): ChoiceEntry | null {
   const record = plainRecord(value);
-  if (!record || typeof record.const !== "string") return null;
+  if (!record || typeof record.const !== "string" || record.const.length > MAX_ELICITATION_OPTION_LENGTH) return null;
   if (record.type !== undefined && record.type !== "string") return null;
-  if (record.title !== undefined && typeof record.title !== "string") return null;
-  if (record.description !== undefined && typeof record.description !== "string") return null;
+  if (record.title !== undefined && (typeof record.title !== "string" || record.title.length > MAX_ELICITATION_OPTION_LENGTH)) return null;
+  if (
+    record.description !== undefined &&
+    (typeof record.description !== "string" || record.description.length > MAX_ELICITATION_OPTION_LENGTH)
+  ) return null;
   if (!Object.keys(record).every((key) => CHOICE_ENTRY_KEYS.has(key))) return null;
   const limits = fieldLimits(record);
   if (!limits || !withinStringLimits(limits, record.const)) return null;
@@ -434,8 +587,7 @@ export function fieldLimits(field: Record<string, unknown>): ElicitationLimits |
     limits[key] = raw;
   }
   if (field.pattern !== undefined) {
-    if (typeof field.pattern !== "string" || !safePattern(field.pattern)) return null;
-    try { new RegExp(field.pattern); } catch { return null; }
+    if (typeof field.pattern !== "string" || !compileSafePattern(field.pattern)) return null;
     limits.pattern = field.pattern;
   }
   return limits;
@@ -445,6 +597,12 @@ function plainEnumChoices(entries: unknown): string[] | null {
   if (!Array.isArray(entries) || !entries.length || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const choices = entries.filter((value): value is string => typeof value === "string");
   if (choices.length !== entries.length) return null;
+  let totalChars = 0;
+  for (const choice of choices) {
+    if (choice.length > MAX_ELICITATION_OPTION_LENGTH) return null;
+    totalChars += choice.length;
+    if (totalChars > MAX_ELICITATION_TOTAL_OPTION_CHARS) return null;
+  }
   // The card hands back a trimmed label, so blank or colliding trimmed choices cannot be told apart.
   if (choices.some((choice) => !choice.trim())) return null;
   if (new Set(choices.map((choice) => choice.trim())).size !== choices.length) return null;
@@ -459,9 +617,12 @@ function titledChoiceOptions(
   if (!Array.isArray(entries) || !entries.length || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const raw: Array<{ constValue: string; label: string; description?: string }> = [];
   const seenConst = new Set<string>();
+  let totalChars = 0;
   for (const entry of entries) {
     const parsed = parseChoiceEntry(entry);
     if (!parsed) return null;
+    totalChars += parsed.const.length + (parsed.title?.length ?? 0) + (parsed.description?.length ?? 0);
+    if (totalChars > MAX_ELICITATION_TOTAL_OPTION_CHARS) return null;
     if (itemLimits && !withinStringLimits(itemLimits, parsed.const)) return null;
     if (seenConst.has(parsed.const)) return null;
     seenConst.add(parsed.const);
@@ -664,9 +825,13 @@ export function withinStringLimits(limits: ElicitationLimits | undefined, value:
   if (!limits) return true;
   // JSON Schema counts Unicode code points, not UTF-16 code units.
   const length = [...value].length;
-  return (limits.minLength === undefined || length >= limits.minLength) &&
-    (limits.maxLength === undefined || length <= limits.maxLength) &&
-    (limits.pattern === undefined || new RegExp(limits.pattern).test(value));
+  if (limits.minLength !== undefined && length < limits.minLength) return false;
+  if (limits.maxLength !== undefined && length > limits.maxLength) return false;
+  if (limits.pattern !== undefined) {
+    const compiled = compileSafePattern(limits.pattern);
+    if (!compiled || !testCompiledPattern(compiled, value)) return false;
+  }
+  return true;
 }
 
 function withinLimits(field: ElicitationField, value: string | number | boolean | string[]): boolean {

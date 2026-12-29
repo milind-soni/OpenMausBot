@@ -19,6 +19,7 @@ import {
   fieldLimits,
   isSecretElicitationField,
   MAX_ELICITATION_OPTIONS,
+  MAX_ELICITATION_TOTAL_OPTION_CHARS,
   parseChoiceEntry,
   UNSAFE_FIELD,
   validateArrayItemsSchema,
@@ -71,9 +72,12 @@ function rawChoiceEntries(property: Record<string, unknown>): readonly ChoiceEnt
   if (!Array.isArray(entries) || entries.length === 0 || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const parsed: ChoiceEntry[] = [];
   const seenConst = new Set<string>();
+  let totalChars = 0;
   for (const entry of entries) {
     const choice = parseChoiceEntry(entry);
     if (!choice || (itemLimits && !withinStringLimits(itemLimits, choice.const))) return null;
+    totalChars += choice.const.length + (choice.title?.length ?? 0) + (choice.description?.length ?? 0);
+    if (totalChars > MAX_ELICITATION_TOTAL_OPTION_CHARS) return null;
     if (seenConst.has(choice.const)) return null;
     seenConst.add(choice.const);
     parsed.push(choice);
