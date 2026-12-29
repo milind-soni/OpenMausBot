@@ -23,6 +23,7 @@ async function withQuotaFixture(
     control: (...args: string[]) => Promise<any>;
     respond: (threadId: string, body: unknown) => Promise<{ status: number; body: any }>;
     backupPrompts: () => any[];
+    logPath: string;
     dataDir: string;
   }) => Promise<void>,
 ) {
@@ -90,7 +91,7 @@ async function withQuotaFixture(
       if (options.otherSignInOnly) return jsonLines(backupFile);
       try { return (JSON.parse(readFileSync(backupFile, "utf8")).calls as any[]).filter((call) => call.method === "turn/start"); } catch { return []; }
     };
-    await check({ api, control, respond, backupPrompts: sent, dataDir });
+    await check({ api, control, respond, backupPrompts: sent, logPath, dataDir });
   } finally {
     evidence.push({ backupPrompts: existsSync(backupFile) ? readFileSync(backupFile, "utf8").slice(0, 20_000) : null, roots: readHandoffs(dataDir) });
     const evidencePath = `${logPath}.quota-switch.json`;
@@ -179,11 +180,12 @@ it("moves nothing when OMB_QUOTA_SWITCH=0 switches it off", async () => {
 }, 240_000);
 
 it("does not file a Chief incident when a backup takes over a started turn", async () => {
-  await withQuotaFixture({ limitedCodex: true }, async ({ api, control, dataDir }) => {
+  await withQuotaFixture({ limitedCodex: true, env: { NODE_DEBUG: "omb-quota" } }, async ({ api, control, logPath, dataDir }) => {
     const { bot: chief } = await control("new-bot", "--name", "Chief");
     await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
-    const { bot, messages } = await meetTheLimit(api, control, "BACKUP_AFTER_START", true, "claude");
+    const { bot, threadId, messages } = await meetTheLimit(api, control, "BACKUP_AFTER_START", true, "claude");
     await expect.poll(async () => (await messages()).findLast((message) => message.role === "bot" && message.kind === "text")?.text, { timeout: 30_000 }).toBe("hello from fake claude");
+    await expect.poll(() => readFileSync(logPath, "utf8").includes(`Chief incident skipped after backup dispatch for ${threadId}`), { timeout: 30_000 }).toBe(true);
     const notices = JSON.parse(readFileSync(join(dataDir, "limit-notices.json"), "utf8"));
     expect(Object.keys(notices).some(key => key.startsWith(`incident\u0000${bot.id}\u0000`))).toBe(false);
     const chiefState = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === chief.id);
