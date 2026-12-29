@@ -9,6 +9,10 @@ import { ApiError } from "@/state/api";
 const store = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), sheet: vi.fn() }));
 vi.mock("@/lib/team-sheets", async (original) => ({ ...await original<typeof import("@/lib/team-sheets")>(), openTeamSheet: store.sheet }));
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), api: store.api }));
+vi.mock("@/state/api", async (original) => ({
+  ...await original<typeof import("@/state/api")>(),
+  api: async (path: string) => path.endsWith("/plan") ? { summary: "", pages: [] } : store.api(path),
+}));
 vi.mock("../DesktopCapabilities", async (original) => ({
   ...await original<typeof import("../DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { host: { packaged: true, platform: "other" } }, ready: true }),
@@ -111,6 +115,7 @@ it("shows a member the group without anything they would be refused", async () =
   expect(q("#room-panel-title").textContent).toBe("Launch week");
   expect(q("[data-room-panel]").textContent).toContain("For the launch");
   expect([...q("[data-room-panel]").querySelectorAll("button")].map((one) => one.getAttribute("aria-label"))).toEqual(["Close settings"]);
+  expect(q("[data-group-plan]").textContent).toContain("Plan");
 });
 it("gives whoever made the group everything an admin has, on the server's word", async () => {
   await draw(room({ youManage: true }), false);

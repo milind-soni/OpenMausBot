@@ -163,6 +163,8 @@ describe("what the app may do", () => {
     ["PATCH", "/api/groups/room-1/tasks/th_1"],
     ["DELETE", "/api/groups/room-1/tasks/th_1"],
     ["GET", "/api/groups/room-1/threads/summary"],
+    ["GET", "/api/groups/room-1/plan"],
+    ["GET", "/api/groups/room-1/plan/goal"],
     ["POST", "/api/groups/room-1/meetings"],
     ["POST", "/api/groups/room-1/meetings/meeting-1/beat"],
     ["POST", "/api/groups/room-1/meetings/meeting-1/hearing"],

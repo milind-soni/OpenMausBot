@@ -82,6 +82,7 @@ import { JumpToLatestButton } from "./JumpToLatestButton";
 import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { RefusedHandoffChip } from "./RefusedHandoffChip"; import { useTeammates } from "@/state/team-people";
 import { RoomWorkingFolder } from "./RoomWorkingFolder";
 import { RoomBulletin } from "./RoomBulletin";
+import { RoomPlan } from "./RoomPlan";
 import { RoomHeader } from "./RoomHeader";
 import { useChatFindRequests, useChatFindShortcut } from "@/lib/chat-find";
 import { simpleRoomHeader } from "@/lib/room-panel";
@@ -516,6 +517,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
       {!group.dm && <RoomHoldsBanner group={group} members={members} />}
 
       {!simpleHeader && !bare && <RoomBulletin group={group} remoteClient={remoteClient} />}
+      {!simpleHeader && !bare && !group.dm && <RoomPlan group={group} />}
 
       {folderOpen && !group.dm && (
         <div className="w-full px-5">

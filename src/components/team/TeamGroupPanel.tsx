@@ -23,6 +23,7 @@ import { GROUP_LABEL, PAGE_SIDE, ROUND_BUTTON } from "./look";
 import { MenuRow, type Choice } from "./PanelRows";
 import { Sheet } from "./Sheet";
 import { TeamHeader } from "./TeamHeader";
+import { PlanPage } from "../room-panel/PlanPage";
 
 /** The longest description the server takes. */
 const ABOUT_MAX = 120;
@@ -170,6 +171,10 @@ export function TeamGroupPanel({ group, overlay = false }: { group: Group; overl
         <div className="mt-6 flex flex-col gap-6">
           {(shown.length > 0 || (edits && group.memberIds.length === 0)) && <Bots group={group} members={members} shown={shown} edits={edits} onRemoved={() => panel.current?.focus()} />}
           {manages && shown.length > 0 && <WhoAnswers group={group} members={shown} />}
+          <section aria-label={t("room.panel.plan")} data-group-plan="">
+            <h3 className={cn(GROUP_LABEL, "mb-1")}>{t("room.panel.plan")}</h3>
+            <PlanPage groupId={group.id} />
+          </section>
           <p data-group-readers="" className="px-[9px] text-pretty text-[13px] leading-5 text-ink-tertiary">{readers}</p>
         </div>
       </div>

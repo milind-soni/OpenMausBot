@@ -1,7 +1,28 @@
 import type { GroupRecord } from "../store.ts";
 import type { BotRecord } from "../store.ts";
 import type { RoomPlanStore } from "../room-plan-store.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+
+const PLAN_PATH = /^\/api\/groups\/([\w-]+)\/plan(?:\/([a-z0-9][a-z0-9-]{0,63}))?$/;
+const READER = { id: "reader", name: "Reader" };
+
+export function createRoomPlanRoutes(deps: {
+  group(groupId: string): GroupRecord | null | undefined;
+  visible(auth: RequestAuth, groupId: string): boolean;
+  plans: RoomPlanStore;
+}): RouteHandler {
+  return async ({ method, path, res, auth, json }) => {
+    if (method !== "GET") return PASS;
+    const match = path.match(PLAN_PATH);
+    if (!match) return PASS;
+    const group = deps.group(match[1]!);
+    if (!group || group.dm || !deps.visible(auth, group.id)) return json(res, 404, { error: "no such room" });
+    if (!match[2]) return json(res, 200, deps.plans.snapshot(group.id));
+    const result = await deps.plans.call(group.id, READER, { action: "read", slug: match[2] });
+    return json(res, result.status, result.body);
+  };
+}
 
 export function createInternalRoomPlanRoutes(deps: {
   group(threadId: string): GroupRecord | null | undefined;

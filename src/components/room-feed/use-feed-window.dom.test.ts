@@ -21,6 +21,7 @@ vi.mock("./use-room-work", () => {
 vi.mock("./FeedComposer", () => ({ FeedComposer: () => null }));
 vi.mock("../RoomHeader", () => ({ RoomHeader: () => null }));
 vi.mock("../RoomBulletin", () => ({ RoomBulletin: () => null }));
+vi.mock("../RoomPlan", () => ({ RoomPlan: () => null }));
 vi.mock("../RoomChiefAbsent", () => ({ RoomChiefAbsent: () => null }));
 vi.mock("../RoomHoldsBanner", () => ({ RoomHoldsBanner: () => null }));
 
