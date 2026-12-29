@@ -59,6 +59,15 @@ describe("what a script reads", () => {
     `);
   });
 
+  it("does not tell a script to keep waiting after stopping on timeout", async () => {
+    const got = await printed(["wait", "--bot", "mochi", "--timeout", "1s", "--on-timeout", "stop"],
+      { status: "timed-out", state: "timed-out", job: jobView("running") });
+    expect(got.code).toBe(4);
+    expect(got.out).toContain("Stopped the conversation");
+    expect(got.out).not.toMatch(/still running|keeps running|wait again/i);
+    expect(got.out).toContain("Thread: t1");
+  });
+
   it("the lists", async () => {
     const lists = [["status"], ["bots"], ["channels"], ["models"], ["messages", "--bot", "mochi"], ["threads", "list", "Scout"], ["bots", "get", "Scout"]];
     const said = await Promise.all(lists.map(async (verb) => `$ ${verb.join(" ")}\n${(await printed(verb)).out}`));

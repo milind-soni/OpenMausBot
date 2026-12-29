@@ -26,6 +26,7 @@ export const jobView = (state: string, extra: Rec = {}): Rec =>
 /** A small workspace that answers the command line without a server. `waited` changes how a job ends. */
 export function workspaceCalls(waited: Rec = {}) {
   const callTool = async (name: string, args: Rec, _fetcher: unknown, _signal?: AbortSignal, hooks?: { onProgress?(job: Rec): void }) => {
+    if (name === "interrupt_conversation") return { success: true, targetType: args.target_type, targetId: args.target_id, taskId: args.task_id };
     if (name === "create_task") return { success: true, task: { taskId: "t1" } };
     if (name === "send_bot_message") return { success: true, botId: "mochi", taskId: "t1", messageId: "m1", at: 5 };
     if (name === "create_bot") return { success: true, bot: { id: "new", name: args.name } };

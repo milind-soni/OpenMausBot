@@ -90,6 +90,16 @@ describe("what a person sees", () => {
     `);
   });
 
+  it("does not invite an answer to a job stopped on input", async () => {
+    const needsInput = [{ botName: "Mochi", question: "Which region?" }];
+    const got = await seen(["run", "Mochi", "Compare", "--on-input", "stop"], {
+      waited: { status: "needs-user", state: "needs-input", job: jobView("needs-input", { needsInput }) },
+    });
+    expect(got.code).toBe(3);
+    expect(got.text).toContain("Stopped the conversation");
+    expect(got.text).not.toMatch(/Answer it|openmausbot wait/);
+  });
+
   it("the engines that can be used, and what keeps the others", async () => {
     const engines = [
       { instanceId: "claude", displayName: "Claude", snapshot: { state: "available" }, models: { default: "m1", options: Array.from({ length: 12 }, (_, at) => ({ id: `m${at + 1}`, label: `Model ${at + 1}` })) } },

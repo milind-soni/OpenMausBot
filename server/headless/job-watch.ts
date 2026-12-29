@@ -130,7 +130,7 @@ export interface Answer {
   speaker: Speaker;
   files: string[];
   asks: Array<{ name: string; question: string }>;
-  /** What the caller did after the wait: stopped it, wrote it to a folder. */
+  stopped?: string;
   notes: string[];
   spent: number | null;
   threadId: string;
@@ -145,7 +145,7 @@ export function answerLines(answer: Answer, terminal: Terminal): Line[] {
   const line = (mark: string, style: Style, text: string): Line[] => hang([span(" "), span(mark, style), span(" ")], [span("   ")], prose(redactSecretsInText(text)), columns - 1);
   const next = (text: string): Line[] => hang([span("   ")], [span("   ")], prose(text, THEME.muted), columns - 1);
   const spent = answer.spent === null ? "" : ` in ${elapsed(answer.spent, true)}`;
-  const ended = answer.exitCode === EXIT.done
+  const ended = answer.stopped ? line("·", THEME.muted, answer.stopped) : answer.exitCode === EXIT.done
     ? [...line("✓", THEME.good, answer.reply ? `Done${spent}` : `Done${spent}: ${answer.reason}`), ...next(`Reply with openmausbot run --thread ${startOfId(answer.threadId)} "…"`)]
     : answer.exitCode === EXIT.needsInput
       ? [...answer.asks.flatMap((ask) => line("!", THEME.warn, `${ask.name} asks: ${ask.question}`)), ...next(`Answer it in MausBot, then ${answer.waitAgain}`)]

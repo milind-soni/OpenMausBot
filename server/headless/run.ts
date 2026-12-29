@@ -157,14 +157,15 @@ function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Spea
   const reply = finalReply(result.messages);
   const job = result.job ?? {};
   const again = waitAgain({ threadId, ...(typeof job.since === "number" ? { since: job.since } : {}) });
-  const stopped = waited.stopped && `Stopped the conversation${waited.stopped.length ? ` and ${waited.stopped.length} teammate task${waited.stopped.length === 1 ? "" : "s"}` : ""}.`;
+  const count = waited.stopped?.length ?? 0;
+  const teammates = count ? ` and ${count} teammate task${count === 1 ? "" : "s"}` : "";
+  const stopped = waited.stopped && `Stopped the conversation${teammates} ${exitCode === EXIT.timeout ? "after the timeout" : "when input was needed"}.`;
   const human = [
-    `${HEADLINE[exitCode] ?? "Ended"}: ${waited.reason ?? job.reason ?? result.status}${exitCode === EXIT.timeout ? " (it keeps running)" : ""}`,
+    stopped ?? `${HEADLINE[exitCode] ?? "Ended"}: ${waited.reason ?? job.reason ?? result.status}${exitCode === EXIT.timeout ? " (it keeps running)" : ""}`,
     ...(reply ? ["", reply.text, ""] : []),
     ...(reply?.files.length ? [`Files: ${reply.files.join(", ")}`] : []),
-    ...(job.needsInput?.length ? job.needsInput.map((item: Rec) => `${item.botName} asks: ${oneLine(item.question, 300)}`) : []),
-    ...(stopped ? [stopped] : []),
-    `Thread: ${threadId}${exitCode === EXIT.done ? "" : ` (wait again: ${again})`}`,
+    ...(!stopped && job.needsInput?.length ? job.needsInput.map((item: Rec) => `${item.botName} asks: ${oneLine(item.question, 300)}`) : []),
+    `Thread: ${threadId}${stopped || exitCode === EXIT.done ? "" : ` (wait again: ${again})`}`,
   ];
   return {
     result: { ...result, ok: exitCode === EXIT.done, exitCode, threadId, ...(waited.reason ? { reason: waited.reason } : {}), ...(reply ? { reply } : {}),
@@ -173,7 +174,7 @@ function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Spea
     answer: {
       exitCode, reason: String(waited.reason ?? job.reason ?? result.status), reply: reply?.text ?? null, files: reply?.files ?? [], speaker,
       asks: (job.needsInput ?? []).map((item: Rec) => ({ name: item.botName, question: oneLine(item.question, 300) })),
-      notes: stopped ? [stopped] : [], spent: typeof job.since === "number" && typeof job.now === "number" ? job.now - job.since : null, threadId, waitAgain: again,
+      ...(stopped ? { stopped } : {}), notes: [], spent: typeof job.since === "number" && typeof job.now === "number" ? job.now - job.since : null, threadId, waitAgain: again,
     },
   };
 }
