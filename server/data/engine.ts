@@ -149,8 +149,16 @@ export async function loadExtensions(connection: Pick<DuckDB.DuckDBConnection, "
   }
 }
 
-export function likePattern(filter: string): string {
-  return `%${filter.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+/** Characters DuckDB never writes in a number, date or time: those can be "1e+20", "nan", "-infinity" or "0044-03-15 (BC)". */
+const NEVER_IN_NUMBERS = /[dghj-mo-su-xz%_/\\'"@#&]/i;
+
+/** True for the rows where one of `columns`, written as text, holds `filter` in any case. */
+export function filterCondition(columns: readonly DataColumn[], filter: string): string {
+  const possible = NEVER_IN_NUMBERS.test(filter)
+    ? columns.filter(({ type }) => type.endsWith("]") || !(NUMERIC_TYPE.test(type) || TEMPORAL_TYPE.test(type)))
+    : columns;
+  const wanted = quoteLiteral(filter);
+  return possible.map(({ name }) => `contains(lower(CAST(${quoteIdentifier(name)} AS VARCHAR)), lower(${wanted}))`).join(" OR ") || "false";
 }
 
 export function levenshtein(a: string, b: string): number {
@@ -715,9 +723,7 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
     const filterColumns = options.filterColumn === undefined ? columns : columns.filter((column) => column.name === options.filterColumn);
     if (options.filterColumn !== undefined && !filterColumns.length) throw new DataFailure({ code: "invalid_input", message: `Cannot filter by "${options.filterColumn}": not a column of ${this.displayName(entry)}.`, candidates: closeNames(options.filterColumn, columns.map((column) => column.name)) });
     const filter = options.filter?.trim();
-    const where = filter
-      ? ` WHERE ${filterColumns.map((column) => `CAST(${quoteIdentifier(column.name)} AS VARCHAR) ILIKE ${quoteLiteral(likePattern(filter))} ESCAPE '\\'`).join(" OR ")}`
-      : "";
+    const where = filter ? ` WHERE ${filterCondition(filterColumns, filter)}` : "";
 
     // With preserve_insertion_order off a scan's order is not fixed: rowid keeps a table's pages stable. Views have no rowid.
     const tiebreak = entry.type === "VIEW" ? [] : ["rowid"];
