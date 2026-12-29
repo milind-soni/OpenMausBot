@@ -1185,6 +1185,27 @@ describe("ACP turns (fake CLI)", () => {
     expect(usage).toMatchObject({ input: 1000, output: 10, cachedInput: 800 });
   });
 
+  it("does not turn cache reads into input when the prompt only reports output", async () => {
+    stubPromptResultUsage({ outputTokens: 20, cachedReadTokens: 800 }, "root");
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-usage-output-only", text: "go" });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const usage = recorder.events.find((e) => e.type === "thread.token-usage.updated");
+    expect(usage).toMatchObject({ input: 0, output: 20 });
+    expect(usage).not.toHaveProperty("cachedInput");
+  });
+
+  it("counts separate cache reads when the reported uncached input is zero", async () => {
+    stubPromptResultUsage({ inputTokens: 0, outputTokens: 20, cachedReadTokens: 800, totalTokens: 820 }, "meta");
+    await create();
+    await instance.adapter.sendTurn({ threadId: "t-usage-all-cached", text: "go" });
+    await recorder.until((e) => e.type === "turn.completed");
+
+    const usage = recorder.events.find((e) => e.type === "thread.token-usage.updated");
+    expect(usage).toMatchObject({ input: 800, output: 20, cachedInput: 800 });
+  });
+
   it("emits no cachedInput when the result reports no cache reads", async () => {
     stubPromptResultUsage({ inputTokens: 900, outputTokens: 20, totalTokens: 920 }, "root");
     await create();
