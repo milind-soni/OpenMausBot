@@ -62,6 +62,19 @@ describe("what a script reads", () => {
     `);
   });
 
+  it("wait --since only prints replies from the requested window, preserving the JSON transcript", async () => {
+    const previous = { role: "bot", kind: "text", at: 999, text: "Earlier report: [report](older.md)" };
+    const stopped = { state: "failed", job: jobView("failed"), messages: [previous] };
+    const wait = ["wait", "--bot", "mochi"];
+    const resume = [...wait, "--since", "1000"];
+    const got = await printed(resume, stopped);
+    expect(got.code).toBe(1);
+    expect(got.out).not.toMatch(/Earlier report|older\.md/);
+    expect(JSON.parse((await printed([...resume, "--json"], stopped)).out).messages).toEqual([previous]);
+    expect((await printed(wait, stopped)).out).toContain("Files: older.md");
+    expect((await printed(resume, { messages: [{ ...previous, at: 1000 }] })).out).toContain("Files: older.md");
+  });
+
   it("does not tell a script to keep waiting after stopping on timeout", async () => {
     const got = await printed(["wait", "--bot", "mochi", "--timeout", "1s", "--on-timeout", "stop"],
       { status: "timed-out", state: "timed-out", job: jobView("running") });

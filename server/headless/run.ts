@@ -288,7 +288,8 @@ export async function waitVerb(ctx: VerbContext): Promise<VerbOutcome> {
   } finally {
     watch?.stop();
   }
-  const { human, answer } = report(waited, waited.result.taskId, {}, watch?.speaker());
+  const boundary = since === undefined ? undefined : { at: since };
+  const { human, answer } = report(waited, waited.result.taskId, {}, watch?.speaker(), boundary);
   // control-omb and MCP read the tool's own result: keep it as it came.
   return { result: waited.stopped ? { ...waited.result, stopped: waited.stopped } : waited.result, exitCode: waited.exitCode, human, view: answered(answer) };
 }
