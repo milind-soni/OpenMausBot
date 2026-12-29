@@ -317,3 +317,18 @@ it("passes the exact current input only to desktops supporting selected audio", 
     chooseMicrophone("");
   }
 });
+
+it("points denied microphone access to privacy settings", () => {
+  const ogb = {
+    speechStart: vi.fn(),
+    onSpeechEnd(listener: (info: unknown) => void) {
+      listener({ code: 1, reason: "microphone-denied" });
+      return () => {};
+    },
+  };
+  vi.stubGlobal("window", { ogb });
+  cacheDesktopCapabilities(withDictation(WINDOWS));
+  const end = vi.fn();
+  speechBridge(null)!.onSpeechEnd(end)();
+  expect(end).toHaveBeenCalledWith({ code: 1, reason: "microphone-denied", message: t("call.live.micBlocked") });
+});

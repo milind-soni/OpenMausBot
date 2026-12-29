@@ -48,3 +48,10 @@ test("releasing during permission closes a late stream", async () => {
   await start;
   assert.ok(stopped);
 });
+
+test("denied capture reports permission before the port closes", async () => {
+  const events = [];
+  const port = { postMessage: value => events.push(value), close: () => events.push("closed") };
+  await preload(async () => { throw new DOMException("blocked", "NotAllowedError"); }).capture({ ports: [port] }, "usb");
+  assert.deepEqual(events, ["microphone-denied", "closed"]);
+});

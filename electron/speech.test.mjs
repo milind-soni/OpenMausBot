@@ -419,3 +419,24 @@ it.skipIf(platform === "win32")("selects PCM for Mac recordings and stops on a l
   expect(existsSync(session.stop)).toBe(true);
   expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-missing" });
 });
+
+it("pauses Windows input until drain without resending accepted audio", async () => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const flow = vi.fn();
+  const input = vi.fn(() => Object.assign(vi.fn(), { flow }));
+  await start(sink, { input });
+  const { proc } = fixture.launches.at(-1);
+  proc.stdout.emit("data", '{"pcmReady":true}\n');
+  const [send, lost] = input.mock.calls[0];
+  proc.stdin.write = vi.fn(() => false);
+  send(Buffer.from([1, 0]));
+  send(Buffer.from([2, 0]));
+  expect(sink.end).not.toHaveBeenCalled();
+  expect(flow.mock.calls).toEqual([["pause"]]);
+  proc.stdin.emit("drain");
+  expect(flow.mock.calls).toEqual([["pause"], ["resume"]]);
+  expect(proc.stdin.write).toHaveBeenCalledTimes(2);
+  lost("microphone-denied");
+  expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-denied" });
+});

@@ -69,6 +69,7 @@ function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge 
       helperEndListeners.add(listener);
       const off = helper.onSpeechEnd((info) => {
         if (info.reason === "microphone-choice") listener({ ...info, message: t("voice.microphone.windowsPack") });
+        else if (info.reason === "microphone-denied") listener({ ...info, message: t("call.live.micBlocked") });
         else if (info.reason === "microphone-missing") listener({ ...info, message: t("voice.microphone.missing") });
         else listener(info);
       });

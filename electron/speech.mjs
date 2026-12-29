@@ -94,12 +94,15 @@ function selectedInput(session, input, write) {
     closed = true;
     close?.();
   };
+  session.flow = command => {
+    if (!closed && child === session) close?.flow?.(command);
+  };
   session.ready = () => {
     if (closed || close || child !== session) return;
-    const lost = () => {
+    const lost = reason => {
       if (closed || child !== session) return;
       stopSpeech(session.owner);
-      session.target.end({ code: 1, reason: "microphone-missing" });
+      session.target.end({ code: 1, reason: reason === "microphone-denied" ? reason : "microphone-missing" });
     };
     try {
       close = input(bytes => {
@@ -220,7 +223,19 @@ function startWindowsSpeech(sink, endpointMs, language, input) {
   }
   speechSession.proc = proc;
   speechSession.stop = () => proc.kill();
-  selectedInput(speechSession, input, bytes => proc.stdin.write(bytes));
+  let paused = false;
+  selectedInput(speechSession, input, bytes => {
+    // A false return means the stream accepted this chunk but needs time to drain.
+    if (!proc.stdin.write(bytes) && !paused) {
+      paused = true;
+      speechSession.flow("pause");
+      proc.stdin.once("drain", () => {
+        paused = false;
+        speechSession.flow("resume");
+      });
+    }
+    return true;
+  });
   speechSession.finish = () => {
     if (!input) proc.stdin.write("finish\n");
     else if (!proc.stdin.writableEnded) proc.stdin.end();

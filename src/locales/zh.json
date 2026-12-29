@@ -1,5 +1,5 @@
 {
-  "voice.microphone.windowsPack": "请选择系统默认麦克风，或安装支持你所用语言的 Windows 语音识别包。",
+  "voice.microphone.windowsPack": "请在应用的麦克风设置中选择“系统默认”，或安装支持你所用语言的 Windows 语音识别包。",
   "cloudSuggestion.result": "想在电脑关机后也能运行吗？你可以将这个机器人和它的定时任务移到云端。",
   "cloudSuggestion.phone": "手机连接的是这台电脑。使用云端后，即使电脑关机，你也能使用机器人。",
   "server.routines.personalReset": "Team Cloud 无法检测个人 Claude 用量上限何时重置。请选择具体时间。",

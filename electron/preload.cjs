@@ -159,19 +159,23 @@ const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === 
 const speechInput = id => { void ipcRenderer.invoke("speech:input", id).catch(() => {}); };
 if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform === "darwin" || process.platform === "win32")) {
   try { const saved = localStorage.getItem("omb-microphone"); if (saved) speechInput(saved); } catch {}
-
   // Only the desktop can send a capture port. Its lifetime is one recognition session.
   ipcRenderer.on("speech:capture", async ({ ports: [port] }, id) => {
     let stream, context, node, closed = false;
-    const stop = () => {
+    const stop = error => {
+      if (!closed && error?.name === "NotAllowedError") port.postMessage("microphone-denied");
       closed = true;
       stream?.getTracks().forEach(track => track.stop());
       node?.disconnect();
       if (context && context.state !== "closed") void context.close().catch(() => {});
       port.close();
     };
-    port.onmessage = port.onmessageerror = stop;
+    port.onmessage = event => {
+      if (!context || !["pause", "resume"].includes(event?.data)) return stop();
+      if (!closed) void (event.data === "pause" ? context.suspend() : context.resume()).catch(stop);
+    };
     port.addEventListener?.("close", stop, { once: true });
+    port.onmessageerror = stop;
     try {
       if (!id || typeof id !== "string") return stop();
       stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: id } } });
@@ -180,15 +184,12 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
       track.addEventListener("ended", stop, { once: true });
       context = new AudioContext({ sampleRate: 16000 });
       const source = `registerProcessor("speech-pcm", class extends AudioWorkletProcessor {
-        process(inputs) {
-          const samples = inputs[0][0];
-          if (samples) {
-            const pcm = Int16Array.from(samples, x => Math.max(-32768, Math.min(32767, x * 32768)));
-            this.port.postMessage(pcm.buffer, [pcm.buffer]);
-          }
+        process([[samples]]) {
+          if (!samples) return true;
+          const pcm = Int16Array.from(samples, x => Math.max(-32768, Math.min(32767, x * 32768)));
+          this.port.postMessage(pcm.buffer, [pcm.buffer]);
           return true;
-        }
-      });`;
+        } });`;
       const url = URL.createObjectURL(new Blob([source], { type: "application/javascript" }));
       try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
       if (closed) return;
@@ -197,7 +198,7 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
       node.port.onmessage = ({ data }) => { if (!closed) port.postMessage(data, [data]); };
       context.createMediaStreamSource(stream).connect(node);
       await context.resume();
-    } catch { stop(); }
+    } catch (error) { stop(error); }
   });
 }
 

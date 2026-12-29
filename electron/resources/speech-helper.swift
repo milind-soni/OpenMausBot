@@ -163,7 +163,8 @@ let pcmInput = CommandLine.arguments.contains("--pcm-input")
 var deliverPCM: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
 let pcmFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
 
-func checkOwner() {
+@discardableResult
+func checkOwner() -> Bool {
   var samples = [Int16](repeating: 0, count: 2048)
   let count = samples.withUnsafeMutableBytes { Darwin.read(lifelineFD, $0.baseAddress, $0.count) }
   if count > 0, let deliver = deliverPCM {
@@ -174,7 +175,8 @@ func checkOwner() {
     for i in 0..<Int(frames) { channel[i] = Float(samples[i]) / 32768 }
     deliver(buffer, AVAudioTime(hostTime: mach_absolute_time()))
   }
-  guard count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR) else { return }
+  if count > 0 { return true }
+  if count < 0 && (errno == EAGAIN || errno == EINTR) { return errno == EINTR }
   let sessionDir = (lifelineFile as NSString).deletingLastPathComponent
   // Owner death leaves private transcripts behind. Remove only this session's known files, never a directory tree.
   for name in ["stdout.ndjson", "stderr.log", "stop", "finish", "turn", "meeting.json", "owner.pipe"] {
@@ -588,8 +590,9 @@ func stopListening(_ engine: AVAudioEngine?) {
     engine.stop()
     engine.inputNode.removeTap(onBus: 0)
   } else {
-    deliverPCM = nil
     emit(["pcmDone": true])
+    while checkOwner() {}
+    deliverPCM = nil
   }
 }
 
