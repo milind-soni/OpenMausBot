@@ -141,6 +141,15 @@ describe("a team bot shared with a level per person", () => {
     expect((await speech("cara", line)).status).toBe(409);
   });
 
+  it("gives nobody a bot's code through a move, not even the Owner: a team's bots don't move that way", async () => {
+    const there = { git: "ok", ignoresCase: false, pathRoom: 3_900, freeBytes: null, tip: null, branch: null }, route = `/api/bot-moves/${payroll.id}/code`;
+    for (const who of ["olive", "ada", "dan", "bob", "eve"]) {
+      for (const [method, what, body] of [["GET", "/there"], ["POST", "/look", { v: 1, ask: who, there }], ["POST", "/pack", { v: 1, ask: who, id: who, there }], ["GET", `/part?id=${who}&offset=0&length=1`], ["POST", "/place", { v: 1, ask: who, id: who }], ["DELETE", `?id=${who}`]] as const) {
+        expect([403, 404], `${who} ${method} ${what}`).toContain((await as(who, method, `${route}${what}`, body)).status);
+      }
+    }
+  });
+
   it("lists the bot with each person's own level, its sharing only to those who can edit it, and not at all for Eve", async () => {
     expect((await botOf("bob", payroll.id))).toMatchObject({ yourAccess: "view" });
     expect((await botOf("cara", payroll.id))).toMatchObject({ yourAccess: "chat" });

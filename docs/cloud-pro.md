@@ -2942,16 +2942,23 @@ The Git project in a bot's working folder goes along (`server/move-code/`,
 `server/routes/bot-move-code.ts`, `electron/move-code.mjs`), to My Cloud, to a
 server of the person's own and back: the commit and branch it stands on, commits
 no remote has, staged and other edits, and new files. Files Git ignores, `.env`
-files, sign-ins in a remote's address, hooks and the rest of the Git config stay
-behind. The bot works in a checkout of its own there
+files (with their copies and variants, `.envrc`, `.flaskenv` and `.dev.vars`; a
+template such as `.env.example` goes), sign-ins in a remote's address, hooks and
+the rest of the Git config stay behind. Older commits go as they are: when one
+holds a `.env` file, the confirm says so in a line of its own. The bot works in a checkout of its own there
 (`workspaces/<bot>/moved-projects/<name>`), and the folder it leaves is not
 changed. Back on this computer, its old folder is brought up to date only when it
-is clean, on the same branch and only behind; otherwise the code comes in a
-checkout of its own and the move's line says where. The confirm says whether the
+is clean, on the same branch, only behind and used by no other bot; otherwise the
+code comes in a checkout of its own and the move's line says where. A bringing up
+to date that fails half-way, or that the app stopped in, is undone; if it can't
+be, the line says some files may have changed. The confirm says whether the
 code goes, or why it stays: no Git project with a commit, a folder other bots
 use, submodules, files that go through a Git filter, a commit with a `.env` file,
 names one kind of computer can't hold, or more than a move carries (500 MB, 20,000
-files). Where the code goes, lending the folder is off unless turned on.
+files). Where the code goes, lending the folder is off unless turned on. Code that
+fails twice to be carried stops the move, and the next confirm says it stays, so
+the bot can go without it. The routes answer only the owner's session, and on a
+computer only its own app: no paired phone can read a project there.
 **Move everything** leaves the code where it is.
 
 The move's journal names the Cloud by its address and, once the session lists
