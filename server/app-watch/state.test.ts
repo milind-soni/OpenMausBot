@@ -36,6 +36,11 @@ describe("watch state", () => {
     expect(again.seen(item("m2"))).toBe(false);
   });
 
+  it("opens a file from before offers had a list of their own: such a watch is off", () => {
+    writeFileSync(file, JSON.stringify({ ...empty, watches: [{ ...watch("w1"), state: "offered" }, watch("w2")] }));
+    expect(open().get().watches).toEqual([watch("w1", { state: "stopped" }), watch("w2")]);
+  });
+
   it("keeps what waits, how far each account was checked and an unfinished delivery over a restart", () => {
     const more: Partial<WatchData> = {
       items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Ana", title: "Offer", preview: "Hi", at: NOW, bulk: false }, stage: "held", since: NOW, due: NOW + DAY, tries: 1, failedAt: NOW, busy: true }],
@@ -94,7 +99,8 @@ describe("watch state", () => {
     expect(state.get().followed.map((row) => row.id)).toEqual(["f2", "f3"]);
     expect(state.get().counts).toEqual({});
     state.forgetThread("b1");
-    expect(state.get().watches).toEqual([]);
+    // A watch goes on in another chat.
+    expect(state.get().watches.map((row) => row.id)).toEqual(["w2"]);
     expect(state.get().followed.map((row) => row.id)).toEqual(["f3"]);
   });
 
@@ -144,7 +150,6 @@ describe("watch state", () => {
     const second = watch("w2", { botId: "b", threadId: "b1" });
     expect(state.set({ ...empty, watches: [watch("w1"), second] })).toBe("a");
     expect(state.set({ ...empty, watches: [second, watch("w1")] })).toBe("a");
-    expect(state.set({ ...empty, watches: [watch("w1"), { ...second, state: "offered" }] })).toBe("a");
     expect(state.get().watches).toEqual([watch("w1")]);
     expect(state.set({ ...empty, watches: [watch("w1", { state: "stopped" }), second] })).toBeUndefined();
     expect(state.set({ ...empty, watches: [watch("w1"), watch("w3", { botId: "b", accountId: "ca_2" })] })).toBeUndefined();

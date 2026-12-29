@@ -6052,6 +6052,7 @@
   "watch.card.needsYou": "À voir maintenant dans {app} : {count}",
   "watch.card.more": "et {count} de plus",
   "watch.card.busy": "La journée a été chargée, je n'ai donc pas tout regardé en détail.",
+  "watch.card.noAnswerToday": "J'ai écrit tout ce que je pouvais aujourd'hui, je n'ai donc pas préparé de réponse.",
   "watch.card.reply": "La réponse que j'ai préparée",
   "watch.card.from": "De : {from}",
   "watch.card.to": "À : {to}",

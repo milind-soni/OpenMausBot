@@ -50,7 +50,7 @@ describe("listenerFor", () => {
   });
 
   it("something outside any watch has no listener", () => {
-    expect(listenerFor(data([watch({ state: "offered" }), watch({ accountId: "ca_2" })], [followed({ closed: true })]), happening())).toBeNull();
+    expect(listenerFor(data([watch({ accountId: "ca_2" })], [followed({ closed: true })]), happening())).toBeNull();
     expect(listenerFor(data([], [followed({ startedAt: NOW - 31 * 24 * 60 * 60_000 })]), happening())).toBeNull();
     expect(listenerFor(data([watch({ state: "stopped" })], []), happening())).toBeNull();
     expect(listenerFor(data([watch()], []), happening())).toEqual({ watch: watch() });

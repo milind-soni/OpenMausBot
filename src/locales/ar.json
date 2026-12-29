@@ -15113,6 +15113,7 @@
   "watch.card.needsYou": "يحتاج إليك الآن في {app}: {count}",
   "watch.card.more": "و{count} أخرى",
   "watch.card.busy": "كان يومًا مزدحمًا، لذلك لم أطّلع على كل منها بالتفصيل.",
+  "watch.card.noAnswerToday": "كتبتُ كل ما يمكنني كتابته اليوم، لذلك لم أجهّز ردًا.",
   "watch.card.reply": "الرد الذي أعددته",
   "watch.card.from": "من: {from}",
   "watch.card.to": "إلى: {to}",

@@ -13819,6 +13819,7 @@
   "watch.card.needsYou": "ต้องการคุณตอนนี้ใน {app}: {count}",
   "watch.card.more": "และอีก {count} รายการ",
   "watch.card.busy": "วันนี้มีเรื่องเข้ามามาก จึงไม่ได้ดูทุกรายการอย่างละเอียด",
+  "watch.card.noAnswerToday": "วันนี้เขียนครบตามที่ทำได้แล้ว จึงไม่ได้เตรียมคำตอบไว้",
   "watch.card.reply": "คำตอบที่เตรียมไว้",
   "watch.card.from": "จาก: {from}",
   "watch.card.to": "ถึง: {to}",

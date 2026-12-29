@@ -163,10 +163,10 @@ describe("what the service is asked to watch", () => {
     expect([w.engine.watched("gmail", "ca_1"), w.engine.watched("outlook", "ca_9"), w.engine.watched("gmail", "ca_9")].map((one) => one !== null)).toEqual([true, true, false]);
   });
 
-  it("leaves out what is stopped, offered, closed or of a deleted chat, and is complete right after a start", async () => {
+  it("leaves out what is stopped, closed or of a deleted chat, and is complete right after a start", async () => {
     w.watcher("mailer");
     const { state } = w.engine;
-    state.set({ ...state.get(), watches: [{ ...state.get().watches[0]!, state: "stopped" }, { ...state.get().watches[0]!, id: "w2", state: "offered" }] });
+    state.set({ ...state.get(), watches: [{ ...state.get().watches[0]!, state: "stopped" }] });
     await w.send("scout", "offer", "t1");
     await w.send("scout", "scout-main", "t2");
     w.restart();
@@ -177,6 +177,28 @@ describe("what the service is asked to watch", () => {
     const now = w.engine.state;
     now.set({ ...now.get(), followed: now.get().followed.map((one) => ({ ...one, closed: true as const })) });
     expect(w.engine.wanted()).toEqual([]);
+  });
+});
+
+describe("a chat that is deleted", () => {
+  it("ends its follows, and what a bot watched from it goes on in its main chat", async () => {
+    w.watcher("mailer", "ca_1", "gmail", { rules: ["Never tell me about parking."] });
+    w.bots.find((one) => one.id === "mailer")!.tasks!.unshift({ threadId: "side", title: "side" } as never, { threadId: "shared", title: "shared" } as never);
+    w.forbidden.add("side");
+    await w.send("mailer", "mailer-main", "t1");
+    for (const on of [true, false]) {
+      w.on = on;
+      const [from, to] = on ? ["mailer-main", "shared"] : ["shared", "last"];
+      if (!on) w.bots.find((one) => one.id === "mailer")!.tasks!.push({ threadId: "last", title: "last" } as never);
+      w.removeChat("mailer", from!);
+      expect(w.saved()).toMatchObject({ followed: [], watches: [{ threadId: to, state: "on", rules: ["Never tell me about parking."] }] });
+    }
+    w.on = true;
+    w.arrive("Van price");
+    await w.seconds(10);
+    expect(w.said("last")).toEqual([expect.stringContaining("About Van price")]);
+    w.remove("mailer");
+    expect(w.saved().watches).toEqual([]);
   });
 });
 
@@ -230,7 +252,7 @@ describe("an account that is no longer connected", () => {
     w.mail("Meanwhile", { at: at("10:30") });
     await w.until("15:00");
     w.down.clear();
-    await w.until("15:02");
+    await w.until("15:16");
     expect(w.said("mailer-main").at(-1)).toMatch(/^About Meanwhile/);
   });
 });

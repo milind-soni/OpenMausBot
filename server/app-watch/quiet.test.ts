@@ -49,6 +49,15 @@ describe("an email nobody answered", () => {
     expect([reads, w.said("offer").at(-1)!.match(/Any news on \w+/g)]).toEqual([2, ["Any news on First", "Any news on Second"]]);
   });
 
+  it("is followed up without an answer, and says so, once the day's messages are written", async () => {
+    await w.send("scout", "offer", "t1", { subject: "First" });
+    await w.send("scout", "offer", "t2", { subject: "Second" });
+    await passTo("2026-12-30T08:50");
+    w.engine.state.set({ ...w.engine.state.get(), counts: { scout: { day: "2026-12-30", decide: 0, write: 15 } } });
+    await w.until("2026-12-30T09:01");
+    expect([w.count("quiet"), w.said("offer").at(-1)!.split("\n\n").slice(1)]).toEqual([0, ["dana@x.com: First", "dana@x.com: Second", "I've written all I can for today, so I prepared no answer."]]);
+  });
+
   it("keeps to the person's own 9:00 when their clock changes in between", async () => {
     w.time("2027-03-25T15:00");
     await w.send("scout", "offer", "t1");

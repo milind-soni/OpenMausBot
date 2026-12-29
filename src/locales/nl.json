@@ -15113,6 +15113,7 @@
   "watch.card.needsYou": "Heeft je nu nodig in {app}: {count}",
   "watch.card.more": "en nog {count}",
   "watch.card.busy": "Het was een drukke dag, dus ik heb deze niet allemaal goed bekeken.",
+  "watch.card.noAnswerToday": "Ik heb vandaag alles geschreven wat ik kan, dus ik heb geen antwoord voorbereid.",
   "watch.card.reply": "Het antwoord dat ik heb voorbereid",
   "watch.card.from": "Van: {from}",
   "watch.card.to": "Aan: {to}",

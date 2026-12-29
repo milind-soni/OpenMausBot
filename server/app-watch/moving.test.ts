@@ -312,6 +312,21 @@ describe("a move that does not go through", () => {
     }
   });
 
+  it("goes no further back than 30 days, also when its first check there starts later", async () => {
+    await home.send("scout", "offer", "t1");
+    await minutes(home, 1);
+    move(home, cloud);
+    cloud.on = false;
+    await minutes(cloud, 1);
+    vi.setSystemTime(Date.now() + 40 * DAY);
+    cloud.on = true;
+    cloud.watcher("scout");
+    cloud.reads.length = 0;
+    const from = Date.now();
+    await minutes(cloud, 1);
+    expect(cloud.reads.filter((read) => read.includes("list since"))).toEqual([`ca_1 list since ${new Date(from + 60_000 - 30 * DAY - 10 * 60_000).toISOString()}`]);
+  });
+
   it("what came where the person switched it off after the move is told at home", async () => {
     await home.send("scout", "offer", "t1");
     move(home, cloud);

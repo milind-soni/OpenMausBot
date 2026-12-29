@@ -135,7 +135,7 @@ export function createOffers(ctx: Context, begin: () => void, goOn: () => Promis
   async function start({ botId, app, accountId, threadId }: { botId: string; app: string; accountId: string; threadId?: string }): Promise<Note | null> {
     const bot = ctx.botOf(botId), unchecked: Note = { key: "watch.card.offerUnchecked" };
     if (!deps.on()) return { key: "watch.card.offerOff" };
-    const chat = threadId ?? (bot && [deps.mainThread(bot), ...(bot.tasks ?? []).map((one) => one.threadId)].find((id) => id !== undefined && deps.mayFollow(botId, id)));
+    const chat = threadId ?? ctx.mainChat(botId);
     if (!bot || !watchedApp(app)) return unchecked;
     if (!chat) return { key: "watch.card.offerNoChat", params: { bot: bot.name } };
     const place = { botId, threadId: chat, app, accountId }, early = refusal(place);

@@ -6300,6 +6300,7 @@
   "watch.card.needsYou": "Потребує уваги в {app}: {count}",
   "watch.card.more": "і ще {count}",
   "watch.card.busy": "День був насичений, тому не все переглянуто уважно.",
+  "watch.card.noAnswerToday": "Ліміт повідомлень на сьогодні вичерпано, тому відповідь не підготовлено.",
   "watch.card.reply": "Підготовлена відповідь",
   "watch.card.from": "Від: {from}",
   "watch.card.to": "Кому: {to}",

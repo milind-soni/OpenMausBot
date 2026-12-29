@@ -9,6 +9,7 @@ import { awake, nextMorning, quietAt } from "./hours.ts";
 import { quietPrompt } from "./prompts.ts";
 import { CLOCKS_MS, type Presses } from "./press.ts";
 import { listenerFor } from "./sift.ts";
+import { NO_MORE_TODAY } from "./tell.ts";
 import type { Card, CardRow, Followed, Happening, Round } from "./types.ts";
 
 const AT_ONCE = 5;
@@ -76,7 +77,8 @@ async function offer(ctx: Context, prepare: Presses["offer"], botId: string, rea
     && rows.every((one) => ctx.ownAi(one) === prepared && waiting(ctx).some((other) => other.one.id === one.id && other.one.startedAt === one.startedAt && sameAccount(other.one, one)));
   if (!quiet.length || !holds(quiet)) return;
   const writer = prepared ? ctx.deps.writer(botId) : null;
-  const sent = writer && ctx.spend(botId, "write") ? await Promise.all(quiet.map(ctx.ownText)) : null;
+  const mayWrite = writer !== null && ctx.spend(botId, "write");
+  const sent = mayWrite ? await Promise.all(quiet.map(ctx.ownText)) : null;
   const answer = sent && await ctx.ask(botId, writer!, quietPrompt({
     conversations: quiet.map((one, i) => ({ to: one.to, title: one.title, sentAt: one.startedAt, sent: sent[i]!, chat: ctx.deps.chat(one.botId, one.threadId) })),
     memory: ctx.deps.memory(botId), language: ctx.language(), now: ctx.nowText(),
@@ -90,7 +92,7 @@ async function offer(ctx: Context, prepare: Presses["offer"], botId: string, rea
   const card: Card = {
     id: randomUUID(), botId, threadId: rows[0]!.one.threadId, postedAt: ctx.now(), language: ctx.deps.language(),
     rows: rows.map(({ one: { id: followId, itemId: ownId, threadId, app, accountId, subjectId, startedAt, to, title: about }, text, out }, i): CardRow =>
-      ({ threadId, app, accountId, followId, ownId, subjectId, at: startedAt, ...named(ctx, rows[i]!.one), from: to[0] ?? "", about, body: "", reply: text, out })),
+      ({ threadId, app, accountId, followId, ownId, subjectId, at: startedAt, ...named(ctx, rows[i]!.one), from: to[0] ?? "", about, body: "", reply: text, out, ...(writer && !mayWrite && i === rows.length - 1 ? { note: NO_MORE_TODAY } : {}) })),
   };
   ctx.post(card, cardNow(card), false, { items: [], answered: [], offered: rows.map(({ one }) => one.id) }, isOver(card) ? undefined : card);
 }

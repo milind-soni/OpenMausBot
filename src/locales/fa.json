@@ -3956,6 +3956,7 @@
   "watch.card.needsYou": "اکنون در {app} به شما نیاز است: {count}",
   "watch.card.more": "و {count} مورد دیگر",
   "watch.card.busy": "روز شلوغی بود، برای همین همه را با دقت نگاه نکردم.",
+  "watch.card.noAnswerToday": "امروز هر چه می‌توانستم نوشته‌ام، برای همین پاسخی آماده نکردم.",
   "watch.card.reply": "پاسخی که آماده کرده‌ام",
   "watch.card.from": "از: {from}",
   "watch.card.to": "به: {to}",

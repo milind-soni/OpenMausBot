@@ -6685,6 +6685,7 @@
   "watch.card.needsYou": "Braucht dich jetzt in {app}: {count}",
   "watch.card.more": "und {count} weitere",
   "watch.card.busy": "Es war viel los, deshalb habe ich mir nicht jedes davon genau angesehen.",
+  "watch.card.noAnswerToday": "Mein Tagespensum an Texten ist aufgebraucht, deshalb habe ich keine Antwort vorbereitet.",
   "watch.card.reply": "Die vorbereitete Antwort",
   "watch.card.from": "Von: {from}",
   "watch.card.to": "An: {to}",

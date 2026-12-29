@@ -42,7 +42,7 @@ delete (RUNTIME_LIVE_ROW as { question?: unknown }).question;
 const WATCH_ROW = { botId: "bot", threadId: "thread", app: "gmail", accountId: "ca_1" };
 const FOLLOW_ROW = { ...WATCH_ROW, id: "follow", subjectId: "t1", to: ["dana@x.com"], title: "Offer", startedAt: 5_000 };
 const APP_WATCH: WatchData = {
-  version: 1, watches: [{ ...WATCH_ROW, id: "on", state: "on", rules: [] }, { ...WATCH_ROW, id: "offered", state: "offered", rules: [] }], followed: [FOLLOW_ROW],
+  version: 1, watches: [{ ...WATCH_ROW, id: "on", state: "on", rules: [] }, { ...WATCH_ROW, id: "stopped", state: "stopped", rules: [] }], followed: [FOLLOW_ROW],
   items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Dana", title: "Re: Offer", preview: "Yes", at: 6_000 }, stage: "waiting", since: 6_000 }],
   checks: [], cards: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
   sent: [{ id: "p1", botId: "bot", threadId: "thread", at: 5_000, own: true, mail: { app: "gmail", to: ["eli@x.com"], subject: "Lunch" } }],
@@ -319,7 +319,7 @@ describe("encrypted full workspace backups", () => {
       expect(readJson(join(target, "app-triggers.json")).triggers).toEqual([{ id: "trigger", botId: "bot", enabled: false }]);
       // The bots stop watching and following as well, and nothing that waited is told from the restored copy.
       const { sending: _sending, ...watching } = APP_WATCH;
-      const restoredWatching = { ...watching, watches: [{ ...WATCH_ROW, id: "on", state: "stopped", rules: [] }, { ...WATCH_ROW, id: "offered", state: "offered", rules: [] }], followed: [{ ...FOLLOW_ROW, closed: true }], items: [], sent: [], lost: [],
+      const restoredWatching = { ...watching, watches: [{ ...WATCH_ROW, id: "on", state: "stopped", rules: [] }, { ...WATCH_ROW, id: "stopped", state: "stopped", rules: [] }], followed: [{ ...FOLLOW_ROW, closed: true }], items: [], sent: [], lost: [],
         // What was on waits for a move home to switch it on; nothing else does.
         gone: expect.any(Array), arriving: [{ botId: "bot", at: expect.any(Number), record: expect.objectContaining({ enabled: true }) }] };
       expect(readJson(join(target, "app-watch.json"))).toEqual(restoredWatching);

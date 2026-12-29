@@ -120,7 +120,8 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
   it shows when asked; or in the list under the switch. No bot, email or web page can start one. The press checks again
   that the account is connected, that the bot may read it, and that no other bot watches it: one account has one watcher.
 - **How it stops.** **Stop** in that list, or asking the bot, which has the tool `watch_app` for it. What it had not told
-  yet is dropped, and the inbox check may tell it. Emails the bot sent are still followed. Turning the setting off stops
+  yet is dropped, and the inbox check may tell it. When the chat it tells in is deleted, it goes on in the
+  bot's main chat. Emails the bot sent are still followed. Turning the setting off stops
   everything at once and keeps the watches and their rules; what came meanwhile is not told later.
 - **Rules.** The person tells the bot what to tell them and what not. `watch_app` keeps up to 20 rules for each watch and
   lists them, with the examples from **Not useful**, when asked what it watches.
@@ -129,7 +130,8 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
   bot sent: the bot tells it, also when the routine finds it first. While that bot is paused, the routine shows it.
 - **On a closed phone.** When the phone app is closed, the alert shows the title of the bot's message, such as "Scout:
   Priya replied about the video". That title passes through MausBot's server and Apple or Google, and shows on the lock
-  screen; the text of the email and the prepared answer never do. To stop it, turn off the switch for these alerts in the
+  screen. It can hold the email's subject, and the bot may quote a few words of the email in it; the rest of the text and
+  the prepared answer never go out. To stop it, turn off the switch for these alerts in the
   phone app's notification settings: that phone then gets none of them. The same holds for the emails a bot follows up
   on. A phone app without that switch says only "Scout has news for you".
   [Phone push](phone-push.md#what-a-push-contains) has the details.

@@ -8157,6 +8157,7 @@
   "watch.card.needsYou": "Cần bạn ngay trong {app}: {count}",
   "watch.card.more": "và {count} mục nữa",
   "watch.card.busy": "Hôm nay khá bận nên tôi chưa xem kỹ từng mục.",
+  "watch.card.noAnswerToday": "Hôm nay tôi đã viết hết mức có thể nên không soạn sẵn câu trả lời.",
   "watch.card.reply": "Câu trả lời tôi đã soạn sẵn",
   "watch.card.from": "Từ: {from}",
   "watch.card.to": "Đến: {to}",

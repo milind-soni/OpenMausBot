@@ -8,10 +8,10 @@ import { appOf, keyOf, type Context, type Row } from "./context.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { decidePrompt, writePrompt } from "./prompts.ts";
 import type { Presses } from "./press.ts";
-import type { Card, Followed, Happening, Item, Watch } from "./types.ts";
+import type { Card, Followed, Happening, Item, Note, Watch } from "./types.ts";
 
 const READ_AGAIN_MS = 30 * 60_000;
-/** More than this at once are one message that lists them. */
+/** More than this at once of what a bot watches are one message that lists them. */
 const ONE_BY_ONE = 3;
 const DECIDE_TRIES = 2;
 /** Of what the other side wrote, for a bot that is asked to change its answer. */
@@ -27,8 +27,9 @@ export function goesOut(ctx: Context, due: number | undefined): boolean {
   return awake(now, zone) || (due !== undefined && due > now && due < nextMorning(now, zone));
 }
 
-/** Tells one batch, all of one watch or of one chat's conversations. Returns "unanswered" when the AI gave no decision. */
-export async function tellBatch(ctx: Context, offer: Presses["offer"], batch: readonly Heard[]): Promise<"unanswered" | undefined> {
+/** Tells one batch, all of one watch or of one chat's conversations. `room`: how many answers in these are still told one by
+ *  one; only what is beyond is listed. Returns "unanswered" when the AI gave no decision. */
+export async function tellBatch(ctx: Context, offer: Presses["offer"], batch: readonly Heard[], room: { left: number }): Promise<"unanswered" | undefined> {
   const loaded = (await Promise.all(batch.map((heard) => load(ctx, heard)))).filter((one) => one !== undefined);
   const night = !awake(ctx.now(), ctx.zone());
   // An answer in a followed conversation is always told. At night the decision only says whether it can wait for the morning.
@@ -36,17 +37,19 @@ export async function tellBatch(ctx: Context, offer: Presses["offer"], batch: re
   const undecided = loaded.filter((one) => !told.includes(one));
   const decided = undecided.length ? await decide(ctx, undecided) : [];
   const at = ctx.now();
-  let now: Loaded[] = [];
+  const now: Loaded[] = [];
   for (const one of loaded.filter((each) => told.includes(each) || decided?.includes(each))) {
     if (goesOut(ctx, one.item.due)) now.push(one);
     else ctx.update([one.item], { stage: "held", since: at, due: one.item.due, failedAt: undefined });
   }
-  if (now.length > ONE_BY_ONE) {
-    const open = await Promise.all(now.map((one) => unanswered(ctx, one)));
-    now = now.filter((one, i) => open[i] && still(ctx, one));
-  }
-  if (now.length > ONE_BY_ONE) tellTogether(ctx, now);
-  else for (const one of now) await tellOne(ctx, offer, one);
+  const followed = batch[0]?.followed !== undefined;
+  const beyond = followed ? now.splice(room.left) : now.length > ONE_BY_ONE ? now.splice(0) : [];
+  if (followed) room.left -= now.length;
+  const open = await Promise.all(beyond.map((one) => unanswered(ctx, one)));
+  const list = beyond.filter((one, i) => open[i] && still(ctx, one));
+  if (list.length > (followed ? 0 : ONE_BY_ONE)) tellTogether(ctx, list);
+  else now.push(...list);
+  for (const one of now) await tellOne(ctx, offer, one);
   return decided ? undefined : "unanswered";
 }
 
@@ -150,7 +153,7 @@ export const lineOf = ({ who, title }: { who: string; title: string }) => (title
 async function tellOne(ctx: Context, offer: Presses["offer"], one: Loaded): Promise<void> {
   const { heard, item, row, happening, body } = one, language = ctx.deps.language();
   if (!(await unanswered(ctx, one)) || !still(ctx, one)) return;
-  const written = await write(ctx, one);
+  const outcome = await write(ctx, one), written = outcome === "no more today" ? null : outcome;
   if (!still(ctx, one)) return;
   const { itemId, subjectId, at, from, title: about } = happening;
   const [answered, out] = await Promise.all([ctx.answered(row, happening).catch(() => false), written?.reply ? offer(row, { itemId, subjectId, at }) : undefined]);
@@ -161,16 +164,20 @@ async function tellOne(ctx: Context, offer: Presses["offer"], one: Loaded): Prom
   const card: Card = {
     id: randomUUID(), botId, threadId, postedAt: ctx.now(), language,
     ...(own ? { title: own.title, text: own.text } : { line: { key: appOf(row).line(heard.followed !== undefined, safe.title !== ""), params: { ...safe } } }),
-    rows: [{ threadId, app, accountId, ...(heard.followed ? { followId: heard.followed.id } : {}), itemId, subjectId, at, ...safe, from, about, body: clip(body || happening.preview, BODY_MAX), ...(own?.reply ? { reply: own.reply, out } : {}) }],
+    rows: [{ threadId, app, accountId, ...(heard.followed ? { followId: heard.followed.id } : {}), itemId, subjectId, at, ...safe, from, about, body: clip(body || happening.preview, BODY_MAX), ...(own?.reply ? { reply: own.reply, out } : {}), ...(outcome === "no more today" ? { note: NO_MORE_TODAY } : {}) }],
   };
   ctx.post(row, cardNow(card), true, settles(ctx, [one]), card);
 }
 
-/** The bot's own message, or null when the day's are used up or none came that can be shown. */
-async function write(ctx: Context, one: Loaded): Promise<Written | null> {
+/** On a message without a prepared answer, since the day's are used up. */
+export const NO_MORE_TODAY: Note = { key: "watch.card.noAnswerToday" };
+
+/** The bot's own message, or null when none came that can be shown. */
+async function write(ctx: Context, one: Loaded): Promise<Written | "no more today" | null> {
   const { heard: { followed }, row, happening, body } = one;
   const writer = ctx.deps.writer(row.botId);
-  if (!writer || !ctx.ownAi(row) || !ctx.spend(row.botId, "write")) return null;
+  if (!writer || !ctx.ownAi(row)) return null;
+  if (!ctx.spend(row.botId, "write")) return "no more today";
   const sent = followed ? await ctx.ownText(followed) : "";
   const answer = await ctx.ask(row.botId, writer, writePrompt({
     happening, body, chat: ctx.deps.chat(row.botId, row.threadId), memory: ctx.deps.memory(row.botId), language: ctx.language(), now: ctx.nowText(),

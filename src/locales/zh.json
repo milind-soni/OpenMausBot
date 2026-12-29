@@ -14161,6 +14161,7 @@
   "watch.card.needsYou": "{app} 中需要你现在处理：{count}",
   "watch.card.more": "还有 {count} 条",
   "watch.card.busy": "今天内容较多，所以没有逐条仔细看。",
+  "watch.card.noAnswerToday": "我今天能写的已用完，所以没有准备回复。",
   "watch.card.reply": "我准备好的回复",
   "watch.card.from": "发件人：{from}",
   "watch.card.to": "收件人：{to}",

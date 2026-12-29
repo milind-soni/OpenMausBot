@@ -353,6 +353,18 @@ describe("what a bot may watch", () => {
   });
 });
 
+it("a closed phone's line that is too long ends in an ellipsis", async () => {
+  const w = setup();
+  await w.relayed({ subject: `Offer for ${"three more videos ".repeat(6)}` });
+  w.host.receive(w.host.wanted()[0]!, { id: "e1", receivedAt: Date.now(), data: { message_id: "r1", thread_id: "t1", sender: "Dana <dana@x.com>", subject: "Re: Offer", message_text: "Yes" } });
+  vi.setSystemTime(Date.now() + 10_000);
+  w.timers.forEach((run) => { run(); });
+  await vi.waitFor(() => { expect(w.notify).toHaveBeenCalled(); });
+  const { pushLine } = w.notify.mock.calls[0]![0];
+  expect(pushLine).toMatch(/^Dana answered your email: Offer for three more .*\S…$/);
+  expect(pushLine!.length).toBeLessThanOrEqual(100);
+});
+
 describe("the Send of an answer a bot prepared", () => {
   const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
   const card = () => store.messagesFor(thread).find((message) => message.watchCard)!;

@@ -117,9 +117,9 @@ person.
 
 ## What a push contains
 
-Never message text: the only free words it can carry are a line you wrote
-yourself for a routine and the title of what a bot watches (see below for
-both). The control plane's schema refuses any field that could carry it (`400 invalid_request`, not silently dropped).
+Never a message's text: the only free words it can carry are a line you wrote
+yourself for a routine and the title of what a bot watches, which may quote a
+few words of an email (see below for both). The control plane's schema refuses any field that could carry it (`400 invalid_request`, not silently dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
@@ -176,10 +176,12 @@ registered `watch: true`.
 
 **The title of what a bot watches.** To a phone whose app is closed and that
 registered `watch: true`, the push carries the title of the bot's message after
-the bot's name, on one line of at most 100 characters. It says who and what: the
+the bot's name, on one line of at most 100 characters, a longer one ending in
+"…". It says who and what: the
 bot's own title, or the sender and the subject. A sender without a name is shown
-by their email address. A roundup says only how many there are. The text of the email and
-the answer the bot prepared never go out. The title passes through MausBot's
+by their email address. A roundup says only how many there are. The bot's own title may
+quote a few words of the email; the rest of its text and the answer the bot
+prepared never go out. The title passes through MausBot's
 server and Apple or Google, and anyone who can see the lock screen can read it.
 Turning the phone's switch for these alerts off (`watch: false`) stops it, and
 the alerts with it.

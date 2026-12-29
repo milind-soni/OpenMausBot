@@ -9133,6 +9133,7 @@
   "watch.card.needsYou": "Wymaga Twojej uwagi w {app}: {count}",
   "watch.card.more": "i jeszcze {count}",
   "watch.card.busy": "To był pracowity dzień, więc nie wszystko zostało dokładnie sprawdzone.",
+  "watch.card.noAnswerToday": "Dzisiejszy limit pisania jest już wykorzystany, więc nie ma przygotowanej odpowiedzi.",
   "watch.card.reply": "Przygotowana odpowiedź",
   "watch.card.from": "Od: {from}",
   "watch.card.to": "Do: {to}",

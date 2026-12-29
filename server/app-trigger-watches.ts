@@ -18,9 +18,6 @@ export interface AppEventWatches {
   wanted(): AppEventWatch[];
   /** False while `wanted` cannot be told, as when the bots cannot be read: then nothing is let go at the service. */
   known?(): boolean;
-  /** Told on every comparison with the service. `null`: the service cannot do this now, so only the hourly check
-   *  covers it. */
-  bound(watch: AppEventWatch, triggerId: string | null): void;
   /** Offers the same event id again when this throws, or when the server stopped before saving that it was handled. */
   receive(watch: AppEventWatch, event: { id: string; receivedAt: number; data: Record<string, unknown> }): void;
   /** The account needs the person; said once until it has worked again. */
@@ -162,17 +159,9 @@ export class WatchTriggers {
       this.workingAt.set(watch.accountId, readAt);
       if (this.away.delete(watch.accountId)) this.retryRefused();
     }
-    const uncovered = new Set<string>();
-    for (const [key, watches] of groupBy(working, sourceKey)) {
-      if (!this.ids.has(key) && !(await this.open(key, watches, bindings))) uncovered.add(key);
-    }
-    for (const [triggerId, watches] of groupBy(working, (watch) => this.ids.get(sourceKey(watch)))) {
-      if (!(await this.match(triggerId, watches))) for (const watch of watches) uncovered.add(sourceKey(watch));
-    }
-    for (const watch of working) {
-      const key = sourceKey(watch);
-      this.quietly(() => this.options.watches.bound(watch, uncovered.has(key) ? null : this.ids.get(key) ?? null));
-    }
+    // What the service cannot do now only the hourly check covers.
+    for (const [key, watches] of groupBy(working, sourceKey)) if (!this.ids.has(key)) await this.open(key, watches, bindings);
+    for (const [triggerId, watches] of groupBy(working, (watch) => this.ids.get(sourceKey(watch)))) await this.match(triggerId, watches);
   }
 
   /** The watches' half of an event. Every watch is offered it before one's failure is thrown. */
@@ -225,28 +214,24 @@ export class WatchTriggers {
     }
   }
 
-  private async open(key: string, watches: AppEventWatch[], bindings: ReadonlyMap<string, unknown>): Promise<boolean> {
+  private async open(key: string, watches: AppEventWatch[], bindings: ReadonlyMap<string, unknown>): Promise<void> {
     const conversations = conversationsFor(watches);
-    if ((this.refusedUntil.get(this.refusalKey(key, conversations)) ?? 0) > this.options.now()) return false;
+    if ((this.refusedUntil.get(this.refusalKey(key, conversations)) ?? 0) > this.options.now()) return;
     try {
       this.ids.set(key, await this.create(watches[0]!, conversations, (triggerId) => bindings.has(triggerId) || this.filters.has(triggerId)));
-      return true;
     } catch (error) {
       this.failed([key], conversations, error);
-      return false;
     }
   }
 
-  private async match(triggerId: string, watches: AppEventWatch[]): Promise<boolean> {
+  private async match(triggerId: string, watches: AppEventWatch[]): Promise<void> {
     const conversations = this.options.automationListens(triggerId) ? null : conversationsFor(watches);
     const keys = [...new Set(watches.map(sourceKey))];
     try {
       const made = await this.follow(triggerId, watches[0]!, conversations);
       for (const key of keys) this.ids.set(key, made);
-      return true;
     } catch (error) {
       this.failed(keys, conversations, error);
-      return false;
     }
   }
 

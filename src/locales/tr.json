@@ -14653,6 +14653,7 @@
   "watch.card.needsYou": "{app} içinde şimdi ilgilenmeniz gereken: {count}",
   "watch.card.more": "ve {count} tane daha",
   "watch.card.busy": "Yoğun bir gündü, bu yüzden her birine ayrıntılı bakmadım.",
+  "watch.card.noAnswerToday": "Bugün yazabileceğim kadarını yazdım, bu yüzden yanıt hazırlamadım.",
   "watch.card.reply": "Hazırladığım yanıt",
   "watch.card.from": "Gönderen: {from}",
   "watch.card.to": "Alıcı: {to}",

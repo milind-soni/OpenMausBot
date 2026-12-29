@@ -51,7 +51,10 @@ the desktop, a headless server and a Cloud alike:
 | Events kept per day (UTC) | 500 | 2,000 |
 
 A Cloud counts as paid once its server presents the Admin's signed grant (`OMB_CLOUD_CONNECTED_APPS_GRANT`).
-Events over the limit are not run; the automation shows how many were skipped today and why.
+Events over the limit are not run; the automation shows how many were skipped today and why. A bot that watches a
+whole inbox ([Watching an app](memory.md#watching-an-app)) uses the same daily limit as the automations; what an event
+over it would have told, its hourly check finds. Of the mail in a conversation nobody follows, a bot that only follows its
+own emails uses nothing.
 
 An event from Gmail or another polled app can take up to 15 minutes, the shortest check interval on
 Composio-managed sign-ins. A server that uses its own Composio project key cannot watch apps yet: `trigger_info`

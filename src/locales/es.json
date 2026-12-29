@@ -8498,6 +8498,7 @@
   "watch.card.needsYou": "Te necesitan ahora en {app}: {count}",
   "watch.card.more": "y {count} más",
   "watch.card.busy": "Ha sido un día con mucho movimiento, así que no he mirado cada uno a fondo.",
+  "watch.card.noAnswerToday": "Ya he escrito todo lo que puedo por hoy, así que no he preparado una respuesta.",
   "watch.card.reply": "La respuesta que he preparado",
   "watch.card.from": "De: {from}",
   "watch.card.to": "Para: {to}",

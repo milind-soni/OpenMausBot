@@ -104,8 +104,13 @@ export function createContext(deps: AppWatchDeps) {
   const change = (next: (data: WatchData) => WatchData) => { state.set(next(state.get())); };
 
   const there = ({ botId, threadId }: Chat) => botOf(botId) !== undefined && store.taskByThread(botId, threadId) !== undefined;
+  /** The bot's main chat, or else another where it may tell the person something. */
+  const mainChat = (botId: string) => {
+    const bot = botOf(botId);
+    return bot && [deps.mainThread(bot), ...(bot.tasks ?? []).map((one) => one.threadId)].find((id) => id !== undefined && deps.mayFollow(botId, id));
+  };
   const able = (row: Place) => deps.on() && there(row) && !deps.paused(row.botId) && deps.mayFollow(row.botId, row.threadId) && deps.mayUse(row.botId, row.app, row.accountId);
-  /** The state without what a deleted bot or chat left behind. */
+  /** The state without what a deleted bot or chat left behind, and the watches that wait for a chat. */
   const live = (): WatchData => ({ ...state.get(), watches: state.get().watches.filter(there), followed: state.get().followed.filter(there) });
   /** Who hears of news now. A bot that may not use the account hears nothing of a conversation there: the bot that watches it does. */
   const hears = (): WatchData => {
@@ -174,7 +179,7 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   return {
-    deps, state, now, zone, today, botOf, accountOf, change, giveBack, there, able, live, hears, open, settle, drop, recover, answeredBy, tellPerson, own, ownText, conversation,
+    deps, state, now, zone, today, botOf, accountOf, change, giveBack, there, mainChat, able, live, hears, open, settle, drop, recover, answeredBy, tellPerson, own, ownText, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
     /** Why a bot that may not use this app cannot: only its own Access is the person's to change. */

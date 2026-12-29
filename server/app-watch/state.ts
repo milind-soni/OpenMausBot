@@ -62,10 +62,12 @@ export interface WatchState {
 
 const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string(), address: z.string().optional() };
 const keys = z.array(z.string());
+// "offered" is from files of before offers had a list of their own.
+const watchState = z.enum(["on", "stopped", "offered"]).transform((state) => (state === "on" ? state : "stopped"));
 // Written by this server alone: a key it no longer knows shows as the key.
 const note = z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }) as unknown as z.ZodType<Note>;
 const travels = {
-  watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), notUseful: z.array(z.object({ from: z.string(), title: z.string() })).optional(), startedAt: z.number().optional(), lost: z.literal(true).optional() })),
+  watches: z.array(z.object({ ...row, state: watchState, rules: z.array(z.string()), notUseful: z.array(z.object({ from: z.string(), title: z.string() })).optional(), startedAt: z.number().optional(), lost: z.literal(true).optional() })),
   followed: z.array(z.object({
     ...row, subjectId: z.string().optional(), itemId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
     answeredAt: z.number().optional(), followUpAt: z.number().optional(), closed: z.literal(true).optional(),
@@ -132,19 +134,15 @@ function tidy(followed: readonly Followed[], now: number): Followed[] {
   return kept.map((one) => (over.has(one) ? { ...one, closed: true as const } : one));
 }
 
-/** The bot already holding an account that `next` turns on, or offers, for another. */
+/** The bot already holding an account that `next` turns on for another. */
 function heldBy(current: WatchData, next: WatchData): string | undefined {
   const wasOn = (watch: Watch) => current.watches.some((one) => one.id === watch.id && one.state === "on");
   const on = next.watches.filter((watch) => watch.state === "on").sort((a, b) => Number(wasOn(b)) - Number(wasOn(a)));
-  for (const watch of next.watches) {
-    if (watch.state === "stopped" || (watch.state === "offered" && current.watches.some((one) => one.id === watch.id))) continue;
-    const holder = on.find((one) => one.app === watch.app && one.accountId === watch.accountId);
-    if (holder && holder.botId !== watch.botId) return holder.botId;
-  }
-  return undefined;
+  const holderOf = (watch: Watch) => on.find((one) => one.app === watch.app && one.accountId === watch.accountId)!;
+  return on.map((watch) => ({ watch, holder: holderOf(watch) })).find(({ watch, holder }) => holder.botId !== watch.botId)?.holder.botId;
 }
 
-type Gone = (row: { botId: string; threadId: string; app: string; accountId?: string }) => boolean;
+type Gone = (row: { botId: string; threadId: string; app: string; accountId?: string; state?: Watch["state"] }) => boolean;
 const waits = (gone: Gone) => ({ botId, threadId, mail }: Pending) => !gone({ botId, threadId, app: mail.app, accountId: mail.account });
 const rowsOf = ({ watches, followed, sent }: Moving) => watches.length + followed.length + sent.length;
 
@@ -202,7 +200,8 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
       if (offers.length !== state.offers.length || arriving.length !== state.arriving.length || took.length !== state.took.length) save({ ...state, offers, arriving, took });
       return forget((one) => one.botId === botId, counted ? counts : undefined);
     },
-    forgetThread: (threadId) => forget((one) => one.threadId === threadId),
+    // A watch goes on in another chat of its bot.
+    forgetThread: (threadId) => forget((one) => one.threadId === threadId && one.state === undefined),
     forgetAccount: (app, accountId) => forget((one) => one.app === app && (accountId === undefined || one.accountId === accountId)),
     seen({ app, itemId }) {
       const start = `[${JSON.stringify(app)},`, end = `,${JSON.stringify(itemId)}]`;

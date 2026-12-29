@@ -14447,6 +14447,7 @@
   "watch.card.needsYou": "Serve la tua attenzione in {app}: {count}",
   "watch.card.more": "e altri {count}",
   "watch.card.busy": "È stata una giornata intensa, quindi non ho guardato tutto con attenzione.",
+  "watch.card.noAnswerToday": "Per oggi ho scritto tutto quello che potevo, quindi non ho preparato una risposta.",
   "watch.card.reply": "La risposta che ho preparato",
   "watch.card.from": "Da: {from}",
   "watch.card.to": "A: {to}",

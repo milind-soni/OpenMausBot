@@ -16072,6 +16072,7 @@
   "watch.card.needsYou": "Needs you now in {app}: {count}",
   "watch.card.more": "and {count} more",
   "watch.card.busy": "It was a busy day, so I didn't look closely at each of these.",
+  "watch.card.noAnswerToday": "I've written all I can for today, so I prepared no answer.",
   "watch.card.reply": "The answer I prepared",
   "watch.card.from": "From: {from}",
   "watch.card.to": "To: {to}",

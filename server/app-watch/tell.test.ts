@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { widgetActions } from "../../shared/widget.ts";
 import { at, world, type World } from "./testing/world.ts";
 
 let w: World;
@@ -105,6 +106,7 @@ describe("the hours", () => {
 });
 
 describe("the day's limits", () => {
+  const NO_ANSWER = "I've written all I can for today, so I prepared no answer.";
   it("after 15 written messages a plain line tells, and the next day the bot writes again", async () => {
     w.watcher();
     for (const subject of list(17)) {
@@ -113,6 +115,8 @@ describe("the day's limits", () => {
     }
     expect(w.count("write")).toBe(15);
     expect(titles().slice(14)).toEqual(["About Mail 15", "New email from Dana: Mail 16", "New email from Dana: Mail 17"]);
+    const cards = w.cards("mailer-main").map((one) => JSON.stringify(one.widget!.root).includes(NO_ANSWER));
+    expect([cards[14], cards[15], cards[16], w.buttons("mailer-main")]).toEqual([false, true, true, ["Not now", "Not useful"]]);
     expect(w.alerts).toHaveLength(17);
     w.time("2026-12-29T10:00");
     w.arrive("Tomorrow");
@@ -161,6 +165,30 @@ describe("the day's limits", () => {
     await w.seconds(10);
     expect(titles()).toEqual(Array.from({ length: 20 }, () => "Needs you now in Gmail: 10"));
     expect([w.count("decide"), w.count("write"), w.saved().items.length]).toEqual([20, 0, 0]);
+  });
+});
+
+describe("answers that came overnight", () => {
+  async function overnight(chats: readonly string[]): Promise<void> {
+    w.bot("scout", "claude", "offer", "other");
+    for (const [i, chat] of chats.entries()) await w.send("scout", chat, `t${i}`, { subject: `Offer ${i}` });
+    w.time("23:00");
+    for (const i of chats.keys()) w.arrive(`Re: Offer ${i}`, { threadId: `t${i}` });
+    await w.until("2026-12-29T08:50");
+    expect(w.alerts).toEqual([]);
+    await w.until("2026-12-29T09:05");
+  }
+  const sendable = (chat: string) => w.cards(chat).filter((one) => widgetActions(one.widget!.root).some(({ label }) => label === "Send"));
+
+  it("are told one by one, each in its own chat with its answer prepared", async () => {
+    await overnight(["offer", "other", "offer", "offer", "offer"]);
+    expect([sendable("offer").length, w.cards("offer").length, sendable("other").length, w.alerts.length]).toEqual([4, 4, 1, 5]);
+  });
+
+  it("in one chat are listed only beyond ten", async () => {
+    await overnight(Array.from({ length: 12 }, () => "offer"));
+    expect([sendable("offer").length, w.cards("offer").length, w.count("write"), w.saved().items]).toEqual([10, 11, 10, []]);
+    expect(w.said("offer").at(-1)!.split("\n\n").slice(1)).toEqual(["Dana: Re: Offer 10", "Dana: Re: Offer 11"]);
   });
 });
 

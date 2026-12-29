@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -45,12 +45,15 @@ const watch = (conversations: string[] | null, more: Partial<AppEventWatch> = {}
   ({ botId: "sales", app: "gmail", event: EVENT, accountId: gmail, config: {}, conversations, ...more });
 
 function watching(...wanted: AppEventWatch[]) {
-  const bound = new Map<string, string | null>();
+  /** The trigger at the service that a bot's watch uses, as saved; null: it has none now. */
+  const bound = { get: (botId: string): string | null => {
+    const one = wanted.find((each) => each.botId === botId), file = join(dir, "app-triggers.json");
+    return one && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).watched?.triggers[JSON.stringify([one.event, one.accountId, one.config])] ?? null : null;
+  } };
   const received: Array<{ botId: string; id: string; subject: unknown }> = [];
   const lost: string[] = [];
   const watches: AppEventWatches = {
     wanted: () => wanted,
-    bound: (item, triggerId) => { bound.set(item.botId, triggerId); },
     receive: (item, event) => { received.push({ botId: item.botId, id: event.id, subject: event.data.subject }); },
     lost: (accountId) => { lost.push(accountId); },
   };
@@ -140,7 +143,7 @@ it("reconciles soon when the watches change", async () => {
   const triggers = manager(bots.watches);
   triggers.start();
   try {
-    await expect.poll(() => bots.bound.size, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => bots.bound.get("sales"), { timeout: 10_000 }).toBeTruthy();
     bots.wanted.push(watch(["t1"], { botId: "support", config: { query: "is:unread" } }));
     triggers.watchesChanged();
     await expect.poll(() => bots.bound.get("support"), { timeout: 10_000 }).toBeTruthy();
@@ -484,12 +487,12 @@ it("touches nothing at the service while the saved automations cannot be read", 
   await expect.poll(() => sleeping.mock.calls.length, { timeout: 10_000 }).toBe(1);
   await triggers.stop();
   expect(instances()).toHaveLength(1);
-  expect(bots.bound.size).toBe(0);
 });
 
 it("a watch that cannot be told leaves the automations in step", async () => {
-  const bots = watching(watch(["t1"]));
-  bots.watches.bound = () => { throw new Error("disk full"); };
+  const bots = watching(watch(["t1"], { accountId: "gone" }));
+  connected = { gmail: { connected: true, accounts: [{ id: gmail, status: "ACTIVE" }, { id: "gone", status: "EXPIRED" }] } };
+  bots.watches.lost = () => { throw new Error("disk full"); };
   const triggers = manager(bots.watches);
   const saved = await automation(triggers);
   broker.harness.composio.instances.clear();
@@ -501,7 +504,7 @@ it("a watch that cannot be told leaves the automations in step", async () => {
 it("the host hands its watches to the manager", async () => {
   const bots = watching(watch(null));
   const host = createAppTriggerHost({
-    file: join(dir, "host.json"), broker: client, watches: bots.watches, store: { bot: () => ({ id: "sales", name: "Sales", color: "#000" }) } as never,
+    file: join(dir, "app-triggers.json"), broker: client, watches: bots.watches, store: { bot: () => ({ id: "sales", name: "Sales", color: "#000" }) } as never,
     connectionMode: () => "managed", access: () => ({ url: broker.url, token: owner.token }), connectedApps: async () => connected,
     routines: () => routines, webhooks: { list: () => [] } as never, webhookBase: () => "", botState: () => "ready", timeZone: () => "UTC",
     visibleBot: () => true, emit: () => {}, audit: () => {},

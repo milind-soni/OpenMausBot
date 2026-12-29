@@ -15261,6 +15261,7 @@
   "watch.card.needsYou": "Perlu Anda sekarang di {app}: {count}",
   "watch.card.more": "dan {count} lagi",
   "watch.card.busy": "Hari ini sibuk, jadi saya tidak melihat semuanya dengan teliti.",
+  "watch.card.noAnswerToday": "Batas menulis saya hari ini sudah habis, jadi saya tidak menyiapkan balasan.",
   "watch.card.reply": "Balasan yang saya siapkan",
   "watch.card.from": "Dari: {from}",
   "watch.card.to": "Kepada: {to}",

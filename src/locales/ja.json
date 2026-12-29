@@ -14271,6 +14271,7 @@
   "watch.card.needsYou": "{app} で今すぐ確認が必要: {count} 件",
   "watch.card.more": "ほか {count} 件",
   "watch.card.busy": "今日は件数が多かったため、一つひとつを詳しくは見ていません。",
+  "watch.card.noAnswerToday": "今日書ける分を使い切ったため、返信は用意していません。",
   "watch.card.reply": "用意した返信",
   "watch.card.from": "差出人: {from}",
   "watch.card.to": "宛先: {to}",

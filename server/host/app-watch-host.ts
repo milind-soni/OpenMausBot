@@ -4,6 +4,7 @@ import { connectorAccessDecision } from "../../shared/connector-scopes.ts";
 import { appWatchOn } from "../../shared/app-watch.ts";
 import type { EmailDraftCardData } from "../../shared/email-draft.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
+import { ROUTINE_PUSH_LINE_MAX } from "../../shared/routines.ts";
 import type { TurnKind } from "../agents-turn.ts";
 import type { AppWatchDeps } from "../app-watch/context.ts";
 import { watchedApp } from "../app-watch/apps/index.ts";
@@ -20,6 +21,7 @@ import { draftShown, openSession, type DraftConnection, type EmailDraftPresses }
 import { buildNotification } from "../notify.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { loadMemory } from "../workspace.ts";
+import { clip } from "./text-clip.ts";
 import { ownerJudge, ownersOwnChat, type SuggestionsHostDeps } from "./suggestions-host.ts";
 
 const MINUTE = 60_000;
@@ -150,7 +152,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     writer: (botId) => deps.sideJobs.text("app-watch", botId),
     chat: (botId, threadId) => ownersChat(store, botId, threadId, isOwner).flatMap(({ lines }) => lines.map(({ by, text }) => ({ who: by === "person" ? "person" : "bot", text }))),
     memory: (botId) => (deps.memoryBots().some((bot) => bot.id === botId) ? loadMemory(botId)?.text ?? "" : ""),
-    notify: (bot, threadId, title, urgent) => deps.notify(buildNotification("watch", bot, threadId, title, { urgent, pushLine: title, avatarUrl: bot.avatarUrl })),
+    notify: (bot, threadId, title, urgent) => deps.notify(buildNotification("watch", bot, threadId, title, { urgent, pushLine: clip(title, ROUTINE_PUSH_LINE_MAX), avatarUrl: bot.avatarUrl })),
     wrote: deps.wrote, watchesChanged: deps.watchesChanged,
     schedule: place.schedule ?? ((ms, run) => { setTimeout(() => { if (!stopped()) void run(); }, ms).unref(); }),
   });

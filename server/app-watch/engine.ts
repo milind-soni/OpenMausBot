@@ -10,7 +10,7 @@ import { listed } from "./apps/mail.ts";
 import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
 import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
 import { recordOf, readRecord, switchedOff, withArrived, withParked, withPassedOn } from "./moving.ts";
-import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
+import { createChecks, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createOffers, type Offers } from "./offer.ts";
 import { goOnWith, keepAddresses } from "./reconnect.ts";
@@ -85,6 +85,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const presses = createPresses(ctx, { sent, unfollow });
   const followUps = createFollowUps(ctx, take, presses.offer);
   const offers = createOffers(ctx, () => { changed(); void pass(); }, goOn);
+  const checkAccounts = createChecks(ctx, take, lose, goOn);
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
@@ -170,26 +171,28 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     return all;
   }
 
-  /** One thing for this bot to do, begun, or null when there is none. `tried`: items and groups not to begin with again. */
-  function next(botId: string, tried: Set<string>): Promise<void> | null {
+  /** One thing for this bot to do, begun, or null when there is none. `tried`: items and groups not to begin with again.
+   *  `room`: how many more answers a chat gets as messages of their own. */
+  function next(botId: string, tried: Set<string>, room: Map<string, { left: number }>): Promise<void> | null {
     const ready = [...groups((item, group) => tried.has(keyOf(item)) || tried.has(group))]
       .find(([, heard]) => (heard[0]!.watch ?? heard[0]!.followed)!.botId === botId && heard.some(({ item }) => item.stage === "held" || gathered(item)));
     if (!ready) return followUps(botId);
     const [group, heard] = ready, batch = heard.slice(0, BATCH);
     for (const { item } of batch) tried.add(keyOf(item));
-    return tellBatch(ctx, presses.offer, batch).then((outcome) => { if (outcome === "unanswered") tried.add(group); });
+    if (!room.has(group)) room.set(group, { left: BATCH });
+    return tellBatch(ctx, presses.offer, batch, room.get(group)!).then((outcome) => { if (outcome === "unanswered") tried.add(group); });
   }
 
   /** Every bot works by itself, one thing at a time: an AI call that hangs holds up nobody else's news. */
   function startLanes(): void {
     for (const { id } of deps.store.bots) {
       if (lanes.has(id)) continue;
-      const tried = new Set<string>();
-      let job = next(id, tried);
+      const tried = new Set<string>(), room = new Map<string, { left: number }>();
+      let job = next(id, tried, room);
       if (!job) continue;
       lanes.add(id);
       void (async () => {
-        for (; job; job = next(id, tried)) await job.catch((error: unknown) => warn(`${id}'s news waits`, error));
+        for (; job; job = next(id, tried, room)) await job.catch((error: unknown) => warn(`${id}'s news waits`, error));
       })().catch((error: unknown) => warn(`${id} stopped`, error)).finally(() => { lanes.delete(id); });
     }
   }
@@ -203,8 +206,17 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     pauseChecks(ctx);
   }
 
+  /** A watch whose chat was deleted goes on in its bot's main chat, or waits until there is one. */
+  function rehome(): boolean {
+    const homes = new Map(state.get().watches.filter((one) => ctx.botOf(one.botId) && !ctx.there(one)).map((one) => [one.id, ctx.mainChat(one.botId)]));
+    if (![...homes.values()].some(Boolean)) return false;
+    ctx.change((data) => ({ ...data, watches: data.watches.map((one) => ({ ...one, threadId: homes.get(one.id) ?? one.threadId })) }));
+    return true;
+  }
+
   /** Drops what belongs to a bot or a chat that is gone, and items nobody may hear of any more or that waited too long. */
   function sweep(): void {
+    rehome();
     const data = state.get(), live = ctx.live();
     if (live.watches.length !== data.watches.length || live.followed.length !== data.followed.length || !data.cards.every(ctx.there)) {
       ctx.change((current) => ({ ...current, watches: live.watches, followed: live.followed, cards: current.cards.filter(ctx.there) }));
@@ -268,7 +280,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   async function work(): Promise<void> {
     begin();
-    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take, lose, goOn)]] as const) {
+    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", checkAccounts]] as const) {
       if (!deps.on()) return;
       try { await step(); } catch (error) { warn(`${what} failed`, error); }
     }
@@ -486,7 +498,6 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       for (const all of byAccount.values()) add(all[0]!, [...new Set(all.map((one) => one.subjectId!))]);
       return wanted;
     },
-    bound() {},
     receive(watch, event) {
       const happening = watchedApp(watch.app)?.happening(event, watch.app, watch.accountId);
       if (happening) take([happening]);
@@ -528,7 +539,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     },
     unpark, arrive,
     forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
-    forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),
+    forgetThread: (threadId) => forgets(() => { const found = state.forgetThread(threadId); return rehome() || found; }),
     forgetAccount: (app, accountId) => forgets(() => state.forgetAccount(app, accountId)),
   };
 }

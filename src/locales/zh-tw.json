@@ -15048,6 +15048,7 @@
   "watch.card.needsYou": "{app} 中需要你現在處理：{count}",
   "watch.card.more": "還有 {count} 則",
   "watch.card.busy": "今天內容較多，所以沒有逐則仔細看。",
+  "watch.card.noAnswerToday": "我今天能寫的已用完，所以沒有準備回覆。",
   "watch.card.reply": "我準備好的回覆",
   "watch.card.from": "寄件者：{from}",
   "watch.card.to": "收件者：{to}",

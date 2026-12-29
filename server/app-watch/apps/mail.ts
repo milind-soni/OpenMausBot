@@ -114,7 +114,7 @@ async function outlookPages(reads: AppReads, folder: "inbox" | "sentitems", sinc
   return { emails: [...found.values()], more };
 }
 
-/** Gmail and Outlook. The event's field names follow Composio's documentation and are not yet checked live. */
+/** Gmail and Outlook. The event's field names are those of a real one (2026-12-29). */
 export const mail: WatchedApp = {
   apps: ["gmail", "outlook"],
   tools: (app) => (app === GMAIL_APP ? [GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL] : [OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL]),

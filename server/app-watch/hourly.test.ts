@@ -29,18 +29,22 @@ describe("the hourly check", () => {
     expect(lists()).toEqual(["2026-12-28T09:00:00.000Z", "2026-12-28T09:50:00.000Z"]);
   });
 
-  it("that fails moves nothing and is made again at the next tick", async () => {
+  it("that fails moves nothing and is made again after 15 minutes, while events still arrive", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     w.watcher();
     w.mail("Missed", { at: at("10:20") });
     w.down.add("list");
-    await w.until("11:02");
-    expect(lists()).toEqual(Array.from({ length: 3 }, () => "2026-12-28T09:00:00.000Z"));
+    await w.until("11:14");
+    w.arrive("Event");
+    await w.seconds(10);
+    expect([lists(), titles()]).toEqual([["2026-12-28T09:00:00.000Z"], ["About Event"]]);
+    await w.until("11:59");
+    expect(lists()).toEqual(Array.from({ length: 4 }, () => "2026-12-28T09:00:00.000Z"));
     expect(warn).toHaveBeenCalledWith("app watch: checking gmail failed: Error");
     w.down.clear();
-    await w.until("11:04");
-    expect(titles()).toEqual(["About Missed"]);
-    expect(lists()).toHaveLength(4);
+    await w.until("12:02");
+    expect(titles()).toEqual(["About Event", "About Missed"]);
+    expect(lists()).toHaveLength(5);
   });
 
   it("one account that fails does not stop another's", async () => {

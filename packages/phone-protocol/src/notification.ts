@@ -32,8 +32,9 @@ export type NotifyKind =
   | "brief"
   /** A bot posted a suggestion card of its own accord; `urgent` when its time is near. */
   | "suggestion"
-  /** Something a bot watches in a connected app: `body` is the message's own title, never what the other side wrote or a
-   * prepared reply. `urgent` when it is told at once, absent on a roundup or a follow-up. */
+  /** Something a bot watches in a connected app: `body` is the message's own title, which may
+   * quote a few words of what the other side wrote, such as an email's subject; never the rest of it or a prepared
+   * reply. `urgent` when it is told at once, absent on a roundup or a follow-up. */
   | "watch"
   /** A wait a bot set up (wait_until) fired: what it was waiting for happened. */
   | "wait"

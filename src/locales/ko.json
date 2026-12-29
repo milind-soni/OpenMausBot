@@ -15651,6 +15651,7 @@
   "watch.card.needsYou": "{app}에서 지금 확인이 필요해요: {count}건",
   "watch.card.more": "외 {count}건",
   "watch.card.busy": "오늘은 양이 많아서 하나하나 자세히 보지는 못했어요.",
+  "watch.card.noAnswerToday": "오늘 쓸 수 있는 만큼 다 써서 답장을 준비하지 않았어요.",
   "watch.card.reply": "준비한 답장",
   "watch.card.from": "보낸 사람: {from}",
   "watch.card.to": "받는 사람: {to}",

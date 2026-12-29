@@ -39,20 +39,20 @@ function chatText(chat: readonly WatchChatLine[], max = CHAT_MAX): string {
   return markedLines(lines.join("\n"));
 }
 
-function itemText(item: Happening & { body: string; why?: string }, max: number): string {
+function itemText(item: Happening & { body: string }, max: number, why?: string): string {
   return [
     `From: ${clean(item.from, FROM_CHARS) || "(unknown)"}`,
     `Title: ${clean(item.title, TITLE_CHARS) || "(none)"}`,
     `Written: ${new Date(item.at).toISOString()}`,
     "What it says:",
     markedLines(clip(item.body.trim() || item.preview, max)),
-    ...(item.why ? ["What led to it, sent earlier by the bot:", markedLines(clip(item.why, max))] : []),
+    ...(why ? ["What led to it, sent earlier by the bot:", markedLines(clip(why, max))] : []),
   ].join("\n");
 }
 
 /** `now`: the person's local day and time with its UTC offset, such as "Monday 2026-12-28T14:07+01:00"; a `due` is read
  * against it. Read the answer with `readDecisions`, given the item ids in this order. */
-export function decidePrompt(input: { happenings: (Happening & { body: string; why?: string })[]; matters: WatchedApp["matters"]; rules: string[]; notUseful?: readonly { from: string; title: string }[]; now: string }): string {
+export function decidePrompt(input: { happenings: (Happening & { body: string })[]; matters: WatchedApp["matters"]; rules: string[]; notUseful?: readonly { from: string; title: string }[]; now: string }): string {
   const { matters, notUseful = [] } = input;
   return wellFormed([
     "You watch a connected app for a person and decide what they hear about, and when. You have no tools. Read only what is below.",
@@ -101,7 +101,7 @@ export function writePrompt(input: { happening: Happening; body: string; why?: s
     markedLines(clip(input.memory, MEMORY_MAX)),
     "",
     "What happened:",
-    recordsText(STRANGERS, itemText({ ...happening, body, why }, WRITE_BODY_MAX), Infinity),
+    recordsText(STRANGERS, itemText({ ...happening, body }, WRITE_BODY_MAX, why), Infinity),
     "",
     STRANGERS_RULE,
     DAY_RULE,
