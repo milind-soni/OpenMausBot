@@ -167,9 +167,12 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     return ended.signal;
   }
 
+  /** The turn still holds its thread: not stopped, and no newer turn took over. */
+  const holds = (turn: TurnOwner) => turnOwners.get(turn.threadId)?.generation === turn.generation;
+
   function released(turn: TurnOwner): void {
     const held = turnOwners.get(turn.threadId);
-    if (held?.generation !== turn.generation) return;
+    if (!held || !holds(turn)) return;
     turnOwners.delete(turn.threadId);
     held.ended.abort();
     used(held.owner);
@@ -192,6 +195,12 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
 
   /** Created or woken just now: its first answer is waited for as after a wake. */
   const justWoke = (boxId: string) => { unheard.add(boxId); health.woke(boxId, true); };
+
+  /** A replacement was made for this owner, whoever asked for it: every turn that goes on on it waits as after a wake. */
+  function created(owner: string, boxId: string): void {
+    justWoke(boxId);
+    used(owner);
+  }
 
   async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number, progress: { replacing: boolean }, asker: WakeHealAsker & { turn: TurnOwner }) {
     const underWay = deps.replacing?.(bot.id);
@@ -342,6 +351,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
       }
       if (outcome.kind === "answers") return machine;
       if (outcome.kind === "kept") throw passing(outcome.why);
+      if (!holds(turn)) throw passing("the turn that asked for the cloud computer is over");
       deps.log(`cloud computer ${bot.id}: ${boxId} ${outcome.kind === "gone" ? "is gone" : "was set aside"} after it did not answer its wake; starting the new one for the turn`);
     }
   }
@@ -354,6 +364,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     waiting: (boxId: string): boolean => waits.has(boxId),
     attached,
     released,
+    created,
     used,
     /** A computer is on (its idle window runs here) or starting: a Cloud home on a plan that sleeps stays awake for it,
      * since its idle timer lives in this process. */

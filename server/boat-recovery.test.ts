@@ -185,6 +185,8 @@ const working = new Map<string, string[]>();
 /** Bots whose computer is being changed elsewhere, and what the recovery claimed and released. */
 const changing = new Set<string>();
 let claims: string[] = [];
+/** The new computers the recovery told of, each with its owner. */
+let announced: Array<[string, string]> = [];
 let stopWaitMs: number | undefined;
 function start() {
   told = [];
@@ -196,6 +198,7 @@ function start() {
       claims.push(`claim ${owner}`);
       return () => claims.push(`release ${owner}`);
     },
+    created: (owner, boxId) => announced.push([owner, boxId]),
     get stopWaitMs() { return stopWaitMs; },
     setAsideRecheckMs: 20, stalled: () => false, autoReplace: () => autoOn, eligible: (owner) => !teamOwners.has(owner), personActive: (owner) => watched.has(owner),
     // One probe stands for the wait, so a restart that does not help is judged at once.
@@ -207,7 +210,7 @@ beforeEach(async () => {
   pendingDeletes.clear();
   deleteDelayMs = 0; autoOn = true; deleteSpans.length = 0; teamOwners.clear(); watched.clear(); stopRefused = new Set(); deletesAllowed = false;
   renameRefused = new Set(); keyedCreates.clear(); createFailures = 0; working.clear(); asideAt.clear(); replaceHold = false; oldRelay = false;
-  stopIgnored = new Set(); takeBackUnanswered = new Set(); meanwhile = null; changing.clear(); claims = []; stopWaitMs = undefined;
+  stopIgnored = new Set(); takeBackUnanswered = new Set(); meanwhile = null; changing.clear(); claims = []; announced = []; stopWaitMs = undefined;
   at += 24 * 60 * 60_000;
   file = join(mkdtempSync(join(tmpdir(), "omb-repl-")), "boat-replacements.json");
   await load();
@@ -304,6 +307,7 @@ describe("a cloud computer the provider reports in error", () => {
     const created = await provisioned(botId);
     expect(created.boxId).not.toBe(box.id);
     expect(created.reused).toBe(true);
+    expect(announced).toEqual([[botId, created.boxId]]);
     expect(recovery.notice(created.boxId)).toMatch(/set it aside and gave this bot a new one/);
     expect(recovery.notice(created.boxId)).toBeNull();
     expect(told).toHaveLength(2);

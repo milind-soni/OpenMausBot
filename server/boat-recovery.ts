@@ -90,8 +90,8 @@ export interface BoatRecoveryDeps {
   /** Takes the owner's lifecycle lane until released, so nobody starts to drive or change its computer while it is replaced;
    * throws when it is taken. */
   claim?(owner: string): () => void;
-  /** A new computer was made for this owner here: its idle window starts, so it does not stay on unused. */
-  created?(owner: string): void;
+  /** A new computer was made for this owner here: its idle window starts, and its first answer is waited for as after a wake. */
+  created?(owner: string, boxId: string): void;
   file?: string;
   now?: () => number;
   health?: BoatHealth;
@@ -401,7 +401,7 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
         ...(result.relay === "unsupported" ? { relayAside: undefined, counts: undefined } : result.relay === "done" ? { relayAside: true as const, counts: undefined } : {}) });
       set(owner, target.boxId, "replaced");
       deps.tell(owner, "setAside", { date: dateOf(until) });
-      deps.created?.(owner);
+      deps.created?.(owner, result.newBoxId);
       deps.log(`cloud computer ${owner}: ${target.boxId} set aside as ${name} until ${dateOf(until)}; the bot's new computer is ${result.newBoxId}`);
       return "set-aside";
     }
