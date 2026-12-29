@@ -37,6 +37,7 @@ it("rates only the selected completed run and can undo acceptance",async()=>{
   api.mockResolvedValueOnce(view).mockResolvedValueOnce({...view,results:[{...result,verdict:"accepted"}]}).mockResolvedValueOnce(view);
   await mount({origin,runId:"today"});
   expect(api).not.toHaveBeenCalled();
+  expect(node.textContent).not.toMatch(/Useful|Needs changes|Teach this/);
   await click("Review result");
   expect(node.textContent).toContain("Unreviewed");
   expect(node.textContent).not.toContain("$");
@@ -60,6 +61,8 @@ it("requests an older run again when it falls outside the review response page",
 it("uses the board decision without a second prompt",async()=>{
   api.mockResolvedValue({...view,canEdit:false,results:[{...result,verdict:"accepted"}]});
   await mount({origin:{kind:"work",threadId:"t",groupId:"g"}});
+  expect(api).not.toHaveBeenCalled();
+  expect(node.textContent).not.toMatch(/Useful|Needs changes|Teach this/);
   await click("Review history");
   expect(node.textContent).toContain("Approved");
   expect(node.textContent).not.toMatch(/Useful|Undo/);

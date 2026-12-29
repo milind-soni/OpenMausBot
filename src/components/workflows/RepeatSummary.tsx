@@ -87,7 +87,7 @@ function Setup({origin,onClose}:Props){
           [t("repeat.success"),draft.success==="example"?t("repeat.quality"):draft.success],[t("repeat.budget"),draft.budget==="existing"?t("repeat.limit"):draft.budget]
         ].map(([label,text])=><div key={label} className="flex flex-wrap justify-between gap-x-2"><dt>{label}</dt><dd className="text-ink">{text}</dd></div>)}</dl>
         <p>{value.weekdays.map(day=>new Date(2024,0,7+day).toLocaleDateString(intlLocale(),{weekday:"short"})).join(", ")} · {value.time} · {value.timeZone}</p>
-        {!paused && draft.nextRunAt && <p>{t("repeat.next",{when:new Date(draft.nextRunAt).toLocaleString(intlLocale(),{timeZone:value.timeZone})})}</p>}
+        {!paused && !draft.missing.length && draft.nextRunAt && <p>{t("repeat.next",{when:new Date(draft.nextRunAt).toLocaleString(intlLocale(),{timeZone:value.timeZone})})}</p>}
         {draft.matches.length>0 && <div><p>{t("repeat.similar")}</p>{draft.matches.map(m=><div key={m.routineId}>{m.name}{m.paused?" · "+t("repeat.paused"):""}
           {m.exact && <button type="button" className={button} disabled={busy} aria-pressed={value.reuseRoutineId===m.routineId} onClick={()=>patch({reuseRoutineId:m.routineId})}>{value.reuseRoutineId===m.routineId?"✓ ":""}{t("repeat.choose")}</button>}</div>)}
 </div>}

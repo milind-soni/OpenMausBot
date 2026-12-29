@@ -37,18 +37,27 @@ export function modelAccess(host:DecisionHost & {routineRoutes:RoutineRouteDeps;
     throw new WorkflowError(403,"Model changes require edit access.");
   const classification="Classify hiring leads. Keep direct employers. Downrank agencies recruiting for clients. Ask if unclear. Exclude listed accounts.";
   const direct=routine.prompt===leadPrompt("direct") || routine.prompt===classification;
-  if(!direct || !reviewStep({...routine,prompt:classification}) || sourceStep(routine.name+" "+routine.prompt) ||
-    bot.soul?.trim() || host.everyBotRules?.().trim()) return;
-  const edits=routineEdits(routes,auth,visible,manager);
   const current=routine.modelSelection??bot.modelSelection;
   const engines=models.registry.instances();
+  const sampleOnly=engines.some(e=>e.instanceId===current.instanceId && e.driverKind==="codex");
+  if(!direct || sourceStep(routine.name+" "+routine.prompt) ||
+    bot.soul?.trim() || host.everyBotRules?.().trim()) return;
+  const edits=routineEdits(routes,auth,visible,manager);
+  if(sampleOnly) {
+    // Codex can classify the built-in examples without executing or changing the automation.
+    if(routine.runOn!=="maus" || routine.target!=="bot" || routine.botIds || routine.groupId ||
+        routine.script || routine.checks || routine.deliver || routine.computer || routine.useLentComputer ||
+        routine.attachments?.length || routine.continuity || !["daily","cron","interval"].includes(routine.schedule.type)) return;
+  } else if(!reviewStep({...routine,prompt:classification})) return;
   const candidate=(selection:ModelSelection):Candidate|undefined=>{
     const {instanceId,model,effort}=selection;
     if(!safeIdentity(instanceId) || !safeIdentity(model) ||
-      !/^claude-(?:haiku|sonnet|opus|fable)-[1-9]\d?-\d{1,2}(?:-20\d{6})?$/.test(model)) return;
+      (sampleOnly ? !/^gpt-[0-9][a-z0-9.-]*$/.test(model) : !/^claude-(?:haiku|sonnet|opus|fable)-[1-9]\d?-\d{1,2}(?:-20\d{6})?$/.test(model))) return;
     const instance=engines.find(engine=>engine.instanceId===instanceId);
-    if(!instance || !isReadAndDraftEngine(instance.driverKind) || !instance.enabled || instance.modelsUnconfirmed ||
+    if(!instance || !instance.enabled || instance.modelsUnconfirmed ||
       selection.variant || effort==="persistent" || models.givesWay(selection,bot.modelSelection)) return;
+    if(sampleOnly ? instanceId!==current.instanceId || instance.driverKind!=="codex" || !instance.generateComparisonText
+        : !isReadAndDraftEngine(instance.driverKind)) return;
     const state=models.registry.lastSnapshot(instanceId);
     if(state?.state!=="available" || !state.authenticated || state.unverified) return;
     const option=instance.models.options.find(entry=>entry.id===model);
@@ -58,11 +67,11 @@ export function modelAccess(host:DecisionHost & {routineRoutes:RoutineRouteDeps;
     const writer=workflowCompareModel(models.sideJobs,bot.id,{modelSelection:selection,
       askedBy:models.askedBy(auth),comparisonUsage:row=>usage.push(row)});
     if(!writer) return;
-    const provider=option?.provider && safeIdentity(option.provider)?option.provider:"Claude";
+    const provider=sampleOnly?"Codex":option?.provider && safeIdentity(option.provider)?option.provider:"Claude";
     const choice={instanceId,model,provider,...(effort && {effort})};
     const providerVersion=state.version?.match(/^v?(\d+(?:\.\d+){0,3})(?:\s|$)/)?.[1];
-    const version=hashText(canonical([choice,state.version,state.account,state.billing,writer.fingerprint]));
-    return {choice,version,providerVersion,writer,usage,metered:state.billing==="metered"};
+    const version=hashText(canonical([choice,...(sampleOnly?["samples-only"]:[]),state.version,state.account,state.billing,writer.fingerprint]));
+    return {choice,sampleOnly,version,providerVersion,writer,usage,metered:state.billing==="metered"};
   };
   const baseline=candidate(current)??stale();
   const alternatives=engines.flatMap(({instanceId,models:catalog})=>
@@ -74,7 +83,7 @@ export function modelAccess(host:DecisionHost & {routineRoutes:RoutineRouteDeps;
   return {scope,routine,manager,baseline,alternatives,material,busy,candidate,
     update(selection,commit) {
       const body={modelSelection:selection};
-      if(busy || routes.moveFrozen() || routes.authorBarred?.(id) || !visible.mayChangeRoutine(routine) ||
+      if(sampleOnly || busy || routes.moveFrozen() || routes.authorBarred?.(id) || !visible.mayChangeRoutine(routine) ||
         edits.routineBodyRefusal({...body,botId:bot.id},routine)) stale();
       return edits.update(id,body,routine,commit);
     }};

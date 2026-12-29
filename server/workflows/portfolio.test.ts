@@ -293,3 +293,14 @@ it("recovers standalone pause and lets the owner retry a failed resume after rec
   expect(toggleWeekly(access,id,paused,true).enabled).toBe(true);
   expect(view().jobs[0]?.resumeRevision).toBeUndefined();
 });
+it("requires four distinct scheduled cycles for each duplicate even with four completed reviews",()=>{
+  const a=add("Shortlist","changes"), b=add("Shortlist","changes");
+  const last=b.runs[3]!;
+  const fourth=last.scheduledFor;
+  last.scheduledFor=b.runs[2]!.scheduledFor;
+  expect(view().pairs).toEqual([]);
+  expect(view().jobs[1].status).not.toBe("review");
+  last.scheduledFor=fourth;
+  expect(view().pairs).toMatchObject([{keepId:a.routine.id,pauseId:b.routine.id}]);
+  expect(view().jobs[1]).toMatchObject({status:"review",reviewed:4,accepted:0});
+});

@@ -7,7 +7,7 @@ import { replaceManagedNote } from "../memory-forget.ts";
 import { MEMORY_INDEX, memoryOverview, readMemoryDoc, threadNotesPath } from "../memory-store.ts";
 import { sectionMemoryKey } from "../section-context.ts";
 import { TEAM_MEMORY_DETAIL_MAX, type TeamMemory } from "../team-memory.ts";
-import { isMemorySeed, memoryDate } from "../workspace.ts";
+import { memorySeedLines, memoryDate } from "../workspace.ts";
 import type { LessonSkill } from "./lessons.ts";
 import { WorkflowError, type WorkflowScope } from "./store.ts";
 
@@ -50,11 +50,12 @@ function* notes(layer: string, editable: boolean, conversation?: string, expired
   const files = conversation ? [threadNotesPath(conversation)] : [MEMORY_INDEX, ...memoryOverview(layer).topics.map(file => file.path)];
   for (const document of files) {
     const doc = readMemoryDoc(layer, document);
-    if (!doc.text || (document === MEMORY_INDEX && isMemorySeed(doc.text))) continue;
+    if (!doc.text) continue;
+    const firstNote = document === MEMORY_INDEX ? memorySeedLines(doc.text) : 0;
     const lines = doc.text.split("\n");
     const entries = new Map(parseMemoryEntries(doc.text).map(entry => [entry.line,entry]));
     let header = lines[0]?.trim() === "---";
-    for (let index = 0; index < lines.length;) {
+    for (let index = firstNote; index < lines.length;) {
       const start = index;
       const entry = entries.get(start);
       index = entry?.end ?? start + 1;

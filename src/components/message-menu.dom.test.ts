@@ -52,6 +52,7 @@ describe("Download as .md on a bot's reply", () => {
     const onTeach=vi.fn();
     const item=menuFor({onTeach,reply:undefined}).find(entry=>entry.key==="teach");
     expect(item?.label).toBe("Teach this");
+    expect(onTeach).not.toHaveBeenCalled();
     item!.onSelect();
     expect(onTeach).toHaveBeenCalledOnce();
     expect(menuFor({}).some(entry=>entry.key==="teach")).toBe(false);

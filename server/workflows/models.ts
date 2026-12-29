@@ -73,7 +73,7 @@ function latestChange(ctx:Context) {
 }
 
 function snapshot(ctx:Context,choice?:Candidate) {
-  return digest("direct-employer-v2",ctx.scope,ctx.binding,ctx.routine.updatedAt,ctx.material,ctx.baseline.version,
+  return digest("direct-employer-v3",ctx.scope,ctx.binding,ctx.routine.updatedAt,ctx.material,ctx.baseline.version,
     ctx.routine.modelSelection,choice?.version,holdout,rubric);
 }
 

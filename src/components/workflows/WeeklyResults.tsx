@@ -13,7 +13,8 @@ const button="min-h-10 rounded-lg px-2 text-[13px] font-medium hover:bg-raised d
 type Action={kind:"load"}|{kind:"pause"|"resume"|"keep";job:WeeklyJob}|{kind:"preview";keepId:string;pauseId:string}|{kind:"merge";preview:MergePreview}|{kind:"undo";id:string};
 
 function total(jobs:WeeklyJob[]){
-  return t("weekly.total",jobs.reduce((a,j)=>({runs:a.runs+j.runs,accepted:a.accepted+j.accepted,reviewed:a.reviewed+j.reviewed}),{runs:0,accepted:0,reviewed:0}));
+  const counts=jobs.reduce((a,j)=>({runs:a.runs+j.runs,accepted:a.accepted+j.accepted,reviewed:a.reviewed+j.reviewed}),{runs:0,accepted:0,reviewed:0});
+  return t(counts.runs===1?"weekly.singleRun":"weekly.total",counts);
 }
 function History({job}:{job:WeeklyJob}){
   const dispatch=useStoreDispatch();

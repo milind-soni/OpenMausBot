@@ -21,6 +21,15 @@ async function mount(){
   await act(async()=>root.render(createElement(TeachResult,{origin,feedback:"Avoid Alice's leads"})));
 }
 afterEach(async()=>{await act(async()=>root?.unmount());api.mockReset()});
+it("keeps a returned Teams correction out of the rule editor until the reviewer asks",async()=>{
+  api.mockResolvedValue({id:"job",revision:1,teaching:"edit"});
+  await mount();
+  expect(node.querySelector("textarea")).toBeNull();
+  expect(node.textContent).not.toContain("Preview rule");
+  await click("Use for future work");
+  expect(node.textContent).toContain("Preview rule");
+  expect(api.mock.calls.map(([path])=>path)).toEqual(["/api/workflows"]);
+});
 it("shows only the sanitized preview for confirmation, then submits a suggestion once",async()=>{
   api.mockResolvedValueOnce({id:"job",revision:1,teaching:"suggest"}).mockResolvedValueOnce(preview).mockResolvedValueOnce({...preview,id:"lesson",status:"suggested"});
   await mount();

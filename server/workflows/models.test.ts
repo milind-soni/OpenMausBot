@@ -108,7 +108,7 @@ function fixture(team=false,first="claude-sonnet-5-5",second="claude-haiku-5-5")
     return response.body as unknown as ModelReport;
   }
   const use=(p:ModelReport,undo=false)=>post({fingerprint:p.fingerprint,requestId:undo?"undo":"apply",undo},"use-model");
-  return {dir,state,routine,bot,current,alternative,snapshot,calls,booked,post,preview,run,compare,use,restart};
+  return {dir,state,routine,bot,current,alternative,snapshot,calls,booked,post,preview,run,compare,use,restart,engines};
 }
 
 it("previews without billing and runs identical synthetic batches once per confirmed pair",async()=>{
@@ -124,6 +124,11 @@ it("previews without billing and runs identical synthetic batches once per confi
   expect(f.booked).toHaveLength(8);
   const prompts=(model:string)=>f.calls.filter(c=>c.model===model).map(c=>c.prompt);
   expect(prompts(f.current.model)).toEqual(prompts(f.alternative.model));
+  for (const {prompt} of f.calls) {
+    const {examples} = JSON.parse(prompt.split("\n").at(-1)!);
+    expect(prompt).toContain(`Classify all ${examples.length} entries in that array`);
+    expect(prompt).toContain(`exactly ${examples.length} lowercase strings`);
+  }
   expect(JSON.stringify(f.calls)).not.toContain("private-marker");
   expect((await f.run(preview,a.status===200?"run":"another")).body).toEqual(report);
   expect(f.calls).toHaveLength(8);
@@ -332,4 +337,27 @@ it.each(["routine","provider"])("retires a recovered write superseded by a later
     expect((await f.use(report)).status).toBe(409);
     expect(f.routine.modelSelection).toEqual(f.alternative);
   } finally {db.close();}
+});
+
+it("benchmarks private Codex jobs on fixed examples without granting a model change",async()=>{
+  const f=fixture(true,"gpt-5.1","gpt-5.2");
+  const engine=f.engines[0];
+  Object.assign(engine,{driverKind:"codex"});
+  Object.assign(f.routine,{access:undefined,sameConversation:true,schedule:{type:"daily"}});
+  expect((await f.post({})).status).not.toBe(200);
+  engine.generateComparisonText=(prompt,options)=>{
+    const selected=f.engines.find(e=>e.models.default===options?.model);
+    if(!selected?.generateText) throw Error("Unexpected model");
+    return selected.generateText(prompt,options);
+  };
+  engine.models.options.push({id:"gpt-5.2",label:"Second"});
+  const report=await f.compare();
+  expect(report).toMatchObject({canApply:false,recommend:false,results:[{accepted:20},{accepted:20}]});
+  expect(report.reason).toContain("Model switching is disabled");
+  expect(f.calls.filter(call=>call.model==="gpt-5.1")).toHaveLength(4);
+  expect(f.calls.filter(call=>call.model==="gpt-5.2")).toHaveLength(4);
+  expect((await f.use(report)).status).not.toBe(200);
+  expect(f.routine.modelSelection).toBeUndefined();
+  f.routine.prompt+=" Check private files.";
+  expect((await f.post({})).status).toBe(404);
 });

@@ -49,6 +49,7 @@ export function safeIdentity(value:string) {
 
 export type Candidate = {
   providerVersion?:string;
+  sampleOnly?:boolean;
   choice:ModelScore["choice"];
   metered:boolean;
   writer:ComparisonModel;
@@ -129,5 +130,8 @@ export async function measurePair(current:Candidate,alternative:Candidate,verify
     !complete ? "Some labels were missing or invalid." : !safe ? "Lead quality or exclusions would suffer." :
     !priced ? "Comparable metered costs are unavailable." :
     !better ? "No measured improvement at matched quality." : "Quality held on the labeled examples.";
+  if(current.sampleOnly || alternative.sampleOnly) {
+    return {results,recommend:false,reason:reason+" Codex reports requested models only. Model switching is disabled."};
+  }
   return {results,reason,recommend:a.verified() && b.verified() && complete && safe && better};
 }

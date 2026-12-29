@@ -13,10 +13,11 @@ describe("a lasting rule for how to do a kind of task", () => {
   it("is written to that task's skill in the same turn, in the person's own words", () => {
     for (const prompt of [LEARN_RULES_PROMPT, LEARN_PROMPT]) {
       expect(prompt).toContain(TASK_RULES_PROMPT);
-      expect(prompt).toContain("Change your own learned skills whenever the person corrects or extends how their task is done; change an imported, library or shared skill only when the user explicitly asks to revise that exact name.");
+      expect(prompt).toContain("A correction or example is not consent to save or share it");
+      expect(prompt).toContain("Change your own learned skills only on an explicit request to save a procedure; change an imported, library or shared skill only when the user explicitly asks to revise that exact name.");
       expect(prompt).not.toContain("Create new skills; update an existing learned skill only when");
     }
-    expect(TASK_RULES_PROMPT).toContain("When the person gives a lasting instruction about how to do a kind of task (its format, order, sections, required fields, steps, or tone for that task: \"from now on…\", \"always…\", or a correction of your output), record it in this same turn, before you reply");
+    expect(TASK_RULES_PROMPT).toContain("When the person explicitly asks to save a lasting instruction for a kind of task (format, order, sections, required fields, steps or tone), record it in this same turn, before you reply");
     expect(TASK_RULES_PROMPT).toContain("patch the learned skill you used for that task (skill_manage action patch, after reading its SKILL.md)");
     expect(TASK_RULES_PROMPT).toContain("create one with person_rules true (a name for the kind of task, description \"Use when writing <that task>.\", and their rules as a numbered ## Rules list). Then finish the current task the new way.");
     expect(TASK_RULES_PROMPT).toContain("keeping their list, their order and every required field exactly; never shorten them to a summary like \"likes structured recaps\"");
@@ -25,6 +26,7 @@ describe("a lasting rule for how to do a kind of task", () => {
   });
 
   it("is kept out of memory, which holds facts about the person and rules for every task", () => {
+    expect(MEMORY_ROUTING_GUIDANCE).toContain("Unless explicitly asked to save it, never write it to memory, a profile, a skill or shared notes.");
     expect(MEMORY_ROUTING_GUIDANCE).toContain("MEMORY.md is for facts that hold in every session (who the person is, preferences that apply to every task, standing decisions)");
     expect(MEMORY_ROUTING_GUIDANCE).toContain("How to do one kind of task (its format, order, required fields or steps, and corrections of that output) belongs in that task's skill when you can write skills, never also here; without skill tools, in a memory/<topic>.md file.");
     expect(REMEMBER_AND_FORGET).toContain("a rule for how to do one kind of task goes in that task's skill instead when you can write skills.");
@@ -34,7 +36,7 @@ describe("a lasting rule for how to do a kind of task", () => {
 
   it("names skill_manage's patch and the person's rules, and keeps the named-skill rule for skills the bot did not write", () => {
     const manage = description("skill_manage");
-    expect(manage).toContain("A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true.");
+    expect(manage).toContain("A task rule the person explicitly asks to save (never infer permission from feedback) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true.");
     expect(manage).toContain("patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name.");
     expect(manage).toContain("Change an imported, library or shared skill only when the person named it.");
     expect(manage).not.toContain("Never change a skill unless the person explicitly asked for that named skill.");
@@ -47,7 +49,7 @@ describe("a lasting rule for how to do a kind of task", () => {
 describe("a learned skill's format in a fresh chat", () => {
   it("wins over the general reply habits for its task", () => {
     expect(LEARNED_SKILLS_RULE).toContain("read its SKILL.md above before you reply and follow its format, order and required fields exactly: for that task it overrides your general reply habits (such as no recap, or at most one next step)");
-    expect(LEARNED_SKILLS_RULE).toContain("When the person corrects or extends how such a task is done, patch that skill in the same turn.");
+    expect(LEARNED_SKILLS_RULE).toContain("Patch that skill only when the person explicitly asks to save a lasting change.");
     for (const habits of [REPLY_HABITS_PROMPT, replyHabitsPrompt(true)]) {
       expect(habits).toContain("at most one concrete next step, only when it clearly helps. A learned skill's format for a task wins over this habit: keep every section it requires, its next steps, owners and due dates included.");
     }

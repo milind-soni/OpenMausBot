@@ -61,3 +61,8 @@ it("distinguishes identically named candidates and recovers only a current undo 
   expect(node.textContent).toContain("Keep Alpha · b and preview");
   expect([...node.querySelectorAll("button")].filter(b=>b.textContent==="Undo pause")).toHaveLength(1);
 });
+it("shows a single run in both the summary and the job",async()=>{
+  await mount({...base,jobs:[{...job,runs:1,reviewed:1,accepted:1}],pairs:[]});
+  expect(node.textContent?.match(/1 accepted · 1 reviewed · 1 run/g)).toHaveLength(2);
+  expect(node.textContent).not.toContain("1 runs");
+});

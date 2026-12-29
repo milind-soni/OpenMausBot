@@ -44,10 +44,11 @@ it("drops private draft contents on revocation",async()=>{
   expect(node.textContent).not.toContain("One shortlist");
   expect(node.querySelector("textarea")).toBeNull();
 });
-it("blocks start while a connection is missing",async()=>{
-  api.mockResolvedValueOnce(view).mockResolvedValueOnce(draft).mockResolvedValueOnce({...draft,status:"preview",missing:["connection"],nextRunAt:Date.now()});
+it.each(["room","connection","engine"])("hides start and next run when blocked by %s",async reason=>{
+  api.mockResolvedValueOnce(view).mockResolvedValueOnce(draft).mockResolvedValueOnce({...draft,status:"preview",missing:[reason],nextRunAt:Date.now()});
   await mount();
   await click("Preview schedule");
+  expect(node.textContent).not.toContain("Next run");
   expect(node.textContent).not.toContain("Start schedule");
 });
 it("requires explicit reuse for an exact duplicate",async()=>{

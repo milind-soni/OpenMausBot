@@ -2,6 +2,10 @@ import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { ChatFeedback } from "./workflows/ChatFeedback";
+import type { FeedbackResponse } from "../../shared/chat-feedback";
+import { api } from "@/state/api";
+import { feedbackDelivered, feedbackTarget, type FeedbackCandidate, type FeedbackOffer } from "@/lib/chat-feedback";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat"; import { useSideQuestion } from "@/state/side-question";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -168,7 +172,37 @@ export function Composer({
   const steerSupport = composerSteerSupport(state.instances, steerInstanceId), canSteer = steerSupport === "yes";
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
-  const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
+  const messages = group ? group.messages : bot ? visibleMessages(bot) : [];
+  const approvals = pendingApprovals(messages);
+  const [candidate, setCandidate] = useState<FeedbackCandidate>();
+  const [feedback, setFeedback] = useState<FeedbackOffer>();
+  const team = Boolean(state.config?.team);
+  const targetBot = candidate && candidate.threadId === threadId && candidate.team === team &&
+    feedbackDelivered(candidate, messages) ? (group ? members?.find(m => m.id === candidate.botId) : bot) : undefined;
+  const delivered = candidate && targetBot?.id === candidate.botId && targetBot.memoryEnabled !== false ? candidate : undefined;
+  const feedbackBot = feedback && feedback.sendId === delivered?.sendId ? targetBot : undefined;
+  useEffect(() => {
+    if (!delivered) return;
+    const { botId, threadId, sendId, answerId } = delivered;
+    const stop = new AbortController();
+    void api<FeedbackResponse>("/api/chat-feedback", {
+      method: "POST", body: JSON.stringify({ botId, threadId, sendId, answerId }), signal: stop.signal, timeoutMs: 30000,
+    }).then(({ draft }) => {
+      if (!stop.signal.aborted && typeof draft === "string") setFeedback({ ...delivered, draft });
+    }).catch(() => {});
+    return () => stop.abort();
+  }, [delivered]);
+  function checkFeedback(sendId: string, body: string, eligible: boolean) {
+    setFeedback(undefined);
+    const answer = eligible && !busy && state.config ? feedbackTarget(messages, replyTo?.id) : undefined;
+    const target = group ? members?.find(m => m.id === answer?.from?.botId) : bot;
+    if (!answer || !target || target.memoryEnabled === false || isPlaceId(target.id) ||
+        (answer.from && answer.from.botId !== target.id)) {
+      setCandidate(undefined);
+      return;
+    }
+    setCandidate({ botId: target.id, threadId, answerId: answer.id, sendId, team, text: body });
+  }
   const approval = approvals[0];
   // A Turn on card can wait while the person walks to their computer: they can still write meanwhile.
   const blocking = Boolean(approval && !approval.message.card?.computerAsk);
@@ -528,7 +562,7 @@ export function Composer({
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const commentsQueued = useFileComments(threadId).some((comment) => comment.status === "queued") && !group && effectiveChannelMode !== "goal";
   const sendable = hasContent || commentsQueued;
-  const suggestion = useSuggestedReply({ botId: group ? undefined : bot?.id, threadId, messages: !group && bot ? visibleMessages(bot) : [], working: busy || Boolean(bot?.waitingForTeammates), held: locked || blocking || pendingCount > 0 || Boolean(replyTo) || recording, draft: text, attached: attachments.length > 0, inputRef, fill: (value) => { editText(value); setCaret(value.length); } });
+  const suggestion = useSuggestedReply({ botId: group ? undefined : bot?.id, threadId, messages: group ? [] : messages, working: busy || Boolean(bot?.waitingForTeammates), held: !!feedbackBot || locked || blocking || pendingCount > 0 || Boolean(replyTo) || recording, draft: text, attached: attachments.length > 0, inputRef, fill: (value) => { editText(value); setCaret(value.length); } });
   const onCall = useOnCall();
   const media = useLiveMedia();
   const callTarget = group?.id ?? bot?.id;
@@ -620,6 +654,7 @@ export function Composer({
         ...(points ? { pointed: points.pointed } : {}), ...(followUp ? { followUp } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });
+      checkFeedback(sentDraft.sendId, body, !onSendGroup && !points && !sentAttachments.length && effectiveChannelMode !== "goal");
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
       if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
@@ -634,6 +669,7 @@ export function Composer({
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
         onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
       });
+      checkFeedback(sending.sendId, body, !freshPrompt && !points && !sentAttachments.length && effectiveChannelMode !== "goal");
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
@@ -736,6 +772,8 @@ export function Composer({
         <span role="status" className="min-w-0 flex-1 break-words">{speechError}</span><DismissWarning onDismiss={() => { dismissSpeechError(); inputRef.current?.focus(); }} /></div>}
       <div className="pointer-events-auto relative w-full">
         {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} forkable={!group} answerer={group ? members?.find((member) => member.id === side.target?.botId)?.name : undefined} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
+        {feedback && feedbackBot &&
+          <ChatFeedback key={feedback.sendId} offer={feedback} name={feedbackBot.name} onClose={() => setCandidate(current => current?.sendId === feedback.sendId ? undefined : current)} />}
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           onPick={pickCommand} onHighlight={setHighlight} />{chatPick.menu}

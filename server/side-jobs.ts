@@ -51,9 +51,9 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
 /** "meeting-director": the one model that runs a live room meeting, on the room's own engine. */
-export type SideJob = "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director";
+export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director";
 
-export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
+export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "generateComparisonText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
 };
 
@@ -123,7 +123,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
  * generateMemoryText starts a whole agent process. */
-const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["workflow-compare", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
+const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["chat-feedback", "workflow-compare", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {
   const call = ONE_OFF_ONLY.has(job) ? instance.generateText : instance.generateText ?? instance.generateMemoryText;
@@ -133,7 +133,7 @@ function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined 
 /** A turn or a person is waiting on these, or the caller already holds a slot. */
 const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question", "meeting-route", "meeting-director"]);
 /** A person sees these soon (a new bot's suggestions card): they wait ahead of memory upkeep and skill review. */
-const SEEN_SOON: ReadonlySet<SideJob> = new Set(["setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
+const SEEN_SOON: ReadonlySet<SideJob> = new Set(["chat-feedback", "setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
 
 function memoryModelFailure(error: unknown): MemoryModelFailure {
   if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
@@ -192,7 +192,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" ? bot.id : undefined;
+      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -337,7 +337,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!record) return null;
     const bot = at.threadId ? { ...record, threadId: at.threadId } : record;
     const person = at.askedBy ? { email: at.askedBy } : {}, trigger: UsageTrigger = { kind: "bot", botId, ...person };
-    const selection = (job === "thread-title" || job === "workflow-compare" ? at.modelSelection : undefined) ?? bot.modelSelection;
+    const selection = (job === "thread-title" || job === "chat-feedback" || job === "workflow-compare" ? at.modelSelection : undefined) ?? bot.modelSelection;
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
     const ownTitleModel = selection.instanceId === own.instanceId ? selection.model : undefined;
@@ -353,15 +353,16 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       }
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
-    if (job === "workflow-compare") {
+    if (job === "chat-feedback" || job === "workflow-compare") {
       const choose = (current: SideJobBot) => meetingSelection(at.modelSelection
         ? { ...current, modelSelection: at.modelSelection } : current, own);
       const selected = choose(bot);
-      if (!own.generateText || !selected) return null;
+      const compare = own.generateComparisonText ?? own.generateText;
+      if (!compare || !selected) return null;
       const pinned = JSON.stringify([own.instanceId, selected]);
       const fingerprint = [own.instanceId, selected.model, selected.variant, selected.effort].filter(Boolean).join(" · ");
       let cost = 0, calls = 0, reports = 0, unknown = false;
-      const write = booked(job, bot, own, own.generateText.bind(own), trigger, () => ({
+      const write = booked(job, bot, own, compare.bind(own), trigger, () => ({
         ...selected, requireModel: true, finalTextOnly: true,
         onUsage(info) {
           at.comparisonUsage?.(info);

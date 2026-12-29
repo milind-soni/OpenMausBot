@@ -59,3 +59,12 @@ it("identifies the CLI separately and restores an inherited selection",async()=>
   await click("Undo model change");
   expect(changed).toHaveBeenCalledWith(null);
 });
+it("explains an ineligible automation and allows a new preview without starting a run",async()=>{
+  api.mockRejectedValueOnce({status:404});
+  await mount();
+  expect(node.querySelector('[role="status"]')?.textContent).toContain("Comparison unavailable");
+  expect(node.textContent).not.toContain("Run comparison");
+  await click("Compare on examples");
+  expect(node.textContent).toContain("Second");
+  expect(node.textContent).not.toContain("Comparison unavailable");
+});

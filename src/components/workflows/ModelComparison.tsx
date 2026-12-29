@@ -25,12 +25,11 @@ export function ModelComparison({routineId,onChanged}:Props){
   const [report,set]=useState<ModelReport>();
   const [status,say]=useState("");
   const [busy,lock]=useState(false);
-  const [hidden,hide]=useState(false);
   const epoch=useRef(0);
   const alt=report?.alternative??report?.alternatives[0];
   function clear(){epoch.current++;lock(false);set(undefined);say("")}
   useEffect(()=>{
-    clear();hide(false);
+    clear();
     const stop=listenLiveFrames({onMissedFrames:clear,onFrame:e=>{if(["hello","team.people","group","group.deleted","bot.deleted"].includes(e.kind))clear()}});
     return ()=>{epoch.current++;stop()};
   },[routineId]);
@@ -50,11 +49,10 @@ export function ModelComparison({routineId,onChanged}:Props){
     }catch(error){
       if(token!==epoch.current)return;
       set(undefined);
-      if((error as {status?:number}).status===404 && action==="preview")hide(true);
+      if((error as {status?:number}).status===404 && action==="preview")say(t("modelTest.unavailable"));
       else say(t("modelTest.block"));
     }finally{if(token===epoch.current)lock(false)}
   }
-  if(hidden)return null;
   return <section className="min-w-0 text-[13px] text-ink-secondary [overflow-wrap:anywhere]" aria-busy={busy}>
     {status && <p role="status">{status}</p>}
     {!report?<button type="button" disabled={busy} className={button} onClick={()=>void send("preview")}>{t("modelTest.open")}</button>:

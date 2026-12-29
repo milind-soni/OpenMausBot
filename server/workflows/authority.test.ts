@@ -146,6 +146,10 @@ it("uses accepted department revisions across jobs, withholds restricted details
   expect((await f.change(view,f.choose(view,1,"department"))).status).toBe(200);
   const second=f.store.bind(f.scope,{kind:"routine",routineId:"second"},{owner:"editor",botId:f.botId});
   expect(await f.price(second.id)).toMatchObject({scope:"department",winner:view.candidates[1].id});
+  const instructions=f.prepare().prompt;
+  expect(instructions).toContain('"selection":"department"');
+  expect(instructions).toContain("EUR 91");
+  expect(instructions).not.toContain("USD 10");
   f.access.canEdit=false;
   f.memory.admin=false;
   const hidden=await f.price();

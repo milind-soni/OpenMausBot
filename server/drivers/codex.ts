@@ -1456,6 +1456,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     refreshModels,
     ...(startupModelRefresh ? { startupModelRefresh } : {}),
     generateMemoryText,
+    async generateComparisonText(prompt: string, options: TextGenerationOptions = {}) {
+      if (!options.model?.trim() || options.variant || !options.requireModel || options.fallback) {
+        throw new Error("Codex comparisons need an explicit model without a fallback or variant.");
+      }
+      return generateMemoryText(prompt, { ...options, effort: options.effort ?? null });
+    },
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),
     ...(!config.endpoint ? {
       startAuthentication: async () => {

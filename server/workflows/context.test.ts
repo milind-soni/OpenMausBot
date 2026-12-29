@@ -11,7 +11,7 @@ import { callRoute } from "../routes/call-route.ts";
 import { createWorkflowRoutes } from "../routes/workflows.ts";
 import { changeEmptySection, ensureSections } from "../section-context.ts";
 import { TeamMemory } from "../team-memory.ts";
-import { searchMemoryFiles, workspaceDir } from "../workspace.ts";
+import { ensureWorkspace, searchMemoryFiles, workspaceDir } from "../workspace.ts";
 import { prepareExecution } from "./evidence.ts";
 import { createWorkflowStore, type WorkflowScope } from "./store.ts";
 
@@ -196,4 +196,16 @@ it("holds dispatch for required skills and keeps skill contents out of read-only
   skills=[];
   expect(()=>ready.dispatch()).toThrow();
   expect(f.store.db.prepare("SELECT * FROM workflow_uses").all()).toHaveLength(0);
+});
+
+it.each(["en", "es", "ko"])("omits the %s seed and preserves note positions on correction", async language => {
+  const f = fixture();
+  ensureWorkspace(f.layer, language);
+  const seed = readMemoryDoc(f.layer, "MEMORY.md").text;
+  expect(seed).toContain("memory/");
+  writeMemoryDoc(f.layer, "MEMORY.md", seed + "\norchid test\n");
+  const notes = (await f.context()).always.filter(item => item.kind === "note");
+  expect(notes.map(item => item.text)).toEqual(["orchid test"]);
+  expect((await f.change(notes[0], "correct", "revised note")).status).toBe(200);
+  expect(readMemoryDoc(f.layer, "MEMORY.md").text).toBe(seed + "\nrevised note\n");
 });
