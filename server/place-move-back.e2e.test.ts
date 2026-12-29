@@ -167,7 +167,7 @@ it("there and back: a bot on the server moves to this computer with what it did 
   expect((await garage.as("POST", "/api/vault/secrets", { name: "Garage token", value: "sk-garage-not-moved", bots: [rover.id] })).status).toBeLessThan(300);
 
   const state = await main.page("place-move:state");
-  expect(state.sources).toContainEqual({ key: garageKey, name: "Garage server", state: "ready" });
+  expect(state.sources).toContainEqual({ key: garageKey, kind: "own-server", name: "Garage server", state: "ready" });
   expect(await main.page("place-move:facts", rover.id, "computer")).toMatchObject({ bot: { id: rover.id, name: "Rover" }, to: { key: "computer" }, from: { key: garageKey, name: "Garage server" }, webhooks: 1 });
   sent.length = 0;
   const { seen } = await watching(rover.id, async () => {
@@ -323,7 +323,7 @@ it("once someone else can sign in on the server, no bot comes back from it: refu
   main.close();
   main = wire();
   await placesKnown();
-  expect((await main.page("place-move:state")).sources).toContainEqual({ key: garageKey, name: "Garage server", state: "shared" });
+  expect((await main.page("place-move:state")).sources).toContainEqual({ key: garageKey, kind: "own-server", name: "Garage server", state: "shared" });
   sent.length = 0;
   await expect(main.page("place-move:start", bot.id, "computer")).rejects.toThrow("Garage server has other people on it, so its bots don't move.");
   await main.moves.start({ bot: { id: bot.id, name: bot.name }, key: "computer", from: garageKey });
