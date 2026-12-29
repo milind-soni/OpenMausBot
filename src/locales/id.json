@@ -15274,6 +15274,7 @@
   "watch.card.emailNew": "Email baru dari {who}",
   "watch.card.following": "Saya kabari saat ada balasan.",
   "watch.card.lost": "{app} tidak lagi terhubung, jadi saya tidak bisa memantaunya. Hubungkan lagi di Aplikasi dan saya akan melanjutkan.",
+  "watch.card.lostUnknown": "{app} tidak lagi terhubung, jadi saya tidak bisa memantaunya. Setelah terhubung lagi di Aplikasi, minta saya memantaunya.",
   "watch.card.noted": "Mengerti. Akan saya ingat.",
   "watch.card.send": "Kirim",
   "watch.card.later": "Nanti saja",

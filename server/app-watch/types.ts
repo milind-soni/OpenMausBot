@@ -27,10 +27,11 @@ export const MAX_NOT_USEFUL = 20;
  *  event does not say. */
 export interface Happening { eventId: string; app: string; accountId: string; itemId: string; subjectId: string; from: string; title: string; preview: string; at: number; bulk?: boolean; automatic?: boolean; sent?: boolean }
 /** `notUseful`: what the person was told of and did not want, in the other side's own words. `lost`: its account or the
- *  bot's rights to it are gone, which the person was told; it goes on by itself once they are back. */
-export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number; lost?: true }
+ *  bot's rights to it are gone, which the person was told; it goes on by itself once they are back. `address`: the account's
+ *  own, once read. An account that is connected again has another id, and is known by it. */
+export interface Watch { id: string; botId: string; threadId: string; app: string; accountId: string; address?: string; state: "offered" | "on" | "stopped"; rules: string[]; notUseful?: { from: string; title: string }[]; startedAt?: number; lost?: true }
 /** `itemId`: the bot's own newest message in it. */
-export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; subjectId?: string; itemId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
+export interface Followed { id: string; botId: string; threadId: string; app: string; accountId: string; address?: string; subjectId?: string; itemId?: string; to: string[]; title: string; startedAt: number; answeredAt?: number; followUpAt?: number; closed?: true }
 export type Listener = { watch: Watch } | { followed: Followed };
 
 /** Something a bot was told of and has not settled. `since`: when it came to this stage. `failedAt`: the first read of it

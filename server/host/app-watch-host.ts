@@ -57,6 +57,8 @@ export interface AppWatchPlace extends Pick<AppWatchDeps, "dataDir" | "timeZone"
   confines(threadId: string): boolean;
   mainThread(botId: string): string | undefined;
   toldElsewhere: AppWatchDeps["toldElsewhere"];
+  /** How many connections were started, removed or seen to change here. */
+  connectionChanges?(): number;
   schedule?: (ms: number, run: () => void) => void;
 }
 
@@ -78,6 +80,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   const halted = new Set<string>();
   /** What the service was last told to listen to. */
   let told = "[]";
+  /** The connection changes at the last look for accounts that were connected again. */
+  let changes = 0;
 
   /** With the bots unreadable, every watch and follow would look like one of a bot that is gone. */
   const stopped = () => place.stopped() || store.botsUnreadable;
@@ -223,6 +227,9 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       for (const botId of halted) {
         try { host.switchOff(botId); } catch (error) { console.warn(`app watch: ${botId} is off here, and that is not saved yet: ${errorName(error)}`); }
       }
+      const connections = place.connectionChanges?.() ?? 0;
+      if (connections !== changes) await engine.goOn();
+      changes = connections;
       // Whatever changed it: the setting, a bot's Access, a move, or time.
       const now = JSON.stringify(host.wanted());
       if (now !== told) deps.watchesChanged();

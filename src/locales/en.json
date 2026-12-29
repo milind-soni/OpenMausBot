@@ -16085,6 +16085,7 @@
   "watch.card.emailNew": "New email from {who}",
   "watch.card.following": "I'll tell you when they answer.",
   "watch.card.lost": "{app} is no longer connected, so I can't watch it. Connect it again in Apps and I'll go on.",
+  "watch.card.lostUnknown": "{app} is no longer connected, so I can't watch it. Once it is connected again in Apps, tell me to watch it.",
   "watch.card.noted": "Got it. I'll keep that in mind.",
   "watch.card.send": "Send",
   "watch.card.later": "Not now",

@@ -14666,6 +14666,7 @@
   "watch.card.emailNew": "Yeni e-posta: {who}",
   "watch.card.following": "Yanıt geldiğinde size haber veririm.",
   "watch.card.lost": "{app} artık bağlı değil, bu yüzden takip edemiyorum. Uygulamalar'dan yeniden bağlayın, devam edeyim.",
+  "watch.card.lostUnknown": "{app} artık bağlı değil, bu yüzden takip edemiyorum. Uygulamalar'da yeniden bağlandığında takip etmemi isteyin.",
   "watch.card.noted": "Anladım. Bunu aklımda tutacağım.",
   "watch.card.send": "Gönder",
   "watch.card.later": "Şimdi değil",

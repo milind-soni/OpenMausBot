@@ -455,7 +455,7 @@ describe("the apps bots watch", () => {
     writeFileSync(join(s.dirOf(), "routine-checks.json"), JSON.stringify({ version: 1, routines: { [routine.id]: { accounts: { gmail: "ca_1" } } } }));
     const { brief, appWatch } = s.make();
     await brief.report({ routine, at: Date.now(), picked: [{ email: { id: "m9", threadId: "t9", at: Date.now(), from: "Dana <dana@x.com>", subject: "Offer", preview: "" }, why: "Due.", needsReply: true }] });
-    expect(["m9", "m8"].map((itemId) => appWatch!.state.seen({ app: "gmail", accountId: "ca_1", itemId }))).toEqual([true, false]);
+    expect(["m9", "m8"].map((itemId) => appWatch!.state.seen({ app: "gmail", itemId }))).toEqual([true, false]);
   });
 
   it("are told of a deleted chat and a deleted bot", async () => {

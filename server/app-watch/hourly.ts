@@ -9,8 +9,9 @@ const HOUR = 60 * 60_000;
 export const OVERLAP_MS = 10 * 60_000;
 const AT_ONCE = 100;
 
-/** `take` stores what was found together with how far that got. `lose`: a watched account is not connected any more. */
-export async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void): Promise<void> {
+/** `take` stores what was found together with how far that got. `lose`: a watched account is not connected any more, also not
+ *  as another one, which `goOn` goes on with. */
+export async function checkAccounts(ctx: Context, take: (found: readonly Happening[], next: Check) => void, lose: (accountId: string) => void, goOn: () => Promise<void>): Promise<void> {
   const rows = refreshChecks(ctx);
   await Promise.all(ctx.state.get().checks.map(async (check) => {
     const { good, page } = check, now = ctx.now();
@@ -26,11 +27,13 @@ export async function checkAccounts(ctx: Context, take: (found: readonly Happeni
         // At least a second further back each time, however many came in that second.
         ? { ...check, page: { until: Math.min(oldest, (page?.until ?? Infinity) - 1_000), startedAt } }
         : { ...rest, good: startedAt });
+      if (row.address === undefined) await ctx.own(row).catch(() => {});
     } catch (error) {
       console.warn(`app watch: checking ${check.app} failed: ${errorName(error)}`);
+      await goOn();
       if (!("state" in row) || row.lost) return;
       const now = await ctx.deps.connected(check.app).catch(() => null);
-      if (now?.whole && !now.accounts.some((one) => one.id === check.accountId)) lose(check.accountId);
+      if (now?.whole && !now.accounts.some((one) => one.id === check.accountId) && ctx.live().watches.some((one) => one.id === row.id && sameAccount(one, check))) lose(check.accountId);
     }
   }));
 }

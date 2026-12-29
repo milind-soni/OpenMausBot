@@ -8511,6 +8511,7 @@
   "watch.card.emailNew": "Correo nuevo de {who}",
   "watch.card.following": "Te avisaré cuando respondan.",
   "watch.card.lost": "{app} ya no está conectado, así que no puedo estar pendiente. Vuelve a conectarlo en Apps y seguiré.",
+  "watch.card.lostUnknown": "{app} ya no está conectado, así que no puedo estar pendiente. Cuando vuelva a estar conectado en Apps, pídeme que esté pendiente.",
   "watch.card.noted": "Entendido. Lo tendré en cuenta.",
   "watch.card.send": "Enviar",
   "watch.card.later": "Ahora no",

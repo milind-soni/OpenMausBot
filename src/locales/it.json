@@ -14460,6 +14460,7 @@
   "watch.card.emailNew": "Nuova email da {who}",
   "watch.card.following": "Ti avviso quando arriva una risposta.",
   "watch.card.lost": "{app} non è più connesso, quindi non posso tenerlo d'occhio. Riconnettilo in App e riprenderò.",
+  "watch.card.lostUnknown": "{app} non è più connesso, quindi non posso tenerlo d'occhio. Quando sarà di nuovo connesso in App, chiedimi di tenerlo d'occhio.",
   "watch.card.noted": "Capito. Ne terrò conto.",
   "watch.card.send": "Invia",
   "watch.card.later": "Non ora",

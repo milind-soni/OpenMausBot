@@ -74,9 +74,15 @@ export function withPassedOn(data: WatchData, botId: string, now: number): Watch
   return { ...data, arriving: data.arriving.map((one) => (one.botId === botId ? { ...one, record: { ...one.record, items: [], checks: one.record.checks.map(({ left: _left, ...check }) => ({ ...check, began: now, good: now })) } } : one)) };
 }
 
+/** A check that also covers what `other`, of the same mail, had yet to find. */
+export const withCheck = (check: Check, other: Check | undefined): Check =>
+  (other?.good ? { ...check, began: Math.min(check.began, other.began), left: Math.min(check.left ?? Infinity, other.left ?? Infinity, other.good) } : check);
+/** No further back than an email is followed. */
+export const withinReach = (check: Check, now: number): Check => ({ ...check, good: Math.max(check.good, now - FOLLOW_MS), ...(check.left === undefined ? {} : { left: Math.max(check.left, now - FOLLOW_MS) }) });
+
 /** On here, from where the other place stopped, but no further back than an email is followed. */
 export function withArrived(data: WatchData, botId: string, { checks, ...record }: Moving, now: number, own = false): WatchData {
-  const oldest = now - FOLLOW_MS, brought = checks.map((one) => ({ ...one, good: Math.max(one.good, oldest), ...(one.left === undefined ? {} : { left: Math.max(one.left, oldest) }) }));
+  const brought = checks.map((one) => withinReach(one, now));
   // An account a bot here watches already stays that bot's.
   const taken = (one: Watch) => data.watches.some((other) => other.botId !== botId && other.state === "on" && sameAccount(other, one));
   const watches = record.watches.map((one) => (one.state === "on" && taken(one) ? { ...one, state: "stopped" as const } : one));
@@ -84,9 +90,7 @@ export function withArrived(data: WatchData, botId: string, { checks, ...record 
   const back = new Set(fresh.map(keyOf));
   const goesOn = (check: Check): Check => {
     const from = brought.find((one) => sameAccount(one, check));
-    if (!from?.good) return check;
-    if (!check.good) return { ...from, came: true };
-    return { ...check, began: Math.min(check.began, from.began), left: Math.min(check.left ?? Infinity, from.left ?? Infinity, from.good) };
+    return from?.good && !check.good ? { ...from, came: true } : withCheck(check, from);
   };
   return {
     ...data, arriving: parked(data, botId), took: own || data.took.includes(botId) ? data.took : [...data.took, botId], offers: offersWith(data, record), watches: [...without(data.watches, watches), ...watches],

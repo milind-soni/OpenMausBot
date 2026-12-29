@@ -138,6 +138,8 @@ export function createProactive(deps: ProactiveDeps) {
   const look = async (): Promise<ConnectedLook | null> => {
     if (!composio.configured(cfg)) return null;
     const services = await composio.connectedServices(cfg);
+    // First what a bot watched goes on, so that the inbox check does not tell again what that bot told.
+    await appWatch?.goOn();
     return {
       apps: Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true || (services[app]?.pending === true && "pending")])),
       accounts: (botId) => Object.fromEntries(READ_APPS.map((app) => {
@@ -211,7 +213,7 @@ export function createProactive(deps: ProactiveDeps) {
     ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
     ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
     sleptUntil: () => cloudPowerNow()?.sleptUntil() ?? null,
-    watched: (app, accountId) => appWatch?.watched(app, accountId) ?? null, takenByWatch: (app, accountId, itemId) => appWatch?.state.seen({ app, accountId, itemId }) === true,
+    watched: (app, accountId) => appWatch?.watched(app, accountId) ?? null, takenByWatch: (app, itemId) => appWatch?.state.seen({ app, itemId }) === true,
     toFollower: (app, accountId, emails) => appWatch?.toFollower(app, accountId, emails),
     sorted: (routineId, count) => {
       if (heldRoutineOf(deps.routines(), routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
@@ -253,6 +255,7 @@ export function createProactive(deps: ProactiveDeps) {
       const found = (deps.routines()?.listRoutines() ?? []).filter(isWatch).map((routine) => checks.has(routine.id, itemId));
       return found.find((one) => one === "settled") ?? found.find(Boolean);
     }, // With its bots unreadable every watch would look like a deleted bot's.
+    connectionChanges: composio.connectionChanges,
     stopped: () => Boolean(deps.frozen?.() || deps.maintenance?.() || store.botsUnreadable) }) : null;
   store.onChange((change) => {
     if (change.type === "bot.deleted") for (const one of [suggestions, appWatch]) one?.forgetBot(change.botId);

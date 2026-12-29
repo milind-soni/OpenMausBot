@@ -14284,6 +14284,7 @@
   "watch.card.emailNew": "{who} から新着メール",
   "watch.card.following": "返信が来たらお知らせします。",
   "watch.card.lost": "{app} の接続が切れているため、見守りができません。「アプリ」でもう一度接続すると再開します。",
+  "watch.card.lostUnknown": "{app} の接続が切れているため、見守りができません。「アプリ」でもう一度接続したら、見守るように伝えてください。",
   "watch.card.noted": "わかりました。覚えておきます。",
   "watch.card.send": "送信",
   "watch.card.later": "今はしない",

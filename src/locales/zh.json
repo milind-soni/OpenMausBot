@@ -14174,6 +14174,7 @@
   "watch.card.emailNew": "{who} 发来新邮件",
   "watch.card.following": "对方回复后我会告诉你。",
   "watch.card.lost": "{app} 已断开连接，我无法继续关注。请在「应用」中重新连接，我会接着关注。",
+  "watch.card.lostUnknown": "{app} 已断开连接，我无法继续关注。在「应用」中重新连接后，请告诉我继续关注。",
   "watch.card.noted": "知道了，我会记住。",
   "watch.card.send": "发送",
   "watch.card.later": "暂时不用",

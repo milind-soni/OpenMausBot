@@ -6698,6 +6698,7 @@
   "watch.card.emailNew": "Neue E-Mail von {who}",
   "watch.card.following": "Ich sage dir Bescheid, wenn eine Antwort kommt.",
   "watch.card.lost": "{app} ist nicht mehr verbunden, deshalb kann ich es nicht im Blick behalten. Verbinde es in Apps neu, dann mache ich weiter.",
+  "watch.card.lostUnknown": "{app} ist nicht mehr verbunden, deshalb kann ich es nicht im Blick behalten. Wenn es in Apps wieder verbunden ist, sag mir, dass ich es im Blick behalten soll.",
   "watch.card.noted": "Alles klar. Ich merke es mir.",
   "watch.card.send": "Senden",
   "watch.card.later": "Jetzt nicht",

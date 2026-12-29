@@ -73,7 +73,7 @@ async function offer(ctx: Context, prepare: Presses["offer"], botId: string, rea
     quiet.push(now);
   }
   const holds = (rows: readonly Followed[]) => ctx.accountOf(botId) === account
-    && rows.every((one) => ctx.ownAi(one) === prepared && waiting(ctx).some((other) => other.one.id === one.id && other.one.startedAt === one.startedAt));
+    && rows.every((one) => ctx.ownAi(one) === prepared && waiting(ctx).some((other) => other.one.id === one.id && other.one.startedAt === one.startedAt && sameAccount(other.one, one)));
   if (!quiet.length || !holds(quiet)) return;
   const writer = prepared ? ctx.deps.writer(botId) : null;
   const sent = writer && ctx.spend(botId, "write") ? await Promise.all(quiet.map(ctx.ownText)) : null;

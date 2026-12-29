@@ -252,7 +252,7 @@ describe("stopping", () => {
     await w.seconds(11);
     const waits = w.arrive("Waits");
     w.engine.stop(w.engine.state.get().watches[0]!.id);
-    const taken = (itemId: string) => w.engine.state.seen({ app: "gmail", accountId: "ca_1", itemId });
+    const taken = (itemId: string) => w.engine.state.seen({ app: "gmail", itemId });
     expect([taken(told.id), taken(waits.id)]).toEqual([true, false]);
   });
 

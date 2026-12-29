@@ -15122,6 +15122,7 @@
   "watch.card.emailNew": "Novo e-mail de {who}",
   "watch.card.following": "Aviso você quando responderem.",
   "watch.card.lost": "{app} não está mais conectado, então não consigo acompanhar. Conecte de novo em Apps e eu continuo.",
+  "watch.card.lostUnknown": "{app} não está mais conectado, então não consigo acompanhar. Quando estiver conectado de novo em Apps, me peça para acompanhar.",
   "watch.card.noted": "Entendi. Vou levar isso em conta.",
   "watch.card.send": "Enviar",
   "watch.card.later": "Agora não",

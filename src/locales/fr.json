@@ -6065,6 +6065,7 @@
   "watch.card.emailNew": "Nouvel e-mail de {who}",
   "watch.card.following": "Je vous préviendrai quand une réponse arrivera.",
   "watch.card.lost": "{app} n'est plus connecté, je ne peux donc plus le surveiller. Reconnectez-le dans Apps et je reprendrai.",
+  "watch.card.lostUnknown": "{app} n'est plus connecté, je ne peux donc plus le surveiller. Une fois reconnecté dans Apps, demandez-moi de le surveiller.",
   "watch.card.noted": "C'est noté. Je m'en souviendrai.",
   "watch.card.send": "Envoyer",
   "watch.card.later": "Pas maintenant",

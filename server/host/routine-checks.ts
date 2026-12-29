@@ -152,8 +152,8 @@ export interface RoutineChecksDeps {
   connectionStartedAt?(): number | null;
   /** Since when a bot tells this account's new mail itself (Infinity: none does now), and up to when none is left for one to tell; null: nothing is. */
   watched?(app: MailApp, accountId: string): { since: number; done: number } | null;
-  /** Whether a bot that watches or follows took this email. */
-  takenByWatch?(app: MailApp, accountId: string, id: string): boolean;
+  /** Whether a bot that watches or follows took this email, also under another id its account had before it was connected again. */
+  takenByWatch?(app: MailApp, id: string): boolean;
   /** Gives a bot the answers in the conversations it follows, before this sorts them: `takenByWatch` says which it took. */
   toFollower?(app: MailApp, accountId: string, emails: readonly EmailHeader[]): void;
   /** When this Cloud home last woke from a sleep; null when it has not, or never sleeps. */
@@ -446,10 +446,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       ours = (emails) => {
         if (readGmail) watchedNow("gmail");
         if (readOutlook) watchedNow("outlook");
-        return emails.filter(({ app = "gmail", id }) => {
-          const account = accountOf(app);
-          return account === undefined || !deps.takenByWatch?.(app, account, id);
-        });
+        return emails.filter(({ app = "gmail", id }) => accountOf(app) === undefined || !deps.takenByWatch?.(app, id));
       };
       const partOf = (app: MailApp) => {
         const watched = watchedNow(app);

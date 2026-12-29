@@ -53,13 +53,14 @@ export interface WatchState {
   forgetThread(threadId: string): boolean;
   /** One account of an app, or all of them. */
   forgetAccount(app: string, accountId?: string): boolean;
-  /** Whether this item was handled. Mark it by adding its `seenKey` to `seen` in the `set` that stores the outcome. */
-  seen(item: SeenItem): boolean;
+  /** Whether this item was handled, under whichever id its account had then: one that is connected again has another. Mark
+   *  it by adding its `seenKey` to `seen` in the `set` that stores the outcome. */
+  seen(item: Pick<SeenItem, "app" | "itemId">): boolean;
   /** Counts one more call and returns how many that makes on `day`. */
   count(botId: string, kind: "decide" | "write", day: string): number;
 }
 
-const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string() };
+const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.string(), accountId: z.string(), address: z.string().optional() };
 const keys = z.array(z.string());
 // Written by this server alone: a key it no longer knows shows as the key.
 const note = z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }) as unknown as z.ZodType<Note>;
@@ -203,7 +204,10 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
     },
     forgetThread: (threadId) => forget((one) => one.threadId === threadId),
     forgetAccount: (app, accountId) => forget((one) => one.app === app && (accountId === undefined || one.accountId === accountId)),
-    seen: (item) => state.seen.includes(seenKey(item)),
+    seen({ app, itemId }) {
+      const start = `[${JSON.stringify(app)},`, end = `,${JSON.stringify(itemId)}]`;
+      return state.seen.some((key) => key.startsWith(start) && key.endsWith(end));
+    },
     count(botId, kind, day) {
       const today = state.counts[botId]?.day === day ? state.counts[botId] : { day, decide: 0, write: 0 };
       const next = { ...today, [kind]: today[kind] + 1 };

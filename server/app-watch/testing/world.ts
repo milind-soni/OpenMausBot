@@ -73,6 +73,8 @@ export function world(options: { start?: string; zone?: string } = {}) {
     elsewhere: (_itemId: string): "settled" | "held" | undefined => undefined,
     /** Reads that fail now, by name. */
     down: new Set<string>(),
+    /** Accounts whose sign-in ran out. */
+    gone: new Set<string>(),
     reads: [] as string[],
     calls: [] as { botId: string; account: string; kind: Kind; prompt: string }[],
     alerts: [] as { bot: string; threadId: string; title: string; urgent: boolean }[],
@@ -118,10 +120,10 @@ export function world(options: { start?: string; zone?: string } = {}) {
       for (const threadId of [`${id}-main`, ...more]) bots.at(-1)!.tasks!.push({ threadId, title: threadId } as TaskRecord);
     },
     /** A bot that watches the whole account from its main chat. */
-    watcher(id = "mailer", accountId = "ca_1", app = "gmail", more: { rules?: string[]; startedAt?: number } = {}) {
+    watcher(id = "mailer", accountId = "ca_1", app = "gmail", more: { rules?: string[]; startedAt?: number; address?: undefined } = {}) {
       if (!bots.some((one) => one.id === id)) w.bot(id);
       const state = w.engine.state;
-      state.set({ ...state.get(), watches: [...state.get().watches, { id: `w-${id}-${accountId}`, botId: id, threadId: `${id}-main`, app, accountId, state: "on", rules: [], startedAt: Date.now(), ...more }] });
+      state.set({ ...state.get(), watches: [...state.get().watches, { id: `w-${id}-${accountId}`, botId: id, threadId: `${id}-main`, app, accountId, address: w.addresses.get(accountId) ?? ME, state: "on", rules: [], startedAt: Date.now(), ...more }] });
     },
     say: (threadId: string, text: string, role: "user" | "bot" = "user") => append(threadId, { role, text }),
     remove(botId: string) {
@@ -141,6 +143,16 @@ export function world(options: { start?: string; zone?: string } = {}) {
       const mail: Mail = { id, threadId: `t-${id}`, at: Date.now(), from: "Dana <dana@x.com>", subject, body: `Body of ${subject}`, headers: [{ name: "Subject", value: subject }], folder: "inbox", ...more };
       mailboxes.set(accountId, [...(mailboxes.get(accountId) ?? []), mail]);
       return mail;
+    },
+    /** The sign-in of this account ran out. */
+    expire(accountId: string, app = "gmail") {
+      w.connected[app] = (w.connected[app] ?? []).filter((one) => one.id !== accountId);
+      w.gone.add(accountId);
+    },
+    /** The person connected its mailbox again, which is another account to the service. */
+    reconnect(from: string, to: string, app = "gmail") {
+      w.connected[app] = [...w.connected[app] ?? [], { id: to }];
+      mailboxes.set(to, mailboxes.get(from) ?? []);
     },
     delete(mail: Mail, accountId = "ca_1") {
       mailboxes.set(accountId, mailboxes.get(accountId)!.filter((one) => one.id !== mail.id));
@@ -266,7 +278,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     const read = async <T>(name: string, answer: () => T | Promise<T>): Promise<T> => {
       w.reads.push(`${accountId} ${name}`);
       await w.onRead(name);
-      if (w.down.has(name) || w.down.has(accountId)) throw new Error(`${name} is down`);
+      if (w.down.has(name) || w.down.has(accountId) || w.gone.has(accountId)) throw new Error(`${name} is down`);
       return answer();
     };
     const listed = (folder: Mail["folder"], since: number, limit: number, until = Infinity) => {

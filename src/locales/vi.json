@@ -8170,6 +8170,7 @@
   "watch.card.emailNew": "Email mới từ {who}",
   "watch.card.following": "Tôi sẽ báo cho bạn khi có trả lời.",
   "watch.card.lost": "{app} không còn được kết nối nên tôi không thể theo dõi. Hãy kết nối lại trong Ứng dụng và tôi sẽ tiếp tục.",
+  "watch.card.lostUnknown": "{app} không còn được kết nối nên tôi không thể theo dõi. Khi đã kết nối lại trong Ứng dụng, hãy bảo tôi theo dõi.",
   "watch.card.noted": "Đã hiểu. Tôi sẽ ghi nhớ.",
   "watch.card.send": "Gửi",
   "watch.card.later": "Để sau",

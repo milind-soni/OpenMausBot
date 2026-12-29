@@ -9146,6 +9146,7 @@
   "watch.card.emailNew": "Nowy e-mail od {who}",
   "watch.card.following": "Dam Ci znać, gdy przyjdzie odpowiedź.",
   "watch.card.lost": "Aplikacja {app} nie jest już połączona, więc nie mogę jej śledzić. Połącz ją ponownie w sekcji Aplikacje, a wrócę do pracy.",
+  "watch.card.lostUnknown": "Aplikacja {app} nie jest już połączona, więc nie mogę jej śledzić. Gdy znów będzie połączona w sekcji Aplikacje, poproś mnie o jej śledzenie.",
   "watch.card.noted": "Rozumiem. Będę o tym pamiętać.",
   "watch.card.send": "Wyślij",
   "watch.card.later": "Nie teraz",

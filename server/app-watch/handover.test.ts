@@ -15,11 +15,13 @@ const reports: CheckReport[] = [];
 let inbox: Mail[], told: string[], helpers: boolean, whileReading: () => unknown, whileSorting: (batch: readonly { id: string }[]) => unknown;
 /** Where the mailbox is; Outlook has no events. */
 let app: MailApp = "gmail";
+/** Its id at the service now. */
+let account = "ca_1";
 
 /** The brief shows these emails. */
 function tells(emails: readonly EmailHeader[]): void {
   told.push(...emails.map(({ subject }) => subject));
-  for (const email of emails) w.engine.told(app, "ca_1", email);
+  for (const email of emails) w.engine.told(app, account, email);
 }
 /** A run is over. */
 function settles(key: string, works = true): void {
@@ -38,9 +40,13 @@ function load(alone = false): void {
   const reads = { session: () => ({ address: async () => ME, emails, outlookEmails: emails }) } as unknown as ConnectedReads;
   checks = createRoutineChecks({
     dataDir: w.dir, reads, mayRead: () => true, fenced: () => true, timeZone: () => w.zone, runs: () => [], dismissedFrom: () => [],
-    look: async () => ({ apps: { [app]: true }, accounts: () => ({ [app]: { active: ["ca_1"], listed: ["ca_1"] } }) }),
+    async look() {
+      const active = (w.connected[app] ?? []).map((one) => one.id);
+      if (!alone) await w.engine.goOn();
+      return { apps: { [app]: active.length > 0 }, accounts: () => ({ [app]: { active, listed: active } }) };
+    },
     report: (report) => { reports.push(report); tells((report.picked ?? []).map(({ email }) => email)); },
-    ...(alone ? {} : { watched: (app, accountId) => w.engine.watched(app, accountId), takenByWatch: (app, accountId, itemId) => w.engine.state.seen({ app, accountId, itemId }), toFollower: (app, accountId, emails) => w.engine.toFollower(app, accountId, emails) }),
+    ...(alone ? {} : { watched: (app, accountId) => w.engine.watched(app, accountId), takenByWatch: (app, itemId) => w.engine.state.seen({ app, itemId }), toFollower: (app, accountId, emails) => w.engine.toFollower(app, accountId, emails) }),
     inbox: { ready: () => helpers, triage: async (batch) => { await whileSorting(batch); return { picks: batch.filter(({ subject }) => subject !== "Dull").map(({ id }) => ({ id, why: "", needsReply: false })), unsorted: [] }; } },
   });
   w.elsewhere = (id) => checks.has("brief", id);
@@ -56,13 +62,13 @@ async function given(local: string): Promise<string> {
   await w.until(local);
   return (await checks.check(ROUTINE, { manual: false })).run!.key;
 }
-const mail = (subject: string, more: Partial<Mail> = {}) => { const one = w.mail(subject, more); inbox.push(one); return one; };
+const mail = (subject: string, more: Partial<Mail> = {}) => { const one = w.mail(subject, more, account); inbox.push(one); return one; };
 const byBot = () => w.allSaid().filter((one) => /Untold|Held/.test(one));
 
 beforeEach(() => {
   w = world({ start: "08:00" });
   [inbox, told, helpers, whileReading, whileSorting, reports.length] = [[], [], true, () => {}, () => {}, 0];
-  app = "gmail";
+  [app, account] = ["gmail", "ca_1"];
   w.bot("mailer");
   load();
 });
@@ -257,6 +263,7 @@ describe("a reply in a conversation a bot follows", () => {
   it.each([["Outlook", "the helper models", true], ["Outlook", "a run", false], ["Gmail", "the helper models", true], ["Gmail", "a run", false]])(
     "is told by the bot, with its answer, when the check finds it first in %s and %s would sort it", async (where, _what, sorts) => {
       [app, helpers] = [where === "Outlook" ? "outlook" : "gmail", sorts];
+      w.connected = { [app]: [{ id: "ca_1" }] };
       await reply({ paused: false });
       await check("10:15");
       await w.until("10:16");
@@ -427,12 +434,12 @@ describe("random days", () => {
   function nextDay(alone = false): void {
     w.end();
     w = world({ start: "08:00" });
-    [inbox, told] = [[], []];
+    [inbox, told, account] = [[], [], "ca_1"];
     w.bot("mailer");
     load(alone);
   }
-  interface Day { helpers: boolean; follows: boolean; outlook?: boolean }
-  async function day(seed: number, { helpers: sorts, follows, outlook }: Day): Promise<{ emails: number; lost: string[]; twice: string[]; sorted: string[] }> {
+  interface Day { helpers: boolean; follows: boolean; outlook?: boolean; /** Its sign-in runs out, and it is connected again. */ expires?: boolean }
+  async function day(seed: number, { helpers: sorts, follows, outlook, expires }: Day): Promise<{ emails: number; lost: string[]; twice: string[]; sorted: string[] }> {
     const { roll, chance, pick } = chances(seed);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     w.bot("scout");
@@ -454,22 +461,25 @@ describe("random days", () => {
     /** The check sorts these; an answer to a bot that may tell it is that bot's. */
     const sorted: string[] = [], toSort = (batch: readonly { id: string }[]) => {
       for (const one of inbox.filter(({ id }) => batch.some((each) => each.id === id))) {
-        const data = w.engine.state.get(), listener = listenerFor(data, { ...one, eventId: "", app, accountId: "ca_1", itemId: one.id, subjectId: one.threadId, title: one.subject, preview: "" }), check = data.checks[0];
+        const data = w.engine.state.get(), listener = listenerFor(data, { ...one, eventId: "", app, accountId: account, itemId: one.id, subjectId: one.threadId, title: one.subject, preview: "" }), check = data.checks[0];
         if (listener && "followed" in listener && listener.followed.startedAt <= one.at && w.on && !w.paused.has("scout") && !w.noAccess.has("scout") && check?.good && check.began <= one.at) sorted.push(one.subject);
       }
     };
+    let ids = 1;
+    const connect = () => { if (!w.connected[app]!.length) w.reconnect(account, account = `ca_${++ids}`); };
     const acts: (() => unknown)[] = [
-      () => w.engine.start({ botId: "mailer", app, accountId: "ca_1" }), () => w.engine.start({ botId: "mailer", app, accountId: "ca_1" }),
+      () => w.engine.start({ botId: "mailer", app, accountId: account }), () => w.engine.start({ botId: "mailer", app, accountId: account }),
       () => { const on = watch(); if (on) w.engine.stop(on.id); },
       () => { w.on = !w.on; if (chance(0.5)) void w.engine.tick(); }, () => { w.on = true; },
       () => { w.paused.add("mailer"); }, () => { w.paused.clear(); }, () => { w.paused.clear(); },
-      () => { w.down.add("ca_1"); w.engine.lost("ca_1"); }, () => { w.down.clear(); },
+      () => { w.down.add(account); w.engine.lost(account); }, () => { w.down.clear(); },
       () => { w.restart(); load(); end(false); },
       () => { w.noAccess.add("mailer"); }, () => { w.noAccess.clear(); },
       ...(follows ? [
-        () => w.send("scout", "scout-main", `c${chance(0.5) ? threads : ++threads}`, { app }), () => w.send("scout", "scout-main", `c${++threads}`, { app }),
+        () => w.send("scout", "scout-main", `c${chance(0.5) ? threads : ++threads}`, { app, accountId: account }), () => w.send("scout", "scout-main", `c${++threads}`, { app, accountId: account }),
         () => { w.paused.add("scout"); }, () => { w.noAccess.add("scout"); }, () => { w.unfollow("scout-main"); },
       ] : []),
+      ...(expires ? Array(6).fill([() => { w.expire(account); }, connect, async () => { await w.engine.list(); await w.engine.start({ botId: "mailer", app, accountId: account }); }]).flat() : []),
     ];
     whileReading = () => { if (run && chance(0.3)) end(run.works); };
     whileSorting = (batch) => (toSort(batch), chance(0.3) ? pick(acts.filter((_, i) => i !== 10))() : undefined);
@@ -480,7 +490,7 @@ describe("random days", () => {
         const one = mail(`Mail ${++count}`, follows && threads && chance(0.4) ? { threadId: `c${1 + Math.floor(roll() * threads)}` } : {});
         if (!outlook && chance(0.7)) events.push({ due: minute + Math.floor(roll() * 3), mail: one });
       }
-      for (const one of events.filter(({ due }) => due <= minute)) w.event(one.mail);
+      for (const one of events.filter(({ due }) => due <= minute)) if (w.connected[app]!.length) w.event(one.mail, { accountId: account });
       events = events.filter(({ due }) => due > minute);
       if (busy && chance(0.06)) await pick(acts)();
       if (run && run.ends <= minute) end(run.works);
@@ -492,6 +502,7 @@ describe("random days", () => {
       if (found.run) run = { key: found.run.key, ends: minute + 1 + Math.floor(roll() * 40), works: !busy || chance(0.6) };
     };
     while (minute < 360) await pass(true);
+    connect();
     w.on = true;
     w.paused.clear();
     w.down.clear();
@@ -506,6 +517,7 @@ describe("random days", () => {
     ["sorted by the helper models", 1, { helpers: true, follows: false }], ["sorted by runs", 5, { helpers: false, follows: false }],
     ["with followed conversations", 1, { helpers: true, follows: true }], ["with followed conversations, sorted by runs", 18, { helpers: false, follows: true }],
     ["with followed conversations in Outlook", 1, { helpers: true, follows: true, outlook: true }], ["with followed conversations in Outlook, sorted by runs", 1, { helpers: false, follows: true, outlook: true }],
+    ["while its account is connected again", 1, { helpers: true, follows: true, expires: true }], ["while its account is connected again, sorted by runs", 1, { helpers: false, follows: true, expires: true }],
   ];
   const seeds = Number(process.env.HANDOVER_SEEDS ?? 3);
   it.each(kinds)("tell each email once, %s", async (kind, from, options) => {

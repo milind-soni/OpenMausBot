@@ -83,7 +83,8 @@ describe("the hourly check", () => {
     w.mail("Private", { at: at("10:21") });
     await w.until("11:01");
     expect(w.said("offer").at(-1)).toMatch(/^About Re: Offer/);
-    expect([w.allSaid().join().includes("Private"), w.count("decide"), w.reads.filter((read) => read.endsWith(" mail")).length]).toEqual([false, 0, 1]);
+    // The answer, and what the bot had written.
+    expect([w.allSaid().join().includes("Private"), w.count("decide"), w.reads.filter((read) => read.endsWith(" mail")).length]).toEqual([false, 0, 2]);
   });
 
   it("finds a reply to an email whose conversation nobody named, by its subject and sender", async () => {

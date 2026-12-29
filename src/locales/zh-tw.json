@@ -15061,6 +15061,7 @@
   "watch.card.emailNew": "{who} 寄來新郵件",
   "watch.card.following": "對方回覆後我會告訴你。",
   "watch.card.lost": "{app} 已中斷連線，我無法繼續關注。請在「應用程式」中重新連接，我會接著關注。",
+  "watch.card.lostUnknown": "{app} 已中斷連線，我無法繼續關注。在「應用程式」中重新連接後，請告訴我繼續關注。",
   "watch.card.noted": "知道了，我會記住。",
   "watch.card.send": "傳送",
   "watch.card.later": "暫時不要",

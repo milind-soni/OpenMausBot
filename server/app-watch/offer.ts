@@ -35,19 +35,23 @@ type Unnamed = Omit<Account, "name"> & { name?: string };
 
 export type Offers = ReturnType<typeof createOffers>;
 
-/** `begin`: another account is watched now. */
-export function createOffers(ctx: Context, begin: () => void) {
+/** `begin`: another account is watched now. `goOn`: goes on with the accounts that were connected again. */
+export function createOffers(ctx: Context, begin: () => void, goOn: () => Promise<void>) {
   const { deps, state } = ctx, { store } = deps;
   /** The bots whose accounts are being looked up for an offer. */
   const looking = new Set<string>();
 
   const holderOf = (account: Pick<Account, "app" | "accountId">): Watch | undefined => ctx.live().watches.find((one) => one.state === "on" && sameAccount(one, account));
   const botName = (botId: string) => ctx.botOf(botId)?.name ?? "";
-  const known = (botId: string, app: string) => state.get().offers.some((one) => one.botId === botId && one.accounts.some((account) => account.app === app))
-    || state.get().watches.some((one) => one.botId === botId && one.app === app);
+  const offered = (botId: string, account: Pick<Account, "app"> & Partial<Account>) => state.get().offers.some((one) => one.botId === botId && one.accounts.some(({ app, accountId }) => app === account.app && (account.accountId ?? accountId) === accountId));
+  /** Its watch of an account that is gone, which the person was told. */
+  const lostBy = (botId: string, app: string) => state.get().watches.find((one) => one.botId === botId && one.app === app && one.state === "on" && one.lost && deps.mayUse(botId, app, one.accountId));
+  /** Offered or watched before. Once the account is gone, one that came since may be offered too. */
+  const known = (botId: string, app: string) => !lostBy(botId, app) && (offered(botId, { app }) || state.get().watches.some((one) => one.botId === botId && one.app === app));
 
   /** The connected accounts of these apps, with the names a person knows them by. Throws while they are not known. */
   async function accountsOf(botId: string, apps: readonly string[], which: (account: Omit<Account, "name">) => boolean = () => true): Promise<Account[]> {
+    await goOn();
     const lists = await Promise.all(apps.map(async (app) => {
       const { accounts, whole } = await deps.connected(app);
       if (!whole && !accounts.length) throw new Error("the accounts are not known");
@@ -136,23 +140,28 @@ export function createOffers(ctx: Context, begin: () => void) {
     if (!chat) return { key: "watch.card.offerNoChat", params: { bot: bot.name } };
     const place = { botId, threadId: chat, app, accountId }, early = refusal(place);
     if (early) return early;
+    let gone: Watch | undefined;
     try {
-      const { accounts, whole } = await deps.connected(app);
+      await goOn();
+      const { accounts, whole } = await deps.connected(app), lost = lostBy(botId, app);
+      if (whole && lost?.address === undefined && !accounts.some((one) => one.id === lost?.accountId)) gone = lost;
       const now = refusal(place);
       if (now) return now;
       if (!accounts.some((one) => one.id === accountId)) return whole ? { key: "watch.card.offerNoAccount", params: { app: watchedApp(app)!.name(app) } } : unchecked;
     } catch {
       return unchecked;
     }
-    const { watches } = state.get(), mine = watches.find((one) => one.botId === botId && sameAccount(one, place));
-    if (mine?.state === "on") return null;
-    // Its rules and what was not useful stay from before.
+    const { watches } = state.get(), mine = watches.find((one) => one.botId === botId && sameAccount(one, place)) ?? watches.find((one) => one.id === gone?.id);
+    if (mine?.state === "on" && sameAccount(mine, place)) return null;
+    // Its rules and what was not useful stay from before, also from an account that is gone and that nobody can know again.
     const { lost: _lost, ...before } = mine ?? { id: randomUUID(), rules: [] };
     const watch: Watch = { ...before, ...place, state: "on", startedAt: ctx.now() };
     const holder = state.set({ ...state.get(), watches: [...watches.filter((one) => one !== mine), watch] });
     if (holder !== undefined) return { key: "watch.card.offerTaken", params: { bot: botName(holder), account: await nameOf(watch) } };
     begin();
     showAgain(place);
+    // Known from the start, for when the account has to be connected again.
+    void ctx.own(place).catch(() => {});
     return null;
   }
 
@@ -167,13 +176,14 @@ export function createOffers(ctx: Context, begin: () => void) {
 
     /** The person's own turn with this bot is over: the one moment an offer comes by itself, once per bot and app. */
     turnDone(botId: string, threadId: string): void {
-      const wanted = () => (mayOffer(botId, threadId) ? appOfBot(ctx.botOf(botId)!).filter((app) => !known(botId, app)) : []), apps = wanted();
+      const own = () => [...new Set([...appOfBot(ctx.botOf(botId)!), ...state.get().watches.filter((one) => one.botId === botId).map((one) => one.app)])];
+      const wanted = () => (mayOffer(botId, threadId) ? own().filter((app) => !known(botId, app)) : []), apps = wanted();
       if (!apps.length || looking.has(botId)) return;
       looking.add(botId);
       void (async () => {
         const accounts = await accountsOf(botId, apps, ({ app, accountId }) => deps.mayUse(botId, app, accountId));
         const still = wanted(), here = accounts.filter((one) => still.includes(one.app));
-        if (here.some((one) => !holderOf(one))) post(botId, threadId, here);
+        if (here.some((one) => !holderOf(one) && !offered(botId, one))) post(botId, threadId, here);
       })().catch((error: unknown) => console.warn(`app watch: nothing was offered: ${errorName(error)}`)).finally(() => { looking.delete(botId); });
     },
 
@@ -196,6 +206,7 @@ export function createOffers(ctx: Context, begin: () => void) {
 
     async list(): Promise<WatchList> {
       if (!deps.on()) return { watches: [], canWatch: [] };
+      await goOn();
       const row = (botId: string, { app, accountId, name }: Account): WatchRow => ({ botId, app, appName: watchedApp(app)!.name(app), accountId, account: name });
       let unchecked = false;
       const [watches, canWatch] = await Promise.all([

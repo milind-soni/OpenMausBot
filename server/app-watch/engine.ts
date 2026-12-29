@@ -13,6 +13,7 @@ import { recordOf, readRecord, switchedOff, withArrived, withParked, withPassedO
 import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createOffers, type Offers } from "./offer.ts";
+import { goOnWith, keepAddresses } from "./reconnect.ts";
 import { createFollowUps, nextFollowUp } from "./quiet.ts";
 import { tellRoundups } from "./roundup.ts";
 import { listenerFor } from "./sift.ts";
@@ -35,6 +36,8 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   /** Saved at once, and followed as soon as `accountId` knows the account. */
   sent(botId: string, threadId: string, mails: SentMail[]): void;
   accountsKnown(): void;
+  /** Goes on with the accounts that were connected again. */
+  goOn(): Promise<void>;
   /** The person does not want to hear of any answer in this chat; `id` is on its quiet line. */
   stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
@@ -81,7 +84,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const { state, now } = ctx;
   const presses = createPresses(ctx, { sent, unfollow });
   const followUps = createFollowUps(ctx, take, presses.offer);
-  const offers = createOffers(ctx, () => { changed(); void pass(); });
+  const offers = createOffers(ctx, () => { changed(); void pass(); }, goOn);
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
@@ -101,6 +104,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   /** The hourly check covers what the service was not told of. */
   function changed(): void {
     try { deps.watchesChanged(); } catch (error) { warn("the service does not know of a change", error); }
+  }
+
+  /** One that fails leaves all as it was, for the next. */
+  function goOn(): Promise<void> {
+    return goOnWith(ctx, (account) => { changed(); offers.showAgain(account); }).catch((error: unknown) => warn("an account that is connected again waits", error));
   }
 
   function arm(): void {
@@ -216,7 +224,9 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   }
 
   function sayLost(row: Row): void {
-    const { key, params } = deps.mayUse(row.botId, row.app, row.accountId) ? { key: "watch.card.lost" as const, params: { app: appOf(row).name(row.app) } } : ctx.noRight(row.app);
+    // It goes on by itself only with an account it can know again, and may use whichever id that has.
+    const known = row.address !== undefined && deps.mayUse(row.botId, row.app, "");
+    const { key, params } = deps.mayUse(row.botId, row.app, row.accountId) ? { key: known ? "watch.card.lost" as const : "watch.card.lostUnknown" as const, params: { app: appOf(row).name(row.app) } } : ctx.noRight(row.app);
     const line = serverLine(deps.language(), key, params);
     deps.store.appendMessage(row.threadId, { role: "bot", kind: "text", text: line });
     ctx.tellPerson(ctx.botOf(row.botId)!, row.threadId, line, false);
@@ -224,6 +234,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   /** Said once: a watch keeps that it was, until a check of its account works again. */
   function lose(accountId: string): void {
+    if (deps.on()) keepAddresses(ctx);
     const row = deps.on() ? lostRow(accountId) : undefined;
     if (!row || ("state" in row && row.lost)) return;
     if ("state" in row) ctx.change((data) => ({ ...data, watches: data.watches.map((one) => (one.id === row.id ? { ...one, lost: true } : one)) }));
@@ -250,13 +261,14 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     recover();
     sweep();
     refreshChecks(ctx);
+    keepAddresses(ctx);
     for (const one of ctx.live().watches) if (one.state === "on" && !deps.paused(one.botId) && !deps.mayUse(one.botId, one.app, one.accountId)) lose(one.accountId);
     startLanes();
   }
 
   async function work(): Promise<void> {
     begin();
-    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take, lose)]] as const) {
+    for (const [what, step] of [["lost accounts", sayLostAtNight], ["roundups", () => tellRoundups(ctx)], ["the hourly check", () => checkAccounts(ctx, take, lose, goOn)]] as const) {
       if (!deps.on()) return;
       try { await step(); } catch (error) { warn(`${what} failed`, error); }
     }
@@ -481,7 +493,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     },
     lost: lose,
 
-    sent, toFollower, told,
+    sent, toFollower, told, goOn,
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),

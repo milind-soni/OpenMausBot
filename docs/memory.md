@@ -133,8 +133,12 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
   phone app's notification settings: that phone then gets none of them. The same holds for the emails a bot follows up
   on. A phone app without that switch says only "Scout has news for you".
   [Phone push](phone-push.md#what-a-push-contains) has the details.
-- **When access is lost.** The bot says once that the account or its right to read it is gone and what to do, and goes on
-  by itself when it is back.
+- **When access is lost.** The bot says once that the account or its right to read it is gone and what to do. It goes on
+  by itself when it is back, and tells once what came in between, at most 30 days back. An account that is connected again
+  is another one to the connected-apps service, so MausBot knows it by its own address, never by the name it was given:
+  exactly one connected account of that app, which the bot may use, must have it. When the address was never read, as for
+  Outlook, or when a bot's Access names the accounts it may use, nothing goes on by itself: the bot says that it has to be
+  told again, or offers the new account once. An account that another bot watches already stays with that bot.
 
 ## Following up on emails a bot sent
 
@@ -177,12 +181,13 @@ prepared. Nothing goes out until the person presses **Send**.
   chat asks once with a button per address. A sentence that mentions an address is not taken as the choice; sending a draft
   the person saw is ([how it is checked](verification/gmail-drafts.md#which-address-an-email-goes-from)).
 - **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
-  30 days. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
+  30 days, and the address of each account it listens to. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
 - **A move.** What a bot watches, with its rules, and the emails it follows go along when it moves to My Cloud, to another
   computer of yours, and back, whether it moves alone or with everything. They stop in the old home first and go on in the
   new one from there: what comes in between is told once, and so is news that was still waiting for the morning. When a
   move fails or is cancelled, they go on where they were. A prepared answer can only be sent in the home it was prepared
-  in. An account that is not connected in the new home is not watched there, and the bot says so once. An account that
+  in. An account that is not connected in the new home is not watched there, and the bot says so once; one with the same
+  address that is goes on. An account that
   another bot in the new home watches already stays with that bot. A new home that is too old to take them leaves them
   off, and a bot that comes back from there, also once that home was updated, or from a My Cloud that ended, goes on where
   it stopped, at most 30 days back. They never go along to a team or in a copy to My Cloud. Where the person never chose

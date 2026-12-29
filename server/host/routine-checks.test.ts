@@ -67,7 +67,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
-    watched: (_app, accountId) => options.watched?.[accountId] ?? null, takenByWatch: (_app, _accountId, id) => options.taken?.has(id) === true,
+    watched: (_app, accountId) => options.watched?.[accountId] ?? null, takenByWatch: (_app, id) => options.taken?.has(id) === true,
     inbox: { ready: () => options.helpersAnswer === false || helpers.sort, triage: async (batch) => (options.helpersAnswer === false ? null : { picks: batch.map(({ id }) => ({ id, why: "", needsReply: false })), unsorted: [] }) },
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({

@@ -53,7 +53,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
     /** An account's own address, where it is not me@x.com. */
     addresses: {} as Record<string, string>,
     /** The calls so far, and what each waits for. */
-    asked: 0, slow: undefined as Promise<void> | undefined,
+    asked: 0, /** How many connections changed. */ connections: 0, slow: undefined as Promise<void> | undefined,
     prompts: [] as string[],
     notify: vi.fn(),
     changed: vi.fn(),
@@ -102,7 +102,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
     pressDraft: async () => ({ status: 200, body: { ok: true } }), ...more,
-  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => undefined, timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
+  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => undefined, timeZone: () => "UTC", language: () => undefined, connectionChanges: () => w.connections, schedule: (_ms, run) => { w.timers.push(run); } });
   return w;
 }
 
@@ -115,6 +115,23 @@ describe("an email a bot sent through its connected app", () => {
     w.accounts.gmail!.push({ id: "ca_2", status: "ACTIVE", alias: "Home" }, { id: "ca_3", status: "EXPIRED", alias: "Old" });
     for (const [account, thread_id] of [["ca_2", "t2"], ["home", "t3"], [" Work ", "t4"]]) await w.relayed({}, { account }, thread, { successful: true, data: { id: thread_id, threadId: thread_id } });
     expect(w.follows().map((one) => one.accountId)).toEqual(["ca_1", "ca_2", "ca_2", "ca_1"]);
+  });
+
+  it("is followed on, and listened for, in the same mailbox once that was connected again, and never in another", async () => {
+    const w = setup();
+    await w.relayed();
+    await w.host.tick();
+    w.accounts.gmail = [{ id: "ca_1", status: "EXPIRED" }, { id: "ca_2", status: "ACTIVE", alias: "Work" }];
+    w.addresses.ca_2 = "other@x.com";
+    w.connections += 1;
+    await w.host.tick();
+    expect(w.follows()).toMatchObject([{ accountId: "ca_1" }]);
+    w.accounts.gmail!.push({ id: "ca_3", status: "ACTIVE" });
+    w.connections += 1;
+    w.changed.mockClear();
+    await w.host.tick();
+    expect([w.follows().map((one) => one.accountId), w.host.wanted().map((one) => one.accountId)]).toEqual([["ca_3"], ["ca_3"]]);
+    expect(w.changed).toHaveBeenCalled();
   });
 
   it("is not followed when it cannot be told which account that was", async () => {

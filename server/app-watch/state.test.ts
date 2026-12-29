@@ -106,14 +106,14 @@ describe("watch state", () => {
     expect(state.seen(item("m0"))).toBe(false);
   });
 
-  it("asking whether an item was seen does not mark it, and apps and accounts have their own ids", () => {
+  it("asking whether an item was seen does not mark it, and apps have their own ids; an account that is connected again does not", () => {
     const state = open();
     expect(state.seen(item("1"))).toBe(false);
     expect(state.seen(item("1"))).toBe(false);
     state.set({ ...empty, seen: [seenKey(item("1"))] });
     expect(state.seen(item("1"))).toBe(true);
     expect(state.seen(item("1", { app: "github" }))).toBe(false);
-    expect(state.seen(item("1", { accountId: "ca_2" }))).toBe(false);
+    expect(state.seen(item("1", { accountId: "ca_2" }))).toBe(true);
   });
 
   it("a failed write throws and leaves memory as the file is", () => {

@@ -15126,6 +15126,7 @@
   "watch.card.emailNew": "Nieuwe e-mail van {who}",
   "watch.card.following": "Ik laat het je weten als er antwoord komt.",
   "watch.card.lost": "{app} is niet meer verbonden, dus ik kan het niet volgen. Verbind het opnieuw in Apps en ik ga verder.",
+  "watch.card.lostUnknown": "{app} is niet meer verbonden, dus ik kan het niet volgen. Is het in Apps weer verbonden, vraag me dan om het te volgen.",
   "watch.card.noted": "Begrepen. Ik houd er rekening mee.",
   "watch.card.send": "Verstuur",
   "watch.card.later": "Niet nu",

@@ -15664,6 +15664,7 @@
   "watch.card.emailNew": "{who} 님의 새 이메일",
   "watch.card.following": "답장이 오면 알려 드릴게요.",
   "watch.card.lost": "{app} 연결이 끊겨서 지켜볼 수 없어요. 앱에서 다시 연결하면 계속할게요.",
+  "watch.card.lostUnknown": "{app} 연결이 끊겨서 지켜볼 수 없어요. 앱에서 다시 연결한 뒤 지켜봐 달라고 말해 주세요.",
   "watch.card.noted": "알겠어요. 기억해 둘게요.",
   "watch.card.send": "보내기",
   "watch.card.later": "나중에",
