@@ -2938,6 +2938,22 @@ a switch, on by default as moves always lent it; turned off, the move doesn't le
 it. Only when the person turns it on and confirms in main's own dialog may their
 Clouds run commands here; a grant that fails is said on the move's line.
 
+The Git project in a bot's working folder goes along (`server/move-code/`,
+`server/routes/bot-move-code.ts`, `electron/move-code.mjs`), to My Cloud, to a
+server of the person's own and back: the commit and branch it stands on, commits
+no remote has, staged and other edits, and new files. Files Git ignores, `.env`
+files, sign-ins in a remote's address, hooks and the rest of the Git config stay
+behind. The bot works in a checkout of its own there
+(`workspaces/<bot>/moved-projects/<name>`), and the folder it leaves is not
+changed. Back on this computer, its old folder is brought up to date only when it
+is clean, on the same branch and only behind; otherwise the code comes in a
+checkout of its own and the move's line says where. The confirm says whether the
+code goes, or why it stays: no Git project with a commit, a folder other bots
+use, submodules, files that go through a Git filter, a commit with a `.env` file,
+names one kind of computer can't hold, or more than a move carries (500 MB, 20,000
+files). Where the code goes, lending the folder is off unless turned on.
+**Move everything** leaves the code where it is.
+
 The move's journal names the Cloud by its address and, once the session lists
 it, by its id (the person's own Cloud in `clouds[]` at My Cloud's address).
 When My Cloud moves to another provider, the verified session gives it a new
