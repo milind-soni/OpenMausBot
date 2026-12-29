@@ -65,8 +65,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 }).on("close", () => { note("closed"); process.exit(0); });
 `;
 
-async function connected(options: { stopsCalls?: boolean; queues?: boolean; respawn?: string } = {}) {
-  const { stopsCalls = true, queues = false, respawn = "" } = options;
+async function connected(options: { stopsCalls?: boolean; queues?: boolean; respawn?: string; gated?: boolean } = {}) {
+  const { stopsCalls = true, queues = false, respawn = "", gated = true } = options;
   const home = mkdtempSync(join(tmpdir(), "omb-bridge-stop-"));
   homes.push(home);
   const [log, free, later, driver, entry] = ["driver.log", "free", "later", "driver.mjs", "bridge.ts"].map((name) => join(home, name)) as [string, string, string, string, string];
@@ -98,7 +98,7 @@ Date.now = () => clock() + (existsSync(${JSON.stringify(later)}) ? ${CONTROL_ACT
 globalThis.setTimeout = (run, ms, ...rest) => start(run, ms === ${WATCH_EVERY_MS} && run.name === "look" ? 20 : ms, ...rest);
 const { runMcpBridge } = await import(${JSON.stringify(pathToFileURL(resolve("server/mcp-bridge.ts")).href)});
 const pair = { url: ${JSON.stringify(url)}, token: "fixture" };
-runMcpBridge({ command: process.execPath, args: ${JSON.stringify([driver, log, free, ...(queues ? ["queues"] : [])])}, label: "fake", gate: pair, journal: pair, ${stopsCalls ? "stopsCalls: true," : ""} ${respawn} });
+runMcpBridge({ command: process.execPath, args: ${JSON.stringify([driver, log, free, ...(queues ? ["queues"] : [])])}, label: "fake", ${gated ? "gate: pair, journal: pair," : ""} ${stopsCalls ? "stopsCalls: true," : ""} ${respawn} });
 `);
   const bridge = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", entry], { cwd: resolve("."), stdio: "pipe" });
   bridges.push(bridge);
@@ -173,6 +173,20 @@ describe("a call under way", () => {
     await answered(2, CONTROL_CALL_STOPPED);
     await waitForExit(bridge);
     expect(bridge.signalCode).toBeNull();
+    await did("begin long", "cancel 2", "closed");
+  }, 30_000);
+
+  it("takes no waiting call along when the agent leaves a bridge that asks no app", async () => {
+    const { bridge, call, list, did, answered } = await connected({ gated: false });
+    call(2, "long");
+    await did("begin long");
+    call(3, "waits");
+    list(4);
+    await answered(4, "answered");
+    bridge.stdin.end();
+    await answered(3, CONTROL_CALL_WITHDRAWN);
+    await answered(2, CONTROL_CALL_STOPPED);
+    await waitForExit(bridge);
     await did("begin long", "cancel 2", "closed");
   }, 30_000);
 

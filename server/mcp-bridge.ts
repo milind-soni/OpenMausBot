@@ -246,7 +246,7 @@ export function createMcpBridgeInterceptor(
     }
     // The bridge cancels calls itself. Cua Driver before 0.79 ignores a cancel and queues the next call. 0.79.3 gives the
     // cancelled call up; on macOS and Windows its action goes on all the same, and on Windows the next call then acts at the same time.
-    if (frame?.method === "notifications/cancelled") return;
+    if (frame?.method === "notifications/cancelled") return frame.id == null ? undefined : options.answer(JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: { code: -32601, message: "Method not found" } }));
     return afterPing(line, arrivedAt);
   };
 }
@@ -510,7 +510,9 @@ export function runMcpBridge(options: BridgeOptions): void {
   /** The agent is gone or going: nobody waits for its calls any more. */
   const leave = () => {
     leaving.abort();
-    for (const key of calls.keys()) stopCall(key, CONTROL_CALL_STOPPED);
+    const runs = turns.running();
+    for (const key of calls.keys()) if (key !== runs) stopCall(key, CONTROL_CALL_STOPPED);
+    if (runs !== undefined) stopCall(runs, CONTROL_CALL_STOPPED);
   };
 
   /** A new child, past its initialize handshake (the proxy refuses calls before it), or false when it did not come up. */

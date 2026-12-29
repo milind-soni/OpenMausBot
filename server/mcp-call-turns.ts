@@ -25,7 +25,7 @@ export function toolCallOf(line: string): { key: string; id: unknown; meta: unkn
 /** The key of the request this line cancels, if it is a cancel. */
 export function cancelledKey(line: string): string | undefined {
   const frame = parsed(line, "notifications/cancelled");
-  return frameKey(frame) === undefined ? frameKey({ id: frame?.params?.requestId }) : undefined;
+  return frame?.id === undefined ? frameKey({ id: frame?.params?.requestId }) : undefined;
 }
 
 /** Cua Driver 0.79's refusals of a call while the one before it still runs or stops. Nothing of the call was done. */

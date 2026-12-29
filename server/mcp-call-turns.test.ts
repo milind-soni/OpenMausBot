@@ -49,7 +49,7 @@ describe("createCallTurns", () => {
     expect(written).toEqual([call(1), escaped]);
     expect(cancelledKey(cancel(1).replace("notifications/", "notifications\\/"))).toBe(key(1));
     expect(cancelledKey(call(1))).toBeUndefined();
-    expect(cancelledKey(JSON.stringify({ ...JSON.parse(cancel(1)), id: 9 }))).toBeUndefined();
+    for (const id of [9, "9", null]) expect(cancelledKey(JSON.stringify({ ...JSON.parse(cancel(1)), id }))).toBeUndefined();
   });
 
   it("lets every other frame pass a running call", () => {

@@ -491,9 +491,9 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
 
   it("reaches the gate however long the call waited behind another or for a new helper", async () => {
     const { home, entry } = bridgeHome(CRASHES);
-    let answer!: (answer: GateAnswer) => void;
+    let answerLook!: (answer: GateAnswer) => void, answerPress!: (answer: GateAnswer) => void;
     const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry, "", 1_000,
-      [{}, new Promise<GateAnswer>((settle) => { answer = settle; }), { takeSequence: 0 }]);
+      [{}, new Promise<GateAnswer>((settle) => { answerLook = settle; }), { takeSequence: 0 }, new Promise<GateAnswer>((settle) => { answerPress = settle; })]);
     await initialize(1);
     call(2, "crash");
     await reply(2);
@@ -502,7 +502,9 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
     write({ jsonrpc: "2.0", id: 5, method: "ping" });
     await reply(5);
     passTime();
-    answer({ takeSequence: 0 });
+    answerLook({ takeSequence: 0 });
+    expect((await reply(3)).result.content[0].text).toBe("ok");
+    answerPress({ takeSequence: 0 });
     expect((await reply(4)).result.content[0].text).toBe("ok");
     expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=0", "/control?takes="]);
     expect(gate.arrived).toEqual([start, start, start, start]);
