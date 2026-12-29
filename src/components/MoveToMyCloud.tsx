@@ -103,50 +103,54 @@ export function MoveChooser({ onClose }: { onClose: () => void }) {
 }
 
 /** Whether this computer's bots can move to My Cloud now, read again each time the window is back in front. */
-function useBotMoveState(): BotMoveState | null {
+function useBotMoveState(enabled: boolean): BotMoveState | null {
   const [known, setKnown] = useState<BotMoveState | null>(null);
   useEffect(() => {
     const page = bridge();
-    if (!page?.botMoveState) return;
+    if (!enabled || !page?.botMoveState) { setKnown(null); return; }
     let alive = true;
     const read = () => void page.botMoveState!().then((next) => { if (alive) setKnown(next); }, () => { if (alive) setKnown(null); });
     read();
     window.addEventListener("focus", read);
     return () => { alive = false; window.removeEventListener("focus", read); };
-  }, []);
+  }, [enabled]);
   return known;
 }
 
-/** A bot's own "Move to My Cloud", and the one confirm it opens. */
-export function useMoveToMyCloud() {
-  const known = useBotMoveState();
-  const [asked, setAsked] = useState<Bot | null>(null);
-  const changes = useMoveChanges(asked ? [asked.id] : [], asked?.name ?? null);
+function BotMoveConfirm({ asked, onClose }: { asked: Bot; onClose: () => void }) {
+  const changes = useMoveChanges([asked.id], asked.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirm = () => {
     const page = bridge();
-    if (!asked || !page?.moveBots) return;
+    if (!page?.moveBots) return;
     setBusy(true);
     setError(null);
-    void page.moveBots([asked.id], changes.choice ?? undefined).then(() => setAsked(null), (cause: unknown) => setError(ipcErrorText(cause) ?? t("cloudSend.choose.failed"))).finally(() => setBusy(false));
+    void page.moveBots([asked.id], changes.choice ?? undefined).then(onClose, (cause: unknown) => setError(ipcErrorText(cause) ?? t("cloudSend.choose.failed"))).finally(() => setBusy(false));
   };
-  const names = { bot: asked?.name ?? "" };
+  const names = { bot: asked.name };
+  return <ConfirmDialog open tone="neutral" icon={<Cloud size={18} />} title={t("cloudSend.botMove.confirmTitle", names)}
+      body={<span className="flex flex-col gap-2" data-bot-move-confirm="">
+        <span>{t("cloudSend.botMove.goes", names)} {t("cloudSend.botMove.dataStays", names)}</span>
+        {changes.view}
+        {error && <span role="alert" className="text-danger">{error}</span>}
+      </span>}
+      confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={onClose} onConfirm={confirm} />;
+}
+
+/** A bot's own "Move to My Cloud", and the one confirm it opens. */
+export function useMoveToMyCloud(enabled = true) {
+  const known = useBotMoveState(enabled);
+  const [asked, setAsked] = useState<Bot | null>(null);
   const can = (bot: Bot) => Boolean(known?.available && !bot.defaultBot && !bot.movedTo && !known.moving.includes(bot.id));
-  const ask = (bot: Bot) => { setError(null); setAsked(bot); };
+  const ask = (bot: Bot) => setAsked(bot);
   return {
     /** Whether this bot can move to My Cloud now, and the confirm that moves it. `moving`: it is on its way there. */
     can, ask, moving: (bot: Bot) => Boolean(known?.moving.includes(bot.id)),
     items(bot: Bot, item: MenuItem): ReactNode[] {
       return can(bot) ? [item(<Cloud size={16} className="text-ink-secondary" />, t("cloudSend.botMove.menu"), () => ask(bot))] : [];
     },
-    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={<Cloud size={18} />} title={t("cloudSend.botMove.confirmTitle", names)}
-      body={<span className="flex flex-col gap-2" data-bot-move-confirm="">
-        <span>{t("cloudSend.botMove.goes", names)} {t("cloudSend.botMove.dataStays", names)}</span>
-        {changes.view}
-        {error && <span role="alert" className="text-danger">{error}</span>}
-      </span>}
-      confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={() => setAsked(null)} onConfirm={confirm} />,
+    dialog: asked ? <BotMoveConfirm key={asked.id} asked={asked} onClose={() => setAsked(null)} /> : null,
   };
 }
 

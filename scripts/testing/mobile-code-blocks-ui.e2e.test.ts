@@ -7,6 +7,7 @@ import { waitForExit } from "../../server/testing/cleanup.ts";
 import { ensureUiBrowser } from "./control-omb-ui.ts";
 import { fixtureApi, mountPreview, type MountedPreview } from "./preview-fixture.ts";
 import { NOTICES } from "../../src/lib/notices.ts";
+import { NO_SEARCH_ICON } from "../../server/browser/chrome/flags.ts";
 
 const enabled = process.env.OMB_UI_E2E === "1";
 if (!enabled) console.log("skipping mobile code-block UI: set OMB_UI_E2E=1 for isolated browser qualification");
@@ -93,7 +94,7 @@ async function connect(url: string) {
     // the page a fine, hovering pointer on every host. Any touch-emulation call, even one that turns it off, swaps in the
     // host's own pointer again, so the desktop pass below runs before touch emulation is ever touched.
     const mouse = "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2";
-    chrome = spawn(tools.chrome, ["--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--password-store=basic", "--use-mock-keychain", mouse, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
+    chrome = spawn(tools.chrome, ["--headless=new", NO_SEARCH_ICON, "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--password-store=basic", "--use-mock-keychain", mouse, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], {
       env: { PATH: process.env.PATH, HOME: fixture.info.dataDir, USERPROFILE: fixture.info.dataDir, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, stdio: "ignore",
     });
     const portFile = join(profile, "DevToolsActivePort");

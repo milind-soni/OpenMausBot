@@ -82,11 +82,16 @@ with `attach_file` only when it is the result you asked for.
 
 | Provider | Shapes | Resolution | File type |
 | --- | --- | --- | --- |
-| OpenAI | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
-| Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9 | 1K, 2K | - |
-| Gemini, gemini-3.1-flash-image | 1:1, 1:4, 1:8, 2:3, 3:2, 3:4, 4:1, 4:3, 4:5, 5:4, 8:1, 9:16, 16:9, 21:9 | 512, 1K, 2K, 4K | - |
-| Gemini, gemini-3-pro-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K, 2K, 4K | - |
+| OpenAI, GPT Image 2 and later | 1:1, 16:9, 9:16, 3:2, 2:3, 4:3, 3:4, 4:5, 5:4, 21:9, 9:21, 2:1, 1:2, 3:1, 1:3 | 1K, 2K, 4K | png, jpeg, webp |
+| OpenAI, any other model | 1:1, 16:9, 9:16 | - | png, jpeg, webp |
+| Grok (xAI) | 1:1, 3:4, 4:3, 9:16, 16:9, 2:3, 3:2, 1:2, 2:1, 9:19.5, 19.5:9, 9:20, 20:9, 21:9, 5:2 | 1K, 2K | - |
 | Gemini, gemini-2.5-flash-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | fixed at 1K: leave resolution out | - |
+| Gemini, gemini-3-pro-image | 1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, 21:9 | 1K, 2K, 4K | - |
+| Gemini, gemini-3.1-flash-lite-image | the ten above and 1:4, 4:1, 1:8, 8:1 | 1K | - |
+| Gemini, gemini-3.1-flash-image | the ten above and 1:4, 4:1, 1:8, 8:1 | 512, 1K, 2K, 4K | - |
+| Gemini, gemini-nano-banana-2.1 | the ten above and 1:4, 4:1, 1:8, 8:1 | 1K, 2K, 4K | - |
+| Gemini, gemini-nano-banana-3 | the ten above and 1:4, 4:1, 1:8, 8:1 | 1K, 2K, 4K, 8K | - |
+| Gemini, another gemini- model | Google decides | Google decides | - |
 | Gemini, any other model | 1:1, 16:9, 9:16 | - | - |
 | OpenRouter | the model's own catalog | the model's own catalog | the model's own catalog |
 | ModelGo | 1:1, 16:9, 9:16 | - | - |
@@ -103,7 +108,11 @@ catalog cannot be read or omits a field, nothing is refused locally: OpenRouter
 clamps or refuses the value itself.
 
 Both `generate_image` and `edit_image` accept `params.seed` (an integer) and
-`params.quality` (`auto`, `low`, `medium` or `high`) where supported.
+`params.quality` (`auto`, `low`, `medium` or `high`) where supported. xAI takes
+no `high` and Gemini takes no quality; both are refused before a request.
+
+An edit that names no `aspect` keeps the source image's shape on OpenAI,
+Gemini, xAI and OpenRouter.
 Keep `aspect`, `resolution` and `output_format` at the top level. Plain edits
 use models that support reference images. Native OpenAI GPT-Image-2.6 edits
 keep the input shape, so omit `aspect`. Only these edits accept a transparent

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { CustomerBot } from "../../shared/customers";
 import { setLocale } from "@/lib/i18n";
 import { ApiError } from "@/state/api";
-import { activityLine, botProblem, customerAccess, failureWords, refusalWords } from "./customers";
+import { activityLine, botProblem, customerAccess, failureWords, refusalWords, withPlainNames, type ShownCustomers } from "./customers";
 
 beforeEach(() => setLocale("en"));
 
@@ -31,6 +31,18 @@ it("doesn't say that no message came while the first one waits for its answer", 
   expect(line({ lastActivityAt: now - week })).toMatch(/^No messages in 7 days · /);
 });
 
+it("tells bots with one name apart by the start of their IDs, or by all of it where that is the same", () => {
+  const names = (...bots: [id: string, name: string][]) => {
+    const view = { shown: true, customers: [{ id: "north", bots: bots.map(([botId, name]) => bot({ botId, name })) }] } as unknown as ShownCustomers;
+    return (withPlainNames(view) as ShownCustomers).customers[0]!.bots.map((one) => one.name);
+  };
+  const first = "aebe5243-ef5b-4f76-ac7a-cd10548cc010", second = "05828842-dc03-495d-90b3-e9ab4cd17c31";
+  expect(names([first, "Piper"], [second, "Piper"], ["alma", "Alma"])).toEqual(["Piper (aebe5243)", "Piper (05828842)", "Alma"]);
+  expect(names([first, "Piper"], [second, "\u200ePiper"])).toEqual(["Piper (aebe5243)", "Piper (05828842)"]);
+  expect(names([first, "Piper"], [first.replace("c010", "c011"), "Piper"])).toEqual([`Piper (${first})`, `Piper (${first.replace("c010", "c011")})`]);
+  expect(names([first, "Piper"], [second, "Alma"])).toEqual(["Piper", "Alma"]);
+});
+
 describe("why something did not work", () => {
   const refused = (body: Record<string, unknown>) => refusalWords(new ApiError("refused", 409, body));
 
@@ -51,7 +63,7 @@ describe("why something did not work", () => {
 
   it("names what keeps a bot from answering before what its last chat ran into", () => {
     expect(botProblem(on)).toBeNull();
-    expect(botProblem(bot({ lastFailure: "provider_limit" }))).toBe("Last failure: A usage or spending limit was reached.");
+    for (const lastFailure of ["provider_limit", "spend_cap", "usage_limit"]) expect(botProblem(bot({ lastFailure }))).toBe("Last failure: A usage or spending limit was reached.");
     expect(botProblem({ ...held, lastFailure: "timeout" })).toBe("Its keys no longer work. Turning it on makes new ones.");
     expect(botProblem(bot({ state: "hold", blocked: "missing_journal" }))).toBe("Its history is missing on this server. Turning it on starts a new one, with new keys.");
     expect(botProblem(bot({ unavailable: true, lastFailure: "timeout" }))).toBe("Its AI can't answer customers. Choose another model for this bot.");

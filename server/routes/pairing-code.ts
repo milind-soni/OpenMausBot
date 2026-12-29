@@ -52,7 +52,7 @@ export async function createPairingCode(req: IncomingMessage, res: ServerRespons
     credential: opened.credential,
     expiresAt: opened.expiresAt,
     url: base ? `${base}/pair#code=${code}` : null,
-    ...(admin ? { adminUrl: `${admin}/pair#code=${code}` } : {}),
+    ...(admin ? { adminUrl: `${admin}/pair?connect=customers#code=${code}` } : {}),
     inviteUrl: invite,
     serverName, ...(relay ? { relay: relay.status() } : {}), phoneSecrets: deps.phoneSecretsReady(),
     hint: base

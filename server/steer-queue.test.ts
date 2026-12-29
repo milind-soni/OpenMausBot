@@ -76,6 +76,20 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
 }
 
 describe("steer-queue module", () => {
+  it.each([true, false])("does not combine an app and a 20-message Chief batch (app first: %s)", (appFirst) => {
+    const bot = fakeBot(`chief-${appFirst}`, `chief-queue-${appFirst}`, false);
+    const store = fakeStore([bot]), trigger = { kind: "user" as const }, run = vi.fn();
+    const app = () => queueSteeredMessage(bot.id, bot.threadId, "app message", { trigger, fromApp: { slug: "app" } as never });
+    if (appFirst) app();
+    for (let i = 1; i <= 21; i += 1) queueSteeredMessage(bot.id, bot.threadId, `plain ${i}`, { trigger });
+    if (!appFirst) app();
+    for (let i = 0; i < 3; i += 1) drainSteeredMessages(store, run, undefined, () => true);
+    const prompts = run.mock.calls.map(call => call[2]);
+    expect(prompts[appFirst ? 0 : 2]).toBe("app message");
+    expect(prompts[appFirst ? 2 : 1]).toBe("plain 21");
+    expect(prompts[appFirst ? 1 : 0]).toContain("Message 20 of 20:\n\nplain 20");
+  });
+
   it("keeps tagged answers separate from discretionary mentions", () => {
     const bot = fakeBot("mode-bot", "mode-thread", true);
     const store = fakeStore([bot]);
@@ -1124,10 +1138,11 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     if (process.env.PATH) env.PATH = process.env.PATH;
     // Without SystemRoot, winsock fails to initialize in the child.
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
-    child = spawn(process.execPath, ["--import", pathToFileURL(prelude).href, join(SERVER_DIR, "index.ts")], {
+    const clock = pathToFileURL(join(SERVER_DIR, "testing", "movable-clock.mjs")).href;
+    child = spawn(process.execPath, ["--import", clock, "--import", pathToFileURL(prelude).href, join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
       env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     child.stderr!.on("data", (c) => (stderr += c));
 
@@ -1285,6 +1300,8 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
         }
       }, "the hung prompt");
       expect((await api("POST", `/api/bots/${bot.id}/interrupt`)).status).toBe(200);
+      // This engine ignores the stop, so its process is ended five seconds later. They pass at once on the server's clock.
+      child.send(5_000);
 
       await until(async () => {
         const snapshot = await botById(bot.id);

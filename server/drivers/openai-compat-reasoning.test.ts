@@ -63,6 +63,21 @@ describe("reasoning effort on an API key", () => {
     } finally { await instance.dispose(); }
   });
 
+  it("marks OpenAI's small models, and turns their reasoning off for quick work only", async () => {
+    const chats = server([{ id: "gpt-6.2-sol", created: 4 }, { id: "gpt-6-luna", created: 3 }, { id: "gpt-5.6-luna", created: 2 }, { id: "gpt-5.4-mini", created: 1 }]);
+    const instance = await create({ url: "https://llm.example.test/v1", catalog: "openai" });
+    const gateway = await create({ url: "https://llm.example.test/v1" });
+    const quick = (from: ProviderInstance) => from.models.options.filter((option) => option.quick).map((option) => [option.id, option.quick]);
+    try {
+      expect(quick(instance)).toEqual([["gpt-6-luna", { variant: "none" }], ["gpt-5.6-luna", { variant: "none" }]]);
+      expect(quick(gateway), "another server's models").toEqual([]);
+      for (const [model, level] of [["gpt-6-luna", "none"], ["gpt-6-luna", "low"], ["gpt-6-luna", undefined], ["gpt-6.2-sol", "none"]] as const) {
+        expect(await turn(instance, model, level)).toMatchObject({ ok: true });
+      }
+      expect(chats.map((chat) => chat.reasoning_effort)).toEqual(["none", "low", undefined, undefined]);
+    } finally { await instance.dispose(); await gateway.dispose(); }
+  });
+
   it("offers an OpenRouter model the levels only when it says it reasons, and sends OpenRouter's own field", async () => {
     const chats = server([{ id: "acme/thinker", supported_parameters: ["tools", "reasoning"] }, { id: "acme/plain", supported_parameters: ["tools"] }]);
     const instance = await create({ url: "https://openrouter.ai/api/v1" });

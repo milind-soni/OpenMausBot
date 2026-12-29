@@ -4,7 +4,7 @@
 // included token must never reach Boat; the own key always wins.
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "./config.ts";
 
@@ -219,6 +219,22 @@ describe("included Boat computers", () => {
 });
 
 describe("waking a sleeping computer", () => {
+  /** The wait between two polls (2.5 s, or what is left of the budget) passes at once and moves the clock on by its
+   * length; shorter and longer timers are the HTTP client's own. Lists those waits. */
+  function pollsPassAtOnce(): number[] {
+    const start = setTimeout, now = Date.now;
+    const waits: number[] = [];
+    let passed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + passed);
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+      if (ms < 1_000 || ms > 2_500) return start(run, ms, ...args);
+      waits.push(ms);
+      return start(() => { passed += ms; run(); }, 0);
+    }) as typeof setTimeout);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    return waits;
+  }
+
   it("reports a refused resume with the relay's own words instead of waiting out the budget", async () => {
     state = "archived";
     resumeReplies = [{ status: 429, body: { ok: false, type: "sandbox.error", status: 429, code: "limit_reached", message: LIMIT, error: { code: "limit_reached", message: LIMIT, status: 429 } } }];
@@ -232,8 +248,13 @@ describe("waking a sleeping computer", () => {
 
   it("keeps waiting through a conflict, which is a wake already under way", async () => {
     state = "archived";
-    resumeReplies = [{ status: 409, body: { ok: false, code: "conflict", message: "already resuming" } }];
-    await expect(boat.readyBoat({}, botId, 1)).resolves.toBeNull();
+    resumeReplies = [
+      { status: 409, body: { ok: false, code: "conflict", message: "already resuming" } },
+      { status: 202, body: { ok: true } },
+    ];
+    const waits = pollsPassAtOnce();
+    await expect(boat.readyBoat({}, botId)).resolves.toMatchObject({ id: boxId, state: "idle" });
+    expect(waits, "one poll's wait after each resume").toEqual([2_500, 2_500]);
   });
 
   it("retries a server error on the next poll, as Boat asks, and wakes", async () => {
@@ -242,14 +263,17 @@ describe("waking a sleeping computer", () => {
       { status: 503, body: { ok: false, code: "unavailable", message: "Boat is busy" } },
       { status: 202, body: { ok: true } },
     ];
+    const waits = pollsPassAtOnce();
     // Own key here: this is everyone's wake path, not only Cloud Pro's.
     await expect(boat.readyBoat({ box: { token: "box_own" } }, botId)).resolves.toMatchObject({ id: boxId, state: "idle" });
     expect(requests.filter((request) => request.path.endsWith("/resume"))).toHaveLength(2);
-  }, 15_000);
+    expect(waits, "one poll's wait after each resume").toEqual([2_500, 2_500]);
+  });
 
   it("reports the last server error, not a bare timeout, when the wait runs out on it", async () => {
     state = "archived";
     resumeReplies = [{ status: 503, body: { ok: false, code: "unavailable", message: "Boat is busy" } }];
+    pollsPassAtOnce();
     // One poll fits the budget (each request ends with it, so it must leave
     // room for one read and one resume); the next would come after it.
     await expect(boat.readyBoat({ box: { token: "box_own" } }, botId, 2_000)).rejects.toThrow("waking the cloud computer failed: Boat is busy");
@@ -262,14 +286,15 @@ describe("waking a sleeping computer", () => {
       { status: 503, body: { ok: false, code: "unavailable", message: "Boat is busy" } },
       { status: 202, body: { ok: true } },
     ];
+    pollsPassAtOnce();
     // Two polls fit the budget: 503, then an accepted resume that is still
     // waking, with room left for the second poll's requests, which end with
     // the budget too.
-    await expect(boat.readyBoat({ box: { token: "box_own" } }, botId, 4_000)).resolves.toBeNull();
+    await expect(boat.readyBoat({ box: { token: "box_own" } }, botId, 4_900)).resolves.toBeNull();
     // A third poll can start when a timer fires a hair before the deadline;
     // what matters is that the 503 came first and was then forgotten.
     expect(requests.filter((request) => request.path.endsWith("/resume")).length).toBeGreaterThanOrEqual(2);
-  }, 15_000);
+  });
 
   it("never asks the person to fix a key they never pasted when the relay rejects the included token", async () => {
     state = "archived";

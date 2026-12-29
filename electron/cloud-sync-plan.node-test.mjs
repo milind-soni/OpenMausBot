@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ASK_DELETES_AT, groupUploads, planOutputs, planShare } from "./cloud-sync-plan.mjs";
+import { ASK_DELETES_AT, groupTogether, planOutputs, planShare } from "./cloud-sync-plan.mjs";
 import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES } from "./cloud-sync-rules.mjs";
 
 const f = (sha256, size = 1, mtimeMs = 1) => ({ sha256, size, mtimeMs, file: `/pc/${sha256}` });
@@ -64,9 +64,9 @@ test("a bot's work: the person's edit here is kept, and My Cloud's newer version
   assert.equal(planOutputs({ base: map({ "x.md": f("x") }), pc: new Map(), cloud: map({ "x.md": f("x2") }) }).downloads.length, 1);
 });
 
-test("uploads as requests: small files share one up to its bounds, in order; large files and what outgrows the room go alone", () => {
+test("files as requests: small ones share one up to its bounds, in order; large files and what outgrows the room go alone", () => {
   const upload = (path, size) => ({ path, size });
-  const shape = (uploads, room) => groupUploads(uploads, room).map((group) => [group.together, group.uploads.length]);
+  const shape = (uploads, room) => groupTogether(uploads, room).map((group) => [group.together, group.files.length]);
   const many = Array.from({ length: TOGETHER_FILES + 1 }, (_, n) => upload(`${n}`, 1));
   assert.deepEqual(shape(many, 1e9), [[true, TOGETHER_FILES], [true, 1]]);
   const quarters = Array.from({ length: 5 }, (_, n) => upload(`${n}`, TOGETHER_BYTES / 4));
@@ -75,5 +75,5 @@ test("uploads as requests: small files share one up to its bounds, in order; lar
   assert.deepEqual(shape([upload("a", 1), upload("large", TOGETHER_FILE_BYTES + 1), upload("b", 1)], 1e9), [[true, 1], [false, 1], [true, 1]]);
   assert.deepEqual(shape([upload("a", 4), upload("b", 4), upload("c", 4)], 9), [[true, 2], [false, 1]]);
   assert.deepEqual(shape(many, 0), many.map(() => [false, 1]));
-  assert.deepEqual(groupUploads(many, 1e9).flatMap((group) => group.uploads), many);
+  assert.deepEqual(groupTogether(many, 1e9).flatMap((group) => group.files), many);
 });

@@ -253,3 +253,19 @@ describe("a conversation a reloaded page put back on screen unread", () => {
     expect(group.unread).toBe(true);
   });
 });
+
+it("keeps both chats and side threads unread behind the Finder", () => {
+  const post = vi.fn();
+  for (const kind of ["group", "bot"] as const) {
+    const state = {
+      selectedId: "one", activeView: "chat", skillsFinder: {},
+      bots: [{ id: "one", threadId: "main" }], groups: [{ id: "one", threadId: "main" }],
+      forkPanel: { kind, ownerId: "one", threadId: "fork" },
+    } as unknown as AppState;
+    const update = { id: "one", unread: true, tasks: [{ threadId: "main", unread: true }, { threadId: "fork", unread: true }] };
+    if (kind === "bot") markVisibleBotThreadsRead(state, update as unknown as BotAnnouncement, true, post);
+    else markVisibleGroupThreadsRead(state, update as unknown as Group, true, post);
+    expect(update.tasks.map(task => task.unread)).toEqual([true, true]);
+  }
+  expect(post).not.toHaveBeenCalled();
+});

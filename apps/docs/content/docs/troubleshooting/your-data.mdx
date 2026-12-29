@@ -1,9 +1,33 @@
 ---
 title: Your data, backups and logs
-description: Where everything is kept, and how to back it up, move it or read a log.
+description: Where everything is kept, how long it stays, and how to back it up, move it or read a log.
 ---
 
 Your bots, their chats and your settings are kept on your computer. A backup puts all of it in one file, locked with a password.
+
+## How long data is kept
+
+Chats, uploaded files and settings stay until you delete them. MausBot does not remove them after a set number of days.
+
+Deleting a conversation removes its messages and its event log, the record of every step the bot took. An uploaded picture or file goes too, unless another conversation, a bot’s picture, or a routine still uses it. A copy kept so you can compare a document with a later edit goes with that file.
+
+Some things stay after you delete a conversation, inside [the folder with your chats](#find-the-files):
+
+- Files the bot made for you, in `task-workspaces`. The **Library** lists them only while their conversation is there.
+- What the bot’s tools returned, such as the text of a file it read, in `tool-results`.
+- Notes in the bot’s [memory](/docs/bots/memory), except those for that conversation alone.
+
+On your own computer, quit MausBot and delete what you don’t want from the first two folders.
+
+The AI you chose may keep what was sent, under its own terms. [Privacy and security](/docs/security) says who else gets what a bot reads.
+
+In [Advanced mode](/docs/getting-started/how-it-works#simple-and-advanced), **Clear attachments** in **Settings** → **Data** removes stored pictures and files older than 10 minutes. The messages stay, without them. Bot pictures, the sidebar banner and files a routine uses stay.
+
+A backup you made keeps a copy until you delete that file. Restoring a backup leaves the previous data in `.backups` until you remove it.
+
+On a server from the installer, an update copies the data first and keeps that copy until the next update. The daily backup, once you have set it up, keeps the last seven copies. [Data and backups](/docs/self-hosting/data-and-backups) has the commands.
+
+On MausBot Cloud, backups run every day and are kept for as many days as the plan card says. When a plan ends, [your files are kept](/docs/cloud/set-up#change-or-cancel-your-plan) for as many days as it says, then deleted.
 
 ## Back up everything
 
@@ -100,7 +124,7 @@ Open **Settings** → **This app** → **Logs and diagnostics**, and press **Ope
 
 - `server.log` says what MausBot did and what went wrong. This is the one support asks for.
 - `updater.log` is about updates.
-- `desktop-crashes.log` is about crashes of the app.
+- `desktop-crashes.log` records crashes and pauses of two seconds or more while the desktop app is in focus. A `main-stall` entry shows how long the app stopped responding, how much CPU time it used and whether it was syncing files.
 
 My Cloud’s logs aren’t on your computer. MausBot Cloud support can read them: say what went wrong and when.
 

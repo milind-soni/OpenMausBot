@@ -14,6 +14,11 @@ import { PagesStore } from "./store.ts";
 /** How often live published pages' folders are checked for changes. */
 const LIVE_EVERY_MS = 15_000;
 
+/** Why a bot off a Team Cloud may not change or take down a page. Security: a page's id is in its public link, so where
+ * several people ask the bots, another bot's page is not theirs to touch; one person's own bots work on each other's. */
+export const anotherBotsPage = (page: { botId: string }, botId: string, severalPeople: boolean): string | null =>
+  severalPeople && page.botId !== botId ? "Another bot published this page. Only that bot can change it or take it down." : null;
+
 /** Pages bots publish to a link: the bot tools' internal routes, the card's Unpublish, the desktop's sign-in message, and
  * the chat's page cards, which show a published page and its link. */
 export function createPublishedPages(options: {
@@ -39,6 +44,8 @@ export function createPublishedPages(options: {
   const store = new PagesStore(options.dataDir);
   const files = new PublishedPageFiles(join(options.dataDir, "owner-pages"));
   const links = createOwnerPageLinks({ files, ownerPage: (pageId) => store.get(pageId)?.visibility === "owner", ...(options.pageOrigin ? { pageOrigin: options.pageOrigin } : {}) });
+  // A page a phone opened outlives the pairing in the browser that holds its cookie, so each removed phone is remembered.
+  const removedPhones = new Set<string>();
   const client = createPagesClient({ access: () => pagesAccess(options.cloudHome), notOffered: () => pagesNotOffered(options.cloudHome),
     selfHosted: options.selfHosted === true,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
@@ -66,8 +73,10 @@ export function createPublishedPages(options: {
   return {
     store, files, publisher, internal: createPagesInternalRoutes(publisher),
     routes: createPublishedPageRoutes(publisher, appPages, {
-      servePage: links.servePage, openUrl: links.openUrl, ownerOnly: (pageId) => store.get(pageId)?.visibility === "owner", ...(options.sessionLive ? { sessionLive: options.sessionLive } : {}) }),
+      servePage: links.servePage, openUrl: links.openUrl, ownerOnly: (pageId) => store.get(pageId)?.visibility === "owner", phonePaired: (id) => !removedPhones.has(id),
+      ...(options.sessionLive ? { sessionLive: options.sessionLive } : {}) }),
     serveFile: (req: IncomingMessage, res: ServerResponse, path: string, method: string) => links.serve(req, res, path, method),
+    phoneRemoved: (deviceId: string) => { removedPhones.add(deviceId); },
     receive: applyIncludedPagesMessage,
     /** publish_page's card as the page itself, inline; null when it can't be shown so (the caller posts the link). */
     show: (args: Parameters<ChatApps["showPublishedPage"]>[0]) => apps?.chat.showPublishedPage(args) ?? null,

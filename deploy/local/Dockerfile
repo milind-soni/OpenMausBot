@@ -3,4 +3,17 @@ FROM ${BASE_IMAGE}
 USER root
 ARG ENGINES="@anthropic-ai/claude-code @openai/codex"
 RUN if [ -n "$ENGINES" ]; then npm install -g $ENGINES; fi
+# BOT_BROWSER=brave installs Brave and starts bots on it; Settings can still switch back.
+ARG BOT_BROWSER=""
+RUN case "$BOT_BROWSER" in \
+       "") ;; \
+       brave) grep -rqs OMB_BOT_BROWSER /app/dist-server \
+           || { echo "This base image is from before Brave could be chosen: build a newer one and name it in OMB_BASE_IMAGE" >&2; exit 1; }; \
+         curl -fsSLo /usr/share/keyrings/brave-browser-archive-keyring.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg \
+         && echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" > /etc/apt/sources.list.d/brave-browser-release.list \
+         && apt-get update && apt-get install -y --no-install-recommends brave-browser && rm -rf /var/lib/apt/lists/* \
+         && test -x /opt/brave.com/brave/brave ;; \
+       *) echo "BOT_BROWSER takes brave or nothing, not $BOT_BROWSER" >&2; exit 1 ;; \
+     esac
+ENV OMB_BOT_BROWSER=$BOT_BROWSER
 USER maus

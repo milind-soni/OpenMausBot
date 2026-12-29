@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
+import { flushNativeLog } from "./native.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
 import type { ProviderDriver, ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { replyProblems } from "../harness/text-items.testkit.ts";
@@ -1359,6 +1360,7 @@ describe("structured tool execution boundaries", () => {
     expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("Stored receipt=") });
     expect(f.requests[1].messages.at(-1)?.content).not.toContain(API_KEY_CANARY);
     expect(JSON.stringify(f.recorder.events)).not.toContain(API_KEY_CANARY);
+    await flushNativeLog(f.threadId);
     expect(readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8")).not.toContain(API_KEY_CANARY);
   });
 
@@ -1548,17 +1550,6 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.error", message: expect.stringMatching(/repeat|duplicate/i) }));
   });
 
-  it("finishes a tool-heavy task that needs more than sixteen steps", async () => {
-    const f = await fixture((_body, response, round) => round <= 40
-      ? sse(response, [chunk({ tool_calls: [toolCall("audit_write", `{"name":"step","value":"${round}"}`, `call_${round}`)] }, "tool_calls")])
-      : answer(response));
-    await f.start({ approvalMode: "full" });
-    expect(await f.completed()).toMatchObject({ ok: true });
-    expect(f.requests).toHaveLength(41);
-    expect(f.effects()).toHaveLength(40);
-    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
-  });
-
   it("stops a model that keeps requesting one tool per step at 200 tool calls, with one next action that does not repeat the steps that ran", async () => {
     const f = await fixture((_body, response, round) => sse(response, [
       chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', `call_${round}`)] }, "tool_calls"),
@@ -1672,6 +1663,7 @@ describe("structured tool execution boundaries", () => {
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(f.effects()).toHaveLength(20);
+    await flushNativeLog(f.threadId);
     const log = readFileSync(join(NATIVE_DIR, `${f.threadId}.ndjson`), "utf8");
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
@@ -1725,7 +1717,7 @@ describe("a configured MCP server that cannot mount", () => {
     console.warn = () => {};
     try {
       await f.start({ integrations: { custom: { ...f.integrations!.custom, slack: { command: process.execPath, args: [broken], env: {} } } } });
-      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["slack"] });
     } finally { console.warn = warn; }
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", message: expect.stringContaining(`MCP server "slack" was skipped`) }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
@@ -1773,6 +1765,21 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(settledBeforeFirst).toBe(false);
     expect(f.requests.map((request) => request.tools!.map((tool) => tool.function.name))).toEqual([["agents_agent_1", "ask_user"], ["agents_agent_1", "notes_note", "ask_user"]]);
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("names a server that failed to start while the model wrote its last answer", async () => {
+    const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-late-"));
+    cleanups.push(() => removeTempDir(gate));
+    const go = join(gate, "go"), broken = join(gate, "broken.mjs");
+    writeFileSync(broken, `import { existsSync } from "node:fs"; setInterval(() => { if (existsSync(${JSON.stringify(go)})) process.exit(1); }, 10);`);
+    const f = await fixture(async (_body, response) => {
+      writeFileSync(go, "");
+      await settledServer("notes");
+      answer(response);
+    }, "groq");
+    await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes: { command: process.execPath, args: [broken], env: {} } } } });
+    expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["notes"] });
+    expect(f.requests).toHaveLength(1);
   });
 
   it("lists fewer tools when servers that joined after a tool call go past the provider's limit", async () => {

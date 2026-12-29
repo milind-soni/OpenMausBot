@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { CursorConfigureOptions, SettingSource, StoredSdkCredentials } from "@cursor/sdk";
 import { readStdioLines } from "../../stdio-lines.ts";
+import { followParent } from "../follow-parent.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
@@ -54,15 +55,6 @@ function toolSelection(params: Record<string, any>): GrokBuildToolSelection {
   const names = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;
   const tools = names(meta.tools), disallowedTools = names(meta.disallowedTools);
   return { ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}) };
-}
-
-/** Follow the spawning server down; on Windows ppid does not change after the parent exits. */
-function watchParent(): void {
-  const parent = process.ppid;
-  setInterval(() => {
-    if (process.ppid !== parent) process.exit(0);
-    try { process.kill(parent, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") process.exit(0); }
-  }, 1_000).unref();
 }
 
 async function login(sdk: SdkModule, directory: string | undefined): Promise<void> {
@@ -172,7 +164,7 @@ async function main(): Promise<void> {
   });
   // Keys reach this process only through `authenticate`; one in the environment would reach every shell command too.
   for (const name of KEY_ENV) delete process.env[name];
-  watchParent();
+  followParent();
   const sdk = loadSdk(values["sdk-dir"], values["sdk-module"]);
   if (positionals[0] === "login") {
     await login(sdk, process.env.OMB_GROK_BUILD_DIR);

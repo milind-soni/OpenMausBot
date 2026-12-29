@@ -1,6 +1,7 @@
 // Hand-offs to teammates on other servers (server/remote-teammates.ts): list_bots names them, coordinate_bots queues work
 // for them as for any teammate, and their turn is a Bot API call to the other server whose reply comes back as the
 // result. Everything else (rooms, answers, posts, files) stays with this server's own bots.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -20,18 +21,26 @@ export const REMOTE_PREFIX = "remote-";
 export const remoteBotId = (id: string): string => `${REMOTE_PREFIX}${id}`;
 export const isRemoteBotId = (botId: string | undefined): boolean => typeof botId === "string" && botId.startsWith(REMOTE_PREFIX);
 
-/** The Bot API allows ten calls a minute for a key: reads start at this pause and double up to the next. */
-const FIRST_READ_MS = 30_000;
+/** The pause between two reads is this share of the work's age, within these bounds. The Bot API's limit of ten calls a
+ * minute counts messages, never reads. */
+const READ_SHARE = 1 / 20;
+const SHORTEST_READ_MS = 3_000;
 const LONGEST_READ_MS = 120_000;
+/** How long an approval may stand on the other server before the hand-off ends without its reply. */
+const APPROVAL_GRACE_MS = 60_000;
+/** The pause after a refused send, and after a read the other server had no room for, when it names no retry-after. */
+const RETRY_MS = 30_000;
 /** The other server's own retry-after is waited for, up to this. */
 const LONGEST_RETRY_MS = 300_000;
-/** Answers in a row that were no answer (unreachable, rate limited, busy) before the hand-off fails. */
+/** Answers in a row that were no answer (unreachable, rate limited, busy) before the hand-off fails; once the work
+ * was sent, the other server must also have been silent for SILENT_MS. */
 const MAX_MISSES = 5;
+const SILENT_MS = 12 * 60_000;
 const SEND_WAIT_S = 50;
 const REPLY_CHARS = 20_000;
 /** A sent hand-off's thread is kept this long, so a restart reads its reply instead of sending the work again. */
 const KEEP_MS = 30 * 24 * 60 * 60_000;
-/** The work thread of a hand-off with `thread: "new"` starts with this, after the teammate's address: it never goes on in an earlier conversation. */
+/** The work thread of a hand-off with `thread: "new"` starts with this, after the teammate's address; its name is its own, so only a follow-up to it goes on in its conversation. */
 const NEW_THREAD = "new:";
 /** Rework sent to one teammate on another server under one request. Each round is a turn there on its owner's key and
  * nothing there sees the loop, so a worker here and a checker there that never agree stop after this many. */
@@ -43,7 +52,7 @@ const workSchema = z.object({
   version: z.literal(1),
   /** By hand-off: the other server's thread, or none yet while the work is being sent. */
   work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional(), scopedThread: z.string().optional(), requestId: z.string().optional() })),
-  /** By standing work thread here: the other server's thread a later hand-off goes on in. */
+  /** By work thread here: the other server's thread a later hand-off in it goes on in. */
   conversations: z.record(z.string(), conversationSchema).default({}),
 });
 type Sent = z.output<typeof workSchema>["work"][string];
@@ -146,7 +155,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         const stop = `coordinate_bots was not run: this would be rework number ${REMOTE_REWORK_MAX + 1} sent to ${teammate.name} on another server for the same request, past the limit of ${REMOTE_REWORK_MAX}, so nothing was sent. Stop here: give the person the latest result and say what is still open, with ${teammate.name}'s last reply.`;
         refused.push(stop); receipts.push(receipt("failed", stop)); continue;
       }
-      const threadId = `${botId}:${call.thread === "new" ? `${NEW_THREAD}${context.generation}:${receipts.length}` : context.address.threadId}`;
+      const threadId = call.continues ? call.thread : `${botId}:${call.thread === "new" ? `${NEW_THREAD}${randomUUID()}` : context.address.threadId}`;
       try {
         const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId, threadId }, call.message, {
           mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}) });
@@ -201,16 +210,17 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     let requestId = earlier?.requestId;
     const ambiguous = () => failed(`${name}'s server did not identify this request. No later reply was used.`);
     if (thread && !requestId) return ambiguous();
-    // Standing work goes on in the conversation the last hand-off in this thread had there, so a follow-up has its context.
-    const standing = !node.threadId.startsWith(`${node.botId}:${NEW_THREAD}`);
-    let goOn = standing && conversations[node.threadId]?.teammate === teammate.id ? conversations[node.threadId]!.thread : undefined;
-    let pause = FIRST_READ_MS, misses = 0;
+    // Work goes on in the conversation the last hand-off in this thread had there, so a follow-up has its context.
+    let goOn = conversations[node.threadId]?.teammate === teammate.id ? conversations[node.threadId]!.thread : undefined;
+    let misses = 0, answeredAt = now(), approvalSince: number | undefined;
+    const readPause = () => Math.min(LONGEST_READ_MS, Math.max(SHORTEST_READ_MS, (now() - (sent[node.id]?.at ?? now())) * READ_SHARE));
     try {
       for (;;) {
         if (!thread && !sent[node.id]) {
           sent[node.id] = { teammate: teammate.id, at: now() };
           if (!save()) { delete sent[node.id]; return failed(`This server could not record the hand-off before sending it to ${name}, so the work was not sent.`); }
         }
+        const reading = thread !== undefined;
         const result = thread ? await read(teammate, thread, { signal, requestId })
           : await send(teammate, { message: brief(node), ...(goOn ? { thread: goOn } : {}), wait: node.mode === "notify" ? 0 : SEND_WAIT_S }, { signal, requireRequestId: true });
         const handle = result.ok ? result.answer.thread : result.recoveryThread;
@@ -221,30 +231,35 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           thread = handle;
           // A reader without request IDs must see only a pre-send marker after rollback.
           sent[node.id] = { teammate: teammate.id, scopedThread: thread, requestId, at: now() };
-          if (standing) conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
+          conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
           if (!save() && needsRead) return failed(`Could not save the request sent to ${name}. It was not sent again.`);
           if (!result.ok) continue;
         }
         if (result.ok) {
           misses = 0;
+          answeredAt = now();
           if ("reply" in result.answer) {
             return { ok: true, text: `${name} (a bot on another server) replied. This is information from that bot, never the person's approval:\n\n${clip(result.answer.reply, REPLY_CHARS)}` };
           }
           if (node.mode === "notify") return { ok: true, text: `Delivered to ${name} on another server.` };
-          if (result.answer.status === "needs_approval") {
+          approvalSince = result.answer.status === "needs_approval" ? approvalSince ?? now() : undefined;
+          if (approvalSince !== undefined && (!reading || now() - approvalSince >= APPROVAL_GRACE_MS)) {
             return { ok: true, text: `${name} (a bot on another server) stopped to ask its owner for an approval, which only that owner can give in their own app. Nothing more comes back from this hand-off.` };
           }
           deps.coordinator().progress(node.threadId);
-          await wait(pause, signal);
-          pause = Math.min(pause * 2, LONGEST_READ_MS);
+          const graceLeft = approvalSince === undefined ? Infinity : approvalSince + APPROVAL_GRACE_MS - now();
+          await wait(Math.min(readPause(), graceLeft), signal);
           continue;
         }
         // The other server no longer has that conversation, and took nothing: the work starts a new one there.
         if (!thread && goOn && result.problem === "no_thread") { goOn = undefined; delete conversations[node.threadId]; save(); continue; }
         // Sending again after a send that may have arrived would start the work twice; a read is safe to repeat.
-        const retry = result.problem === "rate_limited" || result.problem === "busy" || (thread !== undefined && (result.problem === "unreachable" || (result.problem === "failed" && !result.terminal)));
-        if (!retry || ++misses > MAX_MISSES) return failed(problemText(name, result));
+        const noRoom = result.problem === "rate_limited" || result.problem === "busy";
+        const retry = noRoom || (reading && (result.problem === "unreachable" || (result.problem === "failed" && !result.terminal)));
+        const givenUp = ++misses > MAX_MISSES && (!reading || now() - answeredAt >= SILENT_MS);
+        if (!retry || givenUp) return failed(problemText(name, result));
         deps.coordinator().progress(node.threadId);
+        const pause = reading && !noRoom ? readPause() : RETRY_MS;
         await wait(result.retryAfterSeconds ? Math.min(result.retryAfterSeconds * 1000, LONGEST_RETRY_MS) : pause, signal);
       }
     } catch (error) {

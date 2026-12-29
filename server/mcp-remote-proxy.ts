@@ -20,8 +20,10 @@ import {
   MAX_REMOTE_MCP_BYTES,
   McpHttpError,
   McpRpcError,
+  McpSessionExpiredError,
   REMOTE_MCP_CONFIG_ENV,
   RemoteMcpClient,
+  SERVER_UNREACHED,
   plainHttpProxyFetch,
   remoteMcpSpec,
 } from "./mcp-http.ts";
@@ -31,6 +33,7 @@ import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { readPrivateConfig } from "./mcp-private-config.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { APP_EXTENSION_KEY } from "../shared/app.ts";
@@ -51,9 +54,15 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, send the message again: "
-  + "OpenMausBot refreshes sign-ins when a message starts. If it still fails, open Plugins → MCP servers and sign in to it again, "
-  + "or check its header values.";
+const CREDENTIALS_REFUSED = "This MCP server refused its credentials (HTTP 401). If it uses a sign-in, open Plugins → MCP servers "
+  + "and sign in to it again; otherwise check its header values there.";
+const SESSION_RECONNECTED = "This MCP server closed the session (HTTP 404). A new session is open, but this request was not retried "
+  + "automatically because it may already have run. Check its result before repeating it.";
+const SESSION_NOT_RECONNECTED = "This MCP server closed the session (HTTP 404), and a new session could not be opened. This request was "
+  + "not retried automatically because it may already have run.";
+const SESSION_CREDENTIALS_REFUSED = "This MCP server closed the session (HTTP 404) and then refused the new session's credentials "
+  + "(HTTP 401). This request was not retried automatically because it may already have run. Check its result before repeating it. "
+  + "If it uses a sign-in, open Plugins → MCP servers and sign in to it again; otherwise check its header values there.";
 
 /** A refusal of our own: its words carry nothing remote, so they are relayed. */
 class Refusal extends Error {
@@ -77,7 +86,7 @@ function privateSettings(): Record<string, string | undefined> {
   const raw = process.env[key];
   delete process.env[key];
   try {
-    const value: unknown = JSON.parse(raw ?? "");
+    const value = readPrivateConfig(raw);
     if (isRecord(value) && Object.entries(value).every(([name, setting]) => SETTINGS.includes(name) && typeof setting === "string")) {
       return value as Record<string, string>;
     }
@@ -397,9 +406,12 @@ async function handle(message: Json): Promise<void> {
     let reason = "Remote MCP request failed";
     if (failure instanceof Refusal) { code = failure.code; reason = failure.message; }
     else if (failure instanceof McpRpcError) { code = failure.code ?? -32603; reason = remoteErrorText(failure.detail); }
+    else if (failure instanceof McpSessionExpiredError && !signal.aborted) {
+      reason = failure.recoveryError?.status === 401 ? SESSION_CREDENTIALS_REFUSED : failure.reconnected ? SESSION_RECONNECTED : SESSION_NOT_RECONNECTED;
+    }
     else if (failure instanceof McpHttpError && failure.status === 401) reason = CREDENTIALS_REFUSED;
     else if (failure instanceof McpHttpError && failure.kind === "status" && !signal.aborted) reason = remoteStatusText(failure.status, failure.responseDetail);
-    else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = "Could not reach this MCP server. Check its URL and that it is online.";
+    else if (failure instanceof McpHttpError && failure.kind === "network" && failure.message === "request failed" && !signal.aborted) reason = SERVER_UNREACHED;
     else if (failure instanceof McpHttpError && failure.kind === "protocol" && !signal.aborted) reason = remoteErrorText(failure.message);
     else if (signal.aborted) { code = -32800; reason = "MCP request cancelled"; }
     if (!(failure instanceof Refusal) && !signal.aborted) process.stderr.write(`mcp-remote-proxy: ${message.method} failed: ${reason}\n`);

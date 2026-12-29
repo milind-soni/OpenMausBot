@@ -2,7 +2,8 @@
 // sidebar by its switch, and still holding a Chief's tools once another bot is the Chief. The fake engine holds its turn
 // open so this test can start the agents server that turn was handed and call create_bot the way the engine would.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
@@ -91,6 +92,21 @@ it("makes MausBot a new install's first bot, never deleted, hidden by its switch
     await fixture.close();
   }
 }, 120_000);
+
+it("greets a new install in its welcome.json's words, and follows up in them", async () => {
+  const words = { en: { intro: ["Hi from Acme.", "Pick a model above."], followup: { none: "Choose Connect above." } }, id: { intro: ["Halo dari Acme."] } };
+  const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+    (_config, dataDir) => writeFileSync(join(dataDir, "welcome.json"), JSON.stringify(words)));
+  const api = async (path: string, init?: RequestInit) => (await fetch(`${fixture.info.url}${path}`, { ...init, signal: AbortSignal.timeout(10_000) })).json() as any;
+  try {
+    const [maus] = (await api("/api/bots")).bots;
+    expect(maus.messages).toMatchObject([{ role: "bot", helperIntro: true, helperWords: words, text: "Hi from Acme. Pick a model above." }]);
+    const { message } = await api(`/api/bots/${maus.id}/helper-followup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ai: "none" }) });
+    expect(message).toMatchObject({ role: "bot", kind: "text", text: "Choose Connect above." });
+  } finally {
+    await fixture.close();
+  }
+}, 60_000);
 
 it("lets MausBot read the unread notifications and mark finished work read, not once sign-in members share the workspace, and gives no other bot the tools", async () => {
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang" });

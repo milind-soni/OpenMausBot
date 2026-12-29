@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -28,7 +29,7 @@ let scout: Bot, pilot: Bot;
 
 const bots = async (token: string) => (await team.as(token, "GET", "/api/bots")).body.bots as Bot[];
 const mainChat = async (token: string) => (await bots(token)).find((bot) => bot.id === scout.id)!.tasks.find((task) => task.threadId === scout.mainThreadId)!;
-const messages = async (token: string, threadId: string) => (await team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as unknown[];
+const messages = async (token: string, threadId: string) => (await team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as object[];
 const idle = async (token: string) => (await bots(token)).every((bot) => bot.activity !== "working" && !bot.busy);
 async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000): Promise<void> {
   const end = Date.now() + timeoutMs;
@@ -44,6 +45,7 @@ async function turn(token: string, text: string) {
   const sent = await team.as(token, "POST", `/api/bots/${scout.id}/messages`, { text, threadId: scout.mainThreadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => await idle(token) && (await messages(token, scout.mainThreadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")));
+  expect(failedTurns((await messages(token, scout.mainThreadId)).slice(before))).toEqual([]);
 }
 /** One person's live stream: every frame it was sent. */
 async function listen(token: string) {
@@ -65,7 +67,7 @@ async function listen(token: string) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", alone: true, engine: ENGINE } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -122,6 +124,52 @@ it("a person's read of the Shared chat reaches their own streams only", async ()
     await cleos.close();
   }
 }, hostTimeout(90_000));
+
+it("a list of conversations is read for the person who asked alone, and refused as each of them would be", async () => {
+  const privateChat = async (token: string, title: string) => {
+    const opened = await team.as(token, "POST", `/api/bots/${scout.id}/tasks`, { title });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const threadId = opened.body.task.threadId as string;
+    const sent = await team.as(token, "POST", `/api/bots/${scout.id}/messages`, { text: `${title}?`, threadId });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+    await until(async () => (await unreadOf(token)).includes(threadId));
+    return threadId;
+  };
+  const unreadOf = async (token: string) => (await bots(token)).find((bot) => bot.id === scout.id)!.tasks.filter((task) => task.unread).map((task) => task.threadId);
+  await turn(owner, "Anything for the two of you?");
+  const adas = await privateChat(ada, "Ada's list"), cleos = await privateChat(cleo, "Cleo's list");
+  const read = (token: string, body: object) => team.as(token, "POST", `/api/bots/${scout.id}/read`, body);
+
+  for (const threadId of [cleos, "no-such-conversation"]) {
+    const alone = await read(ada, { threadId });
+    const listed = await read(ada, { threadId: scout.mainThreadId, threadIds: [scout.mainThreadId, adas, threadId] });
+    expect(alone.status).toBe(404);
+    expect({ status: listed.status, body: listed.body }, "the list says no more than the one request").toEqual({ status: alone.status, body: alone.body });
+  }
+  expect((await unreadOf(ada)).toSorted(), "a refused list reads nothing").toEqual([scout.mainThreadId, adas].toSorted());
+
+  const done = await read(ada, { threadId: scout.mainThreadId, threadIds: [scout.mainThreadId, adas] });
+  expect(done.status, JSON.stringify(done.body)).toBe(200);
+  expect(done.body.read).toBe(2);
+  expect(await unreadOf(ada)).toEqual([]);
+  expect((await unreadOf(cleo)).toSorted(), "Cleo's own marks stay").toEqual([scout.mainThreadId, cleos].toSorted());
+
+  await turn(owner, "One more for everybody.");
+  const shared = await privateChat(ada, "For the team");
+  expect((await team.as(ada, "POST", `/api/bots/${scout.id}/tasks/${shared}/share`, { with: "team" })).status).toBe(200);
+  const adasStream = await listen(ada), cleosStream = await listen(cleo);
+  try {
+    expect((await read(ada, { threadId: shared, threadIds: [shared, scout.mainThreadId] })).status).toBe(200);
+    await until(() => adasStream.frames().some((frame) => frame.kind === "bot"), 10_000);
+    await settle();
+    expect(adasStream.frames().filter((frame) => frame.kind === "bot"), "one frame for the whole list").toHaveLength(1);
+    expect(cleosStream.frames().filter((frame) => frame.kind === "bot")).toEqual([]);
+    expect(await unreadOf(ada)).toEqual([]);
+  } finally {
+    await adasStream.close();
+    await cleosStream.close();
+  }
+}, hostTimeout(120_000));
 
 it("reading a notification of the Shared chat is each person's own, and only their streams hear it", async () => {
   const feed = async (token: string) => ((await team.as(token, "GET", "/api/notifications")).body.notifications as Note[])

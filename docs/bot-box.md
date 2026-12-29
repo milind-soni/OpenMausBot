@@ -255,7 +255,9 @@ drops whatever credential header the client sent, adds the real key, and forward
 (the base URL the server had, or the provider's default); the box cannot choose the upstream. A URL MCP server's
 headers ride the same way (`server/bot-box/broker-mcp.ts`): the turn's server list carries
 `http://127.0.0.1:18080/b/<token>/mcp-<name>` with no headers, and that token is kept for the conversation's later
-turns while the servers are the same, so a long-lived engine process keeps its MCP sessions. A URL server the engine
+turns while the servers are the same, so a long-lived engine process keeps its MCP sessions. For a server someone signed
+in to, that grant leads to the harness (`/api/internal/signed-in/mcp/…`, `server/signed-in-mcp.ts`), which adds the sign-in
+to each request and renews it while a turn runs. A URL server the engine
 reports as failed when it started gets the conversation a new token on its next turn, so the engine starts again and
 reconnects; the chat says the server didn't connect and that it connects again on the next message. A request for the grant
 itself goes to the upstream exactly as it was given (a server at `/mcp` is reached at `/mcp`, never `/mcp/`, which a
@@ -274,7 +276,7 @@ Connected apps (Composio) were already behind the harness
 
 A key whose CLI takes no base URL from the environment (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, MiniMax, Kimi, Grok Build's `CURSOR_API_KEY`, Factory,
 Cline, OpenCode, OpenRouter's own variable) stays raw in that box, and the report names it under `broker.unbrokered`,
-so the gap is visible. The Grok Build engine process itself gets no key in its environment: the driver removes
+so the gap is visible. So does a key saved for one of a person's command tool servers: that server gets it as saved. The Grok Build engine process itself gets no key in its environment: the driver removes
 `CURSOR_API_KEY`, `GROK_BUILD_API_KEY` and `CURSOR_AUTH_TOKEN` and hands the key over only in ACP `authenticate`, and a
 signed-in key's file is in the data folder, outside the box. The self-check adds six broker checks (29 in all): the key is nowhere in the box's environment
 or files, the base URL is the broker, a call with the token reaches the upstream with the real key, a wrong token is

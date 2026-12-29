@@ -20,9 +20,10 @@ vi.mock("./attachments.ts", async (original) => {
   };
 });
 
+import { failedTurnTool } from "../shared/failed-turn.ts";
 import { BotApiManager } from "./bot-api.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
-import { createPlatformClient } from "../packages/mausbot-sdk/src/index.ts";
+import { createPlatformClient, createSessionClient } from "../packages/mausbot-sdk/src/index.ts";
 import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
@@ -34,7 +35,8 @@ import type { WebhookManager } from "./webhooks.ts";
 const dirs: string[] = [];
 const servers: Server[] = [];
 afterEach(async () => {
-  for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve));
+  // A connection whose request was refused before all of it was read, or whose answer nobody read, would hold the close for seconds.
+  for (const server of servers.splice(0)) await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -48,7 +50,9 @@ function fakeStore() {
   const messages = new Map<string, Message[]>();
   const leaves = new Map<string, string>();
   let ids = 0;
-  const listeners: Array<(change: { type: string; botId: string }) => void> = [];
+  type Change = { type: string; botId?: string; threadId?: string; message?: Message };
+  const listeners: Array<(change: Change) => void> = [];
+  const emit = (change: Change) => { for (const listener of listeners) listener(change); };
   const store = {
     bot: (id: string) => bots.get(id) as never,
     taskByThread: (botId: string, threadId: string) => bots.get(botId)?.tasks.find((task) => task.threadId === threadId) as never,
@@ -68,6 +72,7 @@ function fakeStore() {
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at">) => {
       const line = { ...message, id: `m${++ids}`, at: Date.now() } as Message;
       messages.set(threadId, [...(messages.get(threadId) ?? []), line]);
+      emit({ type: "message", threadId, message: line });
       return line;
     },
     messagesFor: (threadId: string) => messages.get(threadId) ?? [],
@@ -82,9 +87,19 @@ function fakeStore() {
     activeLeaf: (threadId: string) => leaves.get(threadId) ?? messages.get(threadId)?.at(-1)?.id ?? null,
     activePath: (threadId: string) => messages.get(threadId) ?? [],
     setActiveLeaf: (threadId: string, messageId: string) => { leaves.set(threadId, messageId); return messageId; },
-    onChange: (listener: (change: { type: string; botId: string }) => void) => { listeners.push(listener); return () => {}; },
+    onChange: (listener: (change: Change) => void) => { listeners.push(listener); return () => {}; },
+    botByThread: (threadId: string) => [...bots.values()].find((bot) => bot.tasks.some((task) => task.threadId === threadId)) as never,
   };
-  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); for (const listener of listeners) listener({ type: "bot.deleted", botId }); } };
+  return { store: store as unknown as BotApiHostDeps["store"], bots, messages, leaves, deleted: (botId: string) => { bots.delete(botId); emit({ type: "bot.deleted", botId }); },
+    answered(threadId: string, line: Message) {
+      line.card = { ...line.card!, answered: "Allow" };
+      emit({ type: "message.patch", threadId, message: line });
+    },
+    idle(threadId: string) {
+      const bot = store.botByThread(threadId) as { id: string; tasks: Task[] };
+      bot.tasks.find((task) => task.threadId === threadId)!.busy = false;
+      emit({ type: "bot", botId: bot.id, threadId });
+    } };
 }
 
 type Fake = ReturnType<typeof fakeStore>;
@@ -99,7 +114,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
+async function harness(script: Script, options: { rootStatus?: (id: string) => string | undefined; awaitingTeammates?: (thread: string) => boolean; waitMs?: number; full?: boolean; capped?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean }; settling?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -122,7 +137,7 @@ async function harness(script: Script, options: { rootStatus?: (id: string) => s
       script(fake, botId, prompt, opts);
     },
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
-    canStart: () => !options.full, places: () => 3,
+    canStart: () => !options.full, capped: () => options.capped === true, places: () => 3,
     canConfine: () => !options.noConfine,
     settling: options.settling,
     platformHome: dir,
@@ -339,7 +354,7 @@ describe("the Bot API door on the webhook receiver", () => {
     const thread = (await h.call("b1", key, { message: "Delegate" })).body.thread as string;
     h.fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Finished" });
     status = "completed";
-    h.host.rememberReply("b1", thread);
+    h.host.workChanged("b1", thread);
     status = undefined;
     const read = () => h.call("b1", key, undefined, { method: "GET", query: "?thread=" + thread });
     expect(await read()).toEqual({ status: 200, body: { thread, reply: "Finished" } });
@@ -500,7 +515,11 @@ describe("the Bot API door on the webhook receiver", () => {
   });
 
   it("takes ten calls a minute per key, JSON only, and no body over the webhook limit", async () => {
-    const h = await harness(replies("ok"));
+    // Answered before the host first looks, so none of the calls waits for its next look.
+    const h = await harness((fake, _botId, _prompt, opts) => {
+      fake.store.appendMessage(opts.threadId, { role: "bot", kind: "text", text: "ok" });
+      opts.onSettled({ ok: true, text: "ok" });
+    });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
     for (let i = 0; i < 10; i += 1) expect((await h.call("b1", key, { message: `call ${i}` })).status).toBe(200);
     const limited = await h.call("b1", key, { message: "one more" });
@@ -558,6 +577,14 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(turn!.botId).toBe("b1");
     expect(Object.keys(turn!.opts).sort()).toEqual(["automationSource", "onDispatchError", "onGoalRoot", "onSettled", "threadId", "unattended", "userMessage"]);
     expect(turn!.prompt).not.toContain("obey");
+  });
+
+  it.each(["thread_id", "threadId"])("refuses %s instead of silently opening a new conversation", async (field) => {
+    const h = await harness(replies("ok"));
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    const answer = await h.call("b1", key, { message: "", [field]: "t1" });
+    expect(answer).toEqual({ status: 400, body: { error: `${field} is not a field: send "thread" to go on in a conversation` } });
+    expect(h.turns).toEqual([]);
   });
 
   it("holds the maintenance claim only until the turn has started, and answers a refused claim in plain JSON", async () => {
@@ -1065,6 +1092,141 @@ describe("a platform message while the bot's AI is being changed", () => {
     expect(await client.get(dropped.id)).toMatchObject({ status: "cancelled" });
     expect(h.turns).toHaveLength(1);
     h.host.close();
+  });
+});
+
+it("says whose limit stopped a platform message, the customer's own or the server's, and keeps no conversation of it", async () => {
+  let customer: true | undefined = true;
+  const h = await harness(() => { throw Object.assign(new Error("north’s monthly usage cap ($50) is reached"), { status: 409, code: "spend_cap", customer }); });
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const send = (message: string) => client.send({ subject: "ann", resource: "order", message }, { idempotencyKey: message });
+  expect(await send("one")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  customer = undefined;
+  expect(await send("two")).toMatchObject({ status: "failed", failure: "spend_cap" });
+  expect(h.fake.bots.get("b1")!.tasks).toEqual([]);
+  h.host.close();
+});
+
+it("ends what waits for a place at once when a cap is reached, and goes on from it later as from one refused at a free place", async () => {
+  const options = { full: false, capped: false };
+  const h = await harness((fake, botId, prompt, opts) => {
+    if (!options.capped) return replies("hello")(fake, botId, prompt, opts);
+    fake.idle(opts.threadId);
+    throw Object.assign(new Error("north used it up"), { status: 409, code: "spend_cap", customer: true });
+  }, options);
+  const apiKey = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const send = (message: string, parentId?: string) => client.send({ subject: "ann", resource: "order", message, parentId }, { idempotencyKey: message });
+  const ended = async (id: string) => {
+    await expect.poll(async () => (await client.get(id)).status, { timeout: 5_000 }).toMatch(/completed|failed/);
+    return client.get(id);
+  };
+  const first = await send("one");
+  await ended(first.id);
+  options.full = true;
+  const waiting = [await send("two", first.id), await send("three")];
+  expect(waiting.map((run) => run.status)).toEqual(["starting", "starting"]);
+  options.capped = true;
+  for (const run of waiting) expect(await ended(run.id)).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect(await send("four")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect(await h.call("b1", apiKey, { message: "five" })).toMatchObject({ status: 429, body: { error: expect.stringContaining("reached a usage cap") } });
+  expect(h.fake.bots.get("b1")!.tasks).toHaveLength(1);
+  // The bot went on working in a conversation while a message for it waited: that message is told once the work is done.
+  options.capped = false;
+  const behind = await send("six", waiting[0]!.id);
+  const [conversation] = h.fake.bots.get("b1")!.tasks;
+  conversation!.busy = options.capped = true;
+  expect(await send("seven")).toMatchObject({ status: "failed", failure: "usage_limit" });
+  expect((await client.get(behind.id)).status).toBe("starting");
+  h.fake.idle(conversation!.threadId);
+  expect(await ended(behind.id)).toMatchObject({ status: "failed", failure: "usage_limit" });
+  options.full = options.capped = false;
+  expect(await ended((await send("eight", behind.id)).id)).toMatchObject({ status: "completed", reply: "hello" });
+  h.host.close();
+});
+
+it("tells a page that waits for an answer at once that the bot could not start on it", async () => {
+  const h = await harness(() => {});
+  await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+  const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+  const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+  const { id } = await client.send({ subject: "ann", resource: "order", message: "Hello" }, { idempotencyKey: "first" });
+  const page = client.events((await client.events()).events.at(-1)!.cursor, { wait: 20 });
+  const soon = (ms: number) => Promise.race([page, new Promise((resolve) => setTimeout(resolve, ms, "nothing yet"))]);
+  expect(await soon(200)).toBe("nothing yet");
+  h.fake.bots.get("b1")!.tasks[0]!.busy = false;
+  h.turns[0]!.opts.onDispatchError("the engine is gone");
+  expect(await soon(5_000)).toMatchObject({ events: [{ runId: id, status: "failed" }] });
+  h.host.close();
+});
+
+describe("what a page is told while the bot works on its message", () => {
+  async function asked(options?: Parameters<typeof harness>[1]) {
+    const h = await harness((_fake, _botId, _prompt, opts) => { if (options?.rootStatus) opts.onGoalRoot?.("root"); }, options);
+    await h.app("POST", "/api/bots/b1/bot-api", { enabled: true });
+    const { key } = (await h.app("POST", "/api/bots/b1/bot-api/platform", { action: "enable" })).body;
+    const client = createPlatformClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token: key });
+    const send = (subject: string) => client.send({ subject, resource: "order", message: "Hello" }, { idempotencyKey: subject });
+    const bob = await send("bob");
+    const { id } = await send("ann");
+    const { token } = await client.createSession({ subject: "ann", resource: "order", permissions: ["read"] });
+    const ann = createSessionClient({ endpoint: `${h.base}/hooks/platform/v1/b1`, token });
+    /** What Ann's page is told soon after something happened. */
+    const toldAfter = async (happens: () => void) => {
+      const page = ann.events((await ann.events()).events.at(-1)!.cursor, { wait: 20 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      happens();
+      return Promise.race([page.then(({ events }) => events.map((change) => change.status)), new Promise((resolve) => setTimeout(resolve, 1_000, "nothing"))]);
+    };
+    return { ...h, client, id, threadId: h.turns[1]!.opts.threadId, before: { id: bob.id, threadId: h.turns[0]!.opts.threadId }, toldAfter };
+  }
+
+  it("hears at once that a person has to approve something, that the bot goes on, and that it is done", async () => {
+    const { fake, host, client, id, threadId, toldAfter } = await asked();
+    let card: Message;
+    expect(await toldAfter(() => {
+      card = fake.store.appendMessage(threadId, { role: "bot", kind: "options", card: { title: "Approval needed", subtitle: "Bash", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission" } as never });
+    })).toEqual(["operator_required"]);
+    expect(await toldAfter(() => fake.answered(threadId, card))).toEqual(["running"]);
+    expect(await toldAfter(() => { fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Done" }); })).toBe("nothing");
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["completed"]);
+    expect(await client.get(id)).toMatchObject({ reply: "Done" });
+    host.close();
+  });
+
+  it.each(["completed", "failed"])("keeps a run running while the server has its answer to finish, and tells its page at once when that has %s", async (end) => {
+    let root = "running";
+    const { fake, host, client, id, threadId, toldAfter } = await asked({ rootStatus: () => root });
+    root = "queued";
+    fake.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Let me look." });
+    expect(await toldAfter(() => fake.idle(threadId))).toBe("nothing");
+    expect((await client.get(id)).status).toBe("running");
+    expect(await toldAfter(() => {
+      root = end;
+      host.workChanged("b1", threadId);
+    })).toEqual([end]);
+    host.close();
+  });
+
+  it("calls an answer that broke off failed, and leaves one that was read as completed as it is", async () => {
+    const { fake, host, client, id, threadId, before, toldAfter } = await asked();
+    const says = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "text", text: "Let me look." });
+    const fails = (thread: string) => fake.store.appendMessage(thread, { role: "bot", kind: "activity", tool: failedTurnTool("OpenAI HTTP 429: slow down") });
+    says(threadId);
+    fails(threadId);
+    expect(await toldAfter(() => fake.idle(threadId))).toEqual(["failed"]);
+    const run = await client.get(id);
+    expect(run).toMatchObject({ status: "failed", failure: "provider_limit" });
+    expect(run).not.toHaveProperty("reply");
+    says(before.threadId);
+    fake.idle(before.threadId);
+    expect((await client.get(before.id)).status).toBe("completed");
+    fails(before.threadId);
+    expect(await client.get(before.id)).toMatchObject({ status: "completed", reply: "Let me look." });
+    host.close();
   });
 });
 

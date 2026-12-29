@@ -308,6 +308,7 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     people,
     personApps,
     personMcp,
+    memberActive: (person: string) => Boolean(rosterEntry(person)),
     link,
     turnPerson,
     nameOf,
@@ -516,6 +517,15 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
         if (own) out[name] = own;
       }
       return out;
+    },
+
+    /** The sign-in a turn uses for a URL server (the conversation's latest turn when none is named): the team's, or a
+     * member's own (`person`) for a server each person connects, in a turn that acts for them. Null without one. */
+    turnMcpOAuth(threadId: string, generation: string | undefined, name: string, url: string): { oauth: McpOAuthManager; person: string | null } | null {
+      const own = personMcp().includes(name), person = own ? turnPerson(threadId, generation) : null;
+      if (own && !person) return null;
+      const oauth = person ? people.oauth(person) : deps.mcpOAuth;
+      return oauth.authState(name, url) === "signed-in" ? { oauth, person } : null;
     },
 
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */

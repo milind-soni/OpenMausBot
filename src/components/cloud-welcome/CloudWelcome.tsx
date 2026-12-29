@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Minus } from "lucide-react";
 import { useCloudSendNotice } from "@/components/CloudSendStrip";
 import { countedList } from "@/lib/cloud-send";
+import { GoalPicker } from "../onboarding/GoalPicker";
+import { aiReadyForChat } from "../onboarding/FirstAiScreen";
 import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { track } from "@/lib/analytics";
 import { teamPeoplePage } from "@/lib/app-links";
@@ -176,6 +178,18 @@ export function CloudWelcome() {
     dispatch({ type: "select", id: bot.id });
     reopenCloudIntent(true);
   };
+
+  const provider = state.instances.find(aiReadyForChat);
+  if (!team && view !== "bring" && provider && !record?.firstTurnAt && !hintSeen(record, CLOUD_WELCOME_DONE)) {
+    return <main data-cloud-welcome="goals" className="min-w-0 flex-1 overflow-y-auto bg-app">
+      <WindowDragStrip />
+      <GoalPicker instance={provider} onSkip={sayHi} onStarted={(id) => {
+        end("done");
+        dispatch({ type: "showChat" });
+        dispatch({ type: "select", id });
+      }} />
+    </main>;
+  }
 
   let content;
   if (view === "bring" && asking) content = null;

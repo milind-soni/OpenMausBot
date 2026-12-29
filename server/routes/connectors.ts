@@ -4,6 +4,7 @@ import type * as Composio from "../composio.ts";
 import type { AppConfig } from "../config.ts";
 import { isGithubSignInCard } from "../host/github-sign-in-cards.ts";
 import { isMcpSignInCard } from "../host/mcp-sign-in-cards.ts";
+import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { userError } from "../user-errors.ts";
@@ -42,6 +43,15 @@ export interface ConnectorRouteDeps {
   patchMessage(threadId: string, messageId: string, patch: Partial<WireMessage>): void;
   maybeResumeConnectors(threadId: string, resumeKey: string): boolean;
   releaseCardNode(threadId: string, messageId: string, reason: string): void;
+}
+
+function changedByAnswer(cardWhenAsked: ConnectorCardData, now: ConnectorCardData | undefined, answer: Pick<ConnectorCardData, "status" | "error">): ConnectorCardData | null {
+  if (!now || now.dismissed || now.superseded || now.alias !== cardWhenAsked.alias) return null;
+  if (now.stopped && !cardWhenAsked.stopped) return null;
+  const connectedMeanwhile = now.status === "connected" && cardWhenAsked.status !== "connected";
+  if (connectedMeanwhile && answer.status !== "connected") return null;
+  if (now.status === answer.status && now.error === answer.error) return null;
+  return { ...now, status: answer.status, error: answer.error };
 }
 
 export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
@@ -112,7 +122,8 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
     if (!m) return PASS;
     const body = method === "POST" ? await readBody(req) : {};
     const threadId = String(method === "GET" ? url.searchParams.get("threadId") ?? "" : body.threadId ?? "");
-    const message = deps.connectorMessage(m[1]!, threadId, m[2]!);
+    const botId = m[1]!;
+    const message = deps.connectorMessage(botId, threadId, m[2]!);
     if (!message?.connector) return json(res, 404, { error: "no such connection request" });
     if (isGithubSignInCard(message)) {
       res.setHeader("Cache-Control", "no-store");
@@ -125,13 +136,15 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       return json(res, answer.status, answer.body);
     }
     const connector = message.connector;
+    const cardNow = () => deps.connectorMessage(botId, threadId, message.id)?.connector;
     // Members reach authorize for an MCP server's Sign in card; connecting an app stays an admin's.
     if (m[3] === "authorize" && !auth.scopes.includes("admin")) return json(res, 403, userError("serverError.auth.lacksScope", { scope: "admin" }));
     if (m[3] === "authorize" && method === "POST") {
       const refused = deps.appRefusal(connector.slug);
       if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
       const alias = composio.normalizeAccountAlias(typeof body.alias === "string" ? body.alias : undefined) ?? connector.alias;
-      deps.patchMessage(threadId, message.id, { connector: { ...connector, alias, status: "authorizing", error: undefined, dismissed: false } });
+      const authorizing: ConnectorCardData = { ...connector, alias, status: "authorizing", error: undefined, dismissed: false };
+      deps.patchMessage(threadId, message.id, { connector: authorizing });
       try {
         const started = await composio.authorizeService(cfg, connector.slug, alias);
         deps.routineHoldsConnections("added");
@@ -139,9 +152,8 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
         return json(res, 200, started);
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        deps.patchMessage(threadId, message.id, {
-          connector: { ...connector, status: "failed", error: detail.slice(0, 180) },
-        });
+        const failed = changedByAnswer(authorizing, cardNow(), { status: "failed", error: detail.slice(0, 180) });
+        if (failed) deps.patchMessage(threadId, message.id, { connector: { ...failed, alias: connector.alias, dismissed: connector.dismissed } });
         throw error;
       }
     }
@@ -157,16 +169,17 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
         status: account?.status ?? "not_connected",
       } : service;
       const failed = /failed|expired|revoked|error/i.test(state?.status ?? "");
-      const next = {
-        ...connector,
-        status: state?.connected ? ("connected" as const) : failed ? ("failed" as const) : ("authorizing" as const),
+      const now = cardNow();
+      const next = changedByAnswer(connector, now, {
+        status: state?.connected ? "connected" : failed ? "failed" : "authorizing",
         error: failed ? `Connection ${state?.status ?? "failed"}` : undefined,
-      };
-      deps.patchMessage(threadId, message.id, { connector: next });
+      });
+      if (next) deps.patchMessage(threadId, message.id, { connector: next });
       if (state?.connected) {
         deps.maybeResumeConnectors(threadId, connector.resumeKey);
         deps.connectCardSettle.card(connector.slug, connector.alias);
       }
+      if (now && now.alias !== connector.alias) return json(res, 200, { connected: now.status === "connected", pending: now.status === "authorizing", status: now.status });
       return json(res, 200, { connected: Boolean(state?.connected), pending: Boolean(state?.pending), status: state?.status });
     }
     if (m[3] === "resume" && method === "POST") {

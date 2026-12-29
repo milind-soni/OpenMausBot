@@ -11,6 +11,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { audienceHome } from "./engine-homes/layout.ts";
 import { claudeProjectSlug } from "./engine-homes/migrate.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { filesHolding } from "./testing/file-scan.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -50,13 +51,14 @@ const shellLog = () => readFileSync(join(team.home, "shell.jsonl"), "utf8").trim
 const messages = async (token: string, threadId: string) => (await team.as(token, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as Array<{ role: string; kind?: string; text?: string }>;
 const idle = async (token: string) => ((await team.as(token, "GET", "/api/bots")).body.bots as Array<{ activity?: string; busy?: boolean }>)
   .every((entry) => entry.activity !== "working" && !entry.busy);
-async function turn(token: string, threadId: string, text: string): Promise<Dump> {
+async function turn(token: string, threadId: string, text: string, failure?: RegExp): Promise<Dump> {
   rmSync(join(team.home, "dump.json"), { force: true });
   const before = (await messages(token, threadId)).length;
   const sent = await team.as(token, "POST", `/api/bots/${bot.id}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && (await messages(token, threadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await messages(token, threadId)).slice(before))).toEqual(failure ? [expect.stringMatching(failure)] : []);
   return dumpOf(team.home);
 }
 const newThread = async (token: string, title: string) => {
@@ -162,7 +164,7 @@ it.runIf(posix)("Bob's own subscription at its limit holds nobody else's Claude,
   const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
   writeFileSync(join(bobHome, "limited.json"), JSON.stringify({ status: "rejected", rateLimitType: "seven_day", resetsAt }));
   try {
-    await turn(bob, bobThread, "One more thing.");
+    await turn(bob, bobThread, "One more thing.", /weekly limit is used up/);
     expect(JSON.stringify(await messages(bob, bobThread)), "Bob hears of his own limit").toMatch(/limit/i);
     const holds = join(dataDir, "limit-holds.json");
     expect(existsSync(holds) ? readFileSync(holds, "utf8") : "", "no hold on the team's Claude").not.toContain("claude");

@@ -4,7 +4,7 @@ const spawnSync = vi.hoisted(() => vi.fn((file: string) => ({ status: 0, stdout:
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawnSync }));
 
 import { CHROME_FOR_TESTING_VERSION, chromeForTestingExecutable, chromeForTestingPin } from "./install.ts";
-import { chromeHost, chromePolicyManaged, installedGoogleChrome, installedMicrosoftEdge, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
+import { chromeHost, chromePolicyManaged, installedBrave, installedGoogleChrome, installedMicrosoftEdge, isHeadlessShell, registryData, resolveChromePlan, type ChromeHost } from "./resolve.ts";
 
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
@@ -184,5 +184,22 @@ describe("which Chrome the bots' browser runs", () => {
     }
     expect(spawnSync).toHaveBeenCalledTimes(2);
     expect(spawnSync.mock.calls.map((call) => call[0])).toEqual(["reg", "reg"]);
+  });
+});
+
+describe("finding Brave", () => {
+  it.each([
+    ["darwin", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", {}],
+    ["linux", "/opt/brave.com/brave/brave", {}],
+    ["linux", "/opt/brave-bin/brave", {}],
+    ["win32", "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", { ProgramFiles: "C:\\Program Files" }],
+  ] as const)("finds the one installed on %s at %s, which the automatic choice never uses", (platform, path, env) => {
+    const machine = host(platform, [path, MAC_CHROME, "/opt/google/chrome/chrome"], { env });
+    expect(installedBrave(machine)).toBe(path);
+    expect(resolveChromePlan(machine, managed)).not.toMatchObject({ chrome: { path } });
+  });
+
+  it("finds none where it is not installed", () => {
+    expect(installedBrave(host("darwin", [MAC_CHROME]))).toBeNull();
   });
 });

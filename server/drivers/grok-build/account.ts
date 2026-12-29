@@ -6,7 +6,7 @@ import type { ModelCatalog } from "../../contracts.ts";
 export const GROK_BUILD_API_URL = "https://api.cursor.com";
 
 export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: "error" }) =>
-  Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+  Promise<{ ok: boolean; status: number; text(): Promise<string>; body?: ReadableStream<Uint8Array> | null }>;
 
 const TIMEOUT_MS = 10_000;
 
@@ -59,13 +59,35 @@ async function json(fetchImpl: AccountFetch, url: string, init: { method?: "GET"
   } catch {
     throw new GrokBuildAccountError(0, "Grok Build could not be reached.");
   }
-  const text = await response.text().catch(() => "");
+  const text = await readBoundedText(response).catch(() => "");
   if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`, errorCode(text));
   try {
     return JSON.parse(text) as unknown;
   } catch {
     throw new GrokBuildAccountError(response.status, "Grok Build sent an answer that could not be read.");
   }
+}
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+/** The body as text, stopped at the byte limit and cancelled after it: a hostile endpoint cannot OOM the server with one reply. */
+async function readBoundedText(response: Awaited<ReturnType<AccountFetch>>): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) throw new Error("response too large");
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let out = "", bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BODY_BYTES) { await reader.cancel().catch(() => {}); throw new Error("response too large"); }
+    out += decoder.decode(value, { stream: true });
+  }
+  return out + decoder.decode();
 }
 
 function record(value: unknown): Record<string, unknown> | null {

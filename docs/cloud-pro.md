@@ -1325,14 +1325,14 @@ provider outage. So on a Cloud home (`server/engine-memory.ts`):
   server is -800 and Caddy -900, so the health check is the last to go, and
   the root supervisor that restarts them is -1000, never picked. When memory
   runs out the kernel takes a bot's process, never the workspace.
-- **OpenCode, omp and Grok Build reach OpenMausBot's own tools over HTTP.**
+- **OpenCode, omp, Grok Build and GitHub Copilot reach OpenMausBot's own tools over HTTP.**
   The agents, browser, computer, Data, Email and phone servers are endpoints of
   this server (`/api/internal/mcp-http/<name>`, `server/routes/own-mcp-http.ts`)
   with the turn's capability in the Authorization header, instead of a Node
   proxy process each (about 20–30 MB PSS and 7 threads apiece, all counted
-  against the pids limit) in every session. Grok Build gets this in each session
-  whose `initialize` answer says `mcpCapabilities.http` (its engine process
-  always says so); otherwise it keeps the stdio proxies. In the bot box the engine reaches the endpoint the way its proxies
+  against the pids limit) in every session. Grok Build and GitHub Copilot get this in
+  each session whose `initialize` answer says `mcpCapabilities.http` (their engine
+  processes always say so); otherwise they keep the stdio proxies. In the bot box the engine reaches the endpoint the way its proxies
   did, through the box's bridge to the harness gate. A server behind a tool
   selection keeps its stdio gate; the person's own servers and the connected
   apps' connector are unchanged. `OMB_OWN_MCP_HTTP=0` puts every engine back on
@@ -2700,6 +2700,16 @@ of each per kind, replaced, any older than 35 days dropped with the next save, s
 the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses
 still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
 only the Admin), so they have no card.
+
+**Desktop suggestions** use the same Cloud eligibility rules as the missed runs line. A personal chat can show
+**Compare plans** under its newest result when a scheduled, recurring automation finished successfully in the
+last 24 hours and its bot can run away from this computer. A separate suggestion can appear after pairing a
+phone with this computer. Each appears once per local app profile, with at least 14 days between them.
+Turning off **Promotional messages** hides both. Neither sends a message, calls a model or starts a checkout.
+
+If you open plans from chat and keep the dialog open until your Cloud is ready, you can review moving that
+bot and its routines to My Cloud. Nothing moves until you confirm. If you close the dialog, use the bot’s
+**Move to My Cloud** menu item when ready.
 
 **Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
 counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud

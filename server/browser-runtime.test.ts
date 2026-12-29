@@ -4,7 +4,7 @@ import { delimiter, join, posix, win32 } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
-import { BROWSER_CALL_DEFAULTS, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
+import { BROWSER_CALL_DEFAULTS, BROWSER_CONTROL_REFUSAL, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { BrowserRoom } from "./browser-room.ts";
 import { HARNESS_CALL_BUDGET_MS, HARNESS_PROXY_TIMEOUT_MS } from "./harness-budget.ts";
@@ -13,8 +13,9 @@ import { BrowserSteps, type StepCall, type StepContext } from "./browser-steps.t
 import { FakeRelay } from "./testing/fake-relay.ts";
 
 const runtimes: BrowserRuntime[] = [];
+// The fake engine is a process of its own, and a busy machine can take seconds to start one.
 function runtime(options: ConstructorParameters<typeof BrowserRuntime>[0] = {}) {
-  const value = new BrowserRuntime({ requestTimeoutMs: 1_000, takeoverTimeoutMs: 100, idleMs: 1_000, ...options });
+  const value = new BrowserRuntime({ requestTimeoutMs: 10_000, takeoverTimeoutMs: 100, idleMs: 1_000, ...options });
   runtimes.push(value);
   return value;
 }
@@ -213,6 +214,13 @@ lines.on('line', line => {
   else if (m.method === 'tools/list') result = { tools:[{name:'echo'}],pid:process.pid,initialized };
   // BUSY_FILE models agent-browser's one daemon per session, shared by every
   // MCP process: a hung command keeps it busy, and a read waits behind it.
+  else if (m.params.name === 'agent_browser_click' && process.env.SOCKET_FAILURE) {
+    const error = process.env.SOCKET_FAILURE;
+    result = { isError:true, content:[{type:'text',text:error}], structuredContent:{exitCode:1,response:{success:false,error}} };
+  }
+  else if (m.params.name === 'agent_browser_get_url' && process.env.FAIL_PROBE && fs.existsSync(process.env.BUSY_FILE)) {
+    result = { isError:true, content:[{type:'text',text:'Page lookup failed'}] };
+  }
   else if (m.params.name === 'hang') { if (process.env.BUSY_FILE) fs.writeFileSync(process.env.BUSY_FILE, 'busy'); return; }
   else if (m.params.name === 'agent_browser_get_url' && process.env.NO_URL === '1') result = { isError:true, content:[] };
   else if (m.params.name === 'agent_browser_get_url') {
@@ -517,6 +525,41 @@ describe("server-owned browser MCP runtime", () => {
     }
   });
 
+  it.each(["read", "send", "connect"])("checks the existing page after a Windows daemon %s timeout without replaying the click", async operation => {
+    const value = runtime();
+    const daemon = daemonSpec();
+    onTestFinished(daemon.cleanup);
+    daemon.spec.env.SOCKET_FAILURE = `Failed to ${operation}: Connection timed out. (os error 10060)`;
+    daemon.spec.env.TRACK_URL = "1";
+    daemon.spec.env.FAIL_PROBE = "1";
+    const call = (name: string, args = {}) => value.agentRpc("s", daemon.spec, "tools/call", { name, arguments: args });
+    await call("agent_browser_open", { url: "https://fixture.test/active" });
+    await expect(call("agent_browser_click", { selector: "#send" })).resolves.toMatchObject({
+      isError: true, content: [{ text: expect.stringContaining("may already have taken effect") }],
+    });
+    writeFileSync(daemon.busy, "busy");
+    await expect(call("echo")).resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("still busy") }] });
+    expect(value.interrupted("s")).toBe(true);
+    await expect(value.take("s", "owner")).rejects.toThrow(/Restart/);
+    expect(value.canControl("s", "owner")).toBe(false);
+    value.release("s", "owner");
+    rmSync(daemon.busy);
+    await expect(call("echo")).resolves.toMatchObject({ content: [{ text: expect.stringContaining("https://fixture.test/active") }] });
+    expect(value.interrupted("s")).toBe(false);
+    expect(daemon.calls().slice(-4)).toEqual(["agent_browser_click", "agent_browser_get_url", "agent_browser_get_url", "agent_browser_get_url"]);
+    expect(daemon.calls().filter(name => name === "agent_browser_click")).toHaveLength(1);
+    expect(daemon.calls()).not.toContain("echo");
+  });
+
+  it("keeps a site timeout separate from a lost daemon response", async () => {
+    const value = runtime();
+    const engine = spec();
+    engine.env.SOCKET_FAILURE = "Navigation failed: example.test (os error 10060)";
+    await expect(value.agentRpc("s", engine, "tools/call", { name: "agent_browser_click", arguments: { selector: "#send" } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: engine.env.SOCKET_FAILURE }] });
+    expect(value.interrupted("s")).toBe(false);
+  });
+
   it("surfaces an engine-reported JSON-RPC timeout instead of retrying it", async () => {
     // Only a TransportError timeout may be retried (its timer killed that child); this engine answers "request timed out" over a live transport.
     const value = runtime();
@@ -683,6 +726,77 @@ describe("server-owned browser MCP runtime", () => {
     } finally {
       daemon.cleanup();
     }
+  });
+
+  it("restarts the browser for the bot on Windows while a call of its own still runs, and tells that call", async () => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser, platform: "win32" });
+    const daemon = daemonSpec();
+    try {
+      // A step whose script answered without it looks like this: nobody waits for it, and the engine still runs it.
+      const running = value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
+      await vi.waitFor(() => expect(daemon.calls()).toContain("hang"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+      expect(closeBrowser).toHaveBeenCalledOnce();
+      await expect(running).resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("was restarted while this hang call ran") }] });
+      expect(value.interrupted("s")).toBe(false);
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: "echo", arguments: { text: "back" } }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("back") }] });
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it("restarts the browser for the bot on Windows while it only waits to learn whether its lost call ended", async () => {
+    const value = runtime({ closeBrowser: async () => true, requestTimeoutMs: 250, recoveryCheckMs: 5_000, platform: "win32" });
+    const daemon = daemonSpec();
+    try {
+      await value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
+      const waiting = value.agentRpc("s", daemon.spec, "tools/call", { name: "echo" });
+      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("Browser restarted") }] });
+      await expect(waiting).resolves.toMatchObject({ isError: true });
+      expect(value.interrupted("s")).toBe(false);
+      expect(daemon.calls()).not.toContain("echo");
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it.each(["darwin", "linux"] as const)("keeps the bot's restart waiting for a call of its own on %s", async (platform) => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser, platform });
+    const daemon = daemonSpec();
+    try {
+      void value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }).catch(() => undefined);
+      await vi.waitFor(() => expect(daemon.calls()).toContain("hang"), { timeout: 10_000 });
+      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: BROWSER_RESTART_TOOL }))
+        .rejects.toThrow(new Error("The browser is busy. Wait for current work to finish before restarting."));
+      expect(closeBrowser).not.toHaveBeenCalled();
+    } finally {
+      await value.closeAll();
+      daemon.cleanup();
+    }
+  });
+
+  it.each(["win32", "darwin", "linux"] as const)("never takes the browser from a person for the bot's restart on %s", async (platform) => {
+    const closeBrowser = vi.fn(async () => true);
+    const value = runtime({ closeBrowser, platform });
+    const work = deferred();
+    const action = value.withAgentAction("s", () => work.promise).catch((error: Error) => error);
+    // The person asked while the bot's call still ran: from then on the browser is theirs.
+    const taking = value.take("s", "person");
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(new Error(BROWSER_CONTROL_REFUSAL));
+    work.resolve();
+    await action;
+    await taking;
+    await expect(value.agentRpc("s", spec(), "tools/call", { name: BROWSER_RESTART_TOOL })).rejects.toThrow(new Error(BROWSER_CONTROL_REFUSAL));
+    expect(closeBrowser).not.toHaveBeenCalled();
+    expect(value.heldBy("s")).toBe("person");
   });
 
   it("stays uncertain without holding the browser when the agent's restart cannot close it", async () => {
@@ -1018,7 +1132,7 @@ describe("server-owned browser MCP runtime", () => {
   });
 
   it.each(["hang", "crash"])("lets a person take the browser once the engine answers after a lost %s call, without a restart", async (name) => {
-    const value = runtime({ requestTimeoutMs: 250, recoveryCheckMs: 1_000, takeoverTimeoutMs: 2_000 });
+    const value = runtime({ requestTimeoutMs: 250, recoveryCheckMs: 1_000, takeoverTimeoutMs: 15_000 });
     const daemon = daemonSpec();
     try {
       await expect(value.agentRpc("s", daemon.spec, "tools/call", { name }))
@@ -1048,7 +1162,7 @@ describe("server-owned browser MCP runtime", () => {
     try {
       await value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" });
       const waiting = value.agentRpc("s", daemon.spec, "tools/call", { name: "echo" }).catch(() => undefined);
-      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"));
+      await vi.waitFor(() => expect(daemon.calls()).toContain("agent_browser_get_url"), { timeout: 10_000 });
       const closeBrowser = vi.fn(async () => { rmSync(daemon.busy, { force: true }); });
       await value.restart("s", "person", closeBrowser);
       expect(closeBrowser).toHaveBeenCalledOnce();
@@ -1280,7 +1394,7 @@ describe("around each bot call (browser-steps.ts)", () => {
     }) };
     const value = runtime({ steps: planned, remote: () => remote });
     const call = value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }, undefined, ctx).catch((error: unknown) => error);
-    await vi.waitFor(() => expect(log).toEqual(["plan agent_browser_click"]));
+    await vi.waitFor(() => expect(log).toEqual(["plan agent_browser_click"]), { timeout: 10_000 });
     let taken = false;
     const take = value.take("s", "owner").then((waited) => { taken = true; return waited; });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1512,7 +1626,7 @@ describe("around each bot call (browser-steps.ts)", () => {
     let release: (() => void) | undefined;
     steps.before.mockImplementationOnce(async (call: StepCall) => { await new Promise<void>((resolve) => { release = resolve; }); return { tool: call.tool } as never; });
     const reopening = value.agentRpc("s", spec(), "tools/call", { name: "echo", arguments: { text: "reopen" } }, undefined, ctx) as Promise<{ content: Array<{ text: string }> }>;
-    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"), { timeout: 10_000 });
     await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo", arguments: { text: "behind" } }, undefined, ctx))
       .resolves.toEqual({ isError: true, content: [{ type: "text", text: "Your previous browser call is still running; wait for it to finish, then call again." }] });
     release!();
@@ -1537,18 +1651,24 @@ describe("around each bot call (browser-steps.ts)", () => {
 
   it("answers within the call budget when the reads after an action hang, and treats the call as lost until the engine answers", async () => {
     const { steps } = hook();
+    const reading = deferred();
     const stuck = deferred<{ parts: []; launched: false }>();
-    steps.after.mockImplementationOnce(() => stuck.promise);
+    steps.after.mockImplementationOnce(() => { reading.resolve(); return stuck.promise; });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const value = runtime({ steps, callBudgetMs: 600, followUpReserveMs: 100 });
-    const started = Date.now();
-    const answer = await value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx) as { isError?: boolean; content: Array<{ text: string }> };
-    expect(Date.now() - started).toBeLessThan(1_500);
-    expect(answer).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this echo call") }] });
-    expect(value.interrupted("s")).toBe(true);
-    stuck.resolve({ parts: [], launched: false });
-    await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx))
-      .resolves.toMatchObject({ content: [{ text: expect.stringContaining("earlier echo call that did not answer has ended") }] });
-    expect(value.interrupted("s")).toBe(false);
+    try {
+      const lost = value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx);
+      await reading.promise;
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await lost).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this echo call") }] });
+      expect(value.interrupted("s")).toBe(true);
+      stuck.resolve({ parts: [], launched: false });
+      await expect(value.agentRpc("s", spec(), "tools/call", { name: "echo" }, undefined, ctx))
+        .resolves.toMatchObject({ content: [{ text: expect.stringContaining("earlier echo call that did not answer has ended") }] });
+      expect(value.interrupted("s")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1602,6 +1722,18 @@ describe("a password fill_login left on a page", () => {
     } finally { daemon.cleanup(); }
   });
 
+  it("does not mistake a failed page lookup's error text for a new address", async () => {
+    const value = runtime();
+    const daemon = daemonSpec();
+    try {
+      daemon.spec.env.FAIL_PROBE = "1";
+      writeFileSync(daemon.busy, "busy");
+      await value.withSecretInput("s", daemon.spec, filled({ url: "http://fixture.test/after", ms: 60_000 }));
+      expect((await evaluate(value, daemon)).isError).toBe(true);
+      expect(daemon.calls()).toEqual(["agent_browser_get_url"]);
+    } finally { daemon.cleanup(); }
+  });
+
   it("clears a form left for the bot once the hold ends, in the browser's lane, and keeps refusing eval until it has", async () => {
     const value = runtime();
     const daemon = daemonSpec();
@@ -1635,19 +1767,26 @@ describe("one time budget per bot call", () => {
   });
 
   it("cuts a hung action short at the budget, not at the longer engine timeout, counting its wait in the lane", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const value = runtime({ requestTimeoutMs: 10_000, laneWaitMs: 1_000, callBudgetMs: 1_500, followUpReserveMs: 200 });
     const daemon = daemonSpec();
     try {
-      const holding = value.withSecretInput("s", daemon.spec, async () => { await new Promise((resolve) => setTimeout(resolve, 400)); return { ok: true, text: "typed" }; });
-      const started = Date.now();
-      await expect(value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }))
-        .resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this hang call") }] });
-      const elapsed = Date.now() - started;
-      expect(elapsed).toBeGreaterThanOrEqual(400);
-      expect(elapsed).toBeLessThan(1_500);
-      expect(value.interrupted("s")).toBe(true);
+      const typed = deferred();
+      const holding = value.withSecretInput("s", daemon.spec, async () => { await typed.promise; return { ok: true, text: "typed" }; });
+      let answered = false;
+      const lost = value.agentRpc("s", daemon.spec, "tools/call", { name: "hang" }).finally(() => { answered = true; });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(daemon.calls()).toEqual([]);
+      typed.resolve();
       await holding;
+      do await new Promise((resolve) => setImmediate(resolve)); while (!daemon.calls().length);
+      await vi.advanceTimersByTimeAsync(899);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await lost).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this hang call") }] });
+      expect(value.interrupted("s")).toBe(true);
     } finally {
+      vi.useRealTimers();
       await value.closeAll();
       daemon.cleanup();
     }

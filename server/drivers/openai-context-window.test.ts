@@ -48,6 +48,24 @@ it("ignores absent or malformed context metadata without losing an advertised wi
   }
 });
 
+it("falls back to LiteLLM's max_input_tokens, top level or under model_info, only when no other window is advertised", () => {
+  expect(advertisedContextWindow({ max_input_tokens: 200000, max_tokens: 8192 })).toBe(200000);
+  expect(advertisedContextWindow({ model_info: { max_input_tokens: 128000, max_tokens: 4096 } })).toBe(128000);
+  expect(advertisedContextWindow({ context_length: 32768, max_input_tokens: 200000 })).toBe(32768);
+  for (const value of [0, -1, 3.2, "200000", null, Infinity]) {
+    expect(advertisedContextWindow({ max_input_tokens: value, model_info: { max_input_tokens: value } })).toBeUndefined();
+  }
+});
+
+it("gives a LiteLLM server's listed models their real window", async () => {
+  const inst = await instance([{ id: MODEL, object: "model", model_info: { max_input_tokens: 131072, max_tokens: 8192 } }]);
+  try {
+    expect(contextWindowFor(MODEL, inst.models)).toBe(131072);
+  } finally {
+    await inst.dispose();
+  }
+});
+
 async function instance(rows: unknown[]) {
   vi.stubGlobal("fetch", vi.fn(async input => {
     if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: rows }));

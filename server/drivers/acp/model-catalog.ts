@@ -1,5 +1,6 @@
 import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
 import { carryModelReadMarks, modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { buildStamp } from "../../environment.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export type CatalogContext = { readonly superseded: boolean; readonly cache: object };
@@ -35,6 +36,9 @@ export function acpModelCatalog(input: {
   prepare?: () => PreparedRead;
   fixed: ModelCatalog;
   startFromSaved: boolean;
+  /** Models the provider withdrew. A list an older build saved with one as its default gives way to `fixed`; any other
+   * saved list is the account's own and stays. */
+  withdrawn?: readonly string[];
   resolve?: (fresh: boolean, env?: PreparedRead["env"]) => ModelCatalog | Promise<ModelCatalog>;
   /** Names why a read failed; without it a failure is "failed". */
   explain?: (error: unknown) => ModelListProblem;
@@ -43,11 +47,12 @@ export function acpModelCatalog(input: {
   let context = input.prepare?.().context;
   const startupCache = context?.cache;
   const saved = resolve ? readStartupModelCacheEntry(instanceId) : null;
-  let models = input.startFromSaved ? saved?.catalog ?? input.fixed : input.fixed;
+  const savedStandsIn = saved && (saved.build === buildStamp() || !input.withdrawn?.includes(saved.catalog.default)) ? saved : null;
+  let models = input.startFromSaved ? savedStandsIn?.catalog ?? input.fixed : input.fixed;
   // A previous run's checkedAt only lets the file stand in. This process confirms the ids when its own read returns them.
   let readFromEngine = false;
   let confirmedAt: number | null = null;
-  let accountModels: ReadonlySet<string> | null = saved?.checkedAt ? idsOf(saved.catalog) : null;
+  let accountModels: ReadonlySet<string> | null = savedStandsIn?.checkedAt ? idsOf(savedStandsIn.catalog) : null;
   let current: { fresh: boolean; beganAt: number; cache?: object; done: Promise<void> } | null = null;
   let lastBeganAt: number | undefined;
   let problem: ModelListProblem | undefined;
@@ -100,8 +105,8 @@ export function acpModelCatalog(input: {
       if (context?.superseded) return false;
       const index = models.options.findIndex((option) => option.id === model);
       if (index < 0) return false;
-      const current = models.options[index];
-      if (sameVariants(current.variants, variants)) return false;
+      const { variantsUnconfirmed, ...current } = models.options[index];
+      if (!variantsUnconfirmed && sameVariants(current.variants, variants)) return false;
       const nextOption = { ...current, variants };
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
       carryModelReadMarks(models, next);
@@ -140,7 +145,7 @@ function withEarlierVariants(catalog: ModelCatalog, earlier: ModelCatalog): Mode
   const variants = new Map(earlier.options.flatMap((option) => option.variants !== undefined ? [[option.id, option.variants] as const] : []));
   return {
     ...catalog,
-    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id)! }),
+    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id)!, variantsUnconfirmed: true }),
   };
 }
 

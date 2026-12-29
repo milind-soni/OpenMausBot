@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initialDesktopCapabilities } from "@/lib/desktop";
 import { setLocale } from "@/lib/i18n";
+import { DEFAULT_SIDEBAR_VIEW, setSidebarView } from "@/lib/sidebar-view";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import type { UpdaterState } from "@/lib/updater";
 import { StoreProvider } from "@/state/store";
@@ -17,7 +18,6 @@ const fixture = vi.hoisted(() => ({
   windowChrome: undefined as "mac-inset" | "win-caption" | "native" | undefined,
   windowFrame: undefined as boolean | undefined,
   hostLabel: undefined as string | undefined,
-  rail: null as { available: boolean; hidden: boolean } | null,
   updater: null as UpdaterState | null,
 }));
 
@@ -35,8 +35,12 @@ vi.mock("@/lib/edge-pull", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/edge-pull")>(),
   useEdgePull: () => ({ open: { top: false, left: false, right: false }, pinned: { top: false, left: fixture.density === "comfortable", right: false }, arming: null }),
 }));
+vi.mock("@/lib/sidebar-view", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/sidebar-view")>();
+  return { ...original, useSidebarView: original.readSidebarView };
+});
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, railTabsSupported: () => false }));
+vi.mock("@/lib/chrome-rail", () => ({ railTabsSupported: () => false }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => {
@@ -58,7 +62,6 @@ beforeEach(() => {
   fixture.windowChrome = undefined;
   fixture.windowFrame = undefined;
   fixture.hostLabel = undefined;
-  fixture.rail = null;
   fixture.updater = null;
   vi.stubGlobal("window", { innerWidth: 1280, location: { protocol: "http:", search: "" } });
   setLocale("en");
@@ -132,7 +135,8 @@ describe("sidebar top row", () => {
     expect(spacer).toBeGreaterThan(slot);
     expect(switcher).toBeGreaterThan(spacer);
     expect(buttons).toBeGreaterThan(switcher);
-    expect(row.slice(buttons).match(/<button/g)).toHaveLength(1);
+    expect(row.slice(buttons).match(/<button/g), "Sidebar view, then +").toHaveLength(2);
+    expect(row.slice(buttons)).toContain('aria-label="Sidebar view"');
     const rowClasses = classesOf(row, "data-sidebar-top-row");
     expect(rowClasses).toEqual(expect.arrayContaining(["relative", "pl-4", "pr-2"]));
     expect(rowClasses).not.toContain("px-4");
@@ -164,8 +168,9 @@ describe("sidebar top row", () => {
     const { lights, slot, buttons } = order(row);
     expect(lights).toBe(-1);
     expect(buttons).toBeGreaterThan(slot);
-    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "gap-2"]));
-    expect(row.slice(buttons).match(/<button(?![^>]*data-keep-open)/g), "Keep open, then Inbox and +").toHaveLength(2);
+    expect(classesOf(row, "data-sidebar-top-buttons")).toEqual(expect.arrayContaining(["shrink-0", "gap-1"]));
+    expect(row.slice(buttons).match(/<button(?![^>]*data-keep-open)/g), "Keep open, then Inbox, Sidebar view and +").toHaveLength(3);
+    expect(row.slice(buttons)).toContain('aria-label="Sidebar view"');
     expect(row.slice(buttons)).toMatch(/^[^>]*>\s*<button type="button" data-keep-open="left"/);
     expect(row).toMatch(/data-sidebar-inbox="0"[^>]*aria-label="Inbox"[^>]*class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
     expect(html.match(/data-sidebar-inbox/g), "the round button stands in for the Inbox row").toHaveLength(1);
@@ -197,27 +202,25 @@ describe("sidebar top row", () => {
     },
   );
 
-  it("with the frame turned off on macOS, makes room for the traffic lights in its corner again, the rail's button after them", () => {
+  it("with the frame turned off on macOS, makes room for the traffic lights in its corner again", () => {
     fixture.windowChrome = "mac-inset";
     fixture.windowFrame = false;
-    fixture.rail = { available: true, hidden: false };
     desktop();
     const advanced = topRow(render());
     expect(advanced).toMatch(/^data-sidebar-top-row="true" class="[^"]*" style="-webkit-app-region:drag;height:46px"/);
     expect(classesOf(advanced, "data-traffic-light-space")).toEqual(["w-[72px]", "shrink-0", "md:w-[calc(72px_-_var(--rail-beside,0px))]"]);
-    expect(advanced.indexOf("data-traffic-light-space")).toBeLessThan(advanced.indexOf("data-rail-toggle"));
+    expect(advanced.indexOf("data-traffic-light-space")).toBeLessThan(advanced.indexOf("data-sidebar-top-slot"));
     fixture.advanced = false;
     const simple = topRow(render());
     expect(simple, "Simple keeps its own top row, not the frame's corner").toMatch(/^data-sidebar-top-row="simple"/);
-    expect(simple.indexOf("data-traffic-light-space")).toBeLessThan(simple.indexOf("data-rail-toggle"));
+    expect(simple.indexOf("data-traffic-light-space")).toBeLessThan(simple.indexOf("data-sidebar-top-slot"));
     fixture.density = "icons";
     expect(classesOf(render(), "data-traffic-light-space"), "the column of avatars keeps a strip above for them").toEqual(["h-5", "w-full"]);
   });
 
-  it("keeps Simple's 32px round buttons on the centre line of the rail's button, at its own size or the thread tabs band's 32px", () => {
+  it("keeps Simple's 32px round buttons aligned, at its own size or the thread tabs band's 32px", () => {
     fixture.windowChrome = "mac-inset";
     fixture.windowFrame = false;
-    fixture.rail = { available: true, hidden: false };
     fixture.advanced = false;
     desktop();
     const html = render();
@@ -225,14 +228,15 @@ describe("sidebar top row", () => {
     expect(row).toMatch(/^data-sidebar-top-row="simple"/);
     expect(classesOf(row, "data-sidebar-top-row")).toEqual(expect.arrayContaining(["h-[60px]", "items-center", "py-3"]));
     const round = [...row.matchAll(/<button(?![^>]*data-keep-open)[^>]*class="([^"]*)"/g)].map((match) => match[1].split(" "));
-    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "the rail's button, then Back, Forward, Inbox and +").toEqual(["size-9", "size-8", "size-8", "size-8", "size-8"]);
+    expect(round.map((classes) => classes.find((name) => /^size-\d+$/.test(name))), "Back, Forward, Inbox and +").toEqual(["size-8", "size-8", "size-8", "size-8"]);
     expect(row, "no room beside the traffic lights: the pill takes its own line under the row").not.toContain("data-sidebar-search-pill");
-    expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div data-sidebar-search-pill="true"/);
-    expect(row).toMatch(/data-rail-toggle/);
+    expect(html.slice(html.indexOf('aria-label="New or share"'))).toMatch(/<div class="px-4 pb-2"><div class="flex items-center gap-1"><div class="min-w-0 flex-1"><div data-sidebar-search-pill="true"/);
+    expect(html, "the view button sits beside the pill, clear of the traffic lights").toContain('aria-label="Sidebar view"');
+    expect(row).not.toMatch(/data-rail-toggle/);
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
     const beside = ':root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"]';
     expect(css).toContain(`${beside} { padding-top: 14px; }`);
-    expect(css).toContain(`${beside} :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }`);
+    expect(css).toContain(`${beside} [data-sidebar-top-buttons] button.size-9 { width: 32px; height: 32px; }`);
   });
 
   it("with the frame turned off on Windows, its own title bar is back: nothing makes room and nothing drags", () => {
@@ -297,20 +301,14 @@ describe("sidebar top row", () => {
   });
 });
 
-describe("the button that hides and shows the window's rail of places", () => {
-  const row = () => {
-    const html = render();
-    return html.slice(html.indexOf("data-sidebar-top-row"), html.indexOf('aria-label="New or share"'));
-  };
-  const toggle = (html: string) => /<button type="button" data-rail-toggle="true"[^>]*>/.exec(html)?.[0] ?? "";
+describe("workspace switcher visibility", () => {
   beforeEach(() => {
     vi.stubGlobal("window", { innerWidth: 1280, location: { protocol: "http:", search: "" }, ogb: { workspaces: { state: () => new Promise(() => {}), menu: () => Promise.resolve() } } });
     fixture.windowChrome = "mac-inset";
-    fixture.rail = { available: true, hidden: false };
   });
 
-  it("moves to the window frame's top bar on macOS and Windows: no row of the sidebar holds it", () => {
-    for (const windowChrome of ["mac-inset", "win-caption"] as const) {
+  it("never offers a sidebar switcher toggle", () => {
+    for (const windowChrome of ["mac-inset", "win-caption", "native"] as const) {
       fixture.windowChrome = windowChrome;
       for (const [advanced, density] of [[true, "comfortable"], [false, "comfortable"], [true, "icons"], [false, "icons"]] as const) {
         fixture.advanced = advanced;
@@ -320,43 +318,6 @@ describe("the button that hides and shows the window's rail of places", () => {
     }
   });
 
-  it("leads the row on Linux, round like the row's other buttons, its words saying what a click does", () => {
-    fixture.windowChrome = "native";
-    fixture.hostLabel = "Linux";
-    const advanced = row();
-    expect(advanced.indexOf("data-rail-toggle")).toBeGreaterThan(-1);
-    expect(advanced.indexOf("data-rail-toggle")).toBeLessThan(advanced.indexOf("data-sidebar-top-slot"));
-    expect(toggle(advanced)).toMatch(/aria-label="Hide your computers" title="Hide your computers" aria-expanded="true" class="[^"]*\bsize-8\b[^"]*\brounded-full\b/);
-    expect(advanced).toMatch(/data-rail-toggle="true"[^>]*><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect[^>]*><\/rect><path d="M9 3v18"><\/path>(<circle[^>]*fill="currentColor"><\/circle>){3}<\/svg>/);
-    fixture.advanced = false;
-    const simple = row();
-    expect(simple.indexOf("data-rail-toggle")).toBeLessThan(simple.indexOf("data-sidebar-top-slot"));
-    expect(toggle(simple)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b[^"]*\btext-ink-secondary\b/);
-    expect(toggle(simple), "a plain icon, with no plate").not.toContain("bg-composer");
-    expect(toggle(simple), "the rail is shown most of the time: no open-menu tint for it").not.toContain("aria-expanded:bg-");
-    fixture.rail = { available: true, hidden: true };
-    expect(toggle(row())).toContain('aria-label="Show your computers" title="Show your computers" aria-expanded="false"');
-  });
-
-  it("tops the column of buttons on Linux when the sidebar shows only avatars", () => {
-    fixture.windowChrome = "native";
-    fixture.density = "icons";
-    const column = render();
-    expect(column.indexOf("data-rail-toggle")).toBeGreaterThan(-1);
-    expect(column.indexOf("data-rail-toggle")).toBeLessThan(column.indexOf("data-sidebar-top-buttons"));
-    expect(toggle(column)).toMatch(/class="[^"]*\bsize-\[46px\][^"]*\brounded-xl\b/);
-    fixture.advanced = false;
-    const rail = render();
-    expect(rail.indexOf("data-rail-toggle")).toBeLessThan(rail.indexOf("data-sidebar-rail-footer"));
-    expect(toggle(rail)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
-  });
-
-  it("is nowhere without a rail to hide: one place, a browser, an older app, or a page that isn't beside it", () => {
-    for (const rail of [null, { available: false, hidden: false }, { available: false, hidden: true }]) {
-      fixture.rail = rail;
-      expect(render()).not.toContain("data-rail-toggle");
-    }
-  });
 });
 
 describe("sidebar head and foot", () => {
@@ -434,5 +395,18 @@ describe("sidebar foot in Simple mode", () => {
     expect(html.match(/data-sidebar-nav="automations"/g)).toHaveLength(1);
     expect(html.indexOf('data-sidebar-nav="automations"')).toBeGreaterThan(html.indexOf('data-glass-bar="bottom"'));
     expect(html.match(/data-sidebar-nav="apps"/g)).toHaveLength(1);
+  });
+});
+
+describe("sidebar view choices", () => {
+  afterEach(() => setSidebarView(DEFAULT_SIDEBAR_VIEW));
+
+  it("narrows a hidden sidebar to the button that brings it back, keeping the same root", () => {
+    expect(render()).not.toContain("data-sidebar-hidden");
+    setSidebarView({ hidden: true });
+    const html = render();
+    expect(html).toMatch(/^<aside [^>]*class="[^"]*md:w-11!/);
+    expect(html).toContain('aria-label="Show sidebar"');
+    expect(html).toContain('aria-label="Sidebar view"');
   });
 });

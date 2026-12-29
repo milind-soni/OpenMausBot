@@ -14,9 +14,18 @@ import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts"; import { chiefLevel } from "./chief-level.ts"; import { defaultBotRefusal } from "./default-bot.ts";
 import type { BotRecord, OptionCardData } from "./store.ts"; import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
 import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
+import {
+  applyDepartmentRenames, createTeamSetupDepartments, departmentCardLines, departmentControlCharFree, departmentOpsCovered,
+  departmentRenameMap, departmentUndoProblem, hasDepartmentOps, renamedResourcesRevision, rollbackDepartmentRenames, sectionOrderRevision,
+  undoDepartmentDeletesAndRenames, undoDepartmentOrder, validateDepartmentPlanBeforeOps, validateEmptyDepartmentsAfterOps,
+  type TeamSetupDepartments,
+} from "./team-setup-departments.ts";
+
+export { createTeamSetupDepartments, type TeamSetupDepartments };
 
 const section = (value?: string) => value?.trim() || "";
-const teamName = z.string().trim().min(1).max(60).refine(fitsOnOneLine).refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials");
+const teamName = z.string().trim().min(1).max(60).refine(fitsOnOneLine).refine(departmentControlCharFree, "Department names cannot contain control characters").refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials");
+const renameTeamSchema = z.object({ from: teamName, to: teamName }).strict();
 const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Department", cwd: "Working folder" };
 const modelSelectionText = (selection: ModelSelection) =>
   `${selection.instanceId}/${selection.model}${selection.variant ? ` (variant ${selection.variant})` : " (no variant)"}${selection.effort ? ` (effort ${selection.effort})` : ""}`;
@@ -41,10 +50,13 @@ const touchesMcp = (request: TeamSetupRequest) => request.operations.some((opera
 const planSchema = z.object({
   reason: z.string().trim().min(1).max(500),
   newTeams: z.array(teamName).max(8).default([]),
+  renameTeams: z.array(renameTeamSchema).max(20).default([]),
+  deleteEmptyTeams: z.array(teamName).max(40).default([]),
+  sectionOrder: z.array(teamName).min(1).max(100).optional(),
   operations: z.array(z.discriminatedUnion("action", [
     z.object({ action: z.literal("create"), key: z.string().trim().min(1).max(80), fields: fieldsSchema }).strict(),
     z.object({ action: z.literal("update"), botId: z.string().min(1).max(128), fields: fieldsSchema }).strict(),
-  ])).min(1).max(MAX_SETUP_BOTS, `Review at most ${MAX_SETUP_BOTS} bots in one setup`),
+  ])).max(MAX_SETUP_BOTS, `Review at most ${MAX_SETUP_BOTS} bots in one setup`).default([]),
 }).strict();
 
 /** The keys the object at `path` takes; undefined below the levels a call spells out. */
@@ -53,6 +65,7 @@ function takenKeys(path: readonly PropertyKey[]): string | undefined {
   if (last === "fields") return Object.keys(fieldsSchema.shape).join(", ");
   if (last === "modelSelection") return "instanceId, model, effort, variant";
   if (path.length === 2 && path[0] === "operations") return "action, key (create) or botId (update), fields";
+  if (path.length === 2 && path[0] === "renameTeams") return "from, to";
   return path.length ? undefined : Object.keys(planSchema.shape).join(", ");
 }
 
@@ -129,6 +142,8 @@ interface Options {
   deleteBot(botId: string, revalidate: () => void, request?: TeamSetupRequest): Promise<string | void>;
   /** Why deleting this bot would be refused now, as a person's hold reaches it; null when it would not. */
   deletionRefusal(botId: string): string | null;
+  /** Optional department lifecycle adapter for renameTeams, deleteEmptyTeams, and sectionOrder. */
+  departments?: TeamSetupDepartments;
 }
 
 type RequestFrom = { botId: string; name: string; color: string };
@@ -140,6 +155,7 @@ type SubmitAuthority = { canCommit?: () => boolean; refusal?: (request: TeamSetu
 
 export class TeamSetupRequestService {
   private readonly resolving = new Set<string>();
+  private readonly undoing = new Set<string>();
   private readonly options: Options;
   constructor(options: Options) { this.options = options; }
 
@@ -208,15 +224,27 @@ export class TeamSetupRequestService {
     if (confirming && !immediate && !this.options.store.messagesFor(request.threadId).some((message) => message.card?.requestId === request.requestId && !message.card.answered && !message.card.dismissed)) throw new TeamSetupError("This setup card is no longer pending", 409);
     if (confirming && teamSetupRevision(chief, this.requesterScope(request)) !== request.requesterRevision) throw new TeamSetupError("The Chief's settings changed. This setup was cancelled; review a new proposal.", 409);
     const existingTeams = new Set(this.options.teams().map(section));
-    if (new Set([...(chief.managedSections ?? []), ...request.newTeams]).size > 100) throw new TeamSetupError("A Chief may coordinate at most 100 additional teams", 409);
+    const fail = (message: string, status = 400): never => { throw new TeamSetupError(message, status); };
+    const { renameMap, renameTargets, deleteSet } = validateDepartmentPlanBeforeOps({
+      chief, request, existingTeams, bots: this.options.store.bots, departments: this.options.departments,
+      hasTeamAuthority: this.options.hasTeamAuthority, targetBusy: this.options.targetBusy, confirming, immediate, fail,
+    });
+    const projectedManaged = new Set([
+      ...(chief.managedSections ?? []).map((name) => renameMap.get(section(name)) ?? section(name)).filter((name) => !deleteSet.has(name)),
+      ...request.newTeams,
+    ]);
+    if (projectedManaged.size > 100) throw new TeamSetupError("A Chief may coordinate at most 100 additional teams", 409);
     for (const name of request.newTeams) if (existingTeams.has(name)) throw new TeamSetupError(confirming
       ? `Team ${JSON.stringify(name)} now exists. Review a new proposal.`
       // At proposal time no card exists yet, so the stale-card wording above reads as "a review is pending".
       : `Team ${JSON.stringify(name)} already exists, so it can't be a new team. ${this.options.hasTeamAuthority(chief, name)
         ? "Leave it out of newTeams and use it as an existing team." : outsideDepartmentReason(chief, { section: name })} Nothing was proposed.`, 409);
-    const allowed = (name?: string) => request.newTeams.includes(section(name)) || this.options.hasTeamAuthority(chief, name);
+    const allowed = (name?: string) => request.newTeams.includes(section(name)) || renameTargets.has(section(name)) || this.options.hasTeamAuthority(chief, name);
     const targets = new Set<string>();
-    const projected = this.options.store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: section(bot.section), chiefOfStaff: bot.chiefOfStaff, hidden: bot.hidden, createdBy: bot.createdBy, reportsTo: bot.reportsTo }));
+    const projected = this.options.store.bots.map((bot) => ({
+      id: bot.id, name: bot.name, section: renameMap.get(section(bot.section)) ?? section(bot.section),
+      chiefOfStaff: bot.chiefOfStaff, hidden: bot.hidden, createdBy: bot.createdBy, reportsTo: bot.reportsTo,
+    }));
     for (const operation of request.operations) {
       if (targets.has(operation.botId)) throw new TeamSetupError("A bot appears twice in the prepared setup");
       targets.add(operation.botId);
@@ -233,15 +261,26 @@ export class TeamSetupRequestService {
       }
       const fields = this.fields(operation.fields, target ?? undefined);
       if (fields.chiefOfStaff !== undefined && !chief.chiefOfStaff) throw new TeamSetupError(`Only the Chief of Staff changes who the Chief is; ${chief.name} doesn't.`, 403);
-      if (confirming && target) this.options.validateChange?.(target, fields);
-      const destination = fields.section ?? target?.section ?? chief.section;
+      const fallbackSection = target ? (renameMap.get(section(target.section)) ?? target.section) : (renameMap.get(section(chief.section)) ?? chief.section);
+      const destination = section(fields.section ?? fallbackSection);
+      if (renameMap.has(destination)) {
+        throw new TeamSetupError(`Department ${JSON.stringify(destination)} is being renamed to ${JSON.stringify(renameMap.get(destination))} in this setup; use ${JSON.stringify(renameMap.get(destination))} instead`);
+      }
+      if (deleteSet.has(destination)) {
+        throw new TeamSetupError(`Department ${JSON.stringify(destination)} is being deleted in this setup and cannot receive bots`);
+      }
+      if (confirming && target) {
+        const renameFollow = renameMap.get(section(target.section)) === destination;
+        this.options.validateChange?.(target, renameFollow ? { ...fields, section: section(target.section) } : fields);
+      }
       if (!allowed(destination)) throw new TeamSetupError(outsideDepartmentReason(chief, { section: destination }), 403);
-      if (!request.newTeams.includes(section(destination)) && !existingTeams.has(section(destination))) throw new TeamSetupError("The destination team no longer exists", 409);
-      const next = { id: operation.botId, name: fields.name ?? target!.name, section: section(destination), chiefOfStaff: fields.chiefOfStaff ?? target?.chiefOfStaff, hidden: false,
+      if (!request.newTeams.includes(destination) && !renameTargets.has(destination) && !existingTeams.has(destination)) throw new TeamSetupError("The destination team no longer exists", 409);
+      const next = { id: operation.botId, name: fields.name ?? target!.name, section: destination, chiefOfStaff: fields.chiefOfStaff ?? target?.chiefOfStaff, hidden: false,
         createdBy: target ? target.createdBy : botOwner(chief) ?? undefined, reportsTo: target?.reportsTo };
       const at = projected.findIndex((bot) => bot.id === operation.botId);
       if (at < 0) projected.push(next); else projected[at] = next;
     }
+    validateEmptyDepartmentsAfterOps(deleteSet, projected, fail);
     const creating = request.operations.filter((op) => op.action === "create").length;
     if (this.options.store.bots.length + creating > this.options.maxBots) throw new TeamSetupError("This setup exceeds the workspace bot limit", 409);
     for (const name of request.newTeams) if (!request.operations.some((op) => section(op.fields.section) === name)) throw new TeamSetupError(`New team ${JSON.stringify(name)} needs a specialist in this setup`);
@@ -262,7 +301,12 @@ export class TeamSetupRequestService {
   private prepare(args: SetupArgs) {
     const parsed = planSchema.safeParse(args.plan);
     if (!parsed.success) throw new TeamSetupError(planProblem(parsed.error));
+    if (!parsed.data.operations.length && !parsed.data.newTeams.length && !parsed.data.renameTeams.length &&
+        !parsed.data.deleteEmptyTeams.length && !parsed.data.sectionOrder?.length) {
+      throw new TeamSetupError("Include at least one bot operation or department change in this setup");
+    }
     const chief = this.chief(args.botId);
+    const renameMap = departmentRenameMap(parsed.data.renameTeams);
     const combined = new Map<string, typeof parsed.data.operations[number]>();
     for (const operation of parsed.data.operations) {
       const key = operation.action === "create" ? `create:${operation.key}` : `update:${operation.botId}`;
@@ -290,7 +334,10 @@ export class TeamSetupRequestService {
           requested.soul = joined;
         }
       }
-      const fields = this.fields({ ...requested, section: requested.section ?? target?.section ?? chief.section ?? "" }, target ?? undefined);
+      const defaultSection = target
+        ? (renameMap.get(section(target.section)) ?? target.section ?? "")
+        : (renameMap.get(section(chief.section)) ?? chief.section ?? "");
+      const fields = this.fields({ ...requested, section: requested.section ?? defaultSection }, target ?? undefined);
       return { action: operation.action, botId: operation.action === "create" ? newId() : operation.botId,
         ...(operation.action === "create" ? { threadId: newId() } : {}),
         fields,
@@ -301,7 +348,11 @@ export class TeamSetupRequestService {
     for (const operation of operations) if (operation.botId === chief.id) Object.assign(requesterScope, operation.fields);
     const request: TeamSetupRequest = { version: 1, requestId: newId(), botId: args.botId, threadId: args.threadId,
       reason: redactSecretsInText(parsed.data.reason), createdAt: Date.now(), requesterRevision: teamSetupRevision(chief, requesterScope),
-      newTeams: [...new Set(parsed.data.newTeams)], operations };
+      newTeams: [...new Set(parsed.data.newTeams)],
+      ...(parsed.data.renameTeams.length ? { renameTeams: parsed.data.renameTeams } : {}),
+      ...(parsed.data.deleteEmptyTeams.length ? { deleteEmptyTeams: parsed.data.deleteEmptyTeams } : {}),
+      ...(parsed.data.sectionOrder?.length ? { sectionOrder: parsed.data.sectionOrder } : {}),
+      operations };
     this.validate(request, false);
     return request;
   }
@@ -336,6 +387,7 @@ export class TeamSetupRequestService {
     const chief = this.options.store.bot(request.botId);
     const targets = [...request.operations.flatMap((operation) => operation.action === "update" ? [operation.botId] : []), ...(request.deletion ? [request.deletion.botId] : [])];
     if (!targets.every((id) => setupChangeCovered(chief, this.options.store.bot(id)))) return null;
+    if (!departmentOpsCovered(chief, request, this.options.store.bots)) return null;
     return this.options.autoApply?.(request.botId, request.threadId) ?? null;
   }
 
@@ -351,6 +403,7 @@ export class TeamSetupRequestService {
         lines.push(`Authorize @${chief.name} to coordinate and propose setup changes in these new departments.`);
       }
     }
+    lines.push(...departmentCardLines(request, immediate));
     for (const operation of request.operations) {
       const current = this.options.store.bot(operation.botId);
       lines.push(`\n${operation.action === "create" ? "Create" : "Update"} @${operation.fields.name ?? current?.name} (${operation.action === "create" ? "new bot" : operation.botId})`);
@@ -384,15 +437,16 @@ export class TeamSetupRequestService {
       }
     }
     if (!request.deletion) {
-      lines.push("\nDefault models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
+      if (request.operations.length) lines.push("\nDefault models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
       if (request.operations.some((operation) => operation.action === "create")) {
         lines.push(`New bots stay owner-owned after creation: the same connected apps as @${chief.name}, the workspace's default access level, a private workspace by default, avatar untouched.`);
       }
-      lines.push(touchesMcp(request) ? "Other execution permissions are unchanged." : "Existing execution permissions are unchanged.");
+      if (request.operations.length) lines.push(touchesMcp(request) ? "Other execution permissions are unchanged." : "Existing execution permissions are unchanged.");
     }
     if (!immediate) lines.push("After this decision the Chief continues once with the result.");
     const title = request.deletion ? `Delete @${request.deletion.name}?`
-      : `Apply setup for ${request.operations.length} ${request.operations.length === 1 ? "bot" : "bots"}?`;
+      : request.operations.length ? `Apply setup for ${request.operations.length} ${request.operations.length === 1 ? "bot" : "bots"}?`
+      : "Apply department setup?";
     const detail = lines.join("\n");
     return {
       title, subtitle: detail, options: request.deletion ? ["Delete bot", "Cancel"] : ["Apply setup", "Cancel"], requestId: request.requestId,
@@ -407,17 +461,126 @@ export class TeamSetupRequestService {
     return { requestId: request.requestId, messageId: message.id, title, summary: title, detail };
   }
 
-  private applySetup(request: TeamSetupRequest, actor: HistoryActor, via: string): TeamSetupResult {
+  private applySetup(request: TeamSetupRequest, actor: HistoryActor, via: string, immediate = false): TeamSetupResult {
     const before = request.operations.flatMap((operation) => {
       const bot = operation.action === "update" ? this.options.store.bot(operation.botId) : undefined;
       return bot ? [{ id: bot.id, profile: profileSnapshot(bot) }] : [];
     });
-    const result = this.options.store.applyTeamSetup(request, this.options.newBotApproval?.());
+    const chiefBefore = this.options.store.bot(request.botId);
+    const chiefManagedBefore = new Set((chiefBefore?.managedSections ?? []).map(section));
+    const chiefStaysChief = Boolean(chiefBefore?.chiefOfStaff) && !request.operations.some((op) => op.botId === request.botId && op.fields.chiefOfStaff === false);
+    const departments = this.options.departments;
+    const renameSources = new Set((request.renameTeams ?? []).map((entry) => entry.from));
+    const managedBeforeRename = renameSources.size
+      ? this.options.store.bots
+          .filter((bot) => bot.managedSections?.some((name) => renameSources.has(section(name))))
+          .map((bot) => ({ id: bot.id, managedSections: [...bot.managedSections!] }))
+      : [];
+    const ignoreBusyBotId = immediate ? request.botId : undefined;
+    const appliedRenames = request.renameTeams?.length && departments
+      ? applyDepartmentRenames(departments, request.renameTeams, ignoreBusyBotId)
+      : [];
+    let result: TeamSetupResult;
+    try {
+      result = this.options.store.applyTeamSetup(request, this.options.newBotApproval?.());
+    } catch (error) {
+      if (appliedRenames.length && departments) {
+        rollbackDepartmentRenames(departments, appliedRenames, ignoreBusyBotId);
+        for (const entry of managedBeforeRename) {
+          try { this.options.store.patchBot(entry.id, { managedSections: entry.managedSections }); } catch { /* best-effort rollback */ }
+        }
+      }
+      throw error;
+    }
+    const finalResult = hasDepartmentOps(request)
+      ? this.finishDepartmentSteps(
+          request,
+          { ...result, ...(appliedRenames.length ? { renamedTeams: appliedRenames } : {}) },
+          chiefManagedBefore,
+          chiefStaysChief,
+        )
+      : result;
     for (const { id, profile } of before) {
       const bot = this.options.store.bot(id);
       if (bot) recordProfileChange(id, actor, via, profile, profileSnapshot(bot));
     }
-    return result;
+    return finalResult;
+  }
+
+  /** Finishes post-bot department mutations with durable intermediate receipts so crashes can resume and throws preserve partial progress. */
+  private finishDepartmentSteps(
+    request: TeamSetupRequest,
+    baseResult: TeamSetupResult,
+    chiefManagedBefore: ReadonlySet<string> | undefined,
+    chiefStaysChief: boolean,
+  ): TeamSetupResult {
+    const departments = this.options.departments;
+    const appliedRenames = [...(baseResult.renamedTeams ?? [])];
+    const appliedDeletes = [...(baseResult.deletedTeams ?? [])];
+    const { error: _ignoredPriorError, ...cleanBase } = baseResult;
+    const saveReceipt = (extra: { sectionOrder?: string[]; error?: string; incomplete?: true } = {}): TeamSetupResult => {
+      const cumulative: TeamSetupResult = {
+        ...cleanBase,
+        ...(appliedRenames.length ? { renamedTeams: [...appliedRenames] } : {}),
+        ...(appliedDeletes.length ? { deletedTeams: [...appliedDeletes] } : {}),
+        ...(extra.sectionOrder?.length ? { sectionOrder: [...extra.sectionOrder] } : {}),
+        ...(extra.error ? { error: extra.error } : {}),
+      };
+      try {
+        this.options.store.patchBot(request.botId, {
+          lastTeamSetupReceipt: { requestId: request.requestId, result: cumulative, ...(extra.incomplete ? { incomplete: true as const } : {}) },
+        });
+      } catch {
+        // Best-effort receipt persistence; caller still receives the exact cumulative result.
+      }
+      return cumulative;
+    };
+    try {
+      if (appliedRenames.length && chiefStaysChief) {
+        const currentChief = this.options.store.bot(request.botId);
+        if (currentChief) {
+          const existing = new Set((currentChief.managedSections ?? []).map(section));
+          const chiefMoved = request.operations.some((op) => op.botId === request.botId && op.fields.section !== undefined);
+          const missing = appliedRenames
+            .filter((entry) => !existing.has(entry.to) && (chiefManagedBefore ? chiefManagedBefore.has(entry.from) : (!chiefMoved && section(currentChief.section) !== entry.to)))
+            .map((entry) => entry.to);
+          if (missing.length) {
+            this.options.store.patchBot(currentChief.id, { managedSections: [...new Set([...(currentChief.managedSections ?? []), ...missing])] });
+          }
+        }
+      }
+      if (request.deleteEmptyTeams?.length && departments) {
+        for (const name of request.deleteEmptyTeams) {
+          if (appliedDeletes.includes(name)) continue;
+          if (!departments.sections().includes(name)) {
+            appliedDeletes.push(name);
+            saveReceipt({ incomplete: true });
+            continue;
+          }
+          const error = departments.deleteEmptySection(name);
+          if (error) throw new Error(error);
+          appliedDeletes.push(name);
+          saveReceipt({ incomplete: true });
+        }
+      }
+      if (request.sectionOrder?.length && departments) {
+        if (departments.reorderSections(request.sectionOrder) === null) throw new Error("Could not apply department order");
+      }
+      return saveReceipt({ sectionOrder: request.sectionOrder });
+    } catch (error) {
+      const detail = redactSecretsInText(error instanceof Error ? error.message : String(error));
+      return saveReceipt({ error: `The changes were saved, but cleanup needs attention: ${detail}` });
+    }
+  }
+
+  private settleInterruptedReceipt(request: TeamSetupRequest, baseResult: TeamSetupResult, warning: string): TeamSetupResult {
+    const settled: TeamSetupResult = { ...baseResult, error: warning };
+    try {
+      this.options.store.patchBot(request.botId, { lastTeamSetupReceipt: { requestId: request.requestId, result: settled } });
+    } catch {
+      // Best-effort settlement; caller still receives the truthful partial warning.
+    }
+    return settled;
   }
 
   /** The deletion receipt can outlive a crash before the approval card is updated. */
@@ -434,7 +597,10 @@ export class TeamSetupRequestService {
 
   private async apply(request: TeamSetupRequest, immediate = false, canCommit?: () => boolean): Promise<TeamSetupResult> {
     const receipt = this.options.store.bot(request.botId)?.lastTeamSetupReceipt;
-    if (receipt?.requestId === request.requestId) return receipt.result;
+    if (receipt?.requestId === request.requestId) {
+      if (!receipt.incomplete) return receipt.result;
+      return this.finishDepartmentSteps(request, receipt.result, undefined, Boolean(this.options.store.bot(request.botId)?.chiefOfStaff));
+    }
     try {
       const revalidate = () => {
         // A still-Full conversation is not authority for an invocation that Stop or replacement revoked.
@@ -442,7 +608,7 @@ export class TeamSetupRequestService {
         this.validate(request, true, immediate);
       };
       revalidate();
-      if (!request.deletion) return this.applySetup(request, "bot", "team-setup");
+      if (!request.deletion) return this.applySetup(request, "bot", "team-setup", immediate);
       const notice = await this.options.deleteBot(request.deletion.botId, revalidate, request);
       return {
         state: "applied", newTeams: [], ...(notice ? { error: notice } : {}),
@@ -460,8 +626,30 @@ export class TeamSetupRequestService {
   private async applyImmediately(request: TeamSetupRequest, from?: RequestFrom, canCommit?: () => boolean) {
     const card = this.cardData(request, true);
     const before = request.deletion ? undefined : this.undoBefore(request);
+    const previousSections = !request.deletion && hasDepartmentOps(request) && this.options.departments
+      ? [...this.options.departments.sections()]
+      : undefined;
+    const deletedSnapshotsBefore = !request.deletion && request.deleteEmptyTeams?.length && this.options.departments
+      ? new Map(request.deleteEmptyTeams.flatMap((name) => {
+          const snap = this.options.departments!.snapshotSection(name);
+          return snap ? [[name, snap] as const] : [];
+        }))
+      : undefined;
     let result = await this.apply(request, true, canCommit);
-    const undo = before && result.state === "applied" && !result.error ? this.undoRecord(result, before) : undefined;
+    let undo: TeamSetupUndo | undefined;
+    if (before && result.state === "applied") {
+      let snapshotsSaved = true;
+      if (result.deletedTeams?.length && this.options.departments) {
+        const snapshots = result.deletedTeams.map((name) => deletedSnapshotsBefore?.get(name) ?? { name });
+        try {
+          this.options.departments.saveDeletedSnapshots(request.requestId, snapshots);
+        } catch (error) {
+          snapshotsSaved = false;
+          console.warn(`[team-setup] Could not persist deleted department undo snapshot: ${(error as Error).message}`);
+        }
+      }
+      if (snapshotsSaved) undo = this.undoRecord(request, result, before, previousSections);
+    }
     const title = result.state === "applied" ? (request.deletion ? `Deleted @${request.deletion.name}` : "Team setup applied") : "Team setup not applied";
     let messageId: string | undefined;
     try {
@@ -470,6 +658,9 @@ export class TeamSetupRequestService {
         teamSetupRequest: { ...request, result, resumed: true, ...(undo ? { undo } : {}) },
       } }).id;
     } catch (error) {
+      if (undo?.deletedTeams?.length) {
+        try { this.options.departments?.clearDeletedSnapshots(request.requestId); } catch { /* best-effort cleanup */ }
+      }
       const detail = redactSecretsInText(error instanceof Error ? error.message : String(error));
       result = { ...result, error: [result.error, `The result could not be added to the conversation: ${detail}`].filter(Boolean).join(" ") };
     }
@@ -478,6 +669,7 @@ export class TeamSetupRequestService {
 
   private undoBefore(request: TeamSetupRequest): TeamSetupUndo["before"] {
     const before: TeamSetupUndo["before"] = [];
+    const deptTouched = new Set([...(request.renameTeams ?? []).map((entry) => entry.from), ...(request.deleteEmptyTeams ?? [])]);
     for (const operation of request.operations) {
       const bot = operation.action === "update" ? this.options.store.bot(operation.botId) : undefined;
       if (!bot) continue;
@@ -487,24 +679,50 @@ export class TeamSetupRequestService {
         if (key === "fallback") fields.fallback = structuredClone(bot.fallback ?? []);
         else fields[key] = key === "section" ? section(bot.section) : key === "chiefOfStaff" ? Boolean(bot.chiefOfStaff) : structuredClone(bot[key]) ?? "";
       }
-      const teams = operation.fields.chiefOfStaff !== undefined || (bot.id === request.botId && request.newTeams.length > 0);
+      const teams = operation.fields.chiefOfStaff !== undefined ||
+        (bot.id === request.botId && (request.newTeams.length > 0 || deptTouched.size > 0)) ||
+        Boolean(bot.managedSections?.some((name) => deptTouched.has(section(name))));
       before.push({ botId: bot.id, fields, ...(teams ? { managedSections: bot.managedSections ? [...bot.managedSections] : null } : {}) });
     }
-    const chief = this.options.store.bot(request.botId);
-    if (request.newTeams.length && chief && !before.some((entry) => entry.botId === chief.id)) {
-      before.push({ botId: chief.id, fields: {}, managedSections: chief.managedSections ? [...chief.managedSections] : null });
+    const ensureManaged = (bot: BotRecord | null | undefined) => {
+      if (!bot || before.some((entry) => entry.botId === bot.id)) return;
+      before.push({ botId: bot.id, fields: {}, managedSections: bot.managedSections ? [...bot.managedSections] : null });
+    };
+    if (request.newTeams.length || deptTouched.size) ensureManaged(this.options.store.bot(request.botId));
+    if (deptTouched.size) {
+      for (const bot of this.options.store.bots) {
+        if (bot.managedSections?.some((name) => deptTouched.has(section(name)))) ensureManaged(bot);
+      }
     }
     return before;
   }
 
-  private undoRecord(result: TeamSetupResult, before: TeamSetupUndo["before"]): TeamSetupUndo {
+  private undoRecord(
+    request: TeamSetupRequest,
+    result: TeamSetupResult,
+    before: TeamSetupUndo["before"],
+    previousSections?: string[],
+  ): TeamSetupUndo {
     const created = result.bots.filter((bot) => bot.action === "created").map((bot) => bot.id);
+    const renamedTargets = new Set((result.renamedTeams ?? []).map((entry) => entry.to));
+    const renamedMembers = renamedTargets.size
+      ? this.options.store.bots.filter((bot) => renamedTargets.has(section(bot.section))).map((bot) => bot.id)
+      : [];
     const revisions: Record<string, string> = {};
-    for (const id of new Set([...created, ...before.map((entry) => entry.botId)])) {
+    for (const id of new Set([...created, ...before.map((entry) => entry.botId), ...renamedMembers])) {
       const bot = this.options.store.bot(id);
       if (bot) revisions[id] = teamSetupRevision(bot);
     }
-    return { created, before, revisions };
+    const deptUndo = hasDepartmentOps(request) && this.options.departments ? {
+      ...(result.renamedTeams?.length ? {
+        renamedTeams: result.renamedTeams,
+        renamedResourcesRevision: renamedResourcesRevision(result.renamedTeams, this.options.store.bots, this.options.departments, new Set(created)),
+      } : {}),
+      ...(result.deletedTeams?.length ? { deletedTeams: result.deletedTeams } : {}),
+      ...(previousSections?.length ? { previousSections } : {}),
+      sectionRevision: sectionOrderRevision(this.options.departments.sections()),
+    } : {};
+    return { created, before, revisions, ...deptUndo };
   }
 
   /** Reverses a setup that applied on its own; changes nothing once a bot it touched changed since or a new bot was used. */
@@ -515,6 +733,7 @@ export class TeamSetupRequestService {
     if (!message || !card || !request) return { claimed: false };
     if (card.undone) return { claimed: true, state: "already_undone" };
     const cannot = (error: string, status = 409) => ({ claimed: true as const, state: "invalid" as const, error, status });
+    if ((request.version as number) !== 1) return cannot("This setup was saved by a different version of OpenMausBot and cannot be undone here.", 409);
     if (!card.autoApplied || card.answered !== "allow" || !request.undo) return cannot("This change can't be undone here.");
     if (request.botId !== args.botId || request.threadId !== args.threadId) return cannot("This setup belongs to another conversation", 403);
     const { created, before, revisions } = request.undo;
@@ -526,21 +745,82 @@ export class TeamSetupRequestService {
     const ids = Object.keys(revisions);
     if (changed(ids)) return { ...cannot(UNDO_STALE), stale: true };
     if (ids.some((id) => this.options.targetBusy(id))) return cannot("Wait for the bots this setup changed to finish their work, then undo.");
+    const deptProblem = departmentUndoProblem(request.requestId, request.undo, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
+    if (deptProblem) return { claimed: true, state: "invalid", ...deptProblem };
     const refusal = created.map((id) => this.options.deletionRefusal(id)).find((reason) => reason !== null);
     if (refusal) return cannot(refusal);
+    if (this.undoing.has(request.requestId)) return cannot("This setup is already being undone.", 409);
+    this.undoing.add(request.requestId);
+    let liveCard = card;
+    let liveRequest = request;
+    const remainingCreated = [...created];
+    const remainingRevisions: Record<string, string> = { ...revisions };
+    const persistUndoProgress = () => {
+      const nextUndo: TeamSetupUndo = { ...liveRequest.undo!, created: [...remainingCreated], revisions: { ...remainingRevisions } };
+      liveRequest = { ...liveRequest, undo: nextUndo };
+      liveCard = { ...liveCard, teamSetupRequest: liveRequest };
+      this.options.store.patchMessage(args.threadId, message.id, { card: liveCard });
+    };
     try {
-      for (const id of created) await this.options.deleteBot(id, () => { if (changed([id])) throw new TeamSetupError(UNDO_STALE, 409); });
+      for (const id of created) {
+        await this.options.deleteBot(id, () => { if (changed([id])) throw new TeamSetupError(UNDO_STALE, 409); });
+        const idx = remainingCreated.indexOf(id);
+        if (idx >= 0) remainingCreated.splice(idx, 1);
+        delete remainingRevisions[id];
+        persistUndoProgress();
+      }
+      if (created.length) {
+        const survivingIds = Object.keys(remainingRevisions);
+        if (changed(survivingIds)) return { ...cannot(UNDO_STALE), stale: true };
+        if (survivingIds.some((id) => this.options.targetBusy(id))) return cannot("Wait for the bots this setup changed to finish their work, then undo.");
+        const postDeleteDeptProblem = departmentUndoProblem(request.requestId, liveRequest.undo!, this.options.departments, this.options.store.bots, (id) => this.options.targetBusy(id), UNDO_STALE);
+        if (postDeleteDeptProblem) return { claimed: true, state: "invalid", ...postDeleteDeptProblem };
+      }
+      let restoredPausedDepartments: string[] = [];
+      if (this.options.departments && (liveRequest.undo!.deletedTeams?.length || liveRequest.undo!.renamedTeams?.length)) {
+        const renameTargets = new Set((liveRequest.undo!.renamedTeams ?? []).map((entry) => entry.to));
+        const managedBeforeUndoRename = renameTargets.size
+          ? this.options.store.bots
+              .filter((bot) => bot.managedSections?.some((name) => renameTargets.has(section(name))))
+              .map((bot) => ({ id: bot.id, managedSections: [...bot.managedSections!] }))
+          : [];
+        try {
+          restoredPausedDepartments = undoDepartmentDeletesAndRenames(request.requestId, liveRequest.undo!, this.options.departments);
+        } catch (error) {
+          for (const entry of managedBeforeUndoRename) {
+            try { this.options.store.patchBot(entry.id, { managedSections: entry.managedSections }); } catch { /* best-effort rollback */ }
+          }
+          throw error;
+        }
+      }
       const restore = before.filter((entry) => Object.keys(entry.fields).length);
       if (restore.length) {
         this.applySetup({ version: 1, requestId: newId(), botId: request.botId, threadId: request.threadId, reason: request.reason,
           createdAt: Date.now(), requesterRevision: request.requesterRevision, newTeams: [],
           operations: restore.map((entry) => ({ action: "update", botId: entry.botId, fields: entry.fields })) }, "user", "revert");
+        if (restoredPausedDepartments.length) this.options.departments?.reapplyDepartmentPauses?.(restoredPausedDepartments);
       }
       for (const entry of before) if (entry.managedSections !== undefined) this.options.store.patchBot(entry.botId, { managedSections: entry.managedSections ?? undefined });
+      if (this.options.departments && hasDepartmentOps(request)) {
+        for (const name of request.newTeams) {
+          if (this.options.departments.sections().includes(name) &&
+              !this.options.store.bots.some((bot) => section(bot.section) === name) &&
+              !this.options.departments.groupsInSection(name).length &&
+              !this.options.departments.hasTeamComputer(name)) {
+            this.options.departments.deleteEmptySection(name);
+          }
+        }
+        undoDepartmentOrder(liveRequest.undo!, this.options.departments);
+      }
     } catch (error) {
       return cannot(redactSecretsInText(error instanceof Error ? error.message : String(error)).slice(0, 500));
+    } finally {
+      this.undoing.delete(request.requestId);
     }
-    this.options.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
+    this.options.store.patchMessage(args.threadId, message.id, { card: { ...liveCard, undone: true } });
+    if (liveRequest.undo?.deletedTeams?.length) {
+      try { this.options.departments?.clearDeletedSnapshots(request.requestId); } catch { /* best-effort cleanup */ }
+    }
     return { claimed: true, state: "undone" };
   }
 
@@ -548,6 +828,7 @@ export class TeamSetupRequestService {
     const message = this.options.store.messagesFor(args.threadId).find((item) => item.card?.requestId === args.requestId && item.card.teamSetupRequest);
     const card = message?.card, request = card?.teamSetupRequest;
     if (!message || !card || !request) return null;
+    if ((request.version as number) !== 1) throw new TeamSetupError("This setup was saved by a different version of OpenMausBot and cannot be applied here.", 409);
     if (request.botId !== args.botId || request.threadId !== args.threadId || request.requestId !== args.requestId) throw new TeamSetupError("This setup belongs to another conversation", 403);
     if (args.behavior !== "allow" && args.behavior !== "deny") throw new TeamSetupError("Confirm or cancel this setup", 400);
     // A card closed by Stop/dismiss must never resurrect its review or wake the stopped conversation.
@@ -560,8 +841,14 @@ export class TeamSetupRequestService {
     try {
       const receipt = this.options.store.bot(request.botId)?.lastTeamSetupReceipt;
       let result: TeamSetupResult;
-      if (receipt?.requestId === request.requestId) result = receipt.result;
-      else if (args.behavior === "deny") result = { state: "denied", bots: [], newTeams: [] };
+      if (receipt?.requestId === request.requestId) {
+        if (!receipt.incomplete) result = receipt.result;
+        else if (args.behavior === "deny") {
+          result = this.settleInterruptedReceipt(request, receipt.result, "Part of this setup was already saved before interruption; remaining department steps were not applied.");
+        } else {
+          result = this.finishDepartmentSteps(request, receipt.result, undefined, Boolean(this.options.store.bot(request.botId)?.chiefOfStaff));
+        }
+      } else if (args.behavior === "deny") result = { state: "denied", bots: [], newTeams: [] };
       else result = await this.apply(request);
       const dead = result.state !== "applied" && result.state !== "denied";
       this.options.store.patchMessage(args.threadId, message.id, { card: { ...card, ...(dead ? { expired: true, options: [] } : { answered: result.state === "applied" ? "allow" : "deny" }), held: result.error, teamSetupRequest: { ...request, result } } });

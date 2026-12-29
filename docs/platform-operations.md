@@ -19,8 +19,8 @@ if (health.status === "degraded") console.warn(health.alerts)
 | `worker_offline` | Work is pending and no worker polled in two minutes or since restart. Check worker credentials, logs and connectivity. |
 | `approval_backlog` | A step has awaited execution for over five minutes. Check the handler allowlist and permissions. |
 | `reconciliation_due` | Execution has exceeded five minutes. Query the destination by step key before deciding any outcome. |
-| `capacity` | At least 200 open or 16,000 stored runs. Limits are 250 and 20,000. Review stuck work and retention. |
-| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. |
+| `capacity` | At least 200 open runs, or 16,000 in the last 24 hours. Limits are 250 and [20,000](#what-a-bot-keeps). Review stuck work. |
+| `recent_failures` | At least one failed run in the past hour. Inspect the affected tenant's events. A tenant that writes on after it reached its limit causes this too. |
 | `backup_due` | No recorded verified snapshot or the latest is older than 24 hours. Check the scheduled job and off-host copy. |
 
 Health reflects recorded state. Worker activity means a queue poll, not proof a tool succeeded. Monitor the worker’s `report` callback, destination receipts and off-site replication separately. The endpoint returns aggregate values without prompts, arguments, receipts or record IDs. Rate-limit unauthenticated traffic at the gateway and redact authorization headers.
@@ -35,15 +35,39 @@ A customer's message that finds every place taken waits, as `starting`, and star
 - A bot lets as many messages wait as it can start within those two minutes, judged by its last 20 answers: at least four for each place, 50 at most. One more is refused at once with 429 `busy`. For someone who has none waiting yet, only the number of people ahead counts, so a few who write a lot don't keep others out.
 - Each customer's user (`subject`) can have 5 messages waiting. Give every person their own `subject`: people who share one also share these 5, and the ten new messages a minute.
 - Messages go in the order they came. When one of a user's messages starts, their others go behind everyone waiting at that moment.
+- The bot's automations wait for the same places. On servers after 0.1.219, customers' messages go before them. Once a run of an automation has waited five minutes, it gets the next free place. From then on, such runs and customers' messages take turns.
 - A backup, or a change of the bot's AI account, approvals or computer, holds the line up. It moves on by itself.
 - Pausing the tenant, replacing its keys, revoking the session a message came from, or `cancel` ends the wait as `cancelled`. So does anything your team writes in the same conversation meanwhile. A session that only runs out doesn't.
 - The text of a waiting message is held in memory only. It isn't in the journal, a backup or the app until it starts. Restarting the server ends every wait as `failed` with `busy`.
-- The bot goes on with an answer that a restart cut off. If your app reads the run in the first seconds after the restart, it still ends as `failed` with `internal`, and only the chat in the app shows the answer. Read later, the run is `running` and then `completed`.
+- The bot goes on with an answer that a restart cut off, and the run stays `running` until it's done. It doesn't go on where it had already done something outside, such as sending an email, so that nothing happens twice, or where a second restart cuts the same answer off. The run then ends as `failed`.
 - Where the whole server has a limit on turns ([`OMB_TURNS_MAX_RUNNING`](self-hosting.md)), a message with a place at its bot may still wait for the server. It is `running` then, and the two minutes don't count.
 
 `recent_failures` counts messages that waited too long as well. If that happens often, raise the number.
 
-Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly: give it a [usage cap](usage-caps.md). Once one is reached, its messages end as `failed` with `spend_cap`.
+Each user (`subject`) can send a bot ten new messages a minute, and a bot takes 120 from all its users. More are refused with 429 `rate_limited`. A busy bot can therefore run up costs quickly. On servers after 0.1.219, [give its tenant a limit](platform-admin.md#limit-what-a-customer-uses): once it is reached, the messages to all the tenant's bots end as `failed` with `usage_limit`. A [usage cap](usage-caps.md) for one bot works on every server, and its messages then end as `failed` with `spend_cap`.
+
+## How many chat pages can be open
+
+An open chat page keeps one request waiting for news (`watch`, or `events` with `wait`). Up to 1,024 of them can wait at one bot, and 4,096 on one server. The server's last 512 places are only for bots with fewer than 64 pages, so a few busy bots never shut out the others. Your backend's and workers' requests have as many places of their own, so open pages never hold up approved work.
+
+- One more is refused with 429 `watch_limit`, and `Retry-After` says 5 seconds. The page misses nothing: without a place, `events` still answers at once when there is something new. A page that asks again every few seconds shows the answer a little later.
+- A backend that passes the news on to its pages itself needs one `watch` for each bot, not one for each page. Every change wakes all of a key's requests, and a key may make 6,000 a minute.
+- On a server with 2 CPUs and 4 GB of memory that answered 60 messages a minute, 1,000 open pages took 80 MB of memory and no measurable CPU time. 4,000 took 170 MB and 9% of one CPU. Answers came as fast as without them.
+- A proxy in front needs memory and two connections for each page. With the repository's Caddyfile settings, Caddy took 130 MB for 1,000 pages and 460 MB for 4,000. nginx allows each worker process 512 connections, or 768 on Debian and Ubuntu, and turns further pages away: raise `worker_connections`. A machine made from `deploy/fly/fly.toml` takes 250 connections in all, your team's own among them.
+- Every open page counts as an open file of the server, so the hard limit for those (`ulimit -Hn`) must be above the number of pages.
+- A page needs a session, and a session stays until it ends or you revoke it, also when the page is gone. A bot holds 4,096 of them and a server 16,384, the last 2,048 only for bots with fewer than 256. One more is refused with 429 `session_limit`. So open one for each page, not one for each call, and only when the visitor opens the chat, not when the web page loads. With sessions of 5 minutes a bot takes about 800 new visitors a minute, with 15 minutes about 270.
+
+Older servers let 64 requests wait at one bot and 512 in all, your backend's and workers' among them. With 64 pages open there, a worker's `run` ends with 429 `watch_limit` and approved work stays undone. They hold 1,024 sessions of a bot.
+
+## What a bot keeps
+
+A bot keeps 20,000 runs. Each new one clears a few finished ones: those that last changed 30 days ago, and past 20,000 the oldest. None goes within a day of its last change, while it isn't finished, or while an unfinished run goes on from it. With 20,000 runs in one day, one more is refused with 429 `capacity`, and `Retry-After` says when there is room.
+
+- A cleared run takes its request key, receipts and changes with it. The conversation stays in the app, and what it cost stays under **Settings → Spending**.
+- **To keep everything**, let your backend follow `watch()` and save each run when it ends, with the reply or receipts that `get(id)` gives. A [backup](#back-up) at least every 24 hours holds each finished run too.
+- **Settings → Customers** counts the runs that are still stored. For a bot with more than 20,000 in seven days it shows too few.
+- The day is measured with the server's clock. If the clock jumps ahead by a day or more, new messages at a bot with 20,000 runs can clear some of the last real day, so keep it synchronised.
+- Servers up to 0.1.219 clear only what is older than 30 days, and refuse every new run at 20,000. So does a server that goes back to one of them.
 
 ## Back up
 

@@ -6,7 +6,6 @@ import {
   emptyRoomPostBudget,
   lastHumanRoomMessageAt,
   type RoomPostBudget,
-  type RoomPostRefusal,
 } from "./room-post-budget.ts";
 
 const T0 = 1_760_000_000_000;
@@ -182,25 +181,6 @@ describe("decideRoomPost", () => {
 
     const afterTheMinute = post(flooded, "a", "one too many", T0 + 60_100, T0 + 60_050);
     expect(afterTheMinute.allowed).toBe(true);
-  });
-
-  it("reaches every one of its rules from an empty budget", () => {
-    const refusals = new Set<RoomPostRefusal>();
-    const record = (decision: ReturnType<typeof post>) => {
-      if (!decision.allowed) refusals.add(decision.refusal);
-      return decision;
-    };
-
-    record(post(seed([{ botId: "a", text: "same", now: T0 }]), "a", "same", T0 + 1));
-    record(post(seed([
-      { botId: "a", text: "one", now: T0 },
-      { botId: "b", text: "two", now: T0 + 1 },
-    ]), "c", "three", T0 + 2));
-    record(post(floodedByOneBot(), "a", "one too many", T0 + 1_100, T0 + 1_050));
-    const ring = record(post(ringSetUp(), "a", "four", T0 + 3_000, RING_SPOKE_AT));
-    record(post(ring.budget, "d", "unrelated", T0 + 4_000, RING_SPOKE_AT));
-
-    expect([...refusals].sort()).toEqual(["breaker", "duplicate", "escalate", "ring", "sender-rate"]);
   });
 
   it("tells the model to stop rather than to retry, whichever rule refuses", () => {

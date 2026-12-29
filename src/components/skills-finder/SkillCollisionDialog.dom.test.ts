@@ -165,10 +165,10 @@ describe("SkillsFinderPage collision flow", () => {
     await settle();
 
     // Select existing skill so Delete would normally remove it.
-    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
     await settle();
 
-    const picker = host.querySelector<HTMLInputElement>("input[type=file]")!;
+    const picker = document.querySelector<HTMLInputElement>("input[type=file]")!;
     Object.defineProperty(picker, "files", {
       value: [new File(["---\nname: deploy-helper\ndescription: Deploys\n---\nGo\n"], "SKILL.md")],
     });
@@ -180,7 +180,7 @@ describe("SkillsFinderPage collision flow", () => {
     expect(document.body.textContent).toContain("deploy-helper already exists");
 
     // Delete shortcut must be blocked while collision dialog is open.
-    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })); });
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })); });
     await settle();
     expect(deleteRequests).toEqual([]);
 

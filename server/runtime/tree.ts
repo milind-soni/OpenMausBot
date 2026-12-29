@@ -1,4 +1,6 @@
 // "Since this turn began" is read from event ids (one global order), never timestamps: a clock can step back.
+import { redactSecretsInText } from "../../shared/redact.ts";
+import { sameWords } from "../same-request.ts";
 import type { RuntimeStore } from "./store.ts";
 import { terminal, type Assignee, type Assignment, type Mode, type Owner, type TurnEvidence } from "./types.ts";
 
@@ -49,6 +51,7 @@ export const outwardInterrupted = (a: Assignment): boolean =>
 
 export const NO_PROGRESS_STRIKES = 2;
 export const SAME_ERROR_STRIKES = 3;
+export const SAME_QUESTION_ASKS = 3;
 const ERROR_TEXT_MAX = 200;
 const STOP_TEXT_MAX = 300;
 
@@ -74,11 +77,48 @@ export function loopStop(guard: LoopGuard, text: string): { reason: string; deta
   return undefined;
 }
 
+/** Security: `detail` still travels when a report's words are withheld, so only `result` quotes the question, with its
+ * secrets masked before the clip can cut one. */
+function repeatStop(question: string): { reason: string; detail: string; result: string } {
+  const detail = `Stopped after asking the same question ${SAME_QUESTION_ASKS} times with no answer`;
+  return { reason: `the same question ${SAME_QUESTION_ASKS} times`, detail,
+    result: `${detail}: "${clip(redactSecretsInText(question).replace(/\s+/g, " ").trim(), STOP_TEXT_MAX)}"` };
+}
+
+export function countAsk(n: Assignment, unanswered: Assignment["asks"], asked: string): { reason: string; detail: string } | undefined {
+  // The whole question, not the row's clipped copy: two long ones may differ only past the clip.
+  const count = unanswered && sameWords(unanswered.question, asked) ? unanswered.count + 1 : 1;
+  if (count < SAME_QUESTION_ASKS) { n.asks = { question: asked, count }; return undefined; }
+  const { reason, detail, result } = repeatStop(asked);
+  n.result = result;
+  return { reason, detail };
+}
+
 export const duration = (ms: number): string => ms >= 60_000 ? `${Math.floor(ms / 60_000)}m` : `${Math.floor(ms / 1000)}s`;
 
 export const clip = (text: string, max: number): string => text.length > max ? text.slice(0, max) : text;
 
 export const isTerminal = (a: Assignment): boolean => terminal(a.status);
+
+/** What a stall window is kept for: each live root, and under a finished one the top of every branch still live. */
+export function* stallHeads(store: RuntimeStore, live: readonly Assignment[]): Generator<Assignment> {
+  for (const rootId of new Set(live.map(n => n.rootId))) {
+    const root = store.get(rootId);
+    if (!root) continue;
+    if (!isTerminal(root)) { yield root; continue; }
+    const open = store.all({ rootId, nonTerminal: true });
+    const ids = new Set(open.map(n => n.id));
+    yield* open.filter(n => !n.parentId || !ids.has(n.parentId));
+  }
+}
+
+/** The nodes a stall of `head` ends or counts as its progress. */
+export function stallTree(store: RuntimeStore, head: Assignment): Assignment[] {
+  if (head.id === head.rootId) return store.all({ rootId: head.id });
+  const tree = [head];
+  for (const n of tree) if (!isTerminal(n)) tree.push(...store.children(n.id));
+  return tree;
+}
 
 export const awaited = (children: readonly Assignment[]): Assignment[] => children.filter(c => c.reply !== "none");
 
@@ -170,5 +210,6 @@ export function restartNote(n: Assignment, children: readonly Assignment[], name
       : child.status === "completed" ? "resumed once in place and told to check what it had already done"
       : `set to resume once but ended ${child.status} before finishing, so it may be partly done: see its result`})`);
   const teammates = cut.length ? `A restart cut these teammates' turns: ${cut.join("; ")}. Check their results as usual.` : "";
-  return own || teammates ? `${[own, teammates].filter(Boolean).join(" ")}\n` : "";
+  const care = own ? "If a command of that turn may itself have caused the restart, for example by using up the memory, don't run it the same way again." : "";
+  return own || teammates ? `${[own, care, teammates].filter(Boolean).join(" ")}\n` : "";
 }

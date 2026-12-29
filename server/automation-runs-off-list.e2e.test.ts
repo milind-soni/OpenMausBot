@@ -84,6 +84,9 @@ it("leaves the finished runs out of the list only for a client that asked, says 
   expect(rest, "nothing else about the bot differs").toEqual(restOfAll);
   for (const task of sent) expect(task).toEqual(known.find((candidate: any) => candidate.threadId === task.threadId));
   expect((await api("GET", `/api/bots/${botId}/threads/${runs[0]}`)).thread).toEqual(known.find((task: any) => task.threadId === runs[0]));
+  // The app asks for each bot on the person's own chat too, which only a Team Cloud has.
+  expect(await listed("&runs=active&own=1"), "somebody working alone gets the same list").toEqual(without);
+  expect(await api("GET", "/api/bots?messages=0&runs=active&own=1")).not.toHaveProperty("home");
   expect((await listed("&threads=page&runs=active")).tasks, "a client that pages its lists gets the page").toEqual((await listed("&threads=page")).tasks);
   // A list that lacks nothing says nothing.
   const fence = ((await api("GET", "/api/bots?messages=0&runs=active")).bots as any[]).find((bot) => bot.id === fenceBot);
@@ -167,11 +170,12 @@ it("a stream that comes back after a long drop hears what was deleted and still 
   const start = first.frames.find((frame) => frame.kind === "hello").cursor as string;
   first.close();
 
-  let chat = "";
+  let chat = "", counted = 0;
   const live = (await framesDuring(async () => {
     chat = (await api("POST", `/api/bots/${botId}/tasks`, { title: "Harbour" })).task.threadId;
     await api("POST", `/api/bots/${botId}/messages`, { text: "Write a line about the harbour.", threadId: chat });
     await vi.waitFor(async () => expect((await listed()).tasks.find((task: any) => task.threadId === chat)).toMatchObject({ busy: false, unread: true }), { timeout: 30_000, interval: 50 });
+    counted = (await listed("&runs=active")).threadCounts.runs;
     await api("DELETE", `/api/bots/${botId}/tasks/${gone}`);
     const order = ((await api("GET", "/api/bots?messages=0")).bots as any[]).map((bot) => bot.id);
     for (let i = 0; i < 520; i++) await api("PUT", "/api/bots/order", { botIds: order.reverse() });
@@ -196,6 +200,6 @@ it("a stream that comes back after a long drop hears what was deleted and still 
     expect(words(cut.frames).length).toBeGreaterThan(1);
     const deleted = ours.findIndex((frame) => frame.kind === "thread.deleted" && frame.threadIds.includes(gone));
     expect(deleted).toBeGreaterThanOrEqual(0);
-    expect(whole(ours.slice(deleted))[0].bot.threadCounts.runs, "its own frame comes after").toBe(whole(ours.slice(0, deleted)).at(-1).bot.threadCounts.runs - 1);
+    expect(whole(ours.slice(deleted))[0].bot.threadCounts.runs, "its own frame comes after").toBe(counted - 1);
   } finally { back.close(); }
 }, 120_000);

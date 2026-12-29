@@ -18,10 +18,12 @@
   do not spend tokens and still run at the cap.
 - Price turns from the operator's list (`driver/model`, then model, then
   `default`) into a billable column in `/api/usage` and its CSV.
-- Let the operator's prices stand in for a cost the engine did not report only
-  when they are in US dollars. In another currency the cost is the list
-  price's, or unknown, and neither the cap nor a usage cap counts the number
-  as dollars.
+- Estimate a cost the engine did not report from the vendor's list price. The
+  operator's price for the model counts instead when neither of its rates is
+  above the list, because then it is what they pay, and for a model without a
+  list price. Only a price in US dollars counts. In another currency a model
+  without a list price has no known cost, and neither the cap nor a usage cap
+  counts the number as dollars.
 - Do nothing at all without the `budgets` / `billing` entitlements.
 
 ## User path
@@ -47,11 +49,13 @@ the next turn through.
 It also holds an admin and a chat-only event stream open across the two turns
 and checks the admin gets exactly one warning and one cap notice and the
 chat-only device gets neither.
-Another case writes rupee prices to `config.json` for an engine that reports
-tokens and no price, once as `INR` and once as `rupees`, which is no currency
-code. Both times three turns stay far below a $100 cap, the turn on a model
-without a list price is counted beside the cap as one with no known cost, and
-the billable column still uses the rupee prices and names their currency.
+Another case writes sell prices to `config.json` for an engine that reports
+tokens and no price: as `USD`, as `INR`, and as `rupees`, which is no currency
+code. The sell price is above the list, so each time a listed model costs its
+list price, and the billable column uses the sell price and names its currency.
+A model without a list price costs the sell price in dollars. With the other
+two it is counted beside the cap as one with no known cost, and three turns
+stay far below a $100 cap.
 It prints the fixture's server log path and removes its temporary homes.
 The memory regression also proves that one helper reaching the cap blocks
 the next step in that same upkeep pass, and that raising the cap resumes it.
@@ -72,8 +76,8 @@ entitlement or a cap, the warning threshold, the 409 shape, the saver
 persisting `anthropic`, `budgets` and `billing`, the cards rendering only
 with their entitlements, the billable column in summaries and CSV, estimated
 costs counting against the cap, the list-price table (every entry sourced and
-dated, unknown models unpriced, the operator's per-model price winning), and
-the once-a-month notices surviving a restart.
+dated, unknown models unpriced, the operator's price only where it isn't above
+the list or the list has none), and the once-a-month notices surviving a restart.
 
 ## Gotchas
 

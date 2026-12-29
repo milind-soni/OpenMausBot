@@ -6,7 +6,7 @@ import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 import { DATA_DIR } from "./config.ts";
 import { deleteMemoryDoc, writeMemoryDoc } from "./memory-store.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
-import { cachedArchiveBots } from "./recall-notes.ts";
+import { cachedArchiveBots, noteSnippet } from "./recall-notes.ts";
 import { archivePassages, buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
 import { appendMemoryLog, searchMemoryFiles, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
@@ -60,6 +60,9 @@ describe("recall terms and query", () => {
     const long = "which dentist did we choose for the quarterly office health appointment";
     expect(enoughMatches(long, "the [dentist] is on Monday")).toBe(false);
     expect(enoughMatches(long, "the [dentist] [appointment] is on Monday")).toBe(true);
+    const signs = "compare v2.1 and west-1 with c++ on the staging server";
+    expect(enoughMatches(signs, "the [staging] notes"), "a version, a name with a number and c++ are content words").toBe(false);
+    expect(enoughMatches(signs, "the [staging] [server] notes")).toBe(true);
   });
 });
 
@@ -137,6 +140,39 @@ describe("recall from memory files", () => {
     expect(memoryPassages(BOT, "suggest a restaurant for tonight").map((p) => p.label)).toEqual(["memory/dining.md"]);
   });
 
+  it("matches words written with vowel signs or combining accents", () => {
+    writeMemoryTopic(BOT, "travel.md", "मेरी दिल्ली यात्रा सोमवार को है\n");
+    writeMemoryTopic(BOT, "weather.md", "कल बारिश होगी\n");
+    writeMemoryTopic(BOT, "health.md", "นัดหมอฟัน วันจันทร์ ที่โรงพยาบาล\n");
+    writeMemoryTopic(BOT, "friends.md", `Meet Ana at the ${"café".normalize("NFD")}\n`);
+    const labels = (query: string) => memoryPassages(BOT, query).map((p) => p.label);
+    // "है" ("is") is one letter and its sign: on its own it would match that letter in any note.
+    expect(labels("दिल्ली यात्रा कब है")).toEqual(["memory/travel.md"]);
+    expect(labels("ขอดู วันจันทร์ หน่อย")).toEqual(["memory/health.md"]);
+    expect(labels(`which ${"café".normalize("NFD")} was it`)).toEqual(["memory/friends.md"]);
+    expect(recallMatchTerm("है")).toBeNull();
+    // The small words of a question are not searched, so they do not raise how many matches it needs.
+    expect(labels("दिल्ली में कहाँ पर है")).toEqual(["memory/travel.md"]);
+    expect(recallMatchTerm("cafés".normalize("NFD"))).toBe(`"${"café".normalize("NFD")}"*`);
+    expect(recallMatchTerm("à".normalize("NFD"))).toBeNull();
+    writeMemoryTopic(BOT, "city.md", `${"서울".normalize("NFD")}\n`);
+    expect(labels(`where is ${"서울".normalize("NFD")}`)).toEqual(["memory/city.md"]);
+  });
+
+  it("does not take the letters of a word, spread over other words, for the word", () => {
+    writeMemoryTopic(BOT, "lunch.md", "आज दाल ली\n");
+    writeMemoryTopic(BOT, "dinner.md", "आज दाल-ली\n");
+    writeMemoryTopic(BOT, "budget.md", "खर्च कम है\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    // "काम" is not in the note, but "कम", with the same letters, is asked for too.
+    expect(memoryPassages(BOT, "काम कम है").map((p) => p.label)).toEqual(["memory/budget.md"]);
+    // "दिल्ली" ends a longer word here, which the index does not match; only "दाल ली" is.
+    writeMemoryTopic(BOT, "joined.md", "नईदिल्ली और दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    writeMemoryTopic(BOT, "both.md", "दिल्ली में दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब").map((p) => p.label)).toEqual(["memory/both.md"]);
+  });
+
   it("recalls a topic by its name, title or alias even when its text never says the word", () => {
     writeMemoryTopic(BOT, "Dining.md", "# Dining\n\n---\naliases: [Bhel, Irani Cafe]\n---\n- Loves pasta\n");
     writeMemoryTopic(BOT, "family.md", "---\ntitle: Family\n---\n- Sister Asha lives in Delhi\n");
@@ -193,6 +229,34 @@ describe("recall from memory files", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps complete characters at the cutoff of a query", () => {
+    const query = "Mosaic travel ".padEnd(499, "x");
+    expect(recallQuery(query + "😀more")).toBe(query);
+    expect(recallQuery(query.slice(1) + "😀more")).toBe(query.slice(1) + "😀");
+  });
+
+  it.each(["\udc00hello there", "hello there\ud800"])("preserves a lone surrogate in an uncut query %j", (query) => {
+    expect(recallQuery(query)).toBe(query);
+  });
+
+  it("preserves lone surrogates at both edges of a clipped passage", () => {
+    const passage = "\udc00".padEnd(40, "a") + "mosaic".padEnd(239, "b") + "\ud800";
+    expect(noteSnippet("x" + passage + "y", ["mosaic"])).toBe("…" + passage + "…");
+  });
+
+  it("keeps complete characters at the cutoff of a named topic", () => {
+    const body = "Details ".padEnd(599, "x");
+    writeMemoryTopic(BOT, "mosaic.md", body + "😀more");
+    expect(topicPassages(BOT, "Mosaic")[0]?.snippet).toBe(body + "…");
+  });
+
+  it("keeps complete characters on both edges of an archived passage", () => {
+    const middle = "a".repeat(38) + " Mosaic Travel " + "b".repeat(225);
+    const note = "x".repeat(50) + "😀" + middle + "😀" + "z".repeat(50);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · " + note + " · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Mosaic Travel")[0]?.snippet).toBe("…" + middle + "…");
   });
 
   it("brings back a live entry MEMORY.md moved to the archive, never a struck, expired or retired one", () => {

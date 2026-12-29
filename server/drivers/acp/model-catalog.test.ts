@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ModelCatalog } from "../../contracts.ts";
-import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
+import { readStartupModelCacheEntry, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { acpDiscoveryProblem, AcpDiscoveryTimeoutError, discoverAcpModels } from "./custom-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
 
@@ -42,6 +42,25 @@ describe("ACP model catalog reads", () => {
 
     expect(catalog.mergeVariants(MODELS[0], [])).toBe(true);
     expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
+  });
+
+  it("marks the efforts it kept from an earlier read as unconfirmed until the model is read again", async () => {
+    const unconfirmed = () => catalog.models.options.filter((option) => option.variantsUnconfirmed).map((option) => option.id);
+    let next = () => read("high");
+    const catalog = acpModelCatalog({ instanceId: `catalog-kept-${Math.random().toString(36).slice(2)}`, fixed: FIXED, startFromSaved: true, resolve: () => next() });
+    await catalog.refresh(true);
+    expect(unconfirmed()).toEqual([]);
+
+    next = () => read("low", { FAKE_ACP_EXIT_ON_MODEL: MODELS[2] });
+    await catalog.refresh(true);
+    expect(unconfirmed()).toEqual([MODELS[2], MODELS[3], MODELS[4]]);
+
+    expect(catalog.mergeVariants(MODELS[2]!, [{ id: "high", label: "high" }])).toBe(true);
+    expect(unconfirmed()).toEqual([MODELS[3], MODELS[4]]);
+
+    next = () => read("low");
+    await catalog.refresh(true);
+    expect(unconfirmed()).toEqual([]);
   });
 
   it("keeps a confirmed empty ladder instead of resurrecting the one an earlier read found", async () => {
@@ -130,5 +149,17 @@ describe("ACP model catalog reads", () => {
     await catalog.refresh(true);
     expect(catalog.models.options).toHaveLength(MODELS.length + 1);
     expect(catalog.unreadable).toBeUndefined();
+  });
+
+  it("replaces a saved list an older build left on a withdrawn default, and keeps every other saved list", () => {
+    const list = (id: string): ModelCatalog => ({ default: id, options: [{ id, label: id }] });
+    const start = (saved: ModelCatalog, build: string | undefined) => {
+      const instanceId = `catalog-withdrawn-${Math.random().toString(36).slice(2)}`;
+      writeStartupModelCache(instanceId, saved, { build });
+      return acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, withdrawn: ["fixture-withdrawn"], resolve: () => read("high") }).models;
+    };
+    expect(start(list("fixture-withdrawn"), "an-older-build")).toEqual(FIXED);
+    expect(start(list("fixture-account"), "an-older-build")).toEqual(list("fixture-account"));
+    expect(start(list("fixture-withdrawn"), undefined), "read again by this build").toEqual(list("fixture-withdrawn"));
   });
 });

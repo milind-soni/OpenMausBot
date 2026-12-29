@@ -80,6 +80,7 @@ Folders shared from the Files page before lent folders keep working. Once this c
   - anything sync skips, such as `.git` and `node_modules`;
   - a name with a direction override character;
   - on Windows, a name Windows can't hold.
+- **Small files travel together.** A Cloud whose `GET /api/sync` says `fetchTogether: true` gives several files in one answer, up to 64 files or 512 KB; the app asks for files of up to 256 KB this way (`POST /api/sync/folders/<id>/fetch-together`: each file's path and the sha256 it was listed with; the answer is a line of JSON saying which are there, then their content). Each file lands as soon as it has arrived. One that changed since the listing, a single new file, a larger one, and everything with an older Cloud or after a refused or broken answer in that pass, is downloaded on its own. Files this computer has no room for are not asked for.
 - **Every download** is checked against its sha256, then marked as downloaded from the internet, the way a browser marks a download: Mark of the Web on Windows, the quarantine flag on macOS.
 
 ## On My Cloud

@@ -5,6 +5,8 @@ import { useStoreSelector } from "./store-select";
 const BOT_TURN_FIELDS = [
   "messages", "activeLeafId", "hasMore", "awaitingThreadSnapshot", "switchingTo",
   "busy", "activity", "turnStartedAt", "waitingForTeammates", "unread", "tasks",
+  // When it was read: another one with every frame.
+  "asOf",
 ] as const satisfies readonly (keyof Bot)[];
 const GROUP_TURN_FIELDS = [
   "messages", "hasMore", "unread", "lastReadMessageId", "busyBotId", "working", "turnStartedAt", "tasks", "usage", "queue", "holds", "heldMessages",

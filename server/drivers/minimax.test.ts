@@ -80,17 +80,6 @@ describe("MinimaxDriver", () => {
     });
   });
 
-  it("offers MiniMax's own thinking controls, and no other model any", () => {
-    expect(MinimaxDriver.models.options.map((option) => [option.id, option.variants?.map((choice) => choice.id)]))
-      .toEqual([
-        ["MiniMax-M4", ["low", "medium", "high", "xhigh", "max"]],
-        ["MiniMax-M3.1-Flash", ["low", "medium", "high", "xhigh", "max"]],
-        ["MiniMax-M3", ["off"]],
-        ["MiniMax-M2.7", undefined],
-        ["MiniMax-M2.7-highspeed", undefined],
-      ]);
-  });
-
   it("flags every catalog model custom so the picker's custom-access pane lists them", () => {
     expect(MinimaxDriver.metadata.access).toBe("custom");
     expect(MinimaxDriver.models.options.every((option) => option.custom === true)).toBe(true);

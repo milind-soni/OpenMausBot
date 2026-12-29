@@ -21,7 +21,8 @@ import { engineDisplayName } from "@/lib/engine-name";
 import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
 import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
-import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
+import { CopilotOwnModels, SwitchCopilotAccount } from "./CopilotAccount";
+import { DEVICE_SIGN_IN_COPY, deviceSignInOffered, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
 import { CacheKeepWarmSettings } from "./CacheKeepWarmSettings";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -34,7 +35,8 @@ import { GEMINI_PRESET, GeminiServer, hasGeminiServer } from "./OpenAiCompatServ
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
 import { modelgoOfferable, sponsorRowRaised } from "@/lib/modelgo-offer";
-import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
+import { sameFields, sameIds, useStoreActions, useStoreSelector } from "@/state/store-select";
+import { warnedInstanceIds } from "@/lib/engine-rail";
 
 export { HiddenEngines };
 
@@ -441,12 +443,14 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       <EngineUpdate instance={instance} className="mt-3" />
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
       {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
-        instance.authentication?.method === "device-code"
-          ? <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
+        deviceSignInOffered(instance)
+          ? instance.snapshot.ownModelsOnly ? <CopilotOwnModels instance={instance} />
+          : <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
           : instance.authentication?.method === "paste-code" && (
             <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engineSetup.claude.connectedAccount")}</p>
           )
       )}
+      {engineReady(instance) && <SwitchCopilotAccount instance={instance} />}
       {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
       {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key"
@@ -471,12 +475,12 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
  * it, not as a warning. */
 const signedOut = (instance: InstanceInfo): boolean => instance.snapshot.state === "available" && instance.snapshot.authenticated === false;
 
-/** "Ready", "Not signed in", "Not set up": the status first, with its 6 px dot. */
-function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success" | "warning" | null; text: string } {
-  if (ready) {
-    const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
-    return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
-  }
+function simpleStatus(instance: InstanceInfo, ready: boolean, inUse: boolean): { tone: "success" | "warning" | null; text: string } {
+  const { authenticated, account, paidPlanRequired } = instance.snapshot;
+  const withAccount = (status: string, email: string | undefined) => email ? `${status} · ${email}` : status;
+  if (paidPlanRequired) return { tone: null, text: withAccount(t("settings.ai.needsPlan"), account?.email) };
+  if (inUse && brokenService(instance)) return { tone: "warning", text: t("settings.ai.noModels") };
+  if (ready) return { tone: "success", text: withAccount(t("settings.ai.ready"), authenticated === true ? account?.email : undefined) };
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
   if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
   // What it still needs, in a few plain words: an account sign-in or a key.
@@ -484,12 +488,18 @@ function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success"
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
+/** Installed, but it offers no models: its key or its service broke. An account a person signs in to says that it is signed out. */
+function brokenService(instance: InstanceInfo): boolean {
+  return instance.authentication === undefined && instance.snapshot.state === "available" && instance.snapshot.unverified !== true && !instance.snapshot.ollama
+    && instance.models.options.length === 0;
+}
+
 /** One provider: its mark in the 32 px slot, the status under the name, and one Set up / Manage that opens its fold
  * inside the same card. */
-function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
-  instance: InstanceInfo; ready: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
+function ProviderRow({ instance, ready, inUse, open, onToggle, compact, children }: {
+  instance: InstanceInfo; ready: boolean; inUse: boolean; open: boolean; onToggle: () => void; compact: boolean; children: ReactNode;
 }) {
-  const status = simpleStatus(instance, ready);
+  const status = simpleStatus(instance, ready, inUse);
   const cli = useCliUpdate(instance);
   const cliStatus = ready && cli ? cliUpdateStatus(cli.row) : null;
   return <>
@@ -500,7 +510,7 @@ function ProviderRow({ instance, ready, open, onToggle, compact, children }: {
         {!(compact && !ready && !status.tone) && <span className="truncate text-[13px] leading-[18px] text-ink-secondary"><StatusDot tone={status.tone} />{status.text}{cliStatus && <span data-cli-update-status="">{` · ${cliStatus}`}</span>}</span>}
       </span>
       <button type="button" aria-expanded={open} className="ui-button ml-3 shrink-0" onClick={onToggle}>
-        {t(open ? "common.close" : ready ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
+        {t(open ? "common.close" : ready || instance.snapshot.paidPlanRequired ? "settings.simple.ai.manage" : signedOut(instance) ? "accounts.signIn" : "settings.simple.ai.setUp")}
       </button>
     </div>
     {open && <div data-provider-fold={instance.instanceId} className="pb-4 pl-[60px] pr-4 pt-3">{children}</div>}
@@ -552,7 +562,9 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   }, [focus]);
   // A hidden provider is gone from the instance list, so without these rows nothing in Settings brings it back.
   const allHidden = useHiddenProviders(), hidden = accountsOnly ? [] : allHidden;
-  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || instance.authentication !== undefined || hasGeminiServer([instance]));
+  // A provider bots are set to run on stays in view while it is broken, never folded away as if it were never set up.
+  const relied = useStoreSelector(warnedInstanceIds, sameIds);
+  const featured = rows.filter((instance) => accountsOnly || isReady(instance) || relied.has(instance.instanceId) || instance.authentication !== undefined || hasGeminiServer([instance]));
   const modelgo = offerModelgo && !accountsOnly ? rows.find((instance) => instance.driverKind === "modelgo") : undefined;
   const others = rows.filter((instance) => !featured.includes(instance) && instance !== modelgo);
   // A hidden Gemini server comes back through its own hidden row; adding another would only make a second one.
@@ -567,7 +579,7 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   const folded = others.length + hidden.length;
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;
-    return <ProviderRow key={instance.instanceId} instance={instance} ready={isReady(instance)} open={open} compact={compact}
+    return <ProviderRow key={instance.instanceId} instance={instance} ready={isReady(instance)} inUse={relied.has(instance.instanceId)} open={open} compact={compact}
       onToggle={() => setOpened(open ? null : instance.instanceId)}>{renderEngine(instance, true)}</ProviderRow>;
   };
   return (
