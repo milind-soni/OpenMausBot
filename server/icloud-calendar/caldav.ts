@@ -75,7 +75,8 @@ async function throughProxy(input: CalDavRequest, proxyUrl: string, redirects: {
       const locationHeader = response.headers.location;
       const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
       if (status >= 300 && status < 400 && location) {
-        response.body.resume();
+        response.body.once("error", () => {});
+        response.body.destroy();
         if (hop >= 5) throw new Error("fetch followed 5 redirects and stopped.");
         const next = new URL(location, url);
         const refused = redirects.redirectRefusal(next);
