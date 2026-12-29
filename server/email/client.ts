@@ -313,7 +313,7 @@ export interface ReadMessage extends MessageSummary {
 
 /** A file name that stays inside the folder, from a name a stranger wrote. */
 export function safeAttachmentName(raw: string | undefined, index: number): string {
-  const clean = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim();
+  const clean = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{M}\p{N}._ -]+/gu, "_").trim();
   let name = "", bytes = 0;
   for (const character of Array.from(clean).reverse()) {
     const size = Buffer.byteLength(character);

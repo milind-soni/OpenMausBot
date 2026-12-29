@@ -56,6 +56,11 @@ describe("inbox names", () => {
     expect(inboxFileName("   ")).toBe("file");
   });
 
+  it("keeps vowel signs, and writes a combining accent with its letter", () => {
+    for (const name of ["हिन्दी रिपोर्ट.pdf", "ใบแจ้งหนี้.pdf".normalize("NFKC"), "Résumé.pdf"]) expect(inboxFileName(name)).toBe(name);
+    expect(inboxFileName("Résumé.pdf".normalize("NFD"))).toBe("Résumé.pdf");
+  });
+
   it("caps a name at 200 bytes, keeps the extension, and never cuts a character in half", () => {
     for (const stem of ["a".repeat(400), "é".repeat(400), "文".repeat(400), "😀".repeat(400)]) {
       const name = inboxFileName(`${stem}.xlsx`);

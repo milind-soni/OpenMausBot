@@ -27,6 +27,10 @@ describe("attachment filenames on disk", () => {
     expect(readFileSync(next, "utf8")).toBe("second");
   });
 
+  it("keeps vowel signs and combining accents", () => {
+    for (const name of ["हिन्दी रिपोर्ट.pdf", "ใบแจ้งหนี้.pdf", "Résumé.pdf".normalize("NFD")]) expect(safeAttachmentName(name, 0)).toBe(name);
+  });
+
   it("keeps ordinary names and the existing character limit", () => {
     expect(safeAttachmentName("Rechnung März 2026.pdf", 0)).toBe("Rechnung März 2026.pdf");
     expect(safeAttachmentName(`${"x".repeat(300)}.pdf`, 0)).toBe(`${"x".repeat(116)}.pdf`);

@@ -52,7 +52,7 @@ function cutToBytes(text: string, max: number): string {
 /** A display name as one file name: no separators, control characters, brackets, quotes or leading dots, no name
  * Windows keeps for a device, and at most NAME_MAX_BYTES bytes with the extension kept. */
 export function inboxFileName(name: string): string {
-  const flat = name.normalize("NFKC").replace(/[\\/]/g, "_").replace(/[^\p{L}\p{N} ._()+@,-]/gu, "_").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+  const flat = name.normalize("NFKC").replace(/[\\/]/g, "_").replace(/[^\p{L}\p{M}\p{N} ._()+@,-]/gu, "_").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
   const extension = /^\.[A-Za-z0-9]{1,10}$/.test(extname(flat)) ? extname(flat) : "";
   const stem = cutToBytes(flat.slice(0, flat.length - extension.length).replace(/[. ]+$/, ""), NAME_MAX_BYTES - Buffer.byteLength(extension, "utf8")) || "file";
   return `${WINDOWS_DEVICE.test(`${stem}${extension}`) ? "_" : ""}${stem}${extension}`;
