@@ -2,7 +2,8 @@
 // person's own app, which carries it between the two places:
 //
 //   GET    there   what this place is, for a project that would come here
-//   POST   look    whether the bot's project can go there, and if not why
+//   POST   look    whether the bot's project can go there, and if not why; `history`: an environment file in its older
+//                  commits, which go along
 //   POST   pack    packs it, and says what the pack is; asked while the bot is held
 //   GET    part    a part of that pack
 //   POST   part    a part of a pack arriving here
@@ -12,7 +13,8 @@
 //   DELETE         removes what the move left unfinished here
 //
 // Reading and unpacking can take minutes: an answer that is not ready is 202, and asked again with the same `ask`.
-// Security: the owner's alone on every kind of place, and only for a bot that is here.
+// Security: the owner's alone on every kind of place, and only for a bot that is here. On this computer that is its own app
+// and nobody else, not even a phone with full access: a pack is a project's whole code, with its history.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, open, readdir, rm, stat, truncate } from "node:fs/promises";
@@ -23,7 +25,7 @@ import { z } from "zod";
 import { FILE_PART_BYTES, rawBody } from "../cloud-send-files.ts";
 import type { BotMoves } from "../bot-moves.ts";
 import { arrivingPack, dropArriving, place, PROJECTS_DIR, stage, staged, thereFacts } from "../move-code/place.ts";
-import { CODE_LIMITS, inside, manifestSchema, packProject, readProject, thereSchema, type Manifest, type Packed } from "../move-code/project.ts";
+import { CODE_LIMITS, inside, manifestSchema, packProject, readProject, secretInHistory, thereSchema, type Manifest, type Packed } from "../move-code/project.ts";
 import { CodeStays } from "../move-code/rules.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
@@ -101,8 +103,8 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     await tidy(reading);
     const scratch = readingDir(bot.id, `look-${ask}`);
     try {
-      const { manifest, weighs } = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) });
-      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes } };
+      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project);
+      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...(history ? { history } : {}) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
 
@@ -131,7 +133,7 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
   const GONE: Answer = { status: 409, body: { error: "None of the project's code is here for this move.", gone: true } };
   async function put(bot: Bot, { id, ready }: z.infer<typeof placeSchema>): Promise<Answer> {
     if (ready) return await staged(dataDir, bot.id, id) ? { status: 200, body: { v: 1, ready: true } } : GONE;
-    const placed = await place(dataDir, bot.id, id, deps.selfKind === "computer" ? bot.cwd ?? null : null);
+    const placed = await place(dataDir, bot.id, id, deps.selfKind === "computer" ? bot.cwd ?? null : null, others(bot));
     if (!placed) return GONE;
     if (placed.how === "own") {
       const mine = join(dataDir, "workspaces", bot.id, PROJECTS_DIR), before = bot.cwd;
@@ -159,7 +161,7 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     if (!botId) return PASS;
     const refuse = (status: number, error: string) => { req.resume(); return json(res, status, { error }); };
     if (!deps.enabled) return refuse(404, "Bots don't move to or from this place.");
-    if (!deps.owner(auth)) return refuse(403, "Only this place's owner moves a bot's code.");
+    if (!deps.owner(auth) || (deps.selfKind === "computer" && !(auth.kind === "loopback" && auth.desktopMain === true))) return refuse(403, "Only this place's owner moves a bot's code.");
     res.setHeader("cache-control", "no-store");
     const bot = store.bot(botId);
     if (method === "DELETE" && !what) {

@@ -4,7 +4,8 @@
 //
 // The code goes only when the step the person confirmed said so (`project` in the move's journal entry, with the name
 // both ends know this carrying by). Once agreed it is never left behind quietly: a move whose code can't go any more
-// stops, and says why. The parts pass through this app's memory only, so a move this computer carries for two others
+// stops, and says why. One whose carrying fails by itself, and not for want of an answer, is tried TRIES times and then
+// stops too; the step says from then on that the code stays, so the bot can go without it. The parts pass through this app's memory only, so a move this computer carries for two others
 // leaves none here.
 import { randomUUID } from "node:crypto";
 
@@ -17,6 +18,7 @@ const PART_BYTES = 8 * 1024 * 1024;
 const POLL_MS = 1_000;
 const PATIENCE_MS = 30 * 60_000;
 const ROUNDS = 3;
+const TRIES = 2;
 const nap = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/gu, " ").slice(0, 300) : null);
 const params = (value) => Object.fromEntries(Object.entries(Object(value)).filter(([, said]) => typeof said === "string").map(([name, said]) => [name, said.slice(0, 200)]));
@@ -26,11 +28,14 @@ const REASONS = Object.freeze({
   submodules: "native.moveCode.stays.submodules", filters: "native.moveCode.stays.filters", busy: "native.moveCode.stays.busy", env: "native.moveCode.stays.env",
   links: "native.moveCode.stays.links", names: "native.moveCode.stays.names", tooLarge: "native.moveCode.stays.tooLarge", tooMuch: "native.moveCode.stays.tooMuch",
   tooMany: "native.moveCode.stays.tooMany", ahead: "native.moveCode.stays.ahead", git: "native.moveCode.stays.git", noRoom: "native.moveCode.stays.noRoom",
-  update: "native.moveCode.stays.update", unread: "native.moveCode.stays.unread",
+  update: "native.moveCode.stays.update", unread: "native.moveCode.stays.unread", failed: "native.moveCode.stays.failed",
 });
 
 /** Whether a place takes part, by its own description. */
 export const takesCode = (described) => Number(described?.capabilities?.botCode) >= 1;
+
+/** What the step says of code that goes: that it does, and what its older commits hold that would otherwise stay behind. */
+export const codeLines = (look, names, t = nativeText.englishText.t) => [codeLine(look, names, t), ...(look.goes && look.history ? [t("native.moveCode.history", { folder: names.folder, file: look.history })] : [])];
 
 /**
  * What the step says of the code, in one line. `names`: how the page calls the folder and both places; a place is null
@@ -51,11 +56,18 @@ async function answered(call, route, body, { sleep, now = Date.now }) {
   for (;;) {
     const said = await call("POST", route, asked, { timeoutMs: 60_000 });
     if (said.status !== 202) return said;
-    if (now() > until) throw new Error("The project's code took too long to read.");
+    if (now() > until) throw own(new Error("The project's code took too long to read."));
     await sleep(POLL_MS);
   }
 }
-const failed = (said) => Object.assign(new Error(sentence(said.body?.error) ?? "The project's code could not be moved."), { status: said.status });
+/** A place that gave no answer of its own: out of reach, asleep, busy, or signed out of. */
+const silent = (status) => !status || [401, 403, 408, 429, 502, 503, 504].includes(status);
+/** A failure of the carrying itself, which would most likely fail again. */
+const own = (error) => Object.assign(error, { own: true });
+function failed(said) {
+  const error = Object.assign(new Error(sentence(said.body?.error) ?? "The project's code could not be moved."), { status: said.status });
+  return silent(said.status) || said.body?.held === false ? error : own(error);
+}
 
 /**
  * Whether the bot's code can go from `source` to a place that says `there` of itself, and if not why; null when the bot
@@ -64,9 +76,10 @@ const failed = (said) => Object.assign(new Error(sentence(said.body?.error) ?? "
  */
 export async function lookAtCode({ botId, source, there, sleep = nap }) {
   const said = await answered(source.call, `/api/bot-moves/${botId}/code/look`, { there }, { sleep });
+  if (!said.ok && silent(said.status)) throw failed(said);
   if (!said.ok) return { goes: false, why: "unread", params: {} };
   if (said.body?.goes === null) return null;
-  return said.body?.goes === true ? { goes: true } : { goes: false, why: String(said.body?.why ?? "unread"), params: params(said.body?.params) };
+  return said.body?.goes === true ? { goes: true, ...(typeof said.body.history === "string" ? { history: said.body.history.slice(0, 200) } : {}) } : { goes: false, why: String(said.body?.why ?? "unread"), params: params(said.body?.params) };
 }
 
 /** What the place with this session says of itself, for a project that would go there. */
@@ -86,67 +99,88 @@ const READ_AT_MOST = 10;
 
 /**
  * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, and the folder of each bot
- * whose code goes, by its id. `described`: My Cloud's own description; null when it did not answer in time.
- * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, t?(key: string, params?: Record<string, string | number>): string }} input
+ * whose code goes, by its id. `described`: My Cloud's own description; null when it did not answer in time. `stuck(id)`:
+ * why a bot's code could not be carried there just now.
+ * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, t?(key: string, params?: Record<string, string | number>): string }} input
  */
-export async function codeForCloud({ bots, source, described, name, t = nativeText.englishText.t }) {
-  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [];
+export async function codeForCloud({ bots, source, described, name, stuck = () => null, t = nativeText.englishText.t }) {
+  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [];
   if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [] };
   for (const { id, folder } of working) {
     const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: CLOUD }).catch(() => ({ goes: false, why: "unread" }));
-    if (look?.goes) goes[id] = folder;
-    else if (look) stays.push(codeLine(look, { folder, from: null, place: name }, t));
+    const names = { folder, from: null, place: name }, kept = look?.goes ? stuck(id) : null;
+    if (look?.goes && !kept) { goes[id] = folder; history.push(...codeLines(look, names, t).slice(1)); }
+    else if (look) stays.push(codeLine(kept ? { goes: false, ...kept } : look, names, t));
   }
   const folders = Object.values(goes);
-  return { goes, lines: [...(folders.length ? [codeLine({ goes: true }, { folder: folders.join(", "), from: null, place: name }, t)] : []), ...stays] };
+  return { goes, lines: [...(folders.length ? [codeLine({ goes: true }, { folder: folders.join(", "), from: null, place: name }, t)] : []), ...history, ...stays] };
 }
+
+/** What a move's journal keeps of the tries that failed: how many, and the last one's why. */
+export const stuckCode = (project) => (Number(project?.failures) >= TRIES ? { why: String(project.why ?? "failed"), params: params(project.params) } : null);
 
 /**
  * One bot's code on one move. `source` and `target` answer that end's session, proved for this run. `refuse(look)`: the
- * error a move stops for good with, when code that was agreed to can't go any more.
- * @param {{ botId: string, id: string, source(): Promise<CodeSource>, target(): Promise<CodeTarget>, refuse(look: { why: string, params: Record<string, string> }): Error, sleep?(ms: number): Promise<void>, log?(line: string): void }} deps
+ * error a move stops for good with, when code that was agreed to can't go any more. `kept`: the project's entry in the
+ * move's journal, which counts the tries that failed.
+ * @param {{ botId: string, id: string, source(): Promise<CodeSource>, target(): Promise<CodeTarget>, refuse(look: { why: string, params: Record<string, string> }): Error, kept: { read(): any, write(change: Record<string, unknown>): void }, sleep?(ms: number): Promise<void>, log?(line: string): void }} deps
  */
-export function createCodeCarrier({ botId, id, source, target, refuse, sleep = nap, log = () => {} }) {
+export function createCodeCarrier({ botId, id, source, target, refuse, kept, sleep = nap, log = () => {} }) {
   const route = `/api/bot-moves/${botId}/code`;
   const thereOf = (to) => codeThere(botId, to).catch((error) => { throw error?.stays ? refuse(error.stays) : error; });
+  const stays = (look) => Object.assign(refuse(look), { own: true, look });
+  /** One step past the look: each failure of its own is written down, so that it does not go on failing for good. */
+  const counted = (work) => async () => {
+    try { return await work(); }
+    catch (error) {
+      if (error?.own) {
+        log(`move code: ${error.message}`);
+        kept.write({ failures: (Number(kept.read()?.failures) || 0) + 1, why: error.look?.why ?? "failed", params: error.look?.params ?? {} });
+      }
+      throw error;
+    }
+  };
   return {
-    /** Read before anything is copied: code that can't go stops the move while nothing has changed. */
+    /** Read before anything is copied: code that can't go, or could not be carried, stops the move while nothing has
+     * changed. */
     async prepare() {
       const from = await source(), look = await lookAtCode({ botId, source: from, there: await thereOf(await target()), sleep });
       if (look?.goes === false) throw refuse(look);
+      const stuck = stuckCode(kept.read());
+      if (stuck) throw refuse(stuck);
     },
     /** Packs the code of the held bot and brings it to the other side, unpacked and checked there; what is there whole
      * already is not carried again. */
-    async carry() {
+    carry: counted(async () => {
       const from = await source(), to = await target();
       const made = await answered(from.call, `${route}/pack`, { id, there: await thereOf(to) }, { sleep });
       if (!made.ok) throw failed(made);
       // The bot was taken out of its folder since: there is no code to carry.
-      if (made.body?.goes === null) throw refuse({ why: "none", params: {} });
-      if (made.body?.goes !== true) throw refuse({ why: String(made.body?.why), params: params(made.body?.params) });
+      if (made.body?.goes === null) throw stays({ why: "none", params: {} });
+      if (made.body?.goes !== true) throw stays({ why: String(made.body?.why), params: params(made.body?.params) });
       const { manifest, pack } = made.body;
       for (let round = 0; ; round++) {
         const said = await answered(to.call, `${route}/stage`, { id, manifest, pack }, { sleep });
         if (!said.ok) throw failed(said);
         if (said.body?.staged === true) return;
-        if (said.body?.goes === false) throw refuse({ why: String(said.body.why), params: params(said.body.params) });
-        if (round >= ROUNDS || !Number.isSafeInteger(said.body?.received)) throw new Error("The project's code did not arrive whole.");
+        if (said.body?.goes === false) throw stays({ why: String(said.body.why), params: params(said.body.params) });
+        if (round >= ROUNDS || !Number.isSafeInteger(said.body?.received)) throw own(new Error("The project's code did not arrive whole."));
         await parts(from, to, pack, said.body.received);
       }
-    },
+    }),
     /** Whether it is there whole, ready for its place; changes nothing. One that is not starts the move again from the copy. */
-    async ready() {
+    ready: counted(async () => {
       const said = await answered((await target()).call, `${route}/place`, { id, ready: true }, { sleep });
       if (!said.ok || said.body?.ready !== true) throw Object.assign(failed(said), { restart: true });
-    },
+    }),
     /** Puts it in its place, and the bot there works in it. Asked again, the same answer. A copy that is no longer there
      * starts the move again from the copy. */
-    async place() {
+    place: counted(async () => {
       const said = await answered((await target()).call, `${route}/place`, { id }, { sleep });
       if (!said.ok || !said.body?.placed) throw Object.assign(failed(said), { restart: true, held: said.body?.held, gone: said.body?.gone });
-      const { how, folder, left } = said.body.placed;
-      return { how: String(how), folder: String(folder), ...(typeof left === "string" ? { left } : {}) };
-    },
+      const { how, folder, left, partly } = said.body.placed;
+      return { how: String(how), folder: String(folder), ...(typeof left === "string" ? { left, ...(partly === true ? { partly } : {}) } : {}) };
+    }),
     /** Removes what the carrying left at both ends. A folder it can't remove now goes by itself within a day or so. */
     async drop(ends = [source, target]) {
       for (const end of ends) {
@@ -158,11 +192,12 @@ export function createCodeCarrier({ botId, id, source, target, refuse, sleep = n
   async function parts(from, to, { size, sha256 }, start) {
     for (let offset = start; offset < size;) {
       const got = await from.fetch(`${route}/part?id=${id}&offset=${offset}&length=${Math.min(PART_BYTES, size - offset)}`);
-      const bytes = got.ok ? new Uint8Array(await got.arrayBuffer()) : null;
-      if (!bytes?.length) throw new Error("The project's code could not be read.");
+      if (!got.ok) throw failed({ status: got.status });
+      const bytes = new Uint8Array(await got.arrayBuffer());
+      if (!bytes.length) throw own(new Error("The project's code could not be read."));
       const said = await to.upload(`${route}/part?id=${id}&sha256=${sha256}&offset=${offset}`, bytes, "application/octet-stream");
       if (!Number.isSafeInteger(said.body?.received) || (!said.ok && said.status !== 409)) throw failed(said);
-      if (said.body.received === offset) throw new Error("The project's code did not arrive.");
+      if (said.body.received === offset) throw own(new Error("The project's code did not arrive."));
       offset = said.body.received;
     }
   }

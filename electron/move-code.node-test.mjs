@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { codeForCloud, codeLine, createCodeCarrier, lookAtCode, takesCode } from "./move-code.mjs";
+import { codeForCloud, codeLine, codeLines, createCodeCarrier, lookAtCode, stuckCode, takesCode } from "./move-code.mjs";
 
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
 const MANIFEST = { v: 1 }, THERE = { git: "ok" };
@@ -11,7 +11,7 @@ const PART = 8 * 1024 * 1024;
 /** Two ends and a pack of `size` bytes between them; `said` answers a route of an end before its usual answer. */
 function world({ size = 20, said = () => null } = {}) {
   const pack = Buffer.alloc(size, 7), sha256 = createHash("sha256").update(pack).digest("hex");
-  const w = { calls: [], arrived: Buffer.alloc(0), naps: 0 };
+  const w = { calls: [], arrived: Buffer.alloc(0), naps: 0, project: { id: "m1" } };
   const end = (where, usual) => async (method, route, body) => {
     const what = `${where} ${method} ${route.replace("/api/bot-moves/rover/code", "")}`;
     w.calls.push(what);
@@ -32,7 +32,7 @@ function world({ size = 20, said = () => null } = {}) {
     return reply(200, { received: w.arrived.length });
   } };
   w.code = createCodeCarrier({ botId: "rover", id: "m1", source: async () => source, target: async () => target, sleep: async () => { w.naps++; },
-    refuse: (look) => Object.assign(new Error(look.why), { refused: true, look }) });
+    refuse: (look) => Object.assign(new Error(look.why), { refused: true, look }), kept: { read: () => w.project, write: (change) => { w.project = { ...w.project, ...change }; } } });
   w.pack = pack;
   return w;
 }
@@ -73,6 +73,42 @@ test("code that can't go stops the move for good, before the copy or after it; a
   assert.match(await why(world({ said: (what) => (what.endsWith("/stage") ? reply(200, { staged: false, received: 0 }) : null) }).code.carry()), /did not arrive/u, "a pack never whole there is given up, not sent forever");
 });
 
+test("a carrying that fails by itself twice stops the move at its next look; a place out of reach is asked for as long as it takes", async () => {
+  const fails = async (work) => assert.rejects(work);
+  const own = world({ said: (what) => (what.endsWith("/stage") ? reply(500, { error: "disk" }) : null) });
+  await own.code.prepare();
+  await fails(own.code.carry());
+  assert.equal(stuckCode(own.project), null);
+  await own.code.prepare();
+  await fails(own.code.carry());
+  assert.deepEqual(stuckCode(own.project), { why: "failed", params: {} });
+  await assert.rejects(own.code.prepare(), (error) => error.refused && error.look.why === "failed");
+  const refused = world({ said: (what) => (what.endsWith("/stage") ? reply(200, { goes: false, why: "names", params: { file: "a:b" } }) : null) });
+  for (let tries = 0; tries < 2; tries++) await fails(refused.code.carry());
+  await assert.rejects(refused.code.prepare(), (error) => error.look.why === "names" && error.look.params.file === "a:b", "what the look doesn't see and the other side refuses each time");
+  for (const status of [0, 401, 403, 429, 502, 503, 504]) {
+    const away = world({ said: (what) => (/stage|pack|place/u.test(what) ? reply(status || 599, { error: "away" }) && { ok: false, status, body: null } : null) });
+    for (let tries = 0; tries < 4; tries++) { await fails(away.code.carry()); await fails(away.code.place()); }
+    await away.code.prepare();
+    assert.equal(stuckCode(away.project), null, String(status));
+  }
+  const lapsed = world({ said: (what) => (what.endsWith("/place") ? reply(409, { held: false }) : null) });
+  for (let tries = 0; tries < 4; tries++) await fails(lapsed.code.place());
+  assert.equal(stuckCode(lapsed.project), null, "a hold that lapsed is held again");
+});
+
+test("a look that got no answer fails the try, and is not taken for code that can't be read", async () => {
+  await assert.rejects(world({ said: (what) => (what.endsWith("/look") ? reply(503) : null) }).code.prepare(), (error) => !error.refused);
+  await assert.rejects(world({ said: (what) => (what.endsWith("/look") ? reply(500) : null) }).code.prepare(), (error) => error.refused && error.look.why === "unread");
+});
+
+test("what older commits hold that would stay behind is a line of its own, only when they do", () => {
+  const names = { folder: "~/code/app", from: null, place: "Garage" };
+  assert.equal(codeLines({ goes: true }, names).length, 1);
+  assert.deepEqual(codeLines({ goes: true, history: "config/.env" }, names).slice(1), ["Older commits in ~/code/app contain config/.env, and those go along."]);
+  assert.equal(codeLines({ goes: false, why: "busy", history: ".env" }, names).length, 1);
+});
+
 test("a copy no longer there when it is to be placed starts the move again from the copy", async () => {
   const w = world({ said: (what) => (what.endsWith("/place") ? reply(409, { error: "none here" }) : null) });
   await assert.rejects(w.code.place(), (error) => error.restart === true && /none here/u.test(error.message));
@@ -109,6 +145,9 @@ test("to My Cloud: one line for all the code that goes, one for each that stays,
   assert.deepEqual(await codeForCloud({ bots, source, described, name }), { goes: { a: "~/a", c: "~/c" }, lines: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
     "~/b stays where it is: a merge or rebase in it isn't finished."] });
   assert.deepEqual(asked, ["a", "b", "c"]);
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name }), { goes: { a: "~/a" }, lines: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
+    "Older commits in ~/a contain .env, and those go along."] });
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."] });
   assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."] });
   assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [] });
 });

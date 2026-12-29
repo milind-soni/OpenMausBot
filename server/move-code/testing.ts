@@ -52,18 +52,18 @@ export function digest(folder: string): string {
 /** What Git says of a checkout: its commit, branch, index and files. */
 export const state = (folder: string) => ({ head: run(folder, "rev-parse", "HEAD").trim(), branch: run(folder, "rev-parse", "--abbrev-ref", "HEAD").trim(), index: run(folder, "ls-files", "-s"), status: run(folder, "status", "--porcelain=v1", "-uall") });
 
-export interface Trip { from: string; dataDir: string; id?: string; others?: Array<{ name: string; folder: string }>; limits?: CodeLimits; home?: string; back?: string | null; cwd?: string }
+export interface Trip { from: string; dataDir: string; id?: string; others?: Array<{ name: string; folder: string }>; limits?: CodeLimits; home?: string; back?: string | null; cwd?: string; othersThere?: Trip["others"] }
 
 let trips = 0;
 /** Carries a project to a data folder, as a move does. */
-export async function carry({ from, dataDir, id = `trip-${++trips}`, others, limits, home = join(dataDir, "nobody"), back = null, cwd }: Trip): Promise<Placed & { manifest: Manifest }> {
+export async function carry({ from, dataDir, id = `trip-${++trips}`, others, limits, home = join(dataDir, "nobody"), back = null, cwd, othersThere }: Trip): Promise<Placed & { manifest: Manifest }> {
   const there = await thereFacts(dataDir, BOT, cwd), folder = mkdtempSync(join(realpathSync(tmpdir()), "omb-move-read-"));
   try {
     const project = await readProject({ folder: from, scratch: join(folder, "read"), there, home, ...(others ? { others } : {}), ...(limits ? { limits } : {}) });
     const pack = join(folder, "pack"), made = await packProject(project, pack, limits);
     copyFileSync(pack, await arrivingPack(dataDir, BOT, id, made.sha256));
     await stage(dataDir, BOT, id, project.manifest, made);
-    const placed = await place(dataDir, BOT, id, back);
+    const placed = await place(dataDir, BOT, id, back, othersThere);
     if (!placed) throw new Error("nothing was placed");
     return { ...placed, manifest: project.manifest };
   } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }

@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
-import { codeLine, codeThere, lookAtCode, takesCode } from "./move-code.mjs";
+import { codeLines, codeThere, lookAtCode, takesCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
 import { openServerSession, serverRequests } from "./own-home-main.mjs";
 import { bothSignals, createPlaceMove } from "./place-move.mjs";
@@ -293,26 +293,27 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   }
   /** What each confirm said of the bot's code, by the bot: a yes to that confirm takes the code along, and only that. */
   const agreed = new Map();
-  /** Whether the project in this bot's folder goes along, and the one line that says so; null when it has no folder.
+  /** Whether the project in this bot's folder goes along, and the lines that say so; null when it has no folder.
    * `from` and `going`: both places, and their names as the page says them (null for this computer). */
   async function codeFacts(bot, from, going, folder) {
     if (!folder) return null;
     const session = async (place) => (place === self ? { call: async (method, route, body, options) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(options?.timeoutMs ?? ASK_MS), ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })) } : place.session());
     const names = { folder, from: from.name, place: going.name };
-    const said = async (look, place = names.place) => ({ goes: look.goes, line: codeLine(look, { ...names, place }, t) });
+    const said = async (look, place = names.place) => ({ goes: look.goes, lines: codeLines(look, { ...names, place }, t) });
     try {
       const [source, target] = await Promise.all([session(from.place), session(going.place)]);
       const [there, here] = await Promise.all([target, source].map((side) => side.call("GET", ENVIRONMENT, undefined, { timeoutMs: ASK_MS })));
       if (!takesCode(there.body)) return said({ goes: false, why: "update" });
       if (!takesCode(here.body)) return said({ goes: false, why: "update" }, names.from);
       const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target) });
-      return look && said(look);
+      const stuck = look?.goes ? moves.codeStuck(bot.id, going.place.key) : null;
+      return look && said(stuck ? { goes: false, ...stuck } : look);
     } catch (error) {
       log(`place move: ${bot.name}'s code was not read (${error?.message ?? error})`);
       return said({ goes: false, why: "unread" });
     }
   }
-  const noted = (botId, key, code) => { if (code?.goes) agreed.set(botId, { key, folder: code.folder }); else agreed.delete(botId); return code && { goes: code.goes, line: code.line }; };
+  const noted = (botId, key, code) => { if (code?.goes) agreed.set(botId, { key, folder: code.folder }); else agreed.delete(botId); return code && { goes: code.goes, lines: code.lines }; };
   const agreedCode = (botId, key) => { const code = agreed.get(botId); agreed.delete(botId); return code?.key === key ? { folder: code.folder } : null; };
   /** A folder on another place, as a page calls it: by its own name, as the path there says nothing here. */
   const folderName = (folder) => (typeof folder === "string" ? folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? null : null);

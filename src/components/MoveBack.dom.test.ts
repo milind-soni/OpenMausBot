@@ -146,6 +146,8 @@ it("a bot back here with its code: the line says where the code is, and which fo
     [{ how: "forward", folder: "~/code/app" }, "Its changes are in ~/code/app."],
     [{ how: "own", folder: "~/bots/app" }, "Its code is in ~/bots/app."],
     [{ how: "own", folder: "~/bots/app", left: "~/code/app" }, "~/code/app couldn't simply be brought up to date, so nothing in it was changed. The code is in ~/bots/app."],
+    [{ how: "own", folder: "~/bots/app", left: "~/code/app", partly: true }, "~/code/app couldn't be brought fully up to date, and some of its files may have changed. The code is in ~/bots/app."],
+    [{ how: "stayed" }, "Its code couldn't be put on this computer. It is still on Mac mini."],
     [undefined, undefined],
   ];
   for (const [project, line] of said) {
@@ -156,11 +158,11 @@ it("a bot back here with its code: the line says where the code is, and which fo
 });
 
 it("the line of its code comes first, back here and carried on, in both modes", () => {
-  const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: { name: "Claude", kind: "claudeAgent" }, folder: null, webhooks: 1, code: { goes: true, line: "The code goes." } };
+  const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: { name: "Claude", kind: "claudeAgent" }, folder: null, webhooks: 1, code: { goes: true, lines: ["The code goes.", "And its history."] } };
   for (const on of [false, true]) {
-    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)).toHaveLength(on ? 4 : 3);
-    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)[0]).toBe("The code goes.");
-    expect(carriedLines(facts, { bot: "Rover", place: "Studio", from: "Mac mini" }, false, on)[0]).toBe("The code goes.");
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)).toHaveLength(on ? 5 : 4);
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on).slice(0, 2)).toEqual(["The code goes.", "And its history."]);
+    expect(carriedLines(facts, { bot: "Rover", place: "Studio", from: "Mac mini" }, false, on).slice(0, 2)).toEqual(["The code goes.", "And its history."]);
   }
 });
 

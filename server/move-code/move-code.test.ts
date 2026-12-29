@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { arrivingDir, place, staged, thereFacts } from "./place.ts";
 import { CODE_LIMITS, readProject } from "./project.ts";
+import { envPath } from "./rules.ts";
 import { BOT, carry, commit, digest, put, repository, run, state, stays, temporary } from "./testing.ts";
 
 // Each trip starts Git some sixty times, which a busy Windows runner takes its time over.
@@ -150,7 +151,81 @@ describe("a project on the move", () => {
   });
 });
 
+describe("an edit Git can only see by reading the file", () => {
+  /** Writes `body` over a file of the same length so that its size and times are the ones in the index, as for an edit in
+   * the second of the last `git add`. The index is as old as the file, which is how Git knows to read it. */
+  const unseen = (folder: string, path: string, body: string, time: number, hidden = false) => {
+    const file = join(folder, path), was = readFileSync(file);
+    expect(Buffer.byteLength(body)).toBe(was.length);
+    for (;;) {
+      writeFileSync(file, was);
+      utimesSync(file, time, time);
+      run(folder, "update-index", "--really-refresh");
+      if (hidden) run(folder, "update-index", "--assume-unchanged", path);
+      const noted = Math.floor(lstatSync(file).ctimeMs / 1_000);
+      writeFileSync(file, body);
+      utimesSync(file, time, time);
+      utimesSync(join(folder, ".git", "index"), time, time);
+      if (Math.floor(lstatSync(file).ctimeMs / 1_000) === noted) return;
+    }
+  };
+
+  it.each<[string, number, boolean]>([["on a whole second", 1_750_000_000, false], ["within a second", 1_750_000_000.7, false], ["in a file Git was told not to look at", 1_750_000_000, true]])("goes along when it was made %s", async (_name, time, hidden) => {
+    unseen(src, "a.txt", "two\n", time, hidden);
+    const { folder } = await carry({ from: src, dataDir });
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("two\n");
+  });
+
+  it("comes back too, and one in the folder here is never written over", async () => {
+    const away = await carry({ from: src, dataDir: at.folder("cloud") });
+    unseen(away.folder, "a.txt", "two\n", 1_750_000_000);
+    const back = await carry({ from: away.folder, dataDir, back: src });
+    expect([back.how, readFileSync(join(src, "a.txt"), "utf8")]).toEqual(["forward", "two\n"]);
+    const mine = repository(join(at.root, "mine")), out = await carry({ from: mine, dataDir: at.folder("cloud-2") });
+    put(out.folder, "a.txt", "from away\n");
+    commit(out.folder, "away");
+    unseen(mine, "a.txt", "me!\n", 1_750_000_000);
+    expect(await carry({ from: out.folder, dataDir, back: mine })).toMatchObject({ how: "own", left: mine });
+    expect(readFileSync(join(mine, "a.txt"), "utf8")).toBe("me!\n");
+  });
+});
+
+describe("files Git would write another way than they are", () => {
+  it.each([
+    ["run.bat", "*.bat text eol=crlf\n", "one\r\ntwo\r\n"], ["a.sh", "* text=auto\n*.sh text eol=lf\n", "one\r\ntwo\r\n"], ["b.txt", "*.txt text\n", "one\r\ntwo\r\n"],
+    ["mixed.bat", "*.bat text eol=crlf\n", "one\r\ntwo\nthree\r\n"], ["id.txt", "*.txt ident\n", "$Id: 0123 $\n"],
+  ].flatMap(([name, attributes, body]) => [[name!, "unchanged", attributes!, body!], [name!, "changed", attributes!, body!]] as Array<[string, string, string, string]>))("arrive to the byte, and are no change on the way back: %s, which Git here takes for %s", async (name, git, attributes, body) => {
+    put(src, name, body);
+    commit(src, "as it was written");
+    if (git === "unchanged") { utimesSync(join(src, name), 1_750_000_000, 1_750_000_000); run(src, "update-index", "--really-refresh"); }
+    put(src, ".gitattributes", attributes);
+    run(src, "add", ".gitattributes");
+    run(src, "commit", "-qm", "attributes");
+    const { index, head } = state(src);
+    if (git === "unchanged") expect(state(src).status).toBe("");
+    const out = await carry({ from: src, dataDir: at.folder("cloud") });
+    expect(readFileSync(join(out.folder, name), "utf8")).toBe(body);
+    expect(state(out.folder)).toMatchObject({ head, index });
+    expect(run(out.folder, "rev-parse", out.manifest.work)).toBe(run(out.folder, "rev-parse", "HEAD^{tree}"));
+    put(out.folder, "new.txt", "from away\n");
+    run(out.folder, "add", "new.txt");
+    run(out.folder, "commit", "-qm", "away");
+    expect(await carry({ from: out.folder, dataDir, back: src })).toMatchObject({ how: "forward", folder: src });
+    expect(readFileSync(join(src, name), "utf8")).toBe(body);
+  });
+});
+
 describe("what stays behind", () => {
+  it("knows an environment file by its name, whatever was added to it", () => {
+    const held = [".env", ".ENV", ".env.local", ".env.production", ".env copy", ".env copy 2", "Copy of .env", ".env~", ".env1", ".env2", ".env (1)", ".env,bak", ".env-old", ".env_file", "#.env#", ".envrc", ".envrc.local", ".envs/.production/.postgres",
+      "prod.env", "prod.env.bak", "local.env~", "backup.env.old", "app.env.yaml", ".env.js", ".flaskenv", ".flaskenv.bak", ".dev.vars", ".dev.vars.production", ".env.example.local", "a/.env/b.txt"];
+    // A template is made to be shared, and says nothing but the names.
+    const free = [".env.example", ".env.local.example", ".env.production.sample", ".env-template", ".env.dist", "example.env", ".dev.vars.example", ".envrc.example", "environment.ts", "env.d.ts", "vite-env.d.ts", "vite.env.d.ts",
+      "app.env.ts", "config/prod.env.js", "jest.env.test.mjs", ".environment", ".envoy.yaml", "env", "env/index.ts", "src/environment/a.ts", "envelope.txt", "a.envelope", "dev.vars.ts", "README.md"];
+    expect(held.filter((path) => !envPath(path))).toEqual([]);
+    expect(free.filter((path) => envPath(path))).toEqual([]);
+  });
+
   it("leaves ignored files and environment files where they are, staged or new", async () => {
     put(src, ".gitignore", "build/\n");
     put(src, "build/out", "x");
@@ -315,6 +390,92 @@ describe("coming back to a folder the bot worked in here", () => {
     expect(readFileSync(join(src, ".env"), "utf8")).toBe("KEEP=1");
     expect(run(src, "fsck")).not.toMatch(/missing|broken/u);
     expect(readdirSync(join(dataDir, "workspaces", BOT, "moved-projects"))).toEqual([".arriving"]);
+  });
+
+  it("keeps what is staged here and never travels", async () => {
+    put(src, ".env", "KEEP=1");
+    run(src, "add", ".env");
+    const from = await away((folder) => { put(folder, "a.txt", "from away\n"); commit(folder); put(folder, "new.txt", "new\n"); });
+    expect(await carry({ from, dataDir, back: src })).toMatchObject({ how: "forward" });
+    expect(run(src, "status", "--porcelain")).toBe("A  .env\n?? new.txt\n");
+  });
+
+  /** A folder here with one change of each kind on its way, and what it holds to the byte. */
+  const every = async () => {
+    put(src, "locked/x.txt", "x\n");
+    put(src, "was-file", "file\n");
+    commit(src, "more");
+    const from = await away((folder) => {
+      put(folder, "a.txt", "from away\n");
+      put(folder, "locked/x.txt", "from away\n");
+      rmSync(join(folder, "gone.txt"));
+      rmSync(join(folder, "was-file"));
+      put(folder, "was-file/deep/x.txt", "now a folder\n");
+      put(folder, "zz/new.txt", "new\n");
+      commit(folder, "away");
+    });
+    return { from, was: { ...state(src), files: files(src) } };
+  };
+  const files = (folder: string) => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).filter((path) => !path.includes(`${sep}.git${sep}`)).sort().map((path) => [path, readFileSync(path, "utf8")]));
+
+  it("puts it back as it was when it can't be brought forward to the end", async () => {
+    const { from, was } = await every();
+    put(src, ".git/refs/heads/main.lock", "");
+    const back = await carry({ from, dataDir, back: src, id: "locked" });
+    expect(back).toMatchObject({ how: "own", left: src });
+    expect([back.partly, (await staged(dataDir, BOT, "locked"))?.bringing]).toEqual([undefined, was.head]);
+    rmSync(join(src, ".git", "refs", "heads", "main.lock"));
+    expect({ ...state(src), files: files(src) }).toEqual(was);
+    expect(state(back.folder)).toEqual(state(from));
+  });
+
+  it.skipIf(WINDOWS || process.getuid?.() === 0)("puts it back when only some of its files could be written", async () => {
+    const { from, was } = await every();
+    chmodSync(join(src, "locked"), 0o555);
+    const back = await carry({ from, dataDir, back: src, id: "locked" });
+    chmodSync(join(src, "locked"), 0o755);
+    expect([back.how, back.left, back.partly, (await staged(dataDir, BOT, "locked"))?.bringing]).toEqual(["own", src, undefined, was.head]);
+    expect({ ...state(src), files: files(src) }).toEqual(was);
+  });
+
+  /** The app stopped after this many of the Git commands that change the folder here, and placing is asked again. */
+  const stopped = async (from: string, after: "files" | "branch" | "some files", meanwhile = () => {}) => {
+    const id = "stopped", made = await carry({ from, dataDir: at.folder("read"), id: "read" }), { manifest } = made;
+    await carry({ from, dataDir, id });
+    const folder = arrivingDir(dataDir, BOT, id), file = join(folder, "arrival.json"), record = JSON.parse(readFileSync(file, "utf8")), was = state(src).head;
+    // The checkout back where it arrives, not placed yet, and the folder here as each step leaves it.
+    renameSync(record.placed.folder, join(folder, "work"));
+    delete record.placed; delete record.as;
+    writeFileSync(file, JSON.stringify({ ...record, bringing: was }));
+    run(src, "fetch", "-q", join(folder, "work"), manifest.tip);
+    rmSync(join(src, ".git", "FETCH_HEAD"), { force: true });
+    if (after === "some files") { put(src, "a.txt", "from away\n"); rmSync(join(src, "was-file")); put(src, "was-file/deep/x.txt", "now a folder\n"); rmSync(join(src, "gone.txt")); }
+    else run(src, "read-tree", "-m", "-u", was, manifest.tip);
+    if (after === "branch") run(src, "update-ref", "refs/heads/main", manifest.tip);
+    meanwhile();
+    return place(dataDir, BOT, id, src);
+  };
+
+  it.each(["some files", "files", "branch"] as const)("is brought forward all the same when the app stopped after %s", async (after) => {
+    const { from } = await every();
+    expect(await stopped(from, after)).toEqual({ how: "forward", folder: src });
+    expect(state(src)).toEqual(state(from));
+    expect(Object.values(files(src))).toEqual(Object.values(files(from)));
+  });
+
+  it("says so when the app stopped half-way and it can't be put back, and leaves what the person did since", async () => {
+    const { from } = await every();
+    const back = await stopped(from, "some files", () => put(src, "a.txt", "mine since\n"));
+    expect(back).toMatchObject({ how: "own", left: src, partly: true });
+    expect(readFileSync(join(src, "a.txt"), "utf8")).toBe("mine since\n");
+    expect(readFileSync(join(src, "gone.txt"), "utf8")).toBe("gone\n");
+    expect(state(back!.folder)).toEqual(state(from));
+  });
+
+  it("leaves it alone when another bot works in it by now", async () => {
+    const from = await away((folder) => { put(folder, "a.txt", "from away\n"); commit(folder, "away"); }), before = digest(src);
+    expect(await carry({ from, dataDir, back: src, othersThere: [{ name: "Other", folder: join(src, "old") }] })).toMatchObject({ how: "own", left: src });
+    expect(digest(src)).toBe(before);
   });
 
   it("changes nothing in it when nothing was done away", async () => {

@@ -2,7 +2,7 @@
 // checked under `.arriving/<id>/` first, so a checkout that stands in its place is always whole: placing it is one rename.
 // Nothing already there is written to, with one exception, on a computer a bot comes back to: the folder it worked in
 // there before is brought forward when that loses nothing (`forward`).
-import { lstat, mkdir, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { z } from "zod";
@@ -10,7 +10,7 @@ import { z } from "zod";
 import { renameWithRetry, writeFileAtomic } from "../atomic.ts";
 import { driverOverrides } from "../git/working-copy-state.ts";
 import { git, gitState, parts, readConfig, text, type GitWhere } from "./git.ts";
-import { assertTree, CODE_LIMITS, inside, listTree, manifestSchema, readProject, spelling, type Manifest, type There } from "./project.ts";
+import { assertTree, CODE_LIMITS, edits, inside, listTree, manifestSchema, readProject, spelling, type Manifest, type Project, type ReadProject, type There } from "./project.ts";
 import { CodeStays, plainRemote, portablePath, projectName, safeRef } from "./rules.ts";
 
 export const PROJECTS_DIR = "moved-projects";
@@ -23,7 +23,9 @@ export type PlacedHow = "own" | "forward" | "same";
 const recordSchema = z.object({ v: z.literal(1), manifest: manifestSchema, sha256: z.string(), as: z.string().optional(),
   /** Where an earlier try of this move put it: no bot has worked there. */
   before: z.string().optional(),
-  placed: z.object({ how: z.enum(["own", "forward", "same"]), folder: z.string(), left: z.string().optional() }).optional() });
+  /** The commit the folder a bot worked in here was at, written down before anything in it is changed. */
+  bringing: z.string().optional(),
+  placed: z.object({ how: z.enum(["own", "forward", "same"]), folder: z.string(), left: z.string().optional(), partly: z.literal(true).optional() }).optional() });
 type Arrival = z.infer<typeof recordSchema>;
 
 const projects = (dataDir: string, botId: string) => join(dataDir, "workspaces", botId, PROJECTS_DIR);
@@ -106,7 +108,7 @@ export async function stage(dataDir: string, botId: string, id: string, manifest
   const gitDir = join(top, ".git");
   if (manifest.shallow.length) writeFileAtomic(join(gitDir, "shallow"), `${manifest.shallow.join("\n")}\n`);
   const plain: GitWhere = { cwd: top, gitDir, workTree: top, until };
-  const where: GitWhere = { ...plain, config: spelling(await readConfig(plain)) };
+  const where = { ...plain, workTree: top, config: spelling(await readConfig(plain)) };
   await git(where, ["index-pack", "--stdin"], { input: { file: packFile } });
   // Every object the commit, the index and the files need is here, not only the ones named.
   await git(where, ["rev-list", "--objects", "--quiet", tip, index, work]);
@@ -128,8 +130,15 @@ export async function stage(dataDir: string, botId: string, id: string, manifest
   await git(where, branch === null ? ["update-ref", "--no-deref", "HEAD", tip] : ["update-ref", `refs/heads/${branch}`, tip]);
   await git(where, ["read-tree", work]);
   await git(where, ["checkout-index", "-a", "-f", "-q"]);
-  await git(where, ["update-index", "-q", "--refresh"], { allow: [1] });
-  if (parts(await git(where, ["diff-files", "--name-only", "-z"])).length) throw new Error("the files did not arrive as they were");
+  // A file Git would now write another way than it was committed is written as it was committed.
+  const other = (await edits(where, manifest.format)).edited;
+  if (other.length) {
+    const attributes = join(await ownFolders(gitDir, "info"), "attributes");
+    await writeFile(attributes, "* -text -ident !working-tree-encoding -filter\n", { mode: 0o600 });
+    await git(where, ["checkout-index", "-f", "-q", "-z", "--stdin"], { input: other.join("\0") });
+    await rm(attributes);
+    if ((await edits(where, manifest.format)).edited.length) throw new Error("the files did not arrive as they were");
+  }
   await git(where, ["read-tree", index]);
   await git(where, ["update-index", "-q", "--refresh"], { allow: [1] });
   writeRecord(folder, { v: 1, manifest, sha256: pack.sha256, ...(earlier?.how === "own" ? { before: join(projects(dataDir, botId), relative(projects(dataDir, botId), earlier.folder).split(sep)[0]!) } : {}) });
@@ -147,24 +156,84 @@ async function free(top: string, path: string, had: ReadonlySet<string>): Promis
   return true;
 }
 
+type Theirs = GitWhere & { workTree: string };
+const treeOf = async (where: GitWhere, commit: string) => text(await git(where, ["rev-parse", `${commit}^{tree}`]));
+
+/** Puts back what a bringing forward that stopped half-way did to a folder: the files that are now exactly what was to
+ * arrive, or gone. Anything else in it is someone's own, and is left. */
+async function putBack(theirs: Theirs, format: string, was: string, work: string, scratch: string): Promise<void> {
+  const against = async (tree: string): Promise<{ where: Theirs; unlike: Set<string>; has: Set<string> }> => {
+    const where = { ...theirs, env: { ...theirs.env, GIT_INDEX_FILE: join(scratch, `${tree}.index`) } };
+    await git(where, ["read-tree", tree]);
+    return { where, unlike: new Set((await edits(where, format)).edited), has: new Set((await listTree(where, tree)).map((entry) => entry.path)) };
+  };
+  const before = await against(was), after = await against(work), gone: string[] = [], back: string[] = [];
+  for (const path of parts(await git(theirs, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", was, work]))) {
+    const there = await lstat(join(theirs.workTree, path)).catch(() => null), arrived = there !== null && after.has.has(path) && !after.unlike.has(path);
+    if (!before.has.has(path)) { if (arrived) gone.push(path); } else if (before.unlike.has(path) && (!there || arrived || there.isDirectory())) back.push(path);
+  }
+  for (const path of gone) {
+    await rm(join(theirs.workTree, path), { force: true });
+    // A folder that stands where a file was goes too, once it is empty.
+    for (let names = path.split("/").slice(0, -1); names.some((_, n) => before.has.has(names.slice(0, n + 1).join("/"))); names = names.slice(0, -1)) await rmdir(join(theirs.workTree, ...names)).catch(() => {});
+  }
+  const free = [];
+  for (const path of back) if (!(await lstat(join(theirs.workTree, path)).catch(() => null))?.isDirectory()) free.push(path);
+  if (free.length) await git(before.where, ["checkout-index", "-f", "-q", "-z", "--stdin"], { input: free.join("\0") });
+  // Whichever of the two the index is at; what else is staged there stays staged.
+  await git(theirs, ["read-tree", "-m", "-i", work, was]);
+  await git(theirs, ["update-index", "-q", "--refresh"], { allow: [1] });
+}
+
+export interface Bringing {
+  /** The folder the bot worked in here before. */
+  previous: string;
+  /** The checkout that arrived. */
+  top: string;
+  manifest: Manifest;
+  /** A folder of the move's own. */
+  scratch: string;
+  others?: ReadProject["others"];
+  /** The commit it was at when an earlier try began to change it. */
+  begun?: string | undefined;
+  /** Called with that commit before anything in it is changed. */
+  begin(was: string): void;
+}
+
 /** Brings the folder a bot worked in here before to what arrived, when it is exactly as the bot left it, or as anyone could
- * fast-forward it: on the same branch, nothing edited, only behind. Null leaves it untouched. */
-export async function forward(previous: string, top: string, manifest: Manifest, scratch: string): Promise<"forward" | "same" | null> {
+ * fast-forward it: on the same branch, nothing edited, only behind. Null leaves it as it was; "partly": it could be neither
+ * brought forward nor put back whole. */
+export async function forward({ previous, top, manifest, scratch, others = [], begun, begin }: Bringing): Promise<"forward" | "same" | "partly" | null> {
   const there: There = { git: "ok", ignoresCase: false, pathRoom: LONGEST, freeBytes: null, tip: null, branch: null };
-  let mine;
-  try { mine = await readProject({ folder: previous, scratch, there, compare: true }); } catch { return null; }
-  const { tip, branch, index, work } = manifest, old = mine.manifest;
+  const { tip, branch, index, work } = manifest, until = Date.now() + TIME_MS;
+  let reads = 0;
+  const read = async () => { try { return await readProject({ folder: previous, scratch: join(scratch, `read-${++reads}`), there, others, compare: true }); } catch { return null; } };
+  /** Their own repository, written to: its settings for spelling, none of its programs. */
+  const theirsOf = (mine: Project): Theirs => ({ cwd: mine.top, gitDir: mine.gitDir, workTree: mine.top, until, config: spelling(mine.settings),
+    env: driverOverrides([...mine.settings].flatMap(([key, values]) => values.map((value) => `${key}\n${value}`)).join("\0")) });
+  const isAt = async (mine: Project, commit: string) => { const clean = await treeOf(mine.where, mine.manifest.tip); return mine.manifest.tip === commit && mine.manifest.index === clean && mine.manifest.work === clean; };
+  const restored = async (mine: Project, was: string) => {
+    try { await putBack(theirsOf(mine), manifest.format, was, work, scratch); const now = await read(); return now && await isAt(now, was) ? now : null; } catch { return null; }
+  };
+
+  let mine = await read();
+  if (begun) {
+    if (!mine || mine.manifest.branch !== branch) return "partly";
+    // Its files are all in place before its branch is moved: only what is staged can still be missing.
+    if (mine.manifest.tip === tip) { await staging(theirsOf(mine)); return "forward"; }
+    if (mine.manifest.tip !== begun) return "partly";
+    if (!(await isAt(mine, begun))) mine = await restored(mine, begun);
+    if (!mine) return "partly";
+  }
+  if (!mine) return null;
+  const old = mine.manifest;
   if (branch === null || old.branch !== branch || old.format !== manifest.format || mine.partly || mine.gitDir !== join(mine.top, ".git")) return null;
-  const until = Date.now() + TIME_MS, came: GitWhere = { cwd: top, gitDir: join(top, ".git"), until };
-  const treeOf = async (where: GitWhere, commit: string) => text(await git(where, ["rev-parse", `${commit}^{tree}`]));
+  const came: GitWhere = { cwd: top, gitDir: join(top, ".git"), until };
   if (old.tip === tip && old.index === index && old.work === work) return "same";
-  const clean = await treeOf(mine.where, old.tip);
-  if (old.index !== clean || old.work !== clean) return null;
+  if (!(await isAt(mine, old.tip))) return null;
   if ((await git(came, ["merge-base", "--is-ancestor", old.tip, tip], { allow: [1, 128] })).exit !== 0) return null;
 
-  // Their own repository from here on: its settings for spelling, none of its programs.
-  const listing = [...mine.settings].flatMap(([key, values]) => values.map((value) => `${key}\n${value}`)).join("\0");
-  const theirs: GitWhere = { cwd: mine.top, gitDir: mine.gitDir, workTree: mine.top, until, config: spelling(mine.settings), env: driverOverrides(listing) };
+  const theirs = theirsOf(mine);
   const pack = join(scratch, "forward.pack");
   await git(came, ["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"], { input: `${tip}\n${index}\n${work}\n^${old.tip}\n`, into: { file: pack, max: CODE_LIMITS.pack } });
   await git(theirs, ["index-pack", "--stdin"], { input: { file: pack } });
@@ -176,32 +245,45 @@ export async function forward(previous: string, top: string, manifest: Manifest,
   const had = new Set((await listTree(theirs, old.tip)).map((entry) => entry.path));
   for (const { path } of await listTree(theirs, work)) if (!had.has(path) && !(await free(mine.top, path, had))) return null;
   if ((await git(theirs, [...move, "-n", old.tip, work], { allow: [1, 128] })).exit !== 0) return null;
-  await git(theirs, [...move, old.tip, work]);
-  await git(theirs, ["update-ref", "-m", "moved back with its bot", `refs/heads/${branch}`, tip, old.tip]);
-  if (index !== work) await git(theirs, ["read-tree", index]);
-  await git(theirs, ["update-index", "-q", "--refresh"], { allow: [1] });
+  begin(old.tip);
+  try {
+    await git(theirs, [...move, old.tip, work]);
+    await git(theirs, ["update-ref", "-m", "moved back with its bot", `refs/heads/${branch}`, tip, old.tip]);
+  } catch { return await restored(mine, old.tip) ? null : "partly"; }
+  await staging(theirs);
   return "forward";
+
+  /** What was staged is staged; without it the files and the commit are right all the same. */
+  async function staging(where: Theirs) {
+    try {
+      if (index !== work) await git(where, ["read-tree", "-m", "-i", work, index]);
+      await git(where, ["update-index", "-q", "--refresh"], { allow: [1] });
+    } catch {}
+  }
 }
 
-/** `left`: the folder it worked in here before, which could not be brought forward and is as it was. */
-export interface Placed { how: PlacedHow; folder: string; left?: string }
+/** `left`: the folder it worked in here before, which could not be brought forward and is as it was, or, with `partly`, may
+ * not be. */
+export interface Placed { how: PlacedHow; folder: string; left?: string; partly?: true }
 
 /** Puts the checkout this move brought in its place, once: asked again, the same answer. Null: none is here whole.
- * `previous`: the folder to bring forward instead, when that loses nothing. */
-export async function place(dataDir: string, botId: string, id: string, previous: string | null): Promise<Placed | null> {
+ * `previous`: the folder to bring forward instead, when that loses nothing and none of the `others` works in it. */
+export async function place(dataDir: string, botId: string, id: string, previous: string | null, others: ReadProject["others"] = []): Promise<Placed | null> {
   const folder = arrivingDir(dataDir, botId, id), record = await staged(dataDir, botId, id);
   if (!record) return null;
   if (record.placed) return record.placed;
   const top = join(folder, "work"), root = await ownFolders(dataDir, "workspaces", botId, PROJECTS_DIR);
   const done = (placed: Placed) => { writeRecord(folder, { ...record, placed }); return placed; };
   const at = async (path: string) => { const below = join(path, ...record.manifest.inside.split("/")); return record.manifest.inside && (await stat(below).catch(() => null))?.isDirectory() ? below : path; };
-  const left = previous !== null && await exists(previous) ? { left: previous } : {};
+  const left: Pick<Placed, "left" | "partly"> = previous !== null && await exists(previous) ? { left: previous } : {};
   previous ??= record.before ?? null;
   if (previous && !record.as) {
     const scratch = await ownFolders(dataDir, "workspaces", botId, PROJECTS_DIR, ARRIVING, id, "compare");
-    const how = await forward(previous, top, record.manifest, scratch).catch(() => null);
+    const how = await forward({ previous, top, manifest: record.manifest, scratch, others, begun: record.bringing, begin: (was) => { record.bringing = was; writeRecord(folder, record); } })
+      .catch(() => (record.bringing ? "partly" as const : null));
     await rm(scratch, { recursive: true, force: true });
-    if (how) return done(previous === record.before ? { how: "own", folder: await at(previous) } : { how, folder: previous });
+    if (how === "partly") { if (left.left) left.partly = true; }
+    else if (how) return done(previous === record.before ? { how: "own", folder: await at(previous) } : { how, folder: previous });
   }
   // The name is written down before the rename, so a server stopped in between knows its own folder from another's.
   if (!record.as || (await exists(top) && await exists(join(root, record.as)))) {

@@ -3,7 +3,7 @@
 // (electron/place-move-main.mjs) and a real repository. What a project may hold and what is refused is in
 // server/move-code/move-code.test.ts; here it is the move around it: out, back, carried on, stopped half-way, and with a
 // place from before code went along. Disposable homes; no network; no Electron.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
@@ -116,7 +116,7 @@ async function watching(botId: string, work: () => Promise<unknown>): Promise<st
 }
 const twice = (seen: string[]) => seen.filter((at) => at.includes("+"));
 /** The step the person reads, and their yes. */
-async function agree(bot: Bot, key: string): Promise<{ goes: boolean; line: string } | null> {
+async function agree(bot: Bot, key: string): Promise<{ goes: boolean; lines: string[] } | null> {
   const facts = await main.page("place-move:facts", bot.id, key);
   expect(await main.page("place-move:start", bot.id, key)).toEqual({ started: true });
   return facts.code;
@@ -173,7 +173,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   const was = status(src), before = digest(src);
   let moved: Awaited<ReturnType<typeof moveTo>>;
   expect(twice(await watching(bot.id, async () => { moved = await moveTo(bot, garageKey); }))).toEqual([]);
-  expect(moved!.code).toEqual({ goes: true, line: GOES(named(src)) });
+  expect(moved!.code).toEqual({ goes: true, lines: [GOES(named(src))] });
   expect(digest(src), "the folder here is as it was, to the byte").toBe(before);
   const there = join(projectsOn(garage.dataDir, bot), "rover");
   expect((await botOn(garage.as, bot.id))?.cwd).toBe(there);
@@ -190,7 +190,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   put(there, "a.txt", "edited in the garage\n");
   const garageWas = status(there), left = digest(there);
   const onward = await moveTo(bot, studioKey);
-  expect(onward.code).toEqual({ goes: true, line: GOES("rover") });
+  expect(onward.code).toEqual({ goes: true, lines: [GOES("rover")] });
   const next = join(projectsOn(studio.dataDir, bot), "rover");
   expect(status(next)).toEqual(garageWas);
   expect(digest(there), "what it leaves stays as it was").toBe(left);
@@ -348,9 +348,27 @@ it.each([
   atSwitch = () => happens(bot);
   const { project } = await moveTo(bot, "computer");
   expect(await where(bot.id)).toBe("computer");
-  expect(project).toEqual(how ? { how, folder: named(src) } : undefined);
+  expect(project).toEqual(how ? { how, folder: named(src) } : { how: "stayed" });
   if (!how) expect(digest(src)).toBe(before);
   expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
+}, hostTimeout(240_000));
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("coming back, with code that can't be put here: the bot is live here without it, and its line says where the code is", async () => {
+  const { bot, src } = await working("Shut");
+  commit(src, "all in");
+  await moveTo(bot, garageKey);
+  const there = (await botOn(garage.as, bot.id))!.cwd!;
+  put(there, "away.txt", "away\n"); commit(there, "away");
+  const before = digest(src), arriving = join(projectsOn(fx.desktopDataDir, bot), ".arriving");
+  let shut = "";
+  atSwitch = async () => { shut = join(arriving, readdirSync(arriving)[0]!); chmodSync(shut, 0o555); };
+  const { project } = await moveTo(bot, "computer");
+  if (existsSync(shut)) chmodSync(shut, 0o755);
+  expect(project).toEqual({ how: "stayed" });
+  expect(await where(bot.id)).toBe("computer");
+  expect(digest(src)).toBe(before);
+  expect((await botOn(fx.local, bot.id))?.cwd).toBe(src);
+  expect(existsSync(join(there, "away.txt"))).toBe(true);
 }, hostTimeout(240_000));
 
 it("the place it leaves let go of the bot before the switch: nothing switches, and the next try carries the code as it is then", async () => {
@@ -380,7 +398,7 @@ it("a server from before code went along: the step says so, and the bot moves as
   const { bot, src } = await working("Vintage"), before = digest(src);
   older.add(garage);
   const { code } = await moveTo(bot, garageKey);
-  expect(code).toEqual({ goes: false, line: `${named(src)} stays where it is: Garage server needs an update first.` });
+  expect(code).toEqual({ goes: false, lines: [`${named(src)} stays where it is: Garage server needs an update first.`] });
   expect(await where(bot.id)).toBe("garage");
   expect(under(projectsOn(garage.dataDir, bot))).toEqual([]);
   expect(digest(src)).toBe(before);
@@ -400,11 +418,38 @@ it("code that can't go any more after the yes stops the move with nothing change
   await main.page("place-move:cancel", bot.id);
   await expect.poll(() => view(bot.id), { timeout: 30_000, interval: 25 }).toBeNull();
   const { code } = await moveTo(bot, garageKey);
-  expect(code).toEqual({ goes: false, line: `${named(src)} stays where it is: a merge or rebase in it isn't finished.` });
+  expect(code).toEqual({ goes: false, lines: [`${named(src)} stays where it is: a merge or rebase in it isn't finished.`] });
   expect(await where(bot.id)).toBe("garage");
   expect(digest(src)).toBe(before);
   await tidy(bot);
 }, hostTimeout(240_000));
+
+it("code that fails each time it is carried stops the move, which then says the code stays, and the bot goes without it", async () => {
+  const { bot, src } = await working("Stubborn"), before = digest(src);
+  // Where its code would arrive there is something no move can write into.
+  mkdirSync(join(garage.dataDir, "workspaces", bot.id), { recursive: true });
+  writeFileSync(projectsOn(garage.dataDir, bot), "in the way");
+  expect((await agree(bot, garageKey))?.goes).toBe(true);
+  await settled(bot.id, ["done", "failed"]);
+  expect(view(bot.id)).toMatchObject({ state: "failed" });
+  expect(await where(bot.id)).toBe("computer");
+  await expect.poll(async () => { if (view(bot.id)?.state === "failed") await main.page("place-move:retry"); return view(bot.id)?.state; }, { timeout: 60_000, interval: 250 }).toBe("refused");
+  const stays = `${named(src)} stays where it is: taking its code to Garage server didn't work.`;
+  expect(view(bot.id)).toMatchObject({ state: "refused", code: "code", error: `Stubborn didn't move, because its code can't go along any more. ${stays} To move Stubborn without it, start the move again.` });
+  expect(await where(bot.id)).toBe("computer");
+  await main.page("place-move:cancel", bot.id);
+  await expect.poll(() => view(bot.id), { timeout: 30_000, interval: 25 }).toBeNull();
+  const { code } = await moveTo(bot, garageKey);
+  expect(code).toEqual({ goes: false, lines: [stays] });
+  expect(await where(bot.id)).toBe("garage");
+  expect(digest(src)).toBe(before);
+}, hostTimeout(240_000));
+
+it("a file of settings in older commits goes with them, and the step says so", async () => {
+  const { bot, src } = await working("Archive");
+  put(src, "config/prod.env.bak", "KEY=1"); run(src, "add", "config"); run(src, "commit", "-qm", "by mistake"); run(src, "rm", "-q", "config/prod.env.bak"); run(src, "commit", "-qm", "taken out");
+  expect((await main.page("place-move:facts", bot.id, garageKey)).code).toEqual({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
+}, hostTimeout(60_000));
 
 it("a bot with no folder says nothing of code, and one in a folder that is no project says it stays", async () => {
   const plain = (await fx.local("POST", "/api/bots", { name: "Plain", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
@@ -412,5 +457,5 @@ it("a bot with no folder says nothing of code, and one in a folder that is no pr
   const folder = join(fx.root, "projects", "papers");
   mkdirSync(folder, { recursive: true });
   expect((await fx.local("PATCH", `/api/bots/${plain.id}`, { cwd: folder })).status).toBe(200);
-  expect((await main.page("place-move:facts", plain.id, garageKey)).code).toEqual({ goes: false, line: `${named(folder)} stays where it is: it isn't a Git project with a commit.` });
+  expect((await main.page("place-move:facts", plain.id, garageKey)).code).toEqual({ goes: false, lines: [`${named(folder)} stays where it is: it isn't a Git project with a commit.`] });
 }, hostTimeout(60_000));

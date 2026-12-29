@@ -2,7 +2,9 @@
 // staged, and what is edited or new. The project's folder is never written to and nothing of it is run: every command that
 // touches its files works in a repository of the move's own (`scratch`), which borrows the project's objects and a copy of
 // its index. The project's settings are read as data, and only those that say how files are spelled are used.
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -53,7 +55,7 @@ export interface Project {
   /** Where the project's own objects and refs are. */
   gitDir: string;
   /** Works in the scratch repository, over the project's files. */
-  where: GitWhere;
+  where: GitWhere & { workTree: string };
   /** The project's own settings, as data. */
   settings: Map<string, string[]>;
   /** Only part of its files is checked out. */
@@ -126,7 +128,35 @@ const copyIfThere = async (from: string, to: string) => {
   if (!info?.isFile()) return;
   await copyFile(from, to);
   await chmod(to, 0o600);
+  // Git reads a file again when it may have changed in the moment its index was written, which it tells by the index's own
+  // time. A copy's would be later, and such an edit unseen: the copy is older than the index, by whole seconds, as disks
+  // and releases of Git differ in how finely they tell time.
+  const old = Math.max(1, Math.floor(info.mtimeMs / 1_000) - 2);
+  await utimes(to, old, old);
+  if ((await lstat(to)).mtimeMs > info.mtimeMs) throw new Error("this disk does not keep the time of a file");
 };
+
+/** The object a file's bytes are, as they are; null when there is no plain file. */
+async function bytesOf(path: string, format: string): Promise<string | null> {
+  const info = await lstat(path).catch(() => null);
+  if (!info?.isFile()) return null;
+  const hash = createHash(format).update(`blob ${info.size}\0`);
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+/** The files of `where` that are not what its index says. `kept`: those Git takes for edited, as it would write them
+ * another way by now (a committed CRLF its attributes say is LF), while they are to the byte what was committed. */
+export async function edits(where: GitWhere & { workTree: string }, format: string): Promise<{ edited: string[]; kept: Array<{ mode: string; id: string; path: string }> }> {
+  await git(where, ["update-index", "-q", "--refresh"], { allow: [1] });
+  const edited: string[] = [], kept: Array<{ mode: string; id: string; path: string }> = [];
+  const listed = parts(await git(where, ["diff-files", "--no-abbrev", "-z"]));
+  for (let at = 0; at + 1 < listed.length; at += 2) {
+    const [was = "", now, id = ""] = listed[at]!.split(" "), mode = was.slice(1), path = listed[at + 1]!;
+    if (mode === now && await bytesOf(join(where.workTree, path), format) === id) kept.push({ mode, id, path }); else edited.push(path);
+  }
+  return { edited, kept };
+}
 
 export interface ReadProject {
   /** The bot's working folder. */
@@ -191,7 +221,7 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
   for (const name of await readdir(gitDir)) if (/^sharedindex\.[0-9a-f]+$/u.test(name)) await copyIfThere(join(gitDir, name), join(own, name));
   for (const name of ["exclude", "attributes"]) await copyIfThere(join(commonDir, "info", name), join(own, "info", name));
   await copyIfThere(join(commonDir, "shallow"), join(own, "shallow"));
-  const where: GitWhere = { cwd: top, gitDir: own, workTree: top, until,
+  const where = { cwd: top, gitDir: own, workTree: top, until,
     config: [...spelling(settings), `core.excludesFile=${personFile(settings, "core.excludesfile", "ignore")}`, `core.attributesFile=${personFile(settings, "core.attributesfile", "attributes")}`] };
 
   const entries = parts(await git(where, ["ls-files", "-s", "-v", "-z"])).map((line) => {
@@ -215,7 +245,6 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
     else hidden.push(entry.path);
   }
   if (hidden.length) for (const flag of ["--no-skip-worktree", "--no-assume-unchanged"]) await git(where, ["update-index", flag, "-z", "--stdin"], { input: hidden.join("\0") });
-  await git(where, ["update-index", "-q", "--refresh"], { allow: [1] });
 
   const committed = parts(await git(source, ["ls-tree", "-r", "-z", "--name-only", tip]));
   if (!compare && committed.some(envPath)) throw new CodeStays("env", { file: committed.find(envPath)! });
@@ -223,7 +252,7 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
   const filtered = everything.length ? parts(await git(where, ["check-attr", "-z", "--stdin", "filter"], { input: `${everything.join("\0")}\0` })) : [];
   for (let at = 2; at < filtered.length; at += 3) if (!["unspecified", "unset"].includes(filtered[at]!)) throw new CodeStays("filters");
 
-  const edited = parts(await git(where, ["diff-files", "--name-only", "-z"]));
+  const { edited, kept } = await edits(where, format);
   let changed = 0;
   for (const path of new Set([...edited, ...fresh])) if (!envPath(path)) changed += (await lstat(join(top, path)).catch(() => null))?.size ?? 0;
   if (changed > limits.changed) throw new CodeStays("tooMuch", sizes(changed, limits.changed));
@@ -241,6 +270,8 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
   if (olds.length) await git(where, ["pack-objects", "-q", join(made, "pack", "pack")], { input: `${[...new Set(olds)].join("\n")}\n` });
   const index = text(await git(writes, ["write-tree", "--missing-ok"]));
   await git(writes, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: [":(top)", ...secret.map((path) => `:(top,exclude,literal)${path}`)].join("\0") });
+  const still = kept.filter((entry) => !secret.includes(entry.path));
+  if (still.length) await git(writes, ["update-index", "-z", "--index-info"], { input: still.map(({ mode, id, path }) => `${mode} ${id}\t${path}\0`).join("") });
   const work = text(await git(writes, ["write-tree", "--missing-ok"]));
 
   const files = await listTree(where, work), unpacked = files.reduce((sum, entry) => sum + entry.size, 0);
@@ -265,6 +296,13 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
   const at = relative(top, (await real(folder))!).split(sep).join("/");
   return { top, gitDir, where, settings, partly, weighs: weighs + changed, manifest: { v: 1, name: projectName(basename(top)), format: format === "sha256" ? "sha256" : "sha1", tip, branch, index, work, shallow, remotes, tracked, upstream, inside: at,
     files: files.length, bytes: unpacked } };
+}
+
+/** An environment file in the older commits that go along, which leaves with them; null when there is none. */
+export async function secretInHistory({ manifest, where }: Project): Promise<string | null> {
+  const named = await git(where, ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=AMT", "--diff-merges=first-parent", manifest.tip, "--", ":(top,icase)*.env*", ":(top,icase)*.flaskenv*", ":(top,icase)*.dev.vars*"]);
+  // As text, whatever it was written in: these names go nowhere.
+  return named.out.toString("utf8").split("\0").find((path) => path && envPath(path)) ?? null;
 }
 
 export const sizes = (size: number, limit: number) => ({ size: `${Math.max(1, Math.round(size / MB))} MB`, limit: `${Math.round(limit / MB)} MB` });

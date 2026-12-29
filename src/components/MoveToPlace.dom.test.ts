@@ -77,7 +77,7 @@ it("Advanced lists every line that applies; with nothing special, both modes say
 it("the line of its code takes the folder's place, whether the code goes or stays", () => {
   const names = { bot: "Rover", place: "Mac mini" };
   const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: MINI, ai: { name: "Claude", kind: "claudeAgent" }, folder: "~/code/app" };
-  for (const goes of [true, false]) expect(confirmLines({ ...facts, code: { goes, line: "What main says of the code." } }, names, false)[1]).toBe("What main says of the code.");
+  for (const goes of [true, false]) expect(confirmLines({ ...facts, code: { goes, lines: ["What main says of the code.", "And of its history."] } }, names, false).slice(1)).toEqual(["What main says of the code.", "And of its history."]);
   expect(confirmLines({ ...facts, code: null }, names, false)[1]).toBe("Its working folder ~/code/app stays on this computer.");
 });
 

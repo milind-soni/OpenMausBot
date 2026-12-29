@@ -40,7 +40,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
 import { createCloudSend } from "./cloud-send.mjs";
-import { codeLine, createCodeCarrier } from "./move-code.mjs";
+import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
 import { createTeamMove, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
@@ -329,6 +329,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       return (token = asked.body.scope);
     };
     const code = typeof move.project?.id === "string" ? createCodeCarrier({ botId, id: move.project.id, source: here.get, target: there.get, sleep: gate.sleep, log,
+      kept: { read: () => moveOf(botId)?.project, write: (change) => { note(botId, (now) => ({ ...now, project: { ...now.project, ...change } })); } },
       refuse: (look) => refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) }) }) : null;
     const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
@@ -553,19 +554,23 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       }
     }
 
-    /** Its code, in its place on this computer before the bot is live here. With none here any more the bot arrives without
-     * it rather than live nowhere: where it left still has all of it. */
+    /** Its code, in its place on this computer before the bot is live here. With none here any more, or none that can be
+     * placed, the bot arrives without it rather than live nowhere: where it left still has all of it. */
     async function placeHere() {
       const place = () => code.place().then((placed) => { note(botId, { placed }); });
-      try {
-        await place().catch(async (error) => {
-          if (error?.held !== false) throw error;
-          await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: { id: origin.id, name: origin.name } });
-          await place();
-        });
-      } catch (error) {
-        if (!error?.gone) throw error;
-        log(`place move: ${move.bot.name}'s code is no longer here, and stays on ${origin.name}`);
+      for (;;) {
+        try {
+          return await place().catch(async (error) => {
+            if (error?.held !== false) throw error;
+            await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: { id: origin.id, name: origin.name } });
+            await place();
+          });
+        } catch (error) {
+          if (!error?.own) throw error;
+          if (!error.gone && !stuckCode(moveOf(botId)?.project)) continue;
+          log(`place move: ${move.bot.name}'s code could not be placed here, and stays on ${origin.name}`);
+          return note(botId, { placed: { how: "stayed" } });
+        }
       }
     }
 
@@ -715,6 +720,12 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     };
   }
 
+  /** The code that could not be carried, by the bot and the place, once its move is no longer in the journal: this run of the
+   * app remembers, so that the person can close the line and move the bot without it. */
+  const unmoved = new Map();
+  /** Another try is asked for: what failed before does not count. */
+  const forget = () => { for (const move of moves()) if (move.stopped && record(move.project)) note(move.bot.id, { project: { id: move.project.id, folder: move.project.folder } }); };
+
   const count = (value) => value.toLocaleString("en-US");
   const gb = (bytes) => (bytes >= GB ? `${Math.max(1, Math.round(bytes / GB * 10) / 10)} GB` : `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`);
 
@@ -765,7 +776,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     return { bot: { id: move.bot.id, name: move.bot.name }, to: { key: move.to.key, name: move.team.name }, ...(leavesFar(move) ? { from: { key: sourceKey(move), name: move.from.name } } : {}),
       state, step: move.phase, cancel: !done && !move.switching && !move.cancelled,
       ...(at ? { progress: at } : {}), ...(error ? { error } : {}), ...(error && move.code ? { code: move.code } : {}), ...(error && (said ?? move.detail) ? { detail: said ?? move.detail } : {}),
-      ...(done && record(move.offHere) ? { offHere: move.offHere } : {}), ...(done && comesHere(move) && record(move.placed) && move.placed.how !== "same" ? { project: { how: move.placed.how, folder: shownFolder(move.placed.folder, homedir()), ...(move.placed.left ? { left: shownFolder(move.placed.left, homedir()) } : {}) } } : {}) };
+      ...(done && record(move.offHere) ? { offHere: move.offHere } : {}), ...(done && comesHere(move) && record(move.placed) && move.placed.how !== "same" ? { project: move.placed.how === "stayed" ? { how: "stayed" } : { how: move.placed.how, folder: shownFolder(move.placed.folder, homedir()), ...(move.placed.left ? { left: shownFolder(move.placed.left, homedir()), ...(move.placed.partly ? { partly: true } : {}) } : {}) } } : {}) };
   }
 
   return {
@@ -789,6 +800,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (going?.cancelled) throw coded("cancelling", t(comesHere(going) ? "native.placeMove.cancellingHere" : "native.placeMove.cancelling", { bot: bot.name, place: going.team.name }));
       gates.delete(bot.id);
       progress.delete(bot.id);
+      unmoved.delete(`${bot.id} ${key}`);
       const kept = parseTeamMoves(journal.read());
       journal.write({ v: 1, moves: [...kept.moves.filter((move) => move.bot.id !== bot.id && !(move.phase === "done" && move.told)),
         { bot: { id: bot.id, name: bot.name }, team: { id: place.id, name: place.name }, to: { key, environmentId: place.environmentId },
@@ -800,13 +812,17 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     cancel(botId) {
       const decided = note(botId, (move) => (move.phase === "done" || move.switching ? null : { ...move, cancelled: true }));
       if (!decided) return false;
+      if (stuckCode(decided.project)) unmoved.set(`${botId} ${decided.to.key}`, decided.project);
       gates.get(botId)?.abort();
       progress.delete(botId);
       onChange();
       void engine.kick();
       return true;
     },
-    retry: () => engine.retry(),
+    retry() { forget(); return engine.retry(); },
+    /** Why this bot's code could not be carried to the place with `key` the last time it was to go there; null once it goes
+     * there, or another try is asked for. */
+    codeStuck: (botId, key) => stuckCode((moveOf(botId)?.to?.key === key ? moveOf(botId).project : null) ?? unmoved.get(`${botId} ${key}`)),
     /** The line was closed. */
     seen(botId) {
       note(botId, (move) => (move.phase === "done" ? { ...move, told: true } : null));

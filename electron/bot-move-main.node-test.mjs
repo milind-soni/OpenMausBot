@@ -560,7 +560,7 @@ const codeGoes = (steps, said = () => null) => (method, route, w) => {
   return said(what, w) ?? reply(200, what.endsWith("/there") ? { there: {} } : what.endsWith("/look") ? { goes: true } : what.endsWith("/pack") ? { goes: true, manifest: {}, pack: { size: 1, sha256: "0" } }
     : what.endsWith("/stage") ? { staged: true } : what.endsWith("/place") ? { placed: { how: "own", folder: "/data/app" } } : {});
 };
-const withCode = (steps, said) => { const code = codeGoes(steps, said); let w; w = world({ code, cloudAnswer: (method, route) => (route.includes("/code") ? code(method, route, w) : reply(200, { v: 1 })) }); return w; };
+const withCode = (steps, said, more = {}) => { const code = codeGoes(steps, said); let w; w = world({ ...more, code, cloudAnswer: (method, route) => (route.includes("/code") ? code(method, route, w) : reply(200, { v: 1 })) }); return w; };
 
 test("the code the person agreed to goes with its bot: looked at before the copy, carried while the bot is held, in its place before anything is on there", async () => {
   const steps = [], w = withCode(steps, (what, world_) => { if (what.endsWith("/pack")) assert.equal(world_.holds.get("b0"), "moving"); if (what.endsWith("/look")) assert.equal(world_.passes.length, 0);
@@ -603,4 +603,30 @@ test("a project that can't be put in its place there switches nothing on, and th
   for (let tries = 0; tries < 5 && w.journal.moves[0].phase !== "done"; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
   assert.equal(w.journal.moves[0].phase, "done");
   assert.equal(steps.filter((step) => step.endsWith("/pack")).length, 2);
+});
+
+test("a bot with nothing to move is left out with its code, and the others go at the first try", async () => {
+  const steps = [], w = withCode(steps, (what) => (what.startsWith("POST b1/") ? reply(404, { error: "This bot is no longer here." }) : null), { untouched: ["b1"] });
+  w.move.start(bots(2), null, { code: { b0: "~/a", b1: "~/b" } });
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done", JSON.stringify(w.journal.moves[0]));
+  assert.deepEqual(steps.filter((step) => step.includes("b1/")), []);
+});
+
+test("code that fails each time it is carried stops the choice, and is named as stuck until the bot goes without it", async () => {
+  const steps = [], w = withCode(steps, (what) => (what.endsWith("/stage") ? reply(500, { error: "disk" }) : null));
+  w.move.start(bots(2), null, { code: { b1: "~/code/app" } });
+  await settle(w);
+  assert.equal(w.move.codeStuck("b1"), null);
+  for (let tries = 0; tries < 4; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
+  assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 2);
+  assert.equal(w.holds.size, 0);
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: taking its code to My Cloud didn't work. To move Bot 1 without it, start the move again.");
+  assert.deepEqual([w.move.codeStuck("b0"), w.move.codeStuck("b1")], [null, { why: "failed", params: {} }]);
+  // "Try again" is another go at it.
+  await w.move.retry();
+  await settle(w);
+  assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 3);
+  w.move.start(bots(2).slice(1));
+  assert.equal(w.move.moving().includes("b1"), true);
 });

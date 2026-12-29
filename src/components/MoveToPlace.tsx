@@ -17,14 +17,14 @@ type MenuItem = (icon: ReactNode, label: string, onClick?: () => void, opts?: { 
 
 const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove : undefined);
 
-/** What the confirm says won't travel, most missed first. Simple shows the two that matter most. */
+/** What the confirm says won't travel, most missed first. Simple shows the two that matter most, the code's own lines as one. */
 export function confirmLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string }, advanced: boolean): string[] {
   const lines = [
-    facts?.ai ? t("placeMove.confirm.ai", { ...names, ai: facts.ai.name }) : null,
-    facts?.code ? facts.code.line : facts?.folder ? t("placeMove.confirm.folder", { folder: facts.folder }) : null,
-    t("placeMove.confirm.stays"),
-  ].filter((line): line is string => line !== null);
-  return advanced ? lines : lines.slice(0, 2);
+    facts?.ai ? [t("placeMove.confirm.ai", { ...names, ai: facts.ai.name })] : [],
+    facts?.code?.lines ?? (facts?.folder ? [t("placeMove.confirm.folder", { folder: facts.folder })] : []),
+    [t("placeMove.confirm.stays")],
+  ].filter((said) => said.length);
+  return (advanced ? lines : lines.slice(0, 2)).flat();
 }
 
 /** A bot's own "Move to {server}", for each server of the person's own that takes one bot, and the one confirm. */

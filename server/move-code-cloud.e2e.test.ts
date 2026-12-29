@@ -60,8 +60,8 @@ it("the code of each bot that has some goes with the choice, and comes back with
   const there = (await botOn(fx.onCloud, bo.bot.id))!.cwd!;
   commit(there, "from My Cloud");
   const kept = state(bo.src);
-  const back = await fx.call<{ code: { goes: boolean; line: string } }>("place-move:facts", "local", bo.bot.id, "computer");
-  expect(back.code).toEqual({ goes: true, line: "The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind." });
+  const back = await fx.call<{ code: { goes: boolean; lines: string[] } }>("place-move:facts", "local", bo.bot.id, "computer");
+  expect(back.code).toEqual({ goes: true, lines: ["The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
   await fx.call("place-move:start", "local", bo.bot.id, "computer");
   const view = () => fx.placeMove.views().find((entry) => entry.bot.id === bo.bot.id);
   await expect.poll(() => view()?.state, { timeout: 120_000, interval: 100 }).toSatisfy((said: string) => ["done", "refused", "failed"].includes(said));

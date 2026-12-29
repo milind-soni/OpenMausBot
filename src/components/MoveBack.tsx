@@ -26,7 +26,7 @@ export function backLines(facts: PlaceMoveFacts | null, names: { bot: string; fr
     facts?.webhooks ? t("placeMove.confirm.webhooksOff") : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return [...(facts?.code ? [facts.code.line] : []), ...(advanced ? lines : lines.slice(0, 2))];
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 2))];
 }
 
 /** What the confirm says of a bot this computer carries from one place to another: its code, what stays behind or stays off, most
@@ -37,7 +37,7 @@ export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string;
     !toCloud && facts?.webhooks ? t("placeMove.relay.webhooksOff", { place: names.place }) : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return [...(facts?.code ? [facts.code.line] : []), ...(advanced ? lines : lines.slice(0, 1)), t("placeMove.relay.carries")];
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 1)), t("placeMove.relay.carries")];
 }
 
 /** "Move to" for a bot that lives on another place of the person's own: this computer, or another of those places,

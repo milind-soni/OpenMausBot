@@ -26,8 +26,8 @@ export interface PlaceMoveView {
   /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
   offHere?: { webhooks: string[]; tools: string[] };
   /** Once it arrived on this computer with its code: brought to its folder here, or in a checkout of its own beside a folder that
-   * could not be (`left`). */
-  project?: { how: "forward" | "own"; folder: string; left?: string };
+   * could not be (`left`; `partly`: some of its files may have changed). `stayed`: it could not be put here. */
+  project?: { how: "forward" | "own"; folder: string; left?: string; partly?: true } | { how: "stayed" };
 }
 
 /** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
@@ -41,8 +41,8 @@ export interface PlaceMoveFacts {
   to: { key: string; name: string };
   ai: { name: string; kind: string } | null;
   folder: string | null;
-  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the line that says so. */
-  code?: { goes: boolean; line: string } | null;
+  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the lines that say so. */
+  code?: { goes: boolean; lines: string[] } | null;
   /** Coming from a place that is not this computer: where from, and how many of its webhooks are on there. */
   from?: { key: string; name: string };
   webhooks?: number;
@@ -145,6 +145,14 @@ export function placeMoveLine(view: PlaceMoveView): { kind: "sending" | "failed"
   const percent = percentOf(view);
   if (back) return { kind: "sending", text: percent === null ? t("placeMove.line.movingHere", names) : t("placeMove.line.progressHere", { ...names, percent }) };
   return { kind: "sending", text: percent === null ? t("placeMove.line.moving", names) : t("placeMove.line.progress", { ...names, percent }) };
+}
+
+/** Where the code is of a bot that came back to this computer. */
+export function codeCameLine(project: NonNullable<PlaceMoveView["project"]>, from: string): string {
+  if (project.how === "stayed") return t("placeMove.line.codeStayed", { from });
+  const { folder, left } = project;
+  if (left) return t(project.partly ? "placeMove.line.codePartly" : "placeMove.line.codeLeft", { left, folder });
+  return t(project.how === "forward" ? "placeMove.line.codeForward" : "placeMove.line.codeOwn", { folder });
 }
 
 /** The short words on the bot's own row while its move goes (its name is the row's already); null once it needs a

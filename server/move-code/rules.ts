@@ -19,11 +19,16 @@ export class CodeStays extends Error {
   }
 }
 
-const EXAMPLE = /(?:^|[._-])(?:example|sample|template|dist)$/iu;
+const ENV = /\.envs?(?![a-z])|\.envrc(?![a-z])|^\.(?:flaskenv|dev\.vars)(?![a-z])/iu;
+/** A template is made to be shared, and holds names without their values. */
+const EXAMPLE = /(?:^|[._-])(?:example|sample|template|dist)$|^(?:example|sample|template)\.env$/iu;
+/** Source code that is about an environment: `prod.env.js`, `vite.env.d.ts`. One with no name before it is held back. */
+const SOURCE = /^[^.].*\.env\.(?:[\w-]+\.)*(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|swift|vue|svelte|md|mdx|html|css|snap)$/iu;
 
-/** An environment file, or a folder named like one: `.env`, `.env.local`, `prod.env`, `.envrc`. A template of one is not. */
+/** An environment file, a copy of one, or a folder named like one: `.env`, `.env.local`, `.env copy`, `prod.env.bak`,
+ * `.envrc`. */
 export function envPath(path: string): boolean {
-  return path.split("/").some((part) => (/^\.env(?:rc$|$|[._-])/iu.test(part) || /\.env$/iu.test(part)) && !EXAMPLE.test(part) && !/^(?:example|sample|template)\.env$/iu.test(part));
+  return path.split("/").some((part) => ENV.test(part) && !EXAMPLE.test(part) && !SOURCE.test(part));
 }
 
 // Code points a Mac's older file system drops from a name, so `.g<U+200C>it` opens `.git` there.

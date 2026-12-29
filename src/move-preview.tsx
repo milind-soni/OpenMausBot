@@ -1,6 +1,6 @@
 // Dev-only gallery of moving a bot from this computer to My Cloud, served at /move-preview.html; not in the packaged app.
 // It mounts the real confirm, chooser and line over fake bridges, with no server behind them.
-// ?state=confirm|confirm-more|chooser|chooser-end|done|intro|server|back|back-done&code=goes|stays&skin=midnight|daylight&lang=de
+// ?state=confirm|confirm-more|chooser|chooser-end|done|intro|server|back|back-done&code=goes|history|stays&skin=midnight|daylight&lang=de
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { CloudOffer } from "../electron/cloud-home.mjs";
@@ -25,7 +25,8 @@ const facts = { folder: "/Volumes/Work/shop-app", folders: 1, engine: "Ollama", 
 // What main says of the code in its folder.
 const code = params.get("code");
 const codeLine = (folder: string) => (code === "stays" ? `${folder} stays where it is: a merge or rebase in it isn't finished.` : `The code in ${folder} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`);
-if (code) Object.assign(facts, { code: { goes: code === "goes" ? 1 : 0, lines: [codeLine(facts.folder)] } });
+const codeLines = (folder: string) => [codeLine(folder), ...(code === "history" ? [`Older commits in ${folder} contain .env, and those go along.`] : [])];
+if (code) Object.assign(facts, { code: { goes: code === "stays" ? 0 : 1, lines: codeLines(facts.folder) } });
 const SERVER = { key: "s0a1b2c3d", name: "Garage server" }, HERE = { key: "computer", name: "MacBook Air" };
 const back = stateName.startsWith("back");
 const lending = { paused: false, folderLent: false, terminal: false };
@@ -39,7 +40,7 @@ Object.assign(window, { ogb: {
   },
   placeMove: {
     state: async () => ({ on: true, places: [{ ...SERVER, state: "ready" }], sources: [{ ...SERVER, state: "ready" }], moves: [], here: { name: HERE.name } }),
-    facts: async () => ({ bot: bots[0], to: back ? HERE : SERVER, ...(back ? { from: SERVER, webhooks: 0 } : {}), ai: null, folder: back ? null : facts.folder, code: code ? { goes: code === "goes", line: codeLine(back ? "shop-app" : facts.folder) } : null }),
+    facts: async () => ({ bot: bots[0], to: back ? HERE : SERVER, ...(back ? { from: SERVER, webhooks: 0 } : {}), ai: null, folder: back ? null : facts.folder, code: code ? { goes: code !== "stays", lines: codeLines(back ? "shop-app" : facts.folder) } : null }),
     start: async () => ({ started: true }), cancel: async () => ({}), retry: async () => ({}), seen: async () => ({}), open: async () => ({}), onChanged: () => () => {},
   },
   placesTogether: { state: async () => ({ v: 1, available: true, on: false, here: "computer", other: null }), set: async () => ({ v: 1, available: true, on: true, here: "computer", other: null }), onChanged: () => () => {} },
@@ -102,8 +103,8 @@ function Gallery() {
     {stateName.startsWith("chooser") && <Chooser />}
     {stateName === "server" && <ToServer />}
     {stateName === "back" && <Back />}
-    {stateName === "back-done" && <div className="w-[300px] max-w-full">{[{ how: "forward", folder: "~/code/shop-app" }, { how: "own", folder: "~/.openmausbot/workspaces/dev/moved-projects/shop-app", left: "~/code/shop-app" }].map((project) => (
-      <RowMoveNote key={project.how} move={{ bot: bots[0], to: HERE, from: SERVER, state: "done", step: "done", cancel: false, project } as never} />))}</div>}
+    {stateName === "back-done" && <div className="w-[300px] max-w-full">{[{ how: "forward", folder: "~/code/shop-app" }, { how: "own", folder: "~/.openmausbot/workspaces/dev/moved-projects/shop-app", left: "~/code/shop-app" }, { how: "own", folder: "~/.openmausbot/workspaces/dev/moved-projects/shop-app", left: "~/code/shop-app", partly: true }, { how: "stayed" }].map((project, at) => (
+      <RowMoveNote key={at} move={{ bot: bots[0], to: HERE, from: SERVER, state: "done", step: "done", cancel: false, project } as never} />))}</div>}
     {stateName === "intro" && <div className="fixed bottom-4 end-4 w-[min(360px,calc(100vw-32px))]"><CloudTrialIntroCard offer={OFFER} {...{ botsHere: true }} onStart={() => {}} onHowTo={() => {}} onNotNow={() => {}} onDismiss={() => {}} /></div>}
   </div>;
 }

@@ -1,13 +1,13 @@
 // /api/bot-moves/:bot/code over real requests between two places, carried by the app's own module (electron/move-code.mjs):
 // who may ask, a place that is not taking the bot, a pack in parts, and what is left behind.
-import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { createCodeCarrier, lookAtCode, codeThere } from "../../electron/move-code.mjs";
-import { digest, put, repository, state, temporary } from "../move-code/testing.ts";
+import { commit, digest, put, repository, run, state, temporary } from "../move-code/testing.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
 import { createBotMoveCodeRoutes, type BotMoveCodeDeps } from "./bot-move-code.ts";
@@ -23,9 +23,9 @@ afterEach(async () => {
 });
 
 type Task = { threadId: string; cwd?: string; resumeCursors?: object };
-interface Place { bot: Partial<BotRecord> & { id: string; name: string }; dataDir: string; call: any; fetch: any; upload: any; role: { owner: boolean } }
+interface Place { bot: Partial<BotRecord> & { id: string; name: string }; dataDir: string; call: any; fetch: any; upload: any; role: { owner: boolean; auth: Partial<RequestAuth> } }
 async function place(name: string, selfKind: BotMoveCodeDeps["selfKind"], bot: Partial<BotRecord>, more: Partial<BotMoveCodeDeps> = {}): Promise<Place> {
-  const dataDir = join(root, name), role = { owner: true };
+  const dataDir = join(root, name), role: Place["role"] = { owner: true, auth: { kind: "loopback", desktopMain: true } as Partial<RequestAuth> };
   mkdirSync(dataDir, { recursive: true });
   const mine = { id: BOT, name: "Rover", threadId: "t1", tasks: [], ...bot } as unknown as Place["bot"];
   const store = { bot: (id: string) => (id === BOT ? mine : null), bots: [mine], groups: [], patchBot: (_: string, patch: object) => Object.assign(mine, patch),
@@ -33,7 +33,7 @@ async function place(name: string, selfKind: BotMoveCodeDeps["selfKind"], bot: P
   const handler = createBotMoveCodeRoutes({ enabled: true, owner: () => role.owner, dataDir, selfKind, store, ...more });
   const server = createServer((req, res) => {
     const url = new URL(req.url!, "http://localhost");
-    void Promise.resolve(handler({ req, res, url, path: url.pathname, method: req.method!, auth: {} as RequestAuth,
+    void Promise.resolve(handler({ req, res, url, path: url.pathname, method: req.method!, auth: role.auth as RequestAuth,
       json: (_res: unknown, status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); },
       readBody: async () => { const parts: Buffer[] = []; for await (const part of req) parts.push(part as Buffer); return JSON.parse(Buffer.concat(parts).toString() || "null"); } } as never))
       .then((out) => { if (out === PASS) { res.writeHead(404); res.end(); } }, (error) => { res.writeHead(500); res.end(JSON.stringify({ error: String(error) })); });
@@ -46,17 +46,23 @@ async function place(name: string, selfKind: BotMoveCodeDeps["selfKind"], bot: P
     call: async (method: string, route: string, body?: unknown) => answer(await fetch(`${base}${route}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })),
     upload: async (route: string, bytes: Uint8Array) => answer(await fetch(`${base}${route}`, { method: "POST", body: Buffer.from(bytes) })) };
 }
-const carrier = (from: Place, to: Place, id = "move-1") => createCodeCarrier({ botId: BOT, id, source: async () => from, target: async () => to, sleep: async () => {}, refuse: (look) => new Error(look.why) });
+const carrier = (from: Place, to: Place, id = "move-1") => createCodeCarrier({ botId: BOT, id, source: async () => from, target: async () => to, sleep: async () => {}, refuse: (look) => new Error(look.why), kept: { read: () => undefined, write: () => {} } });
 const coming = { hidden: true, movedTo: { state: "moving", back: true, team: { id: "computer-1", name: "Laptop" } } } as unknown as Partial<BotRecord>;
 const under = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
 
 it("a bot's project goes from one place to the other, its chats go on in the new checkout, and nothing is left between", async () => {
   put(src, "new.txt", "new\n");
-  const was = state(src), before = digest(src);
+  const was = state(src);
   const from = await place("laptop", "computer", { cwd: src });
   const to = await place("garage", "server", { ...coming, cwd: src, tasks: [{ threadId: "t1", cwd: src, resumeCursors: { claude: "old" } }, { threadId: "t2", cwd: "/elsewhere" }] } as never);
-  expect(await lookAtCode({ botId: BOT, source: from, there: await codeThere(BOT, to) })).toEqual({ goes: true });
-  const code = carrier(from, to);
+  const look = async () => lookAtCode({ botId: BOT, source: from, there: await codeThere(BOT, to) });
+  expect(await look()).toEqual({ goes: true });
+  put(src, "config/.env copy", "KEY=1\n"); commit(src, "by mistake");
+  rmSync(join(src, "config"), { recursive: true }); commit(src, "taken out");
+  put(src, "app.env.ts", "export {};\n"); commit(src, "code about an environment");
+  expect(await look(), "said when an older commit that goes holds one").toEqual({ goes: true, history: "config/.env copy" });
+  run(src, "reset", "-q", "--soft", was.head); run(src, "reset", "-q"); rmSync(join(src, "app.env.ts"));
+  const before = digest(src), code = carrier(from, to);
   await code.prepare();
   await expect(code.ready()).rejects.toMatchObject({ restart: true });
   await code.carry();
@@ -86,6 +92,13 @@ it("is the owner's alone, for a bot that is here, and is placed only for one tha
     expect((await to.call(method, `${ROUTE}${what}`, method === "POST" ? {} : undefined)).status, what).toBe(403);
   }
   to.role.owner = true;
+  // A phone with full access is an owner's session, which a server's owner signs in with too.
+  const phone = { kind: "session", scopes: ["admin", "client"] } as unknown as Partial<RequestAuth>;
+  from.role.auth = to.role.auth = phone;
+  expect((await to.call("GET", `${ROUTE}/there`)).status).toBe(200);
+  for (const [method, what] of [["GET", "/there"], ["POST", "/pack"], ["GET", "/part?id=move-1&offset=0&length=1"], ["DELETE", "?id=a"]] as const) {
+    expect((await from.call(method, `${ROUTE}${what}`, method === "POST" ? {} : undefined)).status, `this computer, ${what}`).toBe(403);
+  }
   expect((await to.call("POST", "/api/bot-moves/other/code/look", { v: 1, ask: "a", there: {} })).status).toBe(404);
   expect((await to.call("POST", `${ROUTE}/stage`, { v: 1, ask: "a", id: "../../x", manifest: {}, pack: {} })).status).toBe(400);
   expect((await to.call("DELETE", `${ROUTE}?id=..%2F..`)).status).toBe(400);

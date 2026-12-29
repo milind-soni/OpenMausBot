@@ -4,7 +4,7 @@
 // here one move carries a whole choice of bots to the "team" My Cloud, with the send kept to those bots (cloud-send.mjs).
 import { randomUUID } from "node:crypto";
 
-import { codeLine, createCodeCarrier } from "./move-code.mjs";
+import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import nativeText from "./native-text.cjs";
 import { createTeamMove, parseTeamMoves } from "./team-move.mjs";
 import { QUEUE_POLL_MS, switchOn } from "./one-home.mjs";
@@ -94,9 +94,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       token = asked.body.scope;
       return token;
     };
-    /** The code each bot of the choice takes along, where the person agreed to it (move-code.mjs). */
-    const code = Object.entries(record(current().projects) ? current().projects : {}).flatMap(([botId, agreed]) => (ids().includes(botId) && typeof agreed?.id === "string"
+    /** The code each bot that goes takes along, where the person agreed to it (move-code.mjs). Asked for as each step
+     * begins: `prepare` leaves out the bots with nothing to move. */
+    const code = (going = ids()) => Object.entries(record(current().projects) ? current().projects : {}).flatMap(([botId, agreed]) => (going.includes(botId) && typeof agreed?.id === "string"
       ? [createCodeCarrier({ botId, id: agreed.id, source: async () => ({ call: (method, route, body) => local.call(method, route, body), fetch: localFetch }), target: session, sleep, log,
+        kept: { read: () => current().projects?.[botId], write: (change) => { const { projects } = current(); note(move.bot.id, { projects: { ...projects, [botId]: { ...projects[botId], ...change } } }); } },
         refuse: (look) => {
           const bot = list(current().bots).find((entry) => entry.id === botId)?.name ?? move.bot.name;
           const said = t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: agreed.folder, from: null, place: MY_CLOUD.name }, t) });
@@ -136,8 +138,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       engine: {
         async move(options) {
           await send.move({ final: options?.final === true, scope: await scope() });
-          if (options?.final !== true || !code.length) return;
-          for (const project of code) await project.carry();
+          const projects = options?.final === true ? code() : [];
+          if (!projects.length) return;
+          for (const project of projects) await project.carry();
           note(move.bot.id, { placed: undefined });
         },
         check: async () => send.check({ scope: await scope() }),
@@ -166,7 +169,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         const carried = new Set(list(listed.body?.items).filter((item) => item?.kind === "bot").map((item) => item.id));
         const bots = list(current().bots).filter((bot) => carried.has(bot.id));
         if (!bots.length) throw Object.assign(new Error("These bots have nothing to move yet."), { final: true });
-        for (const project of code) await project.prepare();
+        for (const project of code(bots.map((bot) => bot.id))) await project.prepare();
         return { bots };
       },
       team: {
@@ -183,8 +186,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         async done() {
           const there = await session();
           // Nothing is switched on there until each project stands in its place: until then a failure starts the move again.
-          if (code.length && current().placed !== true) {
-            for (const project of code) await project.place();
+          const projects = current().placed === true ? [] : code();
+          if (projects.length) {
+            for (const project of projects) await project.place();
             note(move.bot.id, { placed: true });
           }
           const held = list(current().held).filter((key) => typeof key === "string");
@@ -214,7 +218,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       close: async () => {
         await lease?.release().catch(() => {});
         const after = current(), lines = list(after.returning);
-        if (after.phase === "done" || after.dropped || after.stopped) for (const project of code) await project.drop();
+        if (after.phase === "done" || after.dropped || after.stopped) for (const project of code()) await project.drop();
         if (!lines.length || after.phase === "switch" || after.phase === "done" || after.teamDone || !(after.dropped || (after.phase === "copy" && (after.retryAt || after.stopped)))) return;
         const kept = await letGo(lines);
         note(move.bot.id, { returning: kept.length ? kept : undefined });
@@ -249,7 +253,13 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       return shown ? { ...shown, ...(typeof entry?.commandsError === "string" ? { commandsError: entry.commandsError } : {}), ...(entry?.stopped && typeof entry.codeError === "string" ? { codeError: entry.codeError } : {}) } : shown;
     },
     seen: () => engine.seen(),
-    retry: () => engine.retry(),
+    /** Try again: what failed before does not count. */
+    retry() {
+      for (const move of moves()) if (move.stopped && record(move.projects)) note(move.bot.id, { projects: Object.fromEntries(Object.entries(move.projects).map(([id, project]) => [id, { id: project?.id, folder: project?.folder }])) });
+      return engine.retry();
+    },
+    /** Why this bot's code could not be carried to My Cloud the last time it was to go there, until it goes there. */
+    codeStuck: (botId) => stuckCode(moves().filter((move) => list(move.bots).some((bot) => bot.id === botId)).at(-1)?.projects?.[botId]),
     /** The bots on their way now, by id. */
     moving: () => moves().filter((move) => move.phase !== "done").flatMap((move) => list(move.bots).map((bot) => bot.id)),
     /** Everything is moving now instead: a choice still on its way stops, and its bots go on here until that move takes them.
