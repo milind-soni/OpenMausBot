@@ -44,7 +44,7 @@ async function place(name: string, selfKind: BotMoveCodeDeps["selfKind"], bot: P
   const answer = async (said: Response) => ({ ok: said.ok, status: said.status, body: await said.json().catch(() => null) });
   return { bot: mine, dataDir, role, fetch: (route: string) => fetch(`${base}${route}`),
     call: async (method: string, route: string, body?: unknown) => answer(await fetch(`${base}${route}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })),
-    upload: async (route: string, bytes: Uint8Array) => answer(await fetch(`${base}${route}`, { method: "POST", body: bytes as BodyInit })) };
+    upload: async (route: string, bytes: Uint8Array) => answer(await fetch(`${base}${route}`, { method: "POST", body: Buffer.from(bytes) })) };
 }
 const carrier = (from: Place, to: Place, id = "move-1") => createCodeCarrier({ botId: BOT, id, source: async () => from, target: async () => to, sleep: async () => {}, refuse: (look) => new Error(look.why) });
 const coming = { hidden: true, movedTo: { state: "moving", back: true, team: { id: "computer-1", name: "Laptop" } } } as unknown as Partial<BotRecord>;
