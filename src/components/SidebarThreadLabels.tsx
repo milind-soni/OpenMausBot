@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronRight, Clock3, Loader2, Pin, Plus, X } from "lucide-react";
+import { AppWindowMac, ChevronRight, Clock3, Loader2, Pin, Plus, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { openChatWindow } from "@/lib/chat-popout";
+import { isPlaceId } from "@/lib/place-chat";
 import { t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
@@ -15,6 +17,7 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { reducedMotion } from "./MenuMotion";
 import { MENU_ICON } from "./menu-recipe";
 import { canRenameBotThread } from "./thread-rename";
+import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { contextMenuFromKey, contextMenuFromMouse, renameMenuItem, ThreadContextMenu, type ContextMenuAt, type ContextMenuItem } from "./ThreadContextMenu";
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { MainThreadMark } from "./SidebarRowMarkers";
@@ -87,6 +90,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const finishing = useRef(false);
   const tree = useRef<HTMLDivElement>(null);
+  const { capabilities } = useDesktopCapabilities();
   // Folding plays the unfold backwards: the rows that go fade out in place before the list shortens. So does a row
   // that leaves because it was unpinned.
   const shown = useRef({ unfolded, rows, more });
@@ -105,8 +109,10 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   useLayoutEffect(() => { shown.current = { unfolded, rows, more }; });
   const canWrite = bot.yourAccess !== "view" && bot.yourAccess !== "none";
   const hideable = (row: LabelRow) => canWrite && !row.main && !row.task.sharedChat && !isWorking(row.task);
+  // This computer's chat, on a desktop that opens one in a window of its own.
+  const openWindow = isPlaceId(bot.id) ? null : openChatWindow(capabilities);
   const activeMenuRow = menu ? rows.find((row) => row.task.threadId === menu.threadId) : undefined;
-  const activeMenuHasItems = Boolean(activeMenuRow && (canRenameBotThread(bot, activeMenuRow.task) || hideable(activeMenuRow)));
+  const activeMenuHasItems = Boolean(activeMenuRow && (canRenameBotThread(bot, activeMenuRow.task) || hideable(activeMenuRow) || openWindow));
   const renamingValid = !renaming || rows.some((row) => row.task.threadId === renaming && canRenameBotThread(bot, row.task));
   useEffect(() => {
     if (menu && !activeMenuHasItems) setMenu(null);
@@ -149,6 +155,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
   const menuItemsFor = (row: LabelRow): ContextMenuItem[] => [
     ...(canRenameBotThread(bot, row.task) ? [renameMenuItem(() => startRename(row))] : []),
     ...(hideable(row) ? [{ key: "hide", label: t("sidebar.threads.hideShort"), icon: <X size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => hide(row, true) }] : []),
+    ...(openWindow ? [{ key: "window", label: t("sidebar.bot.openWindow"), icon: <AppWindowMac size={16} aria-hidden="true" className={MENU_ICON} />, onSelect: () => openWindow(row.task.threadId, bot.id) }] : []),
   ];
   const finishRename = (row: LabelRow, save: boolean, refocus: boolean) => {
     if (finishing.current) return;

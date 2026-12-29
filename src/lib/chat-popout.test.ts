@@ -1,0 +1,42 @@
+// A chat's own window: `popout=1` on the address says this page is one and keeps the chat on the address, and the page asks
+// for a window only where the desktop can open one.
+import { afterEach, expect, it, vi } from "vitest";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+/** A page opened at `search`, with `ogb` for its desktop bridge: a fresh module registry each time, as a load is. */
+async function page(search: string, ogb?: unknown) {
+  const replaceState = vi.fn();
+  vi.stubGlobal("window", { location: { pathname: "/", search, hash: "" }, history: { replaceState }, ogb });
+  vi.resetModules();
+  return { ...(await import("./chat-popout")), ...(await import("./thread-refs")), replaceState };
+}
+
+it("popout=1 on the address says this page is a chat's own window, which keeps the chat on its address", async () => {
+  const own = await page("?thread=t-1&bot=scout&popout=1");
+  expect(own.popoutAddress()).toBe(true);
+  expect(own.takeThreadLinkFromLocation()).toBe("openmausbot://thread/t-1?bot=scout");
+  expect(own.replaceState).toHaveBeenCalledWith(null, "", "/?thread=t-1&bot=scout&popout=1");
+  const main = await page("?thread=t-1&bot=scout");
+  expect(main.popoutAddress()).toBe(false);
+  expect(main.takeThreadLinkFromLocation()).toBe("openmausbot://thread/t-1?bot=scout");
+  expect(main.replaceState).toHaveBeenCalledWith(null, "", "/");
+  const spelled = await page("?popout=true");
+  expect(spelled.popoutAddress()).toBe(false);
+});
+
+it("asks for a window only where the desktop can open one, with the chat's link", async () => {
+  const open = vi.fn().mockResolvedValue(true);
+  const browser = await page("/");
+  expect(browser.openChatWindow({ chatWindows: true })).toBeNull();
+  const desktop = await page("/", { chatPopout: { open } });
+  expect(desktop.openChatWindow(undefined)).toBeNull();
+  expect(desktop.openChatWindow({ chatWindows: false })).toBeNull();
+  const ask = desktop.openChatWindow({ chatWindows: true });
+  expect(ask).toBeTypeOf("function");
+  ask!("t 1", "scout & co");
+  expect(open).toHaveBeenCalledWith("openmausbot://thread/t%201?bot=scout%20%26%20co");
+  open.mockRejectedValueOnce(new Error("The window could not be made"));
+  expect(() => ask!("t", "b")).not.toThrow();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});

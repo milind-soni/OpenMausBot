@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
+import { AppWindowMac, Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
+import { openChatWindow } from "@/lib/chat-popout";
+import { isPlaceId } from "@/lib/place-chat";
+import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -90,6 +93,7 @@ export function BotContextMenu({
   const shown = motion.value;
   const store = useStoreRef();
   const dispatch = useStoreDispatch();
+  const { capabilities } = useDesktopCapabilities();
   const { bot, deleting, engine, visibleBotCount, selectedIsBot, config } = useStoreSelector((state) => {
     if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, config: undefined };
     const found = state.bots.find((b) => b.id === shown.botId);
@@ -241,6 +245,13 @@ export function BotContextMenu({
     </button>
   );
   const divider = (key: string) => <div key={key} role="separator" className={MENU_ITEM_SEPARATOR} />;
+  // This computer's chat, on a desktop that opens one in a window of its own.
+  const openWindow = remoteClient || isPlaceId(bot.id) ? null : openChatWindow(capabilities);
+  const openInWindow = (threadId: string) => openWindow ? item(
+    <AppWindowMac size={16} className="text-ink-secondary" />,
+    t("sidebar.bot.openWindow"),
+    () => openWindow(threadId, bot.id),
+  ) : null;
 
   // Only the owner or an admin pauses; a bot paused with its department is resumed from the department's menu.
   const pausedHere = isPausedHere(config, "bot", bot.id), everyBotPaused = isEveryBotPaused(config);
@@ -383,6 +394,7 @@ export function BotContextMenu({
       ...moveToTeam.items(bot, item),
       ...flatMoves,
       copyId,
+      openInWindow(bot.threadId),
       ...deleteAll,
     ];
     // Simple view hides the thread list: start one, see them all (the panel's Threads page), and choose the one it opens.
@@ -504,6 +516,7 @@ export function BotContextMenu({
         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
           void copyText(bot.threadId);
         }),
+        openInWindow(bot.threadId),
         divider("d3"), ...moveToTeam.items(bot, item), ...flatMoves, ...placeEntry,
         ...(bot.defaultBot ? [<HideDefaultBotItem key="hide" bot={bot} onDone={onClose} className={MENU_ITEM} />, ...(member ? [] : [<DemoteDefaultBotItem key="demote" bot={bot} onDone={onClose} className={MENU_ITEM} />])] : member ? ownDelete() : [
           item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),
