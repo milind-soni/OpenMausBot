@@ -1,0 +1,286 @@
+// A person asks a bot in chat to move; the bot raises one card, and only the owner's click on it moves the bot
+// (electron/move-asks-main.mjs runs the move the "Move to" menu runs). The card's row is the whole record of an ask, so
+// it survives a restart and travels with the chat. Here: who may raise one, what settles it, the one moment it turns
+// into a move (`go`: the bot is idle and nobody wrote since), and the bot going on by itself at the place it arrived.
+//
+// Security: a card is raised only by the turn that answers the owner's own message in a one-to-one chat with the bot.
+// A webhook, the Bot API, a routine, a guest, another bot's work and an outside runtime never have such a turn. Raising
+// one changes nothing; no approval level answers it; a bot's shell can't: Move takes the owner's session, the app's own
+// capability, or the phone paired with this computer (`respondRefusal`).
+import type { ServerResponse } from "node:http";
+
+import { z } from "zod";
+
+import { newId } from "../contracts.ts";
+import { optionCardsForTools } from "../message-db.ts";
+import type { json as sendJson } from "../harness/http.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteHandler } from "../routes/table.ts";
+import type { Message, Store } from "../store.ts";
+import {
+  MOVE_ASK_TOOL, moveAskOpen, moveAskOutcome, moveAskText, suggestMovePlace,
+  type MoveAskCard, type MoveAskState,
+} from "../../shared/move-ask.ts";
+import { personWrote } from "../../shared/person-wait.ts";
+
+type Turn = { botId: string; threadId: string; generation: string };
+
+export interface MoveAsksDeps {
+  store: Pick<Store, "bot" | "botByThread" | "groupByThread" | "messagesFor" | "activePath" | "appendMessage" | "patchMessage" | "onChange">;
+  /** The turn still runs. */
+  active(turn: Turn): boolean;
+  /** The person's request this turn answers, from the harness's own records. */
+  request(threadId: string): { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean; automation?: unknown; personLine?: true } | undefined;
+  /** The turn's work started with a person, not outside. */
+  fromPerson(turn: Turn): boolean;
+  /** The line is the owner's own, by proof this server holds. */
+  ownersLine(threadId: string, line: Message): boolean;
+  /** One bot can leave this place by itself: false on a Team Cloud and wherever someone else can sign in. */
+  moves(): boolean;
+  /** A turn or a routine run of this bot is going. */
+  busy(botId: string): boolean;
+  /** A message the person typed waits to run next. */
+  queued(botId: string, threadId: string): boolean;
+  /** The bot goes on in its conversation. */
+  continueRequest(botId: string, text: string, opts: { threadId: string; cardContinuation: true; requestMessageId: string }): Promise<unknown>;
+  /** The request is the one person's whose place this is. */
+  owner(auth: RequestAuth): unknown;
+  /** The app that runs this computer's moves hears that an ask needs it. */
+  tellApp(): void;
+  log?(line: string): void;
+}
+
+/** One ask as the app reads it. */
+export interface MoveAskView { id: string; botId: string; threadId: string; bot: string; ask: MoveAskCard }
+
+const NOTE_MAX = 500, TO_MAX = 80;
+/** What a bot wrote, safe for one line on the card: no control or direction characters. */
+function line(value: unknown, max: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, " ").replace(/\s+/g, " ").trim();
+  return text ? (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text) : undefined;
+}
+
+const MENU = "They can move you themselves: right-click your name in the sidebar and choose Move to.";
+const place = z.object({
+  key: z.string().regex(/^(?:computer|cloud|s[0-9a-f]{8})$/u), kind: z.enum(["my-cloud", "own-server", "home-computer", "this-computer"]), name: z.string().trim().min(1).max(80),
+});
+const bodySchema = z.discriminatedUnion("act", [
+  z.object({ act: z.literal("suggest"), places: z.array(place.extend({ state: z.enum(["ready", "update", "shared", "offline", "setup"]) })).max(50) }),
+  z.object({ act: z.literal("accept"), place }),
+  z.object({ act: z.literal("go") }),
+  z.object({ act: z.literal("cancel") }),
+  z.object({ act: z.literal("refused"), error: z.string().max(500) }),
+  z.object({ act: z.literal("moved"), wentOn: z.boolean().optional() }),
+  z.object({ act: z.literal("arrived"), place }),
+]);
+export type MoveAskAct = z.infer<typeof bodySchema>;
+const SEND = 'send { act }: "suggest" with places, "accept" or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
+const NOT_OWNER = "Only this place's owner moves a bot to or from it.";
+const ON_COMPUTER = "Confirm it in the app on your computer: open this chat there.";
+
+/** What the bot reads once it lives at the place its person confirmed. */
+export function arrivalText(place: string, note: string): string {
+  return `The move is done: you now run on ${place}, in this same conversation, with your memory and files. The person confirmed it and has not written since. ` +
+    `Carry on now with what you noted for yourself: ${note}\nCheck first that what you need is here: another computer has other programs, sign-ins and folders. If something is missing, say what and go on with the rest.`;
+}
+
+export function createMoveAsks(deps: MoveAsksDeps) {
+  const { store } = deps;
+  const log = deps.log ?? (() => {});
+  /** The cards that can still turn into a move, by conversation: a person's new line cancels them. */
+  const open = new Map<string, Set<string>>();
+  const track = (threadId: string, messageId: string, state: MoveAskState) => {
+    const ids = open.get(threadId);
+    if (moveAskOpen(state)) { if (ids) ids.add(messageId); else open.set(threadId, new Set([messageId])); }
+    else if (ids?.delete(messageId) && !ids.size) open.delete(threadId);
+  };
+  const row = (threadId: string, messageId: string) => store.messagesFor(threadId).find((message) => message.id === messageId && message.card?.moveAsk);
+  const every = (): Array<{ threadId: string; message: Message }> => optionCardsForTools([MOVE_ASK_TOOL]).flatMap(({ threadId, messageId }) => {
+    const message = row(threadId, messageId);
+    return message ? [{ threadId, message }] : [];
+  });
+  const find = (requestId: string) => every().find(({ message }) => message.card!.requestId === requestId);
+  /** The person's newest line in the conversation: the card is about that one, or it is overtaken. */
+  const newestLine = (threadId: string) => store.activePath(threadId).findLast((message) => message.kind === "text" && personWrote(message))?.id;
+
+  function words(ask: MoveAskCard, bot: string): { title: string; subtitle: string; options: string[] } {
+    const names = { bot, place: ask.place?.name ?? "" };
+    const title = !ask.place ? moveAskText("moveAsk.where", names) : moveAskText(ask.place.kind === "this-computer" ? "placeMove.back.title" : "placeMove.confirm.title", names);
+    const outcome = moveAskOutcome(ask);
+    if (outcome) return { title, subtitle: moveAskText(outcome, names), options: [] };
+    // "Cancel", not "Not now": a phone app sends an option it doesn't know as a refusal as a yes.
+    return ask.place ? { title, subtitle: moveAskText("moveAsk.onPhone", names), options: ["Move", "Cancel"] }
+      : { title, subtitle: moveAskText("moveAsk.onComputer", names), options: ["Cancel"] };
+  }
+
+  function put(threadId: string, message: Message, ask: MoveAskCard): MoveAskCard {
+    const { dismissed: _dismissed, ...card } = message.card!;
+    store.patchMessage(threadId, message.id, { card: { ...card, ...words(ask, store.botByThread(threadId)?.name ?? ""), ...(ask.state === "asking" ? {} : { dismissed: true }), moveAsk: ask } });
+    track(threadId, message.id, ask.state);
+    return ask;
+  }
+  const settle = (threadId: string, message: Message, state: MoveAskState) => { const { error: _error, ...ask } = message.card!.moveAsk!; return put(threadId, message, { ...ask, state }); };
+
+  for (const { threadId, message } of every()) track(threadId, message.id, message.card!.moveAsk!.state);
+  store.onChange((change) => {
+    if (change.type === "thread.deleted") open.delete(change.threadId);
+    if (change.type !== "message" || !personWrote(change.message) || !open.has(change.threadId)) return;
+    queueMicrotask(() => {
+      for (const id of open.get(change.threadId) ?? []) { const card = row(change.threadId, id); if (card && moveAskOpen(card.card!.moveAsk!.state)) settle(change.threadId, card, "overtaken"); }
+    });
+  });
+
+  /** The owner's own line this turn answers, or null: nothing else may raise a card. */
+  function askedLine(turn: Turn): Message | null {
+    const request = deps.request(turn.threadId);
+    if (!request?.messageId || request.stopped || request.automation !== undefined || request.personLine !== true || !request.generations.has(turn.generation) || !deps.fromPerson(turn)) return null;
+    const line = store.messagesFor(turn.threadId).find((message) => message.id === request.messageId);
+    return line && line.kind === "text" && personWrote(line) && !line.aside && !line.fromApp && deps.ownersLine(turn.threadId, line) ? line : null;
+  }
+
+  /** POST /api/internal/move-asks: { to?, note } from a bot's turn. */
+  function raise(turn: Turn, body: unknown): { status: number; body: Record<string, unknown> } {
+    if (!deps.active(turn)) return { status: 401, body: { error: "This turn has ended." } };
+    const no = (error: string) => ({ status: 403, body: { error } });
+    const bot = store.bot(turn.botId);
+    if (!bot || store.groupByThread(turn.threadId)) return no("Only a bot's own chat with its person can move it. Tell them to ask you there.");
+    if (bot.defaultBot) return no("Every place has a helper like you, so you stay here. Your other bots can move.");
+    if (bot.chiefOfStaff) return no("A Chief of Staff stays with its team, so you can't move by yourself.");
+    if (bot.movedTo || bot.home) return no("A move of yours is already under way.");
+    if (!deps.moves()) return no("Bots don't move from here by themselves: other people can sign in to this place.");
+    const asked = askedLine(turn);
+    if (!asked) return no(`Only the person's own message in this chat can ask you to move, and this turn isn't answering one. ${MENU}`);
+    const input = body && typeof body === "object" ? body as { to?: unknown; note?: unknown } : {};
+    const note = line(input.note, NOTE_MAX), to = line(input.to, TO_MAX);
+    if (!note) return { status: 400, body: { error: 'note must say what you go on with once you are there, for example { "to": "my cloud", "note": "Finish the last two chapters of the report, then send the link." }' } };
+    const before = store.messagesFor(turn.threadId).findLast((message) => message.card?.moveAsk && message.requestMessageId === asked.id);
+    const state = before?.card!.moveAsk!.state;
+    if (state === "declined") return { status: 200, body: { text: "They chose Not now, so you stay here. Carry on here, and don't ask again unless they do." } };
+    if (before && state === "asking") {
+      const { place: _place, error: _error, to: _to, ...ask } = before.card!.moveAsk!;
+      put(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
+    } else if (before) return { status: 200, body: { text: "They already answered that card. End your turn now." } };
+    else {
+      const ask: MoveAskCard = { state: "asking", ...(to ? { to } : {}), note };
+      const message = store.appendMessage(turn.threadId, { role: "bot", kind: "options", requestMessageId: asked.id, card: { ...words(ask, bot.name), requestId: newId(), tool: MOVE_ASK_TOOL, moveAsk: ask } });
+      track(turn.threadId, message.id, "asking");
+    }
+    deps.tellApp();
+    return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that the card is waiting, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
+  }
+
+  /** Nobody but the person at the app confirms one: a phone paired with this computer may, once the app named the place. */
+  function respondRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
+    if (behavior === "deny") return null;
+    const ask = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card?.moveAsk;
+    if (!ask) return null;
+    return auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice !== undefined && ask.place ? null : ON_COMPUTER;
+  }
+
+  /** An answer on the card itself (`respondRefusal` let it through). True when it was one of these. */
+  function answer(threadId: string, requestId: string, behavior: string | undefined): boolean {
+    const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && candidate.card.moveAsk);
+    if (!message) return false;
+    const ask = message.card!.moveAsk!;
+    if (behavior === "allow" && ask.state === "asking" && ask.place) { settle(threadId, message, "waiting"); deps.tellApp(); }
+    else if (behavior !== "allow" && moveAskOpen(ask.state)) { settle(threadId, message, ask.state === "asking" ? "declined" : "cancelled"); deps.tellApp(); }
+    return true;
+  }
+
+  /** The one moment an ask turns into a move: nobody wrote since, and the bot is done. */
+  function go(threadId: string, message: Message): MoveAskCard {
+    const ask = message.card!.moveAsk!, bot = store.botByThread(threadId);
+    if (ask.state !== "waiting") return ask;
+    if (!bot || bot.movedTo) return settle(threadId, message, "ended");
+    if (newestLine(threadId) !== message.requestMessageId || deps.queued(bot.id, threadId)) return settle(threadId, message, "overtaken");
+    return deps.busy(bot.id) ? ask : settle(threadId, message, "moving");
+  }
+
+  /** The bot lives here now: settles its card, and has it go on once, unless the person wrote here first. The card is
+   * marked in the same tick the turn is asked for, so a repeated ask never starts a second one. */
+  function arrived(threadId: string, message: Message, at: MoveAskCard["place"]): MoveAskCard {
+    const { wentOn: _wentOn, error: _error, ...ask } = message.card!.moveAsk!, bot = store.botByThread(threadId)!;
+    if (ask.state === "moved") return message.card!.moveAsk!;
+    const requestMessageId = message.requestMessageId;
+    const goesOn = Boolean(requestMessageId) && newestLine(threadId) === requestMessageId && !deps.queued(bot.id, threadId) && !deps.busy(bot.id);
+    const moved = put(threadId, message, { ...ask, state: "moved", place: at, ...(goesOn ? { wentOn: true } : {}) });
+    if (goesOn) {
+      void deps.continueRequest(bot.id, arrivalText(at!.name, ask.note), { threadId, cardContinuation: true, requestMessageId: requestMessageId! }).catch((error: unknown) => {
+        log(`move asks: the bot could not go on: ${error instanceof Error ? error.message : String(error)}`);
+        const now = row(threadId, message.id);
+        if (now) put(threadId, now, { ...now.card!.moveAsk!, wentOn: false });
+      });
+    }
+    return moved;
+  }
+
+  function act(threadId: string, message: Message, body: MoveAskAct): MoveAskCard | string {
+    const ask = message.card!.moveAsk!;
+    switch (body.act) {
+      case "suggest": {
+        if (ask.state !== "asking") return ask;
+        const found = suggestMovePlace(ask.to, body.places), { place: _place, ...rest } = ask;
+        return put(threadId, message, { ...rest, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}) });
+      }
+      case "accept": {
+        if (ask.state !== "asking") return ask.state === "waiting" && ask.place?.key === body.place.key ? ask : "This card is no longer open.";
+        if (newestLine(threadId) !== message.requestMessageId) return settle(threadId, message, "overtaken");
+        const { error: _error, ...rest } = ask;
+        return put(threadId, message, { ...rest, state: "waiting", place: body.place });
+      }
+      case "go": return go(threadId, message);
+      case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, "cancelled") : ask;
+      case "refused": return ask.state === "waiting" || ask.state === "moving" ? put(threadId, message, { ...ask, state: "asking", error: body.error }) : ask;
+      case "moved": return ask.state === "moved" ? ask : put(threadId, message, { ...ask, state: "moved", ...(body.wentOn === undefined ? {} : { wentOn: body.wentOn }) });
+      case "arrived": {
+        const bot = store.botByThread(threadId);
+        return !bot || bot.movedTo ? "This bot doesn't live here yet." : arrived(threadId, message, body.place);
+      }
+    }
+  }
+
+  const view = ({ threadId, message }: { threadId: string; message: Message }): MoveAskView[] => {
+    const bot = store.botByThread(threadId);
+    return bot ? [{ id: message.card!.requestId!, botId: bot.id, threadId, bot: bot.name, ask: message.card!.moveAsk! }] : [];
+  };
+
+  /** GET /api/move-asks lists the asks not settled yet; POST /api/move-asks/:id { act } is the app's word on one. */
+  const routes: RouteHandler = async ({ req, res, path, method, auth, json, readBody }) => {
+    const [, id] = /^\/api\/move-asks(?:\/([\w-]{1,128}))?$/u.exec(path) ?? [];
+    if (!id && path !== "/api/move-asks") return PASS;
+    if (!deps.owner(auth)) { req.resume(); return json(res, 403, { error: NOT_OWNER }); }
+    if (!id) {
+      if (method !== "GET") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      return json(res, 200, { v: 1, asks: every().filter(({ message }) => ["asking", "waiting", "moving"].includes(message.card!.moveAsk!.state)).flatMap(view) });
+    }
+    if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+    const parsed = bodySchema.safeParse(await readBody(req, 64 * 1024));
+    if (!parsed.success) return json(res, 400, { error: SEND });
+    const found = find(id);
+    if (!found) return json(res, 404, { error: "This card is no longer here." });
+    const done = act(found.threadId, found.message, parsed.data);
+    return typeof done === "string" ? json(res, 409, { error: done }) : json(res, 200, { v: 1, ask: done });
+  };
+
+  /** Inside index.ts's /api/internal/ block, after the capability bearer is checked: this route, or PASS. */
+  async function internal(ctx: { method: string; path: string; res: ServerResponse; json: typeof sendJson; turn: Turn; readBody: () => Promise<unknown> }): Promise<typeof PASS | void> {
+    if (ctx.method !== "POST" || ctx.path !== "/api/internal/move-asks") return PASS;
+    const said = raise(ctx.turn, await ctx.readBody());
+    ctx.json(ctx.res, said.status, said.body);
+  }
+
+  return {
+    raise, internal, routes, respondRefusal, answer,
+    /** A bot that can move by itself: `ask_to_move` is offered to it. */
+    offered(botId: string): boolean {
+      const bot = store.bot(botId);
+      return Boolean(bot && !bot.defaultBot && !bot.chiefOfStaff && !bot.movedTo && !bot.home) && deps.moves();
+    },
+    /** The conversation was stopped: a card not confirmed yet, or still waiting for the reply, moves nothing. */
+    cancel(threadId: string): void {
+      for (const id of open.get(threadId) ?? []) { const card = row(threadId, id); if (card) settle(threadId, card, "ended"); }
+    },
+  };
+}
+export type MoveAsks = ReturnType<typeof createMoveAsks>;
