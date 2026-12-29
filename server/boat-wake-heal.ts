@@ -1,25 +1,7 @@
-// Whether a bot's cloud computer that keeps not waking should be replaced by itself, read from the waits the lifecycle
-// owner recorded for it (cloud-computer-lifecycle.ts: each with its typed reason, kept across restarts). The replacement
-// itself, its limits and every guard on the computer are the recovery's (boat-recovery.ts neverWakes): stopped, renamed and
-// set aside with its files for DEAD_COMPUTER.setAsideKeepMs (seven days, then deleted by the recovery's sweep), its place at
-// once freed at the relay, and the bot given a new computer. Only the plan's included computers: never one on a person's
-// own provider key, where a new computer would be made on their own account.
-//
-// Replaced:
-// - at once, when the last wait's typed reason from the relay says this computer as it is never wakes and a new one would
-//   (`newComputerHelps`: its cannot-wake on a refusal about the computer itself, or its kept data expired);
-// - after WAKE_HEAL.misses waits in a row that found it stuck stopping (`archiving` the whole wait, its take-back resume
-//   refused or ignored), spread over at least WAKE_HEAL.spanMs, and, where the relay says since when it has been so
-//   (`stateSince`), with that unchanged across them: a computer that never left its stop.
-// A wait in which the provider accepted the take-back resume and the computer still read `archiving` to its end counts: a
-// provider that accepts resumes and changes nothing is a stuck computer too. Never counted: a wait that ended while the
-// provider was working on it ("resume in progress", "not ready yet", asleep with its resumes taken): a slow provider is not
-// a stuck computer. A run is broken where the computer may have left its stop: its `stateSince` moved, or the relay says a
-// resume was accepted between two waits (`resumedAt`: something else woke it meanwhile). Never replaced: a last wait that failed for the plan, the
-// account or the service (a limit, a refused key or subscription, a relay or provider that did not answer), a computer gone
-// (the next start makes one) or broken (the broken-computer recovery's), while the relay holds replacements (`replace:
-// "hold"`: an operator's switch, or many Clouds stuck at once), and while another of this Cloud's computers also did not
-// wake lately: the provider's trouble, which a new computer would not fix and which must not use up the plan's creates.
+// What the provider does, which the rule here rests on: it may accept a resume for a computer stuck stopping (`archiving`)
+// and change nothing, so an accepted resume is no sign of life; one it still works on ("resume in progress", "not ready
+// yet", asleep with its resumes taken) is only slow. When several computers do not wake at once the trouble is the
+// provider's: a new computer would not fix it, and would use up the plan's creates.
 import { READY, SLEEPING_BOAT_STATES } from "./boat-constants.ts";
 import type { MissRecord } from "./host/cloud-computer-lifecycle.ts";
 
