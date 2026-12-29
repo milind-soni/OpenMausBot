@@ -19,7 +19,7 @@ import { PASS, type RouteHandler } from "../routes/table.ts";
 import type { Message, Store } from "../store.ts";
 import {
   MOVE_ASK_TOOL, moveAskOpen, moveAskOutcome, moveAskText, suggestMovePlace,
-  type MoveAskCard, type MoveAskState,
+  matchMovePlace, type MoveAskCard, type MoveAskState, type MovePlace,
 } from "../../shared/move-ask.ts";
 import { personWrote } from "../../shared/person-wait.ts";
 
@@ -45,8 +45,11 @@ export interface MoveAsksDeps {
   continueRequest(botId: string, text: string, opts: { threadId: string; cardContinuation: true; requestMessageId: string }): Promise<unknown>;
   /** The request is the one person's whose place this is. */
   owner(auth: RequestAuth): unknown;
-  /** The app that runs this computer's moves hears that an ask needs it. */
-  tellApp(): void;
+  /** The app that runs this computer's moves hears that an ask needs it; false where no app listens. */
+  tellApp(): boolean;
+  /** Settings → Features → Promotional messages. */
+  promotions(): boolean;
+  now?(): number;
   log?(line: string): void;
 }
 
@@ -54,6 +57,13 @@ export interface MoveAsksDeps {
 export interface MoveAskView { id: string; botId: string; threadId: string; bot: string; ask: MoveAskCard }
 
 const NOTE_MAX = 500, TO_MAX = 80;
+/** How long the tool waits for the app to say which places there are; without its word the card asks as it is. */
+const PLACES_MS = 5_000;
+/** A My Cloud offer answered Not now isn't put up again for as long as the Cloud popup rests (src/lib/cloud-popup.ts). */
+const OFFER_REST_MS = 14 * 24 * 60 * 60_000;
+const STAY = "Say in one short sentence that you work only while this computer is on and awake, and go on here.";
+const NOWHERE = `No card was shown: they have no other place of their own to move to. ${STAY}`;
+const RESTING = `No card was shown: no other place of their own can take you now, and they chose Not now when they were offered MausBot Cloud lately. ${STAY} Don't bring up MausBot Cloud.`;
 /** What a bot wrote, safe for one line on the card: no control or direction characters. */
 function line(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -65,8 +75,9 @@ const MENU = "They can move you themselves: right-click your name in the sidebar
 const place = z.object({
   key: z.string().regex(/^(?:computer|cloud|s[0-9a-f]{8})$/u), kind: z.enum(["my-cloud", "own-server", "home-computer", "this-computer"]), name: z.string().trim().min(1).max(80),
 });
+const placesSchema = z.array(place.extend({ state: z.enum(["ready", "update", "shared", "offline", "setup"]) })).max(50);
 const bodySchema = z.discriminatedUnion("act", [
-  z.object({ act: z.literal("suggest"), places: z.array(place.extend({ state: z.enum(["ready", "update", "shared", "offline", "setup"]) })).max(50) }),
+  z.object({ act: z.literal("suggest"), places: placesSchema }),
   z.object({ act: z.literal("accept"), place }),
   z.object({ act: z.literal("go") }),
   z.object({ act: z.literal("cancel") }),
@@ -95,6 +106,18 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (moveAskOpen(state)) { if (ids) ids.add(messageId); else open.set(threadId, new Set([messageId])); }
     else if (ids?.delete(messageId) && !ids.size) open.delete(threadId);
   };
+  /** Tools that wait for the app's list of places. */
+  const waiting = new Set<(places: MovePlace[] | null) => void>();
+  function placesNow(): Promise<MovePlace[] | null> {
+    return new Promise((resolve) => {
+      const done = (places: MovePlace[] | null) => { clearTimeout(timer); waiting.delete(done); resolve(places); };
+      const timer = setTimeout(() => done(null), PLACES_MS);
+      waiting.add(done);
+      if (!deps.tellApp()) done(null);
+    });
+  }
+  /** Not now on a My Cloud offer, in any chat, within the rest. */
+  const resting = () => every().some(({ message }) => message.card!.moveAsk!.offer && message.card!.moveAsk!.state === "declined" && (deps.now?.() ?? Date.now()) - message.at < OFFER_REST_MS);
   const row = (threadId: string, messageId: string) => store.messagesFor(threadId).find((message) => message.id === messageId && message.card?.moveAsk);
   const every = (): Array<{ threadId: string; message: Message }> => optionCardsForTools([MOVE_ASK_TOOL]).flatMap(({ threadId, messageId }) => {
     const message = row(threadId, messageId);
@@ -139,8 +162,9 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return line && line.kind === "text" && personWrote(line) && !line.aside && !line.fromApp && deps.ownersLine(turn.threadId, line) ? line : null;
   }
 
-  /** POST /api/internal/move-asks: { to?, note } from a bot's turn. */
-  function raise(turn: Turn, body: unknown): { status: number; body: Record<string, unknown> } {
+  /** POST /api/internal/move-asks: { to?, note } from a bot's turn. `places`: every other place of the person's, as the
+   * app just listed them; null when it said nothing. */
+  function raise(turn: Turn, body: unknown, places: MovePlace[] | null = null): { status: number; body: Record<string, unknown> } {
     if (!deps.active(turn)) return { status: 401, body: { error: "This turn has ended." } };
     const no = (error: string) => ({ status: 403, body: { error } });
     const bot = store.bot(turn.botId);
@@ -162,7 +186,12 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       put(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
     } else if (before) return { status: 200, body: { text: "They already answered that card. End your turn now." } };
     else {
-      const ask: MoveAskCard = { state: "asking", ...(to ? { to } : {}), note };
+      const listed = places?.filter((candidate) => candidate.state !== "setup" || deps.promotions());
+      if (listed && !listed.length) return { status: 200, body: { text: NOWHERE } };
+      const offer = Boolean(listed?.some((candidate) => candidate.state === "setup")) && !listed!.some((candidate) => candidate.state === "ready");
+      if (offer && !matchMovePlace(to, listed!) && resting()) return { status: 200, body: { text: RESTING } };
+      const found = listed && suggestMovePlace(to, listed);
+      const ask: MoveAskCard = { state: "asking", ...(to ? { to } : {}), note, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}), ...(offer ? { offer: true } : {}) };
       const message = store.appendMessage(turn.threadId, { role: "bot", kind: "options", requestMessageId: asked.id, card: { ...words(ask, bot.name), requestId: newId(), tool: MOVE_ASK_TOOL, moveAsk: ask } });
       track(turn.threadId, message.id, "asking");
     }
@@ -245,14 +274,21 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return bot ? [{ id: message.card!.requestId!, botId: bot.id, threadId, bot: bot.name, ask: message.card!.moveAsk! }] : [];
   };
 
-  /** GET /api/move-asks lists the asks not settled yet; POST /api/move-asks/:id { act } is the app's word on one. */
+  /** GET /api/move-asks lists the asks not settled yet, and says when a tool waits for the places (`wanted`), which
+   * POST /api/move-asks { places } answers; POST /api/move-asks/:id { act } is the app's word on one. */
   const routes: RouteHandler = async ({ req, res, path, method, auth, json, readBody }) => {
     const [, id] = /^\/api\/move-asks(?:\/([\w-]{1,128}))?$/u.exec(path) ?? [];
     if (!id && path !== "/api/move-asks") return PASS;
     if (!deps.owner(auth)) { req.resume(); return json(res, 403, { error: NOT_OWNER }); }
+    if (!id && method === "POST") {
+      const listed = z.object({ places: placesSchema }).safeParse(await readBody(req, 64 * 1024));
+      if (!listed.success) return json(res, 400, { error: "send { places }" });
+      for (const done of waiting) done(listed.data.places);
+      return json(res, 200, { v: 1 });
+    }
     if (!id) {
       if (method !== "GET") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
-      return json(res, 200, { v: 1, asks: every().filter(({ message }) => ["asking", "waiting", "moving"].includes(message.card!.moveAsk!.state)).flatMap(view) });
+      return json(res, 200, { v: 1, ...(waiting.size ? { wanted: true } : {}), asks: every().filter(({ message }) => ["asking", "waiting", "moving"].includes(message.card!.moveAsk!.state)).flatMap(view) });
     }
     if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
     const parsed = bodySchema.safeParse(await readBody(req, 64 * 1024));
@@ -266,7 +302,8 @@ export function createMoveAsks(deps: MoveAsksDeps) {
   /** Inside index.ts's /api/internal/ block, after the capability bearer is checked: this route, or PASS. */
   async function internal(ctx: { method: string; path: string; res: ServerResponse; json: typeof sendJson; turn: Turn; readBody: () => Promise<unknown> }): Promise<typeof PASS | void> {
     if (ctx.method !== "POST" || ctx.path !== "/api/internal/move-asks") return PASS;
-    const said = raise(ctx.turn, await ctx.readBody());
+    const body = await ctx.readBody();
+    const said = raise(ctx.turn, body, deps.active(ctx.turn) && askedLine(ctx.turn) ? await placesNow() : null);
     ctx.json(ctx.res, said.status, said.body);
   }
 

@@ -51,7 +51,8 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
   };
   const session = (key) => ({ call: async (method, route, body) => {
     if (w.down.has(key)) throw new TypeError("fetch failed");
-    if (method === "GET") return ok({ v: 1, asks: Object.entries(w.cards).filter(([place, card]) => place === key && ["asking", "waiting", "moving"].includes(card.state)).map(([, card]) => ({ ...CARD, threadId: "t1", ask: { ...card } })) });
+    if (method === "GET") return ok({ v: 1, ...(w.wanted ? { wanted: true } : {}), asks: Object.entries(w.cards).filter(([place, card]) => place === key && ["asking", "waiting", "moving"].includes(card.state)).map(([, card]) => ({ ...CARD, threadId: "t1", ask: { ...card } })) });
+    if (route === "/api/move-asks") { w.wanted = false; w.told = body.places; return ok({ v: 1 }); }
     assert.equal(route, "/api/move-asks/ask-1");
     return structuredClone(answer(key, structuredClone(body)));
   } });
@@ -220,6 +221,16 @@ test("a phone's yes is taken up, and a phone learns where a card would go", asyn
   await w.asks.kick();
   await w.settle();
   assert.equal(w.begun, 1);
+});
+
+test("a tool that waits is told every place but this computer, before there is a card", async () => {
+  const w = world();
+  delete w.cards.computer;
+  w.wanted = true;
+  await w.asks.kick();
+  assert.ok(w.told.some((place) => place.key === "cloud"));
+  assert.ok(w.told.every((place) => place.key !== "computer"));
+  assert.equal(w.begun, 0);
 });
 
 test("a card that says it is moving with no move behind it never starts one", async () => {

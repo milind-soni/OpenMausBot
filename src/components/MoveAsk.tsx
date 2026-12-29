@@ -3,16 +3,21 @@
 // (electron/move-asks-main.mjs), on this computer's page only: any other page or a browser says to open the chat there.
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRightLeft, Check, Loader2, X } from "lucide-react";
+import { cloudOfferView } from "@/lib/cloud-offer-popup";
+import { rememberCloudPopupHere } from "@/lib/cloud-popup";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { firstPlace, moveAskBot, moveAskLine, moveAskTitle, movePlaces, placeDetail, placeName } from "@/lib/move-ask";
 import { openPlaceBot } from "@/lib/place-chat";
 import { HERE, MY_CLOUD, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts } from "@/lib/place-move";
+import { useCloudOffer } from "@/lib/use-cloud-offer";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { Bot, Message } from "@/state/store";
 import type { MovePlace } from "../../shared/move-ask.ts";
 import type { PlaceKey } from "../../shared/place-ids";
+import { useCloudOffered } from "./automations/cloud-offered";
+import { useCloudPlan } from "./ProIntroduction";
 import { ASK_DARK_PRIMARY, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskError } from "./AskCard";
 import { PlaceIcon, PlaceRow } from "./LivesOn";
 import { backLines, carriedLines } from "./MoveBack";
@@ -52,18 +57,22 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const bots = useStoreSelector((state) => state.bots);
   const at = moveAskBot(bot ?? { id: "" }, bots);
   const onComputer = Boolean(bridge()?.ask) && Boolean(bot);
-  const places = onComputer && at.movable && known.on ? movePlaces(known, at.from) : [];
+  const plan = useCloudPlan(), offered = useCloudOffered(plan);
+  const places = (onComputer && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => one.state !== "setup" || offered);
   const [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const place = places.find((candidate) => candidate.key === picked) ?? firstPlace(ask.to, places);
+  const price = cloudOfferView(useCloudOffer(place?.state === "setup", plan?.account?.offer), plan?.account ?? null).price;
   const name = bot?.name ?? t("approval.someone");
   const facts = useFacts(at.id, at.from, place, name);
   const listed = places.length > 0 && (open || !place);
   const why = error ?? ask.error ?? null;
   const deny = () => {
     setBusy(true);
+    // Not now to the offer: the Cloud popup rests as well.
+    if (place?.state === "setup") rememberCloudPopupHere(Date.now());
     dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: (reason) => { setBusy(false); setError(reason); } });
   };
   const move = () => {
@@ -76,7 +85,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   };
   // Elsewhere there is nothing to choose: the app on the person's computer has the places.
   const only = !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
-  const lines = only ? [only] : [...facts, ...(place ? [place.state === "setup" ? t("livesOn.cloud") : t("moveAsk.onPhone", { bot: name })] : [])];
+  const lines = only ? [only] : [...facts, ...(place?.state === "setup" ? [t("livesOn.cloud"), ...(price ? [price] : [])] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
   return (
     <div role="region" aria-label={t("approval.aria.pending")} data-ask-card="move" data-look="approval-card" data-shell="kicker" data-move-ask={place?.key ?? ""} className="px-4 pb-4 pt-3.5">
       <div className="flex min-w-0 items-start gap-2">
@@ -94,7 +103,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
       {why && <AskError className="mt-2">{why}</AskError>}
       <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">
         <button type="button" data-move-ask-action="deny" disabled={busy} onClick={deny} className={ASK_SECONDARY_BUTTON}>{t("computerAsk.action.notNow")}</button>
-        {!only && (place?.state === "setup"
+        {!only && known.on && places.length > 0 && (place?.state === "setup"
           ? <button type="button" data-move-ask-action="setup" disabled={busy} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })} className={ASK_DARK_PRIMARY}>{t("cloudOffer.buy")}</button>
           : <button type="button" data-move-ask-action="move" disabled={busy || !place} aria-busy={busy || undefined} onClick={move} className={ASK_DARK_PRIMARY}>{t("cloudSend.botMove.confirm")}</button>)}
       </div>

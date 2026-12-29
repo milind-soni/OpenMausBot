@@ -165,6 +165,11 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
     const answer = here ? await here.session.call("GET", "/api/move-asks") : null;
     if (!answer?.ok) return;
     let targets = null;
+    // A bot's tool waits to hear where it could go at all.
+    if (answer.body?.wanted === true) {
+      targets = (await places()).filter((target) => target.key !== "computer");
+      await here.session.call("POST", "/api/move-asks", { places: targets });
+    }
     for (const card of list(answer.body?.asks)) {
       if (!record(card) || !ID.test(card.id ?? "") || !ID.test(card.botId ?? "") || !record(card.ask) || entryOf(card.id) || closed) continue;
       const { state, place } = card.ask;

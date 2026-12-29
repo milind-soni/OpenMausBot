@@ -47,6 +47,7 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   other?(): null | { view(): unknown; seen(): unknown; retry(): Promise<unknown>; active(): boolean };
   /** One bot moved to a server of the person's own (place-move-main.mjs): the list of their places, and how one opens. */
   ownPlaces?(): unknown;
+  sellsCloud?(): Promise<boolean>;
   openPlace?(place: { id: string }): void;
   placeJournal?: { read(): unknown; write(value: unknown): void };
   /** The cards on their way to a move (move-asks-main.mjs), move-asks.json beside journalFile by default. */

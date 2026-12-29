@@ -23,14 +23,14 @@ function fixture() {
   const say = (text: string, over: Partial<Message> = {}) => store.appendMessage(threadId, { role: "user", kind: "text", text, ...over } as Parameters<Store["appendMessage"]>[1]);
   const line = say("I'm getting on a plane, keep going without my laptop");
   const world = {
-    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false,
+    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false, promotions: true, now: Date.now(),
     request: { messageId: line.id, generations: new Set(["g1"]), personLine: true } as ReturnType<MoveAsksDeps["request"]>,
   };
-  const started: Array<{ text: string; opts: unknown }> = [], told = vi.fn();
+  const started: Array<{ text: string; opts: unknown }> = [], told = vi.fn(() => true);
   let fails: Error | null = null;
   const deps: MoveAsksDeps = {
     store, active: () => world.active, request: () => world.request, fromPerson: () => world.fromPerson, ownersLine: () => world.owners, moves: () => world.moves,
-    busy: () => world.busy, queued: () => world.queued, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, log: () => {},
+    busy: () => world.busy, queued: () => world.queued, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, promotions: () => world.promotions, now: () => world.now, log: () => {},
     continueRequest: async (_bot, text, opts) => { if (fails) throw fails; started.push({ text, opts }); },
   };
   let asks = createMoveAsks(deps);
@@ -45,6 +45,14 @@ function fixture() {
   return {
     store, bot, threadId, turn, line, say, world, started, told, card, ask, id,
     raise: (body: unknown = { note: "Finish the report" }) => asks.raise(turn, body),
+    raiseWith: (places: MovePlace[] | null, body: unknown = { note: "Finish the report" }) => asks.raise(turn, body, places),
+    call: async (body: unknown = { note: "Finish the report" }) => {
+      let said: { status: number; body: any } = { status: 0, body: null };
+      await asks.internal({ method: "POST", path: "/api/internal/move-asks", res: {} as never, turn, readBody: async () => body, json: ((_res: unknown, status: number, value: unknown) => { said = { status, body: value }; }) as never });
+      return said;
+    },
+    places: (places: unknown) => api(OWNER, "POST", "/api/move-asks", { places }),
+    listing: async () => (await api(OWNER, "GET", "/api/move-asks")).body,
     act: (act: Record<string, unknown>, auth = OWNER) => api(auth, "POST", `/api/move-asks/${id()}`, act),
     list: async () => (await api(OWNER, "GET", "/api/move-asks")).body.asks,
     refusal: (auth: RequestAuth, behavior: string) => asks.respondRefusal(auth, threadId, id(), behavior),
@@ -55,6 +63,65 @@ function fixture() {
     get asks() { return asks; },
   };
 }
+
+describe("someone with no My Cloud yet", () => {
+  beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+  const SETUP: MovePlace = { ...CLOUD, state: "setup" }, BOX: MovePlace = { key: "s11111111", kind: "own-server", name: "hetzner-1", state: "offline" };
+  /** The person asks again, and the bot asks for the card in the turn that answers it. */
+  const again = (f: ReturnType<typeof fixture>) => { f.world.request = { ...f.world.request!, messageId: f.say("I'm off now, keep going").id }; };
+
+  it("the tool waits for the app's places, and only for the owner's own turn", async () => {
+    const f = fixture();
+    const call = f.call();
+    await settled();
+    expect(f.card()).toEqual([]);
+    expect((await f.listing()).wanted).toBe(true);
+    expect((await f.places([{ ...CLOUD, state: "ready" }])).status).toBe(200);
+    expect((await call).status).toBe(200);
+    expect(f.ask()).toMatchObject({ state: "asking", place: CLOUD });
+    expect((await f.listing()).wanted).toBeUndefined();
+    const other = fixture();
+    other.world.owners = false;
+    expect((await other.call()).status, "refused without asking the app").toBe(403);
+    expect(other.told).not.toHaveBeenCalled();
+  });
+
+  it("the card offers one; with nowhere to go and no offer to make, the bot answers in words", () => {
+    const f = fixture();
+    f.raiseWith([SETUP]);
+    expect(f.ask()).toEqual({ state: "asking", note: "Finish the report", offer: true });
+    expect(f.card()[0]!.card, "a phone is not offered it").toMatchObject({ title: "Where should Scout move?", options: ["Cancel"] });
+    for (const [places, promotions] of [[[], true], [[SETUP], false]] as const) {
+      const none = fixture();
+      none.world.promotions = promotions;
+      expect(none.raiseWith([...places])).toMatchObject({ status: 200, body: { text: expect.stringContaining("No card was shown") } });
+      expect(none.card()).toEqual([]);
+    }
+  });
+
+  it("after Not now it rests two weeks, unless they name My Cloud or a place of theirs; a real move is never held back", () => {
+    const f = fixture();
+    f.raiseWith([SETUP]);
+    f.answer("deny");
+    expect(f.ask().state).toBe("declined");
+    again(f);
+    expect(f.raiseWith([SETUP]).body.text).toContain("Don't bring up MausBot Cloud");
+    expect(f.card()).toHaveLength(1);
+    f.raiseWith([SETUP], { to: "my cloud", note: "Go on" });
+    expect(f.card(), "they named it").toHaveLength(2);
+    again(f);
+    f.raiseWith([SETUP, BOX], { to: "hetzner-1", note: "Go on" });
+    expect(f.card(), "the card says why it can't take it").toHaveLength(3);
+    again(f);
+    f.raiseWith([{ ...CLOUD, state: "ready" }]);
+    expect(f.card()).toHaveLength(4);
+    expect(f.ask()).not.toHaveProperty("offer");
+    again(f);
+    f.world.now += 15 * 24 * 60 * 60_000;
+    f.raiseWith([SETUP]);
+    expect(f.card(), "rested").toHaveLength(5);
+  });
+});
 
 describe("who may ask", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));

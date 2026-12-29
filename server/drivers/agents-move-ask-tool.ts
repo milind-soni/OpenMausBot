@@ -14,7 +14,7 @@ export const MOVE_ASK_TOOL_DEFINITIONS = [
   {
     name: ASK_TO_MOVE_TOOL,
     description:
-      "When the person asks you to move, or to keep going without the computer you run on (\"I'm getting on a plane\", \"move to my cloud\", \"come back to this computer\"): shows a card to confirm it. Only asks, returns at once. Then end your turn; you carry on there by yourself.",
+      "When the person asks you to move, or says work should go on while the computer you run on is off or closed (\"I'm getting on a plane\", \"move to my cloud\", \"come back to this computer\"); never because a task is long: shows a card to confirm it. Only asks, returns at once. Then end your turn; you carry on there by yourself.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

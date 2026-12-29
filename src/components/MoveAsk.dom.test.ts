@@ -10,6 +10,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { MoveAskPanel } from "./MoveAsk";
 import { pendingApprovals } from "./PendingApproval";
 
+let promotions = true;
 let container: HTMLDivElement, root: Root, dispatch: ReturnType<typeof vi.fn>;
 const VPS = { key: "s0a1b2c3d", name: "Hetzner", kind: "own-server" as const, state: "ready" as const };
 const MINI = { key: "s1b2c3d4e", name: "Mac mini", kind: "home-computer" as const, state: "ready" as const };
@@ -31,7 +32,7 @@ const card = (ask: Partial<MoveAskCard> = {}): Message => ({
   card: { title: "Where should Rover move?", subtitle: "", options: ["Cancel"], requestId: "ask-1", tool: "move_bot", ...(ask.state && ask.state !== "asking" ? { dismissed: true } : {}), moveAsk: { state: "asking", note: "Finish chapter four.", ...ask } },
 } as Message);
 async function draw(node: ReactNode, bots: Bot[] = [ROVER]) {
-  const state = { ...initialState, bots, selectedId: bots[0]!.id } as AppState;
+  const state = { ...initialState, config: { features: { promotions }, onboarding: { hintsSeen: [] } }, bots, selectedId: bots[0]!.id } as unknown as AppState;
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value } as never, node)));
   await act(async () => {});
@@ -89,13 +90,62 @@ it("words that fit no place, or one that can't take it, open the list and leave 
   expect(page.ask).not.toHaveBeenCalled();
 });
 
-it("with no My Cloud, the card leads to its setup", async () => {
+/** This desktop sells MausBot Cloud to someone who has none; `offer`: what the Admin sells, when it answers. */
+function selling({ offer, organization = null, cloud = true }: { offer?: unknown; organization?: unknown; cloud?: boolean } = {}) {
+  Object.assign(window.ogb!, {
+    remoteClient: { active: false },
+    cloudAccount: { state: async () => ({ status: "signed-out" }), onState: () => () => {}, offer: async () => offer ?? null },
+    desktopNotices: { state: async () => ({ cloud, seen: [] }) },
+    organization: { state: async () => ({ status: organization ? "ready" : "signed-out", organization }), onState: () => () => {} },
+  });
   now.state = { ...now.state, places: [], more: { cloud: "setup" } };
-  await panel({ to: "my cloud" });
+}
+const OFFER = { recommended: "pro", plans: [{ tier: "pro", amount: 2900 }, { tier: "starter", amount: 1500 }] };
+
+it("with no My Cloud, the card offers one with the live starting price, and leads to its setup", async () => {
+  selling({ offer: OFFER });
+  await panel();
+  expect(q("[data-approval-title]")!.textContent).toBe("Move Rover to My Cloud?");
+  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off", "Plans from $15 a month"]);
   expect(q("[data-move-ask-action=move]")).toBeNull();
   expect(q("[data-move-ask-action=setup]")!.textContent).toBe("Get MausBot Cloud");
   await click("[data-move-ask-action=setup]");
   expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
+});
+
+it("no price is shown when it can't be read, and Not now lets the Cloud popup rest too", async () => {
+  localStorage.clear();
+  selling();
+  await panel();
+  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off"]);
+  await click("[data-move-ask-action=deny]");
+  expect(localStorage.getItem("openmausbot.cloudPopup.v1")).toContain('"shown"');
+});
+
+it("the same card becomes Move once My Cloud is there", async () => {
+  selling({ offer: OFFER });
+  await panel();
+  expect(q("[data-move-ask-action=setup]")).toBeTruthy();
+  now.state = { ...now.state, more: { cloud: "ready" } };
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => {});
+  expect(q("[data-move-ask-action=setup]")).toBeNull();
+  await click("[data-move-ask-action=move]");
+  expect(page.ask).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cloud");
+});
+
+it("no My Cloud is offered on an organization's desktop, one that doesn't sell it, or with promotional messages off", async () => {
+  for (const facts of [{ organization: { name: "Acme" } }, { cloud: false }]) {
+    selling({ offer: OFFER, ...facts });
+    await panel();
+    expect(q("[data-move-ask-action=setup]")).toBeNull();
+    expect(container.textContent).not.toContain("MausBot Cloud");
+  }
+  selling({ offer: OFFER });
+  promotions = false;
+  await panel();
+  promotions = true;
+  expect(q("[data-move-ask-action=setup]")).toBeNull();
 });
 
 it("a bot opened from My Cloud comes back here, or goes on elsewhere; one this computer never moved can't be moved from it", async () => {

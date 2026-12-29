@@ -34,7 +34,7 @@ const SCENES: Record<string, Scene> = {
   home: { ask: { to: "the Mac mini" }, said: "Move to the Mac mini." },
   back: { ask: { to: "this computer" }, said: "Come back to this computer.", far: true },
   pick: { ask: { to: "my server" }, said: "Move to my server.", places: [VPS, OLD, { ...VPS, key: "s3d4e5f6a", name: "Berlin", state: "offline" }, MINI] },
-  setup: { ask: { to: "my cloud" }, said: "Move to my cloud.", places: [], cloud: "setup" },
+  setup: { ask: { offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: "The first three chapters are saved. I work only while this computer is on, so the card below shows a way to go on without it." },
   error: { ask: { to: "studio server", error: "Studio server has 1 GB free and Rover needs 3 GB. Free some space on Studio server, then try again." }, said: "Move to my studio server." },
   browser: { ask: {}, said: "Move to my cloud.", browser: true },
   waiting: { ask: { state: "waiting", place: CLOUD }, said: "Move to my cloud." },
@@ -75,13 +75,17 @@ if (!scene.browser) {
   Object.assign(window, { ogb: { platform: "darwin", placeMove: {
     state: async () => known, onChanged: () => () => {}, ask: async () => ({ accepted: true }), cancel: async () => ({ cancelled: true, moves: [] }), retry: async () => ({ moves: [] }), seen: async () => ({ moves: [] }),
     facts: async (_id: string, key: string) => ({ bot: { id: "rover", name: "Rover" }, to: { key, name: "Studio server" }, ai: null, folder: scene.far ? null : "~/work/report", ...(scene.far ? { from: { key: "cloud", name: "My Cloud" } } : {}) }),
-  }, cloudSendPage: {
+  }, ...(scene.cloud === "setup" ? {
+    remoteClient: { active: false },
+    cloudAccount: { state: async () => ({ status: "signed-out" }), onState: () => () => {}, offer: async () => ({ recommended: "pro", plans: [{ tier: "pro", amount: 1500 }] }) },
+    desktopNotices: { state: async () => ({ cloud: true, seen: [] }) },
+  } : {}), cloudSendPage: {
     moveChanges: async () => ({ facts: { teammates: [], folder: "~/work/report", folders: 1, engine: null, tools: [], skills: [], hidden: [] }, lending: { folderLent: false, terminal: false, paused: false } }),
   } } });
 }
 
 function Gallery() {
-  const state: AppState = { ...initialState, bots: scene.far ? [bot, line] : [bot], selectedId: bot.id, connected: true };
+  const state: AppState = { ...initialState, config: { features: {}, onboarding: { hintsSeen: [] } } as unknown as AppState["config"], bots: scene.far ? [bot, line] : [bot], selectedId: bot.id, connected: true };
   const value = { state, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   return (
     <StoreContext.Provider value={value}>

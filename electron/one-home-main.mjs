@@ -153,7 +153,7 @@ async function answer(response) {
  *   asksJournal?: { read(): unknown, write(value: unknown): void },
  *   linkKeyFile?(): string | null,
  *   now?(): number,
- * }} deps `now`: the clock the copy's offer reads (cloud-copy.mjs), Date.now by default. `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
+ * }} deps `now`: the clock the copy's offer reads (cloud-copy.mjs), Date.now by default. `sellsCloud`: this desktop may offer a My Cloud: it sells it, and no organization runs it. `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
  * belong in is the person's to say, so no first move starts by itself. `localRequest`: this computer's server, as its owner (main adds the owner's header), and only its own copy while `clean`
  * (the clean workspace) runs. `account`: the MausBot
  * Cloud sign-in (cloud-account.mjs). `journal`: where the move's journal is kept, journalFile by default; `keep`: the
@@ -309,7 +309,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     async places() {
       const { places, more, here } = await placeMove.targets();
       return [{ key: "computer", kind: "this-computer", name: here?.name ?? t("place.local"), state: "ready" },
-        ...(more?.cloud ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
+        ...(more?.cloud && (more.cloud !== "setup" || await sendDeps.sellsCloud?.() !== false) ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
     },
     begin: async (botId, key) => (key === "cloud" && (await placeMove.livesOn(botId)) === "computer" ? moveBots([botId]) : placeMove.begin(botId, key)),
     moving(botId) {

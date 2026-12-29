@@ -30,6 +30,8 @@ export interface MoveAskCard {
   note: string;
   /** The place the card goes to: suggested to a phone, then the one the person confirmed. */
   place?: Pick<MovePlace, "key" | "kind" | "name">;
+  /** There was nowhere to go yet when it was asked: the card offers a My Cloud. */
+  offer?: true;
   /** Why the last try didn't start, in the app's words. */
   error?: string;
   /** Once moved: whether the bot went on by itself. False when the person wrote first, or it couldn't. */
