@@ -18,7 +18,7 @@ const TAG_PART = /[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"?|'([^']*
 /** Elements whose content is text to the browser, up to their own end tag. */
 const TEXT_ONLY = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 
-/** An attribute's value as the browser reads it, its numbered characters (`&#118;`) included. */
+/** An attribute's value as the browser reads it, characters written as a number reference included. */
 function decoded(value: string): string {
   return value.replace(/&#(?:x([\da-f]{1,6})|(\d{1,7}));?/gi, (whole, hex: string | undefined, decimal: string | undefined) => {
     const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
