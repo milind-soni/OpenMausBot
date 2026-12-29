@@ -33,6 +33,7 @@ import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { readPrivateConfig } from "./mcp-private-config.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { APP_EXTENSION_KEY } from "../shared/app.ts";
@@ -85,7 +86,7 @@ function privateSettings(): Record<string, string | undefined> {
   const raw = process.env[key];
   delete process.env[key];
   try {
-    const value: unknown = JSON.parse(raw ?? "");
+    const value = readPrivateConfig(raw);
     if (isRecord(value) && Object.entries(value).every(([name, setting]) => SETTINGS.includes(name) && typeof setting === "string")) {
       return value as Record<string, string>;
     }
