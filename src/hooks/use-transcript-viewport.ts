@@ -16,6 +16,7 @@ import { afterPaint } from "@/lib/after-paint";
 import { keepsReadingPlace } from "@/lib/drafts";
 import { useFocusMessage } from "@/lib/focus-message";
 import { settleNearScreen } from "@/lib/on-screen";
+import { onRowGrown } from "@/lib/row-growth";
 import {
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_SIZE,
@@ -62,6 +63,9 @@ const WIDGETS_WITH_OWN_ARROW_KEYS = '[role="menu"], [role="menubar"], [role="lis
 
 const gapBelow = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
 const atEndOf = (el: HTMLElement | null) => !el || gapBelow(el) < BOTTOM_FOLLOW_THRESHOLD;
+/** Where the reader was before the commit just made. One that leaves the content shorter than that has had the browser
+ * pull scrollTop back to the new end, and `lastTop`, the last scroll seen, is where they were. */
+const topBefore = (el: HTMLElement, lastTop: number) => gapBelow(el) <= 1 && lastTop > el.scrollTop ? lastTop : el.scrollTop;
 
 interface TranscriptVisit {
   key: string;
@@ -324,6 +328,27 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 
+  /** Moves the view by as much as a row wholly above it grew, so what is being read stays put (scroll anchoring is off
+   * here). A following transcript is left to the growth handling above: moving it would end a glide on its way. */
+  const holdBelow = useCallback((row: Element, by: number) => {
+    const el = scrollRef.current;
+    if (!el || followRef.current) return;
+    const box = row.getBoundingClientRect(), contentTop = box.top + el.scrollTop - el.getBoundingClientRect().top;
+    const before = topBefore(el, lastTop.current);
+    if (contentTop + box.height - by > before + 1) return;
+    el.scrollTop = lastTop.current = before + by;
+    // A step on its way moves the view by all its rows moved since it began: this much is already done.
+    if (filling.current) filling.current.height += by;
+    const held = anchor.current;
+    if (!held) return;
+    held.height += by;
+    for (const shown of held.rows) if (shown.contentTop > contentTop) shown.contentTop += by;
+  }, []);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    return el && transcriptShown ? onRowGrown(el, holdBelow) : undefined;
+  }, [transcriptShown, transcriptKey, holdBelow]);
+
   // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
   // from the Cite card while reading an older message.
   const newestId = messages.at(-1)?.id;
@@ -400,10 +425,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
         break;
       }
     }
-    // Rows let go above the reader can leave the content shorter than where they were, and the browser has already
-    // pulled scrollTop back to the new end; the last scroll seen is where they were.
-    const clamped = el.scrollTop >= el.scrollHeight - el.clientHeight - 1 && lastTop.current > el.scrollTop;
-    el.scrollTop = (clamped ? lastTop.current : el.scrollTop) + (moved ?? el.scrollHeight - held.height);
+    el.scrollTop = topBefore(el, lastTop.current) + (moved ?? el.scrollHeight - held.height);
     lastTop.current = el.scrollTop;
   });
 
