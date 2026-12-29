@@ -141,6 +141,8 @@ prepared. Nothing goes out until the person presses **Send**.
   `server/host/proactive.ts` runs it beside suggestions.
 - **How an answer is found.** By the connected-apps service's new-email event, and by a check once an hour that finds
   what no event told of. With a Composio key of the person's own there are no events, so only the check does.
+- **At night.** An answer that comes between 21:00 and 9:00 is told at 9:00, unless it is due before that: then it is told
+  at once. The same model call that sorts watched emails decides that, and when it fails the answer waits for 9:00.
 - **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
   owner's Rules allow every read. An email whose account cannot be told is not followed. Mail counts as the person's own
   when their account sent it or it comes from the account's main address. Their other addresses only never get an answer:

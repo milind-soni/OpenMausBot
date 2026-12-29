@@ -30,7 +30,9 @@ export function goesOut(ctx: Context, due: number | undefined): boolean {
 /** Tells one batch, all of one watch or of one chat's conversations. Returns "unanswered" when the AI gave no decision. */
 export async function tellBatch(ctx: Context, offer: Presses["offer"], batch: readonly Heard[]): Promise<"unanswered" | undefined> {
   const loaded = (await Promise.all(batch.map((heard) => load(ctx, heard)))).filter((one) => one !== undefined);
-  const told = loaded.filter((one) => one.heard.followed || one.item.stage === "held");
+  const night = !awake(ctx.now(), ctx.zone());
+  // An answer in a followed conversation is always told. At night the decision only says whether it can wait for the morning.
+  const told = loaded.filter((one) => one.item.stage === "held" || (one.heard.followed && !night));
   const undecided = loaded.filter((one) => !told.includes(one));
   const decided = undecided.length ? await decide(ctx, undecided) : [];
   const at = ctx.now();
@@ -83,34 +85,36 @@ async function load(ctx: Context, heard: Heard): Promise<Loaded | undefined> {
   return { heard, item, row, happening, body, account };
 }
 
-/** Those to tell at once; the rest is dropped or put in the roundup. Null when the AI gave no answer. */
+/** Those to tell at once; the rest is dropped or put in the roundup. Null when the AI gave no answer. Answers in followed
+ *  conversations all come back, with a `due` where the AI gave one. */
 async function decide(ctx: Context, asked: readonly Loaded[]): Promise<Loaded[] | null> {
-  const { botId } = asked[0]!.row, { rules, notUseful } = asked[0]!.heard.watch!;
+  const { row: { botId }, heard: { watch } } = asked[0]!;
   const mayAsk = () => asked.every((one) => still(ctx, one));
   if (!mayAsk()) return [];
   const writer = ctx.deps.writer(botId);
   if (writer && !ctx.spend(botId, "decide")) {
+    if (!watch) return [...asked];
     toRoundup(ctx, asked, { busy: true });
     return [];
   }
   const answer = writer && await ctx.ask(botId, writer, decidePrompt({
-    happenings: asked.map(({ happening, body }) => ({ ...happening, body })), matters: appOf(asked[0]!.row).matters, rules, notUseful, now: ctx.nowText(),
+    happenings: asked.map(({ happening, body }) => ({ ...happening, body })), matters: appOf(asked[0]!.row).matters, rules: watch?.rules ?? [], notUseful: watch?.notUseful, now: ctx.nowText(),
   }), mayAsk);
   const left = asked.filter((one) => still(ctx, one));
   if (!answer) {
+    if (!watch) return left;
     const again = left.filter(({ item }) => (item.tries ?? 0) + 1 < DECIDE_TRIES);
     for (const { item } of again) ctx.update([item], { tries: (item.tries ?? 0) + 1 });
     toRoundup(ctx, left.filter((one) => !again.includes(one)));
     return null;
   }
   const decisions = new Map(readDecisions(answer, asked.map(({ item }) => item.happening.itemId)).map((one) => [one.itemId, one]));
+  for (const one of left) one.item = { ...one.item, due: decisions.get(one.item.happening.itemId)!.due };
+  if (!watch) return left;
   const judged = (verdict: string) => left.filter(({ item }) => decisions.get(item.happening.itemId)!.verdict === verdict);
   ctx.settle({ items: judged("nothing").map(({ item }) => keyOf(item)) });
   toRoundup(ctx, judged("roundup"));
-  return judged("now").map((one) => {
-    one.item = { ...one.item, due: decisions.get(one.item.happening.itemId)!.due };
-    return one;
-  });
+  return judged("now");
 }
 
 /** Only what its line will show is kept: the text a secret would be known by is not there later. */

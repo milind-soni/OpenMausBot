@@ -48,6 +48,38 @@ describe("the hours", () => {
     expect([w.cards("offer").length, w.cards("scout-main").length, w.alerts.length]).toEqual([0, 1, 1]);
   });
 
+  it("an answer that comes at night and is due before 9:00 is told at once, any other at 9:00, and by day no decision is asked for", async () => {
+    w.bot("scout", "claude", "offer");
+    await w.send("scout", "scout-main", "t1");
+    await w.send("scout", "offer", "t2");
+    w.arrive("Re: By day", { threadId: "t1" });
+    await w.seconds(10);
+    expect([titles("scout-main").at(-1), w.count("decide")]).toEqual(["About Re: By day", 0]);
+    w.time("22:05");
+    w.verdict = (title) => (title === "Re: Flight" ? { verdict: "now", due: "2026-12-29T06:30+01:00" } : "nothing");
+    w.arrive("Re: Flight", { threadId: "t1" });
+    w.arrive("Re: Offer", { threadId: "t2" });
+    await w.until("22:10");
+    expect([titles("scout-main").at(-1), w.cards("offer").length, w.count("decide")]).toEqual(["About Re: Flight", 0, 2]);
+    await w.until("2026-12-29T09:01");
+    expect([w.cards("scout-main").length, titles("offer").at(-1), w.count("decide")]).toEqual([2, "About Re: Offer", 2]);
+  });
+
+  it.each(["the call fails", "the bot has no AI", "the day's decisions are used up"])("an answer at night waits for 9:00 when %s", async (why) => {
+    w.bot("scout");
+    await w.send("scout", "scout-main", "t1");
+    w.time("22:05");
+    w.verdict = () => ({ verdict: "now", due: "2026-12-29T06:30+01:00" });
+    if (why === "the call fails") w.answer = (kind) => { if (kind === "decide") throw new Error("down"); return undefined; };
+    if (why === "the bot has no AI") w.mute.add("scout");
+    if (why === "the day's decisions are used up") w.engine.state.set({ ...w.engine.state.get(), counts: { scout: { day: "2026-12-28", decide: 40, write: 0 } } });
+    w.arrive("Re: Flight", { threadId: "t1" });
+    await w.until("2026-12-29T08:59");
+    expect([w.cards("scout-main").length, w.count("decide")]).toEqual([0, why === "the call fails" ? 1 : 0]);
+    await w.until("2026-12-29T09:00");
+    expect(w.cards("scout-main")).toHaveLength(1);
+  });
+
   it.each([
     ["Europe/Berlin", "2027-03-27T20:30:00Z", "2027-03-28T07:00:00Z"],
     ["Europe/Berlin", "2026-10-24T20:30:00Z", "2026-10-25T08:00:00Z"],
