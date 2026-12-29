@@ -164,14 +164,15 @@ globalThis.setTimeout = (run, ms, ...rest) => {
   }, 45_000);
 
   it.each([
-    ["nobody took the computer", { takeSequence: 0 }, null],
+    ["nobody took the computer", { takeSequence: 4 }, null],
     ["a person holds it", { held: true, reason: "person" }, CONTROL_REFUSAL_PLAIN],
-    ["a person took it and handed it back", { takeSequence: 1 }, CONTROL_HANDED_BACK],
+    ["a person took it and handed it back", { held: true, blockedReason: CONTROL_HANDED_BACK }, CONTROL_HANDED_BACK],
     ["the gate cannot say", { held: true }, CONTROL_UNCONFIRMED],
+    ["the gate counts from another take", { takeSequence: 5 }, CONTROL_UNCONFIRMED],
   ])("asks the gate again once a new helper is up: %s", async (_label, afterRestart, refusal) => {
     const { log, entry } = bridgeHome(`
   if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
-    const gate = await startGate([{}, { takeSequence: 0 }, afterRestart]);
+    const gate = await startGate([{}, { takeSequence: 4 }, afterRestart]);
     writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`));
     const { bridge, call, reply, initialize } = startBridge(entry);
     await initialize(1);
@@ -181,8 +182,31 @@ globalThis.setTimeout = (run, ms, ...rest) => {
     const { result } = await reply(3);
     expect(result.content[0].text).toBe(refusal ?? "ok");
     expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(refusal ? ["call crash"] : ["call crash", "call press"]);
-    expect(gate.asked).toEqual(["/control", "/control?takes=1", "/control?takes=1"]);
+    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=4"]);
     expect(bridge.exitCode).toBeNull();
+  }, 30_000);
+
+  it.each([
+    ["escaped", '"tools\\/call"', 3],
+    ["without an id", '"tools/call"', undefined],
+  ])("checks a call again after a restart however it is written: %s", async (_label, method, id) => {
+    const { log, entry } = bridgeHome(`
+  if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
+    const taken = { held: true, blockedReason: CONTROL_HANDED_BACK };
+    const gate = await startGate([{}, { takeSequence: 0 }, taken, {}, { takeSequence: 1 }, { takeSequence: 1 }]);
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`));
+    const { bridge, call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    const odd = (name: string) => bridge.stdin.write(`{"jsonrpc":"2.0",${id === undefined ? "" : `"id":${id},`}"method":${method},"params":{"name":"${name}","arguments":{}}}\n`);
+    call(2, "crash");
+    await reply(2);
+    odd("while a person had it");
+    call(4, "crash");
+    await reply(4);
+    odd("free");
+    call(5, "last");
+    await reply(5);
+    expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(["call crash", "call crash", "call free", "call last"]);
   }, 30_000);
 
   it("without respawn the bridge still ends with its helper", async () => {

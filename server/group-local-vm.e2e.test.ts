@@ -1180,8 +1180,18 @@ describe("Group Local VM ownership on the real isolated server", () => {
     const c = computer(await dump());
     const body = await (await gate(c)).json();
     expect(body).toEqual({ held: false, helpOpen: false });
-    const counted = await fetch(`${c.env.OMB_CONTROL_URL}&takes=1`, { headers: { authorization: `Bearer ${c.env.OMB_CONTROL_TOKEN}` } });
-    expect(await counted.json()).toEqual({ held: false, helpOpen: false, takeSequence: expect.any(Number) });
+    const since = async (takes: number | "") => (await fetch(`${c.env.OMB_CONTROL_URL}&takes=${takes}`, { headers: { authorization: `Bearer ${c.env.OMB_CONTROL_TOKEN}` } })).json() as any;
+    const free = await since("");
+    expect(free).toEqual({ held: false, helpOpen: false, takeSequence: expect.any(Number) });
+    const { bot: other } = await api("POST", "/api/bots", { name: "On another computer" });
+    await api("PATCH", `/api/bots/${other.id}`, { computer: "cloud" });
+    const takeAndHandBack = async (botId: string) => { for (const action of ["take", "release"]) await api("POST", `/api/bots/${botId}/computer/control`, { action }); };
+    await takeAndHandBack(other.id);
+    expect((await since("")).takeSequence).toBeGreaterThan(free.takeSequence);
+    expect(await since(free.takeSequence)).toEqual(free);
+    await takeAndHandBack(bots[0].id);
+    expect(await since(free.takeSequence)).toEqual({ held: true, helpOpen: false, blockedReason: CONTROL_HANDED_BACK });
+    await api("DELETE", `/api/bots/${other.id}`);
     await stop(group.id); await idle(bots[0].id);
   });
 
