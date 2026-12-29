@@ -15,7 +15,7 @@ import type { AcpToolTracker } from "./tool-items.ts";
 
 export type AcpAskFinish = (
   behavior: string,
-  source?: "user" | "timeout" | "system",
+  source?: "user" | "auto" | "timeout" | "system",
   message?: string,
   always?: boolean,
 ) => RequestOutcome;

@@ -1572,7 +1572,7 @@ describe("ACP turns (fake CLI)", () => {
     }
   });
 
-  it.each(["user", "system"] as const)("attributes ACP permission approval to %s", async (source) => {
+  it.each(["user", "auto"] as const)("attributes ACP permission approval to %s", async (source) => {
     await create(AcmeDriver, "permission");
     await instance.adapter.sendTurn({
       threadId: "t-perm",
@@ -1597,7 +1597,7 @@ describe("ACP turns (fake CLI)", () => {
     });
 
     if (opened.type !== "request.opened" || !opened.requestId) throw new Error("Missing permission request");
-    const result = source === "system"
+    const result = source === "auto"
       ? await deliverFullAccessApproval(instance.adapter, "t-perm", opened.requestId)
       : await instance.adapter.respondToRequest("t-perm", opened.requestId, { behavior: "allow" });
     expect(result).toBe("allowed-once");

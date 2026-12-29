@@ -602,7 +602,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const requestId = newId();
           const finish = (
             behavior: string,
-            source: "user" | "timeout" | "system" = "user",
+            source: "user" | "auto" | "timeout" | "system" = "user",
             message?: string,
             always?: boolean,
           ): RequestOutcome => {
@@ -1475,7 +1475,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             const turn = active.get(threadId);
             const finish = turn?.asks.get(requestId);
             if (!finish) return "unavailable";
-            return finish(decision.behavior, decision.automatic && decision.behavior === "allow" ? "system" : "user", decision.message, decision.always === true);
+            return finish(decision.behavior, decision.automatic && decision.behavior === "allow" ? "auto" : "user", decision.message, decision.always === true);
           },
           hasSession: (threadId) => active.has(threadId),
           enginePid: (threadId) => (active.has(threadId) ? sessions.get(threadId)?.child.pid : undefined),
