@@ -7,13 +7,14 @@ import { createTriggerRecipeRoutes } from "./trigger-recipes.ts";
 
 const bot = { id: "scout", name: "Scout" } as BotRecord;
 
-function fixture(catalog?: AppEventCatalog) {
-  const webhookCreates: unknown[] = [];
+function fixture(catalog?: AppEventCatalog, person?: string) {
+  const webhookCreates: unknown[] = [], makers: unknown[] = [];
   const appCreates: unknown[] = [];
   const routes = createTriggerRecipeRoutes({
     store: { bot: (id) => id === "scout" ? bot : null },
-    webhooks: { create: vi.fn((input) => {
+    webhooks: { create: vi.fn((input, maker) => {
       webhookCreates.push(input);
+      makers.push(maker);
       return { webhook: { id: "hook-1", endpointId: "wh_github", name: "Review new pull requests", enabled: false, verificationPending: true } as never, secret: "secret-1" };
     }) },
     appTriggers: {
@@ -24,6 +25,7 @@ function fixture(catalog?: AppEventCatalog) {
       catalog: vi.fn(async () => catalog ?? { apps: [], notConnected: [] }),
     },
     mayEdit: () => true,
+    ...(person ? { maker: () => person } : {}),
     webhookBase: () => "https://bots.example.com",
   });
   const call = async (method: string, body?: unknown) => {
@@ -35,7 +37,7 @@ function fixture(catalog?: AppEventCatalog) {
     };
     return await routes(context as never) as unknown as { status: number; value: Record<string, unknown> };
   };
-  return { routes, call, webhookCreates, appCreates };
+  return { routes, call, webhookCreates, appCreates, makers };
 }
 
 describe("trigger recipes", () => {
@@ -67,6 +69,14 @@ describe("trigger recipes", () => {
     });
     expect((f.webhookCreates[0] as { prompt: string }).prompt).toContain("Use the release checklist.");
     expect((f.webhookCreates[0] as { prompt: string }).prompt).toContain("repository or branch): acme/widgets");
+  });
+
+  it("makes the webhook its person's on a team, and nobody's elsewhere", async () => {
+    for (const person of ["p_ada", undefined]) {
+      const f = fixture(undefined, person);
+      expect(await f.call("POST", { recipeId: "github-pr-opened", botId: "scout", target: "acme/widgets" })).toMatchObject({ status: 201 });
+      expect(f.makers).toEqual([person]);
+    }
   });
 
   it("keeps the recipe's own instructions and filters the payload before a run can start", async () => {

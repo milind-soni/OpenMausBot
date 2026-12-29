@@ -1432,7 +1432,7 @@ export class Store {
     if (unreadTarget) { unreadTarget.unread = Boolean(patch.unread); if (unreadTarget.snoozedUntil === 0 && unreadTarget.unread) unreadTarget.snoozedUntil = undefined; }
     if (bot.tasks?.length) bot.unread = bot.tasks.some(taskCountsAsBotUnread);
     if (durable) {
-      // New authority goes live only after its durable save succeeds.
+      // New authority, and who a department gives the bot to, go live only after their durable save succeeds.
       this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, ...durable } : candidate));
       Object.assign(bot, durable);
       for (const key of ["mcpServers", "mcpOptIns"] as const) if (Object.hasOwn(durable, key) && durable[key] === undefined) delete bot[key];
