@@ -2,9 +2,10 @@
  * relay in the hosted control plane (cloudflare/control-plane), and what the phone receives from Apple or Google.
  *
  * A push carries the alert's kind, a title built from the bot's and room's names, opaque ids and the phone's own tag for
- * the computer. It never carries message text, a reply, a file path or a secret the server holds. The one free text is the
+ * the computer. It never carries message text, a reply, a file path or a secret the server holds. The free texts are the
  * line a person may write on a routine for this, made one line of at most 100 characters and otherwise sent as written,
- * a path or secret included. The phone fetches the content from its computer when it opens. */
+ * a path or secret included, and, to a phone that registered `watch: true`, the title of what a bot watches, cut the same
+ * way. The phone fetches the content from its computer when it opens. */
 
 export const PHONE_PUSH_WIRE_VERSION = 1 as const;
 

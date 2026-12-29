@@ -100,7 +100,8 @@ person.
      limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
-   names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
+   names (or from the line you wrote for that routine, or the title of what a
+   bot watches), ids, the phone's tag for this computer, and a notification
    identifier. The send is queued in a small outbox: a failure the relay may
    recover from is retried after 5 s, 30 s and 2 min; a push still waiting
    after 10 minutes, or for a phone that connected in the meantime, is
@@ -117,13 +118,13 @@ person.
 ## What a push contains
 
 Never message text: the only free words it can carry are a line you wrote
-yourself for a routine (see below). The control plane's schema refuses any field that could
-carry it (`400 invalid_request`, not silently dropped).
+yourself for a routine and the title of what a bot watches (see below for
+both). The control plane's schema refuses any field that could carry it (`400 invalid_request`, not silently dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
 | kind | `approval` | `approval`, `question`, `sign-in`, `done` |
-| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line |
+| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line; for something a bot watches, the bot's name and its title, on a phone that registered `watch: true` |
 | bot id, bot name | `bot_…`, `Scout` | |
 | thread id | `th_…` | which conversation to open |
 | room id, room name | `grp_…`, `Launch` | only in a room; for the app once it is open, not on the lock screen |
@@ -140,13 +141,16 @@ What the lock screen reads, by kind:
   ready"
 - a bot's suggestion: "Scout has a suggestion"; an urgent one: "Scout: due
   today", "Scout: due tomorrow" or "Scout: two plans clash"
-- something a bot watches, urgent or not: "Scout has news for you"
+- something a bot watches, urgent or not: "Scout: Priya replied about the
+  video", or for a roundup "Scout: New in Gmail: 4"; on a phone that never sent
+  `watch: true`, "Scout has news for you"
 - the brief: "MausBot has something for you"
 
 **Suggestions, what a bot watches, and the brief.** The relay, the Admin and
 released phones know none of these kinds, so all go out as `done`, with a title
-made from the bot's name. What the suggestion, the watch or the brief says never
-leaves the server this way.
+made from the bot's name. What the suggestion or the brief says never leaves the
+server this way. Of a watch only the title does, and only for a phone that
+registered `watch: true`.
 
 - An ordinary suggestion and the brief go only to a phone that registered
   `done`.
@@ -169,6 +173,16 @@ leaves the server this way.
   Browsers and desktop windows get the frame as it is, however they signed in:
   their stream has a cookie or asks for `window=1`, which a phone app never
   should.
+
+**The title of what a bot watches.** To a phone whose app is closed and that
+registered `watch: true`, the push carries the title of the bot's message after
+the bot's name, on one line of at most 100 characters. It says who and what: the
+bot's own title, or the sender and the subject. A sender without a name is shown
+by their email address. A roundup says only how many there are. The text of the email and
+the answer the bot prepared never go out. The title passes through MausBot's
+server and Apple or Google, and anyone who can see the lock screen can read it.
+Turning the phone's switch for these alerts off (`watch: false`) stops it, and
+the alerts with it.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can
@@ -237,7 +251,7 @@ a status.
 
 **What Apple and Google learn.** The same names, ids and title, the device
 token, and when MausBot pushed to the phone. Not the content of any
-conversation.
+conversation beyond the title of what a bot watches.
 
 **Where tokens are kept.** On the computer or Cloud, in
 `<data dir>/push-devices.json` (mode 0600), beside the other paired-device

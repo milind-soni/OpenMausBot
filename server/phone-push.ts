@@ -1,8 +1,9 @@
 // Closed-app phone alerts. A paired phone registers its APNs or FCM device token here; when an approval, a question, a
 // sign-in request, a finished reply, a bot's suggestion, what it watches or the brief would reach a phone that holds no
 // live event stream, this asks the push relay in the hosted control plane to wake it, with the installation credential
-// this server already has; a Cloud home, which has none, asks its Admin to relay instead (phone-push-admin.ts). The push is
-// content-free: kind, a title from names alone or from the line the person wrote for that routine, opaque ids. On unless
+// this server already has; a Cloud home, which has none, asks its Admin to relay instead (phone-push-admin.ts). The push
+// carries no message text: kind, a title from names alone, from the line the person wrote for that routine or, for a phone
+// that registered `watch: true`, from the title of what a bot watches, and opaque ids. On unless
 // `features.phonePush: false` (or OMB_PHONE_PUSH=0). Nothing leaves this server until a paired phone registers: with no
 // registered phone there is no relay call, no timer and no connection.
 import { mkdirSync, readFileSync } from "node:fs";
@@ -168,6 +169,8 @@ interface Job {
   key: string;
   slot: string;
   push: PhonePushNotification;
+  /** A watch with its own line, for a phone that registered `watch: true`; `push` has the usual words. */
+  lined?: PhonePushNotification | null;
   /** What it was before it became the relay's `done`. */
   kind: WakeKind;
   urgent: boolean;
@@ -215,15 +218,15 @@ function silenced(device: StoredDevice, job: Pick<Job, "push" | "kind" | "urgent
 
 /** The push for one notification, or null when it is not a kind a closed app is woken for or an id is not one the
  * relay takes. Reads the kind, the ids and the names; the title is the server's own line for that kind, from names,
- * or the bot's name and the line the person wrote on the routine. */
+ * or the bot's name and the notification's `pushLine`: the person's words on the routine, or what a watch is about. */
 export function phonePushNotification(notification: PushableNotification, room?: { id: string; name: string }): PhonePushNotification | null {
   if (!isWakeKind(notification.kind) || !PUSH_ID.test(notification.botId) || !PUSH_ID.test(notification.threadId)) return null;
   const botName = clip(notification.botName, PUSH_NAME_MAX) || "MausBot";
   const roomName = room && PUSH_ID.test(room.id) ? clip(room.name, PUSH_NAME_MAX) : "";
   const language = conversationLanguage(notification.threadId);
-  // The lock screen shows the title: the bot's name, then the line the person wrote for this routine or the usual words.
+  // The lock screen shows the title: the bot's name, then the routine's or the watch's line, or the usual words.
   // Never the room's name, which the app shows once it is open.
-  const line = notification.kind === "done" ? routinePushLine(notification.pushLine) : undefined;
+  const line = notification.kind === "done" || notification.kind === "watch" ? routinePushLine(notification.pushLine) : undefined;
   return {
     kind: isPushKind(notification.kind) ? notification.kind : "done",
     title: clip(line ? `${botName}: ${line}` : serverLine(language, typeof notification.urgent === "string" ? URGENT_TITLE[notification.urgent] : TITLES[notification.kind], { who: botName }), PUSH_TITLE_MAX),
@@ -457,7 +460,7 @@ export class PhonePush {
   frameFor(key: string | undefined, payload: Record<string, unknown> | null): Record<string, unknown> | null {
     const alert = payload?.kind === "notify" ? payload.notification as Notification : undefined;
     if (!key || alert?.kind !== "watch" || this.devices.some((device) => device.key === key && device.watch !== undefined)) return payload;
-    const { urgent: _urgent, ...rest } = alert;
+    const { urgent: _urgent, pushLine: _pushLine, ...rest } = alert;
     return { ...payload, notification: { ...rest, kind: "done" } };
   }
 
@@ -472,8 +475,10 @@ export class PhonePush {
       if (!this.devices.length || this.status() !== "on") return;
       const notification = pushableOf(frame.notification);
       if (!notification || !isWakeKind(notification.kind)) return;
-      const push = phonePushNotification(notification, this.options.room(notification));
+      const room = this.options.room(notification), watched = notification.kind === "watch";
+      const push = phonePushNotification(watched ? { ...notification, pushLine: undefined } : notification, room);
       if (!push) return;
+      const lined = watched ? phonePushNotification(notification, room) : null;
       const collapseId = phonePushCollapseId(push.threadId, frame.seq);
       const { kind } = notification, urgent = notification.urgent !== undefined;
       // Each run of the server numbers its frames from another start. A reply uses its unique notification log id
@@ -481,7 +486,7 @@ export class PhonePush {
       const id = (frame.notification as { id?: unknown }).id;
       const reply = kind === "done" && !notification.routine && !notification.pushLine
         && typeof id === "string" && z.uuidv4().safeParse(id).success ? id : undefined;
-      const job = { push, kind, urgent, ...(kind === "done" && notification.routine ? { routine: true as const } : {}) };
+      const job = { push, lined, kind, urgent, ...(kind === "done" && notification.routine ? { routine: true as const } : {}) };
       const now = this.now();
       for (const device of this.devices) {
         if (silenced(device, job) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
@@ -555,7 +560,7 @@ export class PhonePush {
       ...(device.pairing ? { pairing: device.pairing } : {}),
       ...(job.collapseId ? { collapseId: job.collapseId } : {}),
       ...(device.botChannels?.includes(job.push.botId) && this.viaInstallation() ? { botChannel: true } : {}),
-      notification: job.push,
+      notification: device.watch === true ? job.lined ?? job.push : job.push,
     };
     const preview = device.platform === "apns" && device.pairing ? job.preview : undefined;
     return this.relay(PHONE_PUSH_RELAY_PATHS.send, body, preview);

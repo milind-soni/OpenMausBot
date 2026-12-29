@@ -330,6 +330,9 @@ describe("what a bot may watch", () => {
     await vi.waitFor(() => { expect(w.notify).toHaveBeenCalled(); });
     expect(new Set(w.calls.map((call) => call.account))).toEqual(new Set(["ca_2"]));
     expect(w.notify.mock.calls).toMatchObject([[{ kind: "watch", botId: scout.id, threadId: thread, urgent: true }]]);
+    const [{ body, pushLine }] = w.notify.mock.calls[0]!;
+    expect(body).toMatch(/\S/);
+    expect(pushLine, "a closed phone shows the message's own title").toBe(body);
   });
 });
 

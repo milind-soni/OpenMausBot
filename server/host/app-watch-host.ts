@@ -146,7 +146,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     writer: (botId) => deps.sideJobs.text("app-watch", botId),
     chat: (botId, threadId) => ownersChat(store, botId, threadId, isOwner).flatMap(({ lines }) => lines.map(({ by, text }) => ({ who: by === "person" ? "person" : "bot", text }))),
     memory: (botId) => (deps.memoryBots().some((bot) => bot.id === botId) ? loadMemory(botId)?.text ?? "" : ""),
-    notify: (bot, threadId, title, urgent) => deps.notify(buildNotification("watch", bot, threadId, title, { urgent, avatarUrl: bot.avatarUrl })),
+    notify: (bot, threadId, title, urgent) => deps.notify(buildNotification("watch", bot, threadId, title, { urgent, pushLine: title, avatarUrl: bot.avatarUrl })),
     wrote: deps.wrote, watchesChanged: deps.watchesChanged,
     schedule: place.schedule ?? ((ms, run) => { setTimeout(() => { if (!stopped()) void run(); }, ms).unref(); }),
   });

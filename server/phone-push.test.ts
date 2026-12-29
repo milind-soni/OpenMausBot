@@ -708,10 +708,45 @@ describe("what a bot watches", () => {
     expect(titles(relay)).toEqual(["Scout: due today", NEWS, NEWS, "Scout: due today"]);
   });
 
+  it("says what it is about only to a phone that registered watch: true, and nothing to one that said no", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, watch: true });
+    await push.register(OTHER, { platform: "fcm", token: FCM });
+    await push.register("session:off", { platform: "apns", token: APNS_2, watch: false });
+    push.offer({ notification: watch({ urgent: true, pushLine: "Priya replied about the video" }), seq: 1 }, everyone);
+    push.offer({ notification: watch({ threadId: "th_2", pushLine: "New in Gmail: 4" }), seq: 2 }, everyone);
+    await push.flush();
+    const sent = (token: string, title: string, seq: number) => ({ v: 1, token, collapseId: `openmaus.th_${seq}.${seq}`, notification: { kind: "done", title, botId: "bot_1", botName: "Scout", threadId: `th_${seq}` } });
+    expect(relay.sends().map((call) => call.body)).toEqual([
+      sent(APNS, "Scout: Priya replied about the video", 1), sent(FCM, NEWS, 1), sent(APNS, "Scout: New in Gmail: 4", 2), sent(FCM, NEWS, 2),
+    ]);
+    expect(relay.sends().map((call) => call.preview)).toEqual([undefined, undefined, undefined, undefined]);
+    for (const secret of ["PRIVATE", "payroll", "sk-live"]) expect(JSON.stringify(relay.calls)).not.toContain(secret);
+  });
+
+  it("keeps its line to one readable, clipped line, and falls back to the usual words", () => {
+    const title = (pushLine: string, urgent?: true) => phonePushNotification(watch({ pushLine, urgent }) as Parameters<typeof phonePushNotification>[0])?.title;
+    expect(title(" Priya\u0000replied\r\nabout\u2028the video\t")).toBe("Scout: Priya replied about the video");
+    expect(title("x".repeat(500), true)).toBe(`Scout: ${"x".repeat(100)}`);
+    for (const nothing of ["", "   ", "\n\t", "\u200B\u200D"]) expect(title(nothing, true), JSON.stringify(nothing)).toBe(NEWS);
+    for (const kind of ["suggestion", "brief"]) expect(phonePushNotification(notification({ kind, pushLine: "PRIVATE line" }))?.title).not.toContain("PRIVATE");
+  });
+
+  it("goes by the phone's switch as it is when the push leaves, not when it was queued", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, watch: true });
+    relay.answers.push("unreachable");
+    push.offer({ notification: watch({ pushLine: "Priya replied about the video" }), seq: 1 }, everyone);
+    await push.flush();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(titles(relay)).toEqual(["Scout: Priya replied about the video", NEWS]);
+  });
+
   it("goes to a connected phone as a finished reply until its app registers the field, on or off", async () => {
     const { push } = harness();
-    const frame = { kind: "notify", notification: watch({ body: "Dana answered", urgent: true, id: "n1" }) };
-    const { urgent: _urgent, ...plain } = frame.notification as Record<string, unknown>;
+    const frame = { kind: "notify", notification: watch({ body: "Dana answered", pushLine: "Dana answered", urgent: true, id: "n1" }) };
+    const { urgent: _urgent, pushLine: _pushLine, ...plain } = frame.notification as Record<string, unknown>;
     const asDone = { kind: "notify", notification: { ...plain, kind: "done" } };
     expect(push.frameFor(PHONE, frame)).toEqual(asDone);
     await push.register(PHONE, { platform: "apns", token: APNS, suggestions: true });

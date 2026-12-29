@@ -132,6 +132,11 @@ describe("buildNotification", () => {
     expect(buildNotification("done", bot, "thread-1", "Daily digest ready", { pushLine: undefined })).not.toHaveProperty("pushLine");
     for (const kind of ["question", "routine-failed"] as const) expect(buildNotification(kind, bot, "thread-1", "boom", { pushLine: "Morning brief is ready" })).not.toHaveProperty("pushLine");
   });
+  it("carries a watch's line for the phone push, and leaves a suggestion without one", () => {
+    const title = "Priya replied about the video";
+    expect(buildNotification("watch", bot, "thread-1", title, { pushLine: title })).toEqual({ kind: "watch", botId: "bot-1", botName: "Scout", threadId: "thread-1", title: "Scout has news for you", body: title, pushLine: title });
+    expect(buildNotification("suggestion", bot, "thread-1", title, { pushLine: title })).not.toHaveProperty("pushLine");
+  });
   it("titles a finished wait and keeps its line as the body", () => {
     expect(buildNotification("wait", { id: "b", name: "Pepper" }, "t", "the build: done. ci passed.")).toEqual({
       kind: "wait", botId: "b", botName: "Pepper", threadId: "t", title: "Pepper's wait is over", body: "the build: done. ci passed.",

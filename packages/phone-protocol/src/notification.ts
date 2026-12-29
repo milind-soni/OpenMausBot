@@ -63,7 +63,8 @@ export interface Notification {
   /** On a `done`: the report of a scheduled routine run, not a reply in a chat. Clients may let the person keep these
    * while chat replies stay quiet. Absent from older servers and from the saved feed. */
   routine?: true;
-  /** On a `done` of a routine: the line the person wrote for its phone push. */
+  /** On a `done` of a routine: the line the person wrote for its phone push. On a `watch`: its `body`, for the push of a
+   * phone that registered `watch: true`. */
   pushLine?: string;
   /** On a `suggestion` whose time is near: due today, due tomorrow, or two plans that clash. On a `watch` told at once: `true`.
    * Absent from the saved feed. */

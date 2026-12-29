@@ -92,7 +92,7 @@ export function buildNotification(
   if (extra?.avatarUrl) notification.avatarUrl = extra.avatarUrl;
   if (extra?.group) notification.groupId = extra.group.id;
   if (extra?.routine && kind === "done") notification.routine = true;
-  if (extra?.pushLine && kind === "done") notification.pushLine = extra.pushLine;
+  if (extra?.pushLine && (kind === "done" || kind === "watch")) notification.pushLine = extra.pushLine;
   if (urgent) notification.urgent = urgent;
   return notification;
 }

@@ -127,6 +127,12 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
 - **The inbox check.** The routine that sorts the inbox leaves out what a bot watches and still reads the calendar. An
   email is told by one of the two, also when a watch starts, stops or pauses. The same holds for an answer to an email a
   bot sent: the bot tells it, also when the routine finds it first. While that bot is paused, the routine shows it.
+- **On a closed phone.** When the phone app is closed, the alert shows the title of the bot's message, such as "Scout:
+  Priya replied about the video". That title passes through MausBot's server and Apple or Google, and shows on the lock
+  screen; the text of the email and the prepared answer never do. To stop it, turn off the switch for these alerts in the
+  phone app's notification settings: that phone then gets none of them. The same holds for the emails a bot follows up
+  on. A phone app without that switch says only "Scout has news for you".
+  [Phone push](phone-push.md#what-a-push-contains) has the details.
 - **When access is lost.** The bot says once that the account or its right to read it is gone and what to do, and goes on
   by itself when it is back.
 
