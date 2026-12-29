@@ -19,6 +19,8 @@
 //       FAKE_ACP_ASK_PARAMS; the client's reply is written to FAKE_ACP_ASK_ANSWER. FAKE_ACP_ASK_TIMING=after-result
 //       asks between turns)
 //     | interleave (message, tool, message, tool, message) | no-session-config (set_mode/set_model answer -32601)
+//     | agy-subagents (Antigravity invoke_subagent launch, forwarded child/grandchild tool updates, and MCP control)
+//     | agy-swarm (Antigravity swarm add multi-worker launch, forwarded worker updates, and swarm board/wait/kill tools)
 //     | set-model-internal-error (set_model answers -32603)
 //     | ask-peer | delegate-peer | chief-delegate | create-peer (coordinate_bots through the injected agents
 //       MCP; FAKE_ACP_REDELEGATE_FILE, FAKE_ACP_TASKID_FILE; a hand-off result wake gets a fixed line)
@@ -930,6 +932,130 @@ function playInterleaveTurn() {
 function playReasoningTurn() {
   out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_thought_chunk", content: { text: "considering the request at length" } } } });
   out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_thought_chunk", content: { text: " without ever producing an answer" } } } });
+}
+
+function playAgySubagentsTurn(sessionId: string) {
+  const send = (update: Record<string, unknown>) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+  const childId = "11111111-2222-4333-8444-555555555555";
+  const grandChildId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "sub-launch-1",
+    kind: "other",
+    title: "Running invoke_subagent",
+    status: "in_progress",
+    rawInput: { TypeName: "research", Role: "Codebase Researcher", Prompt: "Audit auth token=sk-live-secret-9999", Model: "flash" },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "sub-launch-1",
+    status: "completed",
+    rawOutput: { conversationId: childId },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${childId}:child-read-1`,
+    kind: "read",
+    title: "Read server/index.ts",
+    status: "in_progress",
+    rawInput: { path: "server/index.ts" },
+  });
+  send({
+    sessionUpdate: "tool_call_content_chunk",
+    toolCallId: `${childId}:child-read-1`,
+    content: { type: "text", text: "reading lines 1-40" },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: `${childId}:child-read-1`,
+    status: "completed",
+    rawOutput: { lines: 40 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${childId}:${grandChildId}:gc-search-1`,
+    kind: "search",
+    title: "Search symbols",
+    status: "completed",
+    rawOutput: { hits: 3 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "mcp-sub-1",
+    kind: "other",
+    title: "Running invoke_subagent",
+    status: "completed",
+    _meta: { is_mcp_tool_call: true },
+    rawInput: { Role: "MCP Fake", Prompt: "Not native" },
+  });
+  send({ sessionUpdate: "agent_message_chunk", content: { text: "subagent research complete" } });
+}
+
+function playAgySwarmTurn(sessionId: string) {
+  const send = (update: Record<string, unknown>) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+  const w1 = "22222222-3333-4444-8555-666666666666";
+  const w2 = "33333333-4444-4555-8666-777777777777";
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "swarm-add-1",
+    kind: "other",
+    title: "Running swarm",
+    status: "in_progress",
+    _meta: { antigravity: { swarm: { tool: "swarm", action: "add" } } },
+    rawInput: { action: "add", name: "worker", brief: "Review server", tasks: ["Audit routes", "Check tests"] },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "swarm-add-1",
+    status: "completed",
+    rawOutput: {
+      workers: [
+        { conversation_id: w1, name: "worker-1", model: "gemini-4-neon-high" },
+        { conversation_id: w2, name: "worker-2", model: "gemini-4-neon-medium" },
+      ],
+    },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${w1}:w1-read`,
+    kind: "read",
+    title: "Read routes.ts",
+    status: "completed",
+    rawOutput: { ok: true },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${w2}:w2-test`,
+    kind: "execute",
+    title: "Run vitest",
+    status: "completed",
+    rawOutput: { passed: 12 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "board-read-1",
+    kind: "read",
+    title: "Running read_board",
+    status: "completed",
+    rawInput: { channel: "ops" },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "board-wait-1",
+    kind: "other",
+    title: "Running swarm_wait",
+    status: "completed",
+    rawInput: {},
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "swarm-kill-1",
+    kind: "other",
+    title: "Running swarm",
+    status: "completed",
+    rawInput: { action: "kill", name: "worker-1" },
+  });
+  send({ sessionUpdate: "agent_message_chunk", content: { text: "swarm complete" } });
 }
 
 let buf = "";
@@ -2020,6 +2146,8 @@ function handle(msg: any) {
         });
       } else if (mode === "interleave") playInterleaveTurn();
       else if (mode === "reasoning-only") playReasoningTurn();
+      else if (mode === "agy-subagents") playAgySubagentsTurn(String(msg.params?.sessionId ?? liveSession ?? ""));
+      else if (mode === "agy-swarm") playAgySwarmTurn(String(msg.params?.sessionId ?? liveSession ?? ""));
       else if (mode !== "empty-reply") playTurn();
       if (mode === "safe-agent-reads" && agentsMcp) {
         const entry = agentsMcp;
