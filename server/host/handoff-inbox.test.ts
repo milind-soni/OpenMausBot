@@ -76,9 +76,27 @@ describe("inbox names", () => {
 
   it("tells same-named files apart whatever their case, and sent from returned", () => {
     expect(inboxFileNames(["Report.pdf", "report.pdf", "REPORT.PDF", "other.pdf"])).toEqual(["Report.pdf", "report-2.pdf", "REPORT-3.PDF", "other.pdf"]);
+    expect(inboxFileNames(["config.code-workspace", "config.code-workspace"])).toEqual(["config.code-workspace", "config-2.code-workspace"]);
+    expect(inboxFileNames(["file.数据", "file.数据"])).toEqual(["file.数据", "file-2.数据"]);
     expect(inboxAssignmentPart("3f2a-91", false)).toBe("3f2a-91");
     expect(inboxAssignmentPart("3f2a-91", true)).toBe("3f2a-91-returned");
     expect(inboxAssignmentPart("../x", true)).toBe("x-returned");
+  });
+
+  it("prefixes Windows device names even when truncation exposes them", () => {
+    const oversized = `CON x${"\u0301".repeat(100)}.pdf`;
+    expect(inboxFileName(oversized)).toBe("_CON.pdf");
+    const names = inboxFileNames([oversized, "_CON.pdf"]);
+    expect(names).toEqual(["_CON.pdf", "_CON-2.pdf"]);
+    for (const name of names) {
+      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
+      expect(inboxFileName(name)).toBe(name);
+    }
+    const longDevice = `con.${"a".repeat(200)}.txt`;
+    const prefixed = inboxFileName(longDevice);
+    expect(prefixed.startsWith("_con.")).toBe(true);
+    expect(Buffer.byteLength(prefixed, "utf8")).toBeLessThanOrEqual(200);
+    expect(inboxFileName(prefixed)).toBe(prefixed);
   });
 
   it("preserves duplicate suffixes at the byte limit when placing copies in an inbox", async () => {
@@ -90,6 +108,14 @@ describe("inbox names", () => {
       expect(inboxFileName(name)).toBe(name);
     }
     expect(names[1].endsWith("-2.pdf")).toBe(true);
+
+    const hugeExt = `a.${"x".repeat(198)}`;
+    const hugeExtNames = inboxFileNames([hugeExt, hugeExt]);
+    expect(hugeExtNames[0]).not.toBe(hugeExtNames[1]);
+    for (const name of hugeExtNames) {
+      expect(Buffer.byteLength(name, "utf8")).toBeLessThanOrEqual(200);
+      expect(inboxFileName(name)).toBe(name);
+    }
 
     const root = mkdtempSync(join(tmpdir(), "omb-inbox-dup-"));
     try {

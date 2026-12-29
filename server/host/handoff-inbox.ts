@@ -53,17 +53,17 @@ function cutToBytes(text: string, max: number): string {
   return out;
 }
 
-const safeExtension = (name: string): string => (/^\.[A-Za-z0-9]{1,10}$/.test(extname(name)) ? extname(name) : "");
-
 /** A display name as one file name: no separators, control characters, brackets, quotes or leading dots, no name
  * Windows keeps for a device, and at most NAME_MAX_BYTES bytes with the extension kept. */
 export function inboxFileName(name: string): string {
   const flat = name.normalize("NFKC").replace(/[\\/]/g, "_").replace(/[^\p{L}\p{M}\p{N} ._()+@,-]/gu, "_").replace(/\s+/g, " ").trim().replace(/^[.\s\p{M}]+/u, "");
-  const extension = safeExtension(flat);
+  const extension = /^\.[A-Za-z0-9]{1,10}$/.test(extname(flat)) ? extname(flat) : "";
   const rawStem = flat.slice(0, flat.length - extension.length).replace(/[. ]+$/, "");
-  const prefix = WINDOWS_DEVICE.test(`${rawStem}${extension}`) ? "_" : "";
-  const stem = cutToBytes(rawStem, NAME_MAX_BYTES - prefix.length - Buffer.byteLength(extension, "utf8")).replace(/[. ]+$/, "") || "file";
-  return `${prefix}${stem}${extension}`;
+  const maxStemBytes = NAME_MAX_BYTES - Buffer.byteLength(extension, "utf8");
+  let stem = cutToBytes(rawStem, maxStemBytes).replace(/[. ]+$/, "") || "file";
+  if (!WINDOWS_DEVICE.test(`${stem}${extension}`)) return `${stem}${extension}`;
+  stem = cutToBytes(rawStem, maxStemBytes - 1).replace(/[. ]+$/, "") || "file";
+  return `_${stem}${extension}`;
 }
 
 /** Names as they land in one folder: a second file of the same name gets `-2`, case-insensitively. */
@@ -71,12 +71,15 @@ export function inboxFileNames(names: readonly string[]): string[] {
   const taken = new Set<string>();
   return names.map((raw) => {
     const name = inboxFileName(raw);
-    const extension = safeExtension(name), stem = name.slice(0, name.length - extension.length);
+    const extension = extname(name), stem = name.slice(0, name.length - extension.length);
     let candidate = name;
     for (let n = 2; taken.has(candidate.toLowerCase()); n += 1) {
       const suffix = `-${n}`;
-      const base = cutToBytes(stem, NAME_MAX_BYTES - Buffer.byteLength(suffix + extension, "utf8")).replace(/[. ]+$/, "") || "file";
-      candidate = `${base}${suffix}${extension}`;
+      const suffixBytes = Buffer.byteLength(suffix, "utf8");
+      const base = cutToBytes(stem, NAME_MAX_BYTES - suffixBytes - Buffer.byteLength(extension, "utf8")).replace(/[. ]+$/, "");
+      candidate = base
+        ? `${base}${suffix}${extension}`
+        : `${cutToBytes(name, NAME_MAX_BYTES - suffixBytes).replace(/[. ]+$/, "") || "file"}${suffix}`;
     }
     taken.add(candidate.toLowerCase());
     return candidate;
