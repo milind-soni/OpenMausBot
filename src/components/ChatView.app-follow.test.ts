@@ -34,21 +34,25 @@ const bot: Bot = {
   tasks: [{ threadId: "pepper-thread", title: "Thread", createdAt: 1, busy: false, activity: "idle", modelSelection, approvalMode: "ask" }],
 };
 
-let done = () => {};
+let done = () => {}, redraw: (line: Message) => void = () => {};
 afterEach(() => { done(); vi.unstubAllGlobals(); });
 
 function draw(line = follow, showToolCalls = false) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const shown = { ...bot, messages: [...messages.slice(0, -1), line] };
-  const state: AppState = {
-    ...initialState, connected: true, selectedId: "pepper", bots: [shown],
-    instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" } } as InstanceInfo],
-    config: { features: { showToolCalls }, rooms: { turnTimeoutMinutes: 30 } } as unknown as AppState["config"],
+  const render = (line: Message) => {
+    const shown = { ...bot, messages: [...messages.slice(0, -1), line] };
+    const state: AppState = {
+      ...initialState, connected: true, selectedId: "pepper", bots: [shown],
+      instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" } } as InstanceInfo],
+      config: { features: { showToolCalls }, rooms: { turnTimeoutMinutes: 30 } } as unknown as AppState["config"],
+    };
+    const value = { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+    flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot: shown }) })));
   };
-  const value = { state, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
-  flushSync(() => root.render(createElement(BotEditorStore, { value, children: createElement(ChatView, { bot: shown }) })));
+  render(line);
+  redraw = render;
   done = () => { root.unmount(); container.remove(); };
   return container;
 }
@@ -77,6 +81,19 @@ it("says that it does not tell any more once the conversation is closed, with no
   const container = draw({ ...follow, appFollow: { id: "f1", closed: true } });
   expect(lines(container)).toEqual([en["watch.card.notFollowing"]]);
   expect(container.querySelector("[data-app-follow] button")).toBeNull();
+});
+
+it("keeps the keyboard in the line after Don't, and says there what holds now", async () => {
+  vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+  const container = draw(), row = () => container.querySelector("[data-app-follow]")!, button = row().querySelector("button")!;
+  // The message box takes the focus as the chat opens.
+  await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("TEXTAREA"));
+  button.focus();
+  button.click();
+  await vi.waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
+  expect(document.activeElement).toBe(button);
+  redraw({ ...follow, appFollow: { id: "f1", closed: true } });
+  await vi.waitFor(() => expect([document.activeElement === row().querySelector('[role="status"]'), document.activeElement!.textContent]).toEqual([true, en["watch.card.notFollowing"]]));
 });
 
 it("is never folded into the turn's tool steps", () => {

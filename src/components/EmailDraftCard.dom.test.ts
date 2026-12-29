@@ -109,13 +109,29 @@ describe("the Gmail draft card", () => {
     let answer!: () => void;
     answered.when = new Promise((resolve) => { answer = resolve; });
     await shown();
+    buttonNamed("Send")!.focus();
     await click("Send");
     const sending = buttonNamed("Sending…") as HTMLButtonElement;
     expect(sending).toBeDefined();
-    expect(sending.disabled).toBe(true);
+    // Not disabled: that would take the keyboard away.
+    expect([sending.disabled, sending.getAttribute("aria-disabled"), document.activeElement === sending]).toEqual([false, "true", true]);
+    await act(async () => { sending.click(); });
+    expect(posted).toHaveLength(1);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("Sending…");
     expect((buttonNamed("Edit") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { answer(); });
     expect((buttonNamed("Send") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the keyboard in the card after Send, and says that it is sent only to who sent it", async () => {
+    const sent = { ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } };
+    await shown(sent);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("");
+    await shown();
+    buttonNamed("Send")!.focus();
+    await click("Send");
+    await shown(sent);
+    expect([document.activeElement?.getAttribute("aria-expanded"), container.querySelector('[role="status"]')!.textContent]).toEqual(["false", "Sent from Gmail"]);
   });
 
   it("saves an edit with each address on its own", async () => {
@@ -217,10 +233,13 @@ describe("the Gmail draft card", () => {
     let open!: () => void;
     answered.when = new Promise((done) => { open = done; });
     await shown(withFrom({ account: "ca_work", name: WORK, others }));
+    trigger()!.focus();
     await pickOption(trigger()!, "ca_home");
-    expect([buttonNamed("Send")!.disabled, trigger()!.disabled, buttonNamed("Sending…")]).toEqual([true, true, undefined]);
+    expect([buttonNamed("Send")!.getAttribute("aria-disabled"), buttonNamed("Edit")!.disabled, buttonNamed("Sending…"), document.activeElement === trigger()]).toEqual(["true", true, undefined, true]);
+    await pickOption(trigger()!, "ca_home");
+    expect(posted).toHaveLength(1);
     await act(async () => { open(); });
-    expect([buttonNamed("Send")!.disabled, trigger()!.disabled]).toEqual([false, false]);
+    expect([buttonNamed("Send")!.getAttribute("aria-disabled"), document.activeElement === trigger()]).toEqual([null, true]);
   });
 
   it("takes what the person is editing along, and keeps the editor open when it did not move", async () => {
