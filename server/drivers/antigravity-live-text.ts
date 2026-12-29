@@ -18,6 +18,16 @@ const REDACTED_MARKER_RE = /«redacted \d+ chars»/g;
 const TRAILING_REDACTED_MARKER_RE = /«redacted (\d+) chars»(\.{0,8})$/;
 const URL_SCHEME_TAIL_RE = /[A-Za-z][A-Za-z0-9+.-]{0,31}$/;
 const URL_AUTHORITY_STOP_RE = /[\s/@'"]/;
+const MAX_KEYWORD_WINDOW = 32;
+const VALUE_CHAR_RE = /[A-Za-z0-9._~+/=-]/;
+const WHITESPACE_CHAR_RE = /\s/;
+const WORD_CHAR_RE = /[A-Za-z0-9_]/;
+const KEY_SUFFIX_PRECEDING_RE = /[A-Za-z0-9_-]/;
+const BASIC_AUTH_PARTIAL_RE = /^[A-Za-z0-9+/]+$/;
+const KEY_VALUE_WORD_TAIL_RE =
+  /(?<![A-Za-z0-9])(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?$/i;
+const KEY_SUFFIX_WORD_TAIL_RE = /[_-]keys?$/i;
+const SECRET_FLAG_WORD_TAIL_RE = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)$/i;
 
 export interface LiveTextBuffer {
   liveText: string;
@@ -133,6 +143,179 @@ function extractUrlAuthorityContext(text: string, cut: number): string {
   return "a://";
 }
 
+// Security invariant: preserve a bounded canonical prefix across overlap cuts whenever a
+// credential label or auth scheme is separated from its upcoming value by long whitespace,
+// so subsequent chunks still match credential redaction patterns without leaking the secret.
+function extractCredentialLeadContext(text: string, cut: number): string {
+  if (cut <= 0) return "";
+  let i = text.length - 1;
+  while (i >= 0 && VALUE_CHAR_RE.test(text[i]!)) i -= 1;
+  const valStart = i + 1;
+
+  const valQuotePos = i >= 0 && (text[i] === '"' || text[i] === "'") ? i : -1;
+  if (valQuotePos >= 0) i -= 1;
+
+  const wsAfterEnd = i + 1;
+  while (i >= 0 && WHITESPACE_CHAR_RE.test(text[i]!)) i -= 1;
+  const hasWsAfter = wsAfterEnd > i + 1;
+  if (i < 0) return "";
+
+  if (text[i] === "=" || text[i] === ":") {
+    const sepPos = i;
+    const sep = text[sepPos]!;
+    let j = sepPos - 1;
+    while (j >= 0 && WHITESPACE_CHAR_RE.test(text[j]!)) j -= 1;
+    const hasWsBeforeSep = j < sepPos - 1;
+
+    let keyQuotePos = -1;
+    if (j >= 0 && (text[j] === '"' || text[j] === "'")) {
+      keyQuotePos = j;
+      j -= 1;
+    }
+    const wordEnd = j + 1;
+    if (wordEnd <= 0) return "";
+
+    if (sep === "=" && !hasWsBeforeSep && !hasWsAfter && keyQuotePos < 0) {
+      const flagWindow = text.slice(Math.max(0, wordEnd - 20), wordEnd);
+      const flagMatch = SECRET_FLAG_WORD_TAIL_RE.exec(flagWindow);
+      if (flagMatch) {
+        if (valQuotePos < 0 && valStart < text.length && text[valStart] === "-") return "";
+        const flagStart = wordEnd - flagMatch[0].length;
+        if (cut <= flagStart) return "";
+        if (cut < wordEnd) return text.slice(flagStart, cut);
+        if (cut === sepPos) return "--token";
+        if (valQuotePos >= 0 && cut > valQuotePos) return `--token=${text[valQuotePos]}`;
+        return "--token=";
+      }
+    }
+
+    const kwWindow = text.slice(Math.max(0, wordEnd - MAX_KEYWORD_WINDOW), wordEnd);
+    const kwMatch = KEY_VALUE_WORD_TAIL_RE.exec(kwWindow);
+    if (kwMatch) {
+      const word = kwMatch[0];
+      const wordStart = wordEnd - word.length;
+      if (cut <= wordStart) return "";
+      if (cut < wordEnd) return text.slice(wordStart, cut);
+      const isStandaloneAuth =
+        word.toLowerCase() === "authorization" &&
+        (wordStart === 0 || !WORD_CHAR_RE.test(text[wordStart - 1]!));
+      const canonWord = isStandaloneAuth ? "Authorization" : "token";
+      if (cut <= sepPos) return canonWord;
+      if (valQuotePos >= 0 && cut > valQuotePos) return `${canonWord}${sep}${text[valQuotePos]}`;
+      return `${canonWord}${sep}`;
+    }
+
+    if (sep === "=" && !hasWsAfter && keyQuotePos < 0) {
+      const suffixWindow = text.slice(Math.max(0, wordEnd - 8), wordEnd);
+      const suffixMatch = KEY_SUFFIX_WORD_TAIL_RE.exec(suffixWindow);
+      if (suffixMatch) {
+        const suffixStart = wordEnd - suffixMatch[0].length;
+        const hasPreceding = suffixStart > 0 && KEY_SUFFIX_PRECEDING_RE.test(text[suffixStart - 1]!);
+        if (!hasWsBeforeSep && !hasPreceding) return "";
+        if (cut < suffixStart) return "";
+        if (cut === suffixStart) return !hasWsBeforeSep && hasPreceding ? "x" : "";
+        if (cut < wordEnd) return `x${text.slice(suffixStart, cut)}`;
+        if (cut <= sepPos) return "x_key";
+        if (valQuotePos >= 0 && cut > valQuotePos) return `x_key=${text[valQuotePos]}`;
+        return "x_key=";
+      }
+    }
+
+    return "";
+  }
+
+  if (!hasWsAfter) return "";
+  const wordEnd = i + 1;
+
+  if (valQuotePos < 0 && wordEnd >= 5 && text.slice(wordEnd - 5, wordEnd).toLowerCase() === "basic") {
+    const basicStart = wordEnd - 5;
+    let k = basicStart - 1;
+    if (k >= 0 && (text[k] === '"' || text[k] === "'")) k -= 1;
+    while (k >= 0 && WHITESPACE_CHAR_RE.test(text[k]!)) k -= 1;
+    if (k >= 0 && (text[k] === ":" || text[k] === "=")) {
+      const sepPos = k;
+      k -= 1;
+      while (k >= 0 && WHITESPACE_CHAR_RE.test(text[k]!)) k -= 1;
+      if (k >= 0 && (text[k] === '"' || text[k] === "'")) k -= 1;
+      const authEnd = k + 1;
+      const authStart = authEnd - 13;
+      if (
+        authStart >= 0 &&
+        text.slice(authStart, authEnd).toLowerCase() === "authorization" &&
+        (authStart === 0 || !WORD_CHAR_RE.test(text[authStart - 1]!))
+      ) {
+        if (valStart < text.length && !BASIC_AUTH_PARTIAL_RE.test(text.slice(valStart))) return "";
+        if (cut <= authStart) return "";
+        if (cut < authEnd) return text.slice(authStart, cut);
+        if (cut <= sepPos) return "Authorization";
+        if (cut <= basicStart) return "Authorization: ";
+        if (cut < wordEnd) return `Authorization: ${text.slice(basicStart, cut)}`;
+        return "Authorization: Basic ";
+      }
+    }
+  }
+
+  if (
+    valQuotePos < 0 &&
+    wordEnd >= 6 &&
+    text.slice(wordEnd - 6, wordEnd) === "Bearer" &&
+    (wordEnd === 6 || !WORD_CHAR_RE.test(text[wordEnd - 7]!))
+  ) {
+    const bearerStart = wordEnd - 6;
+    if (cut <= bearerStart) return "";
+    if (cut < wordEnd) return text.slice(bearerStart, cut);
+    return "Bearer ";
+  }
+
+  const flagWindow = text.slice(Math.max(0, wordEnd - 20), wordEnd);
+  const flagMatch = SECRET_FLAG_WORD_TAIL_RE.exec(flagWindow);
+  if (flagMatch) {
+    if (valQuotePos < 0 && valStart < text.length && text[valStart] === "-") return "";
+    const flagStart = wordEnd - flagMatch[0].length;
+    if (cut <= flagStart) return "";
+    if (cut < wordEnd) return text.slice(flagStart, cut);
+    if (valQuotePos >= 0 && cut > valQuotePos) return `--token ${text[valQuotePos]}`;
+    return "--token ";
+  }
+
+  if (valQuotePos >= 0 || valStart < text.length) return "";
+
+  let kwEnd = wordEnd;
+  const hasKeyQuote = kwEnd > 0 && (text[kwEnd - 1] === '"' || text[kwEnd - 1] === "'");
+  if (hasKeyQuote) kwEnd -= 1;
+  if (kwEnd <= 0) return "";
+
+  const kwWindow = text.slice(Math.max(0, kwEnd - MAX_KEYWORD_WINDOW), kwEnd);
+  const kwMatch = KEY_VALUE_WORD_TAIL_RE.exec(kwWindow);
+  if (kwMatch) {
+    const word = kwMatch[0];
+    const wordStart = kwEnd - word.length;
+    if (cut <= wordStart) return "";
+    if (cut < kwEnd) return text.slice(wordStart, cut);
+    const isStandaloneAuth =
+      word.toLowerCase() === "authorization" &&
+      (wordStart === 0 || !WORD_CHAR_RE.test(text[wordStart - 1]!));
+    return isStandaloneAuth ? "Authorization" : "token";
+  }
+
+  if (!hasKeyQuote) {
+    const suffixWindow = text.slice(Math.max(0, kwEnd - 8), kwEnd);
+    const suffixMatch = KEY_SUFFIX_WORD_TAIL_RE.exec(suffixWindow);
+    if (suffixMatch) {
+      const suffixStart = kwEnd - suffixMatch[0].length;
+      if (cut <= suffixStart) return "";
+      if (cut < kwEnd) return `x${text.slice(suffixStart, cut)}`;
+      return "x_key";
+    }
+  }
+
+  return "";
+}
+
+function extractStreamingContext(text: string, cut: number): string {
+  return extractUrlAuthorityContext(text, cut) || extractCredentialLeadContext(text, cut);
+}
+
 function stripContextLead(text: string, contextLead: string): string {
   if (!contextLead) return text;
   return text.startsWith(contextLead) ? text.slice(contextLead.length) : text;
@@ -174,7 +357,7 @@ export function appendLiveTextChunk(buffer: LiveTextBuffer, chunk: string): stri
       const visibleLead = stripContextLead(recogLead, prevContext);
       const { commit, lead } = sliceRedactedLead(visibleLead, RAW_LIVE_OVERLAP);
       commitPrefix(commit);
-      buffer.contextLead = extractUrlAuthorityContext(recogLead, prevContext.length + commit.length);
+      buffer.contextLead = extractStreamingContext(recogLead, prevContext.length + commit.length);
       buffer.rawTail = lead + compactActiveSecret(recogInput.slice(secretStart, secretEnd)) + trailingDots;
     } else {
       const lastMaskEnd = visibleRedacted !== combinedRaw ? findLastRedactionEnd(visibleRedacted) : -1;
@@ -183,15 +366,15 @@ export function appendLiveTextChunk(buffer: LiveTextBuffer, chunk: string): stri
         const commitEnd = afterMask.length > RAW_LIVE_OVERLAP ? visibleRedacted.length - RAW_LIVE_OVERLAP : lastMaskEnd;
         commitPrefix(visibleRedacted.slice(0, commitEnd));
         buffer.rawTail = visibleRedacted.slice(commitEnd);
-        buffer.contextLead = extractUrlAuthorityContext(recogRedacted, prevContext.length + commitEnd);
+        buffer.contextLead = extractStreamingContext(recogRedacted, prevContext.length + commitEnd);
       } else if (credScrubbed.length > RAW_LIVE_OVERLAP) {
         const commitEnd = credScrubbed.length - RAW_LIVE_OVERLAP;
         commitPrefix(credScrubbed.slice(0, commitEnd));
         buffer.rawTail = credScrubbed.slice(commitEnd);
-        buffer.contextLead = extractUrlAuthorityContext(recogInput, prevContext.length + commitEnd);
+        buffer.contextLead = extractStreamingContext(recogInput, prevContext.length + commitEnd);
       } else {
         buffer.rawTail = credScrubbed;
-        buffer.contextLead = extractUrlAuthorityContext(recogInput, prevContext.length);
+        buffer.contextLead = extractStreamingContext(recogInput, prevContext.length);
       }
     }
   }

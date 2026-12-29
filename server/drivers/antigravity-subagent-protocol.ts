@@ -14,6 +14,7 @@ const LABELED_UUID_PATTERN = /(?:conversation[_ ]?id|session[_ ]?id|agent[_ ]?id
 
 const MAX_SWARM_ADD_LAUNCHES = 64;
 const MAX_TITLE_CHARS = 240;
+const MAX_PROTOCOL_WALK_DEPTH = 32;
 
 const ANTIGRAVITY_SUBAGENT_TITLES = new Set([
   "Running start_subagent", "Run start_subagent?", "Running invoke_subagent", "Run invoke_subagent?", "Run invoke_subagent",
@@ -321,19 +322,20 @@ function bindingFromObject(value: Record<string, unknown>): AntigravityChildSess
   };
 }
 
-function collectTextParts(value: unknown, out: string[]): void {
+function collectTextParts(value: unknown, out: string[], depth = 0): void {
+  if (depth > MAX_PROTOCOL_WALK_DEPTH) return;
   if (typeof value === "string") {
     if (value.trim()) out.push(value);
     return;
   }
   if (Array.isArray(value)) {
-    for (const item of value) collectTextParts(item, out);
+    for (const item of value) collectTextParts(item, out, depth + 1);
     return;
   }
   if (!isRecord(value)) return;
   if (typeof value.text === "string" && value.text) out.push(value.text);
   if (typeof value.delta === "string" && value.delta) out.push(value.delta);
-  if (value.content !== undefined) collectTextParts(value.content, out);
+  if (value.content !== undefined) collectTextParts(value.content, out, depth + 1);
 }
 
 export function extractAntigravityChildSessionBindings(
@@ -350,16 +352,17 @@ export function extractAntigravityChildSessionBindings(
     found.push(binding);
   };
 
-  const inspect = (value: unknown): void => {
+  const inspect = (value: unknown, depth = 0): void => {
+    if (depth > MAX_PROTOCOL_WALK_DEPTH) return;
     if (typeof value === "string") {
       const trimmed = value.trim();
       if (isAntigravityConversationId(trimmed)) {
         add({ conversationId: trimmed });
         return;
       }
-      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      if (depth < MAX_PROTOCOL_WALK_DEPTH && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
         try {
-          inspect(JSON.parse(trimmed));
+          inspect(JSON.parse(trimmed), depth + 1);
           return;
         } catch {}
       }
@@ -369,14 +372,14 @@ export function extractAntigravityChildSessionBindings(
       return;
     }
     if (Array.isArray(value)) {
-      for (const item of value) inspect(item);
+      for (const item of value) inspect(item, depth + 1);
       return;
     }
     if (!isRecord(value)) return;
     add(bindingFromObject(value));
     for (const listKey of ["workers", "subagents", "agents"] as const) {
       if (Array.isArray(value[listKey])) {
-        for (const item of value[listKey]) inspect(item);
+        for (const item of value[listKey]) inspect(item, depth + 1);
       }
     }
     for (const idListKey of ["conversation_ids", "conversationIds"] as const) {

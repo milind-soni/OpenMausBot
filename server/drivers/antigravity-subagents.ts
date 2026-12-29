@@ -61,6 +61,7 @@ const MAX_PENDING_UPDATES_PER_CHILD = 64;
 const MAX_PENDING_FORWARDED_BYTES = 256 * 1024;
 const PENDING_ENTRY_OVERHEAD_BYTES = 64;
 const MAX_LIVE_BUFFERS_PER_AGENT = 32;
+const MAX_SUPPRESSED_LIVE_TOOLS = 256;
 
 interface MergedParentCall extends AntigravityToolCallSnapshot {
   toolCallId: string;
@@ -158,9 +159,36 @@ export function createAntigravitySubagentTracker(
   const agentByChildSession = new Map<string, TrackedAgent>();
   const agentByHandle = new Map<string, TrackedAgent>();
   const pendingForwarded = new Map<string, PreparedForwardedUpdate[]>();
-  const droppedPendingChunkTools = new Map<string, Set<string>>();
+  const suppressedLiveTools = new Set<string>();
+  let allLivePreviewsDisabled = false;
   let pendingForwardedBytes = 0;
   const activeOrder: TrackedAgent[] = [];
+
+  const liveToolSuppressionKey = (childKey: string, childToolCallId: string): string =>
+    `${childKey}\0${childToolCallId}`;
+
+  // Security invariant: once any streaming chunk for a child tool is dropped or its live buffer
+  // is evicted, suppress further chunks for that tool until completion; if suppressed-tool tracking
+  // hits its cap, fail closed by disabling all live previews for the rest of the turn.
+  const suppressToolLive = (childKey: string, childToolCallId: string): void => {
+    if (allLivePreviewsDisabled) return;
+    const toolKey = liveToolSuppressionKey(childKey, childToolCallId);
+    if (suppressedLiveTools.has(toolKey)) return;
+    if (suppressedLiveTools.size >= MAX_SUPPRESSED_LIVE_TOOLS) {
+      allLivePreviewsDisabled = true;
+      suppressedLiveTools.clear();
+      for (const agent of activeOrder) {
+        for (const live of agent.liveByTool.values()) clearLiveText(live);
+        agent.liveByTool.clear();
+        agent.activeLiveToolId = undefined;
+      }
+      return;
+    }
+    suppressedLiveTools.add(toolKey);
+  };
+
+  const isToolLiveSuppressed = (childKey: string, childToolCallId: string): boolean =>
+    allLivePreviewsDisabled || suppressedLiveTools.has(liveToolSuppressionKey(childKey, childToolCallId));
 
   const takePendingForwarded = (childKey: string): PreparedForwardedUpdate[] | undefined => {
     const queued = pendingForwarded.get(childKey);
@@ -171,25 +199,18 @@ export function createAntigravitySubagentTracker(
   };
 
   const enqueuePendingForwarded = (childKey: string, item: PreparedForwardedUpdate): void => {
+    if (item.kind === "chunk" && isToolLiveSuppressed(childKey, item.childToolCallId)) return;
     let queue = pendingForwarded.get(childKey);
     if (!queue) {
-      if (pendingForwarded.size >= MAX_PENDING_CHILD_SESSIONS) return;
+      if (pendingForwarded.size >= MAX_PENDING_CHILD_SESSIONS) {
+        if (item.kind === "chunk") suppressToolLive(childKey, item.childToolCallId);
+        return;
+      }
       queue = [];
       pendingForwarded.set(childKey, queue);
     }
-    const droppedForChild = droppedPendingChunkTools.get(childKey);
-    if (item.kind === "chunk" && droppedForChild?.has(item.childToolCallId)) return;
     if (queue.length >= MAX_PENDING_UPDATES_PER_CHILD || pendingForwardedBytes + item.bytes > MAX_PENDING_FORWARDED_BYTES) {
-      // Security invariant: once a streaming chunk for a child tool is dropped, drop later queued chunks
-      // for that tool too so a secret suffix cannot flush without its preceding context.
-      if (item.kind === "chunk") {
-        let dropped = droppedForChild;
-        if (!dropped) {
-          dropped = new Set();
-          droppedPendingChunkTools.set(childKey, dropped);
-        }
-        dropped.add(item.childToolCallId);
-      }
+      if (item.kind === "chunk") suppressToolLive(childKey, item.childToolCallId);
       if (queue.length === 0) pendingForwarded.delete(childKey);
       return;
     }
@@ -223,7 +244,11 @@ export function createAntigravitySubagentTracker(
     }
   };
 
-  const getOrCreateToolLiveBuffer = (agent: TrackedAgent, childToolCallId: string): LiveTextBuffer => {
+  const getOrCreateToolLiveBuffer = (
+    agent: TrackedAgent,
+    childKey: string,
+    childToolCallId: string,
+  ): LiveTextBuffer | undefined => {
     const existing = agent.liveByTool.get(childToolCallId);
     if (existing) {
       agent.liveByTool.delete(childToolCallId);
@@ -237,6 +262,8 @@ export function createAntigravitySubagentTracker(
         if (oldest) clearLiveText(oldest);
         agent.liveByTool.delete(oldestKey);
         if (agent.activeLiveToolId === oldestKey) agent.activeLiveToolId = undefined;
+        suppressToolLive(childKey, oldestKey);
+        if (allLivePreviewsDisabled) return undefined;
       }
     }
     const created = createLiveTextBuffer();
@@ -247,8 +274,9 @@ export function createAntigravitySubagentTracker(
   const applyForwardedUpdate = (agent: TrackedAgent, item: PreparedForwardedUpdate, childKey: string): void => {
     if (agent.settled) return;
     if (item.kind === "chunk") {
-      if (droppedPendingChunkTools.get(childKey)?.has(item.childToolCallId)) return;
-      const live = getOrCreateToolLiveBuffer(agent, item.childToolCallId);
+      if (isToolLiveSuppressed(childKey, item.childToolCallId)) return;
+      const live = getOrCreateToolLiveBuffer(agent, childKey, item.childToolCallId);
+      if (!live) return;
       const next = appendLiveTextChunk(live, item.text);
       agent.activeLiveToolId = item.childToolCallId;
       emit({ type: "subagent.updated", agentId: agent.agentId, liveText: next });
@@ -263,11 +291,7 @@ export function createAntigravitySubagentTracker(
 
     if (item.ok !== undefined) {
       agent.toolNames.delete(item.childToolCallId);
-      const dropped = droppedPendingChunkTools.get(childKey);
-      if (dropped) {
-        dropped.delete(item.childToolCallId);
-        if (dropped.size === 0) droppedPendingChunkTools.delete(childKey);
-      }
+      suppressedLiveTools.delete(liveToolSuppressionKey(childKey, item.childToolCallId));
     } else if (resolvedName) {
       agent.toolNames.set(item.childToolCallId, resolvedName);
     }
@@ -484,6 +508,9 @@ export function createAntigravitySubagentTracker(
               const prepared = prepareForwardedUpdate(split.childToolCallId, update);
               if (prepared) enqueuePendingForwarded(childKey, prepared);
               return null;
+            } else if (updateType === "tool_call_content_chunk" && extractChunkText(update)) {
+              suppressToolLive(childKey, split.childToolCallId);
+              return null;
             }
           }
           if (agent) {
@@ -605,7 +632,8 @@ export function createAntigravitySubagentTracker(
       agentByChildSession.clear();
       agentByHandle.clear();
       pendingForwarded.clear();
-      droppedPendingChunkTools.clear();
+      suppressedLiveTools.clear();
+      allLivePreviewsDisabled = false;
       pendingForwardedBytes = 0;
       activeOrder.length = 0;
     },
