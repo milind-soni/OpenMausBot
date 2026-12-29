@@ -30,3 +30,12 @@ export const WATCH_APP_TOOL_DEFINITIONS = [
     },
   },
 ];
+
+/** `trigger` and `watch_app` in work the person asked for: each says which wishes about email are its own. The server
+ * points a bot from an automation to watch_app unless `watch_app_cannot` is set. */
+export function withWatchCue<T extends { name: string; description: string; inputSchema: { properties: object } }>(tool: T): T {
+  if (tool.name === "watch_app") return { ...tool, description: WATCH_APP_CUED_DESCRIPTION };
+  if (tool.name !== "trigger") return tool;
+  const watch_app_cannot = { type: "boolean", description: "app_event on new email: true when each one is to be labelled, filed, posted or the like, or they want every single email or a particular automated one (a receipt, code, approval, newsletter). Any other wish to be told is watch_app's." };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, watch_app_cannot } } };
+}

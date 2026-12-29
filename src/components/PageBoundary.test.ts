@@ -34,6 +34,18 @@ describe("PageBoundary", () => {
     host.remove();
   });
 
+  it("keeps the workspace frame around the reload action when the main page fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(PageBoundary, {
+      children: createElement(Broken),
+      frameError: page => createElement("section", null, page),
+    })));
+    await vi.waitFor(() => expect(host.querySelector("section [role=alert] button")?.textContent).toBe("Reload"));
+    root.unmount();
+  });
+
   it("shows the page itself while nothing throws", () => {
     const host = document.createElement("div");
     document.body.append(host);

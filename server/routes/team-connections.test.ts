@@ -137,12 +137,12 @@ it.each(["", "-x", "Bad Slug", "a/b", "__proto__", "Uppercase", "a".repeat(65)])
   expect(APP_SLUG.test(slug)).toBe(false);
 });
 
-it("keeps an admin's choice of the whole team, so it is never made each person's unasked", async () => {
+function scopesRoute(mail: Record<string, unknown> = {}) {
   const scopes = new ConnectionScopes(join(mkdtempSync(join(tmpdir(), "omb-scope-route-")), "team-connection-scopes.json"));
   const recorded: unknown[] = [];
   const brought = new Set<string>();
   const route = createTeamConnectionRoutes({
-    cfg: () => ({ mcpServers: { mail: { type: "http", url: URL_A, headers: {} } } }) as unknown as AppConfig,
+    cfg: () => ({ mcpServers: { mail: { type: "http", url: URL_A, headers: {}, ...mail } } }) as unknown as AppConfig,
     host: { team: { id: "team-acme-1", name: "Acme" }, scopes } as TeamConnectionsHost,
     composio: {} as TeamConnectionRouteDeps["composio"], publicOrigin: null,
     brought: (slug) => brought.has(slug),
@@ -158,7 +158,18 @@ it("keeps an admin's choice of the whole team, so it is never made each person's
     });
     return answers[0]!;
   };
+  return { scopes, recorded, brought, put };
+}
 
+it("keeps a server the team's while the choice of its bots is unfinished, so that choice can still be saved", async () => {
+  const { put, scopes } = scopesRoute({ enabled: false, optIn: true, accessPending: true });
+  expect(await put({ kind: "mcp", id: "mail", scope: "person" })).toMatchObject({ status: 409, body: { code: "access_pending" } });
+  expect(scopes.person("mcp")).toEqual([]);
+  expect((await put({ kind: "mcp", id: "mail", scope: "team" })).status).toBe(200);
+});
+
+it("keeps an admin's choice of the whole team, so it is never made each person's unasked", async () => {
+  const { scopes, recorded, brought, put } = scopesRoute();
   expect(await put({ kind: "app", id: "slack", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
   expect(await put({ kind: "mcp", id: "mail", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
   expect(recorded, "what was the team's already is no change to report").toEqual([]);

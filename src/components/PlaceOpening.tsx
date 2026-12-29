@@ -12,7 +12,7 @@ export function PlaceOpening({ place, waking, back, open, top, style }: {
   waking: boolean;
   back?: RailPlace;
   open(place: RailPlace): void;
-  top?: number;
+  top: number;
   style?: CSSProperties;
 }) {
   const [elapsed, setElapsed] = useState(0);
@@ -26,7 +26,7 @@ export function PlaceOpening({ place, waking, back, open, top, style }: {
     ? place.kind === "team" ? t("native.splash.wakingNamed", { name }) : t("homeScreen.waking")
     : t("homeScreen.openingNamed", { name });
   return <div data-rail-veil className="fixed inset-0 z-40 flex overflow-hidden bg-app text-ink"
-    style={{ ...style, top: top ?? 0, left: top === undefined ? "2.25rem" : 0 }}>
+    style={{ ...style, top }}>
     <div aria-hidden="true" className="hidden w-60 shrink-0 flex-col gap-5 border-r border-edge bg-panel p-4 md:flex">
       <div className="flex items-center gap-2">
         <PlaceMark place={place} />

@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { quotaResend } from "./host/quota-switch.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
@@ -131,7 +132,7 @@ describe("quota switch", () => {
     store = new Store(defaultSelection);
     bot = store.patchBot(store.createBot().id, { name: "Wren", modelSelection: defaultSelection() })!;
     engines = [engine("claude", "claudeAgent", "Claude"), engine("codex", "codex", "Codex"), engine("kimi", "kimiAgent", "Kimi")];
-    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => undefined);
+    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => ({ dispatched: Promise.resolve(true) }));
     gate = vi.fn<QuotaSwitchDeps["gate"]>((_thread, selection) => switchRefusal ? { ok: false, error: switchRefusal } : { ok: true, selection });
     switchRefusal = undefined;
     enabled = true;
@@ -203,10 +204,31 @@ describe("quota switch", () => {
       return ranOut(turn, why);
     };
 
+    it("keeps the reset warning when the backup accepts the message but fails during dispatch", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId, onDispatch }) => {
+        queueMicrotask(() => onDispatch!(false));
+        return { threadId };
+      }));
+      expect(await limited({ messageId: said("please continue") })).toBeNull();
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts a queued backup without waiting for a provider to start", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId }) => ({ threadId, queued: true })));
+      const messageId = said("please continue");
+      expect(await limited({ messageId })).toMatchObject({ id: messageId });
+    });
+
+    it("does not report a continuation when resending on the backup fails", async () => {
+      resend.mockRejectedValueOnce(new Error("busy"));
+      expect(await limited({ messageId: said("please continue") })).toBeNull();
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
     it("moves the request to the first AI that can take it, sends the same message again there, offers no card and says so once", async () => {
       const quoted = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "It will rain on Friday." }).id;
       const messageId = said("how's the weather", { dataContext: { cardId: "sales" }, replyToId: quoted });
-      expect(await limited({ messageId })).toBeNull();
+      expect(await limited({ messageId })).toMatchObject({ id: messageId });
 
       expect(cards()).toHaveLength(0);
       expect(gate.mock.calls[0]![1]).toEqual(CODEX);
@@ -223,23 +245,22 @@ describe("quota switch", () => {
     });
 
     it.each([["typed", 5], ["written, when nothing says it waited", undefined]])("sends a line again with the time it was %s", async (_what, typedAt) => {
-      const startOrQueueDirectMessage = vi.fn<QuotaSwitchHostDeps["startOrQueueDirectMessage"]>(async () => undefined);
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
       quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
-        registry: { ...deps.registry, access: () => undefined }, startOrQueueDirectMessage } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
       const messageId = said("me@home.com", { typedAt });
       await limited({ messageId });
-      expect(startOrQueueDirectMessage.mock.calls[0]!.at(-1)).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
+      expect(directDelivery.mock.calls[0]![0].typedAt).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
     });
 
     it("sends a line again with whose words it carries", async () => {
       const wordsFrom = { id: "p_guest", name: "Guest" };
-      const startOrQueueDirectMessage = vi.fn<QuotaSwitchHostDeps["startOrQueueDirectMessage"]>(async () => undefined);
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
       quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
-        registry: { ...deps.registry, access: () => undefined }, startOrQueueDirectMessage } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
       await limited({ messageId: said("call the baker", { wordsFrom }) });
-      expect(startOrQueueDirectMessage).toHaveBeenCalledTimes(1);
-      expect(startOrQueueDirectMessage.mock.calls[0]![2]).toBe("call the baker");
-      expect(startOrQueueDirectMessage.mock.calls[0]![10]).toEqual({ wordsFrom });
+      expect(directDelivery).toHaveBeenCalledTimes(1);
+      expect(directDelivery).toHaveBeenCalledWith(expect.objectContaining({ text: "call the baker", app: { wordsFrom } }));
     });
 
     it("moves the request only once the turn's conversation has settled, since a working conversation's model cannot change", async () => {
@@ -254,7 +275,7 @@ describe("quota switch", () => {
       expect(gate, "nothing is tried while the conversation still works").not.toHaveBeenCalled();
       store.setTaskActivity(bot.id, bot.threadId, "idle");
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
       expect(passed).toEqual([]);
@@ -303,7 +324,7 @@ describe("quota switch", () => {
       backups = [backupWithEffort];
       const turn = begin(bot.threadId, { messageId: said("use backup reasoning") });
       coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
-      expect(await ranOut(turn)).toBeNull();
+      expect(await ranOut(turn)).not.toBeNull();
       expect(thread().modelSelection).toEqual(backupWithEffort);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -327,7 +348,7 @@ describe("quota switch", () => {
       const turn = begin(bot.threadId, { messageId });
       store.appendMessage(bot.threadId, { role: "bot", kind: "compaction", compaction: { summary: "Earlier: the launch is on Friday.", firstKeptId: messageId, foldedThroughId: messageId, tokensBefore: 90_000, by: "harness" } });
       coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
-      expect(await ranOut(turn)).toBeNull();
+      expect(await ranOut(turn)).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -339,7 +360,7 @@ describe("quota switch", () => {
       const failing = ranOut(turn, QUOTA, false, thread(), new Promise<void>((resolve) => { settle = resolve; }));
       store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: "iVBORw0KGgo=", mime: "image/png" });
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -352,7 +373,7 @@ describe("quota switch", () => {
       store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Your morning digest is ready.",
         automation: { routineId: "r1", runId: "run-1", name: "Morning digest", trigger: "schedule", executionThreadId: "routine-thread", scheduledFor: 1_800_000_000_000 } });
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });

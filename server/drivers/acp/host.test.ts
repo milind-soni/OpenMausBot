@@ -110,3 +110,20 @@ describe("a prompt's silence timer across a sleep", () => {
     expect(failure).toMatchObject({ acpPromptStall: true });
   });
 });
+
+describe("frames from an ACP process", () => {
+  it("reads a frame cut across reads, inside a character too", async () => {
+    const { child } = fakeChild();
+    const host = new AcpHost(child, null, { source: "test.acp", logMessage: (msg) => msg, unrouted: () => {} });
+    const heard: any[] = [];
+    const link = host.link("t", "/work/t");
+    link.sessionId = "s";
+    link.inbound = { request: () => {}, notification: (msg) => heard.push(msg), exit: () => {}, error: () => {}, busy: () => false } satisfies AcpInbound;
+    const text = "é".repeat(100_000);
+    const frame = Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s", text } })}\n`);
+    for (let i = 0; i < frame.length; i += 4097) child.stdout.push(frame.subarray(i, i + 4097));
+    await flush();
+    expect(heard).toHaveLength(1);
+    expect(heard[0].params.text).toBe(text);
+  });
+});

@@ -21,6 +21,7 @@ import { appLabel } from "./app-event-catalog.ts";
 import { eventBlock, eventPreview, eventPrompt, matchesFilter, mergeEventBlock } from "./app-events.ts";
 import { BrokerError, servicePlace, type AppTriggerBroker, type BrokerEvent, type BrokerInventory, type BrokerTriggerType } from "./app-trigger-broker.ts";
 import { WatchTriggers, type AppEventWatches } from "./app-trigger-watches.ts";
+import { retryDelay } from "./retry-after.ts";
 import { readTriggerFile, writeTriggerFile } from "./trigger-storage.ts";
 import type { EventRouter } from "./routine-events.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
@@ -671,7 +672,7 @@ export class AppTriggerManager {
   }
 
   private async run(version: number): Promise<void> {
-    let failures = 0;
+    let failures = 0, droppedSince: number | null = null;
     while (!this.stopped && version === this.runVersion) {
       const signal = this.abort.signal;
       try {
@@ -689,12 +690,14 @@ export class AppTriggerManager {
         }
         await this.pollOnce(signal);
         failures = 0;
+        droppedSince = null;
       } catch (error) {
         if (this.stopped || version !== this.runVersion) break;
         if (signal.aborted) continue;
+        droppedSince = error instanceof BrokerError && error.linkFailed ? droppedSince ?? this.now() : null;
         failures += 1;
         const retry = error instanceof BrokerError && (error.status === 409 || error.transient) && error.retryAfterS ? error.retryAfterS * 1000 : 0;
-        await this.sleep(retry || Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6)), this.abort.signal);
+        await this.sleep(retry || retryDelay(failures, droppedSince === null ? null : this.now() - droppedSince), this.abort.signal);
       }
     }
   }

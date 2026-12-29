@@ -22,7 +22,7 @@
 //     the egress gate (every connection to the internet goes through it) and the harness gate (only /api/internal/
 //     routes of this server). Nothing else on the server's loopback is reachable. A box that waits for a sign-in callback
 //     also dials out to one more socket, through which the server reaches the box's own loopback, never the other way.
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isLayerId } from "../audience.ts";
@@ -91,6 +91,9 @@ export interface BoxRequest {
    * added), not ones OpenMausBot built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
   configured?: boolean;
+  /** Arguments of a configured server that reach it some other way than this command line (mcp-start.ts): the paths among
+   * them are shown as if they were on it. */
+  configuredArgs?: readonly string[];
   /** A host unix socket the box dials out to, so the server can reach a port the engine listens on inside the box's own
    * network, such as a sign-in's callback. Only an isolated box has one. */
   relay?: string;
@@ -366,7 +369,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   // Only a caller's own `ro` grant may put a read-only copy over a writable folder, never the implicit SOUL.md line.
   const asked = new Set(named);
   if (botId && ID.test(botId)) named.add(join(dataDir, "bots", botId, "SOUL.md"));
-  for (const path of [...(request.ro ?? []), ...argvPaths(request.args), ...(botId && ID.test(botId) ? [join(dataDir, "bots", botId, "SOUL.md")] : [])]) {
+  for (const path of [...(request.ro ?? []), ...argvPaths(request.args), ...argvPaths(request.configuredArgs ?? []).filter((path) => existsSync(path)), ...(botId && ID.test(botId) ? [join(dataDir, "bots", botId, "SOUL.md")] : [])]) {
     const full = resolve(path);
     if (request.ro?.includes(path)) assertReadOnlySource(full);
     // Security: a command line is not a grant. A path on one that is in the data folder, or holds it, is shown only

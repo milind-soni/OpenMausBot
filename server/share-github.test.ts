@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { canonicalJson, parsePackageDocument } from "../shared/package-format.ts";
-import { writeShareFolder } from "../shared/share-folder.ts";
+import { SHARE_FOLDER_MAX_BYTES, writeShareFolder } from "../shared/share-folder.ts";
 import { fetchGithubTemplate, githubTemplateSource } from "./share-github.ts";
 import { fetchLibraryTeam, TEAM_LIBRARY_RAW_ROOT } from "./team-library.ts";
 
@@ -98,6 +98,77 @@ describe("GitHub template links", () => {
   it("refuses a file larger than the cap even when GitHub doesn't say its size", async () => {
     const { fetcher } = stubGithub(`${RAW}/acme/big/main`, { "team.md": "x".repeat(1_100_000) });
     await expect(fetchGithubTemplate("https://github.com/acme/big/blob/main/team.md", fetcher)).rejects.toThrow(/larger than 4 MB/);
+  });
+
+  describe("a template with many files", () => {
+    const link = "https://github.com/acme/teams/tree/main/teams/helper", base = `${RAW}/acme/teams/main/teams/helper`;
+    const input = structuredClone(team);
+    input.package.skills!.entries[0]!.files = Array.from({ length: 30 }, (_, i) => ({ path: `references/${i}.md`, content: `# ${i}\n` }));
+    const document = parsePackageDocument(input), files = writeShareFolder(document, "department");
+    const reference = (url: string) => Number(/references\/(\d+)\.md$/.exec(url)?.[1] ?? -1);
+    type Answer = (url: string, signal: AbortSignal) => Response | Promise<Response> | undefined;
+    const answering = (answer: Answer) => {
+      const { fetcher } = stubGithub(base, files);
+      return (async (url: string, init: RequestInit) => await answer(url, init.signal!) ?? fetcher(url, init)) as typeof fetch;
+    };
+    const untilStopped = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true }));
+
+    it("has them come sixteen at once and is the same as one by one", async () => {
+      const { fetcher } = stubGithub(base, files);
+      let now = 0, most = 0, open = () => {};
+      const sixteen = new Promise<void>((resolve) => { open = resolve; });
+      const folder = await fetchGithubTemplate(link, (async (url: string, init: RequestInit) => {
+        most = Math.max(most, ++now);
+        if (now === 16) open();
+        try {
+          if (!/(?:bot|team)\.md$/.test(url)) await sixteen;
+          return await fetcher(url, init);
+        } finally { now--; }
+      }) as typeof fetch);
+      expect(folder.kind === "package" && canonicalJson(folder.document)).toBe(canonicalJson(document));
+      expect(most).toBe(16);
+    });
+
+    it("reports the first failure in order, not in time, asks for nothing more and leaves nothing running", async () => {
+      let laterFailed = () => {};
+      const later = new Promise<void>((resolve) => { laterFailed = resolve; });
+      const running = new Set<AbortSignal>(), asked: string[] = [];
+      const fetcher = answering((url, signal) => {
+        asked.push(url);
+        if (reference(url) === 2) return later.then(() => new Response("", { status: 503 }));
+        if (reference(url) === 5) { laterFailed(); return new Response("", { status: 500 }); }
+        if (reference(url) < 6) return undefined;
+        running.add(signal);
+        return untilStopped(signal);
+      });
+      await expect(fetchGithubTemplate(link, fetcher)).rejects.toThrow(/\(503\)/);
+      expect(running.size).toBeGreaterThan(0);
+      expect([...running].every((signal) => signal.aborted)).toBe(true);
+      expect(asked).toHaveLength(18);
+    });
+
+    it("downloads no more than the cap together, though each file would fit", async () => {
+      let sent = 0;
+      const part = new Uint8Array(100_000);
+      const large = () => {
+        let parts = 0;
+        return new Response(new ReadableStream({ pull: (body) => { if (parts++ === 9) body.close(); else { sent += part.length; body.enqueue(part); } } }, { highWaterMark: 0 }));
+      };
+      await expect(fetchGithubTemplate(link, answering((url) => reference(url) < 0 ? undefined : large()))).rejects.toThrow(/larger than 4 MB/);
+      expect(sent).toBeLessThanOrEqual(SHARE_FOLDER_MAX_BYTES + 16 * part.length);
+    });
+
+    it("says GitHub can't be reached when the connection ends in the middle of a file", async () => {
+      const broken = () => new Response(new ReadableStream({ start: (body) => body.enqueue(new Uint8Array(10)), pull: (body) => body.error(new TypeError("terminated")) }, { highWaterMark: 2 }));
+      await expect(fetchGithubTemplate(link, answering((url) => reference(url) === 3 ? broken() : undefined))).rejects.toMatchObject({ status: 502, message: expect.stringContaining("Couldn't reach GitHub") });
+    });
+
+    it("stops reading a file that never ends", async () => {
+      const stopped = vi.fn();
+      const endless = () => new Response(new ReadableStream({ pull: (body) => body.enqueue(new Uint8Array(1_000_000)), cancel: stopped }));
+      await expect(fetchGithubTemplate(link, answering((url) => reference(url) === 3 ? endless() : undefined))).rejects.toThrow(/larger than 4 MB/);
+      expect(stopped).toHaveBeenCalledOnce();
+    });
   });
 
   it("reads a gallery team from its template folder when the catalog names one", async () => {

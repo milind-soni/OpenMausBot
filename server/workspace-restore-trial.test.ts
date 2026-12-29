@@ -4,19 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { commitPendingWorkspaceRestore, createWorkspaceBackup, readPendingWorkspaceRestoreMetadata, stageWorkspaceBackup } from "./workspace-backup.ts";
+import { commitPendingWorkspaceRestore, createWorkspaceBackup, createWorkspaceBackupSnapshot, readPendingWorkspaceRestoreMetadata, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { startPendingWorkspaceRestore } from "./workspace-restore-attempts.ts";
 
 vi.mock("node:crypto", async (original) => (await import("./testing/memo-scrypt.ts")).memoScrypt(await original()));
 
-const disk = vi.hoisted(() => ({ synced: new Set<string>(), syncs: 0, beforeJournal: null as Set<string> | null }));
+const disk = vi.hoisted(() => ({ synced: new Set<string>(), sizes: new Map<string, number>(), syncs: 0, beforeJournal: null as Set<string> | null }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   const counted = {
     fsyncSync(fd: number) {
       fs.fsyncSync(fd);
       disk.syncs++;
-      disk.synced.add(String(fs.fstatSync(fd, { bigint: true }).ino));
+      const { ino, size } = fs.fstatSync(fd, { bigint: true });
+      disk.synced.add(String(ino));
+      disk.sizes.set(String(ino), Number(size));
     },
     renameSync(from: import("node:fs").PathLike, to: import("node:fs").PathLike) {
       if (String(to).endsWith("restore-journal.json")) disk.beforeJournal ??= new Set(disk.synced);
@@ -29,7 +31,7 @@ vi.mock("node:fs", async (original) => {
 const PASSWORD = "correct horse battery staple";
 const scratch: string[] = [];
 const directory = () => { const path = mkdtempSync(join(tmpdir(), "omb-restore-trial-")); scratch.push(path); return path; };
-const watchDisk = () => { disk.synced.clear(); disk.syncs = 0; disk.beforeJournal = null; };
+const watchDisk = () => { disk.synced.clear(); disk.sizes.clear(); disk.syncs = 0; disk.beforeJournal = null; };
 beforeEach(watchDisk);
 afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }); });
 
@@ -72,6 +74,27 @@ function killedWhileCopying(at: number, call: string) {
   expect(child.stdout).toBe("");
   expect(child.status).not.toBe(0);
 }
+
+it("making a backup forces no more to disk for many files than for few, and its whole archive is on disk when it is done", async () => {
+  const make = async (files: number) => {
+    const source = directory();
+    mkdirSync(join(source, FOLDER), { recursive: true });
+    for (const name of names(files)) writeFileSync(join(source, FOLDER, name), `restored ${name}`);
+    writeFileSync(join(source, "bots.json"), JSON.stringify([{ id: "restored" }]));
+    watchDisk();
+    const { path } = await createWorkspaceBackupSnapshot(source, { password: PASSWORD });
+    return { path, syncs: disk.syncs, archive: lstatSync(path, { bigint: true }), sizes: new Map(disk.sizes) };
+  };
+  const few = await make(3), many = await make(60);
+  expect(many.syncs).toBe(few.syncs);
+  expect(many.sizes.get(String(many.archive.ino))).toBe(Number(many.archive.size));
+
+  const target = directory();
+  const { id } = await stageWorkspaceBackup(target, many.path, { password: PASSWORD });
+  commitPendingWorkspaceRestore(target, id);
+  expect(start(target)).toMatchObject({ restored: true, id });
+  expect(filesOf(target)).toEqual(restoredFiles(60));
+});
 
 it("confirming a restore forces no more to disk for many files than for few; the start still forces every file it installs, before its journal", async () => {
   const confirm = async (files: number) => {

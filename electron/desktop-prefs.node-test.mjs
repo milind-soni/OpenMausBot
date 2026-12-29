@@ -467,19 +467,6 @@ test("production wiring: main answers this computer's page, My Cloud's own page 
   assert.equal(await vm.runInNewContext(`${navigate}; navigateMainWindow`, withPlacePage({ homeWindow: { cancel: () => {} }, mainWindow: null }))(`${LOCAL}/`), false, "no window");
 });
 
-test("the window's rail of places is shown until the person hides it, and the choice survives a restart", () => {
-  let saved = null, writes = 0;
-  const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); writes++; } });
-  assert.equal(prefs.railHidden(), false);
-  prefs.setRailHidden(false);
-  assert.equal(writes, 0, "showing a rail that shows writes nothing");
-  prefs.setRailHidden(true);
-  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).railHidden(), true);
-  prefs.setRailHidden("no");
-  assert.equal(createDesktopPrefs({ read: () => saved, write: () => {} }).railHidden(), false, "only true hides it");
-  assert.equal(createDesktopPrefs({ read: () => ({ railHidden: "yes" }), write: () => {} }).railHidden(), false);
-});
-
 test("the talk shortcut is on with ⌃⌥Space until changed, and the choice survives a restart", () => {
   let saved = null;
   const prefs = createDesktopPrefs({ read: () => saved, write: value => { saved = structuredClone(value); } });

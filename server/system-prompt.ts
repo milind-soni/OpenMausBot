@@ -314,10 +314,12 @@ function connectorServiceLabel(slug: string): string {
     .join(" ");
 }
 
-export function customMcpPrompt(names: string[], off: ReadonlyArray<{ name: string; error: string; key?: boolean }> = []): string {
+export function customMcpPrompt(names: string[], off: ReadonlyArray<{ name: string; error: string; key?: boolean; unreachable?: boolean }> = []): string {
   const list = names.map((name) => `"${name}"`).join(", ");
   const mounted = names.length === 0 ? "" : ` The user also added ${names.length === 1 ? "an MCP server" : "MCP servers"} for you: ${list}. Use their available tools under the engine's normal approval rules.`;
-  const left = off.map(({ name, error, key }) => (key
+  const left = off.map(({ name, error, key, unreachable }) => (unreachable
+    ? ` The MCP server "${name}" is set up for you but unreachable right now, so you don't have its tools in this message. ${error} It is tried again with every message. If you need it, say it can't be reached, not that you don't have it.`
+    : key
     ? ` The MCP server "${name}" is off for you: ${error} If you need it, ask for the key with request_credential (delivery ref) and send the secretRef with mcp_server action update.`
     : ` The MCP server "${name}" is off for you because it doesn't start for you (${error}); it is tried again on its own.`)).join("");
   return mounted + left;

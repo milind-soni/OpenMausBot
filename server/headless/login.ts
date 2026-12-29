@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 
+import { DISCOVERY_PORTS } from "../listen-url.ts";
 import { span, type Line } from "../terminal/style.ts";
 import { BASE_THEME } from "../terminal/theme.ts";
 import { EXIT, flag, HeadlessError, oneOf, usageError } from "./args.ts";
@@ -16,7 +17,6 @@ import { serverLines } from "./views.ts";
 
 type Rec = Record<string, any>;
 
-const DISCOVERY_PORTS = [8799, 18799, 28799];
 const LOOPBACK = /^https?:\/\/(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?$/i;
 
 /** The desktop app runs this server: it shows the Allow card itself, and its local changes need a sign-in. */

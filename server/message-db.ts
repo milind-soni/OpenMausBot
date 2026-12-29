@@ -734,11 +734,12 @@ function ftsQuery(query: string, mode: SearchMode = "all"): string | null {
   return (content.length ? content : tokens).map(ftsPhrase).join(" ");
 }
 
-/** FTS5's unicode61 tokenizer cannot tell "-10" from "10" or "c++" from "c", even quoted, so punctuation terms are skipped. */
+/** FTS5's unicode61 tokenizer cannot tell "-10" from "10" or "c++" from "c", even quoted, so punctuation terms are skipped.
+ * It drops most vowel signs too, so a single letter with its signs ("है") would match that letter anywhere. */
 export function recallMatchTerm(term: string): string | null {
-  if (!/^[\p{L}\p{N}]+$/u.test(term)) return null;
+  if (!/^(?!.\p{M}+$)[\p{L}\p{N}][\p{L}\p{M}\p{N}]*$/u.test(term)) return null;
   if (hasCjk(term)) return ftsPhrase(term);
-  if (!/^\p{L}{4,}$/u.test(term)) return `"${term}"`;
+  if (!/^(?:\p{L}[\u0300-\u036f]*){4,}$/u.test(term)) return `"${term}"`;
   const stem = term.length > 4 && term.endsWith("s") && !term.endsWith("ss") ? term.slice(0, -1) : term;
   return `"${stem}"*`;
 }

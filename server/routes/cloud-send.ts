@@ -115,7 +115,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       if (!deps.chats) return json(res, 404, { error: "not found" });
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, { vault: 1, ...takesWatches(), ...await cloudSendManifest({ summary: () => cloudSendSummary(sources, { move: true, leaving: !home, ...(bot ? { bot } : {}), ...(scope ? { bots: scope } : {}) }), store: deps.chats.store, dataDir: deps.chats.dataDir,
+      return json(res, 200, { vault: 1, mcpAccess: 1, ...takesWatches(), ...await cloudSendManifest({ summary: () => cloudSendSummary(sources, { move: true, leaving: !home, ...(bot ? { bot } : {}), ...(scope ? { bots: scope } : {}) }), store: deps.chats.store, dataDir: deps.chats.dataDir,
         connections: deps.connections ?? (async () => []), heads: threadHeads, ...(move ? { kinds: move, teamMemory: move.teamMemory } : {}), ...(bot ? { bot } : {}),
         attachments: url.searchParams.get("attachments") !== "0", files: url.searchParams.get("files") !== "0", ...(scope ? { scope } : {}) }) });
     }
@@ -147,8 +147,8 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     const made = keep && move ? madeOf(move.dataDir, keep) : null;
     const items = (item === null ? summary.items : summary.items.filter((entry) => entry.key === item || (entry.kind === "skill" && item === `bot:${entry.bot}`)))
       .map((entry) => (made && entry.key === item ? { ...entry, made } : entry));
-    // `chats: 1`: this server takes chats by row. `vault: 1`: it keeps saved Vault secrets under the id they are sent with.
+    // `chats: 1`: this server takes chats by row. `vault: 1`: it keeps saved Vault secrets under the id they are sent with. `mcpAccess: 1`: it keeps a bot's grants for selected-only MCP servers.
     // `appWatch: 1`: it takes what bots watch and follow.
-    return json(res, 200, { ...summary, items, vault: 1, ...takesWatches(), ...(deps.chats ? { chats: 1 } : {}) });
+    return json(res, 200, { ...summary, items, vault: 1, mcpAccess: 1, ...takesWatches(), ...(deps.chats ? { chats: 1 } : {}) });
   };
 }

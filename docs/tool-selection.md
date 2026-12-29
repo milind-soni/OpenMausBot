@@ -75,6 +75,10 @@ only stops creating one, and `mcp:agents:manage_trigger` still stops every other
 change, deleting included. A tool is listed when the selection allows any of what it does; each call is
 checked against what it does.
 
+On this computer, excluding `mcp:computer:write_file` also excludes
+`edit_file`, and excluding `mcp:computer:read_file` also excludes
+`search_text`. Excluding only the newer tool leaves the older one.
+
 ## Engine support
 
 | Engines | Available selection |

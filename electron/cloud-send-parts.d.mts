@@ -13,8 +13,8 @@ export interface SendItem {
   returning?: true;
 }
 /** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id.
- * `appWatch`: it takes what bots watch and follow, which is in `watches`, apart from the items a plan compares. */
-export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; watches?: SendItem[]; chats?: true; vault?: true; appWatch?: true }
+ * `appWatch`: it takes what bots watch and follow, which is in `watches`, apart from the items a plan compares. `mcpAccess`: it keeps a bot's grants for selected-only MCP servers. */
+export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; watches?: SendItem[]; chats?: true; vault?: true; appWatch?: true; mcpAccess?: true }
 
 export type RowState = "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off";
 export interface PlanRow {

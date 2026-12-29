@@ -665,6 +665,15 @@ describe("a new connection is each person's own", () => {
       expect(made.host.personMcp()).toEqual(["keyed", "signin"]);
     });
 
+    it("says so of a server before it is added, by the same rule", () => {
+      const made = setup(), app = remote({ oauth: { clientId: "client-1" } }) as never;
+      expect(made.host.startsPersonal("signin", app)).toBe(true);
+      expect(made.host.startsPersonal("open", remote() as never)).toBe(false);
+      made.host.scopes.set("mcp", "signin", "team");
+      expect(made.host.startsPersonal("signin", app), "an admin chose the whole team").toBe(false);
+      expect(setup({ team: false }).host.startsPersonal("signin", app)).toBe(false);
+    });
+
     it("leaves a new server the team's when it needs nothing, carries the team's key, or runs as a command", () => {
       const made = setup();
       added(made, "open", remote());

@@ -98,6 +98,27 @@ function realTarget(path: string): string | undefined {
   }
 }
 
+function realExistingFile(path: string): string | undefined {
+  try {
+    const resolved = resolve(path);
+    const info = lstatSync(resolved, { throwIfNoEntry: false });
+    if (!info || info.isSymbolicLink() || !info.isFile()) return undefined;
+    return realpathSync.native(resolved);
+  } catch {
+    return undefined;
+  }
+}
+
+function locationWithinRoot(path: unknown, root: string, realRoot: string, existingFileOnly: boolean): boolean {
+  // A `..` after a link climbs from the link's target, not from where the path's text says: such a path is asked.
+  if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0") || path.split(/[\\/]/u).includes("..")) return false;
+  const target = existingFileOnly ? realExistingFile(path) : realTarget(path);
+  if (target === undefined || (!existingFileOnly && !fileOrNothing(target))) return false;
+  const inside = relative(realRoot, target);
+  const written = [relative(resolve(root), resolve(path)), relative(realRoot, resolve(path))];
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside) && written.includes(inside);
+}
+
 /** Whether an ACP permission request is only a file edit inside `root`: its kind is `edit`, it names no command, and
  * every location it gives is an absolute path to a file inside `root` that goes through no link. A request that gives
  * no location cannot be placed, so it is not one. */
@@ -105,16 +126,68 @@ export function acpFileEditWithin(toolCall: { kind?: unknown; rawInput?: unknown
   if (toolCall.kind !== "edit" || !root || acpCarriesCommand(toolCall.rawInput)) return false;
   const realRoot = permissionLaunchCwd(root);
   if (!realRoot || !Array.isArray(toolCall.locations) || !toolCall.locations.length) return false;
-  return toolCall.locations.every((location) => {
-    const path = (location as { path?: unknown } | null)?.path;
-    // A `..` after a link climbs from the link's target, not from where the path's text says: such a path is asked.
-    if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0") || path.split(/[\\/]/u).includes("..")) return false;
-    const target = realTarget(path);
-    if (target === undefined || !fileOrNothing(target)) return false;
-    const inside = relative(realRoot, target);
-    const written = [relative(resolve(root), resolve(path)), relative(realRoot, resolve(path))];
-    return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside) && written.includes(inside);
+  return toolCall.locations.every((location) => locationWithinRoot((location as { path?: unknown } | null)?.path, root, realRoot, false));
+}
+
+const READ_PATH_KEYS: ReadonlySet<string> = new Set([
+  "path",
+  "Path",
+  "filePath",
+  "FilePath",
+  "file_path",
+  "absolutePath",
+  "AbsolutePath",
+  "absolute_path",
+  "targetFile",
+  "TargetFile",
+  "target_file",
+  "notebook_path",
+  "notebookPath",
+]);
+const READ_PATH_LIST_KEYS: ReadonlySet<string> = new Set(["paths", "Paths", "filePaths", "FilePaths", "file_paths"]);
+const WORKING_FOLDER_KEYS: ReadonlySet<string> = new Set(["cwd", "Cwd"]);
+
+/** Every place a read's input names: what its path keys hold, and any other absolute path or file URL in it but its
+ * working folder. Null when that cannot be told. */
+function acpReadInputPaths(rawInput: unknown): unknown[] | null {
+  if (rawInput === undefined || rawInput === null) return [];
+  if (typeof rawInput !== "object" || Array.isArray(rawInput)) return null;
+  const paths: unknown[] = [];
+  for (const [key, value] of Object.entries(rawInput)) {
+    if (value === undefined || WORKING_FOLDER_KEYS.has(key)) continue;
+    if (READ_PATH_KEYS.has(key)) paths.push(value);
+    else if (READ_PATH_LIST_KEYS.has(key)) {
+      if (!Array.isArray(value)) return null;
+      paths.push(...value);
+    } else if (typeof value === "string" && (isAbsolute(value) || /^file:/i.test(value))) paths.push(value);
+  }
+  return paths;
+}
+
+/** Whether an ACP permission request is only a file read inside one of `roots`: its kind is `read`, it names no
+ * command, and every location and input file path it gives is an absolute path to an existing regular file inside a
+ * real directory in `roots` that goes through no link. */
+export function acpFileReadWithin(toolCall: { kind?: unknown; rawInput?: unknown; locations?: unknown }, roots: readonly string[]): boolean {
+  if (toolCall.kind !== "read" || !roots.length || acpCarriesCommand(toolCall.rawInput)) return false;
+  if (!Array.isArray(toolCall.locations) || !toolCall.locations.length) return false;
+  const inputPaths = acpReadInputPaths(toolCall.rawInput);
+  if (inputPaths === null) return false;
+  const resolvedRoots = roots.flatMap((root) => {
+    if (!root || !isAbsolute(root) || root.includes("\0")) return [];
+    const resolved = resolve(root);
+    try {
+      const info = lstatSync(resolved, { throwIfNoEntry: false });
+      if (!info || info.isSymbolicLink() || !info.isDirectory()) return [];
+      const realRoot = realpathSync.native(resolved);
+      if (realRoot !== resolved) return [];
+      return [{ root: resolved, realRoot }];
+    } catch {
+      return [];
+    }
   });
+  if (!resolvedRoots.length) return false;
+  const paths = [...toolCall.locations.map((location) => (location as { path?: unknown } | null)?.path), ...inputPaths];
+  return paths.every((path) => resolvedRoots.some(({ root, realRoot }) => locationWithinRoot(path, root, realRoot, true)));
 }
 
 function fileOrNothing(path: string): boolean {

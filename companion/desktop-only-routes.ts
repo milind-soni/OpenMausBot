@@ -30,6 +30,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
   "/api/groups/:/meetings/:/blockers": NOT_YET,
+  "/api/mcp/servers/:/bots": NOT_YET,
+  "/api/mcp/servers/:/bots/undo": NOT_YET,
   "/api/hindsight/connect": NOT_YET,
   "/api/vault/masked/:/reveal": NOT_YET,
   "/api/vault/masked/words/:": NOT_YET,

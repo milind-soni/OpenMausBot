@@ -12,6 +12,7 @@ import { DENIED_SYSCALLS, seccompBytes, seccompSupported } from "./seccomp.ts";
 import { engineInstallRoots, npmEnginesPrefix } from "../engine-roots.ts";
 import { spawnCli } from "../procs.ts";
 import { waitForExit } from "../procs.ts";
+import { withOwnEnvNames } from "../mcp-server-env.ts";
 
 const bridge = { socat: "/usr/bin/socat", bridgeScript: "/app/dist-server/bot-box/box-bridge.js", node: "/usr/local/bin/node" };
 
@@ -228,6 +229,9 @@ describe("BotBox", () => {
     expect(box.report().broker).toMatchObject({ on: true, tokens: 1, unbrokered: ["XAI_API_KEY"] });
     keyed.release();
     expect(box.report().broker.tokens).toBe(0);
+    // A tool server's own key is carried as it is, so the report names it.
+    const { env: carried } = withOwnEnvNames("woo", { command: "woo", args: [], env: { WOO_KEY: "ck", REGION: "eu" } });
+    expect(box.wrap({ command: "/usr/bin/codex", args: ["app-server"], env: { PATH: "/usr/bin", ...carried } })!.unbrokered).toEqual(["WOO_KEY"]);
     box.noteChecks({ passed: 20, total: 21, failed: ["egress-public-allowed"], at: 1 });
     expect(box.report().checks).toEqual({ passed: 20, total: 21, failed: ["egress-public-allowed"], at: 1 });
     expect(lines).toHaveLength(1);
