@@ -204,6 +204,8 @@ const AUDIO_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   flac: "audio/flac",
   webm: "audio/webm",
 };
+const CAD_EXTENSIONS = new Set(["dwg", "skp", "dxf", "rvt", "3dm"]);
+
 /** Sent as plain files and never unpacked; typed by name alone, since browsers declare archives inconsistently. */
 const ARCHIVE_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   zip: "application/zip",
@@ -476,7 +478,8 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const video = ACCEPTED_VIDEO_MIMES.has(declared) ? declared : VIDEO_MIMES_BY_EXTENSION[extension];
-  const mime = documentMime(file) ??
+  const cad = file.name.includes(".") && CAD_EXTENSIONS.has(extension) ? `application/x-${extension}` : null;
+  const mime = cad ?? documentMime(file) ??
     (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]) ??
     ARCHIVE_MIMES_BY_EXTENSION[extension] ??
     (file.size <= FILE_MAX_BYTES ? video : undefined) ??
