@@ -451,6 +451,16 @@ it("a file of settings in older commits goes with them, and the step says so", a
   expect((await main.page("place-move:facts", bot.id, garageKey)).code).toEqual({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
 }, hostTimeout(60_000));
 
+it("a step that could not be read says nothing of the code, and takes back what an earlier one said", async () => {
+  const { bot } = await working("Twice");
+  expect((await main.page("place-move:facts", bot.id, garageKey)).code.goes).toBe(true);
+  expect(await main.page("place-move:facts", bot.id, "s00000000")).toBeNull();
+  await main.page("place-move:start", bot.id, garageKey);
+  await settled(bot.id, ["done", "failed", "refused"]);
+  expect(view(bot.id)?.state).toBe("done");
+  expect(under(projectsOn(garage.dataDir, bot))).toEqual([]);
+}, hostTimeout(120_000));
+
 it("a bot with no folder says nothing of code, and one in a folder that is no project says it stays", async () => {
   const plain = (await fx.local("POST", "/api/bots", { name: "Plain", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await main.page("place-move:facts", plain.id, garageKey)).code).toBeNull();

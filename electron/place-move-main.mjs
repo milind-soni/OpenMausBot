@@ -348,6 +348,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
     if (!ID.test(String(botId))) return null;
+    agreed.delete(String(botId));
     await readSelf();
     const bot = await botHere(String(botId));
     if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key)).catch(() => null).finally(settleSoon);

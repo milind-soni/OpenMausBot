@@ -40,6 +40,9 @@ it("the code of each bot that has some goes with the choice, and comes back with
   const ada = await working("Ada"), bo = await working("Bo");
   const was = [state(ada.src), state(bo.src)], before = [digest(ada.src), digest(bo.src)];
   expect(await facts([ada.bot, bo.bot])).toEqual({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
+  // What is read of another bot meanwhile takes nothing from what this step said.
+  const other = (await fx.local("POST", "/api/bots", { name: "Di", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
+  expect(await facts([other])).toEqual({ goes: 0, lines: [] });
   await fx.call("cloud-send:move-bots", "local", [ada.bot.id, bo.bot.id], { folder: false });
   await expect.poll(() => moves().length > 0 && moves().every((move) => move.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
   expect([digest(ada.src), digest(bo.src)], "the folders here are as they were, to the byte").toEqual(before);
