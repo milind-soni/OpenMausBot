@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
+import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { createSubagentMessages } from "../host/subagent-messages.ts";
 import type { Message } from "../store.ts";
@@ -1051,7 +1051,7 @@ describe("createAntigravitySubagentTracker", () => {
     ]);
   });
 
-  it("clears previous owner on explicit rebind so no agent is stranded", () => {
+  it("queues ambiguous child updates when multiple completed launches lack IDs and flushes cleanly once explicit CHILD_B arrives", () => {
     const events: AcpTurnObserverEvent[] = [];
     const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
     const meta = { sessionId: ROOT_SESSION };
@@ -1073,15 +1073,21 @@ describe("createAntigravitySubagentTracker", () => {
       rawInput: { Role: "Beta", Prompt: "Work B" },
     }, meta);
 
-    // Both completed without IDs, so CHILD_B heuristically binds to inv-a first.
+    // Both completed without IDs (ambiguous): CHILD_B start and completion must queue, never land on inv-a.
     observer.onUpdate!({
       sessionUpdate: "tool_call",
       toolCallId: `${CHILD_B}:b-first`,
       title: "First",
+      status: "in_progress",
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_B}:b-first`,
       status: "completed",
     }, meta);
+    expect(events.filter((event) => event.type === "subagent.updated")).toHaveLength(0);
 
-    // Late explicit update binds CHILD_B to inv-b, releasing inv-a for CHILD_A.
+    // Late explicit update binds CHILD_B to inv-b, flushing b-first to inv-b and leaving inv-a for CHILD_A.
     observer.onUpdate!({
       sessionUpdate: "tool_call_update",
       toolCallId: "inv-b",
@@ -1103,6 +1109,21 @@ describe("createAntigravitySubagentTracker", () => {
 
     expect(events.some((event) =>
       event.type === "subagent.updated"
+      && event.agentId === "inv-a"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-first"),
+    )).toBe(false);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-b"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-first" && entry.ok === undefined),
+    )).toBe(true);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-b"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-first" && entry.ok === true),
+    )).toBe(true);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
       && event.agentId === "inv-b"
       && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-second"),
     )).toBe(true);
@@ -1113,7 +1134,7 @@ describe("createAntigravitySubagentTracker", () => {
     )).toBe(true);
   });
 
-  it("overrides heuristic binding in the symmetric order when inv-a receives explicit CHILD_A before inv-b receives CHILD_B", () => {
+  it("flushes queued CHILD_B cleanly to inv-b when inv-a receives explicit CHILD_A first without ever publishing under inv-a", () => {
     const events: AcpTurnObserverEvent[] = [];
     const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
     const meta = { sessionId: ROOT_SESSION };
@@ -1135,15 +1156,16 @@ describe("createAntigravitySubagentTracker", () => {
       rawInput: { Role: "Beta", Prompt: "Work B" },
     }, meta);
 
-    // CHILD_B arrives first and heuristically binds to inv-a.
+    // CHILD_B arrives while both launches are unmapped -> stays queued.
     observer.onUpdate!({
       sessionUpdate: "tool_call",
       toolCallId: `${CHILD_B}:b-first`,
       title: "First",
       status: "completed",
     }, meta);
+    expect(events.filter((event) => event.type === "subagent.updated")).toHaveLength(0);
 
-    // inv-a receives its late explicit CHILD_A FIRST (before inv-b receives CHILD_B).
+    // inv-a receives explicit CHILD_A first -> inv-b is now the sole unmapped agent for the sole queued CHILD_B.
     observer.onUpdate!({
       sessionUpdate: "tool_call_update",
       toolCallId: "inv-a",
@@ -1151,7 +1173,6 @@ describe("createAntigravitySubagentTracker", () => {
       rawOutput: { conversationId: CHILD_A },
     }, meta);
 
-    // CHILD_A must route to inv-a, and CHILD_B must rebind cleanly to inv-b (even before inv-b gets explicit CHILD_B).
     observer.onUpdate!({
       sessionUpdate: "tool_call",
       toolCallId: `${CHILD_A}:a-step`,
@@ -1179,6 +1200,16 @@ describe("createAntigravitySubagentTracker", () => {
       status: "completed",
     }, meta);
 
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-a"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-first"),
+    )).toBe(false);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-b"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-first"),
+    )).toBe(true);
     expect(events.some((event) =>
       event.type === "subagent.updated"
       && event.agentId === "inv-a"
@@ -1350,5 +1381,416 @@ describe("createAntigravitySubagentTracker", () => {
       && event.agentId === "swarm-keep-me"
       && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "kept-step"),
     )).toBe(true);
+  });
+
+  it("isolates liveText redaction buffers per childToolCallId across concurrent completions and interleaved chunks", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-concurrent",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Concurrent", Prompt: "Run two tools" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // Case 1: tool A streams a secret prefix, tool B completes (without chunks), tool A streams secret suffix.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-a`,
+      content: { type: "text", text: "token=FIRSTSECRET1234" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:tool-b`,
+      title: "Sibling tool",
+      status: "completed",
+    }, meta);
+    expect(events.at(-1)).toEqual({
+      type: "subagent.updated",
+      agentId: "inv-concurrent",
+      entries: [{ kind: "tool", itemId: "tool-b", name: "Sibling tool", ok: true }],
+    });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-a`,
+      content: { type: "text", text: "SECONDSECRET5678\ndone" },
+    }, meta);
+    for (const ev of events.filter((event) => event.type === "subagent.updated")) {
+      const serialized = JSON.stringify(ev);
+      expect(serialized).not.toContain("FIRSTSECRET1234");
+      expect(serialized).not.toContain("SECONDSECRET5678");
+    }
+    expect(events.at(-1)).toMatchObject({ type: "subagent.updated", agentId: "inv-concurrent", liveText: expect.stringContaining("done") });
+
+    // Completing tool A clears its active liveText.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:tool-a`,
+      status: "completed",
+    }, meta);
+    expect(events.at(-1)).toMatchObject({ type: "subagent.updated", agentId: "inv-concurrent", liveText: "" });
+
+    // Case 2: interleaved chunks from tool C and tool D, with D completing mid-stream of C.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-c`,
+      content: { type: "text", text: "password=ALPHA_SECRET_1111" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-d`,
+      content: { type: "text", text: "progress on tool D" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:tool-d`,
+      status: "completed",
+    }, meta);
+    expect(events.at(-1)).toMatchObject({ type: "subagent.updated", agentId: "inv-concurrent", liveText: "" });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-c`,
+      content: { type: "text", text: "BETA_SECRET_2222\nfinished-c" },
+    }, meta);
+    for (const ev of events.filter((event) => event.type === "subagent.updated")) {
+      const serialized = JSON.stringify(ev);
+      expect(serialized).not.toContain("ALPHA_SECRET_1111");
+      expect(serialized).not.toContain("BETA_SECRET_2222");
+    }
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-concurrent",
+      liveText: expect.stringContaining("finished-c"),
+    });
+  });
+
+  it("keeps built-in credential recognition working when a held word scrubber masks a credential label across single and split chunks", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-word-mask",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "WordMask", Prompt: "Stream token output" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    const removeWordScrubber = addHeldWordScrubber((text) => text.replaceAll("token", HELD_SECRET_MASK));
+    try {
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:word-split`,
+        content: { type: "text", text: "token=FIRSTVALUE1234" },
+      }, meta);
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:word-split`,
+        content: { type: "text", text: "SECONDVALUE5678\ndone" },
+      }, meta);
+      for (const ev of [events.at(-2), events.at(-1)]) {
+        const serialized = JSON.stringify(ev);
+        expect(serialized).not.toContain("token");
+        expect(serialized).not.toContain("FIRSTVALUE1234");
+        expect(serialized).not.toContain("SECONDVALUE5678");
+        expect(serialized).toContain(HELD_SECRET_MASK);
+        expect(serialized).toContain("«redacted ");
+      }
+      expect(events.at(-1)).toMatchObject({
+        type: "subagent.updated",
+        agentId: "inv-word-mask",
+        liveText: `${HELD_SECRET_MASK}=«redacted 29 chars»\ndone`,
+      });
+
+      // Also when initial value is shorter than the 8-char floor before the follow-up chunk arrives.
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:word-short-split`,
+        content: { type: "text", text: "token=abc" },
+      }, meta);
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:word-short-split`,
+        content: { type: "text", text: "defghijk\nok" },
+      }, meta);
+      expect(events.at(-2)).toMatchObject({ liveText: `${HELD_SECRET_MASK}=abc` });
+      expect(events.at(-1)).toMatchObject({ liveText: `${HELD_SECRET_MASK}=«redacted 11 chars»\nok` });
+    } finally {
+      removeWordScrubber();
+    }
+  });
+
+  it("preserves URL userinfo redaction across >4000-char usernames, mid-username and short-password splits, without falsely redacting long non-secret URLs", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-long-url",
+      kind: "other",
+      title: "Running invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "UrlStreamer", Prompt: "Stream URLs" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // 1. 4500-char username + password split across two chunks.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-4500`,
+      content: { type: "text", text: `https://${"u".repeat(4_500)}:secretpass12` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-4500`,
+      content: { type: "text", text: "moresecret34@example.com/path" },
+    }, meta);
+    for (const ev of [events.at(-2), events.at(-1)]) {
+      const serialized = JSON.stringify(ev);
+      expect(serialized).not.toContain("secretpass12");
+      expect(serialized).not.toContain("moresecret34");
+      expect(serialized).not.toContain("a://");
+    }
+    const url4500Final = (events.at(-1) as Extract<AcpTurnObserverEvent, { type: "subagent.updated" }>).liveText ?? "";
+    expect(url4500Final).toContain(":«redacted 24 chars»@example.com/path");
+
+    // 2. First chunk ends mid-username before colon.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-mid-user`,
+      content: { type: "text", text: `https://${"u".repeat(4_500)}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-mid-user`,
+      content: { type: "text", text: ":secretpass12" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-mid-user`,
+      content: { type: "text", text: "moresecret34@example.com/path" },
+    }, meta);
+    for (const ev of [events.at(-2), events.at(-1)]) {
+      const serialized = JSON.stringify(ev);
+      expect(serialized).not.toContain("secretpass12");
+      expect(serialized).not.toContain("moresecret34");
+      expect(serialized).not.toContain("a://");
+    }
+    expect((events.at(-1) as Extract<AcpTurnObserverEvent, { type: "subagent.updated" }>).liveText).toContain("@example.com/path");
+
+    // 3. First chunk ends mid-short-password (< 8 chars) before the URL_USERINFO_TAIL floor is reached.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-short-pass`,
+      content: { type: "text", text: `https://${"u".repeat(4_500)}:abc` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-short-pass`,
+      content: { type: "text", text: "defgh123@example.com/path" },
+    }, meta);
+    const shortPassFinal = (events.at(-1) as Extract<AcpTurnObserverEvent, { type: "subagent.updated" }>).liveText ?? "";
+    expect(shortPassFinal).not.toContain(":abc");
+    expect(shortPassFinal).not.toContain("defgh123");
+    expect(shortPassFinal).not.toContain("a://");
+    expect(shortPassFinal).toContain(":«redacted 11 chars»@example.com/path");
+
+    // 4. Long hostname without colon + normal /path stays unredacted with no duplicated scheme.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-non-secret`,
+      content: { type: "text", text: `https://${"h".repeat(4_500)}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-non-secret`,
+      content: { type: "text", text: "/normal/path?ok=1" },
+    }, meta);
+    const nonSecretFinal = (events.at(-1) as Extract<AcpTurnObserverEvent, { type: "subagent.updated" }>).liveText ?? "";
+    expect(nonSecretFinal).toContain("hhhh/normal/path?ok=1");
+    expect(nonSecretFinal).not.toContain("«redacted");
+    expect(nonSecretFinal).not.toContain("a://");
+
+    // 5. Long hostname + short port + /path stays unredacted.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-port`,
+      content: { type: "text", text: `https://${"h".repeat(4_500)}:8080` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:url-port`,
+      content: { type: "text", text: "/api/health" },
+    }, meta);
+    const portFinal = (events.at(-1) as Extract<AcpTurnObserverEvent, { type: "subagent.updated" }>).liveText ?? "";
+    expect(portFinal).toContain("hhhh:8080/api/health");
+    expect(portFinal).not.toContain("«redacted");
+    expect(portFinal).not.toContain("a://");
+  });
+
+  it("flushes unambiguous pending queues on sibling failure, waits when multiple queues remain for one agent, and falls back on settle", () => {
+    const CHILD_C = "33333333-4444-4555-8666-777777777777";
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-fail-sib",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Failing", Prompt: "Fail" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-survive",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Survivor", Prompt: "Run" },
+    }, meta);
+
+    // Two distinct unknown child sessions queue while both launches are unmapped.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_B}:b-only`,
+      title: "Beta step",
+      status: "completed",
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: `${CHILD_C}:c-only`,
+      title: "Extra step",
+      status: "completed",
+    }, meta);
+
+    // Sibling fails -> 1 unmapped agent remains, but 2 pending queues remain (still ambiguous), so wait until settle.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-fail-sib",
+      status: "failed",
+      rawOutput: "boom",
+    }, meta);
+    expect(events.filter((event) => event.type === "subagent.updated")).toHaveLength(0);
+
+    // Fallback on settle assigns the first queued child to the remaining unmapped agent before completing it.
+    observer.onSettle!({ ok: true, stopReason: null });
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-survive"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "b-only"),
+    )).toBe(true);
+  });
+
+  it("caps pending forwarded updates by byte budget, suppresses post-drop suffix chunks, and releases bytes on flush and settle", () => {
+    const CHILD_C = "33333333-4444-4555-8666-777777777777";
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-a",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Alpha", Prompt: "Work A" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-b",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Beta", Prompt: "Work B" },
+    }, meta);
+
+    // Fill the 256 KiB pending byte budget with two 120 KiB chunks for CHILD_A (~240 KiB total).
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:chunk-big`,
+      content: { type: "text", text: "a".repeat(120 * 1024) },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:chunk-big`,
+      content: { type: "text", text: "b".repeat(120 * 1024) },
+    }, meta);
+
+    // Third 30 KiB chunk for CHILD_B overflows the 256 KiB budget -> dropped (and follow-up suffix for same tool dropped too).
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_B}:overflow-tool`,
+      content: { type: "text", text: `token=${"X".repeat(30 * 1024)}` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_B}:overflow-tool`,
+      content: { type: "text", text: "LEAKED_SUFFIX_9999\n" },
+    }, meta);
+
+    // Binding CHILD_A flushes and releases its ~240 KiB from the pending byte budget!
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-a",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+
+    // Bind CHILD_B explicitly: overflow-tool's suffix must NOT have been queued or flushed unredacted.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-b",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_B },
+    }, meta);
+    expect(JSON.stringify(events)).not.toContain("LEAKED_SUFFIX_9999");
+
+    // Launch two more unmapped agents and queue a 200 KiB chunk -> proves previous 240 KiB was released on flush.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-c",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Gamma", Prompt: "Work C" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-d",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Delta", Prompt: "Work D" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_C}:fresh-chunk`,
+      content: { type: "text", text: `${"c".repeat(200 * 1024)}RELEASED_MARKER` },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-c",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_C },
+    }, meta);
+    expect(events.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-c"
+      && event.liveText?.includes("RELEASED_MARKER"),
+    )).toBe(true);
+
+    // Settle releases remaining state cleanly.
+    observer.onSettle!({ ok: true, stopReason: null });
   });
 });

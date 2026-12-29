@@ -106,6 +106,34 @@ export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknow
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
 }
 
+const isToolSessionUpdate = (update: Record<string, any> | null | undefined): update is Record<string, any> =>
+  update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update";
+
+/** Keeps `runningTools` and parent tool-end accounting accurate when `updateFilter` or `turnObserver`
+ * hides or rewrites a `tool_call`/`tool_call_update` before it reaches the parent feed switch. */
+export function trackSuppressedToolUpdate(
+  current: AcpTurn,
+  raw: Record<string, any>,
+  filtered: Record<string, any> | null,
+  observed: Record<string, any> | null,
+  trackFilteredTools: boolean,
+): void {
+  if (!isToolSessionUpdate(raw)) return;
+  if (!isToolSessionUpdate(filtered)) {
+    if (!trackFilteredTools) return;
+    if (raw.sessionUpdate === "tool_call") current.flushAssistantText();
+    trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined);
+    if (raw.status === "completed" && (typeof raw.toolCallId !== "string" || !raw.toolCallId || !current.endedToolIds.has(raw.toolCallId))) {
+      if (typeof raw.toolCallId === "string" && raw.toolCallId) current.endedToolIds.add(raw.toolCallId);
+      trackToolEndShown(current.state);
+    }
+    return;
+  }
+  if (!isToolSessionUpdate(observed)) {
+    trackRunningTool(current, filtered, filtered.sessionUpdate === "tool_call" ? "pending" : undefined);
+  }
+}
+
 /** Adds a text chunk to the unsent reply and gives the text to stream. A chunk `read` names a failed model call is held
  * back from both, so no flush sends it; later words return it ahead of themselves, as it was not the agent's last. */
 export function receiveText(state: AcpTurn["state"], delta: string, read: AcpDriverHooks["replyFailure"]): string {

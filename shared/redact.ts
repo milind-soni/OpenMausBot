@@ -334,11 +334,27 @@ function redactOpenEnds(text: string): string {
     .replace(JWT_TAIL, (m) => mask(m));
 }
 
-function redactWhole(text: string, botId: string | undefined, block: KeyBlock): string {
+function redactCredentialsWhole(text: string, botId: string | undefined, block: KeyBlock): string {
   if (!text) return text;
-  // Held credentials first: a short one-time code is still a secret. Words last, so one cannot split a token the patterns mask whole.
   const held = scrubHeldCredentials(text, botId);
-  return scrubHeldWords(held.length < 8 ? held : redact(held, false, block), botId);
+  return held.length < 8 ? held : redact(held, false, block);
+}
+
+function redactWhole(text: string, botId: string | undefined, block: KeyBlock): string {
+  // Held credentials first: a short one-time code is still a secret. Words last, so one cannot split a token the patterns mask whole.
+  return scrubHeldWords(redactCredentialsWhole(text, botId, block), botId);
+}
+
+/** Held credentials plus built-in patterns without user word masking, for streaming callers that keep labels intact while applying `scrubHeldWords` to displayed output. */
+export function redactCredentialsInText(text: string, botId?: string): string {
+  return redactCredentialsWhole(text, botId, shortKeyBlock);
+}
+
+/** Prefix-safe variant of `redactCredentialsInText` that masks unterminated trailing secrets without applying user word masking. */
+export function redactCredentialsInPrefix(text: string, botId?: string): string {
+  if (!text) return text;
+  const held = scrubHeldCredentials(text, botId);
+  return held.length < 8 ? held : redact(redactOpenEnds(held), true);
 }
 
 export function redactSecretsInText(text: string, botId?: string): string {
@@ -367,9 +383,7 @@ export function maskValueAtEnd(text: string, value: string): string {
  * than standing as readable key material. Its outer tails run before the inner patterns for the same reason they
  * exist: an inner mask can hide the `@` or quote the outer one needs to see. */
 export function redactSecretsInPrefix(text: string, botId?: string): string {
-  if (!text) return text;
-  const held = scrubHeldCredentials(text, botId);
-  return scrubHeldWords(held.length < 8 ? held : redact(redactOpenEnds(held), true), botId);
+  return scrubHeldWords(redactCredentialsInPrefix(text, botId), botId);
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */

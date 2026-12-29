@@ -63,7 +63,7 @@ import { AcpRetryPreparation, raceAbort, runBeforeSpawn, type AcpTurnOwner } fro
 import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
 import { decodeAcpConfig } from "./config-decode.ts"; import { ToolCallDetails } from "./tool-call-details.ts";
-import { endTurn, receiveText, trackAssistantImage, trackAssistantWords, trackThoughtAfterTool, trackRunningTool, trackToolEndShown, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts"; import { createAcpTurnObserver, observeAcpTurnUpdate, settleAcpTurnObserver } from "./turn-observer.ts";
+import { endTurn, receiveText, trackAssistantImage, trackAssistantWords, trackThoughtAfterTool, trackRunningTool, trackSuppressedToolUpdate, trackToolEndShown, type AcpAskFinish, type AcpSession, type AcpTurn } from "./turn-state.ts"; import { createAcpTurnObserver, observeAcpTurnUpdate, settleAcpTurnObserver } from "./turn-observer.ts";
 import { recoveryPromptFor } from "../../resume-recovery.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, type ColdStartCost } from "../session-idle.ts";
@@ -692,8 +692,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
           const raw = p.update ?? {}; const filtered = filterUpdate ? filterUpdate(raw, typeof p.sessionId === "string" ? p.sessionId : undefined) : raw;
-          if (support.trackFilteredTools && (raw.sessionUpdate === "tool_call" || raw.sessionUpdate === "tool_call_update") && filtered?.sessionUpdate !== "tool_call" && filtered?.sessionUpdate !== "tool_call_update") { if (raw.sessionUpdate === "tool_call") current.flushAssistantText(); trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined); if (raw.status === "completed" && (typeof raw.toolCallId !== "string" || !raw.toolCallId || !current.endedToolIds.has(raw.toolCallId))) { if (typeof raw.toolCallId === "string" && raw.toolCallId) current.endedToolIds.add(raw.toolCallId); trackToolEndShown(current.state); } }
-          const u = observeAcpTurnUpdate(current.observer, filtered, typeof p.sessionId === "string" ? p.sessionId : session.sessionId, p); if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
+          const u = observeAcpTurnUpdate(current.observer, filtered, typeof p.sessionId === "string" ? p.sessionId : session.sessionId, p);
+          trackSuppressedToolUpdate(current, raw, filtered, u, Boolean(support.trackFilteredTools)); if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
             // a repeat update names an already-ended tool and emits nothing; the window only opens on a real end
