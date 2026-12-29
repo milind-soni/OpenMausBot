@@ -171,8 +171,8 @@ function speechLines(speechSession, sink) {
         }
         if (parsed.pcmDone === true) {
           if (child === speechSession) {
-            speechSession.closeInput?.();
-            if (process.platform === "win32") speechSession.finish();
+            if (process.platform === "win32") speechSession.finishInput?.();
+            else speechSession.closeInput?.();
           }
           return;
         }

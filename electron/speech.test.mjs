@@ -468,7 +468,7 @@ it("pauses Windows input until drain without resending accepted audio", async ()
   expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-denied" });
 });
 
-it.each(["finish", "cancel"])("orders Windows PCM before EOF on %s and ignores late audio", async action => {
+it.each(["finish", "cancel", "endpoint"])("orders Windows PCM before EOF on %s and ignores late audio", async action => {
   Object.defineProperty(process, "platform", { value: "win32" });
   const sink = { transcript: vi.fn(), end: vi.fn() };
   const close = Object.assign(vi.fn(), { flush: vi.fn() });
@@ -478,8 +478,9 @@ it.each(["finish", "cancel"])("orders Windows PCM before EOF on %s and ignores l
   proc.stdin.end = vi.fn(() => proc.stdin.written.push("EOF"));
   proc.stdout.emit("data", '{"pcmReady":true}\n');
   const [send] = input.mock.calls[0];
-  finishSpeech(sink);
-  finishSpeech(sink);
+  const finish = action === "endpoint" ? () => proc.stdout.emit("data", '{"pcmDone":true}\n') : () => finishSpeech(sink);
+  finish();
+  finish();
   expect(close.flush).toHaveBeenCalledOnce();
   expect(proc.stdin.written).toEqual([]);
   if (action === "cancel") stopSpeech(sink);
