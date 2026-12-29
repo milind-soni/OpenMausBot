@@ -714,11 +714,11 @@ describe("what a bot watches", () => {
     await push.register(OTHER, { platform: "fcm", token: FCM });
     await push.register("session:off", { platform: "apns", token: APNS_2, watch: false });
     push.offer({ notification: watch({ urgent: true, pushLine: "Priya replied about the video" }), seq: 1 }, everyone);
-    push.offer({ notification: watch({ threadId: "th_2", pushLine: "New in Gmail: 4" }), seq: 2 }, everyone);
+    push.offer({ notification: watch({ threadId: "th_2", pushLine: "New in your Gmail" }), seq: 2 }, everyone);
     await push.flush();
     const sent = (token: string, title: string, seq: number) => ({ v: 1, token, collapseId: `openmaus.th_${seq}.${seq}`, notification: { kind: "done", title, botId: "bot_1", botName: "Scout", threadId: `th_${seq}` } });
     expect(relay.sends().map((call) => call.body)).toEqual([
-      sent(APNS, "Scout: Priya replied about the video", 1), sent(FCM, NEWS, 1), sent(APNS, "Scout: New in Gmail: 4", 2), sent(FCM, NEWS, 2),
+      sent(APNS, "Scout: Priya replied about the video", 1), sent(FCM, NEWS, 1), sent(APNS, "Scout: New in your Gmail", 2), sent(FCM, NEWS, 2),
     ]);
     expect(relay.sends().map((call) => call.preview)).toEqual([undefined, undefined, undefined, undefined]);
     for (const secret of ["PRIVATE", "payroll", "sk-live"]) expect(JSON.stringify(relay.calls)).not.toContain(secret);

@@ -6,7 +6,7 @@ import type { BotRecord } from "../store.ts";
 import { appOfBot } from "./offer.ts";
 import { GUEST, world, type World } from "./testing/world.ts";
 
-const OFFER = "I'll watch your Gmail and tell you what matters.";
+const OFFER = "Shall I watch your Gmail and tell you what matters?";
 const ON = "I'm watching me@x.com now. Tell me when to stop.";
 const RULES = "Your organization's rules don't let bots use Gmail.";
 const NO_CHAT = "Mailer tells you only in a chat that is yours alone. Start one first.";

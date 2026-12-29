@@ -7,6 +7,7 @@ import { setLocale } from "@/lib/i18n";
 const MAILER = { id: "b1", name: "Mailer", color: "blue" }, ADA = { id: "b2", name: "Ada", color: "green" };
 const WATCH = { id: "w1", botId: "b1", app: "gmail", appName: "Gmail", accountId: "ca_1", account: "me@x.com" };
 const CAN = { botId: "b2", app: "gmail", appName: "Gmail", accountId: "ca_2", account: "shop@x.com" };
+const MAILER_ME = "Mailer watches me@x.com", ADA_SHOP = "Ada watches shop@x.com";
 type Features = { appWatch?: "off" | "on" };
 const fixture = vi.hoisted(() => ({
   state: { config: {} as { features?: Features }, bots: [] as unknown[] },
@@ -51,6 +52,7 @@ const show = async (features: Features) => {
   await act(async () => { root.render(createElement(SettingsLook.Provider, { value: true }, createElement(AppWatchSetting))); });
 };
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+const on = (label: string) => button(label)?.getAttribute("aria-checked");
 const press = async (label: string) => { await act(async () => { button(label)!.click(); }); };
 
 it("is not there where the server lists no switch (a team's place)", async () => {
@@ -67,15 +69,18 @@ it("is one switch while it is off, and saves only that", async () => {
   expect(fixture.dispatched).toEqual([{ type: "configStatus", config: { features: { appWatch: "on" } } }]);
 });
 
-it("lists who watches what with Stop, and who could with Start watching", async () => {
+it("lists who watches what first, then who could, each with one switch", async () => {
   await show({ appWatch: "on" });
   expect(container.textContent).toContain("Watches me@x.com");
   expect(container.textContent).toContain("Can watch shop@x.com");
+  expect([...container.querySelectorAll("button")].map((one) => [one.getAttribute("role"), one.getAttribute("aria-label"), one.getAttribute("aria-checked")])).toEqual([
+    ["switch", "Watch apps for me", "true"], ["switch", MAILER_ME, "true"], ["switch", ADA_SHOP, "false"],
+  ]);
   fixture.after = { available: true, watches: [WATCH, { ...CAN, id: "w2" }], canWatch: [] };
-  await press("Start watching: Ada, shop@x.com");
-  expect(button("Start watching: Ada, shop@x.com")).toBeNull();
+  await press(ADA_SHOP);
+  expect(on(ADA_SHOP)).toBe("true");
   fixture.after = { available: true, watches: [], canWatch: [] };
-  await press("Stop: Mailer, me@x.com");
+  await press(MAILER_ME);
   expect(fixture.sent).toEqual([
     { path: "/api/app-watch", method: "POST", body: { botId: "b2", app: "gmail", accountId: "ca_2" } },
     { path: "/api/app-watch/w1/stop", method: "POST", body: undefined },
@@ -83,12 +88,32 @@ it("lists who watches what with Stop, and who could with Start watching", async 
   expect(container.textContent).toContain("Connect an app such as Gmail, then ask a bot to watch it for you.");
 });
 
+it("puts more than three that could be watched behind one row, and a watch that goes off stays in sight", async () => {
+  const could = (n: number) => Array.from({ length: n }, (_, i) => ({ ...CAN, accountId: `ca_${i + 2}`, account: `shop${i}@x.com` })), names = () => [...container.querySelectorAll("button")].map((one) => one.getAttribute("aria-label") ?? one.textContent);
+  const more = () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Watch another account");
+  fixture.list = { available: true, watches: [WATCH], canWatch: could(3) };
+  await show({ appWatch: "on" });
+  expect([names().length, more()]).toEqual([5, undefined]);
+  await act(async () => root.unmount()); root = createRoot(container);
+  fixture.list = { available: true, watches: [WATCH], canWatch: could(4) };
+  await show({ appWatch: "on" });
+  expect([names(), more()!.getAttribute("aria-expanded")]).toEqual([["Watch apps for me", MAILER_ME, "Watch another account"], "false"]);
+  await act(async () => { more()!.click(); });
+  expect([names().length, more()!.getAttribute("aria-expanded")]).toEqual([7, "true"]);
+  await act(async () => { more()!.click(); });
+  const { id: _id, ...mailer } = WATCH;
+  fixture.after = { available: true, watches: [], canWatch: [mailer, ...could(4)] };
+  button(MAILER_ME)!.focus();
+  await press(MAILER_ME);
+  expect([on(MAILER_ME), document.activeElement === button(MAILER_ME), names()[1]]).toEqual(["false", true, "Watch an account"]);
+});
+
 it("says why a start did not work, in that row, and keeps the list", async () => {
   await show({ appWatch: "on" });
   fixture.failure = new Error("Ada may not read your Gmail.");
-  await press("Start watching: Ada, shop@x.com");
+  await press(ADA_SHOP);
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("Ada may not read your Gmail.");
-  expect([button("Start watching: Ada, shop@x.com"), button("Stop: Mailer, me@x.com")].every(Boolean)).toBe(true);
+  expect([button(ADA_SHOP), button(MAILER_ME)].every(Boolean)).toBe(true);
 });
 
 it("says that it is loading, and nothing of what it does not know yet", async () => {
@@ -117,35 +142,35 @@ it("does not read the list again while a Start is on its way, which would show t
   await show({ appWatch: "on" });
   let answer = (_list: unknown) => {}, reads = 0;
   fixture.after = new Promise((done) => { answer = done; }) as never;
-  await press("Start watching: Ada, shop@x.com");
+  await press(ADA_SHOP);
   fixture.reads.push(() => { reads += 1; return fixture.list; });
   const again = () => [...container.querySelectorAll("button")].find((one) => one.textContent === "Try again")!;
   expect(again().getAttribute("aria-disabled")).toBe("true");
   await act(async () => { again().click(); });
   expect(reads).toBe(0);
   await act(async () => { answer({ available: true, watches: [WATCH, { ...CAN, id: "w2" }], canWatch: [], unchecked: true }); });
-  expect(button("Stop: Ada, shop@x.com")).not.toBeNull();
+  expect(on(ADA_SHOP)).toBe("true");
   await act(async () => { again().click(); });
   expect(reads).toBe(1);
 });
 
-it("keeps the keyboard in the row after Start and Stop", async () => {
+it("keeps the keyboard on the switch, on and off", async () => {
   await show({ appWatch: "on" });
-  const started = button("Start watching: Ada, shop@x.com")!;
+  const started = button(ADA_SHOP)!;
   started.focus();
   fixture.after = { available: true, watches: [WATCH, { ...CAN, id: "w2" }], canWatch: [] };
-  await press("Start watching: Ada, shop@x.com");
-  expect([document.activeElement === started, document.activeElement?.getAttribute("aria-label")]).toEqual([true, "Stop: Ada, shop@x.com"]);
+  await press(ADA_SHOP);
+  expect([document.activeElement === started, on(ADA_SHOP)]).toEqual([true, "true"]);
   fixture.after = fixture.list;
-  await press("Stop: Ada, shop@x.com");
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("Start watching: Ada, shop@x.com");
+  await press(ADA_SHOP);
+  expect([document.activeElement === started, on(ADA_SHOP)]).toEqual([true, "false"]);
 });
 
 it("reads the list again when it was out of date, and says why also where the row is gone", async () => {
   await show({ appWatch: "on" });
   fixture.failure = new ApiError("Mailer already watches shop@x.com.", 409, {});
   fixture.list = { available: true, watches: [WATCH, { ...CAN, id: "w3", botId: "b1" }], canWatch: [] };
-  await press("Start watching: Ada, shop@x.com");
-  expect([button("Start watching: Ada, shop@x.com"), Boolean(button("Stop: Mailer, shop@x.com"))]).toEqual([null, true]);
+  await press(ADA_SHOP);
+  expect([button(ADA_SHOP), Boolean(button("Mailer watches shop@x.com"))]).toEqual([null, true]);
   expect(container.querySelector('[role="alert"]')?.textContent).toBe("Mailer already watches shop@x.com.");
 });

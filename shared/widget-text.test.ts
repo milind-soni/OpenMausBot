@@ -14,7 +14,7 @@ describe("readWidgetText", () => {
   });
 
   it("keeps the keys of a card about a watched app", () => {
-    const fields = { title: { key: "watch.card.new", params: { app: "Gmail", count: 4 } } };
+    const fields = { title: { key: "watch.card.new", params: { app: "Gmail" } } };
     expect(readWidgetText(fields)).toEqual(fields);
     expect(readWidgetText({ title: { key: "watch.other" } })).toBeUndefined();
   });

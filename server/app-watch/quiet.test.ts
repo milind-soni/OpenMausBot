@@ -72,7 +72,7 @@ describe("an email nobody answered", () => {
     await passTo("2026-12-30T12:00");
     expect(w.cards("scout-main")).toEqual([]);
     const said = w.said("offer").at(-1)!;
-    expect(said.split("\n")[0]).toBe("No answer yet from p1@x.com and 4 more");
+    expect(said.split("\n")[0]).toBe("No answer yet from p1@x.com and others");
     expect(said.match(/p\d@x\.com: Offer \d/g)).toEqual([1, 2, 3, 4, 5].map((i) => `p${i}@x.com: Offer ${i}`));
     expect(w.engine.nextWakeAt()).toBe(at("2026-12-31T09:00"));
     await passTo("2026-12-31T09:01");
@@ -154,7 +154,7 @@ describe("a conversation that is not quiet", () => {
     await passTo("2026-12-30T18:00");
     expect(w.count("quiet")).toBe(0);
     await passTo("2026-12-31T09:01");
-    expect(w.said("offer").at(-1)).toMatch(/^No answer yet from dana@x\.com and 1 more/);
+    expect(w.said("offer").at(-1)).toMatch(/^No answer yet from dana@x\.com and others/);
   });
 
   it("one answered during the AI call is not offered: the answer is told instead", async () => {

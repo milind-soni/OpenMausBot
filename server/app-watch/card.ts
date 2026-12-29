@@ -24,10 +24,10 @@ const titled = (line: CardLine, children: Record<string, unknown>[]): BuiltCard 
 /** The message when there is none of the bot's own. */
 export const plainCard = (line: CardLine): BuiltCard => ({ card: root("", undefined, [text(lineText(line), words(line.key, line.params))]), summary: summaryOf(line) });
 
-/** `count`: all of them, of which `lines` shows the first. */
+/** `count`: all of them, of which `lines` shows the first. The title is also what the sidebar and a phone say, so it has no number. */
 export function roundupCard(input: { app: string; lines: readonly string[]; count: number; busy?: boolean; urgent?: boolean; language?: string }): BuiltCard {
   const { app, lines, count, language } = input;
-  return titled({ key: input.urgent ? "watch.card.needsYou" : "watch.card.new", params: { app, count }, language }, [
+  return titled({ key: input.urgent ? "watch.card.urgent" : "watch.card.new", params: { app }, language }, [
     ...lines.map((line) => text(line)),
     ...(count > lines.length ? [small({ key: "watch.card.more", params: { count: count - lines.length }, language })] : []),
     ...(input.busy ? [small({ key: "watch.card.busy", language })] : []),
@@ -41,6 +41,9 @@ export const WATCH_NOT_USEFUL = "watch.notUseful";
 export const WATCH_START = "watch.start";
 /** Not a message of a watched app: the question which address an email goes from. */
 export const EMAIL_FROM = "email.from";
+
+/** Notes that something did not go out, or that nobody knows. */
+const PROBLEMS: readonly ServerLineKey[] = ["watch.card.refused", "watch.card.emailUnknown", "watch.card.unchecked", "watch.card.changed", "watch.card.notAllowed", "watch.card.newer"];
 
 /** No two alike, and none that reads as a call for the MausBot team: a card with such a button is refused, and `who` is the other side's own word. */
 function sendLabels(rows: readonly CardRow[]): string[] {
@@ -69,11 +72,11 @@ function rowNodes(card: Card, row: CardRow, index: number, name: string): Record
     ...(reply && out ? [small({ key: watchedApp(row.app)!.sender(row.app)!.adds, language })] : []),
     ...(claim ? [small({ key: "watch.card.sending", language })] : []),
     // Text, not a small line: the bot reads it again with the rest of the message.
-    ...(note ? [{ ...text(serverLine(language, note.key, note.params), words(note.key, note.params)), size: "sm", color: "secondary" }] : []),
+    ...(note ? [{ ...text(serverLine(language, note.key, note.params), words(note.key, note.params)), size: "sm", color: PROBLEMS.includes(note.key) ? "danger" : "secondary" }] : []),
     ...(claim || row.done ? [] : buttons([
       ...(reply && out ? [one ? press("watch.card.send", WATCH_SEND, true) : press("watch.card.sendTo", WATCH_SEND, false, { who: name })] : []),
       ...(one && reply ? [press("watch.card.change", WATCH_EDIT)] : []),
-      ...(one ? [press("watch.card.later", WATCH_LATER), press("watch.card.notUseful", WATCH_NOT_USEFUL)] : []),
+      ...(one ? [...(reply ? [press("watch.card.later", WATCH_LATER)] : []), press("watch.card.notUseful", WATCH_NOT_USEFUL)] : []),
     ])),
   ];
 }
@@ -91,13 +94,13 @@ export function cardNow(card: Card): BuiltCard {
   }
   const who = first.who || first.title;
   const title: CardLine = rows.length > 1
-    ? { key: "watch.card.quietMore", params: { who, count: rows.length - 1 }, language }
+    ? { key: "watch.card.quietMore", params: { who }, language }
     : { key: "watch.card.quiet", params: { who }, language };
   return titled(title, rows.flatMap((row, i) => [
     ...(i ? [{ type: "Divider" }] : []),
     { ...text([row.who, row.title].filter(Boolean).join(": ")), weight: "medium" },
     ...rowNodes(card, row, i, names[i]!),
-  ]).concat(rows.length > 1 && rows.some((row) => !row.done && !row.claim && row.reply && row.out) ? buttons([button(serverLine(language, "watch.card.later"), { type: WATCH_LATER, payload: { card: card.id, row: 0 } }, false, words("watch.card.later"))]) : []));
+  ]).concat(rows.length > 1 && rows.some((row) => !row.done && !row.claim && row.reply && row.out) ? [{ type: "Divider" }, ...buttons([button(serverLine(language, "watch.card.later"), { type: WATCH_LATER, payload: { card: card.id, row: 0 } }, false, words("watch.card.later"))])] : []));
 }
 
 /** The offer to watch, with what became of each account. `holders`: the bot that watches it now. */
@@ -122,13 +125,14 @@ export function offerCard({ botId, accounts, closed }: Offer, holders: readonly 
   ] as WidgetNode[] } };
 }
 
-/** The question which address to send from: a button per account, or what became of it. */
+/** The question which address to send from, a button per account; the address alone once that is settled. */
 export function sendFromCard(accounts: readonly { app: string; accountId: string; name: string }[], note: Note | undefined, language?: string): BuiltCard {
+  if (note && !accounts.length) return plainCard({ ...note, language });
   const line = plainCard({ key: "watch.card.sendFrom", language });
   return { ...line, card: { ...line.card, children: [
     ...(line.card.children ?? []),
     ...(note ? [text(serverLine(language, note.key, note.params), words(note.key, note.params))] : []),
-    ...(accounts.length ? buttons(accounts.map(({ app, accountId, name }) => button(name, { type: EMAIL_FROM, payload: { app, accountId, name } }))) : []),
+    ...buttons(accounts.map(({ app, accountId, name }) => button(name, { type: EMAIL_FROM, payload: { app, accountId, name } }))),
   ] as WidgetNode[] } };
 }
 

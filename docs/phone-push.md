@@ -142,7 +142,7 @@ What the lock screen reads, by kind:
 - a bot's suggestion: "Scout has a suggestion"; an urgent one: "Scout: due
   today", "Scout: due tomorrow" or "Scout: two plans clash"
 - something a bot watches, urgent or not: "Scout: Priya replied about the
-  video", or for a roundup "Scout: New in Gmail: 4"; on a phone that never sent
+  video", or for a roundup "Scout: New in your Gmail"; on a phone that never sent
   `watch: true`, "Scout has news for you"
 - the brief: "MausBot has something for you"
 
@@ -179,7 +179,7 @@ registered `watch: true`, the push carries the title of the bot's message after
 the bot's name, on one line of at most 100 characters, a longer one ending in
 "…". It says who and what: the
 bot's own title, or the sender and the subject. A sender without a name is shown
-by their email address. A roundup says only how many there are. The bot's own title may
+by their email address. A roundup says only which app it is about. The bot's own title may
 quote a few words of the email; the rest of its text and the answer the bot
 prepared never go out. The title passes through MausBot's
 server and Apple or Google, and anyone who can see the lock screen can read it.

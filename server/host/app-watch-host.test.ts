@@ -558,7 +558,7 @@ it("writes from the owner's own lines and the bot's answers to them, and from it
 });
 
 describe("the offer to watch", () => {
-  const OFFER = "I'll watch your Gmail and tell you what matters.";
+  const OFFER = "Shall I watch your Gmail and tell you what matters?";
   const OWNER = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
   const line = (more: Partial<Message> = {}) => store.appendMessage(thread, { role: "user", kind: "text", text: "Hello", ...more }).id;
   const own = (messageId: string) => ({ kind: "person" as const, personLine: true as const, messageId });

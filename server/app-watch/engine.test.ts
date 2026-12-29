@@ -112,8 +112,8 @@ describe("gathering", () => {
     w.watcher();
     for (const subject of ["One", "Two", "Three", "Four"]) w.arrive(subject);
     await w.seconds(10);
-    expect(w.said("mailer-main")).toEqual(["Needs you now in Gmail: 4\n\nDana: One\n\nDana: Two\n\nDana: Three\n\nDana: Four"]);
-    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: "Needs you now in Gmail: 4", urgent: true }]);
+    expect(w.said("mailer-main")).toEqual(["In your Gmail, this can't wait until morning\n\nDana: One\n\nDana: Two\n\nDana: Three\n\nDana: Four"]);
+    expect(w.alerts).toEqual([{ bot: "mailer", threadId: "mailer-main", title: "In your Gmail, this can't wait until morning", urgent: true }]);
     expect(w.count("write")).toBe(0);
   });
 
@@ -315,7 +315,7 @@ describe("when the AI fails", () => {
     await w.until("10:05");
     expect(w.count("decide")).toBe(2);
     await w.until("13:00");
-    expect(w.said("mailer-main")).toEqual(["New in Gmail: 1\n\nDana: Van price"]);
+    expect(w.said("mailer-main")).toEqual(["New in your Gmail\n\nDana: Van price"]);
     expect(w.alerts.map((alert) => alert.urgent)).toEqual([false]);
   });
 
@@ -338,7 +338,7 @@ describe("when the AI fails", () => {
     w.arrive("Van price");
     await w.until("13:00");
     expect(w.said("offer").at(-1)).toBe("Dana answered your email: Offer");
-    expect(w.said("mailer-main")).toEqual(["New in Gmail: 1\n\nDana: Van price"]);
+    expect(w.said("mailer-main")).toEqual(["New in your Gmail\n\nDana: Van price"]);
   });
 });
 
@@ -446,7 +446,7 @@ describe("a restart", () => {
     w.restart();
     await w.until("2026-12-29T09:02");
     expect(w.said("mailer-main").sort()).toEqual([
-      "About Just now\n\nWhat Just now means.\n\nThanks for Just now.", "About Tonight\n\nWhat Tonight means.\n\nThanks for Tonight.", "New in Gmail: 1\n\nDana: Later",
+      "About Just now\n\nWhat Just now means.\n\nThanks for Just now.", "About Tonight\n\nWhat Tonight means.\n\nThanks for Tonight.", "New in your Gmail\n\nDana: Later",
     ]);
     expect(w.alerts).toHaveLength(3);
   });

@@ -27,7 +27,7 @@ const UNCHECKED = "I couldn't check this conversation, so nothing was sent. Try 
 const CHANGED = "This has changed, so nothing was sent. Check it and who it goes to, then press Send again.";
 const NOT_ALLOWED = "Mailer may not send this now, so nothing was sent. Check its apps and your settings.";
 const auto = [{ name: "Auto-Submitted", value: "auto-replied" }];
-const QUOTED = "The last email in this conversation is quoted below it.";
+const QUOTED = "The last email in this conversation goes along below your answer.";
 const ALL = ["Send", "Change it", "Not now", "Not useful"];
 
 /** An email came in and its message is in the chat. */
@@ -532,7 +532,7 @@ describe("Not useful", () => {
   it("closes the follow of a bot that only follows, and says so, on the quiet line too", async () => {
     await answered();
     w.press("scout-main", "Not useful");
-    expect([w.saved().followed[0]!.closed, last("scout-main")]).toEqual([true, "Got it. I stopped following this conversation."]);
+    expect([w.saved().followed[0]!.closed, last("scout-main")]).toEqual([true, "Got it. I won't tell you about this conversation any more."]);
     expect(w.said("scout-main")).toContain("I won't tell you when they answer.");
     w.time("10:30");
     w.arrive("Re: Offer", { threadId: "t1" });

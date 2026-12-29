@@ -1,4 +1,3 @@
-import { Play, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { t, tFromServer } from "@/lib/i18n";
@@ -6,8 +5,10 @@ import { api, ApiError, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { WatchList, WatchRow } from "../../../shared/app-watch";
 import { BotAvatar } from "../Avatar";
-import { SettingRow, SettingsEmptyRow, Switch } from "../SettingsPrimitives";
+import { SettingRow, SettingsEmptyRow, SettingsFoldRow, Switch } from "../SettingsPrimitives";
 
+/** More that could be watched than this stand behind a row that opens them. */
+const SHOWN_MAX = 3;
 const keyOf = (row: WatchRow) => `${row.botId} ${row.app} ${row.accountId}`;
 
 /** Why the server refused, in this app's language: a watch's lines are the server's own `watch.card.*` strings. */
@@ -29,6 +30,7 @@ export function AppWatchSetting() {
   const [saving, setSaving] = useState(false);
   /** `at`: the row it belongs to; "" is the switch. */
   const [failed, setFailed] = useState<{ at: string; text: string } | null>(null);
+  const [more, setMore] = useState(false);
   const on = value === "on";
   useEffect(() => {
     setList(null);
@@ -63,17 +65,21 @@ export function AppWatchSetting() {
   const row = (one: WatchRow & { id?: string }) => {
     const { id } = one, bot = bots.find((bot) => bot.id === one.botId), at = keyOf(one);
     if (!bot) return null;
-    const label = t(id ? "settings.features.appWatchStop" : "settings.features.appWatchStart", { bot: bot.name, account: one.account }), Icon = id ? Square : Play;
-    const press = () => send(at, async () => setList(await api<WatchList>(id ? `/api/app-watch/${id}/stop` : "/api/app-watch",
-      id ? { method: "POST" } : { method: "POST", body: JSON.stringify({ botId: one.botId, app: one.app, accountId: one.accountId }) })));
+    const press = () => send(at, async () => {
+      setList(await api<WatchList>(id ? `/api/app-watch/${id}/stop` : "/api/app-watch",
+        id ? { method: "POST" } : { method: "POST", body: JSON.stringify({ botId: one.botId, app: one.app, accountId: one.accountId }) }));
+      // Its row is now one of those that may stand folded, and it has the focus.
+      if (id) setMore(true);
+    });
     return (
       <SettingRow key={at} title={bot.name} leading={<BotAvatar bot={bot} size={32} />} message={said(at)}
         subtitle={t(id ? "settings.features.appWatchOn" : "settings.features.appWatchCan", { account: one.account })}>
         {/* Not disabled meanwhile: that would take the keyboard focus away. */}
-        <button type="button" className="ui-icon-button ui-button-ghost shrink-0 aria-disabled:cursor-wait aria-disabled:opacity-50 touch:min-h-10 touch:min-w-10" aria-label={label} title={label} aria-disabled={saving || undefined} onClick={() => void press()}><Icon size={16} aria-hidden="true" /></button>
+        <Switch checked={Boolean(id)} aria-label={t("settings.features.appWatchName", { bot: bot.name, account: one.account })} aria-disabled={saving || undefined} onClick={() => void press()} className="aria-disabled:cursor-wait aria-disabled:opacity-50" />
       </SettingRow>
     );
   };
+  const many = (list?.canWatch.length ?? 0) > SHOWN_MAX;
   const problem = unread ?? (list?.unchecked ? t("watch.card.offerUnchecked") : null);
   return (
     <>
@@ -81,7 +87,12 @@ export function AppWatchSetting() {
         <Switch checked={on} aria-label={t("settings.features.appWatch")} disabled={saving} onClick={() => void flip()} className="disabled:cursor-wait disabled:opacity-50" />
       </SettingRow>
       {on && !list && !unread && <SettingsEmptyRow><span role="status">{t("home.loading")}</span></SettingsEmptyRow>}
-      {on && list && [...list.watches, ...list.canWatch].map(row)}
+      {/* One list, so that a row that moves between its parts keeps the keyboard focus. */}
+      {on && list && [
+        ...list.watches.map(row),
+        many && <SettingsFoldRow key="more" id="app-watch-more" title={t(list.watches.length ? "settings.features.appWatchMore" : "settings.features.appWatchFirst")} open={more} onToggle={() => setMore(!more)} />,
+        ...(many && !more ? [] : list.canWatch.map(row)),
+      ]}
       {on && problem && (
         <SettingsEmptyRow>
           <span className="flex w-full flex-wrap items-center justify-between gap-3">

@@ -116,7 +116,7 @@ describe("the day's limits", () => {
     expect(w.count("write")).toBe(15);
     expect(titles().slice(14)).toEqual(["About Mail 15", "New email from Dana: Mail 16", "New email from Dana: Mail 17"]);
     const cards = w.cards("mailer-main").map((one) => JSON.stringify(one.widget!.root).includes(NO_ANSWER));
-    expect([cards[14], cards[15], cards[16], w.buttons("mailer-main")]).toEqual([false, true, true, ["Not now", "Not useful"]]);
+    expect([cards[14], cards[15], cards[16], w.buttons("mailer-main")]).toEqual([false, true, true, ["Not useful"]]);
     expect(w.alerts).toHaveLength(17);
     w.time("2026-12-29T10:00");
     w.arrive("Tomorrow");
@@ -137,7 +137,7 @@ describe("the day's limits", () => {
     await w.seconds(20);
     expect(titles().at(-1)).toBe("About Re: Offer");
     await w.until("13:00");
-    expect(w.said("mailer-main").at(-1)).toBe("New in Gmail: 3\n\nDana: Mail 43\n\nDana: Mail 42\n\nDana: Mail 41");
+    expect(w.said("mailer-main").at(-1)).toBe("New in your Gmail\n\nDana: Mail 43\n\nDana: Mail 42\n\nDana: Mail 41");
     expect(w.small("mailer-main")).toContain("It was a busy day, so I didn't look closely at each of these.");
     expect(w.count("decide")).toBe(40);
   });
@@ -154,7 +154,7 @@ describe("the day's limits", () => {
     expect(w.saved().items).toHaveLength(200);
     expect([w.allSaid(), w.alerts]).toEqual([[], []]);
     await w.until("13:01");
-    expect(titles()).toEqual(["New in Gmail: 200"]);
+    expect(titles()).toEqual(["New in your Gmail"]);
     expect(w.small("mailer-main")).toContain("and 190 more");
     expect([w.alerts.length, w.saved().items.length]).toEqual([1, 0]);
   });
@@ -163,7 +163,7 @@ describe("the day's limits", () => {
     w.watcher();
     for (const subject of list(200)) w.arrive(subject);
     await w.seconds(10);
-    expect(titles()).toEqual(Array.from({ length: 20 }, () => "Needs you now in Gmail: 10"));
+    expect(titles()).toEqual(Array.from({ length: 20 }, () => "In your Gmail, this can't wait until morning"));
     expect([w.count("decide"), w.count("write"), w.saved().items.length]).toEqual([20, 0, 0]);
   });
 });
@@ -202,7 +202,7 @@ describe("what a stranger wrote", () => {
     w.arrive("", { from: "bo@x.com" });
     await w.seconds(10);
     const [head, first, ...others] = w.said("mailer-main")[0]!.split("\n\n");
-    expect(head).toBe("Needs you now in Gmail: 4");
+    expect(head).toBe("In your Gmail, this can't wait until morning");
     expect(first).toMatch(/^Dana: Long x+…$/);
     expect(first!.length).toBeLessThanOrEqual("Dana: ".length + 120);
     expect(others).toEqual(["Bank", "Shop", "bo@x.com"]);
@@ -216,7 +216,7 @@ describe("what a stranger wrote", () => {
     await w.seconds(10);
     expect(JSON.stringify(w.saved().items)).not.toMatch(/Private words|482913/);
     await w.until("13:00");
-    expect(w.said("mailer-main")).toEqual(["New in Gmail: 1\n\nDana"]);
+    expect(w.said("mailer-main")).toEqual(["New in your Gmail\n\nDana"]);
   });
 
   it("a list of more than three leaves out what the person answered, and those left are then written one by one", async () => {
