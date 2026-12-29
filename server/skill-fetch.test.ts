@@ -439,8 +439,7 @@ describe("skill import budget", () => {
       }));
     }) as typeof fetch;
     expect(await fetchSkillFromSource("a/b", fetcher)).toEqual({ error: expect.stringContaining("size limit") });
-    // Once ahead, at the size its listing gives, and once on its own.
-    expect(cancelled).toHaveBeenCalledTimes(2);
+    expect(cancelled).toHaveBeenCalledOnce();
   });
 
   it("refuses a SKILL.md over its own limit without downloading it", async () => {

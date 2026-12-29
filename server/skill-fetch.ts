@@ -27,8 +27,6 @@ interface Shortcut {
 }
 /** GitHub lists up to 100,000 entries at once. */
 const WHOLE_LISTING: Shortcut = { bytes: 32 * 1_048_576, answerMs: 5_000, ms: 10_000 };
-/** One file. Its bytes are the size its listing gives. */
-const FILE = { answerMs: 10_000, ms: IMPORT_LIMITS.ms };
 const PACK: Shortcut = { bytes: 32 * 1_048_576, answerMs: 5_000, ms: 15_000 };
 /** A pack holds the whole repository, so it pays only for enough files and not too much beside them. */
 const PACK_WORTH = { files: 24, repositoryBytes: 32 * 1_048_576, repositoryBytesPerFile: 64 * 1024 };
@@ -43,10 +41,14 @@ type ImportFetch = typeof fetch & {
   apiRequestsLeft: () => number;
   /** What `use` makes of the answer, or null for the caller to go the long way. */
   shortcut<T>(url: string, limit: Shortcut, init: RequestInit, use: (chunks: AsyncIterable<Uint8Array>) => Promise<T>): Promise<T | null>;
+  /** Downloads before their turn: against what is really sent, and not yet against the import's own count. */
+  ahead: typeof fetch;
   /** Downloads and bytes this import may still use. */
   room: () => { downloads: number; bytes: number };
-  /** Counts a file that came through a shortcut as the download it replaces. */
+  /** Counts a file that is here already as the download it replaces. */
   countReady(bytes: number): void;
+  /** Stops whatever is still on its way. */
+  end(): void;
 };
 class GitHubApiError extends Error {}
 
@@ -95,6 +97,20 @@ async function whole(chunks: AsyncIterable<Uint8Array>): Promise<Buffer<ArrayBuf
   return Buffer.concat(all);
 }
 
+interface ImportCount { downloads: number; bytes: number; download(): void; read(bytes: number): void }
+
+const importCount = (): ImportCount => ({
+  downloads: 0,
+  bytes: 0,
+  download() {
+    if (++this.downloads > IMPORT_LIMITS.downloads) throw new ImportBudgetError(TOO_MANY_REQUESTS);
+  },
+  read(bytes) {
+    this.bytes += bytes;
+    if (this.bytes > IMPORT_LIMITS.bytes) throw new ImportBudgetError(TOO_MANY_BYTES);
+  },
+});
+
 // One budget for the whole import, enforced while reading the stream.
 function boundedImportFetch(
   fetcher: typeof fetch,
@@ -102,12 +118,12 @@ function boundedImportFetch(
   authorization: () => Promise<SkillImportSignIn> = () => skillImportToken(),
 ): ImportFetch {
   let apiRequests = 0;
-  let downloads = 0;
-  let bytes = 0;
+  const inOrder = importCount(), sent = importCount();
   let reported = false;
   let credential: Promise<SkillImportSignIn> | undefined;
   const timeout = AbortSignal.timeout(IMPORT_LIMITS.ms + WHOLE_LISTING.ms + PACK.ms);
-  const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
+  const ended = new AbortController();
+  const signal = AbortSignal.any([timeout, ended.signal, ...(cancel ? [cancel] : [])]);
   // `gh auth token` starts a process; a null answer stays null for this import.
   const credentialOnce = (): Promise<SkillImportSignIn> => {
     if (credential) return credential;
@@ -123,13 +139,6 @@ function boundedImportFetch(
       signal.addEventListener("abort", abort, { once: true });
       lookup.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
     }));
-  };
-  const countDownload = () => {
-    if (++downloads > IMPORT_LIMITS.downloads) throw new ImportBudgetError(TOO_MANY_REQUESTS);
-  };
-  const countBytes = (more: number) => {
-    bytes += more;
-    if (bytes > IMPORT_LIMITS.bytes) throw new ImportBudgetError(TOO_MANY_BYTES);
   };
   const send = async (input: Parameters<typeof fetch>[0], init: RequestInit | undefined, until: AbortSignal, counted = true): Promise<Response> => {
     const api = isGitHubApiRequest(input);
@@ -181,14 +190,14 @@ function boundedImportFetch(
       await reader.cancel().catch(() => {});
     }
   }
-  const bounded: typeof fetch = async (input, init) => {
+  const reading = (counts: ImportCount[]): typeof fetch => async (input, init) => {
     const api = isGitHubApiRequest(input);
-    if (!api) countDownload();
+    if (!api) for (const count of counts) count.download();
     const response = await send(input, init, signal);
     if (!response.ok || !response.body) return response;
     const content = await whole(chunksOf(response.body, (chunk, size) => {
       if (size > (api ? LISTING_MAX_BYTES : SKILL_FOLDER_LIMITS.fileBytes)) throw new ImportLimitError(TOO_MANY_BYTES);
-      countBytes(chunk);
+      for (const count of counts) count.read(chunk);
     }));
     return new Response(content, { status: response.status, headers: response.headers });
   };
@@ -211,10 +220,16 @@ function boundedImportFetch(
   };
   const countReady = (size: number) => {
     signal.throwIfAborted();
-    countDownload();
-    countBytes(size);
+    inOrder.download();
+    inOrder.read(size);
   };
-  return Object.assign(bounded, { apiRequestsLeft: () => IMPORT_LIMITS.apiRequests - apiRequests, shortcut, countReady, room: () => ({ downloads: IMPORT_LIMITS.downloads - downloads, bytes: IMPORT_LIMITS.bytes - bytes }) });
+  const room = () => ({
+    downloads: IMPORT_LIMITS.downloads - Math.max(inOrder.downloads, sent.downloads),
+    bytes: IMPORT_LIMITS.bytes - Math.max(inOrder.bytes, sent.bytes),
+  });
+  return Object.assign(reading([inOrder, sent]), {
+    apiRequestsLeft: () => IMPORT_LIMITS.apiRequests - apiRequests, shortcut, ahead: reading([sent]), room, countReady, end: () => ended.abort(),
+  });
 }
 
 export interface FetchedSkill {
@@ -390,8 +405,8 @@ interface Snapshot {
   whole?: WholeListing;
   /** What `folderTree` gave for a folder. */
   below: Map<string, TreeEntry[]>;
-  /** Files that came in before their skill is put together, by repository path. */
-  ready: Map<string, Buffer>;
+  /** Files that are here, or on their way, before their skill is put together, by repository path. */
+  ready: Map<string, Buffer | Promise<Buffer>>;
 }
 
 async function listDir(snapshot: Snapshot, path: string, fetcher: typeof fetch): Promise<ContentEntry[]> {
@@ -420,11 +435,27 @@ function assertPinnedRawUrl(url: string): void {
   }
 }
 
+class DownloadError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`download failed (${status})`);
+    this.status = status;
+  }
+}
+
+/** A broken connection or a server's own fault. Not a refusal, a timeout, or a file that is too big. */
+function mayPassNextTime(error: unknown): boolean {
+  if (error instanceof DownloadError) return error.status >= 500;
+  const cause = error instanceof TypeError ? error.cause : undefined;
+  const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
+  return typeof code === "string" && !code.includes("TIMEOUT");
+}
+
 async function fetchBytes(url: string, fetcher: typeof fetch): Promise<Buffer> {
   assertPinnedRawUrl(url);
   // The raw host never redirects: error rather than follow one to an arbitrary host.
   const response = await fetcher(url, DOWNLOAD);
-  if (!response.ok) throw new Error(`download failed (${response.status})`);
+  if (!response.ok) throw new DownloadError(response.status);
   return Buffer.from(await response.arrayBuffer());
 }
 
@@ -530,8 +561,7 @@ async function readFolderTree(snapshot: Snapshot, dir: string, fetcher: typeof f
 
 type WantedFiles = Map<string, { sha: string; size: number }>;
 
-/** Reads the files of `dirs` before the skills are put together from them. What does not come in here is downloaded, and
- * reported, when its skill needs it. The sign-in is never sent to either host. */
+/** Has the files of `dirs` come in before the skills are put together from them. The sign-in is never sent to either host. */
 async function readAhead(snapshot: Snapshot, dirs: string[], fetcher: ImportFetch): Promise<void> {
   const wanted: WantedFiles = new Map(), fitting: WantedFiles = new Map();
   const room = fetcher.room();
@@ -547,7 +577,7 @@ async function readAhead(snapshot: Snapshot, dirs: string[], fetcher: ImportFetc
     }
   }
   await readPack(snapshot, wanted, fetcher);
-  await readSingly(snapshot, fitting, fetcher);
+  startDownloads(snapshot, fitting, fetcher);
 }
 
 /** All `wanted` files in one download, when that beats asking for each. */
@@ -561,17 +591,43 @@ async function readPack(snapshot: Snapshot, wanted: WantedFiles, fetcher: Import
   snapshot.ready = await fetcher.shortcut(url, PACK, DOWNLOAD, (chunks) => filesInPack(chunks, wanted, limits)) ?? snapshot.ready;
 }
 
-/** The `wanted` files that are not here yet, from one queue. The first that fails ends it. */
-async function readSingly(snapshot: Snapshot, wanted: WantedFiles, fetcher: ImportFetch): Promise<void> {
-  const queue = [...wanted].filter(([path]) => !snapshot.ready.has(path)).reverse();
-  await Promise.all(Array.from({ length: PARALLEL_AHEAD }, async () => {
-    for (let next = queue.pop(); next; next = queue.pop()) {
-      const [path, { sha, size }] = next;
-      const content = await fetcher.shortcut(rawUrl(snapshot, path), { ...FILE, bytes: size }, DOWNLOAD, whole);
-      if (content && gitBlobSha(content) === sha) snapshot.ready.set(path, content);
-      else queue.length = 0;
+/** Downloads the `wanted` files that are not here yet from one queue, in order. A failure is reported when its skill needs the
+ * file, and nothing after it is asked for. */
+function startDownloads(snapshot: Snapshot, wanted: WantedFiles, fetcher: ImportFetch): void {
+  // While nothing has come in GitHub may be down, and a second try would only delay saying so.
+  let someCame = false;
+  let failed: { error: unknown } | undefined;
+  const download = async (url: string): Promise<Buffer> => {
+    try {
+      return await fetchBytes(url, fetcher.ahead);
+    } catch (error) {
+      if (!someCame || !mayPassNextTime(error)) throw error;
+      return fetchBytes(url, fetcher.ahead);
     }
-  }));
+  };
+  const jobs: Array<() => Promise<void>> = [];
+  for (const path of wanted.keys()) {
+    if (snapshot.ready.has(path)) continue;
+    const file = new Promise<Buffer>((resolve, reject) => {
+      jobs.push(async () => {
+        try {
+          if (failed) throw failed.error;
+          resolve(await download(rawUrl(snapshot, path)));
+          someCame = true;
+        } catch (error) {
+          failed ??= { error };
+          reject(error);
+        }
+      });
+    });
+    file.catch(() => {});
+    snapshot.ready.set(path, file);
+  }
+  for (let lane = 0; lane < PARALLEL_AHEAD; lane++) {
+    void (async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) await job();
+    })();
+  }
 }
 
 const DOWNLOAD: RequestInit = { headers: { "user-agent": USER_AGENT }, redirect: "error" };
@@ -592,12 +648,9 @@ async function fetchSkillFolder(target: Target, snapshot: Snapshot, dir: string,
   for (let i = 0; i < take.length; i += PARALLEL_DOWNLOADS) {
     const batch = await Promise.all(take.slice(i, i + PARALLEL_DOWNLOADS).map(async (entry) => {
       const path = inRepository(dir, entry.path);
-      const ready = snapshot.ready.get(path);
-      if (ready) {
-        fetcher.countReady(ready.length);
-        return { path: entry.path, content: ready, executable: Boolean(entry.executable) };
-      }
-      const content = await fetchBytes(rawUrl(snapshot, path), fetcher);
+      const ready = await snapshot.ready.get(path);
+      if (ready) fetcher.countReady(ready.length);
+      const content = ready ?? await fetchBytes(rawUrl(snapshot, path), fetcher);
       // Security: every file is the one the commit's tree names, so the recorded commit is what came in.
       if (gitBlobSha(content) !== entry.sha) throw new Error(`${entry.path} does not match commit ${snapshot.commit.slice(0, 7)} — try the import again`);
       return { path: entry.path, content, executable: Boolean(entry.executable) };
@@ -659,6 +712,8 @@ export async function fetchSkillFromSource(
       } catch {}
     }
     return { error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    bounded.end();
   }
 }
 

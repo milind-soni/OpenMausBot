@@ -30,14 +30,24 @@ async function imported(repo: Repo, { source = "a/b", answer = () => undefined, 
     downloads++;
     most = Math.max(most, ++now);
     try {
-      await new Promise((resolve) => setTimeout(resolve, (asked.size * 7) % 5));
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, (asked.size * 7) % 5);
+        init!.signal!.addEventListener("abort", () => { clearTimeout(timer); reject(init!.signal!.reason as Error); }, { once: true });
+      });
       return answer(path, nth) ?? await github.fetch(input, init);
     } finally { now--; }
   }) as typeof fetch;
   const result = await fetchSkillFromSource(source, fetcher, cancel, async () => ({ token: null }));
+  const atEnd = downloads;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const running = now;
+  await new Promise((resolve) => setTimeout(resolve, 15));
   const skills = "skills" in result ? result.skills.map((skill) => ({ name: skill.source.split("/").at(-1), files: skill.files.map((file) => file.path) })) : [];
-  return { result, skills, asked, most, downloads };
+  return { result, skills, asked, most, downloads, after: { running, started: downloads - atEnd } };
 }
+
+const refused = (status: number) => () => new Response("", { status });
+const broken = (code: string) => () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket"), { code }) }); };
 
 describe("files that come one by one", () => {
   it.each([["with the whole listing", false], ["folder by folder", true]])("come sixteen at once and stay in order, %s", async (_name, truncated) => {
@@ -53,35 +63,68 @@ describe("files that come one by one", () => {
     expect([skills.length, skills[0]!.files.length, most]).toEqual([1, 40, 16]);
   });
 
-  it("are asked for once more when one fails, and only what still fails ends the import", async () => {
-    const repo = { ...collection(6, 6), ...BESIDE }, broken = "skills/skill-02/ref-01.md";
-    const passing = await imported(repo, { answer: (path, nth) => path === broken && nth === 0 ? new Response("", { status: 502 }) : undefined });
-    expect(passing.skills).toHaveLength(6);
-    const changed = await imported(repo, { answer: (path, nth) => path === broken && nth === 0 ? new Response("else") : undefined });
-    expect(changed.skills).toHaveLength(6);
-    const failing = await imported(repo, { answer: (path) => path === broken ? new Response("", { status: 502 }) : undefined });
-    expect(failing.result).toEqual({ error: "download failed (502)" });
-    expect(failing.downloads).toBeLessThan(40);
+  const FILE = "skills/skill-05/ref-01.md";
+  it.each<[string, () => Response]>([
+    ["a server's own fault", refused(502)],
+    ["a reset connection", broken("ECONNRESET")],
+    ["a connection closed halfway", broken("UND_ERR_SOCKET")],
+  ])("are asked for a second time after %s, and never a third", async (_name, fail) => {
+    const repo = { ...collection(8, 6), ...BESIDE };
+    const once = await imported(repo, { answer: (path, nth) => path === FILE && nth === 0 ? fail() : undefined });
+    expect([once.skills.length, once.asked.get(FILE), once.downloads]).toEqual([8, 2, 49]);
+    const always = await imported(repo, { answer: (path) => path === FILE ? fail() : undefined });
+    expect(always.result).toHaveProperty("error");
+    expect(always.asked.get(FILE)).toBe(2);
+    expect(always.after).toEqual({ running: 0, started: 0 });
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["404", refused(404), "download failed (404)"],
+    ["403", refused(403), "download failed (403)"],
+    ["429", refused(429), "download failed (429)"],
+    ["a redirect", () => { throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") }); }, "fetch failed"],
+    ["a connection that times out", broken("UND_ERR_CONNECT_TIMEOUT"), "fetch failed"],
+    ["a file past its limit", () => new Response(new Uint8Array(3 * 1_048_576)), "size limit"],
+    ["a file that isn't the commit's", () => new Response("else"), "does not match commit"],
+  ])("are asked for once after %s", async (_name, fail, message) => {
+    const { result, asked, after } = await imported({ ...collection(8, 6), ...BESIDE }, { answer: (path) => path === FILE ? fail() : undefined });
+    expect(result).toEqual({ error: expect.stringContaining(message) });
+    expect(asked.get(FILE)).toBe(1);
+    expect(after).toEqual({ running: 0, started: 0 });
+  });
+
+  it.each<[string, () => Response]>([["answers 503", refused(503)], ["breaks every connection", broken("ECONNRESET")]])("are asked for once when GitHub %s", async (_name, fail) => {
+    const { result, asked, downloads } = await imported({ ...collection(12, 10), ...BESIDE }, { answer: fail });
+    expect(result).toHaveProperty("error");
+    expect(Math.max(...asked.values())).toBe(1);
+    expect(downloads).toBeLessThanOrEqual(16);
   });
 
   it("stop when the import is cancelled", async () => {
     const cancel = new AbortController();
-    let after = 0;
-    const { result } = await imported({ ...collection(12, 10), ...BESIDE }, { cancel: cancel.signal, answer: (path) => {
-      if (cancel.signal.aborted) after++;
+    const { result, after, downloads } = await imported({ ...collection(12, 10), ...BESIDE }, { cancel: cancel.signal, answer: (path) => {
       if (path.includes("skill-02")) cancel.abort(new Error("cancelled"));
       return undefined;
     } });
     expect(result).toEqual({ error: "cancelled" });
-    expect(after).toBeLessThan(16);
+    expect(downloads).toBeLessThan(60);
+    expect(after).toEqual({ running: 0, started: 0 });
   });
 
   it.each<[string, Repo, number]>([
     ["downloads", collection(40, 30), 33],
     ["bytes", collection(10, 9, (i, j) => Buffer.alloc(1_000_000, `${i}${j}`)), 8],
   ])("keep the skills that were complete when the %s run out", async (_name, repo, complete) => {
-    const { skills, downloads } = await imported({ ...repo, ...BESIDE });
+    const { skills, downloads, after } = await imported({ ...repo, ...BESIDE });
     expect(skills.map((skill) => skill.name)).toEqual(Array.from({ length: complete }, (_, i) => name(i)));
     expect(downloads).toBeLessThanOrEqual(1_000);
+    expect(after).toEqual({ running: 0, started: 0 });
+  });
+
+  it("never go past the limit on downloads with second tries", async () => {
+    const { skills, downloads } = await imported({ ...collection(40, 25), ...BESIDE }, { answer: (path, nth) => path.endsWith("ref-10.md") && nth === 0 ? refused(502)() : undefined });
+    expect(downloads).toBe(1_000);
+    expect(skills.length).toBeGreaterThan(30);
+    expect(skills.every((skill) => skill.files.length === 25)).toBe(true);
   });
 });
