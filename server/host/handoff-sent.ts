@@ -1,6 +1,7 @@
 import { isServerLine, serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
 import { refusalReason, type RosterMember } from "../peer-roster.ts";
+import { stoppedByPerson } from "./finished-work.ts";
 
 export const WAIT_CARD_CLOSED_REASON = "The card it waited on was replaced or closed";
 
@@ -20,7 +21,7 @@ export function outsideRoomNote(room: AddressedRoom | undefined, via: SentVia): 
 }
 
 /** `language`: the sender's conversation's, where the row is shown. */
-export function sentRow(input: { sender: Who; recipient: Who; threadId: string; title?: string; reason?: string; doneWhen?: string; room?: AddressedRoom; via: SentVia; turnId?: string;
+export function sentRow(input: { sender: Who; recipient: Who; threadId: string; title?: string; reason?: string; doneWhen?: string; room?: AddressedRoom; via: SentVia; turnId?: string; requestMessageId?: string;
   language?: string; /** The files passed with it, shown as chips. */ attachments?: Message["attachments"] }): Omit<Message, "id" | "at"> {
   const { sender, recipient, threadId, room, via, language } = input;
   const outside = room && via === "direct" ? room : undefined;
@@ -37,6 +38,7 @@ export function sentRow(input: { sender: Who; recipient: Who; threadId: string; 
       ok: true, ...(input.reason ? { output: input.reason } : {}),
     },
     ...(input.doneWhen ? { doneWhen: input.doneWhen } : {}),
+    ...(via === "direct" && !room && input.turnId && input.requestMessageId ? { requestMessageId: input.requestMessageId } : {}),
     ...(room && via === "room" ? {} : { spawn: input.turnId ? { turnId: input.turnId } : {} }),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(outside ? { sentDirectly: { name: recipient.name, ...(outside.here ? {} : { room: outside.name }) } } : {}),
@@ -57,7 +59,7 @@ export function refusedRow(language: string | undefined, sender: Who & RosterMem
 }
 
 /** The row a requester's conversation shows when a teammate's work comes back, in that conversation's language. */
-export function teammateResultRow(language: string | undefined, child: { status: string; result: string; groupId?: string }, botName: string | undefined,
+export function teammateResultRow(language: string | undefined, child: { status: string; result: string; groupId?: string; outcome?: string; outcomeDetail?: string }, botName: string | undefined,
   problem: string | null | undefined, roomName: string | undefined): string {
   if (problem) return serverLine(language, "server.teammates.resultWithheld", { problem });
   const bot = botName ?? serverLine(language, "server.teammates.teammate");
@@ -65,6 +67,7 @@ export function teammateResultRow(language: string | undefined, child: { status:
     return child.groupId ? serverLine(language, "server.teammates.repliedInRoom", { bot, room: roomName || serverLine(language, "server.teammates.room") })
       : serverLine(language, "server.teammates.replied", { bot });
   }
+  if (stoppedByPerson(child)) return serverLine(language, "server.teammates.stopped", { bot });
   const key = child.status === "failed" ? "server.teammates.failed" : child.status === "cancelled" ? "server.teammates.cancelled" : "server.teammates.other";
   const detail = child.status === "cancelled" && isServerLine("server.teammates.waitCardClosed", child.result)
     ? serverLine(language, "server.teammates.waitCardClosed") : child.result;

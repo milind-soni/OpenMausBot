@@ -6,12 +6,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { extractReplayImages, extractTurnImages, REPLAYED_IMAGE_NOTE } from "../../turn-images.ts";
 import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { GrokAgentDriver, grokAcceptsUnadvertisedImages } from "./grok.ts";
+import { flushNativeLog } from "../native.ts";
 import { KimiAgentDriver } from "./kimi.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
@@ -78,6 +80,47 @@ describe("Grok CLI turns (fake CLI)", () => {
     expect(argv).toContain("--permission-mode");
   });
 
+  it.each([
+    ["1.0.13", false, true],
+    ["1.0.13", true, false],
+    ["1.0.25", false, true],
+  ] as const)("handles history images on Grok %s with a new image: %s", async (version, attach, ok) => {
+    const dump = join(scratch, "handoff.json");
+    process.env.FAKE_ACP_DUMP = dump;
+    process.env.FAKE_ACP_DUMP_PROMPT = "1";
+    process.env.FAKE_ACP_GROK_VERSION = version;
+    const path = join(scratch, "123e4567-e89b-42d3-a456-426614174000.png");
+    writeFileSync(path, "test image");
+    const tag = `<attached-image path="${path}" name="old.png" />`;
+    const options = { attachmentsDir: scratch };
+    const current = extractTurnImages(attach ? `continue\n\n${tag}` : "continue", options);
+    const replay = extractReplayImages([{ role: "user", text: `earlier\n\n${tag}` }], current.images, options);
+    expect(replay.images).toHaveLength(1);
+    expect(current.images).toHaveLength(attach ? 1 : 0);
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "t-grok-history", text: `${replay.transcript[0]!.text}\n${current.text}`, images: [...replay.images, ...current.images],
+    });
+    const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(done).toMatchObject({ ok });
+    if (!ok) {
+      expect(recorder.events.find((event) => event.type === "runtime.error")?.message).toContain("does not advertise ACP image input");
+      expect(existsSync(`${dump}.prompt.json`)).toBe(false);
+      return;
+    }
+    const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+    expect(prompt[0].text).toContain("continue");
+    expect(prompt[0].text).toContain("earlier");
+    if (version === "1.0.13") {
+      expect(prompt[0].text).not.toContain(REPLAYED_IMAGE_NOTE);
+      expect(prompt[0].text).toContain('name="old.png"');
+      expect(prompt).not.toContainEqual(expect.objectContaining({ type: "image" }));
+    } else {
+      expect(prompt[0].text).toContain(REPLAYED_IMAGE_NOTE);
+      expect(prompt).toContainEqual(expect.objectContaining({ type: "image" }));
+    }
+  });
+
   it("sends native images on Grok's verified runtime even with the false capability", async () => {
     const dump = join(scratch, "grok-image.json");
     const imagePath = join(scratch, "grok.png");
@@ -94,6 +137,7 @@ describe("Grok CLI turns (fake CLI)", () => {
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
     expect(done).toMatchObject({ ok: true });
     expect(JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"))).toContainEqual({ type: "image", data: bytes.toString("base64"), mimeType: "image/png" });
+    await flushNativeLog("t-grok-image");
     expect(readFileSync(join(NATIVE_DIR, "t-grok-image.ndjson"), "utf8")).not.toContain(bytes.toString("base64"));
   });
 
@@ -275,6 +319,7 @@ describe("Grok CLI turns (fake CLI)", () => {
           "agent", "-m", model, "--reasoning-effort", "high", "stdio",
         ]);
         const sessionMethod = resumeCursor ? "session/load" : "session/new";
+        await flushNativeLog(threadId);
         const sent = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")
           .trim().split("\n").map((line) => JSON.parse(line))
           .find((entry) => entry.dir === "out" && entry.msg.method === sessionMethod);

@@ -233,6 +233,8 @@ export interface MemoryWriteResult {
   hash: string;
 }
 
+export const overSizeLimit = (text: string) => Buffer.byteLength(text, "utf8") > MEMORY_FILE_MAX_BYTES;
+
 /** Atomic, 0600 and redacted; `expectedHash` refuses (409) a save over a write the caller has not seen. */
 export function writeMemoryDoc(
   botId: string,
@@ -246,13 +248,6 @@ export function writeMemoryDoc(
   const absolute = resolveMemoryPath(botId, path);
   const after = redactSecretsInText(text, botId);
   const bytes = Buffer.byteLength(after, "utf8");
-  if (bytes > MEMORY_FILE_MAX_BYTES) {
-    throw new MemoryStoreError(
-      "too-large",
-      413,
-      `memory files are capped at ${Math.round(MEMORY_FILE_MAX_BYTES / 1024)}KB — move longer notes into memory/<topic>.md files`,
-    );
-  }
   const current = readMemoryDoc(botId, path);
   if (opts.expectedHash !== undefined && opts.expectedHash !== current.hash) {
     throw new MemoryStoreError(
@@ -260,6 +255,14 @@ export function writeMemoryDoc(
       409,
       "this file changed since you opened it — reload to see the new version, or save again to overwrite it",
       { currentHash: current.hash, current: current.text },
+    );
+  }
+  const trimsLog = ref.kind === "log" && bytes < Buffer.byteLength(current.text, "utf8");
+  if (bytes > MEMORY_FILE_MAX_BYTES && !trimsLog) {
+    throw new MemoryStoreError(
+      "too-large",
+      413,
+      `memory files are capped at ${Math.round(MEMORY_FILE_MAX_BYTES / 1024)}KB — move longer notes into memory/<topic>.md files`,
     );
   }
   writeFileAtomic(absolute, after, { mode: 0o600 });

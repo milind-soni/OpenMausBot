@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { collisionFreeDownloadPath, defaultSaveName, htmlCopyName, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
+import { collisionFreeDownloadPath, defaultSaveName, DOWNLOAD_RESUME_TRIES, htmlCopyName, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
 
 // Creating a symlink on Windows needs elevation or developer mode.
 const canSymlink = (() => {
@@ -162,6 +162,35 @@ describe("attachment download destination", () => {
     }
     assert.deepEqual(revealed, ["/downloads/report-completed.txt"]);
   });
+
+  it("asks a download that was cut to go on, while its server can send the rest and it gets further", () => {
+    const item = new EventEmitter(), timers = [];
+    let state = "interrupted", resumable = true, received = 100, resumed = 0;
+    Object.assign(item, { getSavePath: () => "/downloads/backup.ombbackup", getState: () => state, canResume: () => resumable, getReceivedBytes: () => received, getTotalBytes: () => 400, resume: () => { resumed++; } });
+    const revealed = [], shown = [];
+    revealDownloadWhenDone(item, (filePath) => revealed.push(filePath), { later: (run) => timers.push(run), progress: (part) => shown.push(part) });
+    const cut = () => { item.emit("updated", {}, "interrupted"); item.emit("updated", {}, "interrupted"); for (const run of timers.splice(0)) run(); };
+    item.emit("updated", {}, "progressing");
+    cut();
+    assert.equal(resumed, 1, "once for one cut, however often it is told");
+    // No byte more between cuts: asked a set number of times, then left.
+    for (let again = 0; again < DOWNLOAD_RESUME_TRIES + 5; again++) cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES);
+    // It got further: asked again.
+    received = 200;
+    cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES + 1);
+    // A server that can't send the rest, or a download no longer cut when its turn comes, is left alone.
+    received = 300; resumable = false;
+    cut();
+    resumable = true; state = "progressing"; received = 400;
+    cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES + 1);
+    item.emit("updated", {}, "progressing");
+    item.emit("done", {}, "completed");
+    assert.deepEqual(revealed, ["/downloads/backup.ombbackup"]);
+    assert.deepEqual(shown, [0.25, 1, -1], "how far it is while it comes, then cleared");
+  });
 });
 
 describe("save-file source handles", () => {
@@ -171,6 +200,84 @@ describe("save-file source handles", () => {
     await withSavableFile(source, { home }, ({ copyTo }) => copyTo(destination));
     assert.equal(fs.readFileSync(destination, "utf8"), "docx");
     fs.rmSync(destination);
+  });
+
+  it("leaves the source intact when the destination is the source itself or a hard link to it", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "self-copy.txt");
+    const hardLink = path.join(home, "self-copy-hard-link.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      fs.linkSync(source, hardLink);
+      await withSavableFile(source, { home }, async ({ copyTo }) => {
+        await copyTo(source);
+        await copyTo(hardLink);
+      });
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+      assert.equal(fs.readFileSync(hardLink, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(hardLink, { force: true });
+    }
+  });
+
+  it("leaves the source intact when the destination is a link to it", { skip: !canSymlink }, async () => {
+    const source = path.join(botHome, "workspaces", "bot", "linked-copy.txt");
+    const link = path.join(home, "linked-copy-link.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      fs.symlinkSync(source, link);
+      await withSavableFile(source, { home }, ({ copyTo }) => copyTo(link));
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(link, { force: true });
+    }
+  });
+
+  it("replaces a longer file already at the destination, and creates one that is not there", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "overwrite-source.txt");
+    const existing = path.join(home, "overwrite-existing.txt");
+    const fresh = path.join(home, "overwrite-fresh.txt");
+    fs.writeFileSync(source, "short");
+    fs.writeFileSync(existing, "a much longer file that was there before");
+    try {
+      await withSavableFile(source, { home }, async ({ copyTo }) => {
+        await copyTo(existing);
+        await copyTo(fresh);
+      });
+      assert.equal(fs.readFileSync(existing, "utf8"), "short");
+      assert.equal(fs.readFileSync(fresh, "utf8"), "short");
+    } finally {
+      fs.rmSync(source, { force: true });
+      fs.rmSync(existing, { force: true });
+      fs.rmSync(fresh, { force: true });
+    }
+  });
+
+  it("fails when the destination folder is not there, leaving the source intact", async () => {
+    const source = path.join(botHome, "workspaces", "bot", "no-folder-source.txt");
+    fs.writeFileSync(source, "bot output");
+    try {
+      await assert.rejects(
+        withSavableFile(source, { home }, ({ copyTo }) => copyTo(path.join(home, "no-such-folder", "copy.txt"))),
+        { code: "ENOENT" },
+      );
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.rmSync(source, { force: true });
+    }
+  });
+
+  it("leaves a read-only source intact when it is saved onto itself", { skip: process.platform === "win32" }, async () => {
+    const source = path.join(botHome, "workspaces", "bot", "read-only-copy.txt");
+    fs.writeFileSync(source, "bot output", { mode: 0o444 });
+    try {
+      await withSavableFile(source, { home }, ({ copyTo }) => copyTo(source));
+      assert.equal(fs.readFileSync(source, "utf8"), "bot output");
+    } finally {
+      fs.chmodSync(source, 0o644);
+      fs.rmSync(source, { force: true });
+    }
   });
 
   it("does not follow a symlink swap after the source is opened", { skip: !canSymlink || process.platform === "win32" }, async () => {

@@ -65,6 +65,23 @@
     },
     "botDecide": {
       "note": "A bot's own decide tool. 1-8 questions; ids and option keys match `limits.botDecide.id`; instructions 1-1000 characters; option meanings and levels 1-300; state a non-empty string or any JSON object/array. Counted per machine per day."
+    },
+    "meetingRouting": {
+      "answer": "Who in this live voice meeting should answer `new_line`? A short follow-up such as \"okay, go ahead\", \"why?\" or \"and then?\" is for whoever spoke last. A line about a subject is for the teammate whose role covers it, even when someone else spoke last. Choose __nobody__ only when the line has no subject and is not a follow-up.",
+      "several": "Does `new_line` clearly ask more than one teammate to answer or act?",
+      "first": "Which teammate's role covers the FIRST part of new_line, before 'and'? Choose __nobody__ if unclear.",
+      "last": "Which teammate's role covers the SECOND part of new_line, after 'and'? Choose __nobody__ if it is only a continuation or unclear.",
+      "stateKeys": [
+        "room",
+        "person",
+        "teammates",
+        "recent_lines",
+        "new_line"
+      ],
+      "optionalStateKeys": [
+        "recent_lines"
+      ],
+      "note": "Two questions, or four when new_line has exactly one \"and\". The person is always \"Host\"."
     }
   },
   "cases": [
@@ -137,6 +154,190 @@
               "theo": "Theo, Frontend Engineer bot.",
               "__everyone__": "Several members: the message explicitly needs answers or work from more than one member of the room, for example it asks everyone or asks each member for their part."
             }
+          }
+        }
+      }
+    },
+    {
+      "name": "a meeting line",
+      "seam": "meetingRouting",
+      "accepts": true,
+      "body": {
+        "state": {
+          "room": "Launch",
+          "person": "Host",
+          "teammates": [
+            "Maya",
+            "Theo"
+          ],
+          "recent_lines": [
+            {
+              "from": "Maya",
+              "text": "The footer is ready."
+            }
+          ],
+          "new_line": {
+            "from": "Host",
+            "text": "Where are we on the API?"
+          }
+        },
+        "model": "jev-latest",
+        "questions": {
+          "answer": {
+            "type": "choice",
+            "instructions": "Who in this live voice meeting should answer `new_line`? A short follow-up such as \"okay, go ahead\", \"why?\" or \"and then?\" is for whoever spoke last. A line about a subject is for the teammate whose role covers it, even when someone else spoke last. Choose __nobody__ only when the line has no subject and is not a follow-up.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said."
+            }
+          },
+          "several": {
+            "type": "noul",
+            "instructions": "Does `new_line` clearly ask more than one teammate to answer or act?"
+          }
+        }
+      }
+    },
+    {
+      "name": "a meeting line in two parts",
+      "seam": "meetingRouting",
+      "accepts": true,
+      "body": {
+        "state": {
+          "room": "Launch",
+          "person": "Host",
+          "teammates": [
+            "Maya",
+            "Theo"
+          ],
+          "recent_lines": [
+            {
+              "from": "Maya",
+              "text": "The footer is ready."
+            }
+          ],
+          "new_line": {
+            "from": "Host",
+            "text": "How is the design and when does the API ship?"
+          }
+        },
+        "model": "jev-latest",
+        "questions": {
+          "answer": {
+            "type": "choice",
+            "instructions": "Who in this live voice meeting should answer `new_line`? A short follow-up such as \"okay, go ahead\", \"why?\" or \"and then?\" is for whoever spoke last. A line about a subject is for the teammate whose role covers it, even when someone else spoke last. Choose __nobody__ only when the line has no subject and is not a follow-up.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said."
+            }
+          },
+          "several": {
+            "type": "noul",
+            "instructions": "Does `new_line` clearly ask more than one teammate to answer or act?"
+          },
+          "first": {
+            "type": "choice",
+            "instructions": "Which teammate's role covers the FIRST part of new_line, before 'and'? Choose __nobody__ if unclear.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said."
+            }
+          },
+          "last": {
+            "type": "choice",
+            "instructions": "Which teammate's role covers the SECOND part of new_line, after 'and'? Choose __nobody__ if it is only a continuation or unclear.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a meeting line offering everyone",
+      "seam": "meetingRouting",
+      "accepts": false,
+      "body": {
+        "state": {
+          "room": "Launch",
+          "person": "Host",
+          "teammates": [
+            "Maya",
+            "Theo"
+          ],
+          "recent_lines": [
+            {
+              "from": "Maya",
+              "text": "The footer is ready."
+            }
+          ],
+          "new_line": {
+            "from": "Host",
+            "text": "Where are we on the API?"
+          }
+        },
+        "model": "jev-latest",
+        "questions": {
+          "answer": {
+            "type": "choice",
+            "instructions": "Who in this live voice meeting should answer `new_line`? A short follow-up such as \"okay, go ahead\", \"why?\" or \"and then?\" is for whoever spoke last. A line about a subject is for the teammate whose role covers it, even when someone else spoke last. Choose __nobody__ only when the line has no subject and is not a follow-up.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said.",
+              "__everyone__": "Everyone."
+            }
+          },
+          "several": {
+            "type": "noul",
+            "instructions": "Does `new_line` clearly ask more than one teammate to answer or act?"
+          }
+        }
+      }
+    },
+    {
+      "name": "a meeting line with an unknown state key",
+      "seam": "meetingRouting",
+      "accepts": false,
+      "body": {
+        "state": {
+          "room": "Launch",
+          "person": "Host",
+          "teammates": [
+            "Maya",
+            "Theo"
+          ],
+          "recent_lines": [
+            {
+              "from": "Maya",
+              "text": "The footer is ready."
+            }
+          ],
+          "new_line": {
+            "from": "Host",
+            "text": "Where are we on the API?"
+          },
+          "email": "Alex"
+        },
+        "model": "jev-latest",
+        "questions": {
+          "answer": {
+            "type": "choice",
+            "instructions": "Who in this live voice meeting should answer `new_line`? A short follow-up such as \"okay, go ahead\", \"why?\" or \"and then?\" is for whoever spoke last. A line about a subject is for the teammate whose role covers it, even when someone else spoke last. Choose __nobody__ only when the line has no subject and is not a follow-up.",
+            "criteria": {
+              "maya": "Maya, Designer bot.",
+              "theo": "Theo, Engineer bot.",
+              "__nobody__": "Nobody in particular: the line has no subject and is not a follow-up to what was just said."
+            }
+          },
+          "several": {
+            "type": "noul",
+            "instructions": "Does `new_line` clearly ask more than one teammate to answer or act?"
           }
         }
       }

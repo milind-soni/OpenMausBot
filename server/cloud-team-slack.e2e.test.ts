@@ -263,6 +263,7 @@ it("a final report the Admin did not take is sent again until it does", async ()
 
 it("the bot is the one named, +Name ignoring case, or the member's default; the list is the bots they can chat with", async () => {
   const mine = await team.as(priyaSlack, "GET", "/api/slack/team/bots");
+  expect((await team.as(priyaSlack, "GET", "/api/slack/team/capabilities")).body).toEqual({ ...mine.body, chatVersion: 2 });
   expect(mine.status).toBe(200);
   const listed = mine.body.bots as { id: string; name: string; shared: boolean; avatarUrl?: string }[];
   const sharedOf = Object.fromEntries(listed.map((bot) => [bot.id, bot.shared]));

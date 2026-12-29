@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { defaultBotPerson } from "../shared/default-bot.ts";
 import { englishFollowup, type HelperFollowupFacts } from "../shared/helper-followup.ts";
+import { storedWords } from "./helper-words.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { BotRecord, Message } from "./store.ts";
 
@@ -52,9 +53,10 @@ export function followupFacts(
 /** The follow-up to append to `transcript`, or the one already there: a conversation gets one, under MausBot's intro. */
 export function helperFollowup(transcript: readonly Message[], facts: () => HelperFollowupFacts):
   { existing: Message } | { append: Omit<Message, "id" | "at"> } | null {
-  if (!transcript.some((message) => message.helperIntro)) return null;
+  const intro = transcript.find((message) => message.helperIntro);
+  if (!intro) return null;
   const existing = transcript.find((message) => message.helperFollowup);
   if (existing) return { existing };
   const found = facts();
-  return { append: { role: "bot", kind: "text", text: englishFollowup(found), helperFollowup: found } };
+  return { append: { role: "bot", kind: "text", text: storedWords(intro.helperWords)?.followup?.[found.ai] ?? englishFollowup(found), helperFollowup: found } };
 }

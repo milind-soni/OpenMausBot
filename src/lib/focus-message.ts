@@ -38,7 +38,8 @@ export async function loadThroughMessage(
 }
 
 export async function landOnSearchHit(
-  hit: SearchHit,
+  hit: Pick<SearchHit, "botId" | "groupId" | "threadId" | "messageId" | "onActivePath">
+    & Partial<SearchHit>,
   state: Pick<AppState, "bots" | "groups" | "transcriptGeneration">,
   dispatch: React.Dispatch<Action>,
   threadsShown: boolean,
@@ -74,7 +75,8 @@ export async function landOnSearchHit(
     type: "focusMessage",
     threadId: hit.threadId,
     messageId: hit.messageId,
-    matchText: hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength),
+    ...(hit.snippet !== undefined && hit.matchStart !== undefined && hit.matchLength !== undefined
+      ? { matchText: hit.snippet.slice(hit.matchStart, hit.matchStart + hit.matchLength) } : {}),
   });
 }
 
@@ -106,7 +108,8 @@ function matchRange(root: HTMLElement, text: string): Range | null {
   return null;
 }
 
-export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefObject<HTMLElement | null>) {
+/** `onStayed`: the message was reached without scrolling, so no scroll event follows. */
+export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefObject<HTMLElement | null>, onStayed?: () => void) {
   const focus = useStoreSelector((state) => state.focusMessage), dispatch = useStoreDispatch();
   useEffect(() => {
     if (!focus || focus.consumed || focus.threadId !== threadId || !ready) return;
@@ -127,8 +130,8 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
         return;
       }
       const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-      scrollToCenter(target, reducedMotion ? "auto" : "smooth");
-      target.classList.add(...FLASH_CLASSES);
+      const moves = scrollToCenter(target, reducedMotion ? "auto" : "smooth");
+      if (target.offsetHeight > 0) target.classList.add(...FLASH_CLASSES);
       // A reply split into bubbles and table cards has several text roots; a quoted reply's text is not the message's.
       const found = target.querySelectorAll<HTMLElement>(".chat-md, .chat-text");
       const textRoots: HTMLElement[] = [];
@@ -146,9 +149,11 @@ export function useFocusMessage(threadId: string, ready: boolean, rootRef?: RefO
           if (!scroller) return;
           const match = range.getBoundingClientRect();
           const viewport = scroller.getBoundingClientRect();
+          const before = scroller.scrollTop;
           scroller.scrollTop += match.top + match.height / 2 - viewport.top - viewport.height / 2;
+          if (!moves && scroller.scrollTop === before) onStayed?.();
         });
-      }
+      } else if (!moves) onStayed?.();
       // `consumed` is deliberately not a dependency, so this flash survives the bookkeeping update.
       dispatch({ type: "focusMessageConsumed", nonce: focus.nonce });
       flashTimer = setTimeout(() => target?.classList.remove(...FLASH_CLASSES), 1800);

@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { isMcpSkillSource } from "./mcp-skills.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { fetchSkillFromSource, type SkillImportSignIn } from "./skill-fetch.ts";
+import { learnSource } from "./skill-learn.ts";
+import { REVIEW_SOURCE } from "./skill-review.ts";
 import { isSkillReferencePath, MAX_SKILL_REFERENCES, STAGED_SKILL_REFERENCE_MAX_BYTES } from "./skill-storage.ts";
 import { listSkills, readSkillFile, readSkillReferences, STAGED_GIST_MAX, type StagedSkillWrite } from "./skills.ts";
 import type { SkillRequestCardData } from "../shared/skill-request.ts";
@@ -12,6 +15,16 @@ type SkillRequestStaged = Omit<Pick<StagedSkillWrite, "id" | "action" | "name" |
   Pick<SkillRequestCardData, "action"> & { from?: string };
 
 type SkillFile = { path: string; content: string };
+
+export interface ImportedSkill {
+  source: string;
+  files: Array<{ path: string; content: Buffer }>;
+  skipped: ReadonlyArray<{ path: string }>;
+  /** What the import changed in the skill, said on the card. */
+  note?: string;
+}
+
+export type McpSkillImport = (source: string) => Promise<{ skills: ImportedSkill[] } | { error: string }>;
 
 export function skillCardCopy(staged: {
   action: "create" | "update" | "rename";
@@ -60,6 +73,8 @@ export function skillRequestData(args: {
   shared?: SkillRequestCardData["shared"];
   applied?: boolean;
 }): SkillRequestCardData {
+  // Nobody approves the automatic review's own receipt, so it carries no SKILL.md: a phone shows it as one line.
+  const shown = !(args.applied && args.staged.source === learnSource(REVIEW_SOURCE));
   return {
     version: 1,
     requestId: args.requestId ?? randomUUID(),
@@ -71,9 +86,9 @@ export function skillRequestData(args: {
     ...(args.staged.from ? { from: args.staged.from } : {}),
     gist: args.staged.gist,
     source: args.staged.source,
-    preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
+    ...(shown ? { preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "" } : {}),
     sha256: args.staged.sha256,
-    ...skillRequestReferences(args.staged),
+    ...(shown ? skillRequestReferences(args.staged) : args.staged.referencesSha256 ? { referencesSha256: args.staged.referencesSha256 } : {}),
     warnings: args.staged.warnings,
     createdAt: Date.now(),
     ...(args.applied ? { ...(args.previous ? { previous: args.previous } : {}), ...(args.shared ? { shared: args.shared } : {}) } : {}),
@@ -99,11 +114,14 @@ export async function importedSkillRequest<T extends Record<string, unknown>>(
   fetcher: typeof fetch = fetch,
   cancel?: AbortSignal,
   authorization?: () => Promise<SkillImportSignIn>,
+  mcp?: McpSkillImport,
 ): Promise<T | { importError: string }> {
   if (body.action !== "import") return body;
   const source = typeof body.source === "string" ? body.source.trim() : "";
-  if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, or a skills.sh link." };
-  const fetched = await fetchSkillFromSource(source, fetcher, cancel, authorization);
+  if (!source) return { importError: "skill_manage import needs source: owner/repo, a GitHub link to a skill folder or its SKILL.md, a skills.sh link, or the mcp: source skills_list shows." };
+  const fetched: { skills: ImportedSkill[] } | { error: string } = !isMcpSkillSource(source)
+    ? await fetchSkillFromSource(source, fetcher, cancel, authorization)
+    : mcp ? await mcp(source) : { error: "a skill from an MCP server is imported on its own, for this bot only (not in a batch or with all_bots)" };
   if ("error" in fetched) return { importError: `Could not import a skill from ${source}: ${fetched.error}` };
   if (fetched.skills.length !== 1) {
     const names = fetched.skills.map((skill) => skill.source.split("/").pop()).join(", ");
@@ -116,9 +134,8 @@ export async function importedSkillRequest<T extends Record<string, unknown>>(
     .filter((file) => isSkillReferencePath(file.path) && file.content.byteLength <= STAGED_SKILL_REFERENCE_MAX_BYTES)
     .slice(0, MAX_SKILL_REFERENCES);
   const left = [...skill.files.filter((file) => file !== skillMd && !references.includes(file)).map((file) => file.path), ...skill.skipped.map((file) => file.path)];
-  const gist = left.length
-    ? `Imported from ${skill.source}. Not brought in (only SKILL.md and references/*.md are): ${left.join(", ")}`.slice(0, STAGED_GIST_MAX)
-    : body.gist;
+  const notes = [skill.note ?? "", left.length ? `Not brought in (only SKILL.md and references/*.md are): ${left.join(", ")}` : ""].filter(Boolean);
+  const gist = notes.length ? `Imported from ${skill.source}. ${notes.join(" ")}`.slice(0, STAGED_GIST_MAX) : body.gist;
   return {
     ...body,
     action: "create",

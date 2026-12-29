@@ -40,13 +40,14 @@ function save(teams: Map<string, PublishedTeam>): void {
   writeFileAtomic(PUBLISHED_TEAMS_FILE, JSON.stringify({ version: 1, teams: out }, null, 2), { mode: 0o600 });
 }
 
-export function readPublishedTeam(section: string): PublishedTeam | null {
-  return load().get(section) ?? null;
+export function readPublishedTeam(name: string): PublishedTeam | null {
+  const entry = load().get(name);
+  return entry ? structuredClone(entry) : null;
 }
 
-export function writePublishedTeam(section: string, entry: PublishedTeam): void {
+export function restorePublishedTeam(name: string, entry: PublishedTeam): void {
   const teams = load();
-  teams.set(section, entry);
+  teams.set(name, structuredClone(entry));
   save(teams);
 }
 

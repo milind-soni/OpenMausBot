@@ -6,6 +6,8 @@ export interface InstallationRow {
   /** Absent on a database that has not run migration 0004 yet. */
   shared_user_id?: string | null;
   session_id: string | null;
+  /** The session_id known to be made with the apps' sandbox off. Absent on a database that has not run migration 0007 yet. */
+  sandbox_off_session_id?: string | null;
   disabled_at: number | null;
   last_seen_at?: number;
 }
@@ -137,15 +139,20 @@ const upstreamErrorSchema = z.object({
   ]).optional(),
 });
 
-export async function upstreamError(response: Response, fallback: string) {
+/** What Composio said, in full; `upstreamError` is the length a caller is shown. */
+export async function upstreamMessage(response: Response, fallback: string) {
   const text = await response.text().catch(() => "");
   try {
     const body = upstreamErrorSchema.parse(JSON.parse(text));
     const nested = body.error instanceof Object ? body.error.message ?? body.error.error : body.error;
-    return String(body.message ?? nested ?? fallback).slice(0, 240);
+    return String(body.message ?? nested ?? fallback);
   } catch {
-    return text.trim().slice(0, 240) || fallback;
+    return text.trim() || fallback;
   }
+}
+
+export async function upstreamError(response: Response, fallback: string) {
+  return (await upstreamMessage(response, fallback)).slice(0, 240);
 }
 
 export function composioRequest(env: Env, path: string, init?: RequestInit) {

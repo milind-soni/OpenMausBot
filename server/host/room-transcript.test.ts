@@ -40,7 +40,7 @@ function thread(): Message[] {
 }
 
 const transcript = (messages: Message[]) => createRoomTranscript({
-  store: { messagesFor: () => messages },
+  store: { messagesFor: () => messages, groupByThread: () => undefined },
   teammateReportContext: (requestId, readerBotId) => `[report ${requestId} for ${readerBotId}]`,
 });
 
@@ -147,5 +147,20 @@ describe("reactions in a room transcript", () => {
     ];
     const text = transcript(lines).window("room", "Omkar", undefined, "editor").text;
     expect(text).toBe("Editor: Draft one.\nWriter: Draft two.\n(Ada reacted ❤️)");
+  });
+});
+
+describe("a widget answer whose queued start failed", () => {
+  it("tells the reader the first answer never reached a bot, so a second answer is not read as two presses", () => {
+    const press = { label: "Ship it", action: { type: "submit" } } as const;
+    const messages: Message[] = [
+      row("card", { role: "bot", kind: "widget", text: "Ready to ship?", from: editor }),
+      row("first", { text: "Ship it", replyToId: "card", widgetPress: press, queueId: "q1" }),
+      row("failure", { role: "bot", kind: "activity", tool: { name: "turn", ok: false, failedQueueIds: ["q1"] } }),
+      row("second", { text: "Ship it", replyToId: "card", widgetPress: press, queueId: "q2" }),
+    ];
+    const [first, second] = transcript(messages).window("room", "Omkar").lines;
+    expect(first!.text).toBe("Omkar: [this answer never reached a bot: it could not start, so the card took a new answer]\n[answering Editor's widget: “Ready to ship?”]\n[pressed \"Ship it\", action: submit]\nShip it");
+    expect(second!.text).toBe("Omkar: [answering Editor's widget: “Ready to ship?”]\n[pressed \"Ship it\", action: submit]\nShip it");
   });
 });

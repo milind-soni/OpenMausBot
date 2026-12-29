@@ -137,12 +137,11 @@ function jsonRecordsGenerations(path: string): { hasThreadsIn: boolean; generati
     if (!Array.isArray(parsed)) return { hasThreadsIn, generations };
     for (const item of parsed) {
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-      const ti = (item as { threadsIn?: unknown }).threadsIn;
-      if (ti === undefined) continue;
+      // What a flip writes: an object with a numeric generation (registry-state.ts reads the same way).
+      const ti = (item as { threadsIn?: { generation?: unknown } | null }).threadsIn;
+      if (!ti || typeof ti !== "object" || typeof ti.generation !== "number") continue;
       hasThreadsIn = true;
-      if (ti && typeof ti === "object" && "generation" in ti && (ti as { generation?: unknown }).generation != null) {
-        generations.add(String((ti as { generation: unknown }).generation));
-      }
+      generations.add(String(ti.generation));
     }
   } catch {}
   return { hasThreadsIn, generations };

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { DATA_DIR } from "../config.ts";
@@ -19,11 +19,12 @@ export function piTurnArgs(dir: string): string[] {
   return ["--mode", "rpc", "--session-dir", dir];
 }
 
-/** Never resume another audience's or conversation's session, even with a stale cursor. Such a cursor (an older one, or
- * one from a conversation moved to another computer) starts a new session rather than failing every turn of the
- * conversation. */
+/** Never resume another audience's or conversation's session, even with a stale cursor. Such a cursor (an older one, one
+ * from a conversation moved to another computer, or one whose file pi never wrote because its turn ended first) starts a
+ * new session rather than failing every turn of the conversation: pi given `--session` for a missing file (pi 1.8.0)
+ * would start an empty session there as if it were the conversation's own. */
 export function piSessionPath(turn: Pick<SendTurnInput, "resumeCursor" | "sessionReset">, dir: string): string | null {
   if (turn.sessionReset || typeof turn.resumeCursor !== "string") return null;
-  if (dirname(resolve(turn.resumeCursor)) !== resolve(dir)) return null;
+  if (dirname(resolve(turn.resumeCursor)) !== resolve(dir) || !existsSync(turn.resumeCursor)) return null;
   return turn.resumeCursor;
 }

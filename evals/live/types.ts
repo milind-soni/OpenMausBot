@@ -41,7 +41,6 @@ export const liveScenarioSchema = z.object({
   judged: z.object({ prompt: z.string() }).optional(),
 });
 
-export type LiveBot = z.infer<typeof liveBotSchema>;
 export type LiveInvariant = z.infer<typeof liveInvariantSchema>;
 export type LiveScenario = z.infer<typeof liveScenarioSchema>;
 

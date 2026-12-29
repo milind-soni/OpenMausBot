@@ -102,7 +102,10 @@ else bridge("/engine", { args, proxy: process.env.AGENT_BROWSER_PROXY }).then((t
   };
 }
 
-it.skipIf(process.platform === "win32")("saves a login from the sign-in card with the Microsoft sign-in page it shows, and fill_login signs in there in one call without the bot ever seeing the password", async () => {
+it.skipIf(process.platform === "win32").each([
+  ["a site sign-in card", { site: "https://example.com/invoices", reason: "The invoices are behind a login." }],
+  ["a bot's sign-in step", { instruction: "Sign in to example.com on the open page.", kind: "sign_in", site: "https://example.com/invoices" }],
+])("saves a login from %s with the Microsoft sign-in page it shows, and fill_login signs in there in one call without the bot ever seeing the password", async (_card, ask) => {
   const browser = await browserFixture("https://login.microsoftonline.com/common/oauth2/authorize?client_id=fake");
   const { page, api, evidence, answered } = browser;
   page.answer = () => ({ navigate: INVOICES });
@@ -112,7 +115,7 @@ it.skipIf(process.platform === "win32")("saves a login from the sign-in card wit
     // A temporary browser: nothing of the stand-in's is saved or restored.
     expect((await api("PATCH", `/api/bots/${bot.id}`, { computer: "browser", browserProfile: "guest" })).status).toBe(200);
     writeFileSync(browser.planPath, JSON.stringify({ [bot.id]: { turns: [
-      { steps: [{ tool: "request_sign_in", arguments: { site: "https://example.com/invoices", reason: "The invoices are behind a login." } }],
+      { steps: [{ tool: "request_sign_in", arguments: ask }],
         reply: "I asked you to sign in to example.com." },
       // A careless bot repeats the password in its reply; the transcript must not keep it.
       { steps: [{ tool: "fill_login", arguments: {} }], reply: `Signed in. The password was ${PASSWORD}.` },
@@ -123,17 +126,18 @@ it.skipIf(process.platform === "win32")("saves a login from the sign-in card wit
     const messages = async () => (await api("GET", `/api/threads/${bot.threadId}/messages`)).body.messages as any[];
     await expect.poll(async () => (await messages()).some((message) => message.kind === "signin"), { timeout: 15_000 }).toBe(true);
     const card = (await messages()).find((message) => message.kind === "signin");
+    expect(card.signIn.instruction).toBe((ask as { instruction?: string }).instruction);
 
     const target = await api("GET", `/api/bots/${bot.id}/sign-in-cards/${card.id}/save-login?threadId=${bot.threadId}`);
     expect(target).toMatchObject({ status: 200, body: { site: "example.com", signInHost: "login.microsoftonline.com" } });
     const saved = await api("POST", `/api/bots/${bot.id}/sign-in-cards/${card.id}/save-login`,
-      { threadId: bot.threadId, username: USERNAME, password: PASSWORD, signInHost: "login.microsoftonline.com" });
+      { threadId: bot.threadId, username: USERNAME, password: PASSWORD, signInHost: "login.microsoftonline.com", note: "Use the work account" });
     expect(saved).toMatchObject({ status: 200, body: { done: true, resumed: true, saved: true, site: "example.com and login.microsoftonline.com" } });
     expect(saved.text).not.toContain(PASSWORD);
 
     await expect.poll(() => evidence().length, { timeout: 20_000 }).toBe(2);
     const resumed = evidence()[1];
-    expect(JSON.stringify(resumed.prompt)).toContain("the person saved a login for example.com and login.microsoftonline.com. Open its login page in your browser and call fill_login there: it fills the form and submits it.");
+    expect(JSON.stringify(resumed.prompt)).toContain("the person saved a login for example.com and login.microsoftonline.com. They added: \\\"Use the work account\\\". Open its login page in your browser and call fill_login there: it fills the form and submits it.");
     expect(resumed.system).toContain(`Your saved logins, for fill_login on these sites and their sign-in pages: example.com (${USERNAME}).`);
     const [filled] = answered(1, "fill_login");
     expect(filled.isError).toBeFalsy();

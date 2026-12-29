@@ -7,6 +7,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import type { LocaleKey } from "@/locales";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
+import { UnfinishedJobs } from "./UnfinishedJobs";
 import { lastLine } from "../sidebar-preview";
 import { formatUpdatedAt, isArchived, isWorking, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, threadUpdatedLabel, useRelativeNow } from "../SidebarThreadRow";
 import { filterTasks } from "../TaskPicker";
@@ -16,6 +17,9 @@ import type { SimplePageId } from "./page-registry";
 import { labelIconButtonCls, ListHeading, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useSettingsPlace } from "../settings/settings-place";
+import { ThreadRenameField } from "../room-feed/ThreadRenameField";
+import { canRenameBotThread } from "../thread-rename";
+import { useThreadRenameMenu, type ThreadRenameRowProps } from "../ThreadContextMenu";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 export const CONVERSATIONS_SHOWN = 3;
@@ -87,7 +91,7 @@ function fetchLine(key: string, signal?: AbortSignal, promote?: () => void): Pro
 }
 
 /** Each listed conversation's newest messages: the open one from the chat, the rest fetched once per change. */
-function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[], generations: Record<string, number>): (threadId: string) => Message[] | undefined {
+function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updatedAt?: number; createdAt?: number }[], generations: Record<string, number>): (threadId: string, exact?: boolean) => Message[] | undefined {
   const [, settle] = useState(0);
   const panel = useRef(new Map<string, Message[]>());
   const keyFor = (task: { threadId: string; updatedAt?: number; createdAt?: number }) => lineKey(task, generations[task.threadId] ?? 0);
@@ -110,7 +114,7 @@ function useRecentMessages(bot: Bot, threads: readonly { threadId: string; updat
   }, [wanted]);
   const open = visibleMessages(bot);
   const byThread = new Map(threads.map((task) => [task.threadId, keyFor(task)]));
-  return (threadId) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? latestLines(byThread.get(threadId));
+  return (threadId, exact) => threadId === bot.threadId ? open : panel.current.get(byThread.get(threadId) ?? "") ?? fetched.get(byThread.get(threadId) ?? "") ?? (exact ? undefined : latestLines(byThread.get(threadId)));
 }
 
 const sidebarQueue = new Map<string, Set<() => void>>();
@@ -248,14 +252,15 @@ function useBotThreads(bot: Bot) {
     if (task.threadId !== current.threadId) openBotThread(dispatch, current, task.threadId, false);
     closeOnPhone();
   }, [dispatch, closeOnPhone]);
-  return { conversations, ended, archived, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
+  return { conversations, ended, archived, phone, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
 }
 type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 
 function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, listed: readonly PanelThread[]) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();
-  const placeName = useSettingsPlace().name;
+  const settingsPlace = useSettingsPlace();
+  const placeName = settingsPlace.kind === "computer" ? "" : settingsPlace.name;
   const actions = useMemo(() => {
     const { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory } = threadRowActions(bot.id, dispatch);
     return { onRename, onRegenerateTitle, onDelete, onMove, onPin, onSetMain, onArchive, onMemory };
@@ -265,55 +270,86 @@ function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, list
     const messages = recent(threadId);
     return messages ? lastLine(currentTaskBot(bot, threadId), messages, threads.instances, false) : undefined;
   };
-  const row = (task: PanelThread) => (
+  const row = (task: PanelThread, inArchive = false) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
-        main={task.threadId === bot.mainThreadId} place={placeName} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
+        main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions} />
     </div>
   );
-  return { preview, row };
+  return { preview, row, recent };
 }
 
 function ThreadRows({ label, children }: { label: string; children: ReactNode }) {
   return <div role="list" aria-label={label} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{children}</div>;
 }
 
-function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; current: boolean; now: number; onSelect: (task: PanelThread) => void }) {
+function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartRename, onFinishRename }: {
+  task: PanelThread;
+  current: boolean;
+  now: number;
+  renaming: boolean;
+  rowProps: ThreadRenameRowProps;
+  onSelect: (task: PanelThread, clicks: number) => void;
+  onStartRename?: () => void;
+  onFinishRename: (title: string | null, refocus?: boolean) => void;
+}) {
   const at = threadRecency(task);
   const stamp = stampClock(at, now);
   const when = at > 0 ? (stamp === undefined ? formatUpdatedAt(at) : threadUpdatedLabel(at, stamp)) : "";
   const title = localizedTaskTitle(task.title) || t("task.newShort");
+  if (renaming) {
+    return (
+      <div role="listitem" data-conversation={task.threadId} className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-1.5", current && "bg-ink/[0.06]")}>
+        <RowIcon icon={MessageSquare} />
+        <ThreadRenameField title={task.title} className="flex-1" onDone={onFinishRename} />
+      </div>
+    );
+  }
   return (
     <div role="listitem">
-    <button
-      type="button"
-      data-conversation={task.threadId}
-      aria-current={current || undefined}
-      onClick={() => onSelect(task)}
-      className={cn(rowCls, "min-h-0 w-full py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
-    >
+    <button {...rowProps} type="button" data-conversation={task.threadId} aria-current={current || undefined}
+      onClick={(event) => onSelect(task, "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch" ? 0 : event.detail)} onDoubleClick={onStartRename}
+      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="truncate text-[14px] font-medium text-ink" title={title}>{title}</span>
-        {isWorking(task) && <span data-thread-working="" role="img" aria-label={t("chat.activity.working")} className="size-1.5 shrink-0 rounded-full bg-ink-secondary" />}
       </span>
-      {when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
+      {task.activity === "waiting-on-you" ? <span data-thread-status="" className="shrink-0 text-[12px] text-warning">{t("task.waiting")}</span>
+        : isWorking(task) ? <span data-thread-status="" data-thread-working="" className="shrink-0 text-[12px] text-success">{t("chat.activity.working")}</span>
+        : when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
     </button>
     </div>
   );
 }
 
 export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
-  const { conversations, ended, archived, select } = useBotThreads(bot);
+  const dispatch = useStoreDispatch();
+  const { conversations, ended, archived, phone, select } = useBotThreads(bot);
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelSelection = useCallback(() => {
+    clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
+  useEffect(() => cancelSelection, [bot.id, phone, cancelSelection]);
+  const choose = (task: PanelThread, clicks: number) => {
+    cancelSelection();
+    if (!phone || !clicks || !canRenameBotThread(bot, task)) return select(task);
+    if (clicks === 1) pending.current = setTimeout(() => select(task), 300);
+  };
   const top = conversations.slice(0, CONVERSATIONS_SHOWN);
   const open = conversations.find((task) => task.threadId === bot.threadId);
   const shown = open && !top.includes(open) ? [...top.slice(0, CONVERSATIONS_SHOWN - 1), open] : top;
   const now = useRelativeNow();
   const advanced = useAdvancedMode();
+  const list = useThreadRenameMenu(shown, {
+    keyOf: (task) => task.threadId,
+    titleOf: (task) => localizedTaskTitle(task.title) || t("task.newShort"),
+    canRename: (task) => canRenameBotThread(bot, task),
+  });
   const title = t("botPanel.threads.title");
 
   return (
-    <section data-panel-card="conversations" aria-label={title}>
+    <section data-panel-card="conversations" aria-label={title} onContextMenuCapture={cancelSelection} onKeyDownCapture={cancelSelection}>
       <ListHeading action={<>
         <button
           type="button"
@@ -328,13 +364,17 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
         <NewThreadButton bot={bot} className={labelIconButtonCls} iconSize={14} />
       </>}>{title}</ListHeading>
       <div data-panel-card-surface="" className={cn("py-1", panelCardSurfaceCls(advanced))}>
-        <div role="list" aria-label={title}>
+        <div role="list" aria-label={title} className="px-1">
           {shown.map((task) => (
-            <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now} onSelect={select} />
+            <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now}
+              renaming={list.renamingKey === task.threadId} rowProps={list.rowProps(task)} onSelect={choose}
+              onStartRename={canRenameBotThread(bot, task) ? () => { cancelSelection(); list.startRename(task); } : undefined}
+              onFinishRename={(next, refocus) => list.finishRename(task, next, refocus, (value) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: value }))} />
           ))}
         </div>
         {conversations.length + ended.length + archived.length > 0 && <ShowMoreRow data-panel-page="threads" onClick={() => onOpen("threads")} />}
       </div>
+      {list.menu}
     </section>
   );
 }
@@ -379,7 +419,7 @@ export function ThreadsPage({ bot }: { bot: Bot }) {
   const [searchFirst] = useState(() => takeSearchNext(bot.id));
   const [folded, setFolded] = useState<ReadonlySet<GroupId>>(() => new Set(["ended", "archived"]));
   const needle = query.trim();
-  const { preview, row } = useThreadRows(bot, threads, [...conversations, ...ended, ...(needle || !folded.has("archived") ? archived : [])]);
+  const { preview, row, recent } = useThreadRows(bot, threads, [...conversations, ...ended, ...(needle || !folded.has("archived") ? archived : [])]);
   const searched = [...conversations, ...ended, ...archived];
   const byTitle = filterTasks(searched, needle);
   const matches = new Set(needle
@@ -420,9 +460,10 @@ export function ThreadsPage({ bot }: { bot: Bot }) {
           className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
+      <UnfinishedJobs bot={bot} tasks={conversations.filter((task) => matches.has(task))} recent={(id) => recent(id, true)} select={threads.select} />
       {shown.map(([id, tasks]) => (
         <ThreadGroup key={id} id={id} count={tasks.length} open={Boolean(needle) || !folded.has(id)} onToggle={() => toggle(id)}>
-          {tasks.map(row)}
+          {tasks.map((task) => row(task, id === "archived"))}
         </ThreadGroup>
       ))}
       {needle && shown.length === 0 && (

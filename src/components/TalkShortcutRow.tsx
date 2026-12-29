@@ -9,17 +9,20 @@ export function talkShortcutKeywords(ogb: Window["ogb"] = typeof window === "und
   return ogb?.platform === "darwin" && ogb.talkShortcut ? ["talk", "voice", "shortcut", "hotkey", "hold to talk", "push to talk", "quick asks"] : [];
 }
 
-export function TalkShortcutRow() {
+export function TalkShortcutRow({ remoteMac = false }: { remoteMac?: boolean }) {
   const bridge = window.ogb?.talkShortcut;
-  const [state, setState] = useState<TalkShortcutState | null>(null);
+  const [state, setState] = useState<TalkShortcutState | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void bridge?.state().then((next) => { if (live) setState(next); }).catch(() => {});
+    void bridge?.state().then((next) => { if (live) setState(next); }).catch(() => { if (live) setState(null); });
     return () => { live = false; };
   }, [bridge]);
-  if (!bridge || !state?.available) return null;
+  if (bridge && state === undefined) return null;
+  if (!bridge || !state?.available) {
+    return remoteMac ? <SettingRow title={t("settings.talk.title")} subtitle={t("settings.remoteShortcut.unavailable")}>{null}</SettingRow> : null;
+  }
   const label = state.keys.find((key) => key.id === state.key)?.label ?? "";
   const change = (next: { enabled?: boolean; key?: TalkKeyId }) => {
     setBusy(true); setFailed(false);

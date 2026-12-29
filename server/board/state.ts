@@ -4,7 +4,7 @@ import {
   BOARD_LABEL_KEY, BOARD_LIMITS, BOARD_OPEN_STATES, type BoardItem, type BoardItemState,
 } from "../../shared/board.ts";
 
-export type BoardErrorCode = "board_bad_input" | "board_bad_move" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
+export type BoardErrorCode = "board_file_changed" | "board_bad_input" | "board_bad_move" | "board_not_found" | "board_full" | "board_exists" | "board_cycle";
 
 export class BoardError extends Error {
   readonly status: number;
@@ -45,6 +45,13 @@ export function boardTitle(raw: unknown): string {
   const title = oneLine(raw);
   if (title.length > BOARD_LIMITS.titleMax) throw badInput(`A title is at most ${BOARD_LIMITS.titleMax} characters.`);
   return title;
+}
+
+/** The words of `text` its title leaves out: all of them when the title holds only a part of the first line. */
+export function boardDetails(text: string | undefined, title: string): string | undefined {
+  const [first = "", ...rest] = (text ?? "").trim().split(/\r?\n/);
+  const details = (oneLine(first) === title ? rest.join("\n") : text ?? "").trim();
+  return (details.length > BOARD_LIMITS.detailsMax ? `${details.slice(0, BOARD_LIMITS.detailsMax - 1).trimEnd()}…` : details) || undefined;
 }
 
 export function boardLabels(raw: unknown): Record<string, string> {
@@ -151,6 +158,8 @@ export function applyMove(item: BoardItem, move: BoardMove, actor: BoardActor, i
       const text = typeof move.question === "string" ? move.question.trim() : "";
       if (!text) throw badInput("Say what you want to ask.");
       if (text.length > BOARD_LIMITS.questionMax) throw badInput(`A question is at most ${BOARD_LIMITS.questionMax} characters.`);
+      if (move.person !== undefined && (typeof move.person !== "string" || move.person.length > 200)) throw badInput("The person a question is for is at most 200 characters.");
+      if (move.name !== undefined && (typeof move.name !== "string" || move.name.length > 200)) throw badInput("The name on a question is at most 200 characters.");
       const { later: _later, ...rest } = item;
       return { ...rest, state: "needs_person", question: { text, askedAt: now, ...(move.person ? { person: move.person, ...(move.name ? { name: move.name } : {}) } : {}) }, updatedAt: now };
     }

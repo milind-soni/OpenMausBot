@@ -38,10 +38,11 @@ export interface LauncherBox {
 /** agent-browser hands Chrome only stdio (it speaks to it over a port), so 9 is free for the filter. */
 export const LAUNCHER_SECCOMP_FD = 9;
 
-/** Headless Chrome 152–156 still keeps a renderer for its WebUI omnibox popups and reload button, which it never shows.
+/** Headless Chrome 152–156 still keeps a renderer for its WebUI omnibox popups and reload button, which it never shows,
+ * and Chrome for Testing 157 and later adds a search icon to the macOS menu bar (OmniboxEverywhere).
  * agent-browser 0.37 passes --disable-features=Translate and Chrome keeps only the last value of a switch, so Translate
  * stays in the list; agent-browser splits AGENT_BROWSER_ARGS at commas, so only the launcher can pass a list. */
-export const HEADLESS_DISABLED_FEATURES = "--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton";
+export const HEADLESS_DISABLED_FEATURES = "--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton,OmniboxEverywhere";
 
 /** Last on the command line, so they win over any switch of the same name: Chrome keeps the last value of a switch. A bot's
  * Chrome never touches the person's keychain or keyring (agent-browser 0.37 passes these too). */
@@ -113,9 +114,9 @@ function boxedLaunch(box: LauncherBox, chrome: string): string[] {
   ];
 }
 
-export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const [, argumentsFile] = launcherFiles(path, platform);
+export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform, flagsPath?: string): void {
+  const [, argumentsFile] = launcherFiles(path, platform, flagsPath);
+  mkdirSync(dirname(argumentsFile ?? path), { recursive: true, mode: 0o700 });
   if (argumentsFile) {
     writeFileAtomic(argumentsFile, windowsLauncherArguments(settings), { mode: 0o600 });
     return;
@@ -124,8 +125,8 @@ export function writeLauncher(path: string, settings: LauncherSettings, platform
   if (platform !== "win32") chmodSync(path, 0o700);
 }
 
-export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform): string[] {
-  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
+export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform, flagsPath?: string): string[] {
+  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, flagsPath ?? join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
 }
 
 type Run = (file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => Promise<string>;
@@ -136,6 +137,14 @@ const run: Run = (file, args, timeoutMs, added) => new Promise((resolve, reject)
 });
 
 const WINDOWS_LAUNCHER_ARGUMENTS = "chrome-launcher.args";
+
+export function windowsLauncherFlagsPath(dataDir: string): string {
+  return join(dataDir, "browser", WINDOWS_LAUNCHER_ARGUMENTS);
+}
+
+export async function checkWindowsLauncher(path: string): Promise<void> {
+  await run(path, [], 15_000);
+}
 
 const WINDOWS_LAUNCHER = String.raw`
 using System;
@@ -152,7 +161,9 @@ public static class ChromeLauncher {
       string passed = end > 0 ? line.Substring(end).Trim() : "";
       if (passed.Length == 0) return 0;
       string folder = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-      string[] lines = File.ReadAllLines(Path.Combine(folder, "${WINDOWS_LAUNCHER_ARGUMENTS}"), Encoding.UTF8);
+      string flags = Environment.GetEnvironmentVariable("OMB_CHROME_LAUNCHER_ARGS");
+      if (String.IsNullOrEmpty(flags)) flags = Path.Combine(folder, "${WINDOWS_LAUNCHER_ARGUMENTS}");
+      string[] lines = File.ReadAllLines(flags, Encoding.UTF8);
       StringBuilder arguments = new StringBuilder(passed);
       for (int index = 1; index < lines.Length; index++) {
         string flag = lines[index];
@@ -161,6 +172,7 @@ public static class ChromeLauncher {
       }
       ProcessStartInfo start = new ProcessStartInfo(lines[0], arguments.ToString());
       start.UseShellExecute = false;
+      start.CreateNoWindow = true;
       using (Process chrome = Process.Start(start)) {
         chrome.WaitForExit();
         return chrome.ExitCode;

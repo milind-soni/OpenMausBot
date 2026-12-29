@@ -1,15 +1,18 @@
-import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
-import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { createRegistry } from "./registry-dual.ts"; import { discardNativeLog } from "./drivers/native.ts";
+import { removeThreadLog } from "./thread-log-rotation.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
-import { parseToolScope } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
+import { rosterOrEmpty } from "./registry-stop.ts";
+import { threadsPatched } from "./bot-patch-threads.ts"; import { parseToolScope } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
 import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
+import { desktopRemoved, recoverDesktopDeletions, saveDesktopDeletion, takeDesktopReceipts, withDesktopReceipts } from "./local-vm-cleanup.ts";
 import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
@@ -19,7 +22,7 @@ import type { Destination } from "./surface.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { pickBotName } from "./names.ts";
 import { rotationColor } from "./bot-look.ts";
-import { redactBotAuthored } from "./message-redaction.ts";
+import { redactBotAuthored } from "./message-redaction.ts"; import { withOrigin } from "./message-origin.ts";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN, botAvatarProfile, clampAvatarFocus, clampAvatarZoom } from "../shared/bot-avatar.ts";
 import { approvalModeFor, botLevelOnItsEngine, isApprovalMode, modelSwitchNeedsAsk, threadApproval, type ApprovalMode } from "../shared/approval-mode.ts";
 import { lastChangeRequestUrl } from "../shared/thread-link.ts";
@@ -29,36 +32,34 @@ import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMentions } from "../shared/room-mentions.ts"; import { departmentMentions, taggableDepartments } from "../shared/department-mention.ts";
 import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
-import type {
-  BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
-  TaskClosedBy, TaskOpenedBy, TaskUsage, WireBot, WireGroup,
-  WireMessage, WireTask, BotProject as BotProjectRecord,
+import {
+  type BotActivity, type GroupDefaultResponder, type GroupTask, type TaskClosedBy, type TaskOpenedBy, type TaskUsage,
+  type WireBot, type WireGroup, type WireMessage, type WireTask, type BotProject as BotProjectRecord, movesThreadToTop, nextOpenThread,
 } from "../shared/wire.ts";
-import { movesThreadToTop, nextOpenThread } from "../shared/wire.ts";
 import { prepareBotPatch } from "./bot-record-patch.ts"; import { recoverThreadGrantsOnce, rewriteGrantLists, type GrantRewrite } from "./always-allow.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import { initialGreetingMessage } from "./initial-greeting.ts"; import { createDefaultBot, defaultBotRefusal, type DefaultBotIntro } from "./default-bot.ts";
 import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sharedAsMaker, sharedUnlessRestricted, type NewBotSharingRule } from "./new-bot-sharing.ts";
-import { ThreadCache, type ThreadState } from "./thread-cache.ts";
+import { isLinearPath, ThreadCache, type ThreadState } from "./thread-cache.ts"; import { openCardPath, type JudgedRow } from "./open-card-path.ts"; import { branchEnd, type BranchEnd } from "./branch-end.ts";
 import { lastMessageId, messagesBefore, newestMessageId } from "./thread-history.ts";
 import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
-import { buildTask, newTaskIdentity, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
+import { buildTask, clearSurfaces, newTaskIdentity, readUpTo, reopenForAsk, taskCountsAsBotUnread, threadTitleFrom, titleFromFirstMessage, type ReadCursor, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
 import { repairLegacyWorkThreads } from "./legacy-work-threads.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts";
-import { branchLeafFrom } from "../shared/conversation-branch.ts";
+import { branchLeafFrom, branchPath } from "../shared/conversation-branch.ts";
 import { createThreadBotIndex } from "./thread-bot-index.ts";
 import { afterNewLine } from "./room-thread-close.ts";
-import { activeGroupTask, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
+import { activeGroupTask, applyGroupTaskPinnedMessage, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
 export { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 export { threadTitleFrom, UNTITLED_THREAD } from "./task-record.ts";
-export type {
-  BotActivity, GroupDefaultResponder, OptionCardData,
-  SecretRequestCardData, Surface, TaskClosedBy, TaskOpenedBy, TaskUsage,
-} from "../shared/wire.ts";
-export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
+export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from "../shared/wire.ts";
+export type GroupTaskRecord = GroupTask & { archiveReadId?: string };
+import type { TaskWireDerivedKeys } from "./task-wire.ts";
+export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDerivedKeys, type TaskWirePrivateKeys, type TaskWireProjection, type TaskWireProjectionIsExact } from "./task-wire.ts";
+export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
+export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string };
+export type Message = WireMessage & { /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -80,56 +81,42 @@ export function isProjectEmoji(value: unknown): value is string {
 }
 
 export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
+  archiveReadId?: string;
   resumeCursors: Record<string, unknown>;
   lastInstanceId?: string;
   handedMessages?: Record<string, HandedState>;
   appliedCompactionId?: string;
   contextFloor?: number;
-  lastContextModel?: string;
+  lastContextModel?: string; incidentRetryFor?: string;
   /** Absent (legacy) may be a person's choice: only an "auto" pin yields to a Works on change. */
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
-  askedAt?: number;
+  askedAt?: number; replacementApplied?: ModelSelection;
+  botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
-export type TaskWirePrivateKeys = "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
-export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
-/** TS lets an optional extra field through (a type without it still extends {field?: T}), so keys are checked too. */
-export type TaskWireProjectionIsExact = AssertExact<WireTask, TaskWireProjection> & AssertSameKeys<WireTask, TaskWireProjection>;
-export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
-
-export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
-  const { resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
-    appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
-    surfaceSource, askedAt: _askedAt, ...stored } = task;
-  const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
-  return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
-}
-
 const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow: [] as string[] };
 
 const TASK_PATCH_FIELDS = [
   "title", "titleMode", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "outside",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "incidentRetryFor", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet",
 ] as const satisfies readonly (keyof TaskRecord)[];
-export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
+export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number] | "archiveReadId">>;
 
-export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned">> & { turnTimeoutMinutes?: number | null; archivedAt?: number | null; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null; owner?: NonNullable<GroupTaskRecord["owner"]> | null };
+export type GroupTaskPatch = Partial<Pick<GroupTaskRecord, "title" | "titleMode" | "pinned">> & { pinnedMessageId?: string | null; turnTimeoutMinutes?: number | null; archivedAt?: number | null; archiveReadId?: string; activity?: "waiting-on-you" | null; closed?: { at: number; by: NonNullable<GroupTaskRecord["closedBy"]> } | null; owner?: NonNullable<GroupTaskRecord["owner"]> | null };
 
 
-export { ACTIVITY_BUSY };
 
 export type StoreChange =
   | { type: "sections" }
   | { type: "message"; threadId: string; message: Message }
-  | { type: "message.patch"; threadId: string; message: Message }
+  | { type: "message.patch"; threadId: string; message: Message; reopenedQueueId?: string }
   | { type: "thread"; threadId: string; activeLeafId: string }
-  | { type: "thread.deleted"; threadId: string }
-  | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string; closedByChanged?: true }
+  | { type: "thread.deleted"; threadId: string; /** The bot it was a conversation of; absent for a room's, and when the whole bot went. */ botId?: string } | { type: "threads.deleted"; /** All that one delete removed, after a "thread.deleted" for each. */ threadIds: readonly string[] }
+  | { type: "bot"; botId: string; /** Only this thread of the bot changed, besides the bot's own fields. */ threadId?: string; /** Only these did, with an empty list none. With neither, any may have. */ threadIds?: readonly string[]; closedByChanged?: true }
   | { type: "bot.deleted"; botId: string }
   /** The fleet or the rooms were reordered as a whole; the broadcast carries every id in its new place. */
   | { type: "bots.order" } | { type: "groups.order" }
@@ -166,7 +153,7 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
     allThreads?: true;
   };
   lastProfileRequestId?: string;
-  lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult };
+  lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult; incomplete?: true };
   packageBase?: Partial<Record<AgentPart, PartPair>>;
   assignedSkills?: string[];
 }
@@ -218,10 +205,10 @@ export function roomResponders<T extends { id: string; name: string; section?: s
   text: string,
   members: T[],
   defaultResponder: GroupDefaultResponder,
-  picked: readonly string[] = [],
+  picked: readonly string[] = [], everyoneCalls = true,
 ): T[] {
   const available = members.filter((member) => !member.hidden);
-  if (tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return available;
+  if (everyoneCalls && tagsEveryone(text, [...available, ...taggableDepartments(available)].map((one) => one.name))) return available;
   const { bots, ambiguous } = resolveMentions(text, available, picked);
   const named = bots.filter((bot) => !ambiguous.some((sharing) => sharing.includes(bot)));
   const mentioned = [...new Set([...named, ...departmentMentions(text, available)])];
@@ -247,14 +234,11 @@ export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | 
   }
 }
 
-function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string; archivedAt?: number }): boolean {
-  return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
-}
-
 export class Store {
+  private readonly desktopReceipts: Set<string>;
   bots: BotRecord[] = []; /** Bots that live in another of the person's places (server/bot-link/), by their address here: found by id, never listed, counted, saved, moved or backed up. */ standIns = new Map<string, BotRecord>();
   groups: GroupRecord[] = []; /** Told before a delete of these conversations is tried; "thread.deleted" follows only for those that went. Must not throw. */ threadsGoing: (threadIds: readonly string[]) => void = () => {};
-  private threads = new ThreadCache(() => this.busyThreadIds());
+  private threads = new ThreadCache(() => this.busyThreadIds()); /** What lists show of conversations that are not loaded (host/snapshot-tail.ts). */ readonly tails: Pick<ThreadCache, "keptTail" | "keepTail"> = this.threads;
   private defaultSelection: () => ModelSelection;
   private completeNewBotSelection: (selection: ModelSelection) => ModelSelection;
   private driverKindOf: (instanceId: string) => string | undefined;
@@ -264,9 +248,9 @@ export class Store {
   newBotSharing: NewBotSharingRule = sharedUnlessRestricted;
   private listeners = new Set<(change: StoreChange) => void>();
   readonly taskTitleChanges = new WeakMap<TaskRecord, symbol>(); private readonly threadOwners = createThreadOwnerIndex<{ threadId: string; updatedAt?: number; lastThreadOrderAt?: number }>();
-  private registeringInitialSections = true;
-  /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
-  private readonly registry: RegistryStore = createRegistry(() => this);
+  private registeringInitialSections = true; private readonly registry: RegistryStore = createRegistry(() => this);
+  /** A roster file was there and could not be read: its empty list is not a new place, so nothing seeds or recovers over it. */
+  readonly botsUnreadable: boolean; readonly groupsUnreadable: boolean;
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -287,20 +271,14 @@ export class Store {
     this.personName = personName;
     mkdirSync(DATA_DIR, { recursive: true });
     // An unreadable bots.json must never read as "every member was deleted".
-    let botsLoaded = false;
-    try {
-      this.bots = this.registry.loadBots(); botsLoaded = Array.isArray(this.bots);
-    } catch {
-      this.bots = [];
-    }
-    try {
-      this.groups = this.registry.loadGroups();
-    } catch {
-      this.groups = [];
-    }
+    const roster = rosterOrEmpty(() => this.registry.loadBots()); const botsLoaded = roster.loaded;
+    this.botsUnreadable = !botsLoaded && !roster.missing; this.bots = roster.list;
+    this.desktopReceipts = takeDesktopReceipts(this.bots);
+    const groupsRoster = rosterOrEmpty(() => this.registry.loadGroups(), true);
+    this.groupsUnreadable = !groupsRoster.loaded && !groupsRoster.missing; this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
-    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, botsLoaded || !existsSync(BOTS_FILE)); let botsMigrated = Boolean(legacyWork?.changed);
+    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed);
     const browserProfileAliases = loadBrowserProfileIdAliases();
     const chiefSectionsSeen = new Set<string>();
     let groupsMigrated = false;
@@ -417,7 +395,7 @@ export class Store {
       delete b.approvePeerComms;
       botsMigrated = true;
     }
-    if (recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
+    if (!this.botsUnreadable && recoverThreadGrantsOnce(DATA_DIR, this.bots)) botsMigrated = true;
     const botIds = new Set(this.bots.map((b) => b.id));
     for (const g of this.groups) {
       g.busyBotId = null;
@@ -464,8 +442,8 @@ export class Store {
       if (migrateGroupTaskRead(g, active)) groupsMigrated = true;
     }
     if (groupsMigrated) this.saveGroups();
-    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && (botsLoaded || !existsSync(BOTS_FILE));
-    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && (botsLoaded || !existsSync(BOTS_FILE));
+    const clearModelCopies = !existsSync(THREAD_MODEL_COPIES_CLEARED) && !this.botsUnreadable;
+    const fillAskedAts = !existsSync(ASKED_AT_FILLED) && !this.botsUnreadable;
     for (const b of this.bots) {
       if (b.projects?.some((project) => "modelSelection" in project)) {
         b.projects = b.projects.map(({ id, name, emoji }) => ({ id, name, ...(isProjectEmoji(emoji) ? { emoji } : {}) }));
@@ -540,6 +518,7 @@ export class Store {
     // After the roster loads, so identity resolution sees which opener ids are live.
     this.repairDuplicatePairConversations();
     this.registeringInitialSections = false;
+    if (botsLoaded) recoverDesktopDeletions(this.bots, this.desktopReceipts);
   }
 
   /** In memory only: message writes must not rewrite bots.json. */
@@ -629,22 +608,18 @@ export class Store {
   private commitBotChange(bot: BotRecord, action: string, threads: ThreadChange, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false) {
     commitRegistryChange(bot, "bots.json", action, () => saveThreadChange(this.registry, { kind: "bot", id: bot.id }, threads, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now", () => this.saveBots()), change, onRollback, threads.touched);
   }
-
   private commitGroupChange(group: GroupRecord, action: string, threads: ThreadChange, change: () => void) {
     commitRegistryChange(group, "groups.json", action, () => saveThreadChange(this.registry, { kind: "group", id: group.id }, threads, "now", () => this.saveGroups()), change, undefined, threads.touched);
   }
-
   private saveBotThread(botId: string, threadId: string | undefined, durability: RegistryDurability) { this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots()); } /** A thread of `botId` changed in place outside the Store, with no save of its own: it goes with the bot's next save. */ threadChangedInPlace(botId: string, threadId: string): void { this.registry.changedInPlace({ kind: "bot", id: botId }, threadId); }
   private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
     if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
-    this.registry.writeBots(bots, bots === this.bots);
+    this.registry.writeBots(withDesktopReceipts(bots, this.desktopReceipts), bots === this.bots && !this.desktopReceipts.size);
   }
-
   private saveGroups(groups: GroupRecord[] = this.groups, registerSections = true) {
     if (registerSections) this.rememberSections(groups.map((group) => group.section));
     this.registry.writeGroups(groups);
   }
-
   get sections(): string[] { return readSections(); } /** A stable partial reorder of the departments (reorderSectionNames); null, and nothing changes, for a refused list. */
   reorderSections(names: readonly string[], first = false): string[] | null { const changed = reorderSectionNames(names, first); if (changed === null) return null; if (changed) this.emit({ type: "sections" }); return this.sections; }
   private rememberSections(names: (string | undefined)[]) {
@@ -657,7 +632,7 @@ export class Store {
     }
   }
 
-  renameSection(name: string, nextName: string, computers?: TeamComputers): string | undefined {
+  renameSection(name: string, nextName: string, computers?: TeamComputers, ignoreBusyBotId?: string): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
     nextName = nextName.trim();
     if (!nextName || nextName.length > 60 || [...nextName].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return "Department name must be 1 to 60 characters without control characters";
@@ -666,7 +641,7 @@ export class Store {
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     const affected = this.bots.filter(bot => members.includes(bot) || bot.managedSections?.some(section => sectionKey(section) === name));
-    if (affected.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
+    if (affected.some(bot => bot.id !== ignoreBusyBotId && (bot.busy || bot.tasks?.some(task => task.busy))) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before renaming it";
     }
     // Removing an empty identity revokes its old grants, so recreating it cannot restore access.
@@ -692,7 +667,7 @@ export class Store {
     // Mutate in place: schedulers and other consumers hold these objects.
     for (let i = 0; i < nextBots.length; i++) Object.assign(this.bots[i], nextBots[i]);
     for (let i = 0; i < nextGroups.length; i++) Object.assign(this.groups[i], nextGroups[i]);
-    for (const bot of affected) this.emit({ type: "bot", botId: bot.id });
+    for (const bot of affected) this.emit({ type: "bot", botId: bot.id, threadIds: [] });
     for (const room of rooms) this.emit({ type: "group", groupId: room.id });
     this.emit({ type: "sections" });
     return undefined;
@@ -713,7 +688,7 @@ export class Store {
       // Revoke durably before freeing the name, so recreating it can never revive its old grants.
       this.saveBots(this.bots.map((bot) => grants.has(bot.id) ? { ...bot, managedSections: grants.get(bot.id)! } : bot));
       for (const bot of revoked) bot.managedSections = grants.get(bot.id)!;
-      for (const bot of revoked) this.emit({ type: "bot", botId: bot.id });
+      for (const bot of revoked) this.emit({ type: "bot", botId: bot.id, threadIds: [] });
     }
     changeEmptySection(name, nextName);
     this.emit({ type: "sections" });
@@ -746,7 +721,7 @@ export class Store {
     }
     for (let i = 0; i < nextBots.length; i++) Object.assign(this.bots[i], nextBots[i]);
     for (let i = 0; i < nextGroups.length; i++) Object.assign(this.groups[i], nextGroups[i]);
-    for (const bot of this.bots) this.emit({ type: "bot", botId: bot.id });
+    for (const bot of this.bots) this.emit({ type: "bot", botId: bot.id, threadIds: [] });
     for (const group of rooms) this.emit({ type: "group", groupId: group.id });
     this.emit({ type: "sections" });
     return undefined;
@@ -785,7 +760,7 @@ export class Store {
     setup?: {
       bulletin?: string;
       defaultResponder?: GroupDefaultResponder;
-      completed?: boolean; id?: string; threadId?: string; defaultKind?: GroupRecord["defaultKind"]; crossDepartment?: boolean;
+      peopleOnly?: true; completed?: boolean; id?: string; threadId?: string; defaultKind?: GroupRecord["defaultKind"]; crossDepartment?: boolean;
     },
   ): GroupRecord {
     this.rememberSections([section]);
@@ -796,14 +771,13 @@ export class Store {
       threadId,
       name,
       memberIds,
-      defaultResponder: dm
-        ? { kind: "mentions" }
-        : normalizeGroupDefaultResponder(setup?.defaultResponder, memberIds, false),
+      defaultResponder: dm ? { kind: "mentions" } : normalizeGroupDefaultResponder(setup?.defaultResponder, memberIds, false),
       bulletin: setup?.bulletin ?? "",
       unread: false,
       createdAt,
       dm: dm || undefined,
       busyBotId: null,
+      ...(setup?.peopleOnly ? { peopleOnly: true } : {}),
       section, ...(setup?.defaultKind ? { defaultKind: setup.defaultKind } : {}), ...(setup?.crossDepartment ? { crossDepartment: true } : {}),
     };
     if (!dm) {
@@ -823,7 +797,7 @@ export class Store {
     );
   }
 
-  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "defaultKind" | "crossDepartment" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages">>): GroupRecord | null {
+  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "defaultKind" | "crossDepartment" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages" | "peopleOnly">>): GroupRecord | null {
     const group = this.group(id);
     if (!group) return null;
     if (Object.prototype.hasOwnProperty.call(patch, "section")) {
@@ -852,7 +826,7 @@ export class Store {
     return group;
   }
 
-  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false) {
+  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false, botId?: string) {
     this.threads.delete(threadId); discardNativeLog(threadId);
     if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
     for (const file of [
@@ -860,12 +834,12 @@ export class Store {
       `${messagesFile(threadId)}.imported`,
       join(EVENTS_DIR, `${threadId}.ndjson`),
       join(NATIVE_DIR, `${threadId}.ndjson`),
-    ]) {
-      try {
-        unlinkSync(file);
-      } catch {}
-    }
-    this.emit({ type: "thread.deleted", threadId });
+    ]) try { removeThreadLog(file); } catch {}
+    this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
+  }
+  private deleteThreadRecords(threadIds: Iterable<string>, dbAlreadyDeleted = false, botId?: string) {
+    const gone: string[] = [];
+    try { for (const id of threadIds) { this.deleteThreadRecord(id, dbAlreadyDeleted, botId); gone.push(id); } } finally { this.emit({ type: "threads.deleted", threadIds: gone }); }
   }
 
   deleteGroup(id: string): boolean {
@@ -874,9 +848,7 @@ export class Store {
     const remaining = this.groups.filter((g) => g.id !== id); this.threadsGoing([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
     saveRegistryFor("groups.json", group.dm ? "the chat deletion" : "the room deletion", () => this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining)));
     this.groups = remaining;
-    for (const threadId of new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)])) {
-      this.deleteThreadRecord(threadId);
-    }
+    this.deleteThreadRecords(new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]));
     this.emit({ type: "group.deleted", groupId: id });
     return true;
   }
@@ -933,20 +905,23 @@ export class Store {
     return groupTaskByThread(this.group(groupId), threadId);
   }
 
-  markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string): GroupRecord | null {
+  markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string, manual = false): GroupRecord | null {
     const group = this.group(groupId);
     if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => setGroupTaskRead(group, task, unread, lastReadMessageId));
+    this.commitGroupChange(group, "the thread's read state", threadChanged(task), () => {
+      if (manual && unread) delete task.archiveReadId;
+      setGroupTaskRead(group, task, unread, lastReadMessageId, manual);
+    });
     this.emit({ type: "group", groupId });
     return group;
   }
 
-  createGroupTask(groupId: string, title?: string, activate = true, creationKey?: string): GroupTaskRecord | null {
+  createGroupTask(groupId: string, title?: string, activate = true, creationKey?: string, openedByBotId?: string): GroupTaskRecord | null {
     const group = this.group(groupId);
     if (!group || group.dm) return null;
-    const task: GroupTaskRecord = newTaskIdentity(title?.trim().slice(0, 80) || UNTITLED_TASK, creationKey);
+    const task: GroupTaskRecord = { ...newTaskIdentity(title?.trim().slice(0, 80) || UNTITLED_TASK, creationKey), ...(openedByBotId ? { openedByBotId } : {}) };
     this.commitGroupChange(group, "the new thread", threadAdded(task), () => {
       group.tasks = [task, ...(group.tasks ?? [])];
       if (activate) mirrorActiveGroupTask(group, task);
@@ -980,7 +955,9 @@ export class Store {
     if (!group || !task) return null;
     this.commitGroupChange(group, "the thread change", threadChanged(task), () => {
       if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
-      if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
+      if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity; applyGroupTaskPinnedMessage(group, task, patch);
+      if (patch.archivedAt === null) delete task.archiveReadId;
+      else if (patch.archivedAt !== undefined && task.archivedAt === undefined && patch.archiveReadId) task.archiveReadId = patch.archiveReadId;
       for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
       if (patch.closed) Object.assign(task, { closedAt: patch.closed.at, closedBy: structuredClone(patch.closed.by) }); else if (patch.closed === null) { delete task.closedAt; delete task.closedBy; }
       if (patch.owner) task.owner = structuredClone(patch.owner); else if (patch.owner === null) delete task.owner;
@@ -1028,7 +1005,7 @@ export class Store {
       if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
       refreshGroupUnread(group);
     }));
-    for (const id of deleted) this.deleteThreadRecord(id, true);
+    this.deleteThreadRecords(deleted, true);
     this.emit({ type: "group", groupId });
     return { group, deleted, missing };
   }
@@ -1057,6 +1034,7 @@ export class Store {
   }
 
   messagesFor(threadId: string): Message[] { return this.thread(threadId).messages; }
+  message(threadId: string, messageId: string): Message | undefined { const loaded = this.threads.get(threadId); return loaded ? loaded.messages.find((m) => m.id === messageId) : mdb.readMessage(threadId, messageId) ?? undefined; }
   newestMessageId(threadId: string): string | undefined { return newestMessageId(threadId, this.threads.get(threadId)); }
 
   messagesBefore(threadId: string, before: string, limit: number) {
@@ -1088,38 +1066,29 @@ export class Store {
     if (Number.isFinite(newest)) this.noteThreadActivity(threadId, newest, Number.isFinite(newestOrder), newestOrder);
   }
 
-  activeLeaf(threadId: string): string | null {
-    return this.thread(threadId).activeLeafId;
+  activeLeaf(threadId: string): string | null { return this.thread(threadId).activeLeafId; }
+  activePath(threadId: string, branchLeafId?: string): Message[] {
+    const t = this.thread(threadId), leaf = branchLeafId ?? t.activeLeafId;
+    return isLinearPath(t, leaf) ? t.messages.slice() : branchPath(t.messages, leaf);
   }
 
-  activePath(threadId: string, branchLeafId?: string): Message[] {
-    const t = this.thread(threadId);
-    const byId = new Map(t.messages.map((m) => [m.id, m]));
-    const path: Message[] = [];
-    const leafId = branchLeafId ?? t.activeLeafId;
-    let cur = leafId ? byId.get(leafId) : undefined;
-    while (cur) {
-      path.push(cur);
-      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
-    }
-    return path.reverse();
-  }
+  /** The newest rows of activePath, back at least to each of `messageIds` that is on it. */
+  activePathBackTo(threadId: string, messageIds: readonly string[]): readonly JudgedRow[] { return openCardPath(this.threads, threadId, messageIds) ?? this.activePath(threadId); }
+
+  /** activePath from its newest message back, read only as far as the caller goes. */
+  branchEnd(threadId: string): BranchEnd { return branchEnd(this.threads, threadId); }
 
   markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
-    const path = this.activePath(threadId);
-    for (let i = path.length - 1; i >= 0; i -= 1) {
-      const message = path[i];
-      if (message.role === "bot" && message.kind === "text" && message.turnId === turnId) {
-        if (message.turnTerminal) return message;
-        return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
-      }
-    }
-    return null;
+    const t = this.thread(threadId);
+    const path = isLinearPath(t) ? t.messages : branchPath(t.messages, t.activeLeafId);
+    const message = path.findLast((m) => m.role === "bot" && m.kind === "text" && m.turnId === turnId);
+    if (!message || message.turnTerminal) return message ?? null;
+    return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
   }
 
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
     const t = this.thread(threadId);
-    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(message, message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined) };
+    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(withOrigin(message), message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined) };
     const persist = () => { mdb.appendMessage(threadId, full); return full; };
     const committed = command ? runCommand(command, persist) : persist();
     if (committed.id !== full.id) return committed;
@@ -1141,7 +1110,7 @@ export class Store {
     const t = this.thread(threadId);
     const anchorExists = anchorId !== undefined && t.messages.some((m) => m.id === anchorId);
     if (!anchorExists || t.activeLeafId === anchorId) return this.appendMessage(threadId, message);
-    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(message, message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined), parentId: anchorId };
+    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(withOrigin(message), message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined), parentId: anchorId };
     const children = t.messages.filter((m) => m.parentId === anchorId);
     t.messages.push(full); this.threads.grew(threadId, full);
     mdb.insertMessage(threadId, full);
@@ -1186,7 +1155,7 @@ export class Store {
     const t = this.thread(threadId);
     const source = t.messages.find((m) => m.id === sourceId);
     if (!source) return null;
-    const full: Message = {
+    const full: Message = withOrigin({
       id: newId(),
       at: Date.now(),
       role: "user", kind: "text",
@@ -1195,12 +1164,12 @@ export class Store {
       replyToId: source.replyToId,
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
-      ...(source.automated === true && source.text?.trim() === text.trim() ? { automated: true, ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),
+      ...((source.automated === true || source.peerAsk || source.origin === "routine") && source.text?.trim() === text.trim() ? { ...(source.automated === true ? { automated: true } : {}), ...(source.peerAsk ? { peerAsk: source.peerAsk } : {}), ...(source.origin ? { origin: source.origin } : {}), ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),
       ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
       ...(dataContext ? { dataContext } : {}), ...from,
-    };
-    t.messages.push(full); this.threads.grew(threadId, full);
-    t.activeLeafId = full.id; mdb.appendMessage(threadId, full);
+    });
+    mdb.appendMessage(threadId, full);
+    t.messages.push(full); this.threads.grew(threadId, full); t.activeLeafId = full.id;
     this.noteThreadActivity(threadId, full.at, true);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
     // A client adopts a new message as its leaf only when it chains onto its leaf; a sibling needs this pointer.
@@ -1212,15 +1181,15 @@ export class Store {
     const t = this.thread(threadId);
     if (!t.messages.some((m) => m.id === messageId)) return null;
     const cur = branchLeafFrom(t.messages, messageId);
-    t.activeLeafId = cur;
     mdb.setActiveLeaf(threadId, cur);
+    t.activeLeafId = cur;
     this.emit({ type: "thread", threadId, activeLeafId: cur });
     return cur;
   }
 
   patchMessage(threadId: string, messageId: string, patch: Partial<Message>, command?: Command): Message | null {
     const t = this.thread(threadId);
-    const idx = t.messages.findIndex((m) => m.id === messageId);
+    const idx = t.messages.findLastIndex((m) => m.id === messageId);
     if (idx === -1) return null;
     const next = { ...t.messages[idx], ...patch, card: patch.card ?? t.messages[idx].card };
     // Persist before memory: a failed write must not mark a card answered that a restart shows pending.
@@ -1229,8 +1198,9 @@ export class Store {
     const committed = command ? runCommand(command, persist) : persist();
     if (!applied) return committed;
     if (!movesThreadToTop(t.messages[idx]) && movesThreadToTop(next)) this.noteThreadActivity(threadId, next.at, true, next.turnCompletedAt ?? next.at);
+    const reopenedQueueId = patch.widget && !patch.widget.settled ? t.messages[idx].widget?.settled?.queueId : undefined;
     this.threads.grew(threadId, next, t.messages[idx]); t.messages[idx] = next;
-    this.emit({ type: "message.patch", threadId, message: next });
+    this.emit({ type: "message.patch", threadId, message: next, ...(reopenedQueueId ? { reopenedQueueId } : {}) });
     return next;
   }
 
@@ -1314,7 +1284,7 @@ export class Store {
     const chief = this.own(request.botId);
     if (!chief) throw new Error("The requesting Chief no longer exists");
     if (chief.lastTeamSetupReceipt?.requestId === request.requestId) return chief.lastTeamSetupReceipt.result;
-    const managedSections = [...new Set([...(chief.managedSections ?? []), ...request.newTeams])];
+    const managedSections = [...new Set([...(chief.managedSections ?? []).filter((name) => !request.deleteEmptyTeams?.includes(name)), ...request.newTeams])];
     if (managedSections.length > 100 || managedSections.some((name) => name.trim() !== name || name.length > 60) ||
         request.newTeams.some((name) => !name) || (request.newTeams.length && !chief.chiefOfStaff)) throw new Error("Invalid reviewed Chief team scope");
     const nextBots = [...this.bots];
@@ -1346,17 +1316,17 @@ export class Store {
         if (operation.fields.modelSelection) { next.tasks = this.withDefaultModel(previous, operation.fields.modelSelection); delete next.newThreadModel; }
         nextBots[at] = next;
       }
-      if (operation.fields.chiefOfStaff === false) delete next.managedSections; if (!Array.isArray(next.mcpServers)) delete next.mcpServers; else delete next.mcpOptIns; // Undo's "every enabled server"; grants only count beside no list
+      if (operation.fields.chiefOfStaff === false) delete next.managedSections; if (!Array.isArray(next.mcpServers)) delete next.mcpServers; else delete next.mcpOptIns; if (operation.fields.fallback?.length) next.fallback = structuredClone(operation.fields.fallback); else if (operation.fields.fallback) delete next.fallback; // Undo's "every enabled server"; grants only count beside no list
       next.section = sectionKey(next.section) || undefined;
       if (operation.fields.soul !== undefined) { next.soulHash = soulHash(operation.fields.soul); next.soulDrift = false; }
       changed.push(next);
     }
-    const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, bots: changed.map((bot, index) => ({
+    const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, ...(request.renameTeams?.length ? { renamedTeams: request.renameTeams } : {}), bots: changed.map((bot, index) => ({
       id: bot.id, name: bot.name, section: bot.section, modelSelection: structuredClone(bot.modelSelection), chiefOfStaff: Boolean(bot.chiefOfStaff),
       action: request.operations[index].action === "create" ? "created" : "updated",
     })) };
     const chiefAt = nextBots.findIndex((bot) => bot.id === chief.id);
-    const nextChief = { ...nextBots[chiefAt], lastTeamSetupReceipt: { requestId: request.requestId, result } };
+    const nextChief = { ...nextBots[chiefAt], lastTeamSetupReceipt: { requestId: request.requestId, result, ...(request.renameTeams?.length || request.deleteEmptyTeams?.length || request.sectionOrder?.length ? { incomplete: true as const } : {}) } };
     // Only new teams the human review named may extend this Chief's reach.
     if (request.newTeams.length && nextChief.chiefOfStaff) {
       nextChief.managedSections = managedSections;
@@ -1370,7 +1340,7 @@ export class Store {
       }
       this.emit({ type: "bot", botId: bot.id });
     }
-    this.emit({ type: "bot", botId: chief.id });
+    this.emit({ type: "bot", botId: chief.id, threadIds: [] });
     return result;
   }
 
@@ -1399,8 +1369,8 @@ export class Store {
     this.emit({ type: "bot", botId: id });
     return next;
   }
-
-  deleteBot(id: string, setupRequest?: TeamSetupRequest): boolean {
+  desktopRemoved(label: string) { desktopRemoved(label, this.desktopReceipts); }
+  deleteBot(id: string, setupRequest?: TeamSetupRequest, privateDesktop = false): boolean {
     const bot = this.own(id);
     if (!bot) return false;
     if (bot.defaultBot) throw Object.assign(new Error(defaultBotRefusal(bot.name)), { status: 409 });
@@ -1414,7 +1384,7 @@ export class Store {
       nextBots = nextBots.map((candidate) => candidate.id === chief.id ? { ...candidate, lastTeamSetupReceipt } : candidate);
     }
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
-    this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+    saveDesktopDeletion(privateDesktop ? id : undefined, this.desktopReceipts, () => this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots)));
     this.bots = nextBots;
     this.roomActivities.forget(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
@@ -1426,9 +1396,7 @@ export class Store {
     if (rooms.length) {
       try { this.saveGroups(); } catch (error) { console.warn("store: room cleanup will retry on restart", error); }
     }
-    for (const threadId of new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])) {
-      this.deleteThreadRecord(threadId);
-    }
+    this.deleteThreadRecords(new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)]));
     try {
       rmSync(workspaceDir(id), { recursive: true, force: true });
     } catch {}
@@ -1446,7 +1414,8 @@ export class Store {
     return true;
   }
   /** A bot's saved main thread, after saving the one `keep` names for it: no save of its own, it goes with the bot's next one. */ keepMainThread(id: string, keep: (chosen?: string) => string | undefined): string | undefined { const saved = (record?: BotRecord | null) => (record?.mainThreadKept?.id && record.mainThreadKept.under === record.mainThreadChoice ? record.mainThreadKept.id : record?.mainThreadChoice), bot = this.own(id); if (bot?.mainThreadKept && bot.mainThreadKept.under !== bot.mainThreadChoice) { delete bot.mainThreadKept; saveRegistryFor("bots.json", "a main thread saved under an older choice", () => this.saveBotThread(id, undefined, "pass")); } const next = bot && keep(saved(bot)); if (!bot || !next) return saved(this.bot(id)); this.registry.changedInPlace({ kind: "bot", id }); bot.mainThreadKept = { id: next, under: bot.mainThreadChoice }; return next; }
-  patchBot(id: string, input: Partial<BotRecord>): BotRecord | null {
+  /** `touched`: threads the caller already changed in place, which this save's change then names too. */
+  patchBot(id: string, input: Partial<BotRecord>, touched: readonly string[] = []): BotRecord | null {
     const bot = this.own(id);
     if (!bot) return null;
     const { patch, durable } = prepareBotPatch(bot, input);
@@ -1459,10 +1428,8 @@ export class Store {
     if (task) for (const key of ["resumeCursors", "rewound", "pinnedMessageId"] as const) {
       if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
     }
-    if (Object.hasOwn(patch, "unread") && bot.tasks?.length) {
-      const target = unreadTargetTask(bot, task, patch.unread);
-      if (target) { target.unread = Boolean(patch.unread); if (target.snoozedUntil === 0 && target.unread) target.snoozedUntil = undefined; }
-    }
+    const unreadTarget = Object.hasOwn(patch, "unread") && bot.tasks?.length ? unreadTargetTask(bot, task, patch.unread) : undefined;
+    if (unreadTarget) { unreadTarget.unread = Boolean(patch.unread); if (unreadTarget.snoozedUntil === 0 && unreadTarget.unread) unreadTarget.snoozedUntil = undefined; }
     if (bot.tasks?.length) bot.unread = bot.tasks.some(taskCountsAsBotUnread);
     if (durable) {
       // New authority goes live only after its durable save succeeds.
@@ -1470,10 +1437,10 @@ export class Store {
       Object.assign(bot, durable);
       for (const key of ["mcpServers", "mcpOptIns"] as const) if (Object.hasOwn(durable, key) && durable[key] === undefined) delete bot[key];
     } else this.saveBotThread(id, undefined, "now");
-    this.emit({ type: "bot", botId: id });
+    this.emit({ type: "bot", botId: id, threadIds: threadsPatched(patch, task, unreadTarget, touched) });
     return bot;
   }
-
+  patchBotsConnectorAccess(changes: ReadonlyArray<{ id: string; patch: BotConnectorAccessPatch }>): BotRecord[] { return applyBotConnectorAccessPatch({ bots: this.bots, own: (id) => this.own(id), saveBots: (bots) => this.saveBots(bots), emit: (change) => this.emit(change) }, changes); }
   clearVoiceSelections(): BotRecord[] {
     const changed = this.bots.filter((bot) => bot.voice !== undefined && bot.voice !== "");
     if (!changed.length) return [];
@@ -1482,7 +1449,7 @@ export class Store {
     this.saveBots(next);
     for (const bot of changed) {
       delete bot.voice;
-      this.emit({ type: "bot", botId: bot.id });
+      this.emit({ type: "bot", botId: bot.id, threadIds: [] });
     }
     return changed;
   }
@@ -1502,7 +1469,7 @@ export class Store {
         console.warn(`[bot-folder] could not write SOUL.md mirror for ${id}: ${(e as Error).message}`);
       }
     }
-    this.emit({ type: "bot", botId: id });
+    this.emit({ type: "bot", botId: id, threadIds: [] });
     return bot;
   }
 
@@ -1540,7 +1507,7 @@ export class Store {
         const patch = patches.get(bot.id);
         if (patch) Object.assign(bot, patch);
       }
-      for (const botId of changedIds) this.emit({ type: "bot", botId });
+      for (const botId of changedIds) this.emit({ type: "bot", botId, threadIds: [] });
     }
     this.rememberSections([targetSection]);
     return { ok: true, bots: ids.map((id) => this.own(id)!) };
@@ -1564,7 +1531,7 @@ export class Store {
     if (ids.size) {
       this.saveBots(next);
       for (let i = 0; i < next.length; i++) if (ids.has(next[i].id)) Object.assign(this.bots[i], next[i]);
-      for (const botId of ids) this.emit({ type: "bot", botId });
+      for (const botId of ids) this.emit({ type: "bot", botId, threadIds: [] });
     }
     return { ok: true, bots: this.bots.filter(bot => ids.has(bot.id)) };
   }
@@ -1574,7 +1541,7 @@ export class Store {
     if (!bot) return null;
     if (!this.roomActivities.set(botId, threadId, activity)) return bot;
     this.refreshBotActivity(bot);
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [] });
     return bot;
   }
 
@@ -1632,7 +1599,7 @@ export class Store {
       changed.push(bot);
     }
     if (changed.length) this.saveBots();
-    for (const bot of changed) this.emit({ type: "bot", botId: bot.id });
+    for (const bot of changed) this.emit({ type: "bot", botId: bot.id, threadIds: [] });
     return changed;
   }
 
@@ -1782,27 +1749,27 @@ export class Store {
   addTaskUsage(
     botId: string,
     threadId: string,
-    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number } },
+    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; billing?: TaskUsage["billing"]; context?: { tokens?: number; window?: number } },
   ): TaskUsage | null {
     const task = this.taskByThread(botId, threadId);
     if (!task) return null;
     const prev: TaskUsage = { input: 0, output: 0, costUsd: null, turns: 0, ...task.usage };
     const cost = typeof turn.costUsd === "number" && Number.isFinite(turn.costUsd) ? turn.costUsd : null;
     const prevCost = typeof prev.costUsd === "number" ? prev.costUsd : null;
+    const nextBilling = cost === null ? prev.billing : prevCost === null ? turn.billing : prev.billing === turn.billing ? prev.billing : "mixed";
     // Providers occasionally report NaN or a negative on a partial turn.
     const clean = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0);
     const cachedKnown = typeof prev.cachedInput === "number" || typeof turn.cachedInput === "number";
     const prevInput = clean(prev.input);
     const turnInput = clean(turn.input);
-    const nextCachedInput = Math.min(clean(prev.cachedInput), prevInput)
-      + Math.min(clean(turn.cachedInput), turnInput);
+    const nextCachedInput = Math.min(clean(prev.cachedInput), prevInput) + Math.min(clean(turn.cachedInput), turnInput);
     const contextTokens = clean(turn.context?.tokens);
     const contextWindow = clean(turn.context?.window);
     task.usage = {
       input: prevInput + turnInput,
       output: prev.output + clean(turn.output),
       ...(cachedKnown ? { cachedInput: nextCachedInput } : {}),
-      costUsd: cost === null ? prevCost : (prevCost ?? 0) + cost,
+      costUsd: cost === null ? prevCost : (prevCost ?? 0) + cost, ...(nextBilling ? { billing: nextBilling } : {}),
       turns: prev.turns + 1,
       lastTurn: {
         input: turnInput, output: clean(turn.output),
@@ -1823,7 +1790,7 @@ export class Store {
     const task = bot ? this.taskByThread(bot.id, threadId) : undefined;
     if (!bot || !task || task.cwd === undefined) return false;
     this.commitBotChange(bot, "the thread's folder", threadChanged(task), () => { delete task.cwd; });
-    this.emit({ type: "bot", botId: bot.id });
+    this.emit({ type: "bot", botId: bot.id, threadIds: [threadId] });
     return true;
   }
 
@@ -1887,7 +1854,7 @@ export class Store {
     };
     bot.projects = [...(bot.projects ?? []), project];
     this.saveBots();
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [] });
     return project;
   }
 
@@ -1898,7 +1865,7 @@ export class Store {
     if (patch.emoji === null) delete project.emoji;
     else if (patch.emoji !== undefined) project.emoji = patch.emoji;
     this.saveBots();
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [] });
     return project;
   }
 
@@ -1910,7 +1877,7 @@ export class Store {
     if (projectIds.some((id) => !byId.has(id))) return null;
     bot.projects = projectIds.map((id) => byId.get(id)!);
     this.saveBots();
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [] });
     return bot.projects;
   }
 
@@ -1932,11 +1899,10 @@ export class Store {
     const bot = this.own(botId);
     if (!bot || !this.project(botId, projectId)) return null;
     bot.projects = bot.projects!.filter((project) => project.id !== projectId);
-    for (const task of bot.tasks ?? []) {
-      if (task.projectId === projectId) delete task.projectId;
-    }
+    const filed = (bot.tasks ?? []).filter((task) => task.projectId === projectId);
+    for (const task of filed) delete task.projectId;
     this.saveBots();
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: filed.map((task) => task.threadId) });
     return bot;
   }
 
@@ -1982,14 +1948,17 @@ export class Store {
     };
   }
 
-  patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true } = {}): TaskRecord | null {
+  patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true; botAlwaysAllow?: string[] } = {}): TaskRecord | null {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
+    const supersedesArchive = task.archiveReadId !== undefined && patch.unread === true && patch.heldUnread !== undefined;
     this.commitBotChange(bot, "the thread change", threadChanged(task), () => {
-      for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
+      if (supersedesArchive || (Object.hasOwn(patch, "archivedAt") && patch.archivedAt === undefined)) delete task.archiveReadId;
+      else if (patch.archivedAt !== undefined && task.archivedAt === undefined && patch.archiveReadId) task.archiveReadId = patch.archiveReadId;
+      if (options.botAlwaysAllow && patch.alwaysAllow) bot.alwaysAllow = structuredClone(options.botAlwaysAllow); for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
       if (patch.unread !== undefined && !Object.prototype.hasOwnProperty.call(patch, "heldUnread")) delete task.heldUnread;
       if (task.snoozedUntil === 0 && patch.unread === true) task.snoozedUntil = undefined;
@@ -1998,7 +1967,7 @@ export class Store {
       if (task.routineRunId) task.unread = false;
       if (bot.threadId === threadId) this.mirrorActiveTask(bot, task);
       bot.unread = bot.tasks!.some(taskCountsAsBotUnread);
-    }, revocation && (() => Object.assign(task, revocation)), touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
+    }, revocation && (() => Object.assign(task, revocation)), supersedesArchive || patch.archiveReadId || (task.archiveReadId && patch.unread === false) || touchesPermissions(patch) ? false : deferrablePatch(patch, options.turnEnd) && !(task.snoozedUntil === 0 && patch.unread === true) ? "later" : true);
     this.emit({ type: "bot", botId, threadId });
     return task;
   }
@@ -2010,17 +1979,20 @@ export class Store {
     return this.patchTask(botId, threadId, { link: url, linkAuto: true });
   }
 
+  /** Marks these conversations read, each up to its cursor, in one save: all of them or, when it fails, none. */
+  readThreads(botId: string, cursors: ReadonlyMap<string, ReadCursor>): void {
+    const bot = this.own(botId), read = bot?.tasks?.filter((task) => cursors.has(task.threadId)) ?? [];
+    if (!bot || !read.length) return;
+    this.commitBotChange(bot, "the read marks", threadsChanged(read), () => readUpTo(bot, read, cursors));
+    this.emit({ type: "bot", botId, ...(read.length === 1 ? { threadId: read[0]!.threadId } : { threadIds: read.map((task) => task.threadId) }) });
+  }
+
   clearAutoSurfacePins(botId: string, destination: Destination): number {
     const bot = this.own(botId);
     const stale = bot?.tasks?.filter((task) => task.surface !== undefined && task.surfaceSource === "auto" && task.surface !== destination) ?? [];
     if (!bot || !stale.length) return 0;
-    this.commitBotChange(bot, "the threads' destinations", threadsChanged(stale), () => {
-      for (const task of stale) {
-        task.surface = undefined;
-        task.surfaceSource = undefined;
-      }
-    });
-    this.emit({ type: "bot", botId });
+    this.commitBotChange(bot, "the threads' destinations", threadsChanged(stale), () => clearSurfaces(stale));
+    this.emit({ type: "bot", botId, threadIds: stale.map((task) => task.threadId) });
     return stale.length;
   }
 
@@ -2033,6 +2005,7 @@ export class Store {
     const own = sameModelSelection(selection, updateBotDefault ? selection : bot.modelSelection) ? undefined : structuredClone(selection);
     const nextTask = persistedPin({ ...task, ...taskPatch, modelSelection: own, ...approval,
       ...(typeof taskPatch.title === "string" ? { title: taskPatch.title.trim().slice(0, 80) || UNTITLED_THREAD, titleMode: taskPatch.titleMode ?? "manual" } : {}) });
+    if (nextTask.archivedAt === undefined && task.archiveReadId) nextTask.archiveReadId = undefined;
     const others = updateBotDefault ? this.withDefaultModel(bot, selection)! : bot.tasks!;
     const nextTasks = bot.tasks!.map((candidate, index) => candidate === task ? nextTask : others[index]!);
     const botPatch = updateBotDefault ? { modelSelection: structuredClone(selection), newThreadModel: undefined, ...approval }
@@ -2040,7 +2013,7 @@ export class Store {
     this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, ...botPatch, tasks: nextTasks } : candidate)); if (taskPatch.title !== undefined) this.taskTitleChanges.set(task, Symbol());
     bot.tasks!.forEach((candidate, index) => Object.assign(candidate, nextTasks[index]));
     Object.assign(bot, botPatch);
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, ...(updateBotDefault ? {} : { threadIds: [threadId] }) });
     return task;
   }
 
@@ -2061,7 +2034,7 @@ export class Store {
     bot.tasks.forEach((task, index) => { if (patches[index]) Object.assign(task, patches[index]); });
     const active = bot.tasks.find((task) => task.threadId === bot.threadId);
     if (active) this.mirrorActiveTask(bot, active);
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: moved });
     return moved;
   }
 
@@ -2107,16 +2080,16 @@ export class Store {
   }
 
   createTask(botId: string, title?: string, activate = true, projectId?: string, openedBy?: TaskOpenedBy, approvalMode?: NewThreadLevel,
-    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void, creationKey?: string): TaskRecord | null {
+    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void, creationKey?: string, replacementApplied = false): TaskRecord | null {
     const bot = this.own(botId);
     if (!bot) return null;
     if (projectId !== undefined && !this.project(botId, projectId)) return null;
-    const task = buildTask(bot, title, projectId, openedBy, approvalMode, modelSelection, cwd, creationKey);
+    const task = buildTask(bot, title, projectId, openedBy, approvalMode, modelSelection, cwd, creationKey, replacementApplied);
     this.commitBotChange(bot, "the new thread", threadAdded(task), () => {
       bot.tasks = [task, ...(bot.tasks ?? [])];
       if (activate) this.mirrorActiveTask(bot, task);
     });
-    beforeShown?.(task); this.emit({ type: "bot", botId });
+    beforeShown?.(task); this.emit({ type: "bot", botId, threadIds: [task.threadId] });
     return task;
   }
 
@@ -2128,7 +2101,7 @@ export class Store {
     const task = createBotFork(bot, source, this.activePath(sourceThreadId, branchLeafId), messageId,
       { mode: approvalModeFor(sourceView), alwaysAllow: sourceView.alwaysAllow ?? [] },
       (created) => this.commitBotChange(bot, "the forked thread", threadAdded(created), () => { bot.tasks = [created, ...(bot.tasks ?? [])]; }));
-    if (task) this.emit({ type: "bot", botId });
+    if (task) this.emit({ type: "bot", botId, threadIds: [task.threadId] });
     return task;
   }
 
@@ -2137,17 +2110,21 @@ export class Store {
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     this.commitBotChange(bot, "who opened the thread", threadChanged(task), () => { task.openedBy = structuredClone(openedBy); });
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [threadId] });
     return task;
   }
 
-  setTaskAskedAt(botId: string, threadId: string, at: number): TaskRecord | null {
-    const task = this.taskByThread(botId, threadId);
-    if (!task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
+  setTaskAskedAt(botId: string, threadId: string, at: number, options: { reopen?: true } = {}): TaskRecord | null {
+    const bot = this.own(botId), task = taskIn(bot?.tasks, threadId);
+    if (!bot || !task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
+    if (options.reopen && task.archivedAt !== undefined && at > task.archivedAt) {
+      const closedByChanged = task.closedBy !== undefined;
+      this.commitBotChange(bot, "the reopened thread", threadChanged(task), () => reopenForAsk(bot, task, at));
+      this.emit({ type: "bot", botId, threadId, ...(closedByChanged ? { closedByChanged: true } : {}) }); return task;
+    }
     task.askedAt = at;
     saveRegistryFor("bots.json", "when you last wrote in this thread", () => this.saveBotThread(botId, threadId, "pass"));
-    this.emit({ type: "bot", botId, threadId });
-    return task;
+    this.emit({ type: "bot", botId, threadId }); return task;
   }
 
   setTaskClosedBy(botId: string, threadId: string, closedBy: TaskClosedBy | null): TaskRecord | null {
@@ -2168,7 +2145,7 @@ export class Store {
     const task = taskIn(bot?.tasks, threadId);
     if (!bot || !task) return null;
     this.commitBotChange(bot, "the thread switch", threadChanged(task), () => this.mirrorActiveTask(bot, task));
-    this.emit({ type: "bot", botId });
+    this.emit({ type: "bot", botId, threadIds: [threadId] });
     return bot;
   }
 
@@ -2180,11 +2157,8 @@ export class Store {
     const bot = this.own(botId), title = titleFromMessage(text);
     const task = threadId ? this.taskByThread(botId, threadId) : this.activeTask(botId);
     if (!bot || !task || task.titleMode === "manual" || task.titleFromFirstMessage || (task.title !== UNTITLED_TASK && task.title !== UNTITLED_THREAD) || title === UNTITLED_TASK) return null;
-    this.commitBotChange(bot, "the thread's title", threadChanged(task), () => {
-      task.title = title;
-      Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
-    }, undefined, true);
-    this.emit({ type: "bot", botId });
+    this.commitBotChange(bot, "the thread's title", threadChanged(task), () => titleFromFirstMessage(task, title), undefined, true);
+    this.emit({ type: "bot", botId, threadIds: [task.threadId] });
     return task;
   }
 
@@ -2217,12 +2191,12 @@ export class Store {
       bot.unread = bot.tasks.some(taskCountsAsBotUnread);
       this.refreshBotActivity(bot);
     }));
-    for (const id of deleted) this.deleteThreadRecord(id, true);
+    this.deleteThreadRecords(deleted, true, botId);
     this.emit({ type: "bot", botId });
     return { bot, deleted, missing };
   }
 
-  needsSeed() { return this.bots.length === 0; }
+  needsSeed() { return this.bots.length === 0 && !this.botsUnreadable; }
 
   /** A new place's first bot is its MausBot and its Chief; a Team Cloud's (`defaultBot: false`) is the team's Chief only. */
   seedIfEmpty({ defaultBot = true, intro }: { defaultBot?: boolean; intro?: DefaultBotIntro } = {}) {

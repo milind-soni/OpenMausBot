@@ -30,7 +30,8 @@ async function until(what: () => Promise<boolean> | boolean, label: string, ms =
     await sleep(150);
   }
 }
-const evidence = (planPath: string): any[] => (existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+/** What the scripted engines wrote down. The last line may still be being written, so only finished lines count. */
+const evidence = (planPath: string): any[] => (existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)) : []);
 
 /** A stand-in for My Cloud: the real server as a Cloud home, with its owner's app signed in as the Admin pairs it. */
 async function bootCloud() {
@@ -79,10 +80,6 @@ let computersLink = "";
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  // The flags, on in this computer's own config, as its owner would set them; read when its server starts.
-  const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
-  await fx.relaunch({ kill: false });
   // The server: a real `openmausbot serve` whose Claude can run a turn without its shell, scripted.
   // It asks the Cloud stand-in over plain http on this machine, which only this test switch allows.
   boxFixture = await launchVerificationServer({ FAKE_CLAUDE_VERSION: "2.1.284", OMB_TEST_LOOPBACK_CLOUD: "1" }, undefined, undefined, undefined, undefined, { scripted: true });

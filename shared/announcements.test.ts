@@ -112,6 +112,20 @@ it("an https address has a host and nothing hidden in it", () => {
   for (const bad of ["https://localhost/x", "https:// spaced.com", "https://a.com/\u0000", "ftp://a.com", "//a.com"]) expect(isHttpsUrl(bad), bad).toBe(false);
 });
 
+it("an https address never names this machine or a private network", () => {
+  // The feed is untrusted input: a card's button must not open a loopback, home, office, link-local or
+  // metadata address in the person's browser.
+  for (const bad of ["https://127.0.0.1/x", "https://localhost./x", "https://10.0.0.5/", "https://192.168.1.1:8443/", "https://172.16.0.9/",
+    "https://169.254.169.254/latest/meta-data/", "https://100.64.0.1/", "https://[::1]/x", "https://[fd00:ec2::254]/", "https://[fe80::1]/",
+    "https://0.0.0.0:8443/", "https://0/x",
+    "https://router/", "https://printer.local/", "https://db.internal/", "https://metadata.google.internal/", "https://mac.tail1234.ts.net/"]) {
+    expect(isHttpsUrl(bad), bad).toBe(false);
+  }
+  for (const good of ["https://github.com/milind-soni/OpenMausBot", "https://mausbot.com/docs", "https://8.8.8.8/"]) {
+    expect(isHttpsUrl(good), good).toBe(true);
+  }
+});
+
 it("a text falls back from the region to the language to English", () => {
   const text = { en: "Hello", de: "Hallo", "pt-br": "Olá" };
   expect(localized(text, "de")).toBe("Hallo");

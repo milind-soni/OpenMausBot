@@ -3,7 +3,7 @@ import { isTypeaheadKey, TYPEAHEAD_RESET_MS, typeaheadMatch, typeaheadText, type
 import { nextMenuIndex } from "./SidebarPopoverMenu";
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]";
-const FORWARD_ROWS = "[data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
+const FORWARD_ROWS = "[data-simple-go], [data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
 
 /** A model menu's keys other than Escape: Tab past its last stop closes it; the arrows, Home and End move between its
  * rows, its search box and its thinking pills; Enter picks; typing jumps to a row, or into the search box. A blocked
@@ -42,33 +42,44 @@ export function modelMenuKey(event: ReactKeyboardEvent<HTMLElement>, { query, ty
     }
     return;
   }
-  // A model's star sits beside its row: the arrow away from the start of the line moves to it, the other one back.
+  // A model's star and hide buttons sit beside its row: the arrows move along them and back to the row.
   const forward = rtl ? "ArrowLeft" : "ArrowRight";
-  const star = target.matches("[data-model-favorite]") ? target : null;
-  const starRow = star?.parentElement?.querySelector<HTMLElement>("[data-menu-row]") ?? null;
-  if (star) {
+  const back = rtl ? "ArrowRight" : "ArrowLeft";
+  const action = target.matches("[data-model-favorite], [data-model-hide]") ? target : null;
+  const actionRow = action?.parentElement?.querySelector<HTMLElement>("[data-menu-row]") ?? null;
+  if (action) {
     if (event.key === "Enter" || event.key === " ") {
-      if (starRow?.matches(":disabled")) {
+      if (actionRow?.matches(":disabled")) {
         handled();
-        star.click();
+        action.click();
       }
       return;
     }
-    if (!starRow) return;
-    if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
+    if (!actionRow) return;
+    const actions = action.parentElement ? [...action.parentElement.querySelectorAll<HTMLElement>(":scope > [data-model-favorite], :scope > [data-model-hide]")] : [];
+    const at = actions.indexOf(action);
+    const beside = event.key === forward ? actions[at + 1] : event.key === back ? actions[at - 1] : undefined;
+    if (beside) {
       handled();
-      if (!starRow.matches(":disabled")) starRow.focus({ preventScroll: true });
+      beside.focus({ preventScroll: true });
+      return;
+    }
+    if (event.key === back || (event.key === forward && at >= 0 && !actions[at + 1])) {
+      handled();
+      if (!actionRow.matches(":disabled")) actionRow.focus({ preventScroll: true });
       return;
     }
   } else if (event.key === forward && target.matches("[data-menu-row]")) {
-    const besideRow = target.parentElement?.querySelector<HTMLElement>(":scope > [data-model-favorite]");
+    const besideRow = target.parentElement?.querySelector<HTMLElement>(":scope > [data-model-favorite], :scope > [data-model-hide]");
     if (besideRow) {
       handled();
       besideRow.focus({ preventScroll: true });
       return;
     }
   }
-  const at = star && starRow?.matches(":disabled") ? target : (starRow ?? target);
+  const at = actionRow?.matches(":disabled")
+    ? actionRow.parentElement?.querySelector<HTMLElement>(":scope > [data-model-favorite]") ?? target
+    : (actionRow ?? target);
   const search = menu.querySelector<HTMLInputElement>("[data-menu-search]");
   if (target instanceof HTMLInputElement && target !== search) return;
   const rows = [...menu.querySelectorAll<HTMLElement>("[data-menu-row]")].flatMap((row) => {

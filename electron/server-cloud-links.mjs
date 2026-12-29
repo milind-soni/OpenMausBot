@@ -1,8 +1,8 @@
 // Main's side of each server of the person's own linking My Cloud itself (server/routes/bot-link.ts `DIAL_PATH`), so the
 // bots of that server and My Cloud's hand each other work with this computer closed: each server asks My Cloud, and
-// nothing between them goes through this computer. Behind the same flags and switch as the server links
-// (own-server-links.mjs): a server is asked to link My Cloud once this computer's own link to it holds (the one list
-// proved it the person's own, it reads the link's level, its tunnel is up), while My Cloud is signed in and awake.
+// nothing between them goes through this computer. Behind the same switch as the server links (own-server-links.mjs): a
+// server is asked to link My Cloud once this computer's own link to it holds (the one list proved it the person's own,
+// it reads the link's level, its tunnel is up), while My Cloud is signed in and awake.
 //
 // Security:
 // - Main brokers the pairing: over the person's own sign-in at My Cloud it gets a one-time pairing for that one server,
@@ -15,10 +15,9 @@
 //   pairings (a version that also confines work from servers).
 // - A Cloud that sleeps is never started for this: main asks it, and passes the Admin's word on, only once the Admin
 //   said just now that it is awake.
-// - The servers main brokered are written down, so that a link it must end (switch or flag off, signed out, another
+// - The servers main brokered are written down, so that a link it must end (switch off, signed out, another
 //   account or Cloud, the server no longer the person's own) is ended at My Cloud too, even when the server can't be
 //   reached, and after the app starts again.
-// - With the flags off nothing here asks anything, unless a link it brokered while they were on is to be ended.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
 const IDENTITY = "/.well-known/openmausbot/environment";
@@ -147,7 +146,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
    *   heardAt: number | null,
    *   awake(after?: number): Promise<number | null>,
    *   justOn?: boolean,
-   * }} input `on`: the flags and the switch let servers link My Cloud now (null: not known just now, left as it is).
+   * }} input `on`: the switch lets servers link My Cloud now (null: not known just now, left as it is).
    * `servers`: the servers this computer's own link to holds now and asks; `linkedBefore`, those it held before this look,
    * where a link that ended since is still ended. `mine`: My Cloud as the person has it now.
    * `heardAt`: when main first heard the Admin say it sleeps (this computer's clock), or null. `awake(after)`: when the
@@ -161,7 +160,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
     if (on === null) { for (const id of Object.keys(brokered)) if (!servers.some((one) => one.environmentId === id)) await end(id, "that server is no longer linked here", context); return; }
     if (!on || !mine.origin || mine.signedOut) {
       seen.clear();
-      for (const id of Object.keys(brokered)) await end(id, on ? "My Cloud is signed out" : "the switch or the flag is off", context);
+      for (const id of Object.keys(brokered)) await end(id, on ? "My Cloud is signed out" : "the switch is off", context);
       return;
     }
     for (const id of seen.keys()) if (!servers.some((one) => one.environmentId === id)) seen.delete(id);

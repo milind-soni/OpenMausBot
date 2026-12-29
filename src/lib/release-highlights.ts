@@ -1,3 +1,5 @@
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** The GitHub update provider gives release notes as HTML; a generic feed often gives Markdown. Either way, as Markdown. */
 export function notesAsMarkdown(notes: string): string {
   return notes
@@ -36,7 +38,11 @@ export function releaseHighlights(notes: string | undefined, max = 4): string[] 
       .replace(/\s+/g, " ")
       .trim();
     if (line.length < 3) continue;
-    if (line.length > 110) line = `${line.slice(0, 107).trimEnd()}…`;
+    if (line.length > 110) {
+      // Cut before the character the limit lands in, so an emoji or accent is never split in half.
+      const boundary = graphemes.segment(line).containing(107)?.index ?? 107;
+      line = `${line.slice(0, boundary).trimEnd()}…`;
+    }
     if (!out.includes(line)) out.push(line);
     if (out.length >= max) break;
   }

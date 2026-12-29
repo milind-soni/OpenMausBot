@@ -32,6 +32,8 @@ export type McpServerListing = (StdioMcpListing | RemoteMcpListing) & {
   bot?: string;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
+  /** It is off because its address can't be reached. */
+  unreachable?: boolean;
   /** Its key was deleted from the Vault. */
   keyOff?: boolean;
   /** Who has it, as the Bots section's summary line says it; the bots themselves are read when the section opens. */

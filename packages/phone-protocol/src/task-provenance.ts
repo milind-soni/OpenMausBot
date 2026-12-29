@@ -8,8 +8,11 @@ export interface TaskOpenedBy {
    * result has been reported. */
   kind?: "pair" | "work";
   /** coordinate_bots opened it with thread "new" for one hand-off: it closes, and leaves the sidebar, once its result is
-   * back (server/host/finished-work.ts). start_thread never sets it. */
+   * back (server/host/finished-work.ts). start_thread sets it only for a helper. */
   oneShot?: true;
+  /** start_thread with helper (and report_back): a temporary helper of its own bot. Its thread stays folded under the
+   * sidebar's Helpers while it works, unless it is open or needs the person, and closes, like a one-shot hand-off, once its result is back. */
+  helper?: true;
   /** Epoch ms this thread closes at, set when the person stopped the work handed to it: a new message there before then
    * takes it off and keeps the thread open. Older servers ignore it. */
   closesAt?: number;

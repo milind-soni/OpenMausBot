@@ -301,7 +301,7 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
   if (active === "Memory") return <DraftMemory draft={draft} />;
   if (active === "Routines") return <DraftRoutines draft={draft} />;
   if (active === "Access") return <AccessSection bot={bot} derived={derived} />;
-  if (active === "Model") return <ModelSection bot={bot} />;
+  if (active === "Model") return <ModelSection bot={bot} defaultsMode={defaultsMode} />;
   if (active === "Permissions") return <PermissionsSection bot={bot} derived={derived} />;
   return <VoiceSection bot={bot} derived={derived} />;
 }

@@ -9,6 +9,8 @@ export interface TeamSetupFields {
   cwd?: string;
   section?: string;
   modelSelection?: ModelSelection;
+  /** Update only: ordered backup AIs. Does not change the bot's model or effort. */
+  fallback?: Array<{ instanceId: string; model: string }>;
   chiefOfStaff?: boolean;
   /** Update only: the bot's MCP servers by name. Applies like the plan's other changes. */
   mcpServers?: string[];
@@ -22,10 +24,18 @@ export interface TeamSetupOperation {
   expectedRevision?: string;
 }
 
+export interface TeamSetupRename {
+  from: string;
+  to: string;
+}
+
 export interface TeamSetupResult {
   state: "applied" | "denied" | "cancelled" | "failed";
   bots: Array<{ id: string; name: string; action: "created" | "updated" | "deleted"; section?: string; modelSelection?: ModelSelection; chiefOfStaff?: boolean }>;
   newTeams: string[];
+  renamedTeams?: TeamSetupRename[];
+  deletedTeams?: string[];
+  sectionOrder?: string[];
   error?: string;
 }
 
@@ -40,6 +50,9 @@ export interface TeamSetupRequest {
   requesterRevision: string;
   operations: TeamSetupOperation[];
   newTeams: string[];
+  renameTeams?: TeamSetupRename[];
+  deleteEmptyTeams?: string[];
+  sectionOrder?: string[];
   deletion?: { botId: string; name: string; expectedRevision: string };
   result?: TeamSetupResult;
   resumed?: boolean;
@@ -56,6 +69,11 @@ export interface TeamSetupUndo {
   revisions: Record<string, string>;
   /** The MCP selection (`mcpServers` and `mcpOptIns`) each bot had when the setup applied, so an Undo made after it moved is refused. Absent on older records. */
   selections?: Record<string, string>;
+  renamedTeams?: TeamSetupRename[];
+  deletedTeams?: string[];
+  previousSections?: string[];
+  sectionRevision?: string;
+  renamedResourcesRevision?: string;
 }
 
 /** A new bot gets no cloud computer until the person writes in its chat, unless it is set to work on one (it then starts one on its first turn), uses a VPS or the team's computer. */

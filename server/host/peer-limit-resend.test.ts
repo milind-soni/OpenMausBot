@@ -22,6 +22,19 @@ describe("nothingRan", () => {
     expect(nothingRan([{ ...reply, kind: "screen", text: undefined, turnId: undefined, png: "iVBORw0KGgo=", mime: "image/png" }, failure], 100, "turn-1"), "the screen captured as the turn settled").toBe(true);
     expect(nothingRan([toolCall, failure], 100, "turn-1")).toBe(false);
     expect(nothingRan([reply, failure], 100, "turn-1")).toBe(false);
+    // A peer hand-off's resend weighs only tool calls and files: reply text alone acted on nothing.
+    expect(nothingRan([reply, failure], 100, "turn-1", undefined, { replyText: false })).toBe(true);
+    expect(nothingRan([toolCall, failure], 100, "turn-1", undefined, { replyText: false })).toBe(false);
+    expect(nothingRan([{ ...reply, kind: "widget" } as Message], 100, "turn-1", undefined, { replyText: false })).toBe(false);
+    // A file the turn made is landed on its last text row: it counts even when the reply text does not.
+    const withFile = { ...reply, attachments: [{ kind: "file", path: "files/chart.png", name: "chart.png", mime: "image/png" }] } as Message;
+    expect(nothingRan([withFile, failure], 100, "turn-1", undefined, { replyText: false }), "text with a generated file").toBe(false);
+    expect(nothingRan([{ ...withFile, text: "" }, failure], 100, "turn-1", undefined, { replyText: false }), "a file on an empty text row").toBe(false);
+    expect(nothingRan([{ ...withFile, text: "" }, failure], 100, "turn-1"), "other callers weigh the text row by its words").toBe(true);
+    // "Voice note with every reply" puts the harness's own audio on the reply.
+    const withNote = { ...reply, attachments: [{ kind: "audio", path: "files/note.mp3", mime: "audio/mpeg", text: "Half done" }] } as Message;
+    expect(nothingRan([withNote, failure], 100, "turn-1", undefined, { replyText: false }), "the harness's voice note").toBe(true);
+    expect(nothingRan([withNote, toolCall, failure], 100, "turn-1", undefined, { replyText: false }), "a voice note the bot recorded with a tool").toBe(false);
     expect(nothingRan([{ ...reply, kind: "widget" } as Message], 100, "turn-1")).toBe(false);
     // The digest written after the turn ends only sums it up.
     expect(nothingRan([failure, { ...reply, kind: "digest", text: "[digest] · no tool activity observed in this turn" } as Message], 100, "turn-1")).toBe(true);
@@ -116,10 +129,21 @@ describe("peer limit resend", () => {
     expect(guest.resend.hold("gen-1", { ok: false, text: "limit" })).toBe(false);
   });
 
-  it("never resends after a tool call or a reply, or for a sign-out or any other failure", () => {
+  it("resends a hand-off whose turn only wrote reply text before its limit (no tool call ran)", async () => {
+    const { resend, startTurn, settle, failed } = fixture([ask, reply, failure]);
+    resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "Check the build", opts: { coordination: { id: "child" } }, userMessage: ask, latestUser: "ask-1" });
+    expect(resend.ended(failed, "gen-1", false)).toBeUndefined();
+    expect(resend.hold("gen-1", { ok: false, text: "limit" })).toBe(true);
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    expect(startTurn).toHaveBeenCalledTimes(1);
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("never resends after a tool call, or for a sign-out or any other failure", () => {
     const signedOut = { turnStops: { read: () => ({ error: "Not signed in" }), failureCause: () => "Not signed in" } } as never;
     const otherFailure = { turnStops: { read: () => ({ error: "Something broke" }), failureCause: () => "Something broke" } } as never;
-    for (const [rows, overrides, stopReason] of [[[ask, toolCall, failure], {}, "error"], [[ask, reply, failure], {}, "error"], [[ask, failure], signedOut, "auth_required"], [[ask, failure], otherFailure, "error"]] as const) {
+    for (const [rows, overrides, stopReason] of [[[ask, toolCall, failure], {}, "error"], [[ask, reply, toolCall, failure], {}, "error"], [[ask, failure], signedOut, "auth_required"], [[ask, failure], otherFailure, "error"]] as const) {
       const { resend, startTurn, failed } = fixture([...rows], overrides, stopReason);
       resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: peerOpts, userMessage: ask });
       resend.ended(failed, "gen-1", false);
@@ -141,7 +165,7 @@ describe("peer limit resend", () => {
     expect(started.resend.resend("t1")).toBe(false);
     expect(started.startTurn).not.toHaveBeenCalled();
 
-    const none = fixture([ask, reply, failure], { takeover: () => ({ weighBackups: () => ({ backups: [], skipped: [] }), passedOver: () => {}, carriedOn: () => [] }) } as never);
+    const none = fixture([ask, toolCall, failure], { takeover: () => ({ weighBackups: () => ({ backups: [], skipped: [] }), passedOver: () => {}, carriedOn: () => [] }) } as never);
     none.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: handOff, userMessage: ask });
     expect(none.resend.ended(none.failed, "gen-1", false)).toContain("It can take new work once its limit resets or a backup AI is set for it.");
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createComputerFrames } from "../computer-frames.ts";
-import { createComputerFramesRoutes, frameForCaller, mapComputers, parseHave } from "./computer-frames.ts";
+import { createComputerFramesRoutes, frameForCaller, MAP_FRAME_SWEEP, mapComputers, mapFramePath, parseHave } from "./computer-frames.ts";
 import { PASS } from "./table.ts";
 
 const bots = [
@@ -16,6 +16,20 @@ const teamComputers = [
   { id: "11111111-1111-4111-8111-111111111111", name: "Design desktop", section: "Design" },
   { id: "22222222-2222-4222-8222-222222222222", name: "Spare", section: null },
 ];
+
+describe("map frame capture path", () => {
+  it("gives each capture its own temp file on the box", () => {
+    const first = mapFramePath();
+    const second = mapFramePath();
+    expect(first).not.toBe(second);
+    expect(first).toMatch(/^\/tmp\/ogb-map-frame-[^/]+\.jpg$/);
+    expect(second).toMatch(/^\/tmp\/ogb-map-frame-[^/]+\.jpg$/);
+  });
+
+  it("clears earlier captures' files, never the one being taken", () => {
+    expect(MAP_FRAME_SWEEP).toBe("find /tmp -maxdepth 1 -name 'ogb-map-frame*.jpg' -mmin +1 -delete 2>/dev/null");
+  });
+});
 
 describe("map computers", () => {
   it("draws a bot's own cloud computer and one shared node per team computer", () => {

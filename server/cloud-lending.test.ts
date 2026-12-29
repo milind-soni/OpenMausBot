@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, cloudLendingRefusalText, createCloudRoutineAuthors, handedOnForOwner, ownerOnlyConversation, requestCheckBack, routineFingerprint, teamLendingRefusal, type CloudLendingTurn } from "./cloud-lending.ts";
+import { cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, cloudLendingRefusalText, createCloudRoutineAuthors, handedOnForOwner, ownerOnlyConversation, requestCheckBack, routineFingerprint, type CloudLendingTurn } from "./cloud-lending.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 
 const OWNER = "p_owner", GUEST = "p_guest";
@@ -117,6 +117,21 @@ describe("who may use a Mac lent to a Cloud home (review: guests, webhooks)", ()
     expect(mayLend(turn({ request: request("m1", { automation: "manual" }), thread: routineThread, routineRun: run({ triggerSource: "manual", ownerStarted: true }) }))).toBe(true);
     expect(mayLend(turn({ request: request("m1", { automation: "manual" }), thread: routineThread, routineRun: run({ triggerSource: "manual", ownerStarted: false }) }))).toBe(false);
   });
+  it("a routine kept in one conversation: an earlier run's prompt line of the owner's own routine is theirs too", () => {
+    const ownersRoutine = (routineId: string) => routineId === "rt-owner";
+    const earlier = (id: string, routineId?: string) => said(id, undefined, { automated: true, ...(routineId ? { ownerRoutineId: routineId } : {}) });
+    const secondRun = (thread: ReturnType<typeof said>[]) => turn({ request: request("m2", { automation: "schedule" }), thread: [...thread, reply("r1"), said("m2"), reply("r2")], routineRun: run(), ownersRoutine });
+    expect(mayLend(secondRun([earlier("m1", "rt-owner")]))).toBe(true);
+    expect(cloudHomeOwnTurnRefusal(secondRun([earlier("m1", "rt-owner")]))).toBeNull();
+    expect(ownerOnlyConversation([earlier("m1", "rt-owner"), reply("r1")], ownerPerson, cardAnswerer, undefined, ownersRoutine)).toBe(true);
+    // An untagged line, a routine that is not (or no longer) the owner's, a person's or a bot's line still refuse.
+    expect(cloudHomeLendingRefusal(secondRun([earlier("m1")]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([earlier("m1", "rt-guest")]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", undefined, { ownerRoutineId: "rt-owner" })]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", GUEST, { automated: true, ownerRoutineId: "rt-owner" })]))).toBe("someone-else");
+    expect(cloudHomeLendingRefusal(secondRun([said("m1", undefined, { automated: true, ownerRoutineId: "rt-owner", peerAsk: { botId: "b" } })]))).toBe("someone-else");
+    expect(ownerOnlyConversation([earlier("m1", "rt-owner")], ownerPerson, cardAnswerer)).toBe(false);
+  });
 });
 
 describe("work handed on inherits the lent computer only from an owner-started root (review: hand-offs)", () => {
@@ -229,13 +244,6 @@ describe("cloudLendingRefusalText", () => {
   it("calls the computer what it is", () => {
     expect(cloudLendingRefusalText("unproven", { ...room, device: "PC" })).toContain("your PC");
     expect(cloudLendingRefusalText("unproven", { ...mac, device: "computer" })).not.toMatch(/\bMac\b/u);
-  });
-});
-
-describe("a team's one line about lent computers", () => {
-  it("says plainly that nobody's own computer serves the team, in the team's name, with no personal-Cloud words", () => {
-    expect(teamLendingRefusal("Acme")).toBe("Acme's bots never use anyone's own computer; they use Acme's cloud computer.");
-    expect(teamLendingRefusal("Acme")).not.toMatch(/conversations you start|My Cloud|server/i);
   });
 });
 

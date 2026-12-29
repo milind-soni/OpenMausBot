@@ -2,6 +2,7 @@
 // conversations at work, with the pin that keeps them open in the sidebar.
 import { Pin, PinOff } from "lucide-react";
 import type { InboxView } from "../../../shared/inbox";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { WorkStatus } from "@/lib/room-work";
 import { roomFeedEnabled } from "@/lib/feature-flags";
@@ -14,6 +15,7 @@ import { AttentionThreadRows, crossBotAttentionThreads, type AttentionThread, ty
 import { NeedsYouLine } from "../TeamOwner";
 import { setAttentionPinned, useAttentionPinned } from "./attention-pinned";
 import { closeInbox } from "@/state/inbox";
+import { NEEDS_YOU_CARD, needsYouPulse } from "./InboxGroups";
 import { inboxFixes } from "./inbox-view";
 import { useInboxJump } from "./use-inbox-actions";
 import { matchesThreadFilter, type ThreadFilter } from "./thread-filter";
@@ -29,7 +31,8 @@ export function inboxAttentionEntries(state: Pick<AppState, "bots" | "pendingQue
   // A conversation counts as read once the person opened it, or read the news line that stands for it.
   const inProgress = (task: AttentionThread["task"]) => atWork(task) || task.activity === "waiting-on-you" || task.waitingForTeammates === true
     || (task.unread === true && !read.has(task.threadId));
-  return crossBotAttentionThreads(state.bots, state.pendingQueued, undefined, state.groups)
+  const { bots, groups } = withUnreadNews(state, view);
+  return crossBotAttentionThreads(bots, state.pendingQueued, undefined, groups)
     .filter((entry) => !asked.has(entry.task.threadId) && inProgress(entry.task));
 }
 
@@ -59,6 +62,29 @@ export function readNewsThreads(view: InboxView | null): Set<string> {
   return read;
 }
 
+/** The conversations with a news line still unread. */
+export function unreadNewsThreads(view: InboxView | null): Set<string> {
+  const unread = new Set<string>();
+  for (const row of view?.rows ?? []) {
+    const threadId = row.origin?.threadId;
+    if (!threadId || !(row.tab === "info" || (row.tab === "done" && row.kind === "result"))) continue;
+    if (row.unread) unread.add(threadId);
+  }
+  return unread;
+}
+
+/** The conversations as both lists read them: one whose news line is still unread is unread, whatever its own flag says. */
+export function withUnreadNews(state: Pick<AppState, "bots" | "groups">, view: InboxView | null): Pick<AppState, "bots" | "groups"> {
+  const unread = unreadNewsThreads(view);
+  if (!unread.size) return state;
+  const marked = <T extends { threadId: string; archivedAt?: number }>(tasks: T[]): T[] =>
+    tasks.map((task) => (unread.has(task.threadId) && task.archivedAt === undefined ? { ...task, unread: true } : task));
+  return {
+    bots: state.bots.map((bot) => (bot.tasks ? { ...bot, tasks: marked(bot.tasks) } : bot)),
+    groups: state.groups.map((group) => (group.tasks ? { ...group, tasks: marked(group.tasks) } : group)),
+  };
+}
+
 /** How many of those conversations still wait to be read: only news with no unread line of its own in the list, so a
  * conversation the line count already covers is never counted twice. */
 export function unreadConversations(entries: readonly AttentionThread[], view?: InboxView | null): number {
@@ -67,7 +93,7 @@ export function unreadConversations(entries: readonly AttentionThread[], view?: 
   return entries.filter((entry) => entry.task.unread === true && !lined.has(entry.task.threadId)).length;
 }
 
-export function InboxActive({ view, current, exclude, faces, filter = {}, work }: {
+export function InboxActive({ view, current, exclude, faces, filter = {}, work, conversations = true, pin = true, className = "mx-1.5 mb-2" }: {
   view: InboxView | null; current?: OpenThread;
   /** Each work thread's status, by thread (use-room-work.ts). */
   work?: ReadonlyMap<string, WorkStatus>;
@@ -77,6 +103,11 @@ export function InboxActive({ view, current, exclude, faces, filter = {}, work }
   exclude?: ReadonlySet<string>;
   /** The bot and status the person picked above the lists. */
   filter?: ThreadFilter;
+  /** False while only the waiting lines show: what a team's person must fix stays, the conversation list does not. */
+  conversations?: boolean;
+  /** Offer the pin that keeps these conversations in the sidebar; without it the card shows only while it has rows. */
+  pin?: boolean;
+  className?: string;
 }) {
   const jump = useInboxJump();
   const team = useTeamPeople();
@@ -87,19 +118,19 @@ export function InboxActive({ view, current, exclude, faces, filter = {}, work }
   return (
     <>
       {fixes.length > 0 && (
-        <section data-inbox-fixes className="border-t border-hairline/40 px-1.5 py-1.5">
+        <section data-inbox-fixes data-inbox-pulse="" className={cn(className, NEEDS_YOU_CARD)}>
+          {needsYouPulse}
           {fixes.map((item) => <NeedsYouLine key={`${item.kind}:${item.id}`} item={item} onOpened={closeInbox} />)}
         </section>
       )}
-      {(entries.length > 0 || pinned) && (
-        <section data-inbox-active aria-label={t("attention.title")} className="border-t border-hairline/40 px-1.5 py-1.5">
-          <div className="flex items-center gap-1 px-2 py-0.5">
-            <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-secondary">{t("attention.title")}</span>
+      {conversations && (entries.length > 0 || (pin && pinned)) && (
+        <section data-inbox-active aria-label={t("attention.title")} className={cn(className, "rounded-2xl bg-warning/[0.07] p-1")}>
+          {pin && <div className="flex justify-end px-1">
             <button type="button" data-inbox-pin onClick={() => setAttentionPinned(!pinned)} aria-label={t(pinned ? "attention.unpin" : "attention.pin")} title={t(pinned ? "attention.unpin" : "attention.pin")}
               className="flex size-6 items-center justify-center rounded-md text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
               {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
             </button>
-          </div>
+          </div>}
           <AttentionThreadRows inset entries={entries} faces={faces} unreadDot current={current} onJump={jump} work={work} />
         </section>
       )}

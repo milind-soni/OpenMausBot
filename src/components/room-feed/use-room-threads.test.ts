@@ -14,4 +14,14 @@ describe("the feed's threads", () => {
     expect(feedThreads(tasks, summaries).map((thread) => thread.task.threadId)).toEqual(["old", "new"]);
     expect(feedThreads(tasks, summaries, true).map((thread) => thread.task.threadId)).toEqual(["old", "put-away", "new"]);
   });
+
+  it("keeps an unread room thread reachable when it has no first line", () => {
+    const empty = { ...summary("hidden", 2), first: null };
+    const hidden = task("hidden", { unread: true });
+    const tasks = [task("visible"), hidden, task("empty")];
+    const summaries = [summary("visible", 10), empty, { ...empty, threadId: "empty" }];
+    expect(feedThreads(tasks, summaries).map(({ task }) => task.threadId)).toEqual(["hidden", "visible"]);
+    expect(feedThreads([{ ...hidden, unread: false }], summaries)).toEqual([]);
+    expect(feedThreads([{ ...hidden, archivedAt: 0 }], summaries)).toEqual([]);
+  });
 });

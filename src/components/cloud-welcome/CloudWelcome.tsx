@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Minus } from "lucide-react";
 import { useCloudSendNotice } from "@/components/CloudSendStrip";
 import { countedList } from "@/lib/cloud-send";
+import { GoalPicker } from "../onboarding/GoalPicker";
+import { aiReadyForChat } from "../onboarding/FirstAiScreen";
 import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { track } from "@/lib/analytics";
 import { teamPeoplePage } from "@/lib/app-links";
@@ -22,7 +24,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { useCloudName } from "./parts";
 import { useTeamPeople } from "@/state/team-people";
 import { WelcomeBring, type BringOutcome } from "./WelcomeBring";
-import { WelcomeDone, WelcomeEngine, WelcomeFiles } from "./WelcomeSteps";
+import { aiWanted, WelcomeDone, WelcomeEngine, WelcomeFiles } from "./WelcomeSteps";
 
 const STEP_TEXT: Record<WelcomeStep, { title: LocaleKey; hint: LocaleKey }> = {
   bring: { title: "cloudWelcome.step.bring", hint: "cloudWelcome.step.bringHint" },
@@ -32,7 +34,7 @@ const STEP_TEXT: Record<WelcomeStep, { title: LocaleKey; hint: LocaleKey }> = {
 
 /** Sends that carry everything (bots, skills, logins, settings and chats); one login or one item is not one. "first"
  * and "auto": an older desktop's sends by itself. */
-const WHOLE_SENDS = new Set(["button", "my-cloud", "menu", "move", "first", "auto"]);
+const WHOLE_SENDS = new Set(["button", "my-cloud", "menu", "move", "copy", "first", "auto"]);
 
 /** What came over from this computer, for the Bring step: "sent" once a whole send went through (`last` says what
  * arrived); "sending" while one runs, or while an older desktop that sends by itself has not sent yet; null otherwise
@@ -66,6 +68,7 @@ export function CloudWelcome() {
   const state = useStoreSelector((s) => ({
     config: s.config,
     bots: s.bots,
+    instances: s.instances,
     groupsLength: s.groups.length,
     selectedId: s.selectedId,
   }), sameFields);
@@ -165,6 +168,9 @@ export function CloudWelcome() {
     dispatch({ type: "showChat" });
     if (bot) openBot(dispatch, bot, showThreads);
   };
+  const wanted = aiWanted(state.instances, state.bots);
+  const connectAi = wanted === "none" ? () => go("engine")
+    : wanted === "sign-in" ? () => dispatch({ type: "toggleAppSettings", open: true, section: "engines" }) : null;
   const giveJob = () => {
     if (!bot) return;
     end("done");
@@ -172,6 +178,18 @@ export function CloudWelcome() {
     dispatch({ type: "select", id: bot.id });
     reopenCloudIntent(true);
   };
+
+  const provider = state.instances.find(aiReadyForChat);
+  if (!team && view !== "bring" && provider && !record?.firstTurnAt && !hintSeen(record, CLOUD_WELCOME_DONE)) {
+    return <main data-cloud-welcome="goals" className="min-w-0 flex-1 overflow-y-auto bg-app">
+      <WindowDragStrip />
+      <GoalPicker instance={provider} onSkip={sayHi} onStarted={(id) => {
+        end("done");
+        dispatch({ type: "showChat" });
+        dispatch({ type: "select", id });
+      }} />
+    </main>;
+  }
 
   let content;
   if (view === "bring" && asking) content = null;
@@ -181,7 +199,7 @@ export function CloudWelcome() {
       onFinish={finishBring} />;
   } else if (view === "engine") content = <WelcomeEngine name={name} headingRef={heading} onFinish={() => finish("engine")} />;
   else if (view === "files") content = <WelcomeFiles name={name} headingRef={heading} onFinish={() => finish("files")} />;
-  else content = <WelcomeDone name={name} bot={bot} team={team} headingRef={heading} onSayHi={sayHi} onJob={giveJob} invite={people?.me?.role === "owner" ? teamPeoplePage(state.config?.team) : null} />;
+  else content = <WelcomeDone name={name} bot={bot} team={team} headingRef={heading} onSayHi={sayHi} onJob={giveJob} invite={people?.me?.role === "owner" ? teamPeoplePage(state.config?.team) : null} onConnectAi={connectAi} />;
 
   return <main data-cloud-welcome={view} className="@container/welcome relative flex h-full min-w-0 flex-1 flex-col bg-app">
     <WindowDragStrip />

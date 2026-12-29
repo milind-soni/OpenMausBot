@@ -6,7 +6,7 @@
 import { parseMcpAccessRequest, type McpBotSelection } from "../../shared/mcp-bot-access.ts";
 import type { McpAccessCaller, McpAccessFailure, McpBotAccess } from "../host/mcp-bot-access-host.ts";
 import type { IncomingMessage } from "node:http";
-import type { RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -19,6 +19,7 @@ export interface McpServerAccessRouteDeps {
   record?(auth: RequestAuth, req: IncomingMessage, changes: ReadonlyArray<{ id: string; name: string; before: McpBotSelection; after: McpBotSelection }>): void;
 }
 
+export const PAIRED_DEVICE_ACCESS = "forbidden: a paired device may not choose which bots use a server; change it on the host computer";
 const JSON_ONLY = "content-type must be application/json";
 const SESSION_ENDED = "unauthorized: this session has expired or was revoked";
 
@@ -60,7 +61,7 @@ export function createMcpServerAccessRoutes(deps: McpServerAccessRouteDeps): Rou
       return read.ok ? json(res, 200, read.value) : json(res, read.status, accessFailureBody(read));
     }
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-    if (req.headers["x-openmausbot-companion"] === "1") return json(res, 403, { error: "forbidden: a paired device may not choose which bots use a server; change it on the host computer" });
+    if (fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_ACCESS });
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: JSON_ONLY });
     const body = await readBody(req);
     if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) return json(res, 401, { error: SESSION_ENDED });

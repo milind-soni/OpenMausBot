@@ -6,9 +6,17 @@ import { theirComputer } from "./lent-computers.ts";
 import type { LentPlatform } from "./lent-computers.ts";
 
 /** `lent`: the computers the one owner lends this server now; none, and there is nothing to explain. */
-export function ownServerLendingRefusal(lent: ReadonlyArray<{ name: string; platform: LentPlatform | null }>): { unavailable: string; say: string } | null {
-  if (!lent.length) return null;
+export function ownServerLendingRefusal(lent: ReadonlyArray<{ name: string; platform: LentPlatform | null; online: boolean; lastSeenAt: number }>): { unavailable: string; say: string } | null {
+  const named = lent[0];
+  if (!named) return null;
   const { theirs, device } = theirComputer(lent);
+  if (!named.online) {
+    const offlineFor = Math.max(1, Math.round((Date.now() - named.lastSeenAt) / 60_000));
+    return {
+      unavailable: `This conversation can't use ${theirs}: it is lent but has been offline for ${offlineFor} min — OpenMausBot on it is closed, or the ${device} is asleep or off. Only a conversation the person started themselves, with their own message, can use it once it is back. Tell them so in one sentence with the say field, and don't use another place instead unless they ask.`,
+      say: `Your ${device} is lent but has been offline for ${offlineFor} min. Open OpenMausBot on that ${device}; it reconnects by itself.`,
+    };
+  }
   return {
     unavailable: `This conversation can't use ${theirs}: it is lent, and not offline, but only a conversation the person started themselves, with their own message, can use it. Tell them so in one sentence with the say field, and don't use another place instead unless they ask.`,
     say: `Only a conversation you start yourself can use your ${device}. Ask for it in a new conversation with this bot.`,

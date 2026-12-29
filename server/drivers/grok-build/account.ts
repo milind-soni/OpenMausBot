@@ -6,7 +6,7 @@ import type { ModelCatalog } from "../../contracts.ts";
 export const GROK_BUILD_API_URL = "https://api.cursor.com";
 
 export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: "error" }) =>
-  Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+  Promise<{ ok: boolean; status: number; text(): Promise<string>; body?: ReadableStream<Uint8Array> | null }>;
 
 const TIMEOUT_MS = 10_000;
 
@@ -59,13 +59,35 @@ async function json(fetchImpl: AccountFetch, url: string, init: { method?: "GET"
   } catch {
     throw new GrokBuildAccountError(0, "Grok Build could not be reached.");
   }
-  const text = await response.text().catch(() => "");
+  const text = await readBoundedText(response).catch(() => "");
   if (!response.ok) throw new GrokBuildAccountError(response.status, response.status === 401 ? "Grok Build refused the saved sign-in." : `Grok Build answered ${response.status}.`, errorCode(text));
   try {
     return JSON.parse(text) as unknown;
   } catch {
     throw new GrokBuildAccountError(response.status, "Grok Build sent an answer that could not be read.");
   }
+}
+
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+/** The body as text, stopped at the byte limit and cancelled after it: a hostile endpoint cannot OOM the server with one reply. */
+async function readBoundedText(response: Awaited<ReturnType<AccountFetch>>): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) throw new Error("response too large");
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let out = "", bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BODY_BYTES) { await reader.cancel().catch(() => {}); throw new Error("response too large"); }
+    out += decoder.decode(value, { stream: true });
+  }
+  return out + decoder.decode();
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -75,6 +97,38 @@ function record(value: unknown): Record<string, unknown> | null {
 export interface GrokBuildModel {
   id: string;
   label: string;
+}
+
+export interface ModelParam {
+  id: string;
+  value: string;
+}
+
+function modelParams(variant: unknown): ModelParam[] | null {
+  const list = record(variant)?.params;
+  if (!Array.isArray(list)) return null;
+  const params: ModelParam[] = [];
+  for (const item of list) {
+    const param = record(item);
+    if (typeof param?.id !== "string" || typeof param.value !== "string") return null;
+    params.push({ id: param.id, value: param.value });
+  }
+  return params;
+}
+
+/** A model the account offers both at standard speed and Fast (Composer 2.5): the settings of each. Cursor runs the
+ * model id alone at its default speed, so each speed is listed as its own model, the Fast one under `<id>-fast`. */
+export function speedVariants(variants: unknown): { standard: ModelParam[]; fast: ModelParam[] } | null {
+  if (!Array.isArray(variants)) return null;
+  let standard: ModelParam[] | undefined;
+  let fast: ModelParam[] | undefined;
+  for (const variant of variants) {
+    const params = modelParams(variant);
+    const speed = params?.find((param) => param.id === "fast")?.value;
+    if (speed === "false") standard ??= params!;
+    if (speed === "true") fast ??= params!;
+  }
+  return standard && fast ? { standard, fast } : null;
 }
 
 /** The account's models, in the order the account lists them. */
@@ -88,6 +142,7 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
+    if (speedVariants(entry?.variants) && !items.some((other) => record(other)?.id === `${id}-fast`)) models.push({ id: `${id}-fast`, label: `${label} Fast` });
   }
   return models;
 }

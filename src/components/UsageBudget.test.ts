@@ -37,6 +37,9 @@ describe("usage budget and prices cards", () => {
     expect(budgetsOnly).toContain("$42.50 of $50.00 (85%)");
     expect(budgetsOnly).toContain('aria-valuenow="85"');
     expect(budgetsOnly).not.toContain("Sell prices");
+    expect(budgetsOnly).not.toContain("no known cost");
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, unpriced: 0 } }))).not.toContain("no known cost");
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, unpriced: 12 } }))).toContain("Turns with no known cost: 12");
 
     fixture.config = config(["budgets", "billing"], { billing: { currency: "EUR", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
     const both = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: { ...budget, spentUsd: 50, percent: 100, exceeded: true } }));
@@ -44,6 +47,27 @@ describe("usage budget and prices cards", () => {
     expect(both).toContain("Sell prices");
     expect(both).toContain('value="claude-sonnet-5"');
     expect(both).toContain('value="EUR"');
+    expect(both).toContain("Prices in EUR don&#x27;t do that: costs and the spend limit are in US dollars.");
+
+    fixture.config = config(["billing"], { billing: { currency: "USD", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
+    expect(renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }))).not.toContain("are in US dollars");
+  });
+
+  it("names every amount beside its own field, for a card too narrow for column headings", () => {
+    const price = { inputPerMillion: 4, outputPerMillion: 20 };
+    fixture.config = config(["billing"], { billing: { currency: "USD", prices: { "claude-sonnet-5": price, "claude-opus-5-5": price } } });
+    const card = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }));
+    for (const amount of ["Input / 1M", "Output / 1M", "Cached / 1M"]) {
+      expect(card.match(new RegExp(`<label[^>]*><span[^>]*>${amount}</span><input [^>]*aria-label="${amount}"`, "g"))).toHaveLength(2);
+    }
+  });
+
+  it("asks for the currency when the saved one can't be read, and keeps the prices", () => {
+    fixture.config = config(["billing"], { billing: { currency: "XXX", prices: { "claude-sonnet-5": { inputPerMillion: 4, outputPerMillion: 20 } } } });
+    const card = renderToStaticMarkup(createElement(UsageBudgetCards, { budget: null }));
+    expect(card).toContain("The saved currency can&#x27;t be read, so cost estimates don&#x27;t use these prices.");
+    expect(card).toContain('value="claude-sonnet-5"');
+    expect(card).not.toContain("XXX");
   });
 
   it("says when no cap is set and tones the bar by state", () => {

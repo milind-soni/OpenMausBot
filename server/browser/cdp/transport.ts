@@ -84,6 +84,7 @@ export function pipeTransport(writable: Writable, readable: Readable): CdpTransp
 export function webSocketTransport(url: string, { timeoutMs = 15_000 }: { timeoutMs?: number } = {}): Promise<CdpTransport> {
   if (!/^wss?:\/\//i.test(url)) return Promise.reject(new Error(`Not a DevTools WebSocket address: ${url}`));
   const socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
   const listeners = new Listeners();
   return new Promise<CdpTransport>((resolve, reject) => {
     const timer = setTimeout(() => {

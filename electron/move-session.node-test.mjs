@@ -66,3 +66,27 @@ test("a session that could not be opened is not kept, and one for another Cloud 
   await moves.open(B);
   assert.deepEqual([w.opened, w.closed], [[`${A.origin}#1`, `${B.origin}#2`], [`${A.origin}#1`]]);
 });
+
+test("with a pause, a session that could not be opened, or replaced after My Cloud forgot it, is not asked for again until the pause is over", async () => {
+  let clock = 0, failing = true;
+  const opened = [];
+  const moves = createMoveSession({
+    pauseMs: 60_000, now: () => clock,
+    open: async (target) => {
+      opened.push(target.origin);
+      if (failing) throw new Error("no code");
+      return { call: async () => ({ ok: false, status: 401, body: null }), upload: async () => ({ ok: true, status: 200, body: null }), fetch: async () => new Response(null, { status: 401 }), close: async () => {} };
+    },
+  });
+  await assert.rejects(moves.open(A));
+  await assert.rejects(moves.open(A), /tries again shortly/u);
+  assert.equal(opened.length, 1, "no second code while paused");
+  clock += 60_000;
+  failing = false;
+  const session = await moves.open(A);
+  failing = true;
+  await assert.rejects(session.call("GET", "/api/cloud-send"), "My Cloud forgot it and the replacement could not be opened");
+  assert.equal(opened.length, 3);
+  await assert.rejects(moves.open(A), /tries again shortly/u);
+  assert.equal(opened.length, 3, "the failed replacement starts the pause too");
+});

@@ -88,7 +88,7 @@ const signInMark = (instance: InstanceInfo) =>
 
 /** At the computer itself: its own terminal runs `claude auth login`, and Anthropic's page finishes it; nothing of the
  * sign-in passes through the app, which only watches for the account to show up. */
-function TerminalSignIn({ instance, onDone, onStart }: { instance: InstanceInfo; onDone?: (signedIn: boolean) => void; onStart?: () => void }) {
+function TerminalSignIn({ instance, stepsOnly, onDone, onStart }: { instance: InstanceInfo; stepsOnly: boolean; onDone?: (signedIn: boolean) => void; onStart?: () => void }) {
   const { refreshInstances } = useStoreActions();
   const [waiting, setWaiting] = useState<"opening" | "waiting" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +139,7 @@ function TerminalSignIn({ instance, onDone, onStart }: { instance: InstanceInfo;
         <p className="text-[12px] text-ink-secondary">{t("claudeSignIn.terminal.anyTerminal")}</p>
         <CopyCommand command={command} />
       </div>}
-      <ApiKeyLink />
+      {!stepsOnly && <ApiKeyLink />}
     </div>
   );
 }
@@ -151,8 +151,8 @@ function SmallPrint({ cloud }: { cloud: boolean }) {
 
 /** Away from the computer: the server runs `claude auth login` there, the person signs in on Claude's page, and the code
  * Claude shows is pasted back. Security: the code goes to that command once; it is never logged, stored or shown again. */
-function InAppSignIn({ instance, own, onDone, onStart }: {
-  instance: InstanceInfo; own: boolean; onDone?: (signedIn: boolean) => void; onStart?: () => void;
+function InAppSignIn({ instance, own, stepsOnly, onDone, onStart }: {
+  instance: InstanceInfo; own: boolean; stepsOnly: boolean; onDone?: (signedIn: boolean) => void; onStart?: () => void;
 }) {
   const { refreshInstances, refreshModels } = useStoreActions();
   const cloud = useStoreSelector((state) => state.config?.cloudHome === true);
@@ -302,41 +302,45 @@ function InAppSignIn({ instance, own, onDone, onStart }: {
         </form>
       )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
-      <SmallPrint cloud={cloud} />
-      <div className="flex flex-wrap items-center gap-3">
+      {!stepsOnly && <>
+        <SmallPrint cloud={cloud} />
+        <div className="flex flex-wrap items-center gap-3">
+          {output.length > 0 && (
+            <button type="button" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails((open) => !open)}
+              className="flex items-center gap-1 text-[12px] font-medium text-ink-secondary hover:text-ink">
+              {t("engineSetup.details")}
+              <ChevronDown size={12} aria-hidden="true" className={cn("transition-transform duration-[120ms] motion-reduce:transition-none", details && "rotate-180")} />
+            </button>
+          )}
+          {!own && <ApiKeyLink />}
+        </div>
         {output.length > 0 && (
-          <button type="button" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails((open) => !open)}
-            className="flex items-center gap-1 text-[12px] font-medium text-ink-secondary hover:text-ink">
-            {t("engineSetup.details")}
-            <ChevronDown size={12} aria-hidden="true" className={cn("transition-transform duration-[120ms] motion-reduce:transition-none", details && "rotate-180")} />
-          </button>
+          <pre id={detailsId} hidden={!details} data-claude-output=""
+            className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] leading-4 text-ink-secondary">
+            {output.join("\n")}
+          </pre>
         )}
-        {!own && <ApiKeyLink />}
-      </div>
-      {output.length > 0 && (
-        <pre id={detailsId} hidden={!details} data-claude-output=""
-          className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset px-2.5 py-2 font-mono text-[12px] leading-4 text-ink-secondary">
-          {output.join("\n")}
-        </pre>
-      )}
+      </>}
     </div>
   );
 }
 
 /** Claude's sign-in for one account: in the computer's own terminal for a person at that computer, otherwise the two
  * steps on this page. A person's own sign-in on a Team Cloud is always the two steps. */
-export function ClaudeSignIn({ instance, own = false, onDone, onStart }: {
+export function ClaudeSignIn({ instance, own = false, stepsOnly = false, onDone, onStart }: {
   instance: InstanceInfo;
   /** The person's own sign-in on a Team Cloud, never the team's. */
   own?: boolean;
+  /** Without the small print, what the command prints and the way to an API key. */
+  stepsOnly?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
   onStart?: () => void;
 }) {
   const way = useClaudeSignInWay();
   return own || claudeWayFor(instance, way) === "in-app"
-    ? <InAppSignIn instance={instance} own={own} onDone={onDone} onStart={onStart} />
-    : <TerminalSignIn instance={instance} onDone={onDone} onStart={onStart} />;
+    ? <InAppSignIn instance={instance} own={own} stepsOnly={stepsOnly} onDone={onDone} onStart={onStart} />
+    : <TerminalSignIn instance={instance} stepsOnly={stepsOnly} onDone={onDone} onStart={onStart} />;
 }
 
 /** When a signed-in Claude account's sign-in ends, and what kind of sign-in it is. */

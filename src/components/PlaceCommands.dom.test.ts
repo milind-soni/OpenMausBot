@@ -37,8 +37,8 @@ const page = {
 };
 const q = (selector: string) => document.body.querySelector<HTMLElement>(selector);
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
-const render = async (allPlaces: boolean, linking: boolean) => {
-  await act(async () => root.render(createElement(SettingsLook.Provider, { value: true }, createElement(PlacesTogetherSwitch, { allPlaces, linking }))));
+const render = async () => {
+  await act(async () => root.render(createElement(SettingsLook.Provider, { value: true }, createElement(PlacesTogetherSwitch))));
   await act(async () => {});
   await act(async () => {});
 };
@@ -55,48 +55,17 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); resetPlacesTogetherForTest(); setAdvancedMode(false); vi.unstubAllGlobals(); delete (window as { ogb?: unknown }).ogb; });
 
-it("with the flags off, or the one list alone on, Settings is as before in both modes: nothing about links or commands", async () => {
-  for (const [allPlaces, advanced] of [[false, false], [false, true], [true, false], [true, true]] as const) {
-    setAdvancedMode(advanced);
-    await render(allPlaces, false);
-    expect(q("[data-settings-block=place-commands]"), `${allPlaces} ${advanced}`).toBeNull();
-    expect(document.body.textContent).not.toContain("hand work to each other");
-    expect(document.body.textContent).not.toContain("work with your other places");
-    if (allPlaces && advanced) expect(q(`[data-place-switch=${MINI}]`)!.textContent).toBe("Mac miniIts bots show in your list.");
-  }
-  // The one list's flag off: the linking flag alone changes nothing.
-  setAdvancedMode(true);
-  await render(false, true);
-  expect(q("[data-places-together]")!.textContent).toContain("This computer and My Cloud together");
-  expect(all("[role=switch]")).toHaveLength(1);
-  expect(page.commandsBetween).not.toHaveBeenCalled();
-});
-
-it("Simple: one switch only, whose line says the places' bots hand each other work; nothing else is asked or shown", async () => {
-  await render(true, true);
-  expect(all("[role=switch]")).toHaveLength(1);
-  expect(q("[data-places-together]")!.textContent).toContain("Bots on This computer, My Cloud, and Mac mini show in one list and hand work to each other.");
+it("Simple: nothing about places, links or commands is shown or asked", async () => {
+  await render();
+  expect(all("[role=switch]")).toEqual([]);
   expect(all("[data-place-switch]")).toEqual([]);
   expect(q("[data-settings-block=place-commands]")).toBeNull();
   expect(page.commandsBetween).not.toHaveBeenCalled();
-  expect(q("[data-places-together]")!.textContent, "Simple has no switch of its own for the Clouds' commands, so the one switch still says it").toContain("your Clouds' bots run commands on this computer");
-});
-
-it("Advanced: the one switch's line leaves the Clouds' commands to their own switch below it; off, it still says turning it on lends them", async () => {
-  setAdvancedMode(true);
-  await render(true, true);
-  expect(q("[data-places-together]")!.textContent).not.toContain("run commands on this computer");
-  expect(q("[data-place-commands='cloud>computer']")).not.toBeNull();
-  said = { v: 1, available: true, on: false, here: "computer", other: null, commands: false };
-  await act(async () => root.unmount());
-  root = createRoot(container);
-  await render(true, true);
-  expect(q("[data-places-together]")!.textContent).toContain("your Clouds' bots run commands on this computer");
 });
 
 it("Advanced: each server's line says how it works with the others, then which places may run commands on which", async () => {
   setAdvancedMode(true);
-  await render(true, true);
+  await render();
   expect(q(`[data-place-switch=${MINI}]`)!.textContent).toBe("Mac miniIts bots show in your list and work with your other places.");
   expect(q("[data-settings-block=place-commands]")!.textContent).toContain("Running commands");
   expect(all("[data-place-commands]").map((row) => row.getAttribute("data-place-commands"))).toEqual(["cloud>computer", `cloud>${MINI}`, `${MINI}>cloud`]);
@@ -108,7 +77,7 @@ it("Advanced: each server's line says how it works with the others, then which p
 
 it("Advanced: turning one on asks first, in its row, in one sentence; only Allow turns it on, and off needs no asking", async () => {
   setAdvancedMode(true);
-  await render(true, true);
+  await render();
   const row = `[data-place-commands='cloud>${MINI}']`;
   await click(`${row} [role=switch]`);
   expect(page.setCommandsBetween).not.toHaveBeenCalled();
@@ -135,7 +104,7 @@ it("Advanced: turning one on asks first, in its row, in one sentence; only Allow
 it("Advanced: the Clouds' own switch for this computer asks the same way, in its row, then turns lending's switch with no other question", async () => {
   setAdvancedMode(true);
   page.setCommandsBetween.mockImplementation(async (from: string, to: string, on: boolean) => { if (from === "cloud" && to === "computer") said = { ...said, commands: on }; return between; });
-  await render(true, true);
+  await render();
   const row = "[data-place-commands='cloud>computer']";
   await click(`${row} [role=switch]`);
   expect(page.setCommandsBetween).not.toHaveBeenCalled();
@@ -149,7 +118,7 @@ it("Advanced: the Clouds' own switch for this computer asks the same way, in its
 it("Advanced: a switch that can't be read or set now says why and can't be turned; a failed one says so in its row", async () => {
   setAdvancedMode(true);
   between = [{ from: "cloud", to: MINI, on: false, state: "outdated" }, { from: MINI, to: "cloud", on: true, state: "asleep" }];
-  await render(true, true);
+  await render();
   expect(q(`[data-place-commands='cloud>${MINI}']`)!.textContent).toContain("Update Mac mini to change this.");
   expect(q(`[data-place-commands='${MINI}>cloud']`)!.textContent).toContain("My Cloud is asleep. Open one of its bots to wake it, then change this.");
   for (const row of all(`[data-place-commands*='${MINI}']`)) expect(row.querySelector("[role=switch]")!.hasAttribute("disabled")).toBe(true);
@@ -158,23 +127,23 @@ it("Advanced: a switch that can't be read or set now says why and can't be turne
   page.setCommandsBetween.mockRejectedValueOnce(new Error("refused"));
   await act(async () => root.unmount());
   root = createRoot(container);
-  await render(true, true);
+  await render();
   await click(`[data-place-commands='${MINI}>cloud'] [role=switch]`);
   await click(`[data-place-commands='${MINI}>cloud'] [data-place-commands-allow]`);
   expect(q(`[data-place-commands='${MINI}>cloud'] [role=alert]`)!.textContent).toBe("That couldn't be saved. Try again.");
   expect(q(`[data-place-commands='${MINI}>cloud']`)!.getAttribute("data-place-commands-on")).toBe("off");
 });
 
-it("Advanced: with the one switch off, or My Cloud turned off and no server linking it, there are no command switches", async () => {
+it("Advanced: with the places apart, or My Cloud turned off and no server linking it, there are no command switches", async () => {
   setAdvancedMode(true);
   said = { v: 1, available: true, on: false, here: "computer", other: null, commands: false };
-  await render(true, true);
+  await render();
   expect(q("[data-settings-block=place-commands]")).toBeNull();
   said = state({ places: places().map((one) => (one.key === "cloud" ? { ...one, off: true } : one)) });
   between = [];
   await act(async () => root.unmount());
   root = createRoot(container);
-  await render(true, true);
+  await render();
   expect(q("[data-settings-block=place-commands]")).toBeNull();
 });
 

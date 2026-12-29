@@ -1,5 +1,7 @@
 /** An official Codex row run on one of its model's service tiers (`gpt-5.5+priority`, the catalog's Fast). The driver sends
- * the tier as turn/start's `serviceTierForTurn`: that turn only, so the thread's own tier stays and a plain row is standard. */
+ * the tier as turn/start's `serviceTierForTurn`, for that turn only. A plain row sends `"default"` (Standard), so it never
+ * inherits a Fast tier from the thread or config, unless the model's own default tier is a fast one: that row is the model
+ * at its default, so it sends no tier and keeps it. */
 export const TIERED_ID = /^(.+)\+([a-z][a-z0-9_-]*)$/i;
 export const SEP = "::";
 export const MODEL_ID = /^[\w][\w./:+-]*$/;

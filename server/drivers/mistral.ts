@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ModelCatalog, ProviderDriver } from "../contracts.ts";
 import { operatorEnvKey } from "../credential-env.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 const DEFAULT_URL = "https://api.mistral.ai/v1";
 const DEFAULT_MODELS: ModelCatalog = {
@@ -77,7 +78,7 @@ export const MistralDriver: ProviderDriver<MistralConfig> = {
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
-        const json: unknown = await response.json();
+        const json: unknown = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES);
         const rows = Array.isArray(json) ? json : z.object({ data: z.array(z.unknown()) }).parse(json).data;
         const options: ModelCatalog["options"] = [];
         const seen = new Set<string>();

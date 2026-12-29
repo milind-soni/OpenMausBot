@@ -1,6 +1,7 @@
 // Google's Decisions API for Gemini Decision 1. Error bodies are never read into a message: they can echo the request.
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
 import type { BackendRequest, BackendResult, DeciderBackend, DeciderQuestion } from "./types.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 
 export const GEMINI_DECIDER_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
 export const GEMINI_DECIDER_MODEL = "gemini-decision-1";
@@ -26,7 +27,7 @@ export function geminiRequestBody(state: unknown, questions: Record<string, Deci
 
 /** Google answers a bad key with 400 and reason API_KEY_INVALID, not 401. */
 async function keyInvalid(response: Response): Promise<boolean> {
-  const body = await response.json().catch(() => null) as unknown;
+  const body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES).catch(() => null) as unknown;
   const details = isRecord(body) && isRecord(body.error) ? body.error.details : undefined;
   return Array.isArray(details) && details.some((detail) => isRecord(detail) && detail.reason === "API_KEY_INVALID");
 }
@@ -51,7 +52,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
     return refusal(response.status);
   }
   try {
-    const body = await response.json() as unknown;
+    const body = await readBoundedJson(response, JSON_BODY_LIMIT_BYTES) as unknown;
     const parsed = parseJevResponse(body, request.questions);
     if (!parsed.ok || !isRecord(body)) return { ok: false, reason: "malformed" };
     const tokens = isRecord(body.usage) ? body.usage.total_input_tokens : undefined;

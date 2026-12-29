@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -10,6 +10,7 @@ import { EXIT, flag, HeadlessError, parseCount, parseSize, usageError } from "./
 import { readJob, type HeadlessClient } from "./client.ts";
 import { resolveTarget, type VerbContext, type VerbOutcome } from "./context.ts";
 import { redactDeep, type Output } from "./output.ts";
+import { changed } from "./view.ts";
 
 type Rec = Record<string, any>;
 
@@ -61,6 +62,14 @@ function unusedFolder(parent: string, name: string, taken: Set<string>): string 
   for (let n = 2; taken.has(folder) || existsSync(folder); n++) folder = join(parent, `${name} (${n})`);
   taken.add(folder);
   return folder;
+}
+
+function unusedTranscriptName(dir: string, name: string): string {
+  let candidate = name;
+  for (let n = 2; lstatSync(join(dir, `${candidate}.json`), { throwIfNoEntry: false }) || lstatSync(join(dir, `${candidate}.md`), { throwIfNoEntry: false }); n++) {
+    candidate = `${name} (${n})`;
+  }
+  return candidate;
 }
 
 export function exportFolder(dir: string, force: boolean): string {
@@ -207,7 +216,7 @@ export async function exportJob(client: HeadlessClient, options: ExportOptions, 
   };
 
   for (const [threadId, label] of threads) {
-    const name = `${slug(label)}-${threadId.slice(0, 8)}`;
+    output.working(`Saving ${label === "conversation" ? "the conversation" : label}…`);
     let transcript: Rec;
     try {
       transcript = await client.json(`/api/threads/${enc(threadId)}/export?format=json`);
@@ -219,9 +228,12 @@ export async function exportJob(client: HeadlessClient, options: ExportOptions, 
     const kept = all.slice(-TRANSCRIPT_MESSAGES).map((message) => typeof message.text === "string" && message.text.length > MESSAGE_TEXT_MAX
       ? { ...message, text: `${message.text.slice(0, MESSAGE_TEXT_MAX)}…` } : message);
     const redacted = redactDeep({ name: transcript.name, threadId, label, ...(all.length > kept.length ? { truncated: all.length - kept.length } : {}), messages: kept });
-    writeFileSync(join(out, "transcripts", `${name}.json`), `${JSON.stringify(redacted, null, 2)}\n`, { mode: 0o600 });
     const title = String(redacted.name ?? label);
-    writeFileSync(join(out, "transcripts", `${name}.md`), markdownOf(title, redacted.messages, botNames.get(threadId) ?? "Bot"), { mode: 0o600 });
+    const json = `${JSON.stringify(redacted, null, 2)}\n`;
+    const markdown = markdownOf(title, redacted.messages, botNames.get(threadId) ?? "Bot");
+    const name = unusedTranscriptName(join(out, "transcripts"), `${slug(label)}-${threadId.slice(0, 8)}`);
+    writeFileSync(join(out, "transcripts", `${name}.json`), json, { mode: 0o600, flag: "wx" });
+    writeFileSync(join(out, "transcripts", `${name}.md`), markdown, { mode: 0o600, flag: "wx" });
     transcripts.push({ threadId, label, file: `transcripts/${name}.json`, messages: kept.length, ...(all.length > kept.length ? { truncated: all.length - kept.length } : {}) });
 
     const seen = new Set<string>();
@@ -259,6 +271,8 @@ export async function exportJob(client: HeadlessClient, options: ExportOptions, 
   return manifest;
 }
 
+const counted = (count: number, noun: string): string => (count ? `${count} ${noun}${count === 1 ? "" : "s"}` : "");
+
 export async function exportVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const out = flag(ctx.flags, "out")?.trim();
   if (!out) throw usageError("--out is required (the folder to write)");
@@ -286,5 +300,8 @@ export async function exportVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: manifest, exitCode: EXIT.done,
     human: [`Exported to ${manifest.out}: ${manifest.transcripts.length} transcripts, ${manifest.files.length} files, ${manifest.screens.length} screen captures.`,
       ...(manifest.skipped.length ? [`Skipped ${manifest.skipped.length} (see manifest.json).`] : [])],
+    view: changed(`Saved to ${manifest.out}`, [
+      [counted(manifest.transcripts.length, "conversation"), counted(manifest.files.length, "file"), counted(manifest.screens.length, "screen capture")].filter(Boolean).join(", "),
+      ...(manifest.skipped.length ? [`${manifest.skipped.length} left out; manifest.json says why`] : [])]),
   };
 }

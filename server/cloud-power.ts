@@ -74,6 +74,15 @@ export const CLOUD_POWER_PATH = "/api/cloud/power";
 export const CLOUD_POWER_SLEEP_PATH = "/api/cloud/power/sleep";
 export const CLOUD_BACKGROUND_HEADER = "x-omb-background";
 export const CLOUD_POWER_HEADER = "x-omb-cloud-power";
+/** Set by the home's edge alone (deploy/fly/edge-routes.caddy, which drops any client's copy) on a health check that
+ * reached it by address, not by its public name: the provider's own machine check, which never woke anything. Read on
+ * the health path alone. */
+export const CLOUD_PROBE_HEADER = "x-omb-probe";
+const byAddress = (path: string, headers: IncomingHttpHeaders) => {
+  if (wakeCode(path) !== "health") return false;
+  const marked = headers[CLOUD_PROBE_HEADER];
+  return marked === "address" || (Array.isArray(marked) && marked.includes("address"));
+};
 const MARKER = "cloud-sleep.json";
 /** Long-polls and streams that stay open by design: never "in flight" work. */
 const HELD = [/^\/api\/events$/, /^\/api\/sync\/changes$/, /^\/api\/shared-computers\/asks$/, /^\/api\/shared-computers\/[\w-]+\/(?:poll|link)$/, /^\/api\/bot-link\/sync$/, /^\/api\/network-connectors\/nc_[\w-]+\/link$/];
@@ -206,11 +215,12 @@ export function createCloudPower(options: {
     noteActivity,
     begin,
     /** Any request at all, first thing (the server's own and its webhooks'): the first after a wake or a boot is what woke
-     * it (`wokeBy`). Only its kind is kept. A resume is noticed here too, before the clock tick. */
+     * it (`wokeBy`). Only its kind is kept. A resume is noticed here too, before the clock tick. A by-address probe
+     * (`CLOUD_PROBE_HEADER`) comes every few seconds whatever woke the home, so it is never taken for what did. */
     arrived(path: string, headers: IncomingHttpHeaders) {
       const at = now();
       resumed(at);
-      if (wokeSeen || at - wokeAt > WOKE_BY_MS) return;
+      if (wokeSeen || at - wokeAt > WOKE_BY_MS || byAddress(path, headers)) return;
       wokeSeen = true;
       wokeBy = { by: wakeCode(path), background: !countsAsActivity(path, headers) };
       if (bootWake) options.onBootWakeRequest?.(at);

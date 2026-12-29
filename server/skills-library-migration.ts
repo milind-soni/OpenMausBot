@@ -9,9 +9,9 @@ import { skillFolderDigest } from "./skill-folder.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
+  libraryContentMatches,
   libraryGrantFor,
   librarySkillDirectory,
-  listLibrarySkills,
   readSkillLibraryIndex,
   skillsLibraryRoot,
   type LibraryBot,
@@ -120,7 +120,7 @@ export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLi
       continue;
     }
     const existing = readSkillLibraryIndex(root)[copy.name];
-    if (existing?.reviewState === "approved" && !listLibrarySkills(root).find((skill) => skill.name === copy.name)?.enabled) {
+    if (existing?.reviewState === "approved" && !libraryContentMatches(root, existing)) {
       outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: `the library copy of "${copy.name}" changed after review — repair or retire it before migrating` });
       continue;
     }

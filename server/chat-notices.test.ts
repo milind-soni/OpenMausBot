@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import englishCatalog from "../src/locales/en.json" with { type: "json" };
 import { failedTurnCause } from "../shared/failed-turn.ts";
-import { CHAT_NOTICE, failedNoticeTool, noticeTool } from "./chat-notices.ts";
+import { CHAT_NOTICE, chatNotice, failedNoticeTool, noticeTool, productParams, setNoticeProduct } from "./chat-notices.ts";
 import "./server-line-packs.ts";
 import { serverLine } from "./server-lines.ts";
 import { heldMemberLine, isHeldMemberLine } from "./room-holds.ts";
@@ -13,6 +13,20 @@ describe("chat notices", () => {
     const clientLabels = new Set(["chat.notice.signIn", "chat.notice.signInHint"]);
     const catalog = Object.fromEntries(Object.entries(englishCatalog).filter(([key]) => key.startsWith("chat.notice.") && !clientLabels.has(key)));
     expect(catalog).toEqual(CHAT_NOTICE);
+  });
+
+  it("names the product a notice speaks of, and sends that name with it so every reader words it the same", () => {
+    expect(productParams("chat.notice.usageLimit", { provider: "Codex", detail: "" })).toEqual({ provider: "Codex", detail: "", app: "MausBot" });
+    expect(productParams("chat.notice.usageLimitNoPlan", { provider: "Codex", detail: "" })).toEqual({ provider: "Codex", detail: "" });
+    expect(productParams("chat.notice.usageLimit", { provider: "Codex", detail: "", app: "Acme" })).toEqual({ provider: "Codex", detail: "", app: "Acme" });
+    try {
+      setNoticeProduct("Acme Bots");
+      expect(chatNotice("chat.notice.claudeLimit", { limit: "chat.notice.part.weeklyLimit", meanwhile: "chat.notice.part.chooseModel" }))
+        .toBe("Your Claude weekly limit is used up. This is Claude's limit, not your Acme Bots plan. For now, choose another model for this bot.");
+      expect(failedNoticeTool("chat.notice.usageLimit", { provider: "Codex", detail: "" }).nameParams).toEqual({ provider: "Codex", detail: "", app: "Acme Bots" });
+    } finally {
+      setNoticeProduct("MausBot");
+    }
   });
 
   it("keeps the English name and adds the code beside it", () => {

@@ -32,7 +32,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-const FILE_TOOLS = ["list_files", "read_file", "write_file", "make_folder"];
+const FILE_TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search_text", "make_folder"];
 
 async function controlServer() {
   const state = { held: false, asked: [] as string[] };
@@ -121,8 +121,18 @@ describe("file tools on this computer, through its bridge", () => {
         .toEqual({ text: `Saved 4 bytes to ${written} (replaced the file that was there).`, error: false });
       expect(readdirSync(dirname(written))).toEqual(["resumo.md"]);
 
-      expect(await computer.call("read_file", { path: target })).toEqual({ text: `${written} (4 bytes):\nnovo`, error: false });
-      expect((await computer.call("read_file", { path: target, encoding: "base64" })).text).toContain(Buffer.from("novo").toString("base64"));
+      const found = await computer.call("search_text", { path: join(home, "OneDrive", "Documentos"), pattern: "novo" });
+      expect(computer.asked.at(-1)).toContain("files=1");
+      expect(found).toEqual({ text: `${join(real, "OneDrive", "Documentos")} (1 match):\nMy Agents/Vendas/resumo.md:1: novo`, error: false });
+
+      const edited = await computer.call("edit_file", { path: target, old_text: "novo", new_text: "novíssimo" });
+      expect(computer.asked.at(-1)).toContain("files=1");
+      expect(edited).toEqual({ text: `Edited ${written}: replaced 1 occurrence (4 bytes → 10 bytes).`, error: false });
+      expect((await computer.call("edit_file", { path: target, old_text: "absent", new_text: "x" })).text).toMatch(/not found/);
+
+      expect(await computer.call("read_file", { path: target })).toEqual({ text: `${written} (10 bytes):\nnovíssimo`, error: false });
+      expect((await computer.call("read_file", { path: target, encoding: "base64" })).text).toContain(Buffer.from("novíssimo").toString("base64"));
+      expect(await computer.call("read_file", { path: target, start_line: 1 })).toEqual({ text: `${written} (lines 1-1 of 1):\nL1: novíssimo`, error: false });
       writeFileSync(join(home, "Desktop", "image.bin"), Buffer.from([0xff, 0xfe, 0x00]));
       expect((await computer.call("read_file", { path: join(home, "Desktop", "image.bin") })).text).toMatch(/encoding base64/);
 
@@ -187,6 +197,31 @@ describe("file tools on this computer, through its bridge", () => {
     } finally {
       controller.abort();
       await Promise.all(sessions.map((session) => session.close().catch(() => {})));
+      await gate.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it.each([
+    { refused: "write_file", also: "edit_file", args: { old_text: "before", new_text: "after" } },
+    { refused: "read_file", also: "search_text", args: { pattern: "before" } },
+  ])("keep $also from a bot refused $refused: neither listed nor run", async ({ refused, also, args }) => {
+    const root = mkdtempSync(join(tmpdir(), "omb-host-files-e2e-"));
+    const file = join(root, "note.txt");
+    writeFileSync(file, "before");
+    const gate = await controlServer();
+    const controller = new AbortController();
+    const turn = withHostFileTools({ localComputer: gatedLocalComputer(driver(), gate.control) });
+    const localComputer = { ...turn!.localComputer!, env: { ...turn!.localComputer!.env, HOME: root, USERPROFILE: root } };
+    const session = await mountChatTools({ localComputer }, controller.signal, true, { deny: [`mcp:computer:${refused}`] }, undefined, undefined, undefined, undefined, undefined, { startupMs: 20_000, hostComputerMs: 20_000 });
+    try {
+      expect(session.definitions.map((definition) => definition.function.name))
+        .toEqual(["computer_screenshot", ...FILE_TOOLS.filter((name) => name !== refused && name !== also).map((name) => `computer_${name}`)]);
+      await expect((async () => session.execute(`computer_${also}`, { path: file, ...args }, controller.signal))()).rejects.toThrow();
+      expect(readFileSync(file, "utf8")).toBe("before");
+    } finally {
+      controller.abort();
+      await session.close().catch(() => {});
       await gate.close();
       rmSync(root, { recursive: true, force: true });
     }

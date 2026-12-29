@@ -41,7 +41,7 @@ function pidsFiles(read: Read): string[] {
   return dirs;
 }
 
-export interface CgroupMemory { limitBytes: number; usedBytes: number; oomKills: number | null; fullStall10: number | null }
+export interface CgroupMemory { limitBytes: number; usedBytes: number; oomKills: number | null; fullStall10: number | null; someStall10: number | null }
 
 /** This process's cgroup memory limit and what counts against it now (file pages the kernel can drop at once left out);
  * null where no limit is set or readable. v2's files, else v1's. */
@@ -54,14 +54,14 @@ export function readCgroupMemory(read: Read = readText): CgroupMemory | null {
     if (typeof limit !== "number" || typeof used !== "number") continue;
     const droppable = number(read(`${dir}/memory.stat`), /^inactive_file (\d+)$/m) ?? 0;
     return { limitBytes: limit, usedBytes: Math.max(0, used - droppable), oomKills: number(read(`${dir}/memory.events`), /^oom_kill (\d+)$/m),
-      fullStall10: number(read(`${dir}/memory.pressure`), /^full avg10=([\d.]+)/m) };
+      fullStall10: number(read(`${dir}/memory.pressure`), /^full avg10=([\d.]+)/m), someStall10: number(read(`${dir}/memory.pressure`), /^some avg10=([\d.]+)/m) };
   }
   for (const dir of [...(v1 && v1 !== "/" ? [`/sys/fs/cgroup/memory${v1}`] : []), "/sys/fs/cgroup/memory"]) {
     const limit = count(read(`${dir}/memory.limit_in_bytes`)), used = count(read(`${dir}/memory.usage_in_bytes`));
     // v1 writes "no limit" as a number near 2^63.
     if (typeof limit !== "number" || typeof used !== "number" || limit >= 2 ** 60) continue;
     const droppable = number(read(`${dir}/memory.stat`), /^total_inactive_file (\d+)$/m) ?? 0;
-    return { limitBytes: limit, usedBytes: Math.max(0, used - droppable), oomKills: number(read(`${dir}/memory.oom_control`), /^oom_kill (\d+)$/m), fullStall10: null };
+    return { limitBytes: limit, usedBytes: Math.max(0, used - droppable), oomKills: number(read(`${dir}/memory.oom_control`), /^oom_kill (\d+)$/m), fullStall10: null, someStall10: null };
   }
   return null;
 }

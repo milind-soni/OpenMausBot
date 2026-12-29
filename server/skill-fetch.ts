@@ -1,24 +1,46 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import type { GitHubSkillOrigin, SkippedSkillFile } from "../shared/skill-import.ts";
 import { readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import { githubToken, reportGithubAuthFailure } from "./github/token.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, type FolderEntry, type SkillFolderFile } from "./skill-folder.ts";
+import { filesInPack, gitBlobSha } from "./skill-pack.ts";
 
 const API = "https://api.github.com";
 const RAW_HOST = "raw.githubusercontent.com";
+const PACK_HOST = "codeload.github.com";
 const USER_AGENT = "OpenMausBot-skills";
 const LISTING_MAX_BYTES = 1_048_576;
 // GitHub allows 60 API requests an hour without sign-in; downloads from the raw host are not counted against it.
 // A full collection takes a listing and a tree per skill, with room left to walk one full folder of other files first.
 const IMPORT_LIMITS = { apiRequests: 320, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
 const PARALLEL_DOWNLOADS = 4;
+/** One request in place of many. One that fails, is too big or takes too long is left, and the many are made as if it never was,
+ * so it takes nothing from their limit. */
+interface Shortcut {
+  bytes: number;
+  /** For an answer to begin: a blocked host costs no more than this. */
+  answerMs: number;
+  ms: number;
+}
+const WHOLE_LISTING: Shortcut = { bytes: 4 * 1_048_576, answerMs: 5_000, ms: 10_000 };
+const PACK: Shortcut = { bytes: 32 * 1_048_576, answerMs: 5_000, ms: 15_000 };
+/** A pack holds the whole repository, so it pays only for enough files and not too much beside them. */
+const PACK_WORTH = { files: 24, repositoryBytes: 32 * 1_048_576, repositoryBytesPerFile: 64 * 1024 };
 class ImportLimitError extends Error {}
 /** The whole import ran out of requests, downloads or bytes, rather than one file or folder being too big. */
 class ImportBudgetError extends ImportLimitError {}
 
-type ImportFetch = typeof fetch & { apiRequestsLeft: () => number };
+const TOO_MANY_REQUESTS = "Import request limit reached — paste a specific skill folder instead.";
+const TOO_MANY_BYTES = "Import size limit reached — paste a smaller skill folder instead.";
+
+type ImportFetch = typeof fetch & {
+  apiRequestsLeft: () => number;
+  /** What `use` makes of the answer, or null for the caller to go the long way. */
+  shortcut<T>(url: string, limit: Shortcut, init: RequestInit, use: (chunks: AsyncIterable<Uint8Array>) => Promise<T>): Promise<T | null>;
+  /** Counts a file that came in a pack as the download it replaces. */
+  countPacked(bytes: number): void;
+};
 class GitHubApiError extends Error {}
 
 export interface SkillImportSignIn {
@@ -60,6 +82,12 @@ function withBearer(input: Parameters<typeof fetch>[0], init: RequestInit | unde
   return headers;
 }
 
+async function whole(chunks: AsyncIterable<Uint8Array>): Promise<Buffer<ArrayBuffer>> {
+  const all: Uint8Array[] = [];
+  for await (const chunk of chunks) all.push(chunk);
+  return Buffer.concat(all);
+}
+
 // One budget for the whole import, enforced while reading the stream.
 function boundedImportFetch(
   fetcher: typeof fetch,
@@ -71,7 +99,7 @@ function boundedImportFetch(
   let bytes = 0;
   let reported = false;
   let credential: Promise<SkillImportSignIn> | undefined;
-  const timeout = AbortSignal.timeout(IMPORT_LIMITS.ms);
+  const timeout = AbortSignal.timeout(IMPORT_LIMITS.ms + WHOLE_LISTING.ms + PACK.ms);
   const signal = cancel ? AbortSignal.any([timeout, cancel]) : timeout;
   // `gh auth token` starts a process; a null answer stays null for this import.
   const credentialOnce = (): Promise<SkillImportSignIn> => {
@@ -89,13 +117,18 @@ function boundedImportFetch(
       lookup.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
     }));
   };
-  const bounded: typeof fetch = async (input, init) => {
+  const countDownload = () => {
+    if (++downloads > IMPORT_LIMITS.downloads) throw new ImportBudgetError(TOO_MANY_REQUESTS);
+  };
+  const countBytes = (more: number) => {
+    bytes += more;
+    if (bytes > IMPORT_LIMITS.bytes) throw new ImportBudgetError(TOO_MANY_BYTES);
+  };
+  const send = async (input: Parameters<typeof fetch>[0], init: RequestInit | undefined, until: AbortSignal, counted = true): Promise<Response> => {
     const api = isGitHubApiRequest(input);
-    if (api ? ++apiRequests > IMPORT_LIMITS.apiRequests : ++downloads > IMPORT_LIMITS.downloads) {
-      throw new ImportBudgetError("Import request limit reached — paste a specific skill folder instead.");
-    }
-    signal.throwIfAborted();
-    const sent: RequestInit = { ...init, signal };
+    if (api && counted && ++apiRequests > IMPORT_LIMITS.apiRequests) throw new ImportBudgetError(TOO_MANY_REQUESTS);
+    until.throwIfAborted();
+    const sent: RequestInit = { ...init, signal: until };
     let carried: SkillImportSignIn["refused"];
     let signed = false;
     if (api) {
@@ -108,7 +141,7 @@ function boundedImportFetch(
         carried = signIn.refused;
       }
     }
-    signal.throwIfAborted();
+    until.throwIfAborted();
     const response = await fetcher(input, sent);
     if (carried && response.status === 401 && !reported) {
       reported = true;
@@ -120,34 +153,61 @@ function boundedImportFetch(
     const moved = location && URL.canParse(location, requestHref(input)) ? new URL(location, requestHref(input)) : null;
     if (moved?.origin === API) {
       await response.body?.cancel().catch(() => {});
-      return bounded(moved.href, init);
+      return send(moved.href, init, until);
     }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      return response;
-    }
-    if (!response.body) return response;
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
+    if (!response.ok) await response.body?.cancel().catch(() => {});
+    return response;
+  };
+  /** The body as it comes in; `took` stops it by throwing. */
+  async function* chunksOf(body: NonNullable<Response["body"]>, took: (chunk: number, size: number) => void): AsyncGenerator<Uint8Array> {
+    const reader = body.getReader();
     let size = 0;
     try {
       while (true) {
         const chunk = await reader.read();
-        if (chunk.done) break;
+        if (chunk.done) return;
         size += chunk.value.byteLength;
-        bytes += chunk.value.byteLength;
-        if (size > (api ? LISTING_MAX_BYTES : SKILL_FOLDER_LIMITS.fileBytes)) {
-          throw new ImportLimitError("Import size limit reached — paste a smaller skill folder instead.");
-        }
-        if (bytes > IMPORT_LIMITS.bytes) throw new ImportBudgetError("Import size limit reached — paste a smaller skill folder instead.");
-        chunks.push(chunk.value);
+        took(chunk.value.byteLength, size);
+        yield chunk.value;
       }
     } finally {
       await reader.cancel().catch(() => {});
     }
-    return new Response(Buffer.concat(chunks), { status: response.status, headers: response.headers });
+  }
+  const bounded: typeof fetch = async (input, init) => {
+    const api = isGitHubApiRequest(input);
+    if (!api) countDownload();
+    const response = await send(input, init, signal);
+    if (!response.ok || !response.body) return response;
+    const content = await whole(chunksOf(response.body, (chunk, size) => {
+      if (size > (api ? LISTING_MAX_BYTES : SKILL_FOLDER_LIMITS.fileBytes)) throw new ImportLimitError(TOO_MANY_BYTES);
+      countBytes(chunk);
+    }));
+    return new Response(content, { status: response.status, headers: response.headers });
   };
-  return Object.assign(bounded, { apiRequestsLeft: () => IMPORT_LIMITS.apiRequests - apiRequests });
+  const shortcut: ImportFetch["shortcut"] = async (url, limit, init, use) => {
+    const silent = new AbortController();
+    const waiting = setTimeout(() => silent.abort(), limit.answerMs);
+    try {
+      const response = await send(url, init, AbortSignal.any([signal, silent.signal, AbortSignal.timeout(limit.ms)]), false);
+      clearTimeout(waiting);
+      if (!response.ok || !response.body) return null;
+      const made = await use(chunksOf(response.body, (_chunk, size) => { if (size > limit.bytes) throw new ImportLimitError(TOO_MANY_BYTES); }));
+      signal.throwIfAborted();
+      return made;
+    } catch {
+      signal.throwIfAborted();
+      return null;
+    } finally {
+      clearTimeout(waiting);
+    }
+  };
+  const countPacked = (size: number) => {
+    signal.throwIfAborted();
+    countDownload();
+    countBytes(size);
+  };
+  return Object.assign(bounded, { apiRequestsLeft: () => IMPORT_LIMITS.apiRequests - apiRequests, shortcut, countPacked });
 }
 
 export interface FetchedSkill {
@@ -191,9 +251,46 @@ function target(owner: string, repo: string, ref: string | undefined, path: stri
   return { owner, repo, ...(ref ? { ref } : {}), path: decoded, ...extra };
 }
 
+function unwrapSkillCliCommand(text: string): { source: string; skill?: string } | null {
+  const cli = text.match(/^(?:(?:npx|pnpx|bunx|pnpm\s+dlx)\s+(?:-y\s+)?skills|skills)\s+(?:add|install|use)\s+(.+)$/i);
+  if (!cli) return null;
+  const tokens = cli[1]!.match(/(?:"[^"]*"|'[^']*'|\S+)/g)?.map((part) => part.replace(/^["']|["']$/g, "")) ?? [];
+  let source = "";
+  let skill: string | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if ((token === "--skill" || token === "-s") && tokens[i + 1]) {
+      skill = tokens[++i];
+      continue;
+    }
+    const eq = token.match(/^--skill=(.+)$/i);
+    if (eq) {
+      skill = eq[1];
+      continue;
+    }
+    if (token === "--agent" || token === "-a") {
+      i++;
+      continue;
+    }
+    if (token.startsWith("-")) continue;
+    if (!source) source = token;
+  }
+  return source ? { source, ...(skill ? { skill } : {}) } : null;
+}
+
 export function parseSkillSource(input: string): Target | { error: string } {
-  const text = input.trim();
-  if (!text) return { error: "paste a GitHub repository, folder, or SKILL.md URL" };
+  const trimmed = input.trim();
+  if (!trimmed) return { error: "paste a GitHub repository, folder, or SKILL.md URL" };
+  const fromCli = unwrapSkillCliCommand(trimmed);
+  const text = fromCli ? fromCli.source : trimmed;
+  const cliSkill = fromCli?.skill;
+  const withCliSkill = (parsed: Target | { error: string }): Target | { error: string } => {
+    if ("error" in parsed || !cliSkill) return parsed;
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(cliSkill)) {
+      return { error: "that does not look like a valid skill name" };
+    }
+    return { ...parsed, skill: cliSkill };
+  };
   const raw = text.match(/^(https?):\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/(.+\/)?SKILL\.md$/i);
   if (raw) {
     // Plain http sends the skill URL in the clear; refuse it rather than upgrade it.
@@ -211,7 +308,7 @@ export function parseSkillSource(input: string): Target | { error: string } {
     });
   }
   const tree = github.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/tree\/([^/]+)(?:\/(.*))?)?\/?$/i);
-  if (tree) return target(tree[1]!, tree[2]!, tree[3], tree[4] ?? "");
+  if (tree) return withCliSkill(target(tree[1]!, tree[2]!, tree[3], tree[4] ?? ""));
   const registry = text.match(/^https?:\/\/skills\.sh\/([\w.-]+)\/([\w.-]+)(?:\/([\w.-]+))?\/?$/i);
   if (registry) {
     if ([registry[1], registry[2]].some((part) => part === "." || part === "..") ||
@@ -219,10 +316,12 @@ export function parseSkillSource(input: string): Target | { error: string } {
       return { error: "that does not look like a skills.sh repository or skill URL" };
     }
     // skills.sh pages install from github.com/<owner>/<repo>, filtered to the named skill.
-    return { owner: registry[1]!, repo: registry[2]!, path: "", skill: registry[3] };
+    return withCliSkill({ owner: registry[1]!, repo: registry[2]!, path: "", skill: registry[3] });
   }
+  const atSkill = text.match(/^([\w.-]+)\/([\w.-]+)@([a-z0-9]+(?:-[a-z0-9]+)*)$/i);
+  if (atSkill) return target(atSkill[1]!, atSkill[2]!, undefined, "", { skill: atSkill[3]! });
   const shorthand = text.match(/^([\w.-]+)\/([\w.-]+)$/);
-  if (shorthand) return target(shorthand[1]!, shorthand[2]!, undefined, "");
+  if (shorthand) return withCliSkill(target(shorthand[1]!, shorthand[2]!, undefined, ""));
   return { error: "that does not look like a GitHub or skills.sh repository, folder, or SKILL.md URL" };
 }
 
@@ -258,8 +357,10 @@ function apiError(response: Response, url: string): GitHubApiError {
     : `GitHub API ${response.status} for ${url}`);
 }
 
-async function apiGet(url: string, fetcher: typeof fetch, accept = "application/vnd.github+json"): Promise<Response> {
-  const response = await fetcher(url, { headers: { accept, "user-agent": USER_AGENT } });
+const API_HEADERS = { accept: "application/vnd.github+json", "user-agent": USER_AGENT };
+
+async function apiGet(url: string, fetcher: typeof fetch, accept = API_HEADERS.accept): Promise<Response> {
+  const response = await fetcher(url, { headers: { ...API_HEADERS, accept } });
   if (!response.ok) throw apiError(response, url);
   return response;
 }
@@ -272,19 +373,63 @@ async function resolveCommit(owner: string, repo: string, ref: string, fetcher: 
   return sha;
 }
 
+type TreeEntry = FolderEntry & { sha: string };
+
 /** A repository read at one commit; `trees` holds the folder hashes its listings named. */
 interface Snapshot {
   owner: string;
   repo: string;
   commit: string;
   trees: Map<string, string>;
+  /** Every entry of the repository in GitHub's own order, once one request gave them all. */
+  whole?: TreeEntry[];
+  /** What each folder in `whole` holds, as a listing of it says. */
+  folders?: Map<string, ContentEntry[]>;
+  /** Files that came in one pack, by repository path. */
+  packed?: Map<string, Buffer>;
 }
 
 async function listDir(snapshot: Snapshot, path: string, fetcher: typeof fetch): Promise<ContentEntry[]> {
+  if (snapshot.folders) return snapshot.folders.get(path) ?? [];
   const url = `${API}/repos/${snapshot.owner}/${snapshot.repo}/contents/${encodePath(path)}?ref=${snapshot.commit}`;
   const entries = asEntries(CONTENT_LISTING.parse(await (await apiGet(url, fetcher)).json()));
   for (const entry of entries) if (entry.type === "dir" && entry.sha) snapshot.trees.set(entry.path, entry.sha);
   return entries;
+}
+
+const TREE = z.object({
+  truncated: z.boolean().optional(),
+  tree: z.array(z.object({ path: z.string(), mode: z.string(), type: z.string(), sha: z.string(), size: z.number().optional() })),
+});
+
+const treeEntries = (listing: z.infer<typeof TREE>): TreeEntry[] => listing.tree.map((entry) => ({
+  path: entry.path,
+  sha: entry.sha,
+  size: entry.size ?? 0,
+  kind: entry.type === "tree" ? "folder" : entry.type === "commit" ? "submodule" : entry.mode === "120000" ? "link" : "file",
+  executable: entry.mode === "100755",
+}));
+
+const treeUrl = (snapshot: Snapshot, sha: string) => `${API}/repos/${snapshot.owner}/${snapshot.repo}/git/trees/${sha}?recursive=1`;
+
+const LISTED_AS = { file: "file", folder: "dir", link: "symlink", submodule: "submodule" } as const satisfies Record<TreeEntry["kind"], string>;
+
+/** Reads the whole repository's listing in one request, so no folder is asked for on its own. A repository too big for that
+ * is still listed folder by folder. */
+async function readWholeListing(snapshot: Snapshot, fetcher: ImportFetch): Promise<void> {
+  const listing = await fetcher.shortcut(treeUrl(snapshot, snapshot.commit), WHOLE_LISTING, { headers: API_HEADERS },
+    async (chunks) => TREE.parse(JSON.parse((await whole(chunks)).toString("utf8"))));
+  if (!listing || listing.truncated) return;
+  snapshot.whole = treeEntries(listing);
+  snapshot.folders = new Map();
+  for (const { path, sha, kind } of snapshot.whole) {
+    const cut = path.lastIndexOf("/"), folder = path.slice(0, Math.max(0, cut));
+    const entry: ContentEntry = { type: LISTED_AS[kind], name: path.slice(cut + 1), path, sha };
+    const beside = snapshot.folders.get(folder);
+    if (beside) beside.push(entry);
+    else snapshot.folders.set(folder, [entry]);
+    if (kind === "folder") snapshot.trees.set(path, sha);
+  }
 }
 
 // Pin download_urls and pasted raw URLs to https on the raw host, no port or credentials, so a tampered response cannot aim server fetches elsewhere.
@@ -345,6 +490,7 @@ async function discoverSkillDirs(target: Target, snapshot: Snapshot, fetcher: Im
     return [target.path];
   }
   const dirs = root.filter((entry) => entry.type === "dir");
+  if (dirs.length) await readWholeListing(snapshot, fetcher);
   const found: string[] = [];
   const preferred = ["skills", ".claude", ".agents"];
   const rank = (name: string) => (wanted && toSkillSlug(name) === wanted ? 0 : preferred.includes(name) ? 1 : 2);
@@ -385,33 +531,41 @@ async function discoverSkillDirs(target: Target, snapshot: Snapshot, fetcher: Im
   return found;
 }
 
-const TREE = z.object({
-  truncated: z.boolean().optional(),
-  tree: z.array(z.object({ path: z.string(), mode: z.string(), type: z.string(), sha: z.string(), size: z.number().optional() })),
-});
-
 /** Every entry below `dir` at the snapshot's commit, in one request however deep the folder goes. */
-async function folderTree(snapshot: Snapshot, dir: string, fetcher: typeof fetch): Promise<Array<FolderEntry & { sha: string }>> {
+async function folderTree(snapshot: Snapshot, dir: string, fetcher: typeof fetch): Promise<TreeEntry[]> {
+  if (snapshot.whole) {
+    const below = dir ? `${dir}/` : "";
+    return snapshot.whole.flatMap((entry) => entry.path.startsWith(below) ? [{ ...entry, path: entry.path.slice(below.length) }] : []);
+  }
   if (dir && !snapshot.trees.has(dir)) await listDir(snapshot, dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "", fetcher);
   const sha = dir ? snapshot.trees.get(dir) : snapshot.commit;
   if (!sha) throw new GitHubApiError(`GitHub did not list the folder ${dir}`);
-  const url = `${API}/repos/${snapshot.owner}/${snapshot.repo}/git/trees/${sha}?recursive=1`;
+  const url = treeUrl(snapshot, sha);
   const listing = TREE.safeParse(await (await apiGet(url, fetcher)).json());
   if (!listing.success) throw new GitHubApiError(`GitHub sent an unreadable folder listing for ${url}`);
   if (listing.data.truncated) throw new ImportLimitError("That skill folder holds too many files to list — paste a smaller folder instead.");
-  return listing.data.tree.map((entry) => ({
-    path: entry.path,
-    sha: entry.sha,
-    size: entry.size ?? 0,
-    kind: entry.type === "tree" ? "folder" : entry.type === "commit" ? "submodule" : entry.mode === "120000" ? "link" : "file",
-    executable: entry.mode === "100755",
-  }));
+  return treeEntries(listing.data);
 }
 
-const gitBlobSha = (bytes: Buffer) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+/** Every file `dirs` need, in one download when that beats asking for each. The sign-in is never sent there, as to the raw host. */
+async function readPack(snapshot: Snapshot, dirs: string[], fetcher: ImportFetch): Promise<void> {
+  if (!snapshot.whole) return;
+  const wanted = new Map<string, { sha: string; size: number }>();
+  for (const dir of dirs) {
+    for (const entry of planSkillFolder(await folderTree(snapshot, dir, fetcher)).take) wanted.set(inRepository(dir, entry.path), entry);
+  }
+  const repositoryBytes = snapshot.whole.reduce((sum, entry) => sum + entry.size, 0);
+  if (wanted.size < PACK_WORTH.files || repositoryBytes > Math.min(PACK_WORTH.repositoryBytes, wanted.size * PACK_WORTH.repositoryBytesPerFile)) return;
+  const url = `https://${PACK_HOST}/${snapshot.owner}/${snapshot.repo}/tar.gz/${snapshot.commit}`;
+  // A tar file adds a header and padding to each entry, and more for a long name.
+  const limits = { bytes: repositoryBytes + (snapshot.whole.length + 64) * 4_096, entries: snapshot.whole.length + 64 };
+  snapshot.packed = await fetcher.shortcut(url, PACK, { headers: { "user-agent": USER_AGENT }, redirect: "error" }, (chunks) => filesInPack(chunks, wanted, limits)) ?? undefined;
+}
+
+const inRepository = (dir: string, path: string) => (dir ? `${dir}/${path}` : path);
 const isLfsPointer = (bytes: Buffer) => bytes.length < 1024 && bytes.toString("utf8").startsWith("version https://git-lfs.github.com/spec/v1\n");
 
-async function fetchSkillFolder(target: Target, snapshot: Snapshot, dir: string, fetcher: typeof fetch): Promise<FetchedSkill> {
+async function fetchSkillFolder(target: Target, snapshot: Snapshot, dir: string, fetcher: ImportFetch): Promise<FetchedSkill> {
   const entries = await folderTree(snapshot, dir, fetcher);
   const { take, skipped } = planSkillFolder(entries);
   if (take[0]?.path !== "SKILL.md") throw new Error(`no SKILL.md in ${dir || "the repository root"}`);
@@ -419,7 +573,13 @@ async function fetchSkillFolder(target: Target, snapshot: Snapshot, dir: string,
   const files: FetchedSkill["files"] = [];
   for (let i = 0; i < take.length; i += PARALLEL_DOWNLOADS) {
     const batch = await Promise.all(take.slice(i, i + PARALLEL_DOWNLOADS).map(async (entry) => {
-      const location = encodePath(dir ? `${dir}/${entry.path}` : entry.path);
+      const path = inRepository(dir, entry.path);
+      const packed = snapshot.packed?.get(path);
+      if (packed) {
+        fetcher.countPacked(packed.length);
+        return { path: entry.path, content: packed, executable: Boolean(entry.executable) };
+      }
+      const location = encodePath(path);
       const content = await fetchBytes(`https://${RAW_HOST}/${snapshot.owner}/${snapshot.repo}/${snapshot.commit}/${location}`, fetcher);
       // Security: every file is the one the commit's tree names, so the recorded commit is what came in.
       if (gitBlobSha(content) !== entry.sha) throw new Error(`${entry.path} does not match commit ${snapshot.commit.slice(0, 7)} — try the import again`);
@@ -448,6 +608,7 @@ async function fetchSkills(target: Target, fetcher: ImportFetch): Promise<Fetche
       ? `no skill named "${target.skill}" found there — check the exact name on the skills.sh page`
       : "no SKILL.md found there — paste a skill folder or a repo with a skills/ directory");
   }
+  await readPack(snapshot, dirs, fetcher);
   const skills: FetchedSkill[] = [];
   for (const dir of dirs) {
     try {

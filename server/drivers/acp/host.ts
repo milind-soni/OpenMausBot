@@ -8,6 +8,7 @@ import { engineMemory } from "../../engine-memory.ts";
 import { engineOwners } from "../../engine-owners.ts";
 import { threadsRefused } from "../../host-fault.ts";
 import { processBudget } from "../../process-room.ts";
+import { readStdioLines } from "../../stdio-lines.ts";
 import { appendNative } from "../native.ts";
 import type { AcpPromptCompletion } from "./driver-hooks.ts";
 import { StderrTail } from "./exit-report.ts";
@@ -159,26 +160,17 @@ export class AcpHost {
     this.key = key;
     this.options = options;
     if (key !== null) engineOwners.shareable(child);
-    let buf = "";
-    // decode as UTF-8 across chunk boundaries — a raw `buf += chunk` splits
-    // multibyte characters that straddle two reads and corrupts the text
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buf += chunk;
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        if (!line.trim()) continue;
-        let msg: any;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        this.#spoke = true;
-        this.#receive(msg);
+    // decodes UTF-8 across chunk boundaries, and searches only new text so a large frame stays linear
+    readStdioLines(child.stdout, (line) => {
+      if (!line.trim()) return;
+      let msg: any;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
       }
+      this.#spoke = true;
+      this.#receive(msg);
     });
     child.stderr.setEncoding("utf8");
     let partial = "";

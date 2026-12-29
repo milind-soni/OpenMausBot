@@ -7,6 +7,7 @@ import type { LocaleKey } from "@/locales";
 import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { WorkersAiKeyCard } from "./WorkersAiKeyCard";
+import { MeetingDecisionsRow } from "./MeetingDecisions";
 import { openKeySettings } from "./keys/key-focus";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -435,6 +436,7 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
+          <MeetingDecisionsRow busy={switching} onChange={(on) => void patch({ jobs: { meetingRouting: on } })} />
           {/* Off unless chosen: it waits on a decision before each reply, and Cloud's included decisions never make it. */}
           <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortWait")}>
             <Switch

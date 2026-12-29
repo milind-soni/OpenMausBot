@@ -4,7 +4,8 @@ import { basename, dirname, extname, resolve } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 import { ATTACHMENTS_DIR, FILE_MAX_BYTES, IMAGE_MAX_BYTES } from "./attachments.ts";
-import type { ProviderAdapter, TurnImageInput, TurnVideoInput } from "./contracts.ts";
+import { ACP_MEDIA_MAX_BYTES } from "./drivers/acp/media-links.ts";
+import type { DriverKind, ProviderAdapter, TurnImageInput, TurnVideoInput } from "./contracts.ts";
 import { CHAT_IMAGE_BUDGET, chatMediaUrlBytes } from "./drivers/chat-images.ts";
 import { decodeAttachmentAttribute } from "./message-file.ts";
 import { escapeAttribute } from "../src/lib/composer-attachments.ts";
@@ -250,6 +251,7 @@ export function extractSteerImages(
   try {
     for (const text of texts) {
       const item = extractTurnImages(text, options);
+      if (item.videos.length > 0) return null;
       resolved.push(item.text);
       images.push(...item.images);
     }
@@ -264,11 +266,13 @@ export function extractSteerImages(
 export function extractReplayImages<T extends { role: "user" | "assistant"; text: string }>(
   transcript: readonly T[],
   current: readonly TurnImageInput[],
-  options: ExtractTurnImagesOptions = {},
+  options: ExtractTurnImagesOptions & { driverKind?: DriverKind } = {},
   clips: readonly TurnVideoInput[] = [],
 ): { transcript: T[]; images: TurnImageInput[] } {
   let maxCount = (options.maxCount ?? TURN_IMAGE_MAX_COUNT) - current.length;
-  let maxBytes = (options.maxBytes ?? TURN_IMAGE_MAX_BYTES) - current.reduce((total, image) => total + image.bytes, 0);
+  const limit = options.maxBytes ?? TURN_IMAGE_MAX_BYTES;
+  const budget = options.driverKind === "antigravityAgent" ? Math.min(limit, ACP_MEDIA_MAX_BYTES) : limit;
+  let maxBytes = budget - current.reduce((total, image) => total + image.bytes, 0);
   let room = clips.length ? CHAT_IMAGE_BUDGET - mediaUrlBytes([...clips, ...current]) : Infinity;
   const replayed = [...transcript];
   const images: TurnImageInput[] = [];
@@ -281,7 +285,7 @@ export function extractReplayImages<T extends { role: "user" | "assistant"; text
     const encoded = mediaUrlBytes(item.images);
     if (item.images.length > maxCount || bytes > maxBytes || encoded > room) break;
     replayed[index] = { ...entry, text: item.text };
-    images.unshift(...item.images);
+    images.unshift(...item.images.map(image => ({ ...image, source: "replay" as const })));
     maxCount -= item.images.length;
     maxBytes -= bytes;
     room -= encoded;

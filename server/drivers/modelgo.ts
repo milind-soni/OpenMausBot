@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MODELGO_URL } from "../../shared/modelgo.ts";
 import type { ModelCatalog, ProviderDriver } from "../contracts.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 // POST /v1/chat/completions with a Bearer key, tools and tool_choice in the OpenAI shape, SSE ending in [DONE] with a usage
 // frame whose `choices` is empty: https://modelgo.ai/docs/models/text/chat-completions and
@@ -89,7 +90,7 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
-        const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
+        const rows = z.object({ data: z.array(z.unknown()) }).parse(await readBoundedJson(response, JSON_BODY_LIMIT_BYTES)).data;
         const options: ModelCatalog["options"] = [];
         const images = new Set<string>();
         for (const row of rows) {

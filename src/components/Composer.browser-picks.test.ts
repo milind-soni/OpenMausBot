@@ -90,7 +90,7 @@ describe("a browser pick and its picture", () => {
     flushSync(() => root.render(createElement(Composer, { bot })));
     const pick = { kind: "browser" as const, what: "area" as const, pageUrl: "http://localhost:5173/", title: "Ridge Trail", viewport: { width: 800, height: 600 }, rect: { x: 0, y: 0, width: 80, height: 40 } };
     expect(await givePick({ botId: bot.id, threadId: bot.threadId, draftId }, pick, new Blob(["png"], { type: "image/png" }))).toBe("given");
-    const chip = browserPicksFor(bot.threadId).at(-1)!;
+    const chip = browserPicksFor(bot.threadId).at(-1)! as { picture?: string };
     expect(chip.picture).toMatch(/^localhost-area-\w+\.png$/);
     expect(getDraftAttachments(localStorage, draftId).flatMap((each) => ("name" in each ? [each.name] : []))).toContain(chip.picture);
   });

@@ -1,3 +1,4 @@
+import { chmodSync } from "node:fs";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { openSse } from "./testing/sse.ts";
@@ -109,6 +110,51 @@ it("ends the mark, in every window, when a routine reports into the conversation
     expect(await reloaded(), "the report on screen is read").toMatchObject({ unread: false });
   } finally {
     otherWindow.close();
+    await fixture.close();
+  }
+}, 120_000);
+
+it("reads a list of conversations at once, held marks among them, and nothing when the list is not one of this bot's", async () => {
+  const fixture = await launchVerificationServer();
+  const { url } = fixture.info;
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(url + path, {
+      method, headers: { "content-type": "application/json", origin: url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const post = (path: string, body: unknown) => call("POST", path, body);
+  try {
+    const { bot } = (await post("/api/bots", { name: "Infra" })).body;
+    const other = (await post("/api/bots", { name: "Other" })).body.bot;
+    const tasks = async () => (await call("GET", "/api/bots")).body.bots.find((one: any) => one.id === bot.id).tasks as Array<{ threadId: string; unread?: boolean; heldUnread?: string }>;
+    const unread = async () => (await tasks()).filter((task) => task.unread).map((task) => task.threadId);
+    const threads = [bot.threadId as string];
+    for (const title of ["Disks", "Backups"]) threads.push((await post(`/api/bots/${bot.id}/tasks`, { title })).body.task.threadId);
+    for (const threadId of threads) expect((await post(`/api/bots/${bot.id}/messages`, { threadId, text: "How is it?" })).status).toBe(202);
+    await expect.poll(async () => (await unread()).length, { timeout: 30_000 }).toBe(3);
+    expect((await call("PATCH", `/api/bots/${bot.id}`, { unread: true })).status).toBe(200);
+    expect((await tasks()).filter((task) => task.heldUnread !== undefined)).toHaveLength(1);
+
+    const read = (threadIds: unknown) => post(`/api/bots/${bot.id}/read`, { threadId: threads[0], threadIds });
+    for (const wrong of [[], "all", Array.from({ length: 501 }, () => threads[0]), [threads[1], 7]]) expect((await read(wrong)).status).toBe(400);
+    for (const gone of ["no-such-conversation", other.threadId]) expect((await read([...threads, gone])).status).toBe(404);
+    expect(await unread(), "a refused list reads nothing").toHaveLength(3);
+
+    if (process.platform !== "win32") {
+      chmodSync(fixture.info.dataDir, 0o500);
+      const unsaved = await read(threads).finally(() => chmodSync(fixture.info.dataDir, 0o700));
+      expect(unsaved.status, "a save that fails is not answered as read").toBeGreaterThanOrEqual(500);
+      expect(await unread()).toHaveLength(3);
+      expect((await tasks()).filter((task) => task.heldUnread !== undefined)).toHaveLength(1);
+    }
+
+    const done = await read([...threads, threads[1]]);
+    expect(done).toMatchObject({ status: 200, body: { read: 3, bot: { unread: false } } });
+    expect(await unread()).toEqual([]);
+    expect((await tasks()).filter((task) => task.heldUnread !== undefined)).toEqual([]);
+  } finally {
     await fixture.close();
   }
 }, 120_000);

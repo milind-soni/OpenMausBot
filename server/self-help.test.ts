@@ -53,6 +53,8 @@ describe("about with a topic", () => {
   it("finds the page the shipped guide routes the topic to, by whole words", () => {
     expect(routePage(routes, "How do approval levels work here?")).toBe("approval-levels.md");
     expect(routePage(routes, "where does my bot keep what it remembers? memory")).toBe("memory.md");
+    expect(routePage(routes, "How do I switch all of my bot's threads to one model?")).toBe("thread-models.md");
+    expect(routePage(routes, "my old threads use their own model")).toBe("thread-models.md");
     expect(routePage(routes, "What does Simple mode hide?")).toBeNull();
     expect(routePage(routes, "What's the capital of Australia?")).toBeNull();
     expect(routePage(null, "approval")).toBeNull();

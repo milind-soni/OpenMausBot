@@ -66,9 +66,10 @@ describe("archive / delete confirmation copy", () => {
 
     const remove = botConfirmCopy("delete", "Willow");
     expect(remove.body).toContain("Willow");
-    expect(remove.confirmLabel).toBe("Excluir");
+    expect(remove.confirmLabel).toBe("Excluir bot");
+    expect(remove.title).toBe("Excluir Willow e todas as conversas?");
     setLocale("zh");
-    expect(botConfirmCopy("delete", "Willow").title).toBe("删除 Willow？");
+    expect(botConfirmCopy("delete", "Willow").title).toBe("删除 Willow 及其所有聊天？");
   });
 });
 

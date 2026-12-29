@@ -94,6 +94,11 @@ export function PhoneCodeInline({ c, started: asked = false }: { c: PhoneSetupCo
       noCode={<EncryptedNoCode />}>
       <CopyPhoneLink link={c.pairingLink} />
       <p data-pair-reach="" className="text-[12px] leading-4 text-ink-secondary">{reachLine(c.state)}</p>
+      {/* A Wi-Fi code never carries the tailnet route (its one-time credential may cross cleartext LAN): Tailscale gets its own code. */}
+      {c.localFallback && c.tailscaleAvailable && <div className="flex flex-col items-start gap-1">
+        <button type="button" data-pair-tailscale="" disabled={c.busy} onClick={c.useTailscale} className="ui-button ui-button-sm">{t("phone.signIn.tailscaleInstead")}</button>
+        <p className="text-[12px] leading-4 text-ink-secondary">{t("phone.code.tailscaleOwnCode")}</p>
+      </div>}
       {/* With the relay or an HTTPS address in the code the phone pairs through it whatever a firewall says. */}
       {wifiOnlyCode(c.state) && <HostFirewallNote state={c.state} className="" />}
     </PhoneCodeCard>;

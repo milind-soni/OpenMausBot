@@ -1,0 +1,98 @@
+---
+title: Google with your own client
+description: Connect Gmail, Calendar and Drive through your own Google Cloud project.
+---
+
+The **Google** card in **Apps** gives your bots Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat and Contacts with one sign-in, straight from Google. It needs a free Google Cloud client of your own, which takes a few minutes to make.
+
+If you only want Gmail and Google Calendar, their own tiles in [**Apps**](/docs/connected-apps) are quicker.
+
+## Make the client
+
+The card lists five steps. Google now does the first four on one page.
+
+<Steps>
+<Step>
+Open [Google’s setup page for personal use](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true). Sign in with the Google account your bots should use. No other account can use this client.
+</Step>
+<Step>
+Under **Select Project**, click **Create a new project**.
+</Step>
+<Step>
+Type a **Name**, such as “MausBot”. Check that **Application type** is **Desktop app** and that **Use this client for an AI-powered agent** is ticked. Google refuses your bots without that tick.
+</Step>
+<Step>
+Tick **I agree to the Google API Services: User Data Policy**, and click **Continue**.
+</Step>
+<Step>
+Copy the **Client ID** and the **Client Secret**.
+</Step>
+</Steps>
+
+## Connect it in MausBot
+
+<Steps>
+<Step>
+Open **Apps** and find the **Google** card. Switch on each service you want.
+</Step>
+<Step>
+Paste the two values into **Client ID** and **Client secret**, and press **Connect**.
+</Step>
+<Step>
+Sign in to Google in your browser, and tick every box it shows.
+</Step>
+</Steps>
+
+<Shot name="google-client" alt="The Google card with a switch for each service. Gmail, Calendar and Sheets are on" />
+
+The card now says **Signed in to Google as** and your address. Try it:
+
+<Prompt to="Sigma" face="sigma">Find the sheet “Spring workshop sign-ups” in my Drive. How many seats are left on 14 March?</Prompt>
+
+## If it doesn’t connect
+
+| What you see | What to do |
+|---|---|
+| **Google turned down the sign-in** | In Google Cloud, open **Google Auth Platform** → **Clients**, edit your client and tick **Use this client for an AI-powered agent**. If Google won’t let you, make a new client. |
+| **Google didn’t allow** a service | You left a box unticked. Connect again and tick them all, or switch that service off. |
+| A page in your browser that can’t load | MausBot runs on another machine. Copy the page’s whole address into **Redirect URL** on the card, then press **Complete sign-in**. |
+
+## On MausBot Cloud
+
+There the card has a client built in: switch on the services and press **Connect**. It can do less than your own:
+
+| Service | With the built-in client |
+|---|---|
+| Calendar, Tasks, Contacts | Everything |
+| Drive | Only files the bot made |
+| Docs, Sheets, Slides | Files you send the bot a link to |
+| Chat | Sends messages, can’t read earlier ones |
+| Gmail | Not included. Use the **Email** card with a Gmail app password |
+
+For all of it, choose **Use your own Google app** and finish with **Save and connect**. A Team Cloud doesn’t have this card, because every bot there would use one person’s account.
+
+## Change or disconnect
+
+Switch a service on later, and Google asks only for what it adds. The card holds one Google account: to change it, open **⋯** → **Disconnect** and connect again. Google counts daily use per project, so all your bots share one limit.
+
+<Accordions>
+<Accordion title="Set it up by hand, or for someone else’s Google account">
+
+1. Create a project in the [Google Cloud console](https://console.cloud.google.com/). Turn on [Google’s MCP services](https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com,drivemcp.googleapis.com,docsmcp.googleapis.com,sheetsmcp.googleapis.com,slidesmcp.googleapis.com,calendarmcp.googleapis.com,chatmcp.googleapis.com,tasksmcp.googleapis.com,people.googleapis.com) and [the matching APIs](https://console.cloud.google.com/flows/enableapi?apiid=gmail.googleapis.com,drive.googleapis.com,docs.googleapis.com,sheets.googleapis.com,slides.googleapis.com,calendar-json.googleapis.com,chat.googleapis.com,people.googleapis.com).
+2. Open [Branding](https://console.cloud.google.com/auth/branding) and click **Get Started**. Fill in a name and your email. For the audience, choose **Internal** if Google offers it, otherwise **External**.
+3. With **External**, open **Audience** → **Test users** → **Add users** and add each account that will sign in. Google ends a test user’s sign-in after 7 days, so they connect again each week.
+4. [Create a client](https://console.cloud.google.com/auth/clients/create) of type **Desktop app**, with **Use this client for an AI-powered agent** ticked. A **Web application** client works too, if you add the redirect address the card shows.
+
+[Google’s own guide](https://developers.google.com/workspace/guides/configure-mcp-servers) covers every setting.
+
+</Accordion>
+<Accordion title="Let bots send messages in Google Chat">
+
+Reading works as it is. To send, Google wants a Chat app in the same project. Open its [Configuration page](https://console.cloud.google.com/apis/api/chat.googleapis.com/hangouts-chat), and:
+
+1. Fill in **App name** and **Description**. For the avatar, use `https://developers.google.com/chat/images/quickstart-app-avatar.png`.
+2. Switch **Enable interactive features** off.
+3. Under **Logs**, choose **Log errors to Logging**, and click **Save**.
+
+</Accordion>
+</Accordions>

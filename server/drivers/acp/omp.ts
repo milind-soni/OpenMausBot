@@ -36,9 +36,15 @@ export async function resolveOmpModels(
   }
 }
 
+/** OMP runs several providers' subscriptions under one instance (`openai-codex/gpt-…`, `anthropic/claude-…`), so one
+ * provider's allowance running out says nothing about the others: the refused model is held, not OMP itself. */
+function providerOf(model: string | undefined): string | undefined {
+  const slash = model?.indexOf("/") ?? -1;
+  return slash > 0 ? model!.slice(0, slash) : undefined;
+}
+
 const SUPPORT: AcpSupport = {
-  driverKind: "ompAgent",
-  displayName: "OMP",
+  driverKind: "ompAgent", displayName: "OMP",
   access: "custom",
   models: MODELS,
   defaultCli: "omp",
@@ -62,6 +68,9 @@ const SUPPORT: AcpSupport = {
   resolveModelsOnCreate: false,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
   modelVariants: true,
+  limitFacts: (_text, model) => providerOf(model)
+    ? { limit: "model", limitModels: [model!] }
+    : { limit: "engine" },
   ownMcpOverHttp: true,
   pickAuthMethod: (methods) => methods.some((method) => method.id === "agent") ? "agent" : null,
   authFailure: "continue",

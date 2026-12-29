@@ -94,6 +94,90 @@ type App = Awaited<ReturnType<typeof openApp>>;
   }
 }, 240_000);
 
+(enabled ? it : it.skip)("opens an automation as a canvas of steps once its switch is on, and finds a step on it", async () => {
+  const server = await launchRestartableServer({ scripted: true, dataDirRoot: SHORT_TMP });
+  let app: App | undefined;
+  try {
+    const api = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${server.url}${path}`, { method, headers: { "content-type": "application/json", origin: server.url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      expect(response.ok, `${method} ${path}`).toBe(true);
+      return response.json();
+    };
+    const bot = (await api("GET", "/api/bots?messages=0")).bots[0];
+    await api("PATCH", `/api/bots/${bot.id}`, { welcomed: true });
+    writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script: [{ key: "news", match: ["Collect the morning news."], repeat: true, steps: [], reply: "**Three stories today**\n\n- Zebra crossings get new lights" }] } }));
+    const { routine } = await api("POST", "/api/routines", { name: "Morning news", prompt: "Collect the morning news.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
+    const { routine: watch } = await api("POST", "/api/routines", { name: "Release watch", prompt: "Tell me about a new release.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 }, script: { code: "return {}" } });
+    for (const { id } of [routine, watch]) {
+      const { run } = await api("POST", `/api/routines/${id}/run`);
+      await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((candidate: { id: string }) => candidate.id === run.id)?.status, { timeout: 30_000 }).toBe("completed");
+    }
+
+    app = await openApp(server, { shots: join(SHOTS, "canvas"), bots: { [bot.name]: bot.id } });
+    const { evaluate, screenshot, openAutomations, openRow, rowText, panel, browser, noOverflow } = app;
+    const count = (selector: string) => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`) as Promise<number>;
+    const openAutomation = async () => {
+      await openAutomations();
+      await expect.poll(() => rowText(routine.name)).toContain(routine.name);
+      await openRow(routine.name);
+    };
+    const press = (selector: string) => evaluate(`(() => { const button = document.querySelector(${JSON.stringify(selector)}); button?.click(); return Boolean(button); })()`);
+    await openAutomation();
+    await expect.poll(panel).toContain("Three stories today");
+    expect(await count("[data-automation-canvas-open]")).toBe(0);
+    await api("PATCH", "/api/config", { features: { automationCanvas: true, promotions: false } });
+    await app.reload();
+    await openAutomation();
+    await expect.poll(() => count("[data-automation-canvas-open]")).toBe(1);
+    expect(await press("[data-automation-canvas-open]")).toBe(true);
+
+    const steps = () => evaluate(`Object.fromEntries([...document.querySelectorAll("[data-canvas-step]")].map((step) => [step.dataset.canvasStep, step.querySelector("[data-step-state]")?.dataset.stepState ?? null]))`);
+    await expect.poll(steps, { timeout: 15_000 }).toEqual({ trigger: "done", bot: "done", result: "done" });
+    expect(await evaluate('document.querySelector("[data-canvas-output]")?.innerText')).toContain("Zebra crossings get new lights");
+    expect(await evaluate('document.activeElement?.getAttribute("aria-label")')).toBe("Back to the list");
+    await screenshot("steps");
+
+    expect(await press('[role=toolbar] button[aria-label="Map"]')).toBe(true);
+    expect(await press('[role=toolbar] button[aria-label="Find a step"]')).toBe(true);
+    await expect.poll(() => evaluate('document.activeElement?.matches("[data-canvas-search]")')).toBe(true);
+    await browser("keyboard", "type", "zebra crossings");
+    const found = () => evaluate(`[...document.querySelectorAll("[data-canvas-step]")].filter((step) => step.querySelector(".ring-2")).map((step) => step.dataset.canvasStep)`);
+    await expect.poll(found).toEqual(["bot"]);
+    /** Every control of the canvas that something else lies on, at its middle. */
+    const covered = () => evaluate(`[...document.querySelectorAll("[role=toolbar] button, [data-canvas-search]")].filter((control) => { const box = control.getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return !control.contains(top); }).map((control) => control.getAttribute("aria-label"))`);
+    const canvasWidth = () => evaluate('document.querySelector("[data-automation-canvas]")?.clientWidth ?? 0') as Promise<number>;
+    for (const width of [1280, 1040, 960]) {
+      await browser("set", "viewport", String(width), "800");
+      await expect.poll(covered, { message: `controls under something at ${width}` }).toEqual([]);
+      await noOverflow(`the canvas at ${width}`);
+      await screenshot(`search-${width}-canvas-${await canvasWidth()}`);
+    }
+    expect(await evaluate('document.querySelector("[data-automation-canvas]")?.dataset.automationCanvas')).toBe("flow");
+    await browser("set", "viewport", "1280", "800");
+    await evaluate("__ombApplySkin('daylight'); true");
+    await screenshot("search-daylight");
+
+    const switchTo = (id: string) => evaluate(`(() => { const list = document.querySelector("[data-canvas-switcher]"); list.value = ${JSON.stringify(id)}; list.dispatchEvent(new Event("change", { bubbles: true })); return list.value; })()`);
+    expect(await switchTo(watch.id)).toBe(watch.id);
+    await expect.poll(steps).toEqual({ trigger: "done", bot: null, result: null });
+    expect(await evaluate('document.querySelector("[data-canvas-step=trigger]")?.innerText')).toContain("Nothing new");
+    await screenshot("check-found-nothing");
+    await switchTo(routine.id);
+    await expect.poll(steps).toEqual({ trigger: "done", bot: "done", result: "done" });
+
+    await browser("set", "viewport", "390", "800");
+    await expect.poll(() => evaluate('document.querySelector("[data-automation-canvas]")?.dataset.automationCanvas')).toBe("stack");
+    await noOverflow("the stacked steps");
+    await screenshot("stacked");
+    await browser("set", "viewport", "1280", "800");
+    expect(await press('button[aria-label="Back to the list"]')).toBe(true);
+    await expect.poll(panel).toContain("Three stories today");
+  } finally {
+    await app?.close();
+    await server.close();
+  }
+}, 240_000);
+
 /** The real renderer on `server` in headless Chrome, and what a person does with it. */
 async function openApp(server: { url: string; port: number; dataDir: string; logPath: string }, options: { shots: string; bots: Record<string, string>; proxyHeaders?: Record<string, string> }) {
   mkdirSync(options.shots, { recursive: true });
@@ -133,11 +217,13 @@ async function openApp(server: { url: string; port: number; dataDir: string; log
   const card = (sentence: string) => `[...document.querySelectorAll("[data-trigger-card]")].find((item) => item.innerText.includes(${JSON.stringify(sentence)}))`;
   const cardText = (sentence: string) => evaluate(`${card(sentence)}?.innerText ?? ""`) as Promise<string>;
   const clickCard = (sentence: string, label: string) => evaluate(`(() => { const button = [...(${card(sentence)}?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)}); button?.click(); return Boolean(button); })()`);
-  const reload = async () => { await evaluate("location.reload(); true"); await expect.poll(() => evaluate("Boolean(document.querySelector('nav'))"), { timeout: 30_000 }).toBe(true); };
+  const reload = async () => { await evaluate("window.__beforeReload = true; location.reload(); true"); await expect.poll(() => evaluate("!window.__beforeReload && Boolean(document.querySelector('main'))"), { timeout: 30_000 }).toBe(true); };
   const openAutomations = async () => {
     // A narrow window keeps the sidebar behind its menu button.
     await evaluate(`document.querySelector('button[aria-label="Open bot list"]')?.click(); true`);
-    await expect.poll(() => evaluate(`(() => { const entry = [...document.querySelectorAll("nav button")].find((button) => button.textContent.trim() === "Automations"); entry?.click(); return Boolean(entry); })()`)).toBe(true);
+    await expect.poll(() => evaluate(`Boolean(document.querySelector('[data-sidebar-account], [data-sidebar-nav="automations"]'))`), { timeout: 30_000 }).toBe(true);
+    await evaluate(`if (!document.querySelector('[data-sidebar-nav="automations"]')) document.querySelector('[data-sidebar-account]')?.closest('button')?.click(); true`);
+    await expect.poll(() => evaluate(`(() => { const entry = [...document.querySelectorAll('button, [role="menuitem"]')].find(button => button.getAttribute('data-sidebar-nav') === 'automations' || button.textContent.trim() === 'Automations'); entry?.click(); return Boolean(entry); })()`)).toBe(true);
     await expect.poll(() => text("main h1"), { timeout: 15_000 }).toBe("Automations");
   };
   /** Opens a bot's chat; with `thread`, that conversation, as a person would from the bot's thread list. */
@@ -628,3 +714,39 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server", "testing", "fak
     await cloud.close();
   }
 }, 600_000);
+
+(enabled ? it : it.skip)("shows event-only code automations in both skins and narrow layouts", async () => {
+  const server = await launchRestartableServer({ scripted: true, dataDirRoot: SHORT_TMP });
+  let app: App | undefined;
+  try {
+    const api = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(server.url + path, { method, headers: { "content-type": "application/json", origin: server.url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      expect(response.ok).toBe(true); return response.json();
+    };
+    const bot = ((await runControlOmb(["new-bot", "--name", "Build reviewer", "--url", server.url])) as { bot: { id: string; name: string } }).bot;
+    app = await openApp(server, { shots: join(SHOTS, "events"), bots: { [bot.name]: bot.id } });
+    await app.openAutomations();
+    for (const skin of ["midnight", "daylight"]) {
+      await app.evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+      await app.browser("set", "viewport", "1440", "900");
+      await app.screenshot(`before-${skin}`);
+    }
+    const { routine } = await api("POST", "/api/routines", { name: "Build completion handler", prompt: "Report when requested by the code.", botId: bot.id, schedule: { type: "event" }, script: { code: "console.log('Build event recorded'); return { state: event };" } });
+    await api("POST", `/api/routines/${routine.id}/events`, { id: "ui-build", type: "build.completed", data: { result: "success" } });
+    await expect.poll(() => app!.rowText(routine.name)).toContain("On event");
+    await app.openRow(routine.name);
+    await app.evaluate(`document.querySelector('[data-automation-script] summary')?.click(); true`);
+    await expect.poll(app.panel).toContain("Build event recorded");
+    for (const skin of ["midnight", "daylight"]) {
+      await app.evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);
+      for (const width of [1440, 390]) {
+        await app.browser("set", "viewport", String(width), "900");
+        await app.noOverflow(`${skin}-${width}`);
+        await app.screenshot(`event-${skin}-${width}`);
+      }
+    }
+  } finally {
+    await app?.close(); await server.close();
+    console.info(JSON.stringify({ logPath: server.logPath, screenshots: join(SHOTS, "events") }));
+  }
+}, 240_000);

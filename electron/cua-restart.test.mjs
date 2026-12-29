@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHelperRestarts, followLinuxConnection, HELPER_KEEPS_CRASHING, HELPER_RESTARTING, RESTART_WAITS_MS } from "./cua-restart.mjs";
+import { createHelperRestarts, followLinuxConnection, linuxRestartResult, HELPER_KEEPS_CRASHING, HELPER_RESTARTING, RESTART_WAITS_MS } from "./cua-restart.mjs";
 
 afterEach(() => vi.useRealTimers());
 
@@ -78,15 +78,38 @@ describe("restarting a helper that dies", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(calls).toHaveLength(0);
   });
+
+  it("becoming ready cancels a pending restart armed by a late failure", async () => {
+    const { keeper, calls } = restarts();
+    keeper.exited("handshake-timeout");
+    keeper.started();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe("following the Linux runtime", () => {
   const spies = () => ({ started: vi.fn(), exited: vi.fn() });
 
-  it("counts a died daemon as an exit and a ready one as started", () => {
+  it("stops retrying after recovery detects a missing portal", async () => {
+    const { keeper, calls } = restarts({
+      back: () => linuxRestartResult({ status: "error", reasonCode: "wayland-portal-unavailable" }),
+    });
+    followLinuxConnection(keeper, { status: "error", reasonCode: "handshake-timeout" });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(calls).toHaveLength(1);
+    expect(linuxRestartResult({ status: "error", reasonCode: "daemon-start-timeout" })).toBe(false);
+    expect(linuxRestartResult({ status: "error", reasonCode: "ENOENT" })).toBe(false);
+    expect(linuxRestartResult({ status: "error", reasonCode: "ECONNREFUSED" })).toBe(false);
+    expect(linuxRestartResult({ status: "ready" })).toBe(true);
+  });
+
+  it("counts a died daemon or handshake timeout as an exit and a ready one as started", () => {
     const restarts = spies();
     followLinuxConnection(restarts, { status: "error", reasonCode: "daemon-exited", exitCode: 139 });
     expect(restarts.exited).toHaveBeenCalledWith("exit 139");
+    followLinuxConnection(restarts, { status: "error", reasonCode: "handshake-timeout" });
+    expect(restarts.exited).toHaveBeenCalledWith("handshake-timeout");
     followLinuxConnection(restarts, { status: "ready" });
     expect(restarts.started).toHaveBeenCalledOnce();
   });

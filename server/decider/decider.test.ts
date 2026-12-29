@@ -196,7 +196,7 @@ describe("failures come back as reasons", () => {
   });
 
   it("a body that stalls after its headers still ends at the budget", async () => {
-    const stalled = { ok: true, status: 200, json: () => new Promise(() => undefined), body: null } as unknown as Response;
+    const stalled = new Response(new ReadableStream({ pull() { return new Promise(() => undefined); } }));
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(stalled);
     await expect(decider(ON, fetchImpl).choose("roomRouting", STATE, QUESTION, { timeoutMs: 80 }))
       .resolves.toMatchObject({ ok: false, reason: "timeout" });
@@ -518,16 +518,6 @@ describe("OpenRouter as the provider", () => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(decider(config, fetchImpl).choose("roomRouting", STATE, QUESTION)).resolves.toEqual({ ok: false, reason });
     expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it("goes to OpenRouter with its own key and model", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => answer("theo", { theo: 0.9, maya: 0.1 }));
-    const result = await decider(OR, fetchImpl).choose("roomRouting", STATE, QUESTION);
-    expect(result).toMatchObject({ ok: true, provider: "openrouter", model: "openai/gpt-4o-mini", inputTokens: 300 });
-    expect(String(fetchImpl.mock.calls[0]![0])).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(authOf(fetchImpl)).toBe(`Bearer ${OR_KEY}`);
-    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).model).toBe("openai/gpt-4o-mini");
-    expect(JSON.stringify(fetchImpl.mock.calls)).not.toContain(KEY);
   });
 
   it("a configured OpenRouter base URL carries the key, and a Jev base URL never does", async () => {

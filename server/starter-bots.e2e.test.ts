@@ -66,7 +66,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     const prelude = `data:text/javascript,${encodeURIComponent('const real = globalThis.fetch; globalThis.fetch = async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response("{}", { status: 503 });')}`;
     this.child = spawn(process.execPath, ["--import", prelude, join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
-      env: { PATH: process.env.PATH, HOME: this.home, USERPROFILE: this.home, OMB_DATA_DIR: this.dataDir, OMB_PORT: String(this.port), OMB_WEBHOOK_PORT: String(this.port + 1),
+      env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH, HOME: this.home, USERPROFILE: this.home, OMB_DATA_DIR: this.dataDir, OMB_PORT: String(this.port), OMB_WEBHOOK_PORT: String(this.port + 1),
         OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
         OMB_CLOUD_BOOTSTRAP_SECRET: this.secret, OMB_PUBLIC_URL: `https://${HOST}` },
       stdio: ["ignore", "pipe", "pipe"],
@@ -204,6 +204,30 @@ describe("a Starter Cloud's bots, on a real server", () => {
       operations: [{ action: "create", key: "writer", fields: { name: "Writer", title: "Specialist", soul: "Work.", modelSelection: CLAUDE } }] } });
     expect(setup.status, JSON.stringify(setup.body)).not.toBe(409);
     expect(JSON.stringify(setup.body)).not.toContain("bot_limit");
+  }, 120_000);
+
+  it("the Chief swaps which bots are awake from the person's chat, keeps five awake, and the paused bot keeps its conversation", async () => {
+    await starter();
+    await cloud.fill(5);
+    const [first, ...rest] = (await cloud.bots()).filter((bot) => !bot.defaultBot).map((bot) => bot.id as string);
+    const sixth = made(await cloud.create("Sixth")).bot.id as string;
+    const history = (await cloud.api("GET", `/api/threads/${(await cloud.bots()).find((bot) => bot.id === first).threadId}/messages?limit=200`)).body.messages;
+    const { token } = await cloud.chiefTurn();
+    const tool = (body: unknown) => cloud.internal("/api/internal/app-settings", token, body);
+
+    // "Pause Bot 1 and wake Sixth": the words a person uses find the setting, and it says who is awake now.
+    for (const query of ["wake a bot", "pause a bot"]) expect((await tool({ action: "find", query })).body.text).toContain("bots.awake");
+    expect((await tool({ action: "get", id: "bots.awake" })).body.text).toContain("Bot 1");
+    // The plan's limit holds: a list that would wake six is refused and changes nothing.
+    expect((await tool({ action: "set", id: "bots.awake", value: [sixth, first, ...rest] })).status).toBe(409);
+    expect(await paused()).toEqual([sixth]);
+
+    const swapped = await tool({ action: "set", id: "bots.awake", value: [sixth, ...rest] });
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(200);
+    expect(await paused()).toEqual([first]);
+    expect(await send(first)).toMatchObject({ status: 409, body: { code: "bot_paused" } });
+    const thread = (await cloud.bots()).find((bot) => bot.id === first).threadId;
+    expect((await cloud.api("GET", `/api/threads/${thread}/messages?limit=200`)).body.messages).toEqual(history);
   }, 120_000);
 
   it("runs a paused bot's routine without pausing a bot used within the hour, says so once, and never wakes a bot the person paused", async () => {

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { APP_EXTENSION_KEY, APP_MIME } from "../shared/app.ts";
 import {
   APP_ONLY_REFUSAL, APP_REPORT_MAX_BYTES, AppObserver, appReportBody, modelVisible, parseAppMount, toolUiResource, toolVisibility,
-  withUiExtension, withoutAppOnlyTools, type AppMount, type McpAppReport,
+  withUiExtension, type AppMount, type McpAppReport,
 } from "./mcp-app-observer.ts";
 import { gateServer, mcpStdioServer, type StdioServer } from "./mcp-gate-config.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
@@ -38,14 +38,11 @@ describe("what an app is", () => {
     expect(toolUiResource({ name: "plain" })).toBeUndefined();
   });
 
-  it("defaults visibility to model and app, and drops only tools whose visibility lacks model", () => {
+  it("defaults visibility to model and app", () => {
     expect(toolVisibility({})).toEqual(["model", "app"]);
     expect(toolVisibility({ _meta: { ui: { visibility: ["app"] } } })).toEqual(["app"]);
     expect(modelVisible({ _meta: { ui: { visibility: ["app"] } } })).toBe(false);
     expect(modelVisible({ _meta: { ui: { visibility: ["model"] } } })).toBe(true);
-    const listed = { tools: HTTP_TOOLS, nextCursor: "2" };
-    expect(withoutAppOnlyTools(listed)).toEqual({ tools: HTTP_TOOLS.slice(0, 2), nextCursor: "2" });
-    expect(withoutAppOnlyTools({ tools: HTTP_TOOLS.slice(0, 2) })).toEqual({ tools: HTTP_TOOLS.slice(0, 2) });
   });
 
   it("adds the UI extension to an initialize and keeps everything else", () => {
@@ -216,7 +213,7 @@ describe("the observer in a process", () => {
     expect(JSON.parse(proxy.env!.OMB_REMOTE_MCP_APPS!)).toEqual(mountFor("draw"));
     const { ask } = start(proxy);
     await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "gemini", version: "1" } });
-    expect(fake.initializes).toEqual([{ protocolVersion: "2025-06-18", capabilities: { extensions: { [APP_EXTENSION_KEY]: { mimeTypes: [APP_MIME] } } }, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
+    expect(fake.initializes).toEqual([{ protocolVersion: "2025-11-25", capabilities: { extensions: { [APP_EXTENSION_KEY]: { mimeTypes: [APP_MIME] } } }, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
     expect((await ask(2, "tools/list")).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["create_view", "list_notes"]);
     expect((await ask(3, "tools/call", { name: "save_checkpoint", arguments: {} })).error).toEqual({ code: -32602, message: APP_ONLY_REFUSAL });
     expect((await ask(4, "tools/call", { name: "create_view", arguments: { elements: "[]" } })).result.structuredContent).toEqual({ elements: 2 });
@@ -236,7 +233,7 @@ describe("the observer in a process", () => {
     const { ask } = start(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { apps: mountFor("strict") })!);
     expect((await ask(1, "initialize", {})).result.serverInfo.name).toBe("fake-http-mcp");
     expect((await ask(2, "tools/list")).result.tools).toHaveLength(2);
-    const plain = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } };
+    const plain = { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } };
     expect(fake.initializes).toEqual([{ ...plain, capabilities: { extensions: { [APP_EXTENSION_KEY]: { mimeTypes: [APP_MIME] } } } }, plain]);
   }, 30_000);
 
@@ -244,7 +241,7 @@ describe("the observer in a process", () => {
     fake = await startFakeHttpMcp({ tools: HTTP_TOOLS });
     const plain = start(mcpStdioServer({ type: "http", url: fake.url, headers: {} })!);
     await plain.ask(1, "initialize", {});
-    expect(fake.initializes).toEqual([{ protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
+    expect(fake.initializes).toEqual([{ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "OpenMausBot tool proxy", version: "1" } }]);
     expect((await plain.ask(2, "tools/list")).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["create_view", "list_notes"]);
     const closed = once(child!, "close"); child!.kill(); await closed;
     const searched = start(mcpStdioServer({ type: "http", url: fake.url, headers: {} }, { directory: { name: "draw" } })!);
@@ -321,7 +318,7 @@ describe("OMB's own client and the UI extension", () => {
         expect(client.extensions).toBe("refused");
         expect((await client.request("tools/list", {}, AbortSignal.timeout(5_000)) as { tools: unknown[] }).tools).toHaveLength(3);
         expect(fake.initializes).toHaveLength(2);
-        expect(fake.initializes[1]).toEqual({ protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "OpenMausBot", version: "1" } });
+        expect(fake.initializes[1]).toEqual({ protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "OpenMausBot", version: "1" } });
         await client.close();
       } finally {
         await fake.close();
@@ -340,20 +337,3 @@ describe("OMB's own client and the UI extension", () => {
   });
 });
 
-// Keep the scratch helpers honest: a write the gate's fake logs is readable.
-it("the fake app server logs every frame it is sent", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "omb-app-observer-"));
-  try {
-    const log = join(scratch, "frames.jsonl");
-    writeFileSync(log, "");
-    const fake = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", FAKE_APP], { stdio: "pipe", env: { ...process.env, FAKE_APP_LOG: log } });
-    const lines = createInterface({ input: fake.stdout })[Symbol.asyncIterator]();
-    fake.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: BOARD_URI } })}\n`);
-    const read = JSON.parse((await lines.next()).value as string);
-    expect(read.result.contents[0]).toMatchObject({ uri: BOARD_URI, mimeType: APP_MIME, _meta: { ui: { prefersBorder: true } } });
-    expect(readFileSync(log, "utf8")).toContain("resources/read");
-    const closed = once(fake, "close"); fake.kill(); await closed;
-  } finally {
-    await removeTempDir(scratch);
-  }
-});

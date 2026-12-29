@@ -116,6 +116,32 @@ export function fakeGrokLinks() {
   };
 }
 
+/** Cloudflare's per-data-center cache, `caches.default`. As the real put(), this one throws for a key that isn't GET, a
+ *  206 and `Vary: *`, and stores nothing, without an error, when the response is marked as not to be kept or shared
+ *  (https://developers.cloudflare.com/workers/runtime-apis/cache/#put). */
+export function fakeEdgeCache() {
+  const stored = new Map<string, { body: string; headers: Headers; expiresAt: number }>();
+  const asRequest = (key: string | URL | Request) => key instanceof Request ? key : new Request(key);
+  return {
+    keys: () => [...stored.keys()],
+    async match(key: string | URL | Request) {
+      const { method, url } = asRequest(key);
+      const entry = method === "GET" ? stored.get(url) : undefined;
+      return entry && Date.now() < entry.expiresAt ? new Response(entry.body, { headers: entry.headers }) : undefined;
+    },
+    async put(key: string | URL | Request, response: Response) {
+      const { method, url } = asRequest(key);
+      const { headers, status } = response;
+      if (method !== "GET" || status === 206 || headers.get("vary")?.includes("*")) throw new TypeError("Cannot cache this request or response.");
+      const control = headers.get("cache-control") ?? "";
+      const maxAge = Number(/\bmax-age=(\d+)/.exec(control)?.[1] ?? 0);
+      if (!maxAge || /\b(no-store|no-cache|private)\b/.test(control) || headers.has("set-cookie")) return;
+      stored.set(url, { body: await response.text(), headers, expiresAt: Date.now() + maxAge * 1_000 });
+    },
+    delete: async (key: string | URL | Request) => stored.delete(asRequest(key).url),
+  };
+}
+
 interface FakeAccount { id: string; user_id: string; toolkit: { slug: string }; status: string }
 interface FakeInstance {
   id: string;
@@ -138,7 +164,10 @@ export const GMAIL_TYPE = {
   version: "20260901_00",
 };
 
-export interface FakeSession { id: string; user_id: string }
+/** `sandbox`: made with the code tools (Composio's default when a Session names no `workbench`). */
+export interface FakeSession { id: string; user_id: string; sandbox: boolean }
+
+const FAKE_SANDBOX_TOOLS = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
 
 /** The slice of Composio's v3.1 API the broker calls, with the semantics the design relies on: an identical upsert
  *  returns (and re-enables) the existing instance, manage answers 409 for "already in that state", and a tool router
@@ -155,8 +184,10 @@ export function fakeComposio() {
   ];
   const instances = new Map<string, FakeInstance>();
   const calls: FakeCall[] = [];
-  const failures: Array<{ match: (call: FakeCall) => boolean; status: number }> = [];
+  const failures: Array<{ match: (call: FakeCall) => boolean; status: number; message: string }> = [];
   let next = 1;
+  /** Whether a Session's answer says if it has the sandbox. Off by default: the broker must not depend on it. */
+  let echoSandbox = false;
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
   async function fetchImpl(input: string | URL | Request, init?: RequestInit) {
     const url = new URL(String(input));
@@ -171,8 +202,8 @@ export function fakeComposio() {
     calls.push(call);
     const failure = failures.findIndex((candidate) => candidate.match(call));
     if (failure >= 0) {
-      const [{ status }] = failures.splice(failure, 1);
-      return reply({ error: { message: `injected ${status}` } }, status);
+      const [{ status, message }] = failures.splice(failure, 1);
+      return reply({ error: { message } }, status);
     }
     if (method === "GET" && path === "/connected_accounts") {
       const user = url.searchParams.get("user_ids");
@@ -190,10 +221,10 @@ export function fakeComposio() {
     const sessionPayload = (session: FakeSession) => ({
       session_id: session.id,
       mcp: { type: "http", url: `https://backend.composio.dev/tool_router/${session.id}/mcp` },
-      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true } },
+      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true }, ...(echoSandbox ? { workbench: { enable: session.sandbox } } : {}) },
     });
     if (method === "POST" && path === "/tool_router/session" && body) {
-      const session = { id: `trs_${next++}`, user_id: String(body.user_id) };
+      const session = { id: `trs_${next++}`, user_id: String(body.user_id), sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false };
       sessions.set(session.id, session);
       return reply(sessionPayload(session), 201);
     }
@@ -214,10 +245,12 @@ export function fakeComposio() {
     if (session && method === "POST" && sessionPath![2] === "/mcp") {
       const rpc = (body ?? {}) as { id?: unknown; method?: unknown; params?: { name?: unknown } };
       if (rpc.method === "tools/call") {
+        // Composio rejects a sandbox call on a Session made without the sandbox.
+        if (!session.sandbox && FAKE_SANDBOX_TOOLS.includes(String(rpc.params?.name))) return reply({ error: { message: "Workbench is disabled for this session" } }, 400);
         const mine = accounts.filter((account) => account.user_id === session.user_id && /^active$/i.test(account.status)).map((account) => account.id);
         return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { content: [{ type: "text", text: JSON.stringify({ tool: rpc.params?.name, user: session.user_id, accounts: mine }) }] } });
       }
-      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: [{ name: "GMAIL_SEND_EMAIL", inputSchema: { type: "object" } }] } });
+      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: ["GMAIL_SEND_EMAIL", ...(session.sandbox ? FAKE_SANDBOX_TOOLS : [])].map((name) => ({ name, inputSchema: { type: "object" } })) } });
       return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-composio", version: "1" } } });
     }
     if (method === "GET" && path === "/triggers_types") {
@@ -277,7 +310,8 @@ export function fakeComposio() {
     sessions,
     calls,
     fetchImpl,
-    fail: (status: number, match: (call: FakeCall) => boolean) => failures.push({ match, status }),
+    echoSandbox: (on: boolean) => { echoSandbox = on; },
+    fail: (status: number, match: (call: FakeCall) => boolean, message = `injected ${status}`) => failures.push({ match, status, message }),
     callsTo: (prefix: string) => calls.filter((call) => call.path.startsWith(prefix)),
   };
 }

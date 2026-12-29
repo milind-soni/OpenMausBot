@@ -53,10 +53,10 @@ describe("bot setup and tools in the real renderer", () => {
     const press = (keys: string) => ui("press", "--keys", keys);
     const bots = async (): Promise<SavedBot[]> => (await fetch(`${info.url}/api/bots`).then((response) => response.json())).bots;
     const snapshot = async () => (await ui("snapshot")).snapshot as string;
-    // The bot's panel opens from the chat header's pill; click it only while closed.
+    // The bot's panel opens from the chat header's pill (in Simple on a computer, from the face on it); click it only while closed.
     const openPanel = () => expect.poll(() => evaluate(`(() => {
-      if (document.querySelector('[data-chathead-pill][aria-expanded="true"]')) return true;
-      document.querySelector('[data-chathead-pill]')?.click();
+      if (document.querySelector('[data-chathead-avatar][aria-expanded="true"], [data-chathead-pill][aria-expanded="true"]')) return true;
+      document.querySelector('[data-chathead-avatar], button[data-chathead-pill]')?.click();
       return false;
     })()`), { timeout: 10_000 }).toBe(true);
     // The panel's ⋯ opens once the panel, a lazy chunk, has painted; other ⋯ buttons on the page share its name. A
@@ -69,15 +69,13 @@ describe("bot setup and tools in the real renderer", () => {
       if (more.getAttribute('aria-expanded') !== 'true') more.click();
       return true;
     })()`), { timeout: 10_000 }).toBe(true);
-    // Its MCP servers are on Bot settings (in the panel's ⋯) → Apps it can use, a pop-up over the panel.
+    // Its MCP servers are on Bot settings (the panel's gear) → Apps it can use, a pop-up over the panel.
     const openApps = async () => {
       await openPanel();
       await expect.poll(() => evaluate(`(() => {
         if (document.querySelector('[data-panel-page-view="settings"]')) return true;
-        const item = document.querySelector('[role=menu] [data-menu-key="bot-settings"]');
-        if (item) { item.click(); return false; }
-        const more = document.querySelector('[data-panel-more]')?.closest('button');
-        if (more && more.getAttribute('aria-expanded') !== 'true') more.click();
+        const gear = document.querySelector('[data-panel-gear]');
+        if (gear) gear.click();
         return false;
       })()`), { timeout: 10_000 }).toBe(true);
       await expect.poll(() => evaluate("Boolean(document.querySelector('[data-panel-page=\"apps\"]'))"), { timeout: 10_000 }).toBe(true);

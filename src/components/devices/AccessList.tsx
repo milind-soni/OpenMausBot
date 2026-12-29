@@ -23,7 +23,7 @@ function rowLine(row: AccessRow, now: number): string {
  * Who can use this computer, under This computer: each computer and browser signed in with a link, and each link still
  * open, with Remove. `version` changes when the page knows something changed (a link was made or used).
  */
-export function AccessList({ version, onChanged }: { version: number; onChanged: () => void }) {
+export function AccessList({ version, onChanged, onCreateLink }: { version: number; onChanged: () => void; onCreateLink?: () => void }) {
   const [rows, setRows] = useState<AccessRow[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -60,7 +60,8 @@ export function AccessList({ version, onChanged }: { version: number; onChanged:
   if (rows === null) return <span data-settings-block="access" className="contents" />;
   const now = Date.now();
   return (
-    <SettingsGroup label={t("devices.access.title")} block="access">
+    <SettingsGroup label={t("devices.access.title")} block="access"
+      actions={onCreateLink && <button type="button" data-share-open="" onClick={onCreateLink} className="settings-quiet cursor-pointer">{t("devicesPage.access.createLink")}</button>}>
       {failure && <p role="alert" className="px-4 text-[13px] leading-[18px] text-danger">{failure}</p>}
       <SettingsRows icons>
         {rows.length === 0 ? <SettingsEmptyRow><span data-access-empty="">{t("devices.access.empty")}</span></SettingsEmptyRow>

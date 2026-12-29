@@ -19,6 +19,8 @@ export interface VaultProvider {
   readonly label: string;
   /** Reads the manager's list again once it is older than the provider allows. */
   fresh(): Promise<void>;
+  /** Reads the manager's list again before matching a fill page, when the provider refreshes logins more often than `fresh()`. */
+  freshForFill?(): Promise<void>;
   /** Every item and the bots that may use it, never a value. */
   items(): LinkedItem[];
   /** A login's password and 2FA key, or a secret's main value (or its `field`), read from the manager now. */
@@ -31,6 +33,9 @@ export interface VaultProvider {
   candidatesForPage?(pageUrl: string, bots: string | readonly string[]): FillCandidate[];
   /** True when a login can be filled on some page, including a regex-only login with no Settings site row. */
   hasAutofillLogins?(): boolean;
+  /** One more read when a fill found no candidate on the page, so a login added to the manager since its last load is
+   * found on the next fill; each provider bounds how often this may read again. */
+  refreshOnMiss?(): Promise<void>;
 }
 
 function logins(provider: VaultProvider, bots: string | readonly string[]): LoginSummary[] {

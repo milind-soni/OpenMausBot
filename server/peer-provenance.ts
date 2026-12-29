@@ -14,10 +14,13 @@ const REQUEST_QUOTE_MAX = 400;
  * handed it on could itself use their lent computer when it did (server/cloud-lending.ts handedOnForOwner). */
 export const workOriginSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("user"), request: z.string().min(1).max(REQUEST_QUOTE_MAX), person: z.string().regex(/^p_[\w-]{22}$/).optional(), lends: z.literal(true).optional() }),
-  z.object({ kind: z.literal("outside") }),
+  /** `event`: an outside event (a webhook, an app event, an outside agent, a meeting) started this work, not a person. */
+  z.object({ kind: z.literal("outside"), event: z.literal(true).optional() }),
 ]);
 export type WorkOrigin = z.infer<typeof workOriginSchema>;
 export const OUTSIDE: WorkOrigin = { kind: "outside" };
+export const OUTSIDE_EVENT: WorkOrigin = { kind: "outside", event: true };
+export const eventOrigin = (origin: WorkOrigin | undefined): boolean => origin?.kind === "outside" && origin.event === true;
 
 export function quoteInNote(text: string, max: number): string {
   const line = redactSecretsInText(text).replace(/\s+/g, " ").replace(/[[［]/g, "(").replace(/[\]］]/g, ")").trim();
@@ -34,13 +37,16 @@ export function workOrigin(line: RequestLine | undefined): WorkOrigin {
 }
 
 /** A routine's or webhook's run, or a Cloud guest's turn, is never the user's; a continuation passes no line, since a stored line cannot prove who wrote it. */
-export function requestWorkOrigin({ trigger, guest, handed, continued, line }: {
+export function requestWorkOrigin({ trigger, guest, event, handed, continued, line }: {
   trigger?: RoutineRunTrigger;
   guest?: boolean;
+  /** An outside event's run is what this turn works in. */
+  event?: boolean;
   handed?: WorkOrigin;
   continued?: WorkOrigin;
   line?: RequestLine;
 }): WorkOrigin {
+  if (event || eventOrigin(handed) || eventOrigin(continued)) return OUTSIDE_EVENT;
   if (trigger || guest) return OUTSIDE;
   return handed ?? continued ?? workOrigin(line);
 }

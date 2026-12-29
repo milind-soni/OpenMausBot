@@ -7,6 +7,8 @@ export interface HandoffStatusLine {
   /** The assignment's id. */
   id: string;
   state: HandoffState;
+  recovering?: true;
+  stopped?: true;
   /** While waiting: on a bot (its name), or on a person (their name on a Team Cloud, none anywhere else). */
   waitingOn?: { kind: "bot" | "person"; name?: string };
   /** Failed: one line saying why. */

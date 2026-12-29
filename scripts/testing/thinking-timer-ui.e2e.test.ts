@@ -96,11 +96,12 @@ function elapsedSeconds(text: string): number {
   return -1;
 }
 
-/** A bot's conversations are listed in its panel, which the chat header's pill opens; click it only while closed. */
+/** A bot's conversations are listed in its panel, which the chat header's pill (in Simple on a computer, the face on it)
+ * opens; click it only while closed. */
 async function openConversations(handle: string, name: string): Promise<void> {
   await waitUntil(async () => (await ui("eval", handle, "--js", `(() => {
     if (document.querySelector('[data-panel-card="conversations"] button[data-conversation]')) return true;
-    document.querySelector('[data-chathead-pill][aria-expanded="false"]')?.click();
+    document.querySelector('[data-chathead-avatar][aria-expanded="false"], [data-chathead-pill][aria-expanded="false"]')?.click();
     return false;
   })()`)).result, 10_000, `${name}'s conversations to show`);
 }
