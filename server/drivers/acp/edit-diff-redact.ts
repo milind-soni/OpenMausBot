@@ -84,75 +84,117 @@ export function pemBodyLineFlags(text: string, initialInPem = false): boolean[] 
   return flags;
 }
 
-/** True when `text` is inside an unclosed PEM private key body upon entering 1-based `startLine`. */
-export function inPemBeforeLine(text: string | undefined, startLine: number): boolean {
-  if (!text || startLine <= 1) return false;
-  const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
-  const limit = Math.min(startLine - 1, lines.length);
-  let inPem = false;
-  for (let i = 0; i < limit; i++) {
-    inPem = nextPemState(lines[i]!, inPem);
-  }
-  return inPem;
+export interface FilePemIndex {
+  readonly spans: ReadonlyArray<readonly [number, number]>;
+  inPemAtOffset(offset: number): boolean;
+  snippetHitsPemBody(snippet: string): boolean;
 }
 
-function rangeHitsLinePem(line: string, start: number, end: number): boolean {
-  if (!line.includes("PRIVATE KEY-----")) return false;
+function pemBodySpans(text: string): Array<readonly [number, number]> {
+  const spans: Array<readonly [number, number]> = [];
   PEM_MARKER_RE.lastIndex = 0;
   let inPem = false;
-  let pos = 0;
+  let spanStart = 0;
   let match: RegExpExecArray | null;
-  while ((match = PEM_MARKER_RE.exec(line)) !== null) {
+  while ((match = PEM_MARKER_RE.exec(text)) !== null) {
     const marker = match[0];
     const isBegin = marker.startsWith("-----BEGIN ");
     const markerEnd = match.index + marker.length;
-    if (inPem && start < markerEnd && end > pos) return true;
-    inPem = isBegin;
-    pos = markerEnd;
+    if (isBegin) {
+      if (!inPem) {
+        inPem = true;
+        spanStart = markerEnd;
+        if (text.charCodeAt(spanStart) === 13 && text.charCodeAt(spanStart + 1) === 10) {
+          spanStart += 2;
+        } else if (text.charCodeAt(spanStart) === 10) {
+          spanStart += 1;
+        }
+      }
+    } else if (inPem) {
+      if (markerEnd > spanStart) spans.push([spanStart, markerEnd]);
+      inPem = false;
+    }
   }
-  return inPem && start < line.length && end > pos;
+  if (inPem && text.length > spanStart) {
+    spans.push([spanStart, text.length]);
+  }
+  return spans;
 }
 
-/** True when any occurrence of `snippet` in `fileText` touches a PEM private key body. */
-export function snippetHitsPemBody(fileText: string | undefined, snippet: string): boolean {
-  if (!fileText || !snippet || !PEM_BEGIN_RE.test(fileText)) return false;
-  const flags = pemBodyLineFlags(fileText);
-  const lines = (fileText.endsWith("\n") ? fileText.slice(0, -1) : fileText).split("\n");
-  let searchFrom = 0;
-  let cursor = 0;
-  let line = 1;
-  let lineStart = 0;
+function offsetInSpans(spans: ReadonlyArray<readonly [number, number]>, offset: number): boolean {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const [start, end] = spans[mid]!;
+    if (offset < start) hi = mid - 1;
+    else if (offset >= end) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
 
-  while (searchFrom <= fileText.length - snippet.length) {
+function snippetOverlapsSpans(
+  fileText: string,
+  spans: ReadonlyArray<readonly [number, number]>,
+  snippet: string,
+): boolean {
+  if (!snippet || spans.length === 0) return false;
+  let spanIdx = 0;
+  let searchFrom = 0;
+  while (spanIdx < spans.length) {
+    const [spanStart, spanEnd] = spans[spanIdx]!;
+    const minStart = spanStart - snippet.length + 1;
+    if (searchFrom < minStart) searchFrom = minStart;
+    if (searchFrom < 0) searchFrom = 0;
+    if (searchFrom > fileText.length - snippet.length) return false;
     const idx = fileText.indexOf(snippet, searchFrom);
     if (idx === -1) return false;
-    while (cursor < idx) {
-      if (fileText.charCodeAt(cursor) === 10) {
-        line++;
-        lineStart = cursor + 1;
-      }
-      cursor++;
+    if (idx < spanEnd) return true;
+    while (spanIdx < spans.length && spans[spanIdx]![1] <= idx) {
+      spanIdx++;
     }
-    let scanLine = line;
-    let scanLineStart = lineStart;
-    const matchEnd = idx + snippet.length;
-    for (let pos = idx; pos < matchEnd; ) {
-      if (flags[scanLine] === true) return true;
-      const rawLine = lines[scanLine - 1];
-      if (rawLine !== undefined) {
-        const lineMatchStart = pos - scanLineStart;
-        const lineMatchEnd = Math.min(matchEnd, scanLineStart + rawLine.length) - scanLineStart;
-        if (rangeHitsLinePem(rawLine, lineMatchStart, lineMatchEnd)) return true;
-      }
-      const nl = fileText.indexOf("\n", pos);
-      if (nl === -1 || nl >= matchEnd - 1) break;
-      pos = nl + 1;
-      scanLine++;
-      scanLineStart = pos;
+    if (spanIdx < spans.length && spans[spanIdx]![0] < idx + snippet.length) {
+      return true;
     }
     searchFrom = idx + 1;
   }
   return false;
+}
+
+/** Precomputes sorted PEM private key body spans once per file for O(log K) offset queries and linear snippet checks. */
+export function createFilePemIndex(fileText: string | undefined): FilePemIndex | undefined {
+  if (!fileText || !PEM_BEGIN_RE.test(fileText)) return undefined;
+  const spans = pemBodySpans(fileText);
+  if (spans.length === 0) return undefined;
+  return {
+    spans,
+    inPemAtOffset: (offset) => offsetInSpans(spans, offset),
+    snippetHitsPemBody: (snippet) => snippetOverlapsSpans(fileText, spans, snippet),
+  };
+}
+
+/** True when `text` is inside an unclosed PEM private key body upon entering 1-based `startLine`. */
+export function inPemBeforeLine(text: string | undefined, startLine: number): boolean {
+  if (!text || startLine <= 1 || !PEM_BEGIN_RE.test(text)) return false;
+  const end = text.endsWith("\n") ? text.length - 1 : text.length;
+  let inPem = false;
+  let pos = 0;
+  let line = 1;
+  while (line < startLine && pos <= end) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl === -1 || nl > end ? end : nl;
+    inPem = nextPemState(text.slice(pos, lineEnd), inPem);
+    if (nl === -1 || nl >= end) break;
+    pos = nl + 1;
+    line++;
+  }
+  return inPem;
+}
+
+/** True when any occurrence of `snippet` in `fileText` touches a PEM private key body. */
+export function snippetHitsPemBody(fileText: string | undefined, snippet: string): boolean {
+  return createFilePemIndex(fileText)?.snippetHitsPemBody(snippet) ?? false;
 }
 
 /** Masks PEM private key body lines inside a hunk while keeping diff prefixes and line counts intact. */
@@ -209,8 +251,12 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
   for (const line of lines) {
     const inHunkBody = oldRemaining > 0 || newRemaining > 0;
     if (!inHunkBody) {
-      if (line.startsWith("\\")) {
+      if (line === "\\ No newline at end of file") {
         out.push(line);
+        continue;
+      }
+      if (line.startsWith("\\")) {
+        out.push(`\\${scrubSingleLine(line.slice(1), scrub)}`);
         continue;
       }
       if (line.startsWith("diff --git ")) {
@@ -241,8 +287,12 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
       continue;
     }
 
-    if (line.startsWith("\\")) {
+    if (line === "\\ No newline at end of file") {
       out.push(line);
+      continue;
+    }
+    if (line.startsWith("\\")) {
+      out.push(`\\${scrubSingleLine(line.slice(1), scrub)}`);
       continue;
     }
 
@@ -291,7 +341,7 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
 export function redactWireToolDiff(diff: WireToolDiff, scrub: (text: string) => string): WireToolDiff {
   return {
     ...diff,
-    path: scrub(diff.path),
+    path: scrubSingleLine(diff.path.replace(/[\r\n]+/gu, " "), scrub),
     patch: redactDiffPatch(diff.patch, scrub),
   };
 }

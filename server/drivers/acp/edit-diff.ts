@@ -2,22 +2,26 @@
 // adapt T3 Code's AntigravityEditLocation.ts, AntigravityProtocol.ts,
 // AntigravityClientFiles.ts, and ACP diff handling (pingdotgg/t3code@6764796ffcc),
 // Copyright 2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { WireToolDiff } from "../../../shared/wire.ts";
 import { redactSecretsInText } from "../../redact.ts";
-import { inPemBeforeLine, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch, snippetHitsPemBody } from "./edit-diff-redact.ts";
+import {
+  normalizeDisplayPath,
+  PRE_EDIT_FILE_LIMIT,
+  readPreEditWorkspaceFile,
+  sanitizeSingleLinePath,
+} from "./edit-diff-fs.ts";
+import { createFilePemIndex, type FilePemIndex, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch } from "./edit-diff-redact.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
-export const PRE_EDIT_FILE_LIMIT = 1024 * 1024;
+export { PRE_EDIT_FILE_LIMIT, readPreEditWorkspaceFile } from "./edit-diff-fs.ts";
 export const EDIT_TEXT_BUDGET = 256 * 1024;
 export const EDIT_DIFF_BUDGET = 1_000;
+export const EDIT_PLACEMENT_WORK_BUDGET = 8 * PRE_EDIT_FILE_LIMIT;
 export const TOOL_DIFF_MAX_CHARS = 8_000;
 export const TOOL_DIFF_MAX_LINES = 200;
 export const TOOL_DIFF_MAX_FILES = 5;
 
 const DIFF_CONTEXT_LINES = 3;
-const BINARY_PROBE_BYTES = 8 * 1024;
 const TRUNCATED_INPUT_PREFIX = "[Earlier output truncated]\n\n";
 
 const EDIT_TOOL_NAMES = new Set([
@@ -86,11 +90,6 @@ interface AcpDiffContentEntry {
   newText: string;
   isNew: boolean;
 }
-
-type DiskReadResult =
-  | { kind: "file"; text: string; displayPath: string }
-  | { kind: "missing"; displayPath: string }
-  | { kind: "outside" | "binary" | "unreadable" };
 
 const OMITTED = Symbol("EditDiffOmitted");
 
@@ -390,8 +389,8 @@ function formatFilePatch(hunks: readonly DiffHunk[], header?: { oldPath: string;
   if (hunks.length === 0) return "";
   const out: string[] = [];
   if (header) {
-    out.push(`--- ${header.oldPath}`);
-    out.push(`+++ ${header.newPath}`);
+    out.push(`--- ${sanitizeSingleLinePath(header.oldPath)}`);
+    out.push(`+++ ${sanitizeSingleLinePath(header.newPath)}`);
   }
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk));
@@ -400,126 +399,67 @@ function formatFilePatch(hunks: readonly DiffHunk[], header?: { oldPath: string;
   return out.join("\n");
 }
 
-function isInsideRoot(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+interface PlacementWindow {
+  readonly searchStart: number;
+  readonly searchLimit: number;
+  readonly sliceEnd: number;
 }
 
-function toPosixRelative(realCwd: string, target: string): string {
-  const rel = relative(realCwd, target);
-  if (!rel) return basename(target);
-  return rel.split(sep).join("/");
+function buildLineStarts(text: string): number[] {
+  const starts: number[] = [0];
+  for (let pos = text.indexOf("\n"); pos !== -1; pos = text.indexOf("\n", pos + 1)) {
+    if (pos + 1 < text.length) starts.push(pos + 1);
+  }
+  return starts;
 }
 
-/** Canonicalizes the deepest existing ancestor so a symlinked directory above missing segments cannot escape `realCwd`. */
-function canonicalizeWithMissingTail(candidate: string): { real: string; missing: boolean } | null {
-  let current = candidate;
-  const tail: string[] = [];
-  while (true) {
-    try {
-      const real = realpathSync(current);
-      return { real: tail.length > 0 ? join(real, ...tail) : real, missing: tail.length > 0 };
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (code !== "ENOENT") return null;
-      // Refuse dangling symlinks instead of walking past them.
-      try {
-        lstatSync(current);
-        return null;
-      } catch (lstatError) {
-        if ((lstatError as NodeJS.ErrnoException | null)?.code !== "ENOENT") return null;
-      }
-      const parent = dirname(current);
-      if (parent === current) return null;
-      tail.unshift(basename(current));
-      current = parent;
-    }
+function lineNumberAtOffset(lineStarts: readonly number[], offset: number): number {
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid]! <= offset) lo = mid;
+    else hi = mid - 1;
   }
+  return lo + 1;
 }
 
-/** Reads a pre-edit workspace file synchronously with symlink/root containment, no-TOCTOU open, size cap, and binary guard. */
-export function readPreEditWorkspaceFile(rawPath: string, cwd: string): DiskReadResult {
-  if (!rawPath || rawPath.includes("\0") || !cwd || cwd.includes("\0")) return { kind: "outside" };
-  let realCwd: string;
-  try {
-    realCwd = realpathSync(cwd);
-  } catch {
-    return { kind: "outside" };
-  }
-
-  const candidate = isAbsolute(rawPath) ? resolve(rawPath) : resolve(realCwd, rawPath);
-  if (!isAbsolute(rawPath) && !isInsideRoot(realCwd, candidate)) return { kind: "outside" };
-
-  let lstat: ReturnType<typeof lstatSync> | undefined;
-  try {
-    lstat = lstatSync(candidate);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-      const resolved = canonicalizeWithMissingTail(candidate);
-      if (!resolved || !isInsideRoot(realCwd, resolved.real)) return { kind: "outside" };
-      return { kind: "missing", displayPath: toPosixRelative(realCwd, resolved.real) };
-    }
-    return { kind: "unreadable" };
-  }
-
-  if (lstat.isSymbolicLink() || !lstat.isFile()) return { kind: "outside" };
-
-  let realCandidate: string;
-  try {
-    realCandidate = realpathSync(candidate);
-  } catch {
-    return { kind: "unreadable" };
-  }
-  if (!isInsideRoot(realCwd, realCandidate)) return { kind: "outside" };
-
-  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-  let fd: number;
-  try {
-    fd = openSync(realCandidate, openFlags);
-  } catch {
-    return { kind: "unreadable" };
-  }
-
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > PRE_EDIT_FILE_LIMIT) return { kind: "unreadable" };
-    const chunks: Buffer[] = [];
-    let total = 0;
-    const chunkSize = Math.min(Math.max(stat.size, 4096), 64 * 1024);
-    const scratch = Buffer.allocUnsafe(chunkSize);
-    while (true) {
-      const n = readSync(fd, scratch, 0, scratch.length, null);
-      if (n === 0) break;
-      total += n;
-      if (total > PRE_EDIT_FILE_LIMIT) return { kind: "unreadable" };
-      chunks.push(Buffer.from(scratch.subarray(0, n)));
-    }
-    const buf = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
-    const probe = buf.subarray(0, Math.min(buf.length, BINARY_PROBE_BYTES));
-    if (probe.includes(0)) return { kind: "binary" };
-    return { kind: "file", text: buf.toString("utf8"), displayPath: toPosixRelative(realCwd, realCandidate) };
-  } catch {
-    return { kind: "unreadable" };
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {}
-  }
+function placementWindow(
+  text: string,
+  lineStarts: readonly number[],
+  snippet: string,
+  from = 1,
+  to = Number.POSITIVE_INFINITY,
+): PlacementWindow | undefined {
+  if (text === "" || snippet === "") return undefined;
+  const lineCount = lineStarts.length;
+  const minLine = Math.max(1, from);
+  const maxLine = Math.min(lineCount, to);
+  if (minLine > maxLine) return undefined;
+  const searchStart = lineStarts[minLine - 1]!;
+  const searchLimit = maxLine < lineCount ? lineStarts[maxLine]! : text.length;
+  return { searchStart, searchLimit, sliceEnd: Math.min(text.length, searchLimit + snippet.length - 1) };
 }
 
-function normalizeDisplayPath(rawPath: string, cwd?: string): string {
-  const trimmed = rawPath.trim();
-  if (!cwd || !trimmed || trimmed.includes("\0")) return trimmed.replaceAll("\\", "/");
-  try {
-    const realCwd = realpathSync(cwd);
-    const candidate = isAbsolute(trimmed) ? resolve(trimmed) : resolve(realCwd, trimmed);
-    if (!isAbsolute(trimmed) && !isInsideRoot(realCwd, candidate)) return trimmed.replaceAll("\\", "/");
-    const canonical = canonicalizeWithMissingTail(candidate);
-    if (canonical && isInsideRoot(realCwd, canonical.real)) {
-      return toPosixRelative(realCwd, canonical.real);
-    }
-  } catch {}
-  return trimmed.replaceAll("\\", "/");
+function locateUniqueMatch(
+  text: string,
+  lineStarts: readonly number[],
+  snippet: string,
+  win: PlacementWindow,
+): { readonly line: number; readonly offset: number } | undefined {
+  const haystack = win.searchStart === 0 && win.sliceEnd === text.length ? text : text.slice(win.searchStart, win.sliceEnd);
+  let found: { readonly line: number; readonly offset: number; readonly whole: boolean } | undefined;
+  for (let local = haystack.indexOf(snippet); local !== -1; local = haystack.indexOf(snippet, local + 1)) {
+    const index = win.searchStart + local;
+    if (index >= win.searchLimit) break;
+    if (found !== undefined) return undefined;
+    const line = lineNumberAtOffset(lineStarts, index);
+    const lineStart = lineStarts[line - 1]!;
+    const end = index + snippet.length;
+    const whole = index === lineStart && (end === text.length || snippet.endsWith("\n") || text[end] === "\n");
+    found = { line, offset: lineStart, whole };
+  }
+  return found?.whole === true ? { line: found.line, offset: found.offset } : undefined;
 }
 
 /** Finds the single 1-based line where `snippet` matches on whole-line boundaries within `[from, to]`. */
@@ -530,25 +470,9 @@ export function uniqueStartLine(
   to = Number.POSITIVE_INFINITY,
 ): number | undefined {
   if (text === undefined || snippet === "") return undefined;
-  let found: { readonly line: number; readonly whole: boolean } | undefined;
-  let line = 1;
-  let lineStart = 0;
-  let nextBreak = text.indexOf("\n");
-  for (let index = text.indexOf(snippet); index !== -1; index = text.indexOf(snippet, index + 1)) {
-    while (nextBreak !== -1 && nextBreak < index) {
-      line++;
-      lineStart = nextBreak + 1;
-      nextBreak = text.indexOf("\n", lineStart);
-    }
-    if (line > to) break;
-    if (line < from) continue;
-    if (found !== undefined) return undefined;
-    const end = index + snippet.length;
-    const whole =
-      index === lineStart && (end === text.length || snippet.endsWith("\n") || text[end] === "\n");
-    found = { line, whole };
-  }
-  return found?.whole === true ? found.line : undefined;
+  const lineStarts = buildLineStarts(text);
+  const win = placementWindow(text, lineStarts, snippet, from, to);
+  return win ? locateUniqueMatch(text, lineStarts, snippet, win)?.line : undefined;
 }
 
 function extractAcpDiffEntries(content: unknown): { entries: AcpDiffContentEntry[]; truncatedByFiles: boolean } {
@@ -669,7 +593,7 @@ function finalizeDiff(input: {
   truncated?: true;
 }): WireToolDiff | undefined {
   if (!input.rawPatch) return undefined;
-  const cleanPath = redactSecretsInText(input.path);
+  const cleanPath = sanitizeSingleLinePath(redactSecretsInText(sanitizeSingleLinePath(input.path)));
   const cleanPatch = redactDiffPatch(input.rawPatch, (line) => redactSecretsInText(line));
   const { added, removed } = countPatchChanges(cleanPatch);
   if (added === 0 && removed === 0) return undefined;
@@ -716,10 +640,13 @@ function maskHunksWithText(hunks: readonly DiffHunk[], oldText: string, newText:
   }));
 }
 
-function chunkLineCount(text: string): number {
-  const normalized = normalizeEol(text);
-  const withEol = normalized.endsWith("\n") ? normalized : `${normalized}\n`;
-  return splitTokens(withEol).length;
+function chunkLineCount(normText: string): number {
+  const end = normText.endsWith("\n") ? normText.length - 1 : normText.length;
+  let lines = 1;
+  for (let pos = normText.indexOf("\n"); pos !== -1 && pos < end; pos = normText.indexOf("\n", pos + 1)) {
+    lines++;
+  }
+  return lines;
 }
 
 function synthesizeFromChunks(input: {
@@ -733,7 +660,10 @@ function synthesizeFromChunks(input: {
   if (textSize > EDIT_TEXT_BUDGET) return OMITTED;
 
   let budget = EDIT_DIFF_BUDGET;
+  let placementWork = 0;
   let fileText: string | undefined;
+  let lineStarts: number[] | undefined;
+  let pemIndex: FilePemIndex | undefined;
   let fileRead = false;
   let displayPath = normalizeDisplayPath(input.path, input.cwd);
 
@@ -743,23 +673,19 @@ function synthesizeFromChunks(input: {
   for (const chunk of input.chunks) {
     if (chunk.oldText === "") return OMITTED;
     const targetEndsLine = chunk.oldText.endsWith("\n");
-    if (
-      chunk.newText === ""
-        ? !targetEndsLine
-        : targetEndsLine !== chunk.newText.endsWith("\n")
-    ) {
+    if (chunk.newText === "" ? !targetEndsLine : targetEndsLine !== chunk.newText.endsWith("\n")) {
       return OMITTED;
     }
+    if (chunk.oldText === chunk.newText) continue;
+
     const rawHunks = snippetHunks(chunk.oldText, chunk.newText, budget);
-    if (rawHunks === undefined || (rawHunks.length === 0 && chunk.oldText !== chunk.newText)) {
-      return OMITTED;
-    }
+    if (rawHunks === undefined || rawHunks.length === 0) return OMITTED;
     budget -= changedLineCount(rawHunks);
     if (budget < 0) return OMITTED;
 
     const normOld = normalizeEol(chunk.oldText);
     const normNew = normalizeEol(chunk.newText);
-    let start: number | undefined;
+    let match: { readonly line: number; readonly offset: number } | undefined;
     if (input.allowDiskRead && input.cwd) {
       if (!fileRead) {
         fileRead = true;
@@ -767,31 +693,43 @@ function synthesizeFromChunks(input: {
         const disk = readPreEditWorkspaceFile(input.path, input.cwd);
         if (disk.kind === "file") {
           fileText = normalizeEol(disk.text);
+          lineStarts = buildLineStarts(fileText);
+          pemIndex = createFilePemIndex(fileText);
           displayPath = disk.displayPath;
         } else if (disk.kind === "missing") {
           displayPath = disk.displayPath;
         }
       }
-      start = uniqueStartLine(fileText, normOld, chunk.startLine, chunk.endLine);
+      if (fileText !== undefined && lineStarts !== undefined) {
+        const win = placementWindow(fileText, lineStarts, normOld, chunk.startLine, chunk.endLine);
+        if (win !== undefined) {
+          placementWork += Math.max(1, win.sliceEnd - win.searchStart);
+          if (placementWork > EDIT_PLACEMENT_WORK_BUDGET) return OMITTED;
+          match = locateUniqueMatch(fileText, lineStarts, normOld, win);
+        }
+      }
     }
 
-    if (start === undefined) {
-      snippets.push(...maskHunksWithText(rawHunks, normOld, normNew, snippetHitsPemBody(fileText, normOld)));
+    if (match === undefined) {
+      if (placed.length > 0) return OMITTED;
+      let startsInPem = false;
+      if (pemIndex !== undefined && fileText !== undefined) {
+        placementWork += Math.max(1, fileText.length);
+        if (placementWork > EDIT_PLACEMENT_WORK_BUDGET) return OMITTED;
+        startsInPem = pemIndex.snippetHitsPemBody(normOld);
+      }
+      snippets.push(...maskHunksWithText(rawHunks, normOld, normNew, startsInPem));
     } else {
-      const startsInPem = inPemBeforeLine(fileText, start);
-      const maskedHunks = maskHunksWithText(rawHunks, normOld, normNew, startsInPem);
-      const end = start + chunkLineCount(chunk.oldText) - 1;
-      placed.push({ start, end, hunks: maskedHunks });
+      if (snippets.length > 0) return OMITTED;
+      const end = match.line + chunkLineCount(normOld) - 1;
+      if (placed.some((item) => match.line <= item.end && item.start <= end)) return OMITTED;
+      const startsInPem = pemIndex?.inPemAtOffset(match.offset) ?? false;
+      placed.push({ start: match.line, end, hunks: maskHunksWithText(rawHunks, normOld, normNew, startsInPem) });
     }
   }
 
-  if (placed.length > 0 && snippets.length > 0) return OMITTED;
-
   if (placed.length > 0) {
     const sorted = [...placed].sort((left, right) => left.start - right.start);
-    for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i]!.start <= sorted[i - 1]!.end) return OMITTED;
-    }
     let shift = 0;
     const placedHunks = sorted.flatMap(({ start, hunks }) => {
       const shifted = hunks.map((hunk) => ({

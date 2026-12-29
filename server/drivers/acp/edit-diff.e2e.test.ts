@@ -205,7 +205,7 @@ afterEach(async () => {
   while (activeInstances.length > 0) {
     await activeInstances.pop()!.dispose().catch(() => {});
   }
-  while (tempDirs.length > 0) removeTempDir(tempDirs.pop()!);
+  while (tempDirs.length > 0) await removeTempDir(tempDirs.pop()!);
 });
 
 describe("ACP pre-edit diff e2e", () => {

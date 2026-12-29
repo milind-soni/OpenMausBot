@@ -7,6 +7,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import {
   captureAcpEditDiff,
   EDIT_DIFF_BUDGET,
+  EDIT_PLACEMENT_WORK_BUDGET,
   EDIT_TEXT_BUDGET,
   myersDiffLines,
   PRE_EDIT_FILE_LIMIT,
@@ -16,7 +17,7 @@ import {
   TOOL_DIFF_MAX_LINES,
   uniqueStartLine,
 } from "./edit-diff.ts";
-import { redactWireToolDiff } from "./edit-diff-redact.ts";
+import { redactDiffPatch, redactWireToolDiff } from "./edit-diff-redact.ts";
 import { AcpToolTracker } from "./tool-items.ts";
 
 const tempDirs: string[] = [];
@@ -26,8 +27,8 @@ function makeTempDir(prefix = "omb-edit-diff-"): string {
   return dir;
 }
 
-afterEach(() => {
-  while (tempDirs.length > 0) removeTempDir(tempDirs.pop()!);
+afterEach(async () => {
+  while (tempDirs.length > 0) await removeTempDir(tempDirs.pop()!);
 });
 
 describe("myersDiffLines", () => {
@@ -83,10 +84,28 @@ describe("readPreEditWorkspaceFile security invariants", () => {
     expect(readPreEditWorkspaceFile("src/dangling.ts", root)).toEqual({ kind: "outside" });
     expect(readPreEditWorkspaceFile("src", root)).toEqual({ kind: "outside" });
 
-    // Reject symlinked directory escaping workspace (existing and missing files)
+    // Reject symlinked directory escaping workspace (existing, nested, and missing files)
     symlinkSync(outside, join(root, "escape-dir"));
+    mkdirSync(join(root, "nested"), { recursive: true });
+    symlinkSync(outside, join(root, "nested", "escape"));
     expect(readPreEditWorkspaceFile("escape-dir/secret.txt", root)).toEqual({ kind: "outside" });
+    expect(readPreEditWorkspaceFile("nested/escape/secret.txt", root)).toEqual({ kind: "outside" });
     expect(readPreEditWorkspaceFile("escape-dir/new-file.txt", root)).toEqual({ kind: "outside" });
+
+    // Real files inside cwd succeed even when cwd itself traverses a symlinked ancestor (like macOS /var -> /private/var)
+    const aliasParent = makeTempDir("omb-cwd-alias-");
+    const cwdAlias = join(aliasParent, "workspace-link");
+    symlinkSync(root, cwdAlias);
+    expect(readPreEditWorkspaceFile("src/app.ts", cwdAlias)).toEqual({
+      kind: "file",
+      text: "export const a = 1;\n",
+      displayPath: "src/app.ts",
+    });
+    expect(readPreEditWorkspaceFile(join(cwdAlias, "src", "app.ts"), cwdAlias)).toEqual({
+      kind: "file",
+      text: "export const a = 1;\n",
+      displayPath: "src/app.ts",
+    });
 
     // Reject binary file (NUL byte in first 8 KiB)
     writeFileSync(join(root, "src", "image.bin"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
@@ -785,6 +804,161 @@ describe("captureAcpEditDiff", () => {
       { cwd: root, allowDiskRead: true, status: "pending" },
     );
     expect(duplicate).toBeUndefined();
+  });
+
+  it("scans long same-line PEM files in linear time while still redacting PEM body hits", () => {
+    const root = makeTempDir();
+    const longPrefix = "a".repeat(262_144);
+    writeFileSync(
+      join(root, "long-pem.txt"),
+      `${longPrefix} -----BEGIN PRIVATE KEY-----InlineSecretKey98765-----END PRIVATE KEY-----\n`,
+    );
+
+    const startMs = performance.now();
+    const unrelatedEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: { path: "long-pem.txt", old_string: "a", new_string: "b" },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    const elapsedMs = performance.now() - startMs;
+    expect(elapsedMs).toBeLessThan(200);
+    expect(unrelatedEdit?.located).toBe(false);
+    expect(unrelatedEdit?.patch).toContain("-a");
+    expect(unrelatedEdit?.patch).toContain("+b");
+
+    const pemHitEdit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: {
+          path: "long-pem.txt",
+          old_string: "InlineSecretKey98765",
+          new_string: "NewInlineSecretKey12",
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(pemHitEdit?.located).toBe(false);
+    expect(pemHitEdit?.patch).not.toContain("InlineSecretKey98765");
+    expect(pemHitEdit?.patch).not.toContain("NewInlineSecretKey12");
+    expect(pemHitEdit?.patch).toContain("-«redacted ");
+    expect(pemHitEdit?.patch).toContain("+«redacted ");
+
+    writeFileSync(
+      join(root, "long-pem-overlap.txt"),
+      `${longPrefix} -----BEGIN PRIVATE KEY-----aSecretTail-----END PRIVATE KEY-----\n`,
+    );
+    const singleCharPemHit = captureAcpEditDiff(
+      {
+        title: "edit_file",
+        rawInput: { path: "long-pem-overlap.txt", old_string: "a", new_string: "b" },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(singleCharPemHit?.located).toBe(false);
+    expect(singleCharPemHit?.patch).toContain("-«redacted 1 chars»");
+    expect(singleCharPemHit?.patch).toContain("+«redacted 1 chars»");
+  });
+
+  it("skips no-op chunks without disk scans and bounds aggregate placement work across distinct chunks", () => {
+    const root = makeTempDir();
+    const largeFiller = "x\n".repeat(450_000);
+    const uniqueLines = Array.from({ length: 20 }, (_, i) => `unique-target-line-${i}`);
+    writeFileSync(join(root, "huge-lines.txt"), `${largeFiller}${uniqueLines.join("\n")}\n`);
+
+    let diskReads = 0;
+    const noopChunks = Array.from({ length: 80 }, () => ({
+      TargetContent: "unique-target-line-0",
+      ReplacementContent: "unique-target-line-0",
+    }));
+    const noopStart = performance.now();
+    const noopDiff = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: { TargetFile: "huge-lines.txt", ReplacementChunks: noopChunks },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending", onDiskRead: () => { diskReads++; } },
+    );
+    const noopElapsed = performance.now() - noopStart;
+    expect(noopDiff).toBeUndefined();
+    expect(diskReads).toBe(0);
+    expect(noopElapsed).toBeLessThan(200);
+
+    // Many distinct unwindowed chunks exceed EDIT_PLACEMENT_WORK_BUDGET (~900 KiB * 20 > 8 MiB) -> omitted quickly.
+    const distinctChunks = uniqueLines.map((line, i) => ({
+      TargetContent: line,
+      ReplacementContent: `updated-target-line-${i}`,
+    }));
+    expect(largeFiller.length * distinctChunks.length).toBeGreaterThan(EDIT_PLACEMENT_WORK_BUDGET);
+    const overBudgetDiff = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: { TargetFile: "huge-lines.txt", ReplacementChunks: distinctChunks },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(overBudgetDiff).toBeUndefined();
+
+    // Windowed chunks on the same large file stay well inside EDIT_PLACEMENT_WORK_BUDGET and place cleanly.
+    const windowedChunks = uniqueLines.slice(0, 12).map((line, i) => ({
+      TargetContent: line,
+      ReplacementContent: `windowed-target-line-${i}`,
+      StartLine: 450_001 + i,
+      EndLine: 450_001 + i,
+    }));
+    const windowedDiff = captureAcpEditDiff(
+      {
+        title: "multi_replace_file_content",
+        rawInput: { TargetFile: "huge-lines.txt", ReplacementChunks: windowedChunks },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(windowedDiff?.located).toBeUndefined();
+    expect(windowedDiff?.added).toBe(12);
+    expect(windowedDiff?.removed).toBe(12);
+    expect(windowedDiff?.patch).toContain("@@ -450001,1 +450001,1 @@");
+  });
+
+  it("keeps multi-file diff headers on one line and prevents backslash-line redaction bypasses", () => {
+    const root = makeTempDir();
+    const injectedPath = join(root, "dir/file\n\\token=SUPERSECRET123456.ts");
+    const crlfPath = join(root, "dir/other\r\ntoken=ANOTHERSECRET9876.ts");
+    const diff = captureAcpEditDiff(
+      {
+        title: "Edit",
+        content: [
+          { type: "diff", path: injectedPath, oldText: "old1\n", newText: "new1\n" },
+          { type: "diff", path: crlfPath, oldText: "old2\n", newText: "new2\n" },
+        ],
+      },
+      { cwd: root, allowDiskRead: false, status: "completed" },
+    );
+    expect(diff).toBeDefined();
+    expect(diff?.path).not.toContain("\n");
+    expect(diff?.path).not.toContain("\r");
+    expect(diff?.path).not.toContain("SUPERSECRET123456");
+    expect(diff?.patch).not.toContain("SUPERSECRET123456");
+    expect(diff?.patch).not.toContain("ANOTHERSECRET9876");
+    const patchLines = diff!.patch.split("\n");
+    expect(patchLines.filter((line) => line.startsWith("--- "))).toHaveLength(2);
+    expect(patchLines.filter((line) => line.startsWith("+++ "))).toHaveLength(2);
+    expect(patchLines.some((line) => line.startsWith("\\"))).toBe(false);
+    expect(redactWireToolDiff(diff!, (s) => redactSecretsInText(s))).toEqual(diff);
+
+    // Direct redactDiffPatch preserves genuine no-newline markers while scrubbing non-standard backslash lines.
+    const rawPatch = [
+      "@@ -1,1 +1,1 @@",
+      "-old",
+      "\\ No newline at end of file",
+      "+new",
+      "\\token=DIRECTSECRET54321",
+    ].join("\n");
+    const scrubbed = redactDiffPatch(rawPatch, (s) => redactSecretsInText(s));
+    expect(scrubbed).toContain("\\ No newline at end of file");
+    expect(scrubbed).not.toContain("DIRECTSECRET54321");
+    expect(scrubbed).toContain("\\token=«redacted ");
+    expect(redactDiffPatch(scrubbed, (s) => redactSecretsInText(s))).toBe(scrubbed);
   });
 });
 
