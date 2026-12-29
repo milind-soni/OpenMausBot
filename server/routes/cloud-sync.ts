@@ -3,11 +3,10 @@
 import { createReadStream } from "node:fs";
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { DATA_DIR } from "../config.ts";
-import { SyncError, TOGETHER_LIST_BYTES, createCloudSync, type CloudSync } from "../cloud-sync.ts";
+import { SyncError, TOGETHER_LIST_BYTES, createCloudSync, listHash, type CloudSync } from "../cloud-sync.ts";
 import { createLentCopies, type LentCopies } from "../lent-copies.ts";
 import { createLentClones, type LentClones } from "../lent-clone.ts";
 import { answerAsleep, cloudPowerNow, type CloudPower } from "../cloud-power.ts";
-import { listHash } from "../../electron/cloud-sync-rules.mjs";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./pass.ts";
 

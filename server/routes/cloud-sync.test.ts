@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createLentClones } from "../lent-clone.ts";
-import { listHash } from "../../electron/cloud-sync-rules.mjs";
+import { listHash } from "../cloud-sync.ts";
 import { createCloudSyncRoutes, readsSyncFolders } from "./cloud-sync.ts";
 import { dispatchRoutes } from "./table.ts";
 
