@@ -2319,7 +2319,7 @@
     },
     {
       "name": "trigger",
-      "description": "Manage automations. Use for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
+      "description": "Manage a routine. Set up or change an automation for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
