@@ -17,7 +17,7 @@ import {
   TOOL_DIFF_MAX_LINES,
   uniqueStartLine,
 } from "./edit-diff.ts";
-import { redactDiffPatch, redactWireToolDiff } from "./edit-diff-redact.ts";
+import { redactDiffPatch, redactSingleLinePath, redactWireToolDiff } from "./edit-diff-redact.ts";
 import { AcpToolTracker } from "./tool-items.ts";
 
 const tempDirs: string[] = [];
@@ -1177,6 +1177,338 @@ describe("captureAcpEditDiff", () => {
       }
     } finally {
       remove();
+    }
+  });
+
+  it("masks multiline held credentials spanning patch deletions, additions, and context lines while keeping hunk counts valid", () => {
+    const assertValidHunkLineCounts = (patch: string): void => {
+      const headerRe = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+      const lines = patch.split("\n");
+      let idx = 0;
+      let hunksSeen = 0;
+      while (idx < lines.length) {
+        const match = headerRe.exec(lines[idx]!);
+        if (!match) {
+          idx++;
+          continue;
+        }
+        hunksSeen++;
+        const expectedOld = match[2] !== undefined ? Number.parseInt(match[2], 10) : 1;
+        const expectedNew = match[4] !== undefined ? Number.parseInt(match[4], 10) : 1;
+        let actualOld = 0;
+        let actualNew = 0;
+        idx++;
+        while (idx < lines.length && (actualOld < expectedOld || actualNew < expectedNew)) {
+          const line = lines[idx]!;
+          if (line.startsWith("\\")) {
+            idx++;
+            continue;
+          }
+          if (line.startsWith("-")) actualOld++;
+          else if (line.startsWith("+")) actualNew++;
+          else if (line.startsWith(" ") || line === "") {
+            actualOld++;
+            actualNew++;
+          } else {
+            break;
+          }
+          idx++;
+        }
+        expect(actualOld).toBe(expectedOld);
+        expect(actualNew).toBe(expectedNew);
+      }
+      expect(hunksSeen).toBeGreaterThan(0);
+    };
+
+    const root = makeTempDir();
+    const remove = addHeldSecretScrubber((text) =>
+      text
+        .replaceAll("fixture\nvalue", HELD_SECRET_MASK)
+        .replaceAll("foo\n-----BEGIN", HELD_SECRET_MASK),
+    );
+    try {
+      const delDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "del.ts"),
+              oldText: "keep-top\nfixture\nvalue\nkeep-bottom\n",
+              newText: "keep-top\nreplaced1\nreplaced2\nkeep-bottom\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(delDiff).toBeDefined();
+      expect(delDiff!.patch).not.toContain("fixture");
+      expect(delDiff!.patch).not.toContain("value");
+      expect(delDiff!.patch).toContain(" keep-top");
+      expect(delDiff!.patch).toContain(" keep-bottom");
+      expect(delDiff!.patch).toContain("+replaced1");
+      expect(delDiff!.patch).toContain("+replaced2");
+      assertValidHunkLineCounts(delDiff!.patch);
+      expect(redactWireToolDiff(delDiff!, (s) => redactSecretsInText(s))).toEqual(delDiff);
+
+      const addDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "add.ts"),
+              oldText: "keep-top\nold1\nold2\nkeep-bottom\n",
+              newText: "keep-top\nfixture\nvalue\nkeep-bottom\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(addDiff).toBeDefined();
+      expect(addDiff!.patch).not.toContain("fixture");
+      expect(addDiff!.patch).not.toContain("value");
+      expect(addDiff!.patch).toContain(" keep-top");
+      expect(addDiff!.patch).toContain(" keep-bottom");
+      assertValidHunkLineCounts(addDiff!.patch);
+      expect(redactWireToolDiff(addDiff!, (s) => redactSecretsInText(s))).toEqual(addDiff);
+
+      const ctxDelDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "ctx-del.ts"),
+              oldText: "top\nfixture\nvalue\nbottom\n",
+              newText: "top\nfixture\nsafe\nbottom\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(ctxDelDiff).toBeDefined();
+      expect(ctxDelDiff!.patch).not.toContain("fixture");
+      expect(ctxDelDiff!.patch).not.toContain("value");
+      expect(ctxDelDiff!.patch).toContain(" top");
+      expect(ctxDelDiff!.patch).toContain("+safe");
+      expect(ctxDelDiff!.patch).toContain(" bottom");
+      assertValidHunkLineCounts(ctxDelDiff!.patch);
+      expect(redactWireToolDiff(ctxDelDiff!, (s) => redactSecretsInText(s))).toEqual(ctxDelDiff);
+
+      const ctxAddDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "ctx-add.ts"),
+              oldText: "top\nfixture\nsafe\nbottom\n",
+              newText: "top\nfixture\nvalue\nbottom\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(ctxAddDiff).toBeDefined();
+      expect(ctxAddDiff!.patch).not.toContain("fixture");
+      expect(ctxAddDiff!.patch).not.toContain("value");
+      expect(ctxAddDiff!.patch).toContain(" top");
+      expect(ctxAddDiff!.patch).toContain("-safe");
+      expect(ctxAddDiff!.patch).toContain(" bottom");
+      assertValidHunkLineCounts(ctxAddDiff!.patch);
+      expect(redactWireToolDiff(ctxAddDiff!, (s) => redactSecretsInText(s))).toEqual(ctxAddDiff);
+
+      const bothSidesCtxPatch = [
+        "@@ -1,2 +1,2 @@",
+        " head fixture",
+        "-value oldTail",
+        "+value newTail",
+      ].join("\n");
+      const scrubbedBothSides = redactDiffPatch(bothSidesCtxPatch, (s) => redactSecretsInText(s));
+      expect(scrubbedBothSides).not.toContain("fixture");
+      expect(scrubbedBothSides).not.toContain("value");
+      assertValidHunkLineCounts(scrubbedBothSides);
+      expect(redactDiffPatch(scrubbedBothSides, (s) => redactSecretsInText(s))).toBe(scrubbedBothSides);
+
+      const pemOverlapPatch = [
+        "@@ -0,0 +1,4 @@",
+        "+foo",
+        "+-----BEGIN PRIVATE KEY-----",
+        "+SUPER_SECRET_PEM_BODY_LINE",
+        "+-----END PRIVATE KEY-----",
+      ].join("\n");
+      const scrubbedPemOverlap = redactDiffPatch(pemOverlapPatch, (s) => redactSecretsInText(s));
+      expect(scrubbedPemOverlap).not.toContain("SUPER_SECRET_PEM_BODY_LINE");
+      expect(scrubbedPemOverlap).not.toContain("foo");
+      expect(scrubbedPemOverlap).not.toContain("-----BEGIN");
+      assertValidHunkLineCounts(scrubbedPemOverlap);
+      expect(redactDiffPatch(scrubbedPemOverlap, (s) => redactSecretsInText(s))).toBe(scrubbedPemOverlap);
+
+      const repeatedAnchorPatch = [
+        "@@ -1,3 +1,1 @@",
+        "-fixture",
+        "-value",
+        " fixture",
+      ].join("\n");
+      const scrubbedRepeated = redactDiffPatch(repeatedAnchorPatch, (s) => redactSecretsInText(s));
+      expect(scrubbedRepeated).toBe([
+        "@@ -1,3 +1,1 @@",
+        `-${HELD_SECRET_MASK}`,
+        `-${HELD_SECRET_MASK}`,
+        " fixture",
+      ].join("\n"));
+      assertValidHunkLineCounts(scrubbedRepeated);
+
+      const pemInlinePlusMultiline = [
+        "@@ -0,0 +1,3 @@",
+        '+const k = "-----BEGIN PRIVATE KEY-----InlineSecretBody-----END PRIVATE KEY-----";',
+        "+fixture",
+        "+value",
+      ].join("\n");
+      const scrubbedInlinePlus = redactDiffPatch(pemInlinePlusMultiline, (s) => redactSecretsInText(s));
+      expect(scrubbedInlinePlus).not.toContain("InlineSecretBody");
+      expect(scrubbedInlinePlus).not.toContain("fixture");
+      expect(scrubbedInlinePlus).not.toContain("value");
+      expect(scrubbedInlinePlus).toContain('+const k = "-----BEGIN PRIVATE KEY----- «redacted 16 chars» -----END PRIVATE KEY-----";');
+      assertValidHunkLineCounts(scrubbedInlinePlus);
+      expect(redactDiffPatch(scrubbedInlinePlus, (s) => redactSecretsInText(s))).toBe(scrubbedInlinePlus);
+
+      const token = "ghp_" + "q".repeat(36);
+      const tokenAndMultilineCtx = [
+        "@@ -1,2 +1,2 @@",
+        ` ${token} fixture`,
+        "-value",
+        "+safe",
+      ].join("\n");
+      const scrubbedTokenCtx = redactDiffPatch(tokenAndMultilineCtx, (s) => redactSecretsInText(s));
+      expect(scrubbedTokenCtx).not.toContain(token);
+      expect(scrubbedTokenCtx).not.toContain("fixture");
+      expect(scrubbedTokenCtx).not.toContain("value");
+      expect(scrubbedTokenCtx).toContain("+safe");
+      assertValidHunkLineCounts(scrubbedTokenCtx);
+      expect(redactDiffPatch(scrubbedTokenCtx, (s) => redactSecretsInText(s))).toBe(scrubbedTokenCtx);
+
+      const expandingPatch = [
+        "@@ -1,2 +1,2 @@",
+        "-expand-me",
+        "-keep-old",
+        "+keep-new1",
+        "+keep-new2",
+      ].join("\n");
+      const scrubbedExpanding = redactDiffPatch(expandingPatch, (s) =>
+        s.replaceAll("expand-me", "lineA\nlineB\nlineC"),
+      );
+      expect(scrubbedExpanding).toBe([
+        "@@ -1,2 +1,2 @@",
+        "-lineA lineB lineC",
+        "-keep-old",
+        "+keep-new1",
+        "+keep-new2",
+      ].join("\n"));
+      assertValidHunkLineCounts(scrubbedExpanding);
+    } finally {
+      remove();
+    }
+  });
+
+  it("masks PEM bodies before held-value scrubbing in paths even when a held value overlaps the PEM marker", () => {
+    const root = makeTempDir();
+    const removeBegin = addHeldSecretScrubber((text) =>
+      text
+        .replaceAll("BEGIN PRIVATE", HELD_SECRET_MASK)
+        .replaceAll("fixture\nvalue", HELD_SECRET_MASK),
+    );
+    try {
+      const pemMultiline = "dir/-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY_LINE\n-----END PRIVATE KEY-----";
+      const scrubbedPem = redactSingleLinePath(pemMultiline, redactSecretsInText);
+      expect(scrubbedPem).not.toContain("SECRET_KEY_BODY_LINE");
+      expect(scrubbedPem).not.toContain("BEGIN PRIVATE");
+      expect(scrubbedPem).not.toContain("\n");
+      expect(scrubbedPem).not.toContain("\r");
+      expect(redactSingleLinePath(scrubbedPem, redactSecretsInText)).toBe(scrubbedPem);
+
+      const pemCrlf = "dir/-----BEGIN PRIVATE KEY-----\r\nCRLF_SECRET_BODY\r\n-----END PRIVATE KEY-----";
+      const scrubbedCrlf = redactSingleLinePath(pemCrlf, redactSecretsInText);
+      expect(scrubbedCrlf).not.toContain("CRLF_SECRET_BODY");
+      expect(scrubbedCrlf).not.toContain("BEGIN PRIVATE");
+      expect(scrubbedCrlf).not.toContain("\n");
+      expect(scrubbedCrlf).not.toContain("\r");
+      expect(redactSingleLinePath(scrubbedCrlf, redactSecretsInText)).toBe(scrubbedCrlf);
+
+      const pemUnclosed = "dir/-----BEGIN PRIVATE KEY-----\nUNCLOSED_SECRET_TAIL\nMORE_SECRET";
+      const scrubbedUnclosed = redactSingleLinePath(pemUnclosed, redactSecretsInText);
+      expect(scrubbedUnclosed).not.toContain("UNCLOSED_SECRET_TAIL");
+      expect(scrubbedUnclosed).not.toContain("MORE_SECRET");
+      expect(scrubbedUnclosed).not.toContain("BEGIN PRIVATE");
+      expect(scrubbedUnclosed).not.toContain("\n");
+      expect(redactSingleLinePath(scrubbedUnclosed, redactSecretsInText)).toBe(scrubbedUnclosed);
+
+      const pemInline = "dir/-----BEGIN PRIVATE KEY-----INLINE_SECRET_BODY-----END PRIVATE KEY-----";
+      const scrubbedInline = redactSingleLinePath(pemInline, redactSecretsInText);
+      expect(scrubbedInline).not.toContain("INLINE_SECRET_BODY");
+      expect(scrubbedInline).not.toContain("BEGIN PRIVATE");
+      expect(scrubbedInline).not.toContain("\n");
+      expect(redactSingleLinePath(scrubbedInline, redactSecretsInText)).toBe(scrubbedInline);
+
+      const fallbackDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: "dir\\-----BEGIN PRIVATE KEY-----\nWIN_SECRET_BODY\n-----END PRIVATE KEY-----",
+              oldText: "old\n",
+              newText: "new\n",
+            },
+          ],
+        },
+        { allowDiskRead: false, status: "completed" },
+      );
+      expect(fallbackDiff?.path).not.toContain("WIN_SECRET_BODY");
+      expect(fallbackDiff?.path).not.toContain("BEGIN PRIVATE");
+      expect(fallbackDiff?.path).not.toContain("\n");
+      expect(fallbackDiff?.patch).not.toContain("WIN_SECRET_BODY");
+
+      const workspaceDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, pemMultiline),
+              oldText: "old\n",
+              newText: "new\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(workspaceDiff?.path).not.toContain("SECRET_KEY_BODY_LINE");
+      expect(workspaceDiff?.path).not.toContain("BEGIN PRIVATE");
+      expect(workspaceDiff?.path).not.toContain("\n");
+
+      const plainMultiline = redactSingleLinePath("dir/fixture\nvalue.txt", redactSecretsInText);
+      expect(plainMultiline).toBe(`dir/${HELD_SECRET_MASK}.txt`);
+      expect(plainMultiline).not.toContain("\n");
+    } finally {
+      removeBegin();
+    }
+
+    const removeMultilineOverlap = addHeldSecretScrubber((text) =>
+      text.replaceAll("foo\n-----BEGIN", HELD_SECRET_MASK),
+    );
+    try {
+      const pemPrefixOverlap = "dir/foo\n-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY_LINE\n-----END PRIVATE KEY-----";
+      const scrubbedPrefix = redactSingleLinePath(pemPrefixOverlap, redactSecretsInText);
+      expect(scrubbedPrefix).not.toContain("SECRET_KEY_BODY_LINE");
+      expect(scrubbedPrefix).not.toContain("foo");
+      expect(scrubbedPrefix).not.toContain("-----BEGIN");
+      expect(scrubbedPrefix).not.toContain("\n");
+      expect(scrubbedPrefix).not.toContain("\r");
+      expect(redactSingleLinePath(scrubbedPrefix, redactSecretsInText)).toBe(scrubbedPrefix);
+    } finally {
+      removeMultilineOverlap();
     }
   });
 });

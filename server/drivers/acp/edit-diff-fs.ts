@@ -74,8 +74,7 @@ function toPosixRelative(realCwd: string, target: string): string {
 }
 
 function redactFallbackPath(trimmed: string): string {
-  const scrubbed = redactSecretsInText(trimmed).replaceAll("\\", "/");
-  return redactSingleLinePath(scrubbed, redactSecretsInText);
+  return redactSingleLinePath(trimmed, (text) => redactSecretsInText(redactSecretsInText(text).replaceAll("\\", "/")));
 }
 
 /** Canonicalizes the deepest existing ancestor so a symlinked directory above missing segments cannot escape `realCwd`. */

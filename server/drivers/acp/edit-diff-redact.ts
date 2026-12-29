@@ -1,9 +1,12 @@
 import type { WireToolDiff } from "../../../shared/wire.ts";
-import { mask } from "../../redact.ts";
+import { HELD_SECRET_MASK, mask } from "../../redact.ts";
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const PEM_MARKER_RE = /-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
+const INLINE_PEM_BLOCK_RE =
+  /(-----BEGIN [A-Z ]*PRIVATE KEY-----)\n(«redacted \d+ chars»)\n(-----END [A-Z ]*PRIVATE KEY-----)/g;
 const HUNK_HEADER_RE = /^(@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)(.*)$/;
+const MAX_ALIGN_CELLS = 200_000;
 
 function maskBodyLine(body: string): string {
   return body.trim().length === 0 ? body : mask(body);
@@ -45,7 +48,13 @@ function maskPemLine(
     const segment = line.slice(pos, match.index);
     if (inPem) {
       const trimmed = segment.trim();
-      out += trimmed ? (pos === 0 ? `${mask(trimmed)} ` : ` ${mask(trimmed)} `) : segment;
+      if (trimmed) {
+        const lead = segment.match(/^[\r\n]+/)?.[0] ?? (pos === 0 ? "" : " ");
+        const trail = segment.match(/[\r\n]+$/)?.[0] ?? " ";
+        out += `${lead}${mask(trimmed)}${trail}`;
+      } else {
+        out += segment;
+      }
     } else {
       out += segment;
     }
@@ -64,7 +73,12 @@ function maskPemLine(
   const tail = line.slice(pos);
   if (inPem) {
     const trimmed = tail.trim();
-    out += trimmed ? ` ${mask(trimmed)}` : tail;
+    if (trimmed) {
+      const lead = tail.match(/^[\r\n]+/)?.[0] ?? " ";
+      out += `${lead}${mask(trimmed)}`;
+    } else {
+      out += tail;
+    }
   } else {
     out += tail;
   }
@@ -238,11 +252,270 @@ function scrubSingleLine(body: string, scrub: (text: string) => string): string 
   return scrubText(maskPemLine(body, false).text, scrub);
 }
 
+type HunkEntry =
+  | { readonly kind: "meta"; readonly text: string }
+  | {
+      readonly kind: "del";
+      readonly maskedText: string;
+      readonly maskedFullLine: boolean;
+      readonly inPemAfter: boolean;
+    }
+  | {
+      readonly kind: "add";
+      readonly maskedText: string;
+      readonly maskedFullLine: boolean;
+      readonly inPemAfter: boolean;
+    }
+  | {
+      readonly kind: "ctx";
+      readonly rawEmpty: boolean;
+      readonly maskedText: string;
+      readonly maskedFullLine: boolean;
+      readonly inOldPemAfter: boolean;
+      readonly inNewPemAfter: boolean;
+    };
+
+interface SideSlot {
+  readonly text: string;
+  readonly maskedFullLine: boolean;
+  readonly inPemAfter: boolean;
+}
+
+function normalizeInlinePemBreaks(text: string): string {
+  return text.includes("PRIVATE KEY-----\n«redacted ")
+    ? text.replace(INLINE_PEM_BLOCK_RE, "$1 $2 $3")
+    : text;
+}
+
+function monotonicLcs(
+  longer: readonly string[],
+  longerStart: number,
+  longerLen: number,
+  shorter: readonly string[],
+  shorterStart: number,
+  shorterLen: number,
+): Array<readonly [number, number]> | undefined {
+  const band = longerLen - shorterLen;
+  const cols = band + 1;
+  if ((shorterLen + 1) * cols > MAX_ALIGN_CELLS) return undefined;
+
+  const dp = new Int32Array((shorterLen + 1) * cols);
+  for (let j = shorterLen - 1; j >= 0; j--) {
+    const sLine = shorter[shorterStart + j]!;
+    const row = j * cols;
+    const nextRow = (j + 1) * cols;
+    for (let k = band; k >= 0; k--) {
+      const lLine = longer[longerStart + j + k]!;
+      let best = dp[nextRow + k]! + (lLine === sLine ? 1 : 0);
+      if (k < band) {
+        const skip = dp[row + k + 1]!;
+        if (skip > best) best = skip;
+      }
+      dp[row + k] = best;
+    }
+  }
+
+  const anchors: Array<readonly [number, number]> = [];
+  let j = 0;
+  let k = 0;
+  while (j < shorterLen) {
+    const i = j + k;
+    const row = j * cols;
+    const cur = dp[row + k]!;
+    if (longer[longerStart + i] === shorter[shorterStart + j] && cur === dp[(j + 1) * cols + k]! + 1) {
+      anchors.push([i, j]);
+      j++;
+    } else if (k < band && cur === dp[row + k + 1]!) {
+      k++;
+    } else {
+      j++;
+    }
+  }
+  return anchors;
+}
+
+function alignScrubbedLines(origLines: readonly string[], scrubbedLines: readonly string[]): string[] {
+  const origLen = origLines.length;
+  const scrubLen = scrubbedLines.length;
+
+  let prefix = 0;
+  while (prefix < origLen && prefix < scrubLen && origLines[prefix] === scrubbedLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < origLen - prefix &&
+    suffix < scrubLen - prefix &&
+    origLines[origLen - 1 - suffix] === scrubbedLines[scrubLen - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const n = origLen - prefix - suffix;
+  const m = scrubLen - prefix - suffix;
+  const result = origLines.slice();
+
+  if (n === 0) {
+    if (m > 0) {
+      const extra = scrubbedLines.slice(prefix, prefix + m).join(" ");
+      if (prefix > 0) {
+        result[prefix - 1] = `${result[prefix - 1]} ${extra}`;
+      } else {
+        result[0] = `${extra} ${result[0]}`;
+      }
+    }
+    return result;
+  }
+
+  if (m === 0) {
+    for (let i = 0; i < n; i++) result[prefix + i] = HELD_SECRET_MASK;
+    return result;
+  }
+
+  if (n === m) {
+    for (let i = 0; i < n; i++) result[prefix + i] = scrubbedLines[prefix + i]!;
+    return result;
+  }
+
+  const anchors: Array<readonly [number, number]> =
+    n > m
+      ? (monotonicLcs(origLines, prefix, n, scrubbedLines, prefix, m) ?? [])
+      : (monotonicLcs(scrubbedLines, prefix, m, origLines, prefix, n)?.map(([sj, oi]) => [oi, sj] as const) ?? []);
+
+  let prevO = 0;
+  let prevS = 0;
+  const applySegment = (endO: number, endS: number): void => {
+    const oSpan = endO - prevO;
+    const sSpan = endS - prevS;
+    if (oSpan > 0) {
+      if (sSpan === 0) {
+        for (let t = 0; t < oSpan; t++) result[prefix + prevO + t] = HELD_SECRET_MASK;
+      } else if (sSpan <= oSpan) {
+        for (let t = 0; t < sSpan; t++) result[prefix + prevO + t] = scrubbedLines[prefix + prevS + t]!;
+        for (let t = sSpan; t < oSpan; t++) result[prefix + prevO + t] = HELD_SECRET_MASK;
+      } else {
+        for (let t = 0; t < oSpan - 1; t++) result[prefix + prevO + t] = scrubbedLines[prefix + prevS + t]!;
+        result[prefix + endO - 1] = scrubbedLines.slice(prefix + prevS + oSpan - 1, prefix + endS).join(" ");
+      }
+    } else if (sSpan > 0) {
+      const extra = scrubbedLines.slice(prefix + prevS, prefix + endS).join(" ");
+      const target = prefix + prevO > 0 ? prefix + prevO - 1 : 0;
+      result[target] = prefix + prevO > 0 ? `${result[target]} ${extra}` : `${extra} ${result[target]}`;
+    }
+  };
+
+  for (const [oi, sj] of anchors) {
+    applySegment(oi, sj);
+    prevO = oi + 1;
+    prevS = sj + 1;
+  }
+  applySegment(n, m);
+  return result;
+}
+
+function scrubChunkLines(origLines: readonly string[], scrub: (text: string) => string): readonly string[] {
+  if (origLines.length === 1) return [scrubText(origLines[0]!, scrub)];
+  const origText = origLines.join("\n");
+  const scrubbedRaw = scrub(origText);
+  if (scrubbedRaw === origText) return origLines;
+  const scrubbedText = normalizeInlinePemBreaks(scrubbedRaw);
+  if (scrubbedText === origText) return origLines;
+  return alignScrubbedLines(origLines, scrubbedText.split("\n"));
+}
+
+function scrubSideSlots(slots: readonly SideSlot[], scrub: (text: string) => string): string[] {
+  const out = slots.map((slot) => slot.text);
+  const chunkIndices: number[] = [];
+  const chunkLines: string[] = [];
+
+  const flushChunk = (): void => {
+    if (chunkIndices.length === 0) return;
+    const scrubbed = scrubChunkLines(chunkLines, scrub);
+    for (let k = 0; k < chunkIndices.length; k++) {
+      out[chunkIndices[k]!] = scrubbed[k]!;
+    }
+    chunkIndices.length = 0;
+    chunkLines.length = 0;
+  };
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]!;
+    if (slot.maskedFullLine) {
+      flushChunk();
+      continue;
+    }
+    chunkIndices.push(i);
+    chunkLines.push(slot.text);
+    // Split after any line leaving PEM open so `scrub`'s built-in block redactor cannot collapse already-masked body lines.
+    if (slot.inPemAfter) flushChunk();
+  }
+  flushChunk();
+  return out;
+}
+
+function flushHunk(entries: readonly HunkEntry[], scrub: (text: string) => string, out: string[]): void {
+  if (entries.length === 0) return;
+  const oldSlots: SideSlot[] = [];
+  const newSlots: SideSlot[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "del") {
+      oldSlots.push({ text: entry.maskedText, maskedFullLine: entry.maskedFullLine, inPemAfter: entry.inPemAfter });
+    } else if (entry.kind === "add") {
+      newSlots.push({ text: entry.maskedText, maskedFullLine: entry.maskedFullLine, inPemAfter: entry.inPemAfter });
+    } else if (entry.kind === "ctx") {
+      oldSlots.push({
+        text: entry.maskedText,
+        maskedFullLine: entry.maskedFullLine,
+        inPemAfter: entry.inOldPemAfter,
+      });
+      newSlots.push({
+        text: entry.maskedText,
+        maskedFullLine: entry.maskedFullLine,
+        inPemAfter: entry.inNewPemAfter,
+      });
+    }
+  }
+
+  const oldScrubbed = scrubSideSlots(oldSlots, scrub);
+  const newScrubbed = scrubSideSlots(newSlots, scrub);
+
+  let oldCursor = 0;
+  let newCursor = 0;
+  for (const entry of entries) {
+    if (entry.kind === "meta") {
+      out.push(entry.text);
+      continue;
+    }
+    if (entry.kind === "del") {
+      out.push(`-${oldScrubbed[oldCursor++]!}`);
+      continue;
+    }
+    if (entry.kind === "add") {
+      out.push(`+${newScrubbed[newCursor++]!}`);
+      continue;
+    }
+    const oldText = oldScrubbed[oldCursor++]!;
+    const newText = newScrubbed[newCursor++]!;
+    let merged: string;
+    if (oldText === newText) {
+      merged = oldText;
+    } else if (oldText === entry.maskedText) {
+      merged = newText;
+    } else if (newText === entry.maskedText) {
+      merged = oldText;
+    } else {
+      merged = HELD_SECRET_MASK;
+    }
+    out.push(entry.rawEmpty && merged === "" ? "" : ` ${merged}`);
+  }
+}
+
 /** Prefix-preserving, idempotent unified-diff redactor: masks secrets and multi-line PEM blocks without altering hunk counts. */
 export function redactDiffPatch(patch: string, scrub: (text: string) => string): string {
   if (!patch) return patch;
   const lines = patch.split("\n");
   const out: string[] = [];
+  const hunkEntries: HunkEntry[] = [];
   let oldRemaining = 0;
   let newRemaining = 0;
   let inOldPem = false;
@@ -288,11 +561,11 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
     }
 
     if (line === "\\ No newline at end of file") {
-      out.push(line);
+      hunkEntries.push({ kind: "meta", text: line });
       continue;
     }
     if (line.startsWith("\\")) {
-      out.push(`\\${scrubSingleLine(line.slice(1), scrub)}`);
+      hunkEntries.push({ kind: "meta", text: `\\${scrubSingleLine(line.slice(1), scrub)}` });
       continue;
     }
 
@@ -303,37 +576,60 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
       if (oldRemaining > 0) oldRemaining--;
       const masked = maskPemLine(body, inOldPem);
       inOldPem = masked.inPem;
-      out.push(`-${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
-      continue;
-    }
-
-    if (prefix === "+") {
+      hunkEntries.push({
+        kind: "del",
+        maskedText: masked.text,
+        maskedFullLine: masked.maskedFullLine,
+        inPemAfter: inOldPem,
+      });
+    } else if (prefix === "+") {
       if (newRemaining > 0) newRemaining--;
       const masked = maskPemLine(body, inNewPem);
       inNewPem = masked.inPem;
-      out.push(`+${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
-      continue;
-    }
-
-    if (prefix === " " || line === "") {
+      hunkEntries.push({
+        kind: "add",
+        maskedText: masked.text,
+        maskedFullLine: masked.maskedFullLine,
+        inPemAfter: inNewPem,
+      });
+    } else if (prefix === " " || line === "") {
       if (oldRemaining > 0) oldRemaining--;
       if (newRemaining > 0) newRemaining--;
       if (line === "") {
-        out.push("");
-        continue;
+        hunkEntries.push({
+          kind: "ctx",
+          rawEmpty: true,
+          maskedText: "",
+          maskedFullLine: inOldPem || inNewPem,
+          inOldPemAfter: inOldPem,
+          inNewPemAfter: inNewPem,
+        });
+      } else {
+        const masked = maskPemLine(body, inOldPem || inNewPem);
+        if (masked.hasMarker) {
+          inOldPem = masked.inPem;
+          inNewPem = masked.inPem;
+        }
+        hunkEntries.push({
+          kind: "ctx",
+          rawEmpty: false,
+          maskedText: masked.text,
+          maskedFullLine: masked.maskedFullLine,
+          inOldPemAfter: inOldPem,
+          inNewPemAfter: inNewPem,
+        });
       }
-      const masked = maskPemLine(body, inOldPem || inNewPem);
-      if (masked.hasMarker) {
-        inOldPem = masked.inPem;
-        inNewPem = masked.inPem;
-      }
-      out.push(` ${masked.maskedFullLine ? masked.text : scrubText(masked.text, scrub)}`);
-      continue;
+    } else {
+      hunkEntries.push({ kind: "meta", text: scrubSingleLine(line, scrub) });
     }
 
-    out.push(scrubSingleLine(line, scrub));
+    if (oldRemaining === 0 && newRemaining === 0) {
+      flushHunk(hunkEntries, scrub, out);
+      hunkEntries.length = 0;
+    }
   }
 
+  if (hunkEntries.length > 0) flushHunk(hunkEntries, scrub, out);
   return out.join("\n");
 }
 
@@ -341,9 +637,9 @@ export function sanitizeSingleLinePath(path: string): string {
   return path.replace(/[\r\n]+/gu, " ");
 }
 
-/** Redacts a path before flattening line breaks so multiline held credentials still match. */
+/** Masks PEM bodies on the raw path before scrubbing held values and flattening line breaks. */
 export function redactSingleLinePath(path: string, scrub: (text: string) => string): string {
-  return sanitizeSingleLinePath(maskPemLine(scrub(path), false).text);
+  return sanitizeSingleLinePath(scrub(maskPemLine(path, false).text));
 }
 
 /** Redacts both path and unified patch of a `WireToolDiff` while keeping diff structure idempotent. */

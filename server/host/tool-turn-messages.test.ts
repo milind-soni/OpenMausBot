@@ -248,3 +248,84 @@ it("threads and scrubs diff.path and diff.patch across startToolActivity and app
     remove();
   }
 });
+
+it("scrubs multiline held credentials across diff hunks and PEM paths with overlapping held values", () => {
+  const remove = addHeldSecretScrubber((text, botId) =>
+    botId === "bot-1"
+      ? text
+          .replaceAll("fixture\nvalue", HELD_SECRET_MASK)
+          .replaceAll("BEGIN PRIVATE", HELD_SECRET_MASK)
+      : text,
+  );
+  try {
+    const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
+    const host: ToolActivityHost = {
+      turnMessages: createToolTurnMessages(),
+      messagesFor: () => rows,
+      patchMessage: (_threadId, id, patch) => {
+        const row = rows.find((r) => r.id === id);
+        if (row) row.tool = patch.tool;
+      },
+      bridgedTitle: (_threadId, title) => title,
+      narrate: () => undefined,
+      scrub: scrubHeldSecrets,
+      whose: () => ({}),
+    };
+    const push = (m: { tool: Parameters<typeof patchToolActivity>[0] }) => {
+      const row = { id: `m-${rows.length + 1}`, tool: m.tool };
+      rows.push(row);
+      return { id: row.id };
+    };
+
+    startToolActivity(
+      host,
+      {
+        threadId: "t1",
+        itemId: "m1",
+        itemType: "tool",
+        title: "edit_file",
+        diff: {
+          path: "dir/-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY_LINE\n-----END PRIVATE KEY-----",
+          patch: "@@ -1,2 +1,2 @@\n fixture\n-value\n+safe",
+          added: 1,
+          removed: 1,
+        },
+      },
+      "turn-1",
+      "bot-1",
+      push,
+    );
+    const afterStart = rows[0]?.tool?.diff;
+    expect(afterStart?.path).not.toContain("SECRET_KEY_BODY_LINE");
+    expect(afterStart?.path).not.toContain("BEGIN PRIVATE");
+    expect(afterStart?.path).not.toContain("\n");
+    expect(afterStart?.patch).not.toContain("fixture");
+    expect(afterStart?.patch).not.toContain("value");
+    expect(afterStart?.patch).toContain("+safe");
+    expect(patchToolActivity(rows[0]!.tool!, { diff: afterStart }, "bot-1").diff).toEqual(afterStart);
+
+    applyToolItemUpdate(
+      host,
+      {
+        threadId: "t1",
+        itemId: "m1",
+        itemType: "tool",
+        diff: {
+          path: "src/app.ts",
+          patch: "@@ -1,2 +1,2 @@\n fixture\n-old\n+value",
+          added: 1,
+          removed: 1,
+        },
+      },
+      "turn-1",
+      "bot-1",
+    );
+    const afterUpdate = rows[0]?.tool?.diff;
+    expect(afterUpdate?.patch).not.toContain("fixture");
+    expect(afterUpdate?.patch).not.toContain("value");
+    expect(afterUpdate?.patch).toContain("-old");
+    expect(patchToolActivity(rows[0]!.tool!, { diff: afterUpdate }, "bot-1").diff).toEqual(afterUpdate);
+  } finally {
+    remove();
+  }
+});
