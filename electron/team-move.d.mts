@@ -65,7 +65,7 @@ export function createTeamMove(deps: {
   kick(): Promise<void>;
   view(): TeamMoveView | null;
   start(input: { bot: { id: string; name: string }; team: { id: string; name: string; origin?: string } }): Promise<void>;
-  retry(): Promise<void>;
+  retry(only?: string | null): Promise<void>;
   seen(): TeamMoveView | null;
   moving(botId: string): TeamMove | null;
   close(): void;

@@ -37,6 +37,24 @@ export type MoveOptions = { folder?: boolean; commands: boolean; together: boole
 /** How long the chooser waits after a tick before it reads what the choice changes. */
 const READ_AFTER_MS = 250;
 
+/** The two lines that matter most of what moving this one bot changes, with its working folder lent as a move without this
+ * step's choices lends it; none until main has read them. */
+export function useMoveChangeLines(id: string | null): string[] {
+  const [known, setKnown] = useState<{ id: string; value: Known | null } | null>(null);
+  const together = togetherState(usePlacesTogether());
+  useEffect(() => {
+    const read = id ? bridge()?.moveChanges : undefined;
+    if (!id || !read) return;
+    let alive = true;
+    void read([id]).catch(() => null).then((value) => { if (alive) setKnown({ id, value }); });
+    return () => { alive = false; };
+  }, [id]);
+  const value = known && known.id === id ? known.value : null;
+  if (!value) return [];
+  const lending: MoveLending = { ...value.lending, together };
+  return moveChanges(value.facts, lending, { folder: moveOffers(value.facts, lending).folder, commands: false, together: false }).slice(0, 2).map((line) => moveChangeText(line, value.facts));
+}
+
 /** What moving `ids` changes, as the confirm or the chooser shows it; `bot` names the one bot moving. `choice` is what the
  * person lets them use, which the caller passes to Move; what they set themselves stays set while the bots ticked change. */
 export function useMoveChanges(ids: readonly string[], bot: string | null): { view: ReactNode; choice: MoveOptions | null } {

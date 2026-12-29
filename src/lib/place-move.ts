@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 
 /** `update`: on a release from before a server took one bot. `shared`: someone else can sign in there. */
-export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline" }
+export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline"; kind?: "my-cloud" | "own-server" | "home-computer" }
 
 export interface PlaceMoveView {
   bot: { id: string; name: string };
@@ -29,7 +29,14 @@ export interface PlaceMoveView {
 
 /** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
  * `here`: this computer, as other places name it. */
-export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { name: string } }
+export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { id?: string; name: string }; more?: PlaceMoveMore }
+
+/** `cloud`: My Cloud as a place a bot of this computer goes to; `setup`, there is none yet. `asks`: the cards bots put up
+ * to move that are on their way, each with its move once one runs. */
+export interface PlaceMoveMore {
+  cloud?: "ready" | "setup" | null;
+  asks?: Array<{ id: string; botId: string; phase: string; to: { key: string; name: string }; move: PlaceMoveView | null }>;
+}
 
 /** What the confirm says besides that the bot moves: an AI the bot runs on that isn't signed in there, and a working
  * folder that is a path on this computer. */
@@ -51,6 +58,8 @@ export interface PlaceMoveBridge {
   retry(): Promise<{ moves: PlaceMoveView[] }>;
   seen(botId: string): Promise<{ moves: PlaceMoveView[] }>;
   open(key: string): Promise<{ opened: boolean }>;
+  /** The person pressed Move on a card a bot put up: starts it, or throws why not. */
+  ask?(card: { id: string; botId: string; bot: string }, key: string): Promise<{ accepted: boolean }>;
   onChanged(callback: () => void): () => void;
 }
 
@@ -121,6 +130,15 @@ export function targetLine(target: PlaceMoveTarget): string | null {
   if (target.state === "shared") return t("placeMove.shared", { place: target.name });
   if (target.state === "offline") return t("livesOn.offline");
   return null;
+}
+
+export const targetKind = (target: PlaceMoveTarget) => target.kind ?? (target.key === MY_CLOUD ? "my-cloud" as const : "own-server" as const);
+
+/** A place's second line where a bot can go: why it can't take one now, or when a bot works there. */
+export function targetDetail(target: PlaceMoveTarget): string {
+  const kind = targetKind(target);
+  if (kind === "my-cloud") return t("livesOn.cloud");
+  return targetLine(target) ?? t(kind === "home-computer" ? "placeMove.homeComputer" : "livesOn.server");
 }
 
 const percentOf = (view: PlaceMoveView): number | null => (view.progress && view.progress.total > 0 ? Math.min(99, Math.floor(view.progress.done / view.progress.total * 100)) : null);
