@@ -556,7 +556,7 @@ export function createTeamPackageExport(input: TeamExportInput): TeamExportResul
   };
   for (const bot of bots) {
     // A grant beside no list is a choice of this bot for that server: it cannot be carried either.
-    for (const name of bot.mcpOptIns ?? []) if (selectedOnlyServer(input.mcpServers?.[name])) leftOut(name);
+    if (!bot.mcpServers) for (const name of bot.mcpOptIns ?? []) if (selectedOnlyServer(input.mcpServers?.[name])) leftOut(name);
     const assigned: string[] = [];
     for (const name of bot.mcpServers ?? []) {
       if (selectedOnlyServer(input.mcpServers?.[name])) { leftOut(name); continue; }

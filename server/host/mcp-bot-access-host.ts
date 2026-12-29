@@ -29,6 +29,8 @@ export interface McpBotAccessDeps {
   policyRefusal(name: string, server: object): string | undefined;
   /** Servers each person connects for themselves, on a Team Cloud. */
   personal(): readonly string[];
+  /** Whether a server added under this name becomes one of those at once. */
+  startsPersonal?(name: string, server: StoredMcpServer): boolean;
   /** What a bot made from the new-bot template starts with. */
   template(): McpBotSelection;
   /** The bots a server did not start for. */
@@ -216,16 +218,11 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
 
   const refused = (refusal: McpAccessRefusal, error: string): McpAccessFailure => ({ ok: false, status: STATUS_OF_REFUSAL[refusal.kind], error, code: "refused", refusal });
 
-  const planInput = (name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller) => {
-    const lock = lockOf(name, server);
-    return {
+  function planFor(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller, lock = lockOf(name, server)): McpAccessResult<McpAccessPlan> {
+    const planned = planMcpBotAccess({
       server: { name, ...(server.optIn ? { optIn: true as const } : {}), ...(lock ? { locked: lock } : {}) },
       bots: accessBots(caller), request, limit: MAX_MCP_SERVERS_TOTAL, scriptMustWait: caller.scriptMustWait && deps.bots().some((bot) => bot.busy),
-    };
-  };
-
-  function planFor(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
-    const planned = planMcpBotAccess(planInput(name, server, request, caller));
+    });
     return planned.ok ? { ok: true, value: planned.value } : refused(planned.refusal, planned.error);
   }
 
@@ -343,7 +340,7 @@ export function createMcpBotAccess(deps: McpBotAccessDeps) {
 
     /** Whether the request could be saved now, for the server that is about to be added under this name: `server` is the entry as it would be saved, after placement. */
     check(name: string, server: StoredMcpServer, request: McpAccessRequest, caller: McpAccessCaller): McpAccessResult<McpAccessPlan> {
-      return planFor(name, server, request, caller);
+      return planFor(name, server, request, caller, deps.startsPersonal?.(name, server) ? "person" : undefined);
     },
 
     /** Saves the request against what was read: `fingerprint` must still describe the saved state. `null`: the server was just added for this and has no earlier state to be stale against. */

@@ -30,5 +30,7 @@ export function prepareBotPatch(bot: BotRecord, input: Partial<BotRecord>): {
     durable[key] = patch[key];
     delete patch[key];
   }
+  // Grants beside a list count for nothing, and must not start to count because the list goes.
+  if (Object.hasOwn(durable, "mcpServers") && !durable.mcpServers && bot.mcpServers && !Object.hasOwn(durable, "mcpOptIns")) durable.mcpOptIns = undefined;
   return { patch, durable: Object.keys(durable).length ? durable : undefined };
 }

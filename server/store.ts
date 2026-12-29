@@ -1280,7 +1280,7 @@ export class Store {
     return bot;
   }
 
-  applyTeamSetup(request: TeamSetupRequest, newBotApproval?: Exclude<ApprovalMode, "custom">): TeamSetupResult {
+  applyTeamSetup(request: TeamSetupRequest, newBotApproval?: Exclude<ApprovalMode, "custom">, /** Per bot whose server list this changes, the selected-only servers it stays picked for; none for a bot it does not name. */ mcpOptIns?: ReadonlyMap<string, readonly string[]>): TeamSetupResult {
     const chief = this.own(request.botId);
     if (!chief) throw new Error("The requesting Chief no longer exists");
     if (chief.lastTeamSetupReceipt?.requestId === request.requestId) return chief.lastTeamSetupReceipt.result;
@@ -1316,7 +1316,7 @@ export class Store {
         if (operation.fields.modelSelection) { next.tasks = this.withDefaultModel(previous, operation.fields.modelSelection); delete next.newThreadModel; }
         nextBots[at] = next;
       }
-      if (operation.fields.chiefOfStaff === false) delete next.managedSections; if (!Array.isArray(next.mcpServers)) delete next.mcpServers; else delete next.mcpOptIns; if (operation.fields.fallback?.length) next.fallback = structuredClone(operation.fields.fallback); else if (operation.fields.fallback) delete next.fallback; // Undo's "every enabled server"; grants only count beside no list
+      if (operation.fields.chiefOfStaff === false) delete next.managedSections; if (!Array.isArray(next.mcpServers)) delete next.mcpServers; if (operation.fields.mcpServers !== undefined) { const picked = mcpOptIns?.get(next.id); if (picked?.length) next.mcpOptIns = [...picked]; else delete next.mcpOptIns; } if (operation.fields.fallback?.length) next.fallback = structuredClone(operation.fields.fallback); else if (operation.fields.fallback) delete next.fallback; // Undo's "every enabled server"
       next.section = sectionKey(next.section) || undefined;
       if (operation.fields.soul !== undefined) { next.soulHash = soulHash(operation.fields.soul); next.soulDrift = false; }
       changed.push(next);

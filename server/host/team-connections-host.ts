@@ -121,6 +121,9 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
    * a value in the team's configuration can't be `person`. */
   const personalServer = (server: StoredMcpServer): server is StoredRemoteMcpServer =>
     isRemoteMcpServer(server) && !server.runsOn && !sendsCredentials(server);
+  /** Whether a server that nobody chose a scope for becomes each person's own as it is added. */
+  const startsPersonal = (name: string, server: StoredMcpServer): boolean =>
+    Boolean(team) && !scopes.recorded("mcp", name) && personalServer(server) && (Boolean(server.oauth) || Object.keys(server.headers).length === 1);
   const claimNew = (kind: "app" | "mcp", id: string) => {
     if (scopes.claimNew(kind, id)) console.log(`[team connections] ${id} (${kind}) is new here: each person connects their own`);
   };
@@ -593,9 +596,11 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
       return app && person && theirs(person) ? { whose: { person: nameOf(person), app } } : {};
     },
 
+    startsPersonal,
+
     /** An MCP server was added: one that needs a credential from each person is `person` from the start. */
     serverAdded(name: string, server: StoredMcpServer): void {
-      if (team && personalServer(server) && (server.oauth || Object.keys(server.headers).length === 1)) claimNew("mcp", name);
+      if (startsPersonal(name, server)) claimNew("mcp", name);
     },
 
     /** An MCP server was removed: every person's key and sign-in for it go, and it is new if re-added. */

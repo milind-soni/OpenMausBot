@@ -72,7 +72,7 @@ export interface BotMovesDeps {
   /** This server's environment id: a move never names the place it is asked at. */
   self?: string;
   /** The MCP servers this server mounts for the bot, and which run a command here (move-back.ts mcpServersHere). */
-  mcp?(botId: string): { all: string[]; command: string[]; /** The selected-only ones among `all`. */ optIn?: string[] };
+  mcp?(botId: string): { all: string[]; command: string[]; /** Every selected-only one, the switched-off ones too. */ optIn?: string[] };
   /** Where what each arrival did is kept (move-back.ts arrivalsFile). */
   arrivals?: Arrivals;
   /** What My Cloud keeps of the person's when this bot leaves it for a computer. */
@@ -213,8 +213,8 @@ export function createBotMoves(deps: BotMovesDeps) {
   const switchOffServers = (bot: BotRecord, off: readonly string[]) => {
     if (!off.length) return;
     const gone = new Set(off);
-    const here = deps.mcp?.(bot.id);
-    const kept = usesFixedMcpList(bot) ? bot.mcpServers : (here?.all ?? []).filter((name) => mcpSelectionAllows(bot, { name, optIn: here?.optIn?.includes(name) === true }));
+    const { all = [], optIn = [] } = deps.mcp?.(bot.id) ?? {};
+    const kept = usesFixedMcpList(bot) ? bot.mcpServers : [...new Set([...all, ...optIn])].filter((name) => mcpSelectionAllows(bot, { name, optIn: optIn.includes(name) }));
     deps.store.patchBot(bot.id, { mcpServers: kept.filter((name) => !gone.has(name)), ...(bot.mcpOptIns ? { mcpOptIns: undefined } : {}) });
   };
 

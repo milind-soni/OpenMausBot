@@ -135,6 +135,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
     const existing = parseStoredMcpServer(name, current[name]);
     return existing.ok ? { current, existing: existing.server } : { result: { status: 400, error: existing.error } as McpConfigResult };
   };
+  const unfinished: McpConfigResult = { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
   const refused = (name: string, server: StoredMcpServer): McpConfigResult | null => {
     const personalRefusal = personalHeaderRefusal(name, server);
     if (personalRefusal) return { status: 400, ...personalRefusal };
@@ -193,7 +194,8 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       }
       const refusal = refused(name, server);
       if (refusal) return refusal;
-      if (server.enabled && found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
+      const placed = ({ bot, runsOn }: StoredMcpServer) => JSON.stringify([bot, runsOn]);
+      if (found.existing.accessPending && (server.enabled || placed(server) !== placed(found.existing))) return unfinished;
       if (keys) deps.keys?.grant(name, keys);
       persistMcpServers({ ...found.current, [name]: server });
       appCatalog?.forgetServer(name);
@@ -213,7 +215,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const found = stored(name);
       if (!found.existing) return found.result!;
       if (enabled) {
-        if (found.existing.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
+        if (found.existing.accessPending) return unfinished;
         const refusal = mcpPolicyRefusal(name, found.existing);
         if (refusal) return { status: 403, error: refusal, code: "managed_policy" };
       }
@@ -256,7 +258,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       if (raw === undefined) return { status: 404, error: mcpServerNotFound(name) };
       const parsed = parseStoredMcpServer(name, raw);
       if (!parsed.ok) return { status: 400, error: parsed.error };
-      if (parsed.server.accessPending) return { status: 409, error: MCP_ACCESS_PENDING, code: "access_pending" };
+      if (parsed.server.accessPending) return unfinished;
       const { runsOn } = parsed.server;
       if (runsOn) return deps.testElsewhere ? deps.testElsewhere(name, { ...parsed.server, runsOn }, lender ?? null, signal) : { status: 409, error: runsElsewhere(runsOn) };
       if (mcpProbesInFlight >= MAX_CONCURRENT_MCP_PROBES) {
@@ -296,6 +298,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
         const probe = (server: typeof target) => viaBots && isRemoteMcpServer(server)
           ? probeAsBots(viaBots, name, server, signal, options)
           : probeMcpServer(server, undefined, signal, options);
+        if (stored(name).existing?.accessPending) return unfinished;
         let result = await probe(target);
         const refused = () => !result.ok && result.auth === "required";
         let freshBearerRefused = false;

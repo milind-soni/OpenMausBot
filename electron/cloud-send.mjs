@@ -97,6 +97,7 @@ export function botPatch(bot, parts, keepsSelection = false) {
     const names = BOT_PARTS[part];
     if (names) Object.assign(body, pick(bot, names));
   }
+  if (Array.isArray(body.mcpServers)) delete body.mcpOptIns;
   if (keepsSelection && parts.includes("tools") && !body.mcpOptIns?.length) body.mcpOptIns = null;
   if (body.approvalMode === "custom") delete body.approvalMode;
   if (record(body.modelSelection)) body.modelSelection = pick(body.modelSelection, ["instanceId", "model", "effort", "variant"]);
@@ -760,7 +761,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** A bot picked for selected-only servers goes only to a Cloud that keeps that choice: an older one would drop it and the bot would
    * lose them. Asked before anything is sent for the bot. */
   async function assertKeepsSelection(ctx, bot) {
-    if (!Array.isArray(bot.mcpOptIns) || !bot.mcpOptIns.length) return;
+    if (Array.isArray(bot.mcpServers) || !Array.isArray(bot.mcpOptIns) || !bot.mcpOptIns.length) return;
     if (!ctx.keepsSelection) throw new CloudSendError("outdated", `My Cloud needs an update before it can keep which apps ${bot.name} was chosen for. Nothing was sent for this bot. It updates by itself.`);
   }
 

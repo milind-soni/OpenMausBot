@@ -72,12 +72,12 @@ export function desktopMainMover(auth: RequestAuth, place: { desktopManaged: boo
 /** The person on their own computer, as a move into it names them: nothing they wrote is stamped with it (`here`). */
 export const thisComputerOwner = (name: string | undefined): CloudOwner => ({ person: "this-computer", name: name?.trim() || "User", here: true });
 
-/** The MCP servers this server would mount for the bot, and which of them run a command on this machine. */
+/** The MCP servers this server would mount for the bot, which of them run a command on this machine, and every selected-only one. */
 export function mcpServersHere(cfg: AppConfig, botId: string): { all: string[]; command: string[]; optIn: string[] } {
   const optIn = storedMcpSelectionFacts(cfg.mcpServers).filter((server) => server.optIn && !server.bot).map((server) => server.name);
   const servers = customMcpServers(cfg, { id: botId, mcpOptIns: optIn });
   const all = Object.keys(servers);
-  return { all, command: all.filter((name) => "command" in servers[name]!), optIn: all.filter((name) => optIn.includes(name)) };
+  return { all, command: all.filter((name) => "command" in servers[name]!), optIn };
 }
 
 /** What My Cloud keeps when this bot leaves it for a computer: the person's logins, secrets and 1Password, and the
