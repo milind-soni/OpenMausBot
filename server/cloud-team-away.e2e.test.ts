@@ -1,6 +1,6 @@
 // "When you are away" end to end on a Team Cloud (docs/team-cloud.md): a stand-in Admin records what the Cloud asks it to
-// email. Acme's Owner Cleo and a member Ben, a synthetic Claude CLI; a person with a live stream is here, anyone else is
-// away. It proves what leaves the machine (names and hashes, never the words) and when, not how the Admin sends it.
+// email. Acme's Owner Cleo and members Ben and Maya, a synthetic Claude CLI; a person with a live stream is here, anyone
+// else is away. It proves what leaves the machine (names and hashes, never the words) and when, not how the Admin sends it.
 // Disposable homes; nothing leaves this machine.
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -9,19 +9,22 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
-import { AWAY_GAP_MS, AWAY_WINDOW_MS, TEAM_AWAY_ADMIN_PATH, type AwayRequest } from "./host/team-away.ts";
+import { AWAY_GAP_MS, AWAY_WINDOW_MS, awayKey, TEAM_AWAY_ADMIN_PATH, type AwayRequest } from "./host/team-away.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const CLEO = { email: "cleo@acme.test", role: "owner" as const };
 const BEN = { email: "ben@acme.test", role: "member" as const };
+const MAYA = { email: "maya@acme.test", role: "member" as const };
 const awayClock = new URL("./testing/away-clock-hooks.mjs", import.meta.url).href;
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
-process.env.FAKE_CLAUDE_REPLY_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/reply.txt";`;
+process.env.FAKE_CLAUDE_REPLY_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/reply.txt";
+process.env.FAKE_CLAUDE_MARKER_REPLIES = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/replies.json";
+process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/calls.json";`;
 
 type Bot = { id: string; name: string; threadId: string; mainThreadId?: string; busy?: boolean; activity?: string };
 const asked: { raw: string; body: AwayRequest; signed: boolean }[] = [];
 let adminServer: Server, fx: CloudSendFixture, team: CloudTeamFixture;
-let cleo = "", ben = "", scout: Bot, clockAhead = 0;
+let cleo = "", ben = "", maya = "", scout: Bot, clockAhead = 0;
 const streams = new Map<string, AbortController>();
 
 const notices = () => asked.flatMap((request) => request.body.notices);
@@ -34,10 +37,10 @@ async function until(done: () => Promise<boolean> | boolean, timeoutMs = 60_000)
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
-async function turn(token: string, threadId: string, text: string, reply = "Done.") {
+async function turn(token: string, threadId: string, text: string, reply = "Done.", to = `/api/bots/${scout.id}/messages`) {
   writeFileSync(file("reply.txt"), reply);
   rmSync(file("dump.json"), { force: true });
-  const sent = await team.as(token, "POST", `/api/bots/${scout.id}/messages`, { text, threadId });
+  const sent = await team.as(token, "POST", to, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(() => existsSync(file("dump.json")));
   await until(async () => (await bots(cleo)).every((bot) => !bot.busy && bot.activity !== "working")
@@ -84,6 +87,7 @@ beforeAll(async () => {
   team = fx.team!;
   cleo = (await team.pair(CLEO)).token!;
   ben = (await team.pair(BEN)).token!;
+  maya = (await team.pair(MAYA)).token!;
   await bots(ben);
   const created = await team.as(cleo, "POST", "/api/bots", { name: "Scout", visibility: "everyone" });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -120,6 +124,23 @@ it("Cleo is away: Ben's @Cleo from his own private chat says only that Ben wrote
     { kind: "finished", key: expect.stringMatching(/^[0-9a-f]{64}$/), who: "Scout" },
   ] });
   expect(asked.map((request) => request.raw).join("")).not.toMatch(/Globex|interviewing|Ben and Scout|Summarise|board/);
+}, hostTimeout(120_000));
+
+it("Maya had Scout run a team goal from a group chat and read what came of it: her email tells only of the shared chat she has not read", async () => {
+  const launch = (await team.as(cleo, "POST", "/api/groups", { name: "Launch", memberIds: [scout.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } })).body.group as { id: string; threadId: string };
+  const made = await team.as(maya, "POST", "/api/routines", { name: "Launch review", prompt: "Walk through the plan", target: "room-goal", groupId: launch.id, botId: scout.id, schedule: { type: "once", at: Date.now() + 86_400_000 } });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  writeFileSync(file("calls.json"), JSON.stringify({ "run the launch review": [{ name: "trigger", server: "agents", input: { action: "run_now", trigger_id: made.body.routine.id } }] }));
+  writeFileSync(file("replies.json"), JSON.stringify({ "Walk through the plan": 'It holds.\n<openmaus-goal>{"status":"completed","detail":"The plan holds."}</openmaus-goal>' }));
+  await turn(maya, launch.threadId, "Please run the launch review", "It is running.", `/api/groups/${launch.id}/messages`);
+  await until(async () => ((await team.as(maya, "GET", "/api/routines")).body.runs as { status: string }[]).some((run) => run.status === "completed"));
+  expect((await team.as(maya, "POST", `/api/groups/${launch.id}/read`, { threadId: launch.threadId })).status).toBe(200);
+
+  const shared = scout.mainThreadId ?? scout.threadId;
+  await turn(maya, shared, "Count the sign-ups", "Forty-two.");
+  await pass(AWAY_WINDOW_MS);
+  const asks = ((await team.as(maya, "GET", `/api/threads/${shared}/messages?limit=200`)).body.messages as { id: string; text?: string }[]).filter(({ text }) => text === "Count the sign-ups");
+  expect(notices().filter((notice) => notice.to === MAYA.email).flatMap(({ items }) => items)).toEqual(asks.map(({ id }) => ({ kind: "finished", key: awayKey(`done:${shared}:${id}`), who: "Scout" })));
 }, hostTimeout(120_000));
 
 it("someone who is here gets nothing, and the switch in their profile reaches the Admin", async () => {

@@ -5,7 +5,7 @@
 // looks after their bot (the Admins when nobody does), he is taken off every bot's sharing and "Looked after by", and
 // the admins' Activity says so in counts. The engine is the synthetic Claude CLI.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -240,7 +240,8 @@ it("when Bob leaves, his private routines go and the shared ones he wrote are ha
   expect(stored).not.toContain("Quince");
   expect(existsSync(dataDir("attachments", fileName)), "the file only his routine used goes with it").toBe(false);
   // The shared ones keep running as nobody's: what he wrote never acts with the rights of the bot's owner.
-  expect((await routinesOf(owner)).routines.map((routine) => routine.id)).toEqual(expect.arrayContaining([standup, tally]));
+  const kept = (await routinesOf(owner)).routines.filter((routine) => [standup, tally].includes(routine.id));
+  expect(Object.fromEntries(kept.map((routine) => [routine.name, routine.enabled])), "also on Ledger, which only he and Ben could use").toEqual({ "Shared standup": true, "Ledger tally": true });
   expect(writers()[standup]).toBe(CLOUD_NOBODY_KEY);
   expect(writers()[tally]).toBe(CLOUD_NOBODY_KEY);
   const run = await runToEnd(owner, standup);
@@ -281,3 +282,26 @@ it("Bob is off every bot when he leaves, Activity says so in counts, and joining
   expect((await botsOf(again)).map((bot) => bot.id), "Ledger was shared with him by name").not.toContain(ledger.id);
   expect((await routinesOf(again)).routines.map((routine) => routine.id)).not.toContain(kumquat);
 }, hostTimeout(60_000));
+
+it("a leave comes again until routines.json can be read, and then deletes the private routine and hands the shared one over", async () => {
+  const cleo = { email: "cleo@acme.test", role: "member" as const }, token = (await team.pair(cleo)).token!;
+  const chat = (await team.as(token, "POST", `/api/bots/${scout.id}/tasks`, { title: "Cleo's plans" })).body.task.threadId as string;
+  expect((await team.as(owner, "PATCH", `/api/bots/${ledger.id}/access`, { people: { [cleo.email]: "chat" } })).status).toBe(200);
+  const make = async (name: string, botId: string, resultsThreadId: string | null) => (await team.as(token, "POST", "/api/routines", { name, prompt: "Check", botId, schedule: LATER, resultsThreadId })).body.routine.id as string;
+  const own = await make("Cleo's reminder", scout.id, chat), shared = await make("Weekly numbers", scout.id, null), byName = await make("Weekly totals", ledger.id, null);
+  const leave = () => team.signed("POST", "/api/cloud/team/member-left", { email: cleo.email });
+  const saved = readFileSync(dataDir("routines.json"), "utf8");
+  writeFileSync(dataDir("routines.json"), "{ broken");
+  await team.relaunch();
+  expect((await leave()).status, "which routines are hers isn't known").toBe(500);
+  expect((await team.as(token, "GET", "/api/bots")).status, "she is signed out all the same").toBe(401);
+
+  writeFileSync(dataDir("routines.json"), saved);
+  await team.relaunch();
+  const stored = () => (JSON.parse(readFileSync(dataDir("routines.json"), "utf8")) as { routines: Routine[] }).routines;
+  const on = (id: string) => stored().find((routine) => routine.id === id)?.enabled;
+  await until(() => on(byName) === false, 30_000);
+  expect((await leave()).body).toMatchObject({ ok: true, chats: 1, routines: 1, routinesHandedOver: 2 });
+  expect([on(own), on(shared), on(byName)], "hers gone, the team's on, and off on the bot she had by name and came off first").toEqual([undefined, true, false]);
+  expect([shared, byName].map((id) => writers()[id])).toEqual([CLOUD_NOBODY_KEY, CLOUD_NOBODY_KEY]);
+}, hostTimeout(180_000));
