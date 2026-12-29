@@ -942,8 +942,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           session = pooled;
         } else {
           if (pooled) {
-            if (pooled.dead) sessions.delete(threadId);
-            else closeSession(threadId, "contract");
+            if (pooled.dead) sessions.delete(threadId); else closeSession(threadId, "contract");
+            if (pooled.commands?.size) emit({ ...base(threadId, turnId), type: "session.commands", commands: [] });
           }
           const joining = sharedHost(hostKey, threadId, cwd);
           const admittingAt = Date.now();

@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderInstance } from "../../contracts.ts";
 import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
@@ -306,4 +306,68 @@ describe("ACP driver session.commands over fake-acp-cli", () => {
       }),
     );
   });
+
+  it("clears stale commands on contract replacement when the replacement session advertises none", async () => {
+    const dirA = join(scratch, "dir-a");
+    const dirB = join(scratch, "dir-b");
+    mkdirSync(dirA);
+    mkdirSync(dirB);
+    const countFile = join(scratch, "launches-contract");
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning" },
+    ]));
+    await create();
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-contract", text: "one", cwd: dirA });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(1);
+
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", undefined);
+    const second = await instance.adapter.sendTurn({ threadId: "t-contract", text: "two", cwd: dirB });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(2);
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toHaveLength(2);
+    expect(cmdEvents[1]).toMatchObject({ type: "session.commands", threadId: "t-contract", commands: [] });
+  });
+
+  it("preserves commands across an ordinary idle close when the resumed session advertises none", async () => {
+    const countFile = join(scratch, "launches-idle");
+    setEnv("OMB_ACP_SESSION_IDLE_MIN_MS", "10000");
+    setEnv("OMB_ACP_SESSION_IDLE_MS", "10000");
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning" },
+    ]));
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await create();
+      const first = await instance.adapter.sendTurn({ threadId: "t-idle-cmds", text: "one" });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(1);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", undefined);
+    const second = await instance.adapter.sendTurn({
+      threadId: "t-idle-cmds",
+      text: "two",
+      resumeCursor: "fake-acp-session",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(2);
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toHaveLength(1);
+    expect(cmdEvents[0]).toMatchObject({
+      type: "session.commands",
+      threadId: "t-idle-cmds",
+      commands: [{ name: "boost", description: "Deep reasoning" }],
+    });
+  }, 30_000);
 });

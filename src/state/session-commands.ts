@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { RuntimeEvent, SessionSlashCommand } from "../../shared/runtime-events";
 
 interface SessionCommandsEntry {
-  instanceId?: string;
+  threadId: string;
+  instanceId: string;
   commands: readonly SessionSlashCommand[];
 }
 
@@ -10,40 +11,68 @@ const MAX_THREADS = 500;
 const EMPTY: readonly SessionSlashCommand[] = [];
 const entries = new Map<string, SessionCommandsEntry>();
 const epochs = new Map<string, number>();
+const threadEpochs = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
+const resetListeners = new Set<() => void>();
 let nextEpoch = 0;
 let forgetFloor = 0;
+let resetGeneration = 0;
 
-function trimMap<K, V>(map: Map<K, V>, max: number): void {
-  while (map.size > max) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) break;
-    map.delete(oldest);
-  }
+function scopeKey(threadId: string, instanceId: string): string {
+  return `${threadId.length}:${threadId}:${instanceId}`;
 }
 
-function setEntry(threadId: string, entry: SessionCommandsEntry): void {
-  entries.delete(threadId);
-  entries.set(threadId, entry);
-  trimMap(entries, MAX_THREADS);
+function notify(threadId: string): void {
+  const set = listeners.get(threadId);
+  if (!set) return;
+  for (const listener of set) listener();
 }
 
-function bumpEpoch(threadId: string): number {
-  nextEpoch += 1;
-  epochs.delete(threadId);
-  epochs.set(threadId, nextEpoch);
-  while (epochs.size > MAX_THREADS) {
-    const oldest = epochs.entries().next().value;
+function setEntry(entry: SessionCommandsEntry): void {
+  const key = scopeKey(entry.threadId, entry.instanceId);
+  entries.delete(key);
+  entries.set(key, entry);
+  const evictedThreads = new Set<string>();
+  while (entries.size > MAX_THREADS) {
+    const oldest = entries.entries().next().value;
     if (!oldest) break;
-    epochs.delete(oldest[0]);
+    entries.delete(oldest[0]);
+    if (oldest[1].threadId !== entry.threadId) {
+      evictedThreads.add(oldest[1].threadId);
+    }
+  }
+  for (const threadId of evictedThreads) notify(threadId);
+}
+
+function bumpInMap(map: Map<string, number>, key: string): number {
+  nextEpoch += 1;
+  map.delete(key);
+  map.set(key, nextEpoch);
+  while (map.size > MAX_THREADS) {
+    const oldest = map.entries().next().value;
+    if (!oldest) break;
+    map.delete(oldest[0]);
     forgetFloor = Math.max(forgetFloor, oldest[1]);
   }
   return nextEpoch;
 }
 
-export function sessionCommandsEpoch(threadId: string): number {
+function deleteThreadEntries(threadId: string): boolean {
+  let deleted = false;
+  for (const [key, entry] of entries) {
+    if (entry.threadId === threadId) {
+      entries.delete(key);
+      deleted = true;
+    }
+  }
+  return deleted;
+}
+
+export function sessionCommandsEpoch(threadId: string, instanceId: string | undefined): number {
   if (!threadId) return forgetFloor;
-  return Math.max(forgetFloor, epochs.get(threadId) ?? 0);
+  const threadFloor = Math.max(forgetFloor, threadEpochs.get(threadId) ?? 0);
+  if (!instanceId) return threadFloor;
+  return Math.max(threadFloor, epochs.get(scopeKey(threadId, instanceId)) ?? 0);
 }
 
 function sameCommands(a: readonly SessionSlashCommand[], b: readonly SessionSlashCommand[]): boolean {
@@ -59,41 +88,43 @@ function sameCommands(a: readonly SessionSlashCommand[], b: readonly SessionSlas
   return true;
 }
 
-function notify(threadId: string): void {
-  const set = listeners.get(threadId);
-  if (!set) return;
-  for (const listener of set) listener();
-}
-
 export function noteSessionCommandsEvent(event: RuntimeEvent): void {
   if (!event.threadId) return;
   if (event.type === "session.commands") {
     const nextCommands = event.commands.length ? event.commands : EMPTY;
-    const current = entries.get(event.threadId);
     if (nextCommands.length === 0) {
-      if (current && event.providerInstanceId && current.instanceId !== event.providerInstanceId) {
+      if (event.providerInstanceId) {
+        const key = scopeKey(event.threadId, event.providerInstanceId);
+        bumpInMap(epochs, key);
+        if (entries.delete(key)) notify(event.threadId);
         return;
       }
-      bumpEpoch(event.threadId);
-      if (entries.delete(event.threadId)) notify(event.threadId);
+      bumpInMap(threadEpochs, event.threadId);
+      if (deleteThreadEntries(event.threadId)) notify(event.threadId);
       return;
     }
-    bumpEpoch(event.threadId);
-    if (current && current.instanceId === event.providerInstanceId && sameCommands(current.commands, nextCommands)) {
+    if (!event.providerInstanceId) return;
+    const key = scopeKey(event.threadId, event.providerInstanceId);
+    bumpInMap(epochs, key);
+    const current = entries.get(key);
+    if (current && sameCommands(current.commands, nextCommands)) {
       return;
     }
-    setEntry(event.threadId, {
+    setEntry({
+      threadId: event.threadId,
       instanceId: event.providerInstanceId,
       commands: nextCommands,
     });
     notify(event.threadId);
   } else if (event.type === "session.exited") {
-    const current = entries.get(event.threadId);
-    if (current && event.providerInstanceId && current.instanceId !== event.providerInstanceId) {
+    if (event.providerInstanceId) {
+      const key = scopeKey(event.threadId, event.providerInstanceId);
+      bumpInMap(epochs, key);
+      if (entries.delete(key)) notify(event.threadId);
       return;
     }
-    bumpEpoch(event.threadId);
-    if (entries.delete(event.threadId)) notify(event.threadId);
+    bumpInMap(threadEpochs, event.threadId);
+    if (deleteThreadEntries(event.threadId)) notify(event.threadId);
   }
 }
 
@@ -104,20 +135,19 @@ export function hydrateSessionCommands(
   expectedEpoch: number,
 ): void {
   if (!threadId || !instanceId) return;
-  if (expectedEpoch !== sessionCommandsEpoch(threadId)) return;
-  const current = entries.get(threadId);
+  if (expectedEpoch !== sessionCommandsEpoch(threadId, instanceId)) return;
+  const key = scopeKey(threadId, instanceId);
+  const current = entries.get(key);
   const nextCommands = commands.length ? commands : EMPTY;
   if (nextCommands.length === 0) {
-    if (current && current.instanceId === instanceId) {
-      entries.delete(threadId);
-      notify(threadId);
-    }
+    if (entries.delete(key)) notify(threadId);
     return;
   }
-  if (current && current.instanceId === instanceId && sameCommands(current.commands, nextCommands)) {
+  if (current && sameCommands(current.commands, nextCommands)) {
     return;
   }
-  setEntry(threadId, {
+  setEntry({
+    threadId,
     instanceId,
     commands: nextCommands,
   });
@@ -127,11 +157,16 @@ export function hydrateSessionCommands(
 export function forgetSessionCommands(): void {
   nextEpoch += 1;
   forgetFloor = nextEpoch;
+  resetGeneration += 1;
   epochs.clear();
-  if (entries.size === 0) return;
-  const affected = Array.from(entries.keys());
-  entries.clear();
-  for (const threadId of affected) notify(threadId);
+  threadEpochs.clear();
+  if (entries.size > 0) {
+    const affected = new Set<string>();
+    for (const entry of entries.values()) affected.add(entry.threadId);
+    entries.clear();
+    for (const threadId of affected) notify(threadId);
+  }
+  for (const listener of resetListeners) listener();
 }
 
 export function sessionCommandsFor(
@@ -139,9 +174,7 @@ export function sessionCommandsFor(
   instanceId: string | null | undefined,
 ): readonly SessionSlashCommand[] {
   if (!threadId || !instanceId) return EMPTY;
-  const entry = entries.get(threadId);
-  if (!entry || entry.instanceId !== instanceId) return EMPTY;
-  return entry.commands;
+  return entries.get(scopeKey(threadId, instanceId))?.commands ?? EMPTY;
 }
 
 function subscribe(threadId: string | null | undefined, listener: () => void): () => void {
@@ -152,6 +185,13 @@ function subscribe(threadId: string | null | undefined, listener: () => void): (
   return () => {
     set.delete(listener);
     if (set.size === 0) listeners.delete(threadId);
+  };
+}
+
+function subscribeReset(listener: () => void): () => void {
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
   };
 }
 
@@ -166,11 +206,22 @@ export function useSessionCommands(
   );
 }
 
+export function useSessionCommandsResetGeneration(): number {
+  return useSyncExternalStore(
+    subscribeReset,
+    () => resetGeneration,
+    () => resetGeneration,
+  );
+}
+
 /** Tests only. */
 export function resetSessionCommands(): void {
   entries.clear();
   epochs.clear();
+  threadEpochs.clear();
   listeners.clear();
+  resetListeners.clear();
   nextEpoch = 0;
   forgetFloor = 0;
+  resetGeneration = 0;
 }

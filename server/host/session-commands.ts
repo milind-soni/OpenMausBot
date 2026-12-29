@@ -3,8 +3,13 @@ import type { RuntimeEvent, SessionSlashCommand } from "../../shared/runtime-eve
 const DEFAULT_MAX_THREADS = 500;
 
 interface Entry {
-  instanceId?: string;
+  threadId: string;
+  instanceId: string;
   commands: SessionSlashCommand[];
+}
+
+function scopeKey(threadId: string, instanceId: string): string {
+  return `${threadId.length}:${threadId}:${instanceId}`;
 }
 
 export interface SessionCommandsTracker {
@@ -15,19 +20,25 @@ export interface SessionCommandsTracker {
 
 export function createSessionCommands(maxThreads = DEFAULT_MAX_THREADS): SessionCommandsTracker {
   const entries = new Map<string, Entry>();
+  const deleteThreadEntries = (threadId: string) => {
+    for (const [key, entry] of entries) {
+      if (entry.threadId === threadId) entries.delete(key);
+    }
+  };
   return {
     observe(event) {
       if (!event.threadId) return;
       if (event.type === "session.commands") {
         if (event.commands.length === 0) {
-          const entry = entries.get(event.threadId);
-          if (!event.providerInstanceId || entry?.instanceId === event.providerInstanceId) {
-            entries.delete(event.threadId);
-          }
+          if (event.providerInstanceId) entries.delete(scopeKey(event.threadId, event.providerInstanceId));
+          else deleteThreadEntries(event.threadId);
           return;
         }
-        entries.delete(event.threadId);
-        entries.set(event.threadId, {
+        if (!event.providerInstanceId) return;
+        const key = scopeKey(event.threadId, event.providerInstanceId);
+        entries.delete(key);
+        entries.set(key, {
+          threadId: event.threadId,
           instanceId: event.providerInstanceId,
           commands: event.commands,
         });
@@ -37,19 +48,15 @@ export function createSessionCommands(maxThreads = DEFAULT_MAX_THREADS): Session
           entries.delete(oldest);
         }
       } else if (event.type === "session.exited") {
-        const entry = entries.get(event.threadId);
-        if (!event.providerInstanceId || entry?.instanceId === event.providerInstanceId) {
-          entries.delete(event.threadId);
-        }
+        if (event.providerInstanceId) entries.delete(scopeKey(event.threadId, event.providerInstanceId));
+        else deleteThreadEntries(event.threadId);
       }
     },
     get(threadId, instanceId) {
-      const entry = entries.get(threadId);
-      if (!entry || entry.instanceId !== instanceId) return [];
-      return entry.commands;
+      return entries.get(scopeKey(threadId, instanceId))?.commands ?? [];
     },
     clear(threadId) {
-      entries.delete(threadId);
+      deleteThreadEntries(threadId);
     },
   };
 }

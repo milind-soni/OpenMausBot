@@ -27,9 +27,19 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 // The model picker in Advanced mode's footer reads a store this file does not build.
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
+const defaultMockSkills = [
+  { name: "standup", description: "Writes the weekly standup note." },
+  { name: "fork-release", description: "Prepares a release." },
+];
+const mockedSlashSkills = vi.hoisted(() => ({
+  current: [
+    { name: "standup", description: "Writes the weekly standup note." },
+    { name: "fork-release", description: "Prepares a release." },
+  ],
+}));
 vi.mock("@/lib/use-slash-skills", () => ({
   useSlashSkills: (botIds: readonly string[] | undefined, _threadId: string, active: boolean) =>
-    active && botIds?.length ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
+    active && botIds?.length ? mockedSlashSkills.current : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 vi.mock("./RoomMessageSchedule", () => ({ RoomMessageSchedule: (props: unknown) => { scheduled.current = props; return createElement("div", { role: "dialog", "data-schedule-fixture": true }); } }));
@@ -57,6 +67,7 @@ describe("the / menu in the composer", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    mockedSlashSkills.current = [...defaultMockSkills];
     sideApi.mockResolvedValue({});
     dispatch.mockClear();
     announceArchiveNotice.mockClear();
@@ -724,5 +735,75 @@ describe("the / menu in the composer", () => {
     });
     fill("/boost", 6, `group:${room.id}:${room.threadId}`);
     expect(labels()).toEqual([]);
+  });
+
+  it("highlights an exact skill match across sections and picks it on Enter", () => {
+    mockedSlashSkills.current = [{ name: "job", description: "Runs a custom job." }];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+
+    const input = fill("/job");
+    expect(labels()).toEqual(["/swarm", "/job"]);
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+
+    press(input, "Enter");
+    expect(input.value).toBe("/job ");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("picks the exact cross-section skill match on Tab", () => {
+    mockedSlashSkills.current = [{ name: "job", description: "Runs a custom job." }];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+
+    const input = fill("/job");
+    expect(labels()).toEqual(["/swarm", "/job"]);
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+
+    press(input, "Tab");
+    expect(input.value).toBe("/job ");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("preserves manual keyboard navigation across async session command updates for the same query", () => {
+    mockedSlashSkills.current = [{ name: "job", description: "Runs a custom job." }];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+
+    const input = fill("/job");
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+    press(input, "ArrowUp");
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-async-job",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:04.000Z",
+        type: "session.commands",
+        commands: [{ name: "job-status", description: "Check job status" }],
+      });
+    });
+    expect(labels()).toEqual(["/swarm", "/job", "/job-status"]);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+
+    press(input, "Enter");
+    expect(input.value).toBe("/swarm ");
+  });
+
+  it("moves highlight to an exact skill match arriving asynchronously when the user has not arrowed", () => {
+    mockedSlashSkills.current = [];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+
+    const input = fill("/job");
+    expect(labels()).toEqual(["/swarm"]);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+
+    mockedSlashSkills.current = [{ name: "job", description: "Runs a custom job." }];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+    expect(labels()).toEqual(["/swarm", "/job"]);
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+
+    press(input, "Enter");
+    expect(input.value).toBe("/job ");
   });
 });

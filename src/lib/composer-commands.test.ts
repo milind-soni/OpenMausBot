@@ -4,6 +4,7 @@ import {
   assembleComposerSlashCommands,
   composerSlashTrigger,
   goalTextFromComposer,
+  initialSlashCommandIndex,
   scheduleTextFromComposer,
   replaceComposerSlashTrigger,
   sessionSlashCommands,
@@ -434,5 +435,58 @@ describe("session slash commands and collision handling", () => {
       ],
     });
     expect(withoutOtherChats.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
+  });
+
+  it("picks an exact ID or alias match across sections while keeping section order", () => {
+    const jobRows = assembleComposerSlashCommands({
+      query: "job",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: true,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [{ name: "job", description: "Run a custom job" }],
+    });
+    expect(jobRows.map((row) => row.label)).toEqual(["/swarm", "/job"]);
+    expect(initialSlashCommandIndex(jobRows, "job")).toBe(1);
+    expect(initialSlashCommandIndex(jobRows, "JOB")).toBe(1);
+    expect(initialSlashCommandIndex(jobRows, "jo")).toBe(0);
+    expect(initialSlashCommandIndex(jobRows, "")).toBe(0);
+    expect(initialSlashCommandIndex([], "job")).toBe(0);
+
+    const sessionJobRows = assembleComposerSlashCommands({
+      query: "job",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: true,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands: [{ name: "job", description: "Agent job command" }],
+    });
+    expect(sessionJobRows.map((row) => row.label)).toEqual(["/swarm", "/job"]);
+    expect(initialSlashCommandIndex(sessionJobRows, "job")).toBe(1);
+
+    const aliasRows = assembleComposerSlashCommands({
+      query: "side",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: true,
+      canFork: false,
+      canSide: true,
+      canRefine: false,
+      threadCommands: [],
+      skills: [{ name: "side-note", description: "Take a side note" }],
+    });
+    const btwIndex = aliasRows.findIndex((row) => row.id === "btw");
+    expect(btwIndex).toBeGreaterThanOrEqual(0);
+    expect(initialSlashCommandIndex(aliasRows, "side")).toBe(btwIndex);
   });
 });

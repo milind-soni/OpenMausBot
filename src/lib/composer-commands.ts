@@ -65,6 +65,17 @@ function orderSection(items: readonly ComposerSlashCommand[], query: string): Co
   return matched.sort((a, b) => Number(b.id.toLowerCase() === needle) - Number(a.id.toLowerCase() === needle));
 }
 
+export function initialSlashCommandIndex(candidates: readonly ComposerSlashCommand[], query: string): number {
+  const needle = query.toLowerCase();
+  if (!needle || candidates.length === 0) return 0;
+  const exactId = candidates.findIndex((command) => command.id.toLowerCase() === needle);
+  if (exactId >= 0) return exactId;
+  const exactAlias = candidates.findIndex(
+    (command) => command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.toLowerCase() === needle)),
+  );
+  return exactAlias >= 0 ? exactAlias : 0;
+}
+
 export function assembleComposerSlashCommands(input: AssembleComposerSlashInput): ComposerSlashCommand[] {
   const builtIns: ComposerSlashCommand[] = [];
   if (input.atStart) {

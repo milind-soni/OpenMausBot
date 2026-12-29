@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "@/state/store";
-import { hydrateSessionCommands, sessionCommandsEpoch } from "@/state/session-commands";
+import { hydrateSessionCommands, sessionCommandsEpoch, useSessionCommandsResetGeneration } from "@/state/session-commands";
 import type { SessionSlashCommand } from "../../shared/runtime-events";
 import type { SlashSkill } from "./composer-commands";
 
 interface SkillsResponse {
   skills?: Array<{ name?: unknown; description?: unknown; enabled?: unknown }>;
   sessionCommands?: unknown;
+  sessionCommandsInstanceId?: unknown;
 }
 
 export function enabledSlashSkills(body: SkillsResponse | null | undefined): SlashSkill[] {
@@ -40,17 +41,19 @@ export function sharedSlashSkills(lists: readonly (readonly SlashSkill[])[]): Sl
 
 export function useSlashSkills(botIds: readonly string[], threadId: string, active: boolean, instanceId?: string): SlashSkill[] {
   const key = botIds.join(",");
+  const resetGeneration = useSessionCommandsResetGeneration();
   const [skills, setSkills] = useState<{ key: string; list: SlashSkill[] } | null>(null);
   useEffect(() => {
     if (!key || !active) return;
     let cancelled = false;
     const ids = key.split(",");
-    const epoch = sessionCommandsEpoch(threadId);
+    const epoch = sessionCommandsEpoch(threadId, instanceId);
+    const query = `threadId=${encodeURIComponent(threadId)}${ids.length === 1 && instanceId ? `&instanceId=${encodeURIComponent(instanceId)}` : ""}`;
     Promise.all(ids.map((botId) =>
-      api(`/api/bots/${botId}/skills?threadId=${encodeURIComponent(threadId)}`)
+      api(`/api/bots/${botId}/skills?${query}`)
         .then((body) => {
           const parsed = body as SkillsResponse;
-          if (!cancelled && ids.length === 1 && instanceId) {
+          if (!cancelled && ids.length === 1 && instanceId && parsed?.sessionCommandsInstanceId === instanceId) {
             const sessionCommands = responseSessionCommands(parsed);
             if (sessionCommands !== null) hydrateSessionCommands(threadId, instanceId, sessionCommands, epoch);
           }
@@ -62,6 +65,6 @@ export function useSlashSkills(botIds: readonly string[], threadId: string, acti
       cancelled = true;
       setSkills(null);
     };
-  }, [key, threadId, active, instanceId]);
+  }, [key, threadId, active, instanceId, resetGeneration]);
   return active && skills && skills.key === key ? skills.list : [];
 }

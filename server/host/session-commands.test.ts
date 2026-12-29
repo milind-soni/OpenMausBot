@@ -62,21 +62,37 @@ describe("createSessionCommands", () => {
 
   it("scopes session.exited and empty session.commands by providerInstanceId", () => {
     const tracker = createSessionCommands();
+    const engineACmds: SessionSlashCommand[] = [{ name: "boost", description: "Engine A" }];
     const engineBCmds: SessionSlashCommand[] = [{ name: "review", description: "Engine B" }];
 
     tracker.observe({ ...base("t-1", "engine-b"), type: "session.commands", commands: engineBCmds });
-    // Delayed teardown from engine A must not wipe engine B's commands.
+    // Nonempty update from idle engine A retains both instances without overwriting engine B.
+    tracker.observe({ ...base("t-1", "engine-a"), type: "session.commands", commands: engineACmds });
+    expect(tracker.get("t-1", "engine-b")).toEqual(engineBCmds);
+    expect(tracker.get("t-1", "engine-a")).toEqual(engineACmds);
+
+    // Delayed teardown from engine A clears only engine A and preserves engine B.
     tracker.observe({ ...base("t-1", "engine-a"), type: "session.exited", reason: "switched" });
     tracker.observe({ ...base("t-1", "engine-a"), type: "session.commands", commands: [] });
+    expect(tracker.get("t-1", "engine-a")).toEqual([]);
     expect(tracker.get("t-1", "engine-b")).toEqual(engineBCmds);
 
     // Matching engine B exit clears commands.
     tracker.observe({ ...base("t-1", "engine-b"), type: "session.exited", reason: "idle" });
     expect(tracker.get("t-1", "engine-b")).toEqual([]);
 
-    // Unscoped exit (no providerInstanceId) still clears.
+    // Unscoped exit (no providerInstanceId) clears every instance on that thread.
+    tracker.observe({ ...base("t-1", "engine-a"), type: "session.commands", commands: engineACmds });
     tracker.observe({ ...base("t-1", "engine-b"), type: "session.commands", commands: engineBCmds });
     tracker.observe({ ...base("t-1", null), type: "session.exited", reason: "shutdown" });
+    expect(tracker.get("t-1", "engine-a")).toEqual([]);
+    expect(tracker.get("t-1", "engine-b")).toEqual([]);
+
+    // clear(threadId) clears every instance on that thread.
+    tracker.observe({ ...base("t-1", "engine-a"), type: "session.commands", commands: engineACmds });
+    tracker.observe({ ...base("t-1", "engine-b"), type: "session.commands", commands: engineBCmds });
+    tracker.clear("t-1");
+    expect(tracker.get("t-1", "engine-a")).toEqual([]);
     expect(tracker.get("t-1", "engine-b")).toEqual([]);
   });
 
@@ -130,7 +146,10 @@ describe("GET /api/bots/:botId/skills sessionCommands hydration", () => {
       readBotSkillFile: () => null,
       toggleWorkspaceSkill: () => null,
       stagedSkillListing: (staged) => staged,
-      sessionCommands: (_botId, threadId) => tracker.get(threadId, instanceId),
+      sessionCommands: (_botId, threadId, askedInstanceId) => {
+        const resolved = askedInstanceId || instanceId;
+        return { instanceId: resolved, commands: tracker.get(threadId, resolved) };
+      },
       team: false,
     })];
     const server = createServer(async (req, res) => {
@@ -143,25 +162,39 @@ describe("GET /api/bots/:botId/skills sessionCommands hydration", () => {
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
 
-  it("returns sessionCommands only for an owned threadId matching the bot's active instance", async () => {
+  it("returns sessionCommands only for an owned threadId matching the requested or active instance", async () => {
     const tracker = createSessionCommands();
     const cmds: SessionSlashCommand[] = [{ name: "boost", description: "Deep mode", input: { hint: "task" } }];
+    const claudeCmds: SessionSlashCommand[] = [{ name: "review", description: "Code review" }];
     tracker.observe({ ...base("sub-thread", "ag-1"), type: "session.commands", commands: cmds });
     tracker.observe({ ...base("other-bot-thread", "ag-1"), type: "session.commands", commands: cmds });
 
     const baseUrl = await serve(tracker, "ag-1");
 
-    const owned = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=sub-thread`)).json() as { sessionCommands?: SessionSlashCommand[] };
+    const owned = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=sub-thread`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
     expect(owned.sessionCommands).toEqual(cmds);
+    expect(owned.sessionCommandsInstanceId).toBe("ag-1");
 
-    const noThread = await (await fetch(`${baseUrl}/api/bots/bot-1/skills`)).json() as { sessionCommands?: SessionSlashCommand[] };
+    const requestedOther = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=sub-thread&instanceId=claude-1`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
+    expect(requestedOther.sessionCommands).toEqual([]);
+    expect(requestedOther.sessionCommandsInstanceId).toBe("claude-1");
+
+    tracker.observe({ ...base("sub-thread", "claude-1"), type: "session.commands", commands: claudeCmds });
+    const requestedClaude = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=sub-thread&instanceId=claude-1`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
+    expect(requestedClaude.sessionCommands).toEqual(claudeCmds);
+    expect(requestedClaude.sessionCommandsInstanceId).toBe("claude-1");
+
+    const noThread = await (await fetch(`${baseUrl}/api/bots/bot-1/skills`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
     expect(noThread.sessionCommands).toBeUndefined();
+    expect(noThread.sessionCommandsInstanceId).toBeUndefined();
 
-    const foreignThread = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=other-bot-thread`)).json() as { sessionCommands?: SessionSlashCommand[] };
+    const foreignThread = await (await fetch(`${baseUrl}/api/bots/bot-1/skills?threadId=other-bot-thread&instanceId=ag-1`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
     expect(foreignThread.sessionCommands).toBeUndefined();
+    expect(foreignThread.sessionCommandsInstanceId).toBeUndefined();
 
-    const switchedUrl = await serve(tracker, "claude-1");
-    const switched = await (await fetch(`${switchedUrl}/api/bots/bot-1/skills?threadId=sub-thread`)).json() as { sessionCommands?: SessionSlashCommand[] };
+    const switchedUrl = await serve(tracker, "other-empty");
+    const switched = await (await fetch(`${switchedUrl}/api/bots/bot-1/skills?threadId=sub-thread`)).json() as { sessionCommands?: SessionSlashCommand[]; sessionCommandsInstanceId?: string };
     expect(switched.sessionCommands).toEqual([]);
+    expect(switched.sessionCommandsInstanceId).toBe("other-empty");
   });
 });

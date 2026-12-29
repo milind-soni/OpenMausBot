@@ -104,6 +104,7 @@ import {
   assembleComposerSlashCommands,
   composerSlashTrigger,
   goalTextFromComposer,
+  initialSlashCommandIndex,
   builtInCommandText, scheduleTextFromComposer, sideQuestionFromComposer,
   replaceComposerSlashTrigger,
   type ComposerSlashCommand,
@@ -254,7 +255,7 @@ export function Composer({
   const shellRef = useRef<HTMLDivElement>(null); const composerFocus = useComposerFocusHandlers(threadId);
   const tall = useTallPill(shellRef, simpleDock);
   const multiline = simpleDock && (tall || text.includes("\n"));
-  const [highlight, setHighlight] = useState(0);
+  const [manualHighlight, setManualHighlight] = useState<{ token: string; index: number } | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -357,15 +358,13 @@ export function Composer({
   const commandMotion = useMenuMotion(commandPickerOpen);
   const mentionMotion = useMenuMotion(mentionPickerOpen || unmatched !== null);
 
-  useEffect(
-    () => setHighlight(0),
-    [mention?.start, mention?.query, slash?.start, slash?.query],
-  );
-
-  useEffect(() => {
-    if (!commandPickerOpen) return;
-    setHighlight((current) => Math.min(current, commandCandidates.length - 1));
-  }, [commandCandidates.length, commandPickerOpen]);
+  const pickerToken = commandPickerOpen ? `slash:${slash?.start ?? -1}:${slash?.query ?? ""}` : mentionPickerOpen ? `mention:${mention?.start ?? -1}:${mention?.query ?? ""}` : "";
+  const defaultHighlight = commandPickerOpen ? initialSlashCommandIndex(commandCandidates, slash?.query ?? "") : 0;
+  const activeCount = commandPickerOpen ? commandCandidates.length : candidates.length;
+  const highlight = activeCount > 0 ? Math.min(manualHighlight?.token === pickerToken ? manualHighlight.index : defaultHighlight, activeCount - 1) : 0;
+  const moveHighlight = (index: number) => setManualHighlight({ token: pickerToken, index });
+  const stepHighlight = (delta: number, count: number) => setManualHighlight((current) => ({ token: pickerToken, index: ((current?.token === pickerToken ? Math.min(current.index, count - 1) : defaultHighlight) + delta + count) % count }));
+  useEffect(() => setManualHighlight(null), [pickerToken]);
 
   useEffect(() => {
     if (!commandPickerOpen) return;
@@ -726,8 +725,8 @@ export function Composer({
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           sessionLabel={state.instances.find((instance) => instance.instanceId === botInstanceId)?.displayName}
-          onPick={pickCommand} onHighlight={setHighlight} />{chatPick.menu}
-        <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={setHighlight} />
+          onPick={pickCommand} onHighlight={moveHighlight} />{chatPick.menu}
+        <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={moveHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
             {approval.message.card?.moveAsk ? <MoveAskPanel key={approval.requestId} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
@@ -841,10 +840,7 @@ export function Composer({
             if (commandPickerOpen && !submitsFork && !submitsThreadCommand) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                const delta = e.key === "ArrowDown" ? 1 : -1;
-                setHighlight((current) =>
-                  (current + delta + commandCandidates.length) % commandCandidates.length,
-                );
+                stepHighlight(e.key === "ArrowDown" ? 1 : -1, commandCandidates.length);
                 return;
               }
               if (e.key === "Enter" || e.key === "Tab") {
@@ -861,8 +857,7 @@ export function Composer({
             if (mentionPickerOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                const delta = e.key === "ArrowDown" ? 1 : -1;
-                setHighlight((h) => (h + delta + candidates.length) % candidates.length);
+                stepHighlight(e.key === "ArrowDown" ? 1 : -1, candidates.length);
                 return;
               }
               if (e.key === "Enter" || e.key === "Tab") {
