@@ -46,6 +46,7 @@ export const GrokDriver: ProviderDriver<GrokConfig> = {
       apiKey,
       apiUrl: config.url,
       tools: config.tools,
+      nudgeAnnouncedAction: "concrete",
       computerUse: true,
       imageInput: (model) => model.startsWith("grok-4"),
       models: () => MODELS,
