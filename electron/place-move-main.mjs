@@ -130,9 +130,10 @@ export function moveFacts({ bot, instances, there, folder }) {
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
  * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
  * `publish()`: the moves changed, for the page. `blocked()`: every bot of this computer is moving, or has moved, to one
- * home: no bot moves alone then, and one on its way that has not reached its switch stops.
+ * home: no bot moves alone then, and one on its way that has not reached its switch stops. `more()`: what else the page
+ * is told with the places (one-home-main.mjs: My Cloud as a place, and the cards bots put up to move).
  */
-export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, now = Date.now, log = () => {},
+export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, more = () => ({}), now = Date.now, log = () => {},
   left = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
   let self = null, selfAsking = null;
@@ -267,12 +268,12 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   async function targets() {
     await readSelf();
     const here = self ? { here: { name: self.name } } : {};
-    if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), ...here };
+    if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), more: more(), ...here };
     const listed = (ownPlaces()?.places() ?? []).filter((place) => !place.off);
     const places = await Promise.all(listed.map(async (place) => ({ key: place.key, kind: place.kind, name: place.name, state: place.state === "ready" ? await takesBots(place.key) : "offline" })));
     // My Cloud is asked only when a move begins: each ask of it costs one of the Admin's codes.
     const sources = [...places, ...(cloud() ? [{ key: CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: "ready" }] : [])];
-    return { on: true, places, sources, moves: moves.views(), ...here };
+    return { on: true, places, sources, moves: moves.views(), more: more(), ...here };
   }
 
   /** The place this computer's own line says the bot lives on, as a place a move reads; null when it can't be named now. */
@@ -330,7 +331,9 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     ]);
     return { ...moveFacts({ bot, instances, there, folder: shownFolder(changes?.facts?.folder ?? null, homedir()) }), to: { key: place.key, name: place.name } };
   }));
-  ipcMain.handle("place-move:start", localPage("place-move:start", async (botId, key) => {
+  /** The engine writes a move down before its first wait, so one it refuses is said to whoever started it. */
+  const launch = (input) => { moves.start(input)?.catch?.((error) => log(`place move: ${error?.message ?? error}`)); return { started: true }; };
+  async function begin(botId, key) {
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
     await readSelf();
     const bot = ID.test(String(botId)) ? await botHere(String(botId)) : null;
@@ -344,9 +347,9 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     if (bot.chiefOfStaff) throw new Error(t("native.placeMove.refused.chief", { bot: bot.name, place: place.name }));
     const takesIt = await takesBots(key);
     if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? "native.placeMove.refused.shared" : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", { bot: bot.name, place: place.name }));
-    void Promise.resolve().then(() => moves.start({ bot: { id: bot.id, name: bot.name }, key: place.key })).catch((error) => log(`place move: ${error?.message ?? error}`));
-    return { started: true };
-  }));
+    return launch({ bot: { id: bot.id, name: bot.name }, key: place.key });
+  }
+  ipcMain.handle("place-move:start", localPage("place-move:start", begin));
   /** Brings a bot back to this computer from the place this computer's own line says it lives on. The Chief of Staff
    * and that place's own default bot are refused by the move itself, which reads the bot there. */
   async function startBack(line) {
@@ -359,8 +362,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       const takesIt = await takesBots(from);
       if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? "native.placeMove.back.shared" : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", names));
     }
-    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key: COMPUTER, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
-    return { started: true };
+    return launch({ bot: { id: line.id, name: line.name }, key: COMPUTER, from });
   }
   /** Carries a bot from the place this computer's own line says it lives on to another place of the person's own: this
    * computer reads it there and writes it where it goes, and keeps none of it. */
@@ -379,8 +381,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const [going, found] = await Promise.all([goesTo(key), livesOn(line)]);
     if (!going) throw new Error(t("native.placeMove.unreachable", names));
     if (!found) throw new Error(t("native.placeMove.unreachable", { ...names, place: names.from }));
-    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
-    return { started: true };
+    return launch({ bot: { id: line.id, name: line.name }, key, from });
   }
   ipcMain.handle("place-move:cancel", localPage("place-move:cancel", (botId) => ({ cancelled: moves.cancel(String(botId)), moves: moves.views() })));
   ipcMain.handle("place-move:retry", localPage("place-move:retry", () => { void moves.retry(); return { moves: moves.views() }; }));
@@ -397,6 +398,17 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     sweep,
     moving: () => moves.moving(),
     views: () => moves.views(),
+    /** Starts what "Move to" starts, for a bot of this computer or of a line here; it throws the sentence that says why not. */
+    begin,
+    /** Where the bot lives by this computer's own line for it: "computer", another place's key, or null when this
+     * computer's server didn't say or the bot is no longer one of its own places'. */
+    livesOn: async (botId) => { const bot = await botHere(botId).catch(() => null); return !bot ? null : !bot.movedTo || (bot.movedTo.state !== "moved" && bot.movedTo.back !== true) ? COMPUTER : livesOnKey(bot); },
+    /** A place by its key with its owner's session, for a word about a move; null while it can't be reached. */
+    async open(key) {
+      await readSelf();
+      const place = await goesTo(key);
+      return place ? { name: place.name, session: await place.session().finally(() => { if (key === CLOUD) settleSoon(); }) } : null;
+    },
     start: (input) => moves.start(input),
     cancel: (botId) => moves.cancel(botId),
     targets,

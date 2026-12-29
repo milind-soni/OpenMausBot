@@ -75,4 +75,6 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   lastInput(): number;
   teamMove: ReturnType<typeof installTeamMove>;
   placeMove: ReturnType<typeof import("./place-move-main.mjs").installPlaceMove>;
+  /** The cards bots put up to move, and the moves a person's yes on one starts. */
+  asks: ReturnType<typeof import("./move-asks-main.mjs").createMoveAsks>;
 };

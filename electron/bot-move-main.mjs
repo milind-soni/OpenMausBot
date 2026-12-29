@@ -222,6 +222,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const failed = shown ? moves().find((entry) => entry.bot.id === shown.bot.id)?.commandsError : undefined;
       return shown && typeof failed === "string" ? { ...shown, commandsError: failed } : shown;
     },
+    /** The move this bot is on, null when it is on none; `stopped`: it goes on only when the person starts it again. */
+    of(botId) {
+      const move = moves().findLast((entry) => entry.phase !== "done" && list(entry.bots).some((bot) => bot.id === botId));
+      return move ? { phase: move.phase, failing: move.failing === true, stopped: move.stopped === true, ...(typeof move.error === "string" ? { error: move.error } : {}) } : null;
+    },
     seen: () => engine.seen(),
     retry: () => engine.retry(),
     /** The bots on their way now, by id. */
