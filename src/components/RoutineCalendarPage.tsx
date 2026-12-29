@@ -1274,7 +1274,7 @@ export function EventDetails({
   const recentRuns = routineId
     ? state.routineRuns.filter((candidate) => candidate.routineId === routineId)
       .sort((left, right) => routineRunTime(right) - routineRunTime(left))
-      .slice(0, 3)
+      .slice(0, 4) // Weekly results needs four reviewed cycles.
     : [];
   const runOn = run?.runOn ?? routine?.runOn;
   const runsOn = routineRunsOn({ roomGoal: isRoomTarget, runOn, computer: primary?.computer, kept: (run ?? routine)?.computer, cloudHome: state.config?.cloudHome === true });
