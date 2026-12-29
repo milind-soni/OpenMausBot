@@ -94,6 +94,12 @@ part wins for those screens (`src/components/team/`).
 - **A new thing starts in a menu or in the bot's settings,** and only when a
   team needs it most weeks; anything rarer stays in Advanced. Never a new button
   at rest, and no banner, card, tip or welcome page over a chat.
+- **A group chat is a feed of posts.** Each is a card: writer and time, a title
+  only where it says more than the post's own words, the words, the last reply
+  under a line, then the reply count and the bot at work. The whole card opens
+  the post beside the feed; its menu waits for hover, focus or a right-click.
+  The column is 45rem, as wide as its composer. Chats with one bot or one person
+  keep their bubbles.
 - **One dialog, one question** (`Sheet`): a centred title and at most one
   action. Choices that can be taken back save as they are made, with Done to
   close.
