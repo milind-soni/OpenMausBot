@@ -13683,6 +13683,8 @@
   "placeMove.confirm.homeComputer": "只有那台电脑开着时，{bot} 才能在那里工作。",
   "moveAsk.where": "要把 {bot} 移到哪里？",
   "moveAsk.onComputer": "要移动 {bot}，请在电脑上的应用里打开此聊天。",
+  "moveAsk.stays": "只有你的电脑开着时，{bot} 才能工作",
+  "moveAsk.staysOpen": "要回答，请在电脑上的应用里打开此聊天。",
   "moveAsk.onPhone": "{bot} 回答完后就会开始。移动完成前请让电脑保持唤醒。",
   "moveAsk.then": "到那里后继续：{note}",
   "moveAsk.overtaken": "未移动，因为你写了新消息。",

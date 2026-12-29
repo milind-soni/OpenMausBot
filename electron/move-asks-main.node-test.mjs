@@ -65,7 +65,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         if (killAt?.(value)) { dead = true; killAt = null; throw new Error("killed"); }
         journal = structuredClone(value);
       } },
-      livesOn: async () => w.lives, open: async (key) => (w.down.has(key) ? null : { name: key, environmentId: `env-${key}`, session: session(key) }), places: async () => [HERE, CLOUD, VPS],
+      livesOn: async () => w.lives, open: async (key) => (w.down.has(key) ? null : { name: key, environmentId: `env-${key}`, session: session(key) }), places: async () => w.places ?? [HERE, CLOUD, VPS], sold: () => w.sold === true,
       begin: async (_botId, key) => {
         if (w.engine === "silent") throw new TypeError("fetch failed");
         if (w.engine === "refuses") throw new Error("Hetzner has other people on it, so bots don't move there.");
@@ -223,6 +223,17 @@ test("a phone's yes is taken up, and a phone learns where a card would go", asyn
   await w.asks.kick();
   await w.settle();
   assert.equal(w.begun, 1);
+});
+
+test("a card that only offers a My Cloud is never given a place: it is over once there is one, or another place of theirs", async () => {
+  for (const [change, over] of [[{}, false], [{ places: [HERE] }, false], [{ sold: true }, true], [{ places: [HERE, CLOUD] }, true], [{ places: [HERE, { ...CLOUD, state: "setup" }, { ...VPS, state: "offline" }] }, true]]) {
+    const w = Object.assign(world(), { places: [HERE, { ...CLOUD, state: "setup" }] }, change);
+    Object.assign(w.cards.computer, { offer: true, stays: true });
+    delete w.cards.computer.place;
+    await w.asks.kick();
+    assert.equal(w.cards.computer.state !== "asking", over, JSON.stringify(change));
+    assert.equal(w.cards.computer.place, undefined);
+  }
 });
 
 test("a card confirmed on another computer, its own words for itself included, is never taken up here", async () => {

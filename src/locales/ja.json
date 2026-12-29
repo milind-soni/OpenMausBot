@@ -14094,6 +14094,8 @@
   "placeMove.confirm.homeComputer": "{bot} がそこで働くのは、そのコンピューターの電源が入っている間だけです。",
   "moveAsk.where": "{bot} をどこに移しますか？",
   "moveAsk.onComputer": "{bot} を移すには、コンピューターのアプリでこのチャットを開いてください。",
+  "moveAsk.stays": "{bot} が働くのは、コンピューターの電源が入っている間だけです",
+  "moveAsk.staysOpen": "答えるには、コンピューターのアプリでこのチャットを開いてください。",
   "moveAsk.onPhone": "{bot} の返信が終わると始まります。移動が終わるまでコンピューターをスリープさせないでください。",
   "moveAsk.then": "移動先で続けること: {note}",
   "moveAsk.overtaken": "新しいメッセージを書いたため、移動しませんでした。",

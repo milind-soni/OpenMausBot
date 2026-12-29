@@ -14878,6 +14878,8 @@
   "placeMove.confirm.homeComputer": "{bot} bekerja di sana hanya saat komputer itu menyala.",
   "moveAsk.where": "{bot} pindah ke mana?",
   "moveAsk.onComputer": "Untuk memindahkan {bot}, buka obrolan ini di aplikasi pada komputer Anda.",
+  "moveAsk.stays": "{bot} bekerja hanya saat komputer Anda menyala",
+  "moveAsk.staysOpen": "Untuk menjawab, buka obrolan ini di aplikasi pada komputer Anda.",
   "moveAsk.onPhone": "Dimulai setelah {bot} selesai menjawab. Biarkan komputer Anda menyala sampai pemindahan selesai.",
   "moveAsk.then": "Melanjutkan di sana dengan: {note}",
   "moveAsk.overtaken": "Tidak dipindahkan karena Anda menulis pesan baru.",

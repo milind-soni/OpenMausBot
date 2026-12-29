@@ -38,6 +38,7 @@ export function parseMoveAsks(value) {
  *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string): Promise<unknown>,
+ *   sold?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
  *   changed?(): void,
@@ -49,9 +50,9 @@ export function parseMoveAsks(value) {
  * }} deps `livesOn`: the key of the place the bot lives on, null when nobody could say. `open`: a place with its owner's
  * session. `places`: this computer and every other place of the person's own, as the card lists them. `begin` starts the move and
  * throws the sentence that refuses it. `moving`: the move the bot is on and where to; `refused`, it stopped for good.
- * `letGo`: a refused move is closed. `changed`: the page asks again.
+ * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `letGo`: a refused move is closed. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, sold = () => false, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -186,7 +187,11 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
     for (const card of list(answer.body?.asks)) {
       if (!record(card) || !ID.test(card.id ?? "") || !ID.test(card.botId ?? "") || !record(card.ask) || entryOf(card.id) || closed) continue;
       const { state, place } = card.ask;
-      if (state === "asking" && !place) {
+      if (state === "asking" && card.ask.stays === true) {
+        // It only offers a My Cloud: over once there is one, or another place of theirs.
+        const over = sold() || (targets ??= (await places()).filter((target) => target.key !== "computer")).some((target) => target.state !== "setup");
+        if (over) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "cancel" });
+      } else if (state === "asking" && !place) {
         targets ??= (await places()).filter((target) => target.key !== "computer");
         await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "suggest", places: targets });
       } else if ((state === "waiting" || state === "moving") && card.ask.phone === true && card.ask.by === here.environmentId && record(place) && KEY.test(place.key ?? "") && place.key !== "computer") {

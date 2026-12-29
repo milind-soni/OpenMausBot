@@ -7860,6 +7860,8 @@
   "placeMove.confirm.homeComputer": "{bot} chỉ làm việc ở đó khi máy tính đó đang bật.",
   "moveAsk.where": "Chuyển {bot} đến đâu?",
   "moveAsk.onComputer": "Để chuyển {bot}, hãy mở cuộc trò chuyện này trong ứng dụng trên máy tính.",
+  "moveAsk.stays": "{bot} chỉ làm việc khi máy tính của bạn đang bật",
+  "moveAsk.staysOpen": "Để trả lời, hãy mở cuộc trò chuyện này trong ứng dụng trên máy tính.",
   "moveAsk.onPhone": "Bắt đầu khi {bot} trả lời xong. Hãy giữ máy tính thức cho đến khi chuyển xong.",
   "moveAsk.then": "Tiếp tục ở đó với: {note}",
   "moveAsk.overtaken": "Chưa chuyển vì bạn đã viết tin nhắn mới.",

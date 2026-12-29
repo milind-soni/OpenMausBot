@@ -25,14 +25,14 @@ function fixture() {
   const say = (text: string, over: Partial<Message> = {}) => store.appendMessage(threadId, { role: "user", kind: "text", text, ...over } as Parameters<Store["appendMessage"]>[1]);
   const line = say("I'm getting on a plane, keep going without my laptop");
   const world = {
-    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false, promotions: true, known: true, now: Date.now(),
+    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false, promotions: true, known: true, now: Date.now(), desktop: false,
     request: { messageId: line.id, generations: new Set(["g1"]), personLine: true } as ReturnType<MoveAsksDeps["request"]>,
   };
   const started: Array<{ text: string; opts: unknown }> = [], told = vi.fn(() => true);
   let fails: Error | null = null;
   const deps: MoveAsksDeps = {
     store, active: () => world.active, request: () => world.request, fromPerson: () => world.fromPerson, ownersLine: () => world.owners, moves: () => world.moves,
-    busy: () => world.busy, queued: () => world.queued, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, promotions: () => world.promotions, self: LAPTOP, known: () => world.known, now: () => world.now, log: () => {},
+    busy: () => world.busy, queued: () => world.queued, get desktop() { return world.desktop; }, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, promotions: () => world.promotions, self: LAPTOP, known: () => world.known, now: () => world.now, log: () => {},
     continueRequest: async (_bot, text, opts) => { if (fails) throw fails; started.push({ text, opts }); },
   };
   let asks = createMoveAsks(deps);
@@ -125,6 +125,96 @@ describe("someone with no My Cloud yet", () => {
     f.world.now += 2 * 24 * 60 * 60_000;
     f.raiseWith([SETUP]);
     expect(f.card(), "rested").toHaveLength(5);
+  });
+});
+
+describe("MausBot and a Chief of Staff, which go nowhere by themselves", () => {
+  beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+  const SETUP: MovePlace = { ...CLOUD, state: "setup" }, BOX: MovePlace = { key: "s11111111", kind: "own-server", name: "hetzner-1", state: "offline" };
+  const helper = (patch: Record<string, unknown> = { defaultBot: {} }) => { const f = fixture(); f.world.desktop = true; f.store.patchBot(f.bot.id, patch as never); return f; };
+
+  it.each([["the MausBot", { defaultBot: {} }], ["a Chief of Staff", { chiefOfStaff: true }]])("%s offers a My Cloud to someone with no place of theirs, and promises no move", (_who, patch) => {
+    const f = helper(patch);
+    expect(f.asks.offered(f.bot.id)).toBe("offer");
+    const said = f.raiseWith([SETUP], {});
+    expect(said).toMatchObject({ status: 200, body: { text: expect.stringContaining("It moves nothing") } });
+    expect(f.ask()).toEqual({ state: "asking", note: "", offer: true, stays: true });
+    expect(f.card()[0]!.card, "a phone is not offered it").toMatchObject({ title: "Scout works only while your computer is on", subtitle: "To answer, open this chat in the app on your computer.", options: ["Cancel"] });
+    expect(f.raiseWith([SETUP], {}).body, "called twice").toEqual(said.body);
+    expect(f.card()).toHaveLength(1);
+  });
+
+  it("no card with a My Cloud or another place of theirs, promotional messages off, or no word from the app; only what works is named", () => {
+    const f = helper();
+    const none = (places: MovePlace[] | null) => { const said = f.raiseWith(places, {}); expect(said.status).toBe(200); expect(f.card()).toEqual([]); return String(said.body.text); };
+    const alone = none([{ ...CLOUD, state: "ready" }]);
+    expect(alone).toContain("My Cloud has a MausBot of its own that they can ask there");
+    expect(alone, "no other bot could move").not.toContain("Move to");
+    f.store.createBot({ name: "Rover" });
+    expect(none([{ ...CLOUD, state: "ready" }])).toContain("right-click a bot's name in the sidebar and choose Move to, or that My Cloud has");
+    expect(none([{ ...CLOUD, state: "ready" }, { ...BOX, state: "ready" }])).toContain("My Cloud and hetzner-1 each have a MausBot of its own");
+    f.world.promotions = false;
+    const nothing = none([SETUP]);
+    f.world.promotions = true;
+    // One that can't take a bot now is still a place of theirs, and nothing about it works today.
+    for (const places of [null, [], [BOX], [SETUP, BOX]]) expect(none(places)).toBe(nothing);
+    expect(nothing).not.toMatch(/Cloud|Move to|MausBot of/u);
+  });
+
+  it("after Not now it rests two weeks with every other offer, unless the person names the cloud", () => {
+    const f = helper();
+    f.raiseWith([SETUP], {});
+    f.answer("deny");
+    expect(f.ask().state).toBe("declined");
+    expect(f.card()[0]!.card).toMatchObject({ title: "Not now", options: [] });
+    expect(f.raiseWith([SETUP], {}).body.text).toContain("already answered");
+    const again = (text: string) => { f.world.request = { ...f.world.request!, messageId: f.say(text).id }; };
+    again("I'm off now, keep going");
+    f.world.now += 13 * 24 * 60 * 60_000;
+    expect(f.raiseWith([SETUP], {}).body.text).toContain("Don't bring up MausBot Cloud");
+    expect(f.card()).toHaveLength(1);
+    again("Then move to the cloud");
+    f.raiseWith([SETUP], {});
+    expect(f.card()).toHaveLength(2);
+    f.answer("deny");
+    again("I'm off again");
+    f.world.now += 15 * 24 * 60 * 60_000;
+    f.raiseWith([SETUP], {});
+    expect(f.card()).toHaveLength(3);
+  });
+
+  it("the card never becomes a move, whoever says yes, and is over once the app says so", async () => {
+    const f = helper();
+    f.raiseWith([SETUP], {});
+    await f.act({ act: "suggest", places: [{ ...CLOUD, state: "ready" }] });
+    expect(f.ask()).not.toHaveProperty("place");
+    expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).status).toBe(409);
+    for (const auth of [PHONE, PAGE, OWNER]) expect(f.refusal(auth, "allow")).toContain("Confirm it in the app");
+    f.answer("allow");
+    expect(f.ask().state).toBe("asking");
+    expect((await f.act({ act: "cancel" })).body.ask.state).toBe("ended");
+    expect(f.card()[0]!.card).toMatchObject({ title: "No longer needed", options: [], dismissed: true });
+  });
+
+  it("the person's next message ends it", async () => {
+    const f = helper();
+    f.raiseWith([SETUP], {});
+    f.say("Never mind, add the chart first");
+    await settled();
+    expect(f.ask().state).toBe("ended");
+  });
+
+  it("only the person's own message brings it up, and only on their computer", () => {
+    for (const change of [{ owners: false }, { fromPerson: false }]) {
+      const f = helper();
+      Object.assign(f.world, change);
+      expect(f.raiseWith([SETUP], {}).status).toBe(403);
+      expect(f.card()).toEqual([]);
+    }
+    const f = helper();
+    f.world.desktop = false;
+    expect(f.asks.offered(f.bot.id)).toBe(false);
+    expect(f.raiseWith([SETUP], {}).status).toBe(403);
   });
 });
 

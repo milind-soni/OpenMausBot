@@ -2,7 +2,7 @@
 // things that change most, Move or Not now), then a line in the chat that follows the move to its end. Move goes to main
 // (electron/move-asks-main.mjs), on this computer's page only: any other page or a browser says to open the chat there.
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRightLeft, Check, Loader2, X } from "lucide-react";
+import { ArrowRightLeft, Check, Loader2, Monitor, X } from "lucide-react";
 import { cloudOfferView } from "@/lib/cloud-offer-popup";
 import { rememberCloudPopupHere } from "@/lib/cloud-popup";
 import { ipcErrorText } from "@/lib/cloud-send";
@@ -76,7 +76,9 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const plan = useCloudPlan(), offered = useCloudOffered(plan), promotions = useStoreSelector((state) => promotionsEnabled(state.config));
   // Bought already: nothing is sold, and the card waits with them until My Cloud is there.
   const bought = plan?.view.kind === "paid" || plan?.view.kind === "purchase";
-  const places = (onComputer && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => one.state !== "setup" || bought || offered || (ask.offer === true && promotions));
+  // A bot that goes nowhere: this computer's own page offers a My Cloud, and nothing else is ever on its card.
+  const stays = ask.stays === true, sells = !stays || at.from === HERE, over = stays && at.from === MY_CLOUD;
+  const places = (onComputer && sells && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => !stays || one.state === "setup").filter((one) => one.state !== "setup" || bought || offered || (ask.offer === true && promotions));
   const [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -87,7 +89,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   // No My Cloud yet: the card offers one, and moves nothing until it is there.
   const setup = place?.state === "setup", offer = setup && !bought;
   const facts = useFacts(at.id, at.from, place, name);
-  const listed = places.length > 0 && (open || !place);
+  const listed = !stays && places.length > 0 && (open || !place);
   const why = error ?? ask.error ?? null;
   const deny = () => {
     setBusy(true);
@@ -104,13 +106,13 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
       .finally(() => setBusy(false));
   };
   // Elsewhere there is nothing to choose: the app on the person's computer has the places.
-  const only = !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
-  const lines = only ? [only] : [...facts, ...(offer ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : setup ? [t("homeScreen.setup")] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
+  const only = stays ? (over || (onComputer && sells) ? null : t("moveAsk.staysOpen")) : !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
+  const lines = only ? [only] : [...facts, ...(offer ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : setup ? (stays ? [] : [t("homeScreen.setup")]) : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
   return (
     <div role="region" aria-label={t("approval.aria.pending")} data-ask-card="move" data-look="approval-card" data-shell="kicker" data-move-ask={place?.key ?? ""} className="px-4 pb-4 pt-3.5">
       <div className="flex min-w-0 items-start gap-2">
-        <span aria-hidden="true" className="flex h-[22px] shrink-0 items-center text-ink-secondary">{place ? <PlaceIcon place={place} /> : <ArrowRightLeft size={16} />}</span>
-        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{offer ? t("cloudOffer.title") : moveAskTitle(name, onComputer ? place : ask.place)}</h3>
+        <span aria-hidden="true" className="flex h-[22px] shrink-0 items-center text-ink-secondary">{place ? <PlaceIcon place={place} /> : stays ? <Monitor size={16} /> : <ArrowRightLeft size={16} />}</span>
+        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{offer ? t("cloudOffer.title") : stays ? t(over ? "computerAsk.state.ended" : setup ? "homeScreen.setup" : "moveAsk.stays", { bot: name }) : moveAskTitle(name, onComputer ? place : ask.place)}</h3>
         {place && places.length > 1 && !open && <button type="button" data-move-ask-change="" disabled={busy} onClick={() => setOpen(true)} className={cn(ASK_QUIET_BUTTON, "my-0 -me-2")}>{t("livesOn.change")}</button>}
       </div>
       {listed && <div role="menu" aria-label={t("placeMove.moveTo")} data-move-ask-places="" className="mt-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
@@ -118,7 +120,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
           checked={candidate.key === place?.key} disabled={busy || (candidate.state !== "ready" && candidate.state !== "setup")} data={{ "data-move-ask-place": candidate.key, "data-place-move-state": candidate.state }}
           onClick={() => { setPicked(candidate.key); setOpen(false); setError(null); }} />)}
       </div>}
-      {!offer && <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>}
+      {!offer && !stays && <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>}
       {lines.map((line) => <p key={line} dir="auto" data-move-ask-line="" className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{line}</p>)}
       {why && <AskError className="mt-2">{why}</AskError>}
       <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">

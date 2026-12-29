@@ -14761,6 +14761,8 @@
   "placeMove.confirm.homeComputer": "{bot} trabalha lá só enquanto aquele computador estiver ligado.",
   "moveAsk.where": "Para onde {bot} deve ir?",
   "moveAsk.onComputer": "Para mover {bot}, abra esta conversa no app do seu computador.",
+  "moveAsk.stays": "{bot} trabalha só enquanto seu computador estiver ligado",
+  "moveAsk.staysOpen": "Para responder, abra esta conversa no app do seu computador.",
   "moveAsk.onPhone": "Começa quando {bot} terminar de responder. Mantenha o computador acordado até a mudança terminar.",
   "moveAsk.then": "Continua lá com: {note}",
   "moveAsk.overtaken": "Não foi movido, porque você escreveu uma nova mensagem.",

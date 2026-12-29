@@ -14225,6 +14225,8 @@
   "placeMove.confirm.homeComputer": "{bot} orada yalnızca o bilgisayar açıkken çalışır.",
   "moveAsk.where": "{bot} nereye taşınsın?",
   "moveAsk.onComputer": "{bot} taşınsın diye bu sohbeti bilgisayarındaki uygulamada aç.",
+  "moveAsk.stays": "{bot} yalnızca bilgisayarın açıkken çalışır",
+  "moveAsk.staysOpen": "Yanıtlamak için bu sohbeti bilgisayarındaki uygulamada aç.",
   "moveAsk.onPhone": "{bot} yanıtını bitirince başlar. Taşıma bitene kadar bilgisayarını uyanık tut.",
   "moveAsk.then": "Orada şununla devam eder: {note}",
   "moveAsk.overtaken": "Yeni bir mesaj yazdığın için taşınmadı.",

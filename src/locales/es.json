@@ -8200,6 +8200,8 @@
   "placeMove.confirm.homeComputer": "{bot} trabaja allí solo mientras ese equipo esté encendido.",
   "moveAsk.where": "¿Adónde debe moverse {bot}?",
   "moveAsk.onComputer": "Para mover a {bot}, abre este chat en la app de tu ordenador.",
+  "moveAsk.stays": "{bot} trabaja solo mientras tu ordenador esté encendido",
+  "moveAsk.staysOpen": "Para responder, abre este chat en la app de tu ordenador.",
   "moveAsk.onPhone": "Empieza cuando {bot} termine de responder. Mantén tu ordenador despierto hasta que acabe la mudanza.",
   "moveAsk.then": "Sigue allí con: {note}",
   "moveAsk.overtaken": "No se ha movido porque escribiste un mensaje nuevo.",

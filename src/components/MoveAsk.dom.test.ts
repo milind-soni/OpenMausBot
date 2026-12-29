@@ -160,6 +160,49 @@ it("a card raised as an offer never ends up with nothing to press: no price wher
   expect(q("[data-move-ask-action=setup]")).toBeNull();
 });
 
+const STAYS = { offer: true, stays: true, note: "" } as const;
+it("MausBot's own card is the same offer, and never a move: not once bought, and not once My Cloud is there", async () => {
+  selling({ offer: OFFER });
+  await panel(STAYS);
+  expect(q("[data-approval-title]")!.textContent).toBe("Keep your bots working with MausBot Cloud");
+  expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep", "Plans from $15 a month"]);
+  expect(texts("[data-move-ask-action]")).toEqual(["Not now", "Get MausBot Cloud"]);
+  selling({ offer: OFFER, account: { ...FREE, entitlement: { plan: "pro", status: "active", tier: "pro" }, machine: { status: "provisioning" } } });
+  await panel(STAYS);
+  expect(q("[data-approval-title]")!.textContent).toBe("Setting up My Cloud…");
+  expect(texts("[data-move-ask-action]")).toEqual(["Not now", "MausBot Cloud settings"]);
+  for (const state of [{ places: [], more: { cloud: "ready" as const } }, { places: [VPS, MINI], more: { cloud: null } }]) {
+    now.state = { ...now.state, ...state };
+    resetPlaceMovesForTest();
+    await panel(STAYS);
+    expect(q("[data-approval-title]")!.textContent).toBe("Rover works only while your computer is on");
+    expect(texts("[data-move-ask-action]")).toEqual(["Not now"]);
+    expect(q("[data-move-ask-places]")).toBeNull();
+    expect(q("[data-move-ask-note]")).toBeNull();
+  }
+});
+
+it("MausBot's card sells nothing with promotional messages off, in a browser, or opened from another place", async () => {
+  selling({ offer: OFFER });
+  promotions = false;
+  await panel(STAYS);
+  promotions = true;
+  expect(texts("[data-move-ask-action]")).toEqual(["Not now"]);
+  expect(texts("[data-move-ask-line]")).toEqual([]);
+  const elsewhere = async (bot: Bot, title: string, lines: string[]) => {
+    await panel(STAYS, bot);
+    expect(q("[data-approval-title]")!.textContent).toBe(title);
+    expect(texts("[data-move-ask-line]")).toEqual(lines);
+    expect(texts("[data-move-ask-action]")).toEqual(["Not now"]);
+  };
+  const only = "Rover works only while your computer is on", open = ["To answer, open this chat in the app on your computer."];
+  await elsewhere({ ...ROVER, id: `${MINI.key}:rover` }, only, open);
+  // On My Cloud there is nothing left to offer, and it works with every computer off.
+  await elsewhere(FAR, "No longer needed", []);
+  delete (window as { ogb?: unknown }).ogb;
+  await elsewhere(ROVER, only, open);
+});
+
 it("the same card becomes Move once My Cloud is there", async () => {
   selling({ offer: OFFER });
   await panel();

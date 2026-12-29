@@ -8835,6 +8835,8 @@
   "placeMove.confirm.homeComputer": "{bot} pracuje tam tylko, gdy tamten komputer jest włączony.",
   "moveAsk.where": "Dokąd przenieść {bot}?",
   "moveAsk.onComputer": "Aby przenieść {bot}, otwórz ten czat w aplikacji na komputerze.",
+  "moveAsk.stays": "{bot} pracuje tylko, gdy Twój komputer jest włączony",
+  "moveAsk.staysOpen": "Aby odpowiedzieć, otwórz ten czat w aplikacji na komputerze.",
   "moveAsk.onPhone": "Zacznie się, gdy {bot} skończy odpowiadać. Nie usypiaj komputera, dopóki przenoszenie się nie skończy.",
   "moveAsk.then": "Tam kontynuuje: {note}",
   "moveAsk.overtaken": "Nie przeniesiono, bo pojawiła się nowa wiadomość od Ciebie.",
