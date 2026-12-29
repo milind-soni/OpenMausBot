@@ -6,7 +6,6 @@
 // (full text in third_party/t3-code/LICENSE); modified: plain TypeScript with OpenMausBot AskQuestion and limits.
 import {
   MAX_QUESTIONS,
-  pickedOptionLabels,
   QUESTION_DISMISS_MESSAGE,
   questionAnswersByQuestion,
   type AskQuestion,
@@ -37,6 +36,8 @@ export interface ElicitationField {
   choiceValues?: ReadonlyMap<string, string>;
   /** The JSON Schema bounds the answer must stay inside before it is sent as accepted. */
   limits?: ElicitationLimits;
+  /** Required array with minItems 0 emits [] when omitted alongside another answered field. */
+  emptyWhenOmitted?: boolean;
   ask: AskQuestion;
 }
 
@@ -50,11 +51,324 @@ export interface ElicitationLimits {
   maxItems?: number;
 }
 
-/** A pattern the card may run synchronously: flat atoms, at most one unbounded quantifier, no nesting or alternation. */
+export interface ChoiceEntry {
+  readonly const: string;
+  readonly title?: string;
+  readonly description?: string;
+}
+
+const MAX_PATTERN_LENGTH = 200;
+const MAX_PATTERN_REPEAT = 200;
+const MAX_PATTERN_BRANCHES = 256;
+const MAX_PATTERN_BRANCHES_WITH_UNBOUNDED = 16;
+const MAX_PATTERN_UNBOUNDED = 6;
+const MAX_MULTI_SELECT_STATES = 1024;
+
+const CHOICE_ENTRY_KEYS = new Set([
+  "const",
+  "type",
+  "title",
+  "description",
+  "$comment",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "minLength",
+  "maxLength",
+  "pattern",
+]);
+
+const ARRAY_ITEMS_KEYS = new Set([
+  "type",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "enum",
+  "oneOf",
+  "anyOf",
+  "minLength",
+  "maxLength",
+  "pattern",
+]);
+
+type PatternToken =
+  | { kind: "anchor"; src: string; min: number; max: number; lazy: boolean }
+  | { kind: "atom"; src: string; min: number; max: number; lazy: boolean }
+  | { kind: "literal"; char: string; src: string; min: number; max: number; lazy: boolean };
+
+/** A pattern the card may run synchronously: flat atoms, bounded branching, no groups/alternation/backreferences. */
 function safePattern(pattern: string): boolean {
-  if (pattern.length > 200 || /[()|]/.test(pattern) || /\\[1-9]/.test(pattern)) return false;
-  const unbounded = pattern.match(/(?<!\\)[*+]|\{\d+,\}/g)?.length ?? 0;
-  return unbounded <= 1;
+  if (pattern.length > MAX_PATTERN_LENGTH) return false;
+  const tokens: PatternToken[] = [];
+  let i = 0;
+  while (i < pattern.length) {
+    const ch = pattern[i]!;
+    if (ch === "(" || ch === ")" || ch === "|") return false;
+    let token: PatternToken;
+    if (ch === "^" || ch === "$") {
+      token = { kind: "anchor", src: ch, min: 1, max: 1, lazy: false };
+      i += 1;
+    } else if (ch === "\\") {
+      if (i + 1 >= pattern.length) return false;
+      const next = pattern[i + 1]!;
+      if ((next >= "1" && next <= "9") || next === "k") return false;
+      if (next === "b" || next === "B") {
+        token = { kind: "anchor", src: `\\${next}`, min: 1, max: 1, lazy: false };
+        i += 2;
+      } else if (next === "x" && i + 3 < pattern.length && /^[0-9a-fA-F]{2}$/.test(pattern.slice(i + 2, i + 4))) {
+        const src = pattern.slice(i, i + 4);
+        token = { kind: "literal", char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 4), 16)), src, min: 1, max: 1, lazy: false };
+        i += 4;
+      } else if (next === "u" && i + 5 < pattern.length && /^[0-9a-fA-F]{4}$/.test(pattern.slice(i + 2, i + 6))) {
+        const src = pattern.slice(i, i + 6);
+        token = { kind: "literal", char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 6), 16)), src, min: 1, max: 1, lazy: false };
+        i += 6;
+      } else if ("dDwWsScpP0tnrfv".includes(next)) {
+        token = { kind: "atom", src: `\\${next}`, min: 1, max: 1, lazy: false };
+        i += 2;
+      } else {
+        token = { kind: "literal", char: next, src: `\\${next}`, min: 1, max: 1, lazy: false };
+        i += 2;
+      }
+    } else if (ch === "[") {
+      // ECMAScript closes [] and [^] at the first unescaped ], never treating leading ] as a literal.
+      let j = i + 1;
+      if (j < pattern.length && pattern[j] === "^") j += 1;
+      while (j < pattern.length && pattern[j] !== "]") {
+        j += pattern[j] === "\\" ? 2 : 1;
+      }
+      if (j >= pattern.length) return false;
+      token = { kind: "atom", src: pattern.slice(i, j + 1), min: 1, max: 1, lazy: false };
+      i = j + 1;
+    } else if (ch === ".") {
+      token = { kind: "atom", src: ".", min: 1, max: 1, lazy: false };
+      i += 1;
+    } else if (ch === "*" || ch === "+" || ch === "?" || (ch === "{" && /^\{\d+(,\d*)?\}/.test(pattern.slice(i)))) {
+      return false;
+    } else {
+      token = { kind: "literal", char: ch, src: ch, min: 1, max: 1, lazy: false };
+      i += 1;
+    }
+
+    if (token.kind !== "anchor" && i < pattern.length) {
+      const q = pattern[i]!;
+      let quantified = false;
+      if (q === "*") {
+        token.min = 0;
+        token.max = Infinity;
+        quantified = true;
+        i += 1;
+      } else if (q === "+") {
+        token.min = 1;
+        token.max = Infinity;
+        quantified = true;
+        i += 1;
+      } else if (q === "?") {
+        token.min = 0;
+        token.max = 1;
+        quantified = true;
+        i += 1;
+      } else if (q === "{") {
+        const match = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i));
+        if (match) {
+          const min = Number(match[1]);
+          const max = match[2] === undefined ? min : match[3] === "" ? Infinity : Number(match[3]);
+          if (min > MAX_PATTERN_REPEAT || (Number.isFinite(max) && (max < min || max > MAX_PATTERN_REPEAT))) {
+            return false;
+          }
+          token.min = min;
+          token.max = max;
+          quantified = true;
+          i += match[0].length;
+        }
+      }
+      if (quantified && i < pattern.length && pattern[i] === "?") {
+        token.lazy = true;
+        i += 1;
+      }
+    }
+    tokens.push(token);
+  }
+
+  let nonBarrierUnbounded = 0;
+  let totalUnbounded = 0;
+  let branchProduct = 1;
+  for (let idx = 0; idx < tokens.length; idx += 1) {
+    const token = tokens[idx]!;
+    if (token.max === Infinity) {
+      totalUnbounded += 1;
+      if (totalUnbounded > MAX_PATTERN_UNBOUNDED) return false;
+      const next = tokens[idx + 1];
+      const endTerminated = !token.lazy && next?.kind === "anchor" && next.src === "$" && idx + 1 === tokens.length - 1;
+      let barrierTerminated = false;
+      if (!token.lazy && next?.kind === "literal" && next.min >= 1) {
+        try {
+          barrierTerminated = !new RegExp(`^(?:${token.src})$`).test(next.char);
+        } catch {
+          return false;
+        }
+      }
+      if (!endTerminated && !barrierTerminated) {
+        nonBarrierUnbounded += 1;
+        if (nonBarrierUnbounded > 1) return false;
+      }
+    } else if (token.max > token.min) {
+      branchProduct *= token.max - token.min + 1;
+      if (branchProduct > MAX_PATTERN_BRANCHES) return false;
+    }
+  }
+  return nonBarrierUnbounded === 0 || branchProduct <= MAX_PATTERN_BRANCHES_WITH_UNBOUNDED;
+}
+
+function hasCommaPrefixCollision(labels: readonly string[]): boolean {
+  for (let i = 0; i < labels.length; i += 1) {
+    const prefix = `${labels[i]!}, `;
+    for (let j = 0; j < labels.length; j += 1) {
+      if (i !== j && labels[j]!.startsWith(prefix)) return true;
+    }
+  }
+  return false;
+}
+
+/** Ensures multi-select labels are prefix-free under `", "` joining while preserving each label's schema value. */
+export function disambiguateMultiSelectChoices(
+  entries: ReadonlyArray<{ label: string; value: string; description?: string }>,
+): { options: AskQuestionOption[]; choiceValues: Map<string, string> } {
+  const baseLabels = entries.map((entry) => entry.label);
+  let resolvedLabels = baseLabels;
+  if (hasCommaPrefixCollision(baseLabels)) {
+    const candidate = baseLabels.map((label, j) =>
+      baseLabels.some((other, i) => i !== j && label.startsWith(`${other}, `))
+        ? JSON.stringify(label)
+        : label,
+    );
+    resolvedLabels = new Set(candidate).size === candidate.length && !hasCommaPrefixCollision(candidate)
+      ? candidate
+      : baseLabels.map((label) => JSON.stringify(label));
+  }
+  const choiceValues = new Map<string, string>();
+  const options: AskQuestionOption[] = entries.map((entry, index) => {
+    const label = resolvedLabels[index]!;
+    choiceValues.set(label, entry.value);
+    return entry.description && entry.description !== label
+      ? { label, description: entry.description }
+      : { label };
+  });
+  return { options, choiceValues };
+}
+
+/**
+ * Decodes a `", "`-joined multi-select answer in bounded time and memory, returning `{ labels: [], other: text }`
+ * when overlapping labels admit multiple distinct readings or exceed the search budget.
+ */
+export function decodeMultiSelectAnswer(
+  answer: string,
+  labels: readonly string[],
+): { labels: string[]; other?: string } {
+  const trimmed = answer.trim();
+  if (!trimmed) return { labels: [] };
+  if (!hasCommaPrefixCollision(labels)) {
+    const picked: string[] = [];
+    const used = new Set<string>();
+    let offset = 0;
+    while (offset < trimmed.length) {
+      const rest = trimmed.slice(offset);
+      const match = labels.find((label) => label && !used.has(label) && (rest === label || rest.startsWith(`${label}, `)));
+      if (!match) return { labels: picked, other: rest };
+      used.add(match);
+      picked.push(match);
+      offset += match.length;
+      if (offset < trimmed.length) offset += 2;
+    }
+    return { labels: picked };
+  }
+
+  const state: {
+    whole: { mask: bigint; labels: string[] } | null;
+    wholeAmbiguous: boolean;
+    partial: { mask: bigint; other: string; labels: string[] } | null;
+    partialAmbiguous: boolean;
+    exhausted: boolean;
+    states: number;
+  } = {
+    whole: null,
+    wholeAmbiguous: false,
+    partial: null,
+    partialAmbiguous: false,
+    exhausted: false,
+    states: 0,
+  };
+  const visited = new Set<bigint>();
+
+  const search = (offset: number, usedMask: bigint, picked: string[]): void => {
+    if (state.wholeAmbiguous || state.exhausted) return;
+    if (visited.has(usedMask)) return;
+    state.states += 1;
+    if (state.states > MAX_MULTI_SELECT_STATES) {
+      state.exhausted = true;
+      return;
+    }
+    visited.add(usedMask);
+
+    const rest = trimmed.slice(offset);
+    let matchedAny = false;
+    for (let i = 0; i < labels.length; i += 1) {
+      const label = labels[i]!;
+      if (!label) continue;
+      const bit = 1n << BigInt(i);
+      if ((usedMask & bit) !== 0n) continue;
+      if (rest === label) {
+        matchedAny = true;
+        const nextMask = usedMask | bit;
+        if (!state.whole) state.whole = { mask: nextMask, labels: [...picked, label] };
+        else if (state.whole.mask !== nextMask) {
+          state.wholeAmbiguous = true;
+          return;
+        }
+      } else if (rest.startsWith(`${label}, `)) {
+        matchedAny = true;
+        search(offset + label.length + 2, usedMask | bit, [...picked, label]);
+        if (state.wholeAmbiguous || state.exhausted) return;
+      }
+    }
+    if (!matchedAny) {
+      if (!state.partial) state.partial = { mask: usedMask, other: rest, labels: picked };
+      else if (state.partial.mask !== usedMask || state.partial.other !== rest) state.partialAmbiguous = true;
+    }
+  };
+
+  search(0, 0n, []);
+  if (state.wholeAmbiguous || state.exhausted) return { labels: [], other: trimmed };
+  if (state.whole) return { labels: state.whole.labels };
+  if (!state.partial || state.partialAmbiguous) return { labels: [], other: trimmed };
+  return { labels: state.partial.labels, other: state.partial.other };
+}
+
+/** Validates one titled-choice `oneOf`/`anyOf` branch, rejecting unsupported keywords or `const` violating limits. */
+export function parseChoiceEntry(value: unknown): ChoiceEntry | null {
+  const record = plainRecord(value);
+  if (!record || typeof record.const !== "string") return null;
+  if (record.type !== undefined && record.type !== "string") return null;
+  if (record.title !== undefined && typeof record.title !== "string") return null;
+  if (record.description !== undefined && typeof record.description !== "string") return null;
+  if (!Object.keys(record).every((key) => CHOICE_ENTRY_KEYS.has(key))) return null;
+  const limits = fieldLimits(record);
+  if (!limits || !withinStringLimits(limits, record.const)) return null;
+  return {
+    const: record.const,
+    ...(record.title !== undefined ? { title: record.title } : {}),
+    ...(record.description !== undefined ? { description: record.description } : {}),
+  };
+}
+
+/** Validates an array field's `items` schema, rejecting unsupported keywords and returning its string limits. */
+export function validateArrayItemsSchema(items: Record<string, unknown>): ElicitationLimits | null {
+  if (!Object.keys(items).every((key) => ARRAY_ITEMS_KEYS.has(key))) return null;
+  return fieldLimits(items);
 }
 
 /** A constraint the schema states but a card cannot enforce is not guessed around: the form is declined. */
@@ -92,20 +406,21 @@ function plainEnumChoices(entries: unknown): string[] | null {
 
 function titledChoiceOptions(
   entries: unknown,
+  multiSelect = false,
+  itemLimits?: ElicitationLimits,
 ): { options: AskQuestionOption[]; choiceValues: Map<string, string> } | null {
   if (!Array.isArray(entries) || !entries.length) return null;
   const raw: Array<{ constValue: string; label: string; description?: string }> = [];
   const seenConst = new Set<string>();
   for (const entry of entries) {
-    const record = plainRecord(entry);
-    if (!record || typeof record.const !== "string") return null;
-    if (record.title !== undefined && typeof record.title !== "string") return null;
-    if (record.description !== undefined && typeof record.description !== "string") return null;
-    if (seenConst.has(record.const)) return null;
-    seenConst.add(record.const);
-    const label = text(record.title) || text(record.const) || JSON.stringify(record.const);
-    const description = text(record.description) || undefined;
-    raw.push({ constValue: record.const, label, ...(description ? { description } : {}) });
+    const parsed = parseChoiceEntry(entry);
+    if (!parsed) return null;
+    if (itemLimits && !withinStringLimits(itemLimits, parsed.const)) return null;
+    if (seenConst.has(parsed.const)) return null;
+    seenConst.add(parsed.const);
+    const label = text(parsed.title) || text(parsed.const) || JSON.stringify(parsed.const);
+    const description = text(parsed.description) || undefined;
+    raw.push({ constValue: parsed.const, label, ...(description ? { description } : {}) });
   }
   const counts = new Map<string, number>();
   for (const item of raw) counts.set(item.label, (counts.get(item.label) ?? 0) + 1);
@@ -117,10 +432,19 @@ function titledChoiceOptions(
     resolved = raw.map((item) => ({ ...item, label: JSON.stringify(item.constValue) }));
   }
   if (new Set(resolved.map((item) => item.label)).size !== resolved.length) return null;
+  if (resolved.some((item) => !item.label.trim())) return null;
+  if (multiSelect) {
+    return disambiguateMultiSelectChoices(
+      resolved.map((item) => ({
+        label: item.label,
+        value: item.constValue,
+        ...(item.description ? { description: item.description } : {}),
+      })),
+    );
+  }
   const choiceValues = new Map<string, string>();
   const options: AskQuestionOption[] = [];
   for (const item of resolved) {
-    if (!item.label.trim()) return null;
     choiceValues.set(item.label, item.constValue);
     options.push(
       item.description && item.description !== item.label
@@ -133,9 +457,10 @@ function titledChoiceOptions(
 
 function arrayItemsOptions(
   rawItems: unknown,
-): { options: AskQuestionOption[]; choices?: string[]; choiceValues?: Map<string, string> } | null {
+): { options: AskQuestionOption[]; choiceValues: Map<string, string> } | null {
   const items = plainRecord(rawItems);
-  if (!items || items.allOf || items.$ref || items.properties || items.items) return null;
+  const itemLimits = items ? validateArrayItemsSchema(items) : null;
+  if (!items || !itemLimits) return null;
   const hasEnum = items.enum !== undefined && items.enum !== null;
   const hasOneOf = items.oneOf !== undefined && items.oneOf !== null;
   const hasAnyOf = items.anyOf !== undefined && items.anyOf !== null;
@@ -143,11 +468,11 @@ function arrayItemsOptions(
   if (hasEnum) {
     if (items.type !== "string") return null;
     const choices = plainEnumChoices(items.enum);
-    return choices ? { options: choices.map((label) => ({ label: label.trim() })), choices } : null;
+    if (!choices || !choices.every((choice) => withinStringLimits(itemLimits, choice))) return null;
+    return disambiguateMultiSelectChoices(choices.map((value) => ({ label: value.trim(), value })));
   }
   if (items.type !== undefined && items.type !== "string") return null;
-  const titled = titledChoiceOptions(hasAnyOf ? items.anyOf : items.oneOf);
-  return titled ? { options: titled.options, choiceValues: titled.choiceValues } : null;
+  return titledChoiceOptions(hasAnyOf ? items.anyOf : items.oneOf, true, itemLimits);
 }
 
 /**
@@ -157,20 +482,25 @@ function arrayItemsOptions(
  */
 export function elicitationForm(schema: unknown): ElicitationField[] | null {
   const requested = plainRecord(schema);
-  const properties = plainRecord(requested?.properties);
+  if (!requested || (requested.type !== undefined && requested.type !== "object")) return null;
+  const properties = plainRecord(requested.properties);
   if (!properties) return null;
   const entries = Object.entries(properties);
   if (!entries.length || entries.length > MAX_QUESTIONS) return null;
-  const required: string[] = Array.isArray(requested?.required)
-    ? requested.required.filter((name: unknown): name is string => typeof name === "string")
-    : [];
-  if (required.some((name) => !Object.hasOwn(properties, name))) return null;
+  const required = new Set<string>();
+  if (requested.required !== undefined) {
+    if (!Array.isArray(requested.required)) return null;
+    for (const name of requested.required) {
+      if (typeof name !== "string" || !Object.hasOwn(properties, name)) return null;
+      required.add(name);
+    }
+  }
   const fields: ElicitationField[] = [];
   for (const [name, raw] of entries) {
     if (!name.trim() || UNSAFE_FIELD.has(name)) return null;
     const field = plainRecord(raw);
     if (!field) return null;
-    if (field.allOf || field.$ref || field.properties) return null;
+    if (field.allOf || field.$ref || field.properties || field.const !== undefined) return null;
     // JSON Schema marks secrets two ways the name alone does not always show.
     if (isSecretElicitationField(name, field)) return null;
     const limits = fieldLimits(field);
@@ -178,10 +508,11 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
     const description = text(field.description);
     const labelName = name.trim();
     const header = text(field.title).slice(0, 120);
+    const isRequired = required.has(name);
     const base = {
       question: description ? `${labelName}: ${description}` : labelName,
       ...(header ? { header } : {}),
-      ...(required.includes(name) ? {} : { optional: true }),
+      ...(isRequired ? {} : { optional: true }),
     };
     const options = (labels: readonly string[]): AskQuestion => ({
       ...base,
@@ -227,13 +558,20 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
       const minItems = limits.minItems ?? 0;
       const maxItems = limits.maxItems ?? Infinity;
       if (maxItems === 0 || minItems > maxItems || minItems > items.options.length) return null;
+      const emptyWhenOmitted = isRequired && minItems === 0;
       fields.push({
         name,
         kind: "array",
-        ...(items.choices ? { choices: items.choices } : {}),
-        ...(items.choiceValues ? { choiceValues: items.choiceValues } : {}),
+        choiceValues: items.choiceValues,
         ...limitsOf,
-        ask: { ...base, multiSelect: true, options: items.options, custom: false },
+        ...(emptyWhenOmitted ? { emptyWhenOmitted: true } : {}),
+        ask: {
+          ...base,
+          ...(emptyWhenOmitted ? { optional: true } : {}),
+          multiSelect: true,
+          options: items.options,
+          custom: false,
+        },
       });
     } else {
       return null;
@@ -254,7 +592,7 @@ function plainValue(field: ElicitationField, answer: string): string | number | 
     return matches.length === 1 ? matches[0] : undefined;
   }
   if (field.kind === "array") {
-    const picked = pickedOptionLabels(answer, field.ask);
+    const picked = decodeMultiSelectAnswer(answer, field.ask.options.map((option) => option.label));
     if (picked.other) return undefined;
     const selected: string[] = [];
     for (const label of picked.labels) {
@@ -306,10 +644,16 @@ function valueOf(field: ElicitationField, answer: string): string | number | boo
 export function elicitationContent(fields: readonly ElicitationField[], message: string | undefined): Record<string, unknown> | null {
   if (!message || message === QUESTION_DISMISS_MESSAGE) return null;
   const answers = questionAnswersByQuestion(message, fields.map((field) => field.ask));
+  const hasAnyAnswer = Object.keys(answers).length > 0;
   const content: Record<string, unknown> = {};
   for (const field of fields) {
     const raw = answers[field.ask.question];
     if (raw === undefined) {
+      if (field.emptyWhenOmitted) {
+        if (!hasAnyAnswer) return null;
+        content[field.name] = [];
+        continue;
+      }
       if (field.ask.optional) continue;
       return null;
     }

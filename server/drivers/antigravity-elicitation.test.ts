@@ -254,4 +254,139 @@ describe("parseAntigravityElicitationForm", () => {
       },
     })).toBeNull();
   });
+
+  it("rejects enum alongside oneOf/anyOf and unsupported branch or items constraints", () => {
+    // String field with enum alongside oneOf.
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: { ...singleChoiceField, enum: ["1"] },
+        },
+      },
+    })).toBeNull();
+
+    // Array field with items.enum alongside items.anyOf.
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "array",
+            title: "Checks",
+            items: { ...multiChoiceField.items, enum: ["1"] },
+          },
+        },
+      },
+    })).toBeNull();
+
+    // Titled choice branch violating maxLength or carrying unsupported keyword.
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "string",
+            title: "Pick",
+            oneOf: [{ const: "abcd", title: "Long", maxLength: 1 }],
+          },
+        },
+      },
+    })).toBeNull();
+
+    // Array items constraint violated by a choice or unsupported keyword.
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "array",
+            title: "Pick",
+            items: {
+              maxLength: 1,
+              anyOf: [{ const: "1", title: "One" }, { const: "1234", title: "Long" }],
+            },
+          },
+        },
+      },
+    })).toBeNull();
+  });
+
+  it("disambiguates comma-colliding multi-select titles and handles 15 adversarial labels in bounded time", () => {
+    const colliding = parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: {
+            type: "array",
+            title: "Pick",
+            items: {
+              anyOf: [
+                { const: "1", title: "a" },
+                { const: "2", title: "b" },
+                { const: "3", title: "a, b" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(colliding).not.toBeNull();
+    expect(colliding!.questions[0]!.options.map((o) => o.label)).toEqual(["a", "b", '"a, b"']);
+    expect(colliding!.answered(formatQuestionAnswers(colliding!.questions, [["a", "b"]]))).toEqual({ q1: ["1", "2"] });
+    expect(colliding!.answered(formatQuestionAnswers(colliding!.questions, [['"a, b"']]))).toEqual({ q1: ["3"] });
+
+    const advEntries = Array.from({ length: 15 }, (_, index) => ({
+      const: String(index + 1),
+      title: Array(index + 1).fill("a").join(", "),
+    }));
+    const adv = parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: { type: "array", title: "Many", items: { anyOf: advEntries } },
+        },
+      },
+    });
+    expect(adv).not.toBeNull();
+    const advLabels = adv!.questions[0]!.options.map((o) => o.label);
+    const t0 = performance.now();
+    expect(adv!.answered(formatQuestionAnswers(adv!.questions, [advLabels]))).toEqual({
+      q1: advEntries.map((entry) => entry.const),
+    });
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it("emits [] for a required minItems: 0 multi-select when omitted alongside another answer or answered via qN_other", () => {
+    const form = parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: singleChoiceField,
+          q2: multiChoiceField,
+          q2_other: otherField,
+        },
+        required: ["q1", "q2"],
+      },
+    });
+    expect(form).not.toBeNull();
+    expect(form!.questions[1]!.optional).toBe(true);
+
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["staging"], []]))).toEqual({
+      q1: "1",
+      q2: [],
+    });
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["staging"], ["Only custom"]]))).toEqual({
+      q1: "1",
+      q2: [],
+      q2_other: "Only custom",
+    });
+  });
 });

@@ -194,5 +194,54 @@ describe("ACP elicitation", () => {
     });
     expect(r.asks.get(opened.requestId!)!("allow", "user")).toBe("allowed-once");
     expect(r.sent[0]).toEqual({ jsonrpc: "2.0", id: 50, result: { action: "accept", content: {} } });
+
+    // Benign metadata/bounds that still accept {} also open confirmation.
+    expect(r.open({
+      id: 51,
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        message: "Confirm?",
+        requestedSchema: {
+          type: "object",
+          properties: {},
+          required: [],
+          additionalProperties: false,
+          minProperties: 0,
+          maxProperties: 0,
+        },
+      },
+    })).toBe(true);
+    expect(r.events.at(-1)).toMatchObject({ type: "request.opened", requestType: "permission" });
+  });
+
+  it("declines empty-properties forms with unsupported or unsatisfiable root schema constraints", () => {
+    const invalidSchemas: Record<string, unknown>[] = [
+      { type: "object", properties: {}, minProperties: 1 },
+      { type: "object", properties: {}, maxProperties: -1 },
+      { type: "object", properties: {}, maxProperties: 1.5 },
+      { type: "object", properties: {}, allOf: [{ required: ["a"] }] },
+      { type: "object", properties: {}, anyOf: [{ required: ["a"] }] },
+      { type: "object", properties: {}, oneOf: [{ required: ["a"] }] },
+      { type: "object", properties: {}, not: {} },
+      JSON.parse('{"type":"object","properties":{},"if":{},"then":{"required":["a"]}}') as Record<string, unknown>,
+      { type: "object", properties: {}, $ref: "#/$defs/foo" },
+      { type: "object", properties: {}, patternProperties: { "^x-": { type: "string" } } },
+      { type: "object", properties: {}, dependentRequired: { a: ["b"] } },
+      { type: "object", properties: {}, const: { a: 1 } },
+      { type: "object", properties: {}, enum: [{ a: 1 }] },
+      { type: "object", properties: {}, writeOnly: true },
+    ];
+    for (const [index, requestedSchema] of invalidSchemas.entries()) {
+      const r = rig(true);
+      expect(r.open({
+        id: 60 + index,
+        method: "elicitation/create",
+        params: { mode: "form", message: "Continue?", requestedSchema },
+      })).toBe(true);
+      expect(r.sent).toEqual([{ jsonrpc: "2.0", id: 60 + index, result: { action: "decline" } }]);
+      expect(r.events).toHaveLength(1);
+      expect(r.events[0]).toMatchObject({ type: "runtime.notice" });
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatQuestionAnswers, QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
-import { elicitationContent, elicitationForm } from "./mcp-elicitation-form.ts";
+import { decodeMultiSelectAnswer, elicitationContent, elicitationForm } from "./mcp-elicitation-form.ts";
 
 describe("mcp-elicitation-form", () => {
   it("parses titled oneOf and anyOf single-select string fields and round-trips const values", () => {
@@ -208,6 +208,241 @@ describe("mcp-elicitation-form", () => {
     expect(elicitationForm({
       type: "object",
       properties: { both: { type: "string", enum: ["a"], oneOf: [{ const: "a", title: "A" }] } },
+    })).toBeNull();
+  });
+
+  it("disambiguates comma-colliding multi-select labels and decodes adversarial overlapping labels in bounded time", () => {
+    for (const items of [
+      { type: "string", enum: ["a", "b", "a, b"] },
+      { anyOf: [{ const: "a", title: "a" }, { const: "b", title: "b" }, { const: "a, b", title: "a, b" }] },
+    ]) {
+      const fields = elicitationForm({
+        type: "object",
+        properties: { pick: { type: "array", items } },
+        required: ["pick"],
+      });
+      expect(fields).not.toBeNull();
+      const labels = fields![0]!.ask.options.map((option) => option.label);
+      expect(labels).toEqual(["a", "b", '"a, b"']);
+
+      expect(elicitationContent(fields!, formatQuestionAnswers([fields![0]!.ask], [["a", "b"]]))).toEqual({
+        pick: ["a", "b"],
+      });
+      expect(elicitationContent(fields!, formatQuestionAnswers([fields![0]!.ask], [['"a, b"']]))).toEqual({
+        pick: ["a, b"],
+      });
+      expect(elicitationContent(fields!, formatQuestionAnswers([fields![0]!.ask], [["a", '"a, b"']]))).toEqual({
+        pick: ["a", "a, b"],
+      });
+    }
+
+    // Fallback quotes all labels when selective quoting still collides with another option prefix.
+    const tricky = elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: ['"a', "a", "a, b"] } } },
+    });
+    expect(tricky).not.toBeNull();
+    const trickyLabels = tricky![0]!.ask.options.map((option) => option.label);
+    expect(elicitationContent(tricky!, formatQuestionAnswers([tricky![0]!.ask], [[trickyLabels[0]!, trickyLabels[2]!]]))).toEqual({
+      pick: ['"a', "a, b"],
+    });
+
+    // 15 adversarial labels ("a", "a, a", ..., "a" x 15) both round-trip via form and stay bounded when decoded raw.
+    const adversarial = Array.from({ length: 15 }, (_, index) => Array(index + 1).fill("a").join(", "));
+    const advFields = elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: adversarial } } },
+    });
+    expect(advFields).not.toBeNull();
+    const advLabels = advFields![0]!.ask.options.map((option) => option.label);
+    const t0 = performance.now();
+    const advReply = formatQuestionAnswers([advFields![0]!.ask], [advLabels]);
+    expect(elicitationContent(advFields!, advReply)).toEqual({ pick: adversarial });
+    expect(performance.now() - t0).toBeLessThan(100);
+
+    const t1 = performance.now();
+    const rawAmbiguous = decodeMultiSelectAnswer("a, a, a, a, a", adversarial);
+    expect(rawAmbiguous).toEqual({ labels: [], other: "a, a, a, a, a" });
+    const rawAll = decodeMultiSelectAnswer(adversarial.join(", "), adversarial);
+    expect(rawAll).toEqual({ labels: [], other: adversarial.join(", ") });
+    expect(performance.now() - t1).toBeLessThan(100);
+
+    // Conservative ambiguity handling on overlapping raw labels.
+    expect(decodeMultiSelectAnswer("A, B", ["A", "B", "A, B"])).toEqual({ labels: [], other: "A, B" });
+    expect(decodeMultiSelectAnswer("A, B", ["A", "A, B"])).toEqual({ labels: ["A, B"] });
+    expect(decodeMultiSelectAnswer("C, D", ["A", "B", "A, B", "C"])).toEqual({ labels: ["C"], other: "D" });
+  });
+
+  it("rejects ReDoS patterns while accepting common schema patterns", () => {
+    const unsafe = [
+      `${"a?".repeat(66)}${"a".repeat(66)}`,
+      `${"a?".repeat(10)}${"a".repeat(10)}`,
+      `${"a{0,2}".repeat(10)}${"a".repeat(20)}`,
+      "^(a+)+$",
+      ".*a.*",
+      "\\\\*\\\\*",
+      "[]|(a+)+]",
+      "[^](a+)+]",
+      "^a+a+a+$",
+      "^\\d+\\.?\\d+\\.?\\d+$",
+      "^[a-z.]+\\.[a-z.]+\\.[a-z.]+$",
+      "^a{1,2000}$",
+      "^a\\1$",
+      "a+?a+?$",
+      "^a?a?a?a?a?.*b$",
+    ];
+    for (const pattern of unsafe) {
+      expect(
+        elicitationForm({ type: "object", properties: { value: { type: "string", pattern } } }),
+        `expected unsafe pattern to be rejected: ${pattern}`,
+      ).toBeNull();
+    }
+
+    const safe: Array<[string, string, string]> = [
+      ["^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "550e8400-e29b-41d4-a716-446655440000", "not-a-uuid"],
+      ["^\\d{4}-\\d{2}-\\d{2}$", "2026-04-12", "2026-4-1"],
+      ["^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z?$", "2026-04-12T10:00:00Z", "bad"],
+      ["^v?\\d+\\.\\d+\\.\\d+$", "v1.2.3", "1.2"],
+      ["^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", "dev@example.com", "invalid"],
+      ["^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$", "user.name+1@sub.example.com", "bad@x"],
+      ["^https?://[a-zA-Z0-9.-]+$", "https://example.com", "ftp://example.com"],
+      ["^https?://[^/\\s]+/.*$", "https://example.com/a/b", "http://bad"],
+      ["^[a-zA-Z_][a-zA-Z0-9_-]*$", "valid_id-1", "1invalid"],
+      ["^[a-z][a-z0-9-]{1,62}$", "my-slug-1", "BadSlug"],
+      ["^\\+?\\d{1,3}-?\\d{3,4}-?\\d{4}$", "+1-555-1234", "abc"],
+      ["^[a-z0-9?+_-]+$", "a?b+c", "a b"],
+    ];
+    for (const [pattern, good, bad] of safe) {
+      const fields = elicitationForm({
+        type: "object",
+        properties: { value: { type: "string", pattern } },
+        required: ["value"],
+      });
+      expect(fields, `expected safe pattern to be accepted: ${pattern}`).not.toBeNull();
+      expect(elicitationContent(fields!, good)).toEqual({ value: good });
+      expect(elicitationContent(fields!, bad)).toBeNull();
+    }
+  });
+
+  it("validates titled-choice subschemas and rejects unsupported keywords or violated constraints", () => {
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          oneOf: [{ const: "abcd", title: "Long", maxLength: 1 }],
+        },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          oneOf: [{ const: "a", title: "A", not: { const: "a" } }],
+        },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          oneOf: [{ const: "a", title: "A", type: "number" }],
+        },
+      },
+    })).toBeNull();
+
+    const valid = elicitationForm({
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          oneOf: [{ const: "a", title: "Short", maxLength: 1, pattern: "^[a-z]$" }],
+        },
+      },
+      required: ["choice"],
+    });
+    expect(valid).not.toBeNull();
+    expect(elicitationContent(valid!, "Short")).toEqual({ choice: "a" });
+  });
+
+  it("validates array items constraints and rejects unsupported items keywords", () => {
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: { type: "array", items: { type: "string", enum: ["a", "abcd"], maxLength: 1 } },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: { type: "array", items: { type: "string", enum: ["a"], format: "uuid" } },
+      },
+    })).toBeNull();
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          items: {
+            maxLength: 1,
+            anyOf: [{ const: "a", title: "A" }, { const: "abcd", title: "Long" }],
+          },
+        },
+      },
+    })).toBeNull();
+
+    const valid = elicitationForm({
+      type: "object",
+      properties: {
+        tags: { type: "array", items: { type: "string", enum: ["a", "b"], maxLength: 1, pattern: "^[a-z]$" } },
+      },
+      required: ["tags"],
+    });
+    expect(valid).not.toBeNull();
+    expect(elicitationContent(valid!, "a, b")).toEqual({ tags: ["a", "b"] });
+  });
+
+  it("supports submitting an empty selection for a required minItems: 0 array alongside another answered field", () => {
+    const fields = elicitationForm({
+      type: "object",
+      properties: {
+        repo: { type: "string" },
+        tags: { type: "array", minItems: 0, items: { type: "string", enum: ["alpha", "beta"] } },
+      },
+      required: ["repo", "tags"],
+    });
+    expect(fields).not.toBeNull();
+    expect(fields![0]!.ask.optional).toBeUndefined();
+    expect(fields![1]!.ask.optional).toBe(true);
+
+    const emptyTags = formatQuestionAnswers(fields!.map((f) => f.ask), [["owner/repo"], []]);
+    expect(elicitationContent(fields!, emptyTags)).toEqual({ repo: "owner/repo", tags: [] });
+
+    const pickedTags = formatQuestionAnswers(fields!.map((f) => f.ask), [["owner/repo"], ["beta"]]);
+    expect(elicitationContent(fields!, pickedTags)).toEqual({ repo: "owner/repo", tags: ["beta"] });
+
+    // Unrelated text with no matching field answers never accepts [].
+    expect(elicitationContent(fields!, "unstructured garbage")).toBeNull();
+    expect(elicitationContent(fields!, QUESTION_DISMISS_MESSAGE)).toBeNull();
+  });
+
+  it("rejects malformed non-array required and non-object root schemas", () => {
+    for (const badRequired of ["name", null, 123, { name: true }, [123]]) {
+      expect(elicitationForm({
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: badRequired,
+      })).toBeNull();
+    }
+    expect(elicitationForm({
+      type: "array",
+      properties: { name: { type: "string" } },
     })).toBeNull();
   });
 });

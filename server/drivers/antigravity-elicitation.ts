@@ -7,7 +7,6 @@
 import {
   askQuestionSummary,
   MAX_QUESTIONS,
-  pickedOptionLabels,
   QUESTION_DISMISS_MESSAGE,
   questionAnswersByQuestion,
   type AskQuestion,
@@ -15,10 +14,15 @@ import {
 } from "../../shared/ask-question.ts";
 import type { AcpElicitationFormResult } from "./acp/elicitation.ts";
 import {
+  decodeMultiSelectAnswer,
+  disambiguateMultiSelectChoices,
   fieldLimits,
   isSecretElicitationField,
+  parseChoiceEntry,
   UNSAFE_FIELD,
+  validateArrayItemsSchema,
   withinStringLimits,
+  type ChoiceEntry,
   type ElicitationLimits,
 } from "./mcp-elicitation-form.ts";
 
@@ -28,60 +32,56 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
-interface ChoiceEntry {
-  readonly const: string;
-  readonly title?: string;
-  readonly description?: string;
-}
-
 function otherFieldLimits(value: unknown): ElicitationLimits | null {
   const field = plainRecord(value);
   if (!field) return null;
   if (field.type !== "string" || field.title !== "Other") return null;
-  if (field.enum || field.oneOf || field.anyOf || field.allOf || field.$ref || field.properties || field.items) return null;
+  if (field.enum || field.const !== undefined || field.oneOf || field.anyOf || field.allOf || field.$ref || field.properties || field.items) return null;
   if (isSecretElicitationField("other", field)) return null;
   const limits = fieldLimits(field);
   if (!limits || limits.minItems !== undefined || limits.maxItems !== undefined) return null;
   return limits;
 }
 
-function isChoiceEntry(value: unknown): value is ChoiceEntry {
-  const entry = plainRecord(value);
-  if (!entry || typeof entry.const !== "string") return false;
-  if (entry.title !== undefined && typeof entry.title !== "string") return false;
-  if (entry.description !== undefined && typeof entry.description !== "string") return false;
-  return true;
-}
-
 function rawChoiceEntries(property: Record<string, unknown>): readonly ChoiceEntry[] | null {
   if (property.allOf || property.$ref || property.properties) return null;
   let entries: unknown;
+  let itemLimits: ElicitationLimits | undefined;
   if (property.type === "string") {
-    if (property.items != null) return null;
+    if (property.items != null || property.enum != null || property.const !== undefined) return null;
     const hasOneOf = property.oneOf !== undefined && property.oneOf !== null;
     const hasAnyOf = property.anyOf !== undefined && property.anyOf !== null;
     if (Number(hasOneOf) + Number(hasAnyOf) !== 1) return null;
     entries = hasOneOf ? property.oneOf : property.anyOf;
   } else if (property.type === "array") {
-    if (property.oneOf != null || property.anyOf != null || property.enum != null) return null;
+    if (property.oneOf != null || property.anyOf != null || property.enum != null || property.const !== undefined) return null;
     const items = plainRecord(property.items);
-    if (!items || items.allOf || items.$ref || items.properties || items.items) return null;
+    const validatedLimits = items ? validateArrayItemsSchema(items) : null;
+    if (!items || !validatedLimits || items.enum != null) return null;
     if (items.type !== undefined && items.type !== "string") return null;
     const hasAnyOf = items.anyOf !== undefined && items.anyOf !== null;
     const hasOneOf = items.oneOf !== undefined && items.oneOf !== null;
     if (Number(hasAnyOf) + Number(hasOneOf) !== 1) return null;
     entries = hasAnyOf ? items.anyOf : items.oneOf;
+    itemLimits = validatedLimits;
   } else {
     return null;
   }
-  if (!Array.isArray(entries) || entries.length === 0 || !entries.every(isChoiceEntry)) return null;
-  // Duplicate const values cannot be round-tripped unambiguously.
-  if (new Set(entries.map((entry) => entry.const)).size !== entries.length) return null;
-  return entries;
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const parsed: ChoiceEntry[] = [];
+  const seenConst = new Set<string>();
+  for (const entry of entries) {
+    const choice = parseChoiceEntry(entry);
+    if (!choice || (itemLimits && !withinStringLimits(itemLimits, choice.const))) return null;
+    if (seenConst.has(choice.const)) return null;
+    seenConst.add(choice.const);
+    parsed.push(choice);
+  }
+  return parsed;
 }
 
-/** Disambiguates blank and colliding `ask_question` labels while keeping option text readable. */
-function buildAskQuestionOptions(entries: readonly ChoiceEntry[]): {
+/** Disambiguates blank, colliding, and multi-select comma-prefix `ask_question` labels while keeping text readable. */
+function buildAskQuestionOptions(entries: readonly ChoiceEntry[], multiSelect: boolean): {
   options: AskQuestionOption[];
   labelToConst: Map<string, string>;
 } {
@@ -97,8 +97,7 @@ function buildAskQuestionOptions(entries: readonly ChoiceEntry[]): {
   for (const label of baseLabels) {
     if (counts.get(label) === 1) used.add(label);
   }
-  const labelToConst = new Map<string, string>();
-  const options: AskQuestionOption[] = entries.map((entry, index) => {
+  const resolved = entries.map((entry, index) => {
     const base = baseLabels[index]!;
     let label = base;
     if ((counts.get(base) ?? 0) > 1) {
@@ -110,9 +109,19 @@ function buildAskQuestionOptions(entries: readonly ChoiceEntry[]): {
       }
     }
     used.add(label);
-    labelToConst.set(label, entry.const);
     const description = entry.description?.trim();
-    return description && description !== label ? { label, description } : { label };
+    return { label, value: entry.const, ...(description ? { description } : {}) };
+  });
+  if (multiSelect) {
+    const { options, choiceValues } = disambiguateMultiSelectChoices(resolved);
+    return { options, labelToConst: choiceValues };
+  }
+  const labelToConst = new Map<string, string>();
+  const options: AskQuestionOption[] = resolved.map((entry) => {
+    labelToConst.set(entry.label, entry.value);
+    return entry.description && entry.description !== entry.label
+      ? { label: entry.label, description: entry.description }
+      : { label: entry.label };
   });
   return { options, labelToConst };
 }
@@ -123,6 +132,7 @@ interface ParsedAntigravityQuestion {
   otherLimits?: ElicitationLimits;
   stringLimits?: ElicitationLimits;
   multiSelect: boolean;
+  emptyWhenOmitted: boolean;
   labelToConst: ReadonlyMap<string, string>;
   minItems: number;
   maxItems: number;
@@ -136,7 +146,8 @@ interface ParsedAntigravityQuestion {
 export function parseAntigravityElicitationForm(params: Record<string, unknown>): AcpElicitationFormResult | null {
   if (params.mode !== undefined && params.mode !== "form") return null;
   const schema = plainRecord(params.requestedSchema);
-  const properties = plainRecord(schema?.properties);
+  if (!schema || (schema.type !== undefined && schema.type !== "object")) return null;
+  const properties = plainRecord(schema.properties);
   if (!properties) return null;
 
   const allEntries = Object.entries(properties);
@@ -190,7 +201,7 @@ export function parseAntigravityElicitationForm(params: Record<string, unknown>)
     const maxItems = multiSelect ? (limits.maxItems ?? Infinity) : Infinity;
     if (multiSelect && (maxItems === 0 || minItems > maxItems || minItems > entries.length)) return null;
 
-    const { options, labelToConst } = buildAskQuestionOptions(entries);
+    const { options, labelToConst } = buildAskQuestionOptions(entries, multiSelect);
     const title = text(property.title);
     const description = text(property.description);
     let questionText: string;
@@ -209,13 +220,15 @@ export function parseAntigravityElicitationForm(params: Record<string, unknown>)
     const otherKey = `${id}_other`;
     const otherLimits = foldedOtherLimits.get(otherKey);
     const otherId = otherLimits !== undefined ? otherKey : undefined;
+    const emptyWhenOmitted = multiSelect && required.has(id) && minItems === 0;
+    const askOptional = !required.has(id) || (emptyWhenOmitted && !(otherId && required.has(otherId)));
     const ask: AskQuestion = {
       question: questionText,
       header,
       ...(multiSelect ? { multiSelect: true } : {}),
       options,
       ...(otherId ? {} : { custom: false as const }),
-      ...(required.has(id) ? {} : { optional: true }),
+      ...(askOptional ? { optional: true } : {}),
     };
 
     parsedQuestions.push({
@@ -224,6 +237,7 @@ export function parseAntigravityElicitationForm(params: Record<string, unknown>)
       otherLimits,
       stringLimits: multiSelect ? undefined : limits,
       multiSelect,
+      emptyWhenOmitted,
       labelToConst,
       minItems,
       maxItems,
@@ -242,15 +256,25 @@ export function parseAntigravityElicitationForm(params: Record<string, unknown>)
     answered: (message: string): Record<string, unknown> | null => {
       if (!message || message === QUESTION_DISMISS_MESSAGE) return null;
       const answers = questionAnswersByQuestion(message, questions);
+      const hasAnyAnswer = Object.keys(answers).length > 0;
       const content: Record<string, string | string[]> = {};
       for (const item of parsedQuestions) {
         const raw = answers[item.ask.question];
         if (raw === undefined) {
-          if (required.has(item.id) || (item.otherId && required.has(item.otherId))) return null;
+          if (item.otherId && required.has(item.otherId)) return null;
+          if (item.emptyWhenOmitted) {
+            if (!hasAnyAnswer) return null;
+            content[item.id] = [];
+            continue;
+          }
+          if (required.has(item.id)) return null;
           continue;
         }
         if (item.multiSelect) {
-          const { labels, other } = pickedOptionLabels(raw, item.ask);
+          const { labels, other } = decodeMultiSelectAnswer(
+            raw,
+            item.ask.options.map((option) => option.label),
+          );
           const selected: string[] = [];
           for (const label of labels) {
             const constValue = item.labelToConst.get(label);
@@ -263,7 +287,9 @@ export function parseAntigravityElicitationForm(params: Record<string, unknown>)
           if (selected.length > 0) {
             if (selected.length < item.minItems || selected.length > item.maxItems) return null;
             content[item.id] = selected;
-          } else if (!other) {
+          } else if (other) {
+            if (item.emptyWhenOmitted) content[item.id] = [];
+          } else {
             return null;
           }
           if (required.has(item.id) && !Object.hasOwn(content, item.id)) return null;

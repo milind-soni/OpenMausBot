@@ -72,14 +72,49 @@ function declaredFieldCount(requestedSchema: unknown): number {
   return new Set([...(properties ? Object.keys(properties) : []), ...required]).size;
 }
 
+const EMPTY_CONFIRMATION_KEYS = new Set([
+  "$schema",
+  "$id",
+  "id",
+  "$comment",
+  "$defs",
+  "definitions",
+  "type",
+  "title",
+  "description",
+  "properties",
+  "required",
+  "additionalProperties",
+  "minProperties",
+  "maxProperties",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+]);
+
 function isEmptyConfirmationSchema(requestedSchema: unknown): boolean {
   const schema = plainRecord(requestedSchema);
   if (!schema) return false;
+  if (!Object.keys(schema).every((key) => EMPTY_CONFIRMATION_KEYS.has(key))) return false;
   if (schema.type !== undefined && schema.type !== "object") return false;
-  if (schema.required !== undefined && !Array.isArray(schema.required)) return false;
+  if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.length !== 0)) return false;
+  if (schema.minProperties !== undefined && schema.minProperties !== 0) return false;
+  if (
+    schema.maxProperties !== undefined &&
+    (typeof schema.maxProperties !== "number" || !Number.isInteger(schema.maxProperties) || schema.maxProperties < 0)
+  ) {
+    return false;
+  }
+  if (
+    schema.additionalProperties !== undefined &&
+    typeof schema.additionalProperties !== "boolean" &&
+    !plainRecord(schema.additionalProperties)
+  ) {
+    return false;
+  }
   const properties = plainRecord(schema.properties);
-  if (!properties || Object.keys(properties).length !== 0) return false;
-  return !Array.isArray(schema.required) || schema.required.length === 0;
+  return Boolean(properties && Object.keys(properties).length === 0);
 }
 
 function declineWithNotice(
