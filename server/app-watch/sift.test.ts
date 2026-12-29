@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-12-28T12:00:00Z");
 const watch = (more: Partial<Watch> = {}): Watch => ({ id: "w1", botId: "mail-bot", threadId: "m1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (more: Partial<Followed> = {}): Followed => ({ id: "f1", botId: "scout", threadId: "s1", app: "gmail", accountId: "ca_1", subjectId: "t1", to: ["ana@x.com"], title: "Offer", startedAt: NOW - 1000, ...more });
 const happening = (more: Partial<Happening> = {}): Happening => ({ eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m9", subjectId: "t1", from: "Ana <Ana@x.com>", title: "Re: Offer", preview: "Yes", at: NOW, bulk: false, ...more });
-const data = (watches: Watch[], rows: Followed[]): WatchData => ({ version: 1, watches, followed: rows, items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], counts: {} });
+const data = (watches: Watch[], rows: Followed[]): WatchData => ({ version: 1, watches, followed: rows, items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], took: [], counts: {} });
 
 describe("listenerFor", () => {
   it("a reply goes to the bot that sent the email, not the email bot", () => {

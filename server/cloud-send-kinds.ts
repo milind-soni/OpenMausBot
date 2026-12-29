@@ -19,7 +19,6 @@ import { EFFORT_LEVELS, type InstalledPlaybook, type InstalledPackageMetadata } 
 import { isModelVariant } from "./contracts.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
-import { NOTHING } from "./app-watch/moving.ts";
 import type { AppWatchHost } from "./host/app-watch-host.ts";
 import type { CalendarCall, CalendarCallManager } from "./calendar-calls.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
@@ -253,8 +252,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
   if (kind === "call") { const call = deps.calls()?.list().find((candidate) => candidate.id === id); return call ? { record: call } : null; }
   if (kind === "webhook") { const webhook = deps.webhooks()?.list().find((candidate) => candidate.id === id); return webhook ? { record: webhook } : null; }
   if (kind === "app-event") { const trigger = deps.appEvents()?.list().find((candidate) => candidate.id === id); return trigger ? { record: trigger } : null; }
-  // Said also where there is nothing: what the bot left behind in the place it moves to is over then.
-  if (kind === "app-watch") { const watch = deps.store.bot(id) && deps.appWatch?.(); return watch ? { record: watch.moves(id) ?? NOTHING } : null; }
+  if (kind === "app-watch") { const watches = deps.appWatch?.()?.moves(id); return watches ? { record: watches } : null; }
   if (kind === "imported-skill") { const skill = importedSkills(deps).find((candidate) => candidate.name === id); return skill ? { record: skill } : null; }
   const skill = librarySkills().find((candidate) => candidate.entry.name === id);
   return skill ? { record: skill } : null;

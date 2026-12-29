@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { OwnedFile } from "../atomic.ts";
 import { keepNewest } from "../host/check-plan.ts";
+import { listenerFor } from "./sift.ts";
 import { FOLLOW_MS, MAX_BOT_SENT, MAX_CARDS, MAX_FOLLOWED_PER_ACCOUNT, MAX_SEEN, type Card, type Check, type Followed, type Happening, type Item, type Note, type Offer, type Pending, type Sending, type Watch } from "./types.ts";
 
 export interface WatchData {
@@ -27,14 +28,17 @@ export interface WatchData {
   seen: string[];
   /** `seenKey`s of news that left untold with its bot, oldest first: it may come back with it. */
   gone: string[];
-  /** What a bot brings from another place, or took along to one, until the move switches it on here. */
-  arriving: { botId: string; at: number; record: Moving }[];
+  /** What a bot brings from another place, or took along to one (`own`), until the move switches it on here. */
+  arriving: { botId: string; at: number; record: Moving; own?: true }[];
+  /** Bots whose record another place sent and this one took: what they have here now stands for all of it. */
+  took: string[];
   /** AI calls by bot, on `day` in the person's time zone. */
   counts: Record<string, { day: string; decide: number; write: number }>;
 }
 
-/** All one bot watches and follows, as it goes along when the bot moves. `enabled`: some of it is on. `settingOn`: the person's setting is on where it comes from. */
-export interface Moving extends Pick<WatchData, "watches" | "followed" | "items" | "checks" | "offers" | "sent" | "botSent" | "seen"> { enabled: boolean; settingOn?: true }
+/** All one bot watches and follows, as it goes along when the bot moves. `enabled`: some of it is on. `settingOn`: the person's setting is on where it comes from.
+ *  `took`: that place had taken this bot's record from the one before it; without it, what waits where the bot comes to still holds. */
+export interface Moving extends Pick<WatchData, "watches" | "followed" | "items" | "checks" | "offers" | "sent" | "botSent" | "seen"> { enabled: boolean; settingOn?: true; took?: true }
 
 type SeenItem = Pick<Happening, "app" | "accountId" | "itemId">;
 export const seenKey = ({ app, accountId, itemId }: SeenItem): string => JSON.stringify([app, accountId, itemId]);
@@ -84,7 +88,7 @@ const travels = {
   botSent: z.array(z.object({ key: z.string(), at: z.number() })),
   seen: keys,
 };
-export const movingSchema: z.ZodType<Moving, unknown> = z.object({ enabled: z.boolean(), settingOn: z.literal(true).optional(), ...travels });
+export const movingSchema: z.ZodType<Moving, unknown> = z.object({ enabled: z.boolean(), settingOn: z.literal(true).optional(), took: z.literal(true).optional(), ...travels });
 export const stateSchema: z.ZodType<WatchData, unknown> = z.object({
   ...travels,
   version: z.literal(1),
@@ -100,7 +104,8 @@ export const stateSchema: z.ZodType<WatchData, unknown> = z.object({
   lost: keys,
   counts: z.record(z.string(), z.object({ day: z.string(), decide: z.number(), write: z.number() })),
   gone: keys.default([]),
-  arriving: z.array(z.object({ botId: z.string(), at: z.number(), record: movingSchema })).default([]),
+  arriving: z.array(z.object({ botId: z.string(), at: z.number(), record: movingSchema, own: z.literal(true).optional() })).default([]),
+  took: keys.default([]),
 });
 
 const textOf = (state: WatchData) => `${JSON.stringify(state)}\n`;
@@ -138,8 +143,18 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
   return undefined;
 }
 
+type Gone = (row: { botId: string; threadId: string; app: string; accountId?: string }) => boolean;
+const waits = (gone: Gone) => ({ botId, threadId, mail }: Pending) => !gone({ botId, threadId, app: mail.app, accountId: mail.account });
+const rowsOf = ({ watches, followed, sent }: Moving) => watches.length + followed.length + sent.length;
+
+/** What waits for a bot's way back, without these rows and the news that was theirs. */
+function recordWithout(record: Moving, gone: Gone): Moving {
+  const watches = record.watches.filter((one) => !gone(one)), followed = record.followed.filter((one) => !gone(one)), sent = record.sent.filter(waits(gone));
+  return { ...record, watches, followed, sent, enabled: followed.length + sent.length > 0 || watches.some((one) => one.state === "on"), items: record.items.filter(({ happening }) => listenerFor({ watches, followed }, happening)) };
+}
+
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], took: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -166,11 +181,11 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
     state = saved;
   }
 
-  function forget(gone: (row: { botId: string; threadId: string; app: string; accountId?: string }) => boolean, counts = state.counts): boolean {
+  function forget(gone: Gone, counts = state.counts): boolean {
     const found = state.watches.some(gone) || state.followed.some(gone);
-    const sent = state.sent.filter(({ botId, threadId, mail }) => !gone({ botId, threadId, app: mail.app, accountId: mail.account }));
+    const sent = state.sent.filter(waits(gone)), arriving = state.arriving.map((one) => ({ ...one, record: recordWithout(one.record, gone) })), left = arriving.some((one, i) => rowsOf(one.record) !== rowsOf(state.arriving[i]!.record));
     const cards = state.cards.filter(({ botId, threadId, rows }) => !rows.every(({ app, accountId }) => gone({ botId, threadId, app, accountId })));
-    if (found || cards.length !== state.cards.length || sent.length !== state.sent.length || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), cards, sent, counts });
+    if (found || cards.length !== state.cards.length || sent.length !== state.sent.length || left || counts !== state.counts) save({ ...state, watches: state.watches.filter((one) => !gone(one)), followed: state.followed.filter((one) => !gone(one)), cards, sent, arriving, counts });
     return found;
   }
 
@@ -182,8 +197,8 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
       return holder;
     },
     forgetBot(botId) {
-      const { [botId]: counted, ...counts } = state.counts, other = (one: { botId: string }) => one.botId !== botId, offers = state.offers.filter(other), arriving = state.arriving.filter(other);
-      if (offers.length !== state.offers.length || arriving.length !== state.arriving.length) save({ ...state, offers, arriving });
+      const { [botId]: counted, ...counts } = state.counts, other = (one: { botId: string }) => one.botId !== botId, offers = state.offers.filter(other), arriving = state.arriving.filter(other), took = state.took.filter((one) => one !== botId);
+      if (offers.length !== state.offers.length || arriving.length !== state.arriving.length || took.length !== state.took.length) save({ ...state, offers, arriving, took });
       return forget((one) => one.botId === botId, counted ? counts : undefined);
     },
     forgetThread: (threadId) => forget((one) => one.threadId === threadId),

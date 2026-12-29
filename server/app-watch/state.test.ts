@@ -8,7 +8,7 @@ import type { Followed, Watch } from "./types.ts";
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
 const DAY = 24 * 60 * 60_000;
-const empty: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], counts: {} };
+const empty: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], took: [], counts: {} };
 const watch = (id: string, more: Partial<Watch> = {}): Watch => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", state: "on", rules: [], ...more });
 const followed = (id: string, more: Partial<Followed> = {}): Followed => ({ id, botId: "a", threadId: "a1", app: "gmail", accountId: "ca_1", subjectId: id, to: ["ana@x.com"], title: "Offer", startedAt: NOW, ...more });
 

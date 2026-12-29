@@ -4,7 +4,7 @@ import { FOLLOW_MS, type Followed, type Happening, type Listener } from "./types
 
 /** The one bot that hears about this: a followed conversation before a watch, and of two bots in one conversation the
  *  one that wrote last. */
-export function listenerFor(state: WatchData, happening: Happening): Listener | null {
+export function listenerFor(state: Pick<WatchData, "watches" | "followed">, happening: Happening): Listener | null {
   const same = (row: { app: string; accountId: string }) => row.app === happening.app && row.accountId === happening.accountId;
   const open = state.followed.filter((one) => same(one) && !one.closed && happening.at - one.startedAt <= FOLLOW_MS);
   const newest = (rows: Followed[]) => rows.sort((a, b) => b.startedAt - a.startedAt)[0];

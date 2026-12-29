@@ -1,5 +1,6 @@
 // The two sides a send's node tests run against: this computer's server and a My Cloud that keeps what it is sent, each
-// call recorded. Shared by cloud-send-move.node-test.mjs and cloud-copy-send.node-test.mjs.
+// call recorded. Shared by cloud-send-move.node-test.mjs, cloud-copy-send.node-test.mjs and
+// server/app-watch/moving.test.ts.
 import { EMPTY, itemKey } from "./cloud-send-parts.mjs";
 
 export const CLOUD = "https://omb-u-1.fly.dev";

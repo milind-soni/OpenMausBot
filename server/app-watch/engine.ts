@@ -427,25 +427,26 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     const record = recordOf({ ...data, sent: [...data.sent, ...unsaved] }, botId, now(), sending && deps.store.messagesFor(sending.threadId).find((message) => message.watchCard === sending.id)?.at);
     return record && deps.on() ? { ...record, settingOn: true } : record;
   };
-  const waiting = (botId: string) => state.get().arriving.find((one) => one.botId === botId)?.record;
+  /** First what was brought, then what the bot took along from here, which has the last word. */
+  const waiting = (botId: string) => state.get().arriving.filter((one) => one.botId === botId).reverse();
   function off(botId: string, keep: boolean): void {
     const record = leaves(botId);
     if (!record?.enabled) return;
-    ctx.change((data) => switchedOff(keep ? withParked(data, botId, record, now()) : data, botId, record.items));
+    ctx.change((data) => switchedOff(keep ? withParked(data, botId, record, now(), true) : data, botId, record.items));
     unsaved.splice(0, unsaved.length, ...unsaved.filter((one) => one.botId !== botId));
     changed();
     for (const one of record.watches) if (one.state === "on") offers.showAgain(one);
   }
   function unpark(botId: string): void {
-    if (waiting(botId)) ctx.change((data) => ({ ...data, arriving: data.arriving.filter((one) => one.botId !== botId) }));
+    if (waiting(botId).length) ctx.change((data) => ({ ...data, arriving: data.arriving.filter((one) => one.botId !== botId) }));
   }
   function arrive(botId: string, raw?: unknown): boolean {
-    const record = raw === undefined ? waiting(botId) : readRecord(botId, raw);
-    if (!record) return raw === undefined;
-    if (record.enabled && record.settingOn) deps.turnOn();
-    ctx.change((data) => withArrived(data, botId, record));
+    const sent = raw === undefined ? null : readRecord(botId, raw), coming = sent ? [{ record: sent }] : raw === undefined ? waiting(botId) : [];
+    if (!coming.length) return raw === undefined;
+    if (coming.some(({ record }) => record.enabled && record.settingOn)) deps.turnOn();
+    ctx.change((data) => coming.reduce((all, { record, own }: { record: Moving; own?: true }) => withArrived(all, botId, record, now(), own), data));
     changed();
-    for (const one of record.watches) offers.showAgain(one);
+    for (const { record } of coming) for (const one of record.watches) offers.showAgain(one);
     if (deps.on()) void pass();
     return true;
   }
@@ -504,10 +505,10 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       return times.length ? Math.min(...times) : null;
     },
     switches: () => [...new Set([...state.get().watches, ...state.get().followed, ...state.get().sent, ...unsaved].map((one) => one.botId))].filter((botId) => leaves(botId)?.enabled),
-    moves: (botId, leaving) => (leaving ? null : waiting(botId)) ?? leaves(botId),
+    moves: (botId, leaving) => (leaving ? undefined : waiting(botId)[0]?.record) ?? leaves(botId),
     switchOff: (botId) => off(botId, true),
     leave(botId) { off(botId, false); unpark(botId); },
-    passedOn(botId) { if (waiting(botId)) ctx.change((data) => withPassedOn(data, botId, now())); },
+    passedOn(botId) { if (waiting(botId).length) ctx.change((data) => withPassedOn(data, botId, now())); },
     park(botId, raw) {
       const record = readRecord(botId, raw);
       if (record) ctx.change((data) => withParked(data, botId, record, now()));

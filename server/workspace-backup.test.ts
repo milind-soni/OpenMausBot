@@ -47,7 +47,7 @@ const APP_WATCH: WatchData = {
   checks: [], cards: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
   sent: [{ id: "p1", botId: "bot", threadId: "thread", at: 5_000, own: true, mail: { app: "gmail", to: ["eli@x.com"], subject: "Lunch" } }],
   offers: [{ id: "o1", botId: "bot", threadId: "thread", accounts: [{ app: "gmail", accountId: "ca_1", name: "me@x.com" }] }],
-  botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], gone: [], arriving: [], counts: {},
+  botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], gone: [], arriving: [], took: [], counts: {},
 };
 const scratch: string[] = [];
 function directory(): string {

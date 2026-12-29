@@ -1,6 +1,10 @@
+import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createCloudSend } from "../../electron/cloud-send.mjs";
+import { bot, json, reply, sides, summary } from "../../electron/cloud-send-sides.mjs";
 import { createBotMoves } from "../bot-moves.ts";
+import { moveItems, moveKindsRoute, type MoveKindsDeps } from "../cloud-send-kinds.ts";
 import { restoredWatches } from "./moving.ts";
 import { seenKey, type Moving } from "./state.ts";
 import { at, world, type Mail, type World } from "./testing/world.ts";
@@ -20,6 +24,31 @@ const mail = (subject: string, more: Partial<Mail> = {}) => { const one = home.m
 const chats = (from: World, to: World) => {
   for (const threadId of ["scout-main", "offer"]) for (const message of from.path(threadId)) if (!to.path(threadId).some(({ id, at: sentAt }) => id === message.id && sentAt === message.at)) to.store.appendMessage(threadId, message);
 };
+/** The app's real send of a move's last pass, between the two homes' own answers. One that is `old` knows nothing of what bots watch. */
+async function sends(from: World, to: World, old?: World): Promise<void> {
+  const kinds = (w: World) => ({
+    dataDir: w.dir, store: { bots: w.bots, bot: (id: string) => w.bots.find((one) => one.id === id) }, owner: () => ({ person: "p", name: "Amit" }), claudeCodeSkills: () => [],
+    routines: () => null, calls: () => null, webhooks: () => null, appEvents: () => null, appWatch: () => ({ ...w.engine, moves: (id: string) => w.engine.moves(id, w === from) }),
+  }) as unknown as MoveKindsDeps;
+  const scout = bot("scout", { soul: "s" });
+  const says = (w: World) => summary([scout, ...(w === old ? [] : moveItems(kinds(w), new Set(["scout"])).filter((one) => one.kind === "app-watch"))], w === old ? {} : { appWatch: 1 });
+  const kind = async (w: World, method: string, route: string, body?: unknown) => {
+    let answer!: ReturnType<typeof reply>;
+    await moveKindsRoute(kinds(w), { path: "/api/cloud-send/kind", method, url: new URL(route, "http://127.0.0.1"), auth: {}, req: {}, res: { setHeader() {} }, json: (_res: unknown, status: number, value: object) => { answer = reply(status, value); }, readBody: async () => over(body) } as never);
+    return answer;
+  };
+  const { deps } = sides({ here: [scout], there: [scout], bots: { scout: { soul: "s" } }, onCall: (method, route, body) => (
+    route.startsWith("/api/cloud-send/kind") ? kind(to, method, route, body) : route === "/api/bots?messages=0" ? reply(200, { bots: [{ id: "scout" }] })
+    : method === "GET" && /^\/api\/cloud-send(\?|$)/u.test(route) ? reply(200, says(to)) : null) });
+  const { local } = deps;
+  deps.local = async (route: string, init?: { method?: string }) => {
+    if (/^\/api\/cloud-send(\?move=1)?$/u.test(route)) return json(says(from));
+    if (!route.startsWith("/api/cloud-send/kind")) return local(route, init);
+    const { status, body } = await kind(from, "GET", route);
+    return json(body, status);
+  };
+  expect((await createCloudSend(deps).send({ reason: "move", final: true })).result.failed).toEqual([]);
+}
 /** As every move does it: what the bot has is there, then off here, then on there. */
 function move(from: World, to: World, botId = "scout"): void {
   const record = from.engine.moves(botId, true);
@@ -28,6 +57,7 @@ function move(from: World, to: World, botId = "scout"): void {
   from.engine.leave(botId);
   expect(to.engine.arrive(botId)).toBe(true);
 }
+const DAY = 24 * 60 * 60_000;
 const minutes = async (w: World, n: number) => { for (let i = 0; i < n; i += 1) { await w.pass(60_000); void w.engine.tick(); await w.settle(); } };
 
 describe("a bot moves with what it watches", () => {
@@ -359,9 +389,96 @@ describe("a bot moved alone", () => {
     await moves.release("scout");
     expect(home.saved().arriving).toMatchObject([{ record: { enabled: true } }]);
     await moves.hold("scout", CLOUD, { back: true });
-    home.engine.park("scout", { ...home.saved().arriving[0]!.record, enabled: false, watches: [], followed: [], items: [] });
+    home.engine.park("scout", { ...home.saved().arriving[0]!.record, took: true, enabled: false, watches: [], followed: [], items: [] });
     await moves.arrived("scout", CLOUD, []);
     expect([home.engine.switches(), home.saved().items]).toEqual([[], []]);
+  });
+
+  /** Away to `cloud`, and back once `there` is done. */
+  async function away(old: World | undefined, there: () => Promise<void>, oldNow?: World): Promise<void> {
+    const moves = movesOf(home);
+    await moves.hold("scout", CLOUD);
+    await sends(home, cloud, old);
+    chats(home, cloud);
+    moves.moved("scout", CLOUD);
+    cloud.engine.arrive("scout");
+    await there();
+    await moves.hold("scout", CLOUD, { back: true });
+    await sends(cloud, home, oldNow);
+    // A last pass that failed is made again.
+    await sends(cloud, home, oldNow);
+    cloud.engine.switchOff("scout");
+    await moves.arrived("scout", CLOUD, []);
+  }
+
+  it.each([["is updated meanwhile", false], ["is updated meanwhile, and the bot follows and stops more there", true], ["is still too old", null]] as const)("where the other home did not take what it watches and %s, it goes on at home, told once", async (_what, more) => {
+    await busy();
+    await away(cloud, async () => {
+      mail("Re: Offer", { threadId: "t1" });
+      if (!more) return;
+      await cloud.send("scout", "offer", "t2", { subject: "Made there" });
+      await cloud.send("scout", "scout-main", "t3", { subject: "Ended there" });
+      cloud.unfollow("scout-main");
+      cloud.restart();
+    }, more === null ? cloud : undefined);
+    if (more) mail("Re: Made there", { threadId: "t2" });
+    expect(home.engine.switches()).toEqual(["scout"]);
+    expect(home.saved()).toMatchObject({ arriving: [], watches: [{ state: "on" }] });
+    await home.until("18:30");
+    expect(titles(home, "offer")).toEqual(more ? expect.arrayContaining(["About Re: Offer", "About Re: Made there"]) : ["About Re: Offer"]);
+    expect(titles(home, "offer")).toHaveLength(more ? 2 : 1);
+    expect(home.allSaid().join("\n").split("For the roundup")).toHaveLength(2);
+    expect(home.saved().followed.filter((one) => one.title === "Ended there" && !one.closed)).toEqual([]);
+  });
+
+  it("where the other home took it and the person ended all there, nothing comes back, also after a restart there", async () => {
+    await home.send("scout", "offer", "t1");
+    await away(undefined, async () => {
+      expect(cloud.engine.switches()).toEqual(["scout"]);
+      cloud.unfollow("offer");
+      cloud.restart();
+    });
+    expect([home.engine.switches(), home.saved().arriving]).toEqual([[], []]);
+    mail("Re: Offer", { threadId: "t1" });
+    await minutes(home, 70);
+    expect(titles(home, "offer")).toEqual([]);
+    cloud.remove("scout");
+    expect(cloud.saved().took, "nothing is kept of a bot that is gone").toEqual([]);
+  });
+
+  it("back after a season it reads the last thirty days, and after a day all of it", async () => {
+    for (const [days, reads] of [[90, 30], [1, 1]] as const) {
+      const w = world(), moves = movesOf(w), start = Date.now();
+      w.bot("scout");
+      w.watcher("scout");
+      await minutes(w, 1);
+      await moves.hold("scout", CLOUD);
+      moves.moved("scout", CLOUD);
+      const left = w.saved().arriving[0]!.record.checks[0]!.good;
+      vi.setSystemTime(start + days * DAY);
+      moves.back("scout", CLOUD);
+      w.reads.length = 0;
+      void w.engine.tick();
+      await w.settle();
+      const since = days === reads ? left : Date.now() - reads * DAY - 10 * 60_000;
+      expect(w.reads).toContain(`ca_1 list since ${new Date(since).toISOString()}`);
+      vi.setSystemTime(start);
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([["account", () => home.engine.forgetAccount("gmail", "ca_2")], ["chat", () => home.removeChat("scout", "offer")]] as const)("deleting the %s while it is away takes along what waits here of it, and nothing else", async (what, forget) => {
+    const moves = await busy();
+    await home.send("scout", "offer", "t2", { accountId: "ca_2", subject: "Second" });
+    home.arrive("Re: Second", { threadId: "t2" }, "ca_2");
+    await moves.hold("scout", CLOUD);
+    moves.moved("scout", CLOUD);
+    const waits = () => { const { watches, followed, items } = home.saved().arriving[0]!.record; return [...watches.map((one) => one.accountId), ...followed.map((one) => one.title), ...items.map((one) => one.happening.title)]; };
+    expect(waits()).toEqual(["ca_1", "Offer", "Second", "For the roundup", "Re: Second"]);
+    forget();
+    expect(waits()).toEqual(what === "account" ? ["ca_1", "Offer", "For the roundup"] : ["ca_1", "For the roundup"]);
+    moves.back("scout", CLOUD);
+    expect(home.engine.switches()).toEqual(["scout"]);
   });
 
   it("nothing waits for a bot that goes into a team, and nothing old for one that watches nothing", async () => {
