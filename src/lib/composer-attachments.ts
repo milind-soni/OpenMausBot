@@ -3,6 +3,7 @@ import { randomUuid } from "./random-uuid.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { serverFetch } from "./relay-server.ts";
+import { withUploadDeadline } from "./upload-deadline.ts";
 export { dataContextFor, type DataContext, type DataViewContext } from "../../shared/data-context.ts";
 export { escapeAttribute };
 
@@ -365,7 +366,6 @@ const IMAGE_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
 };
 
 const UPLOAD_ATTEMPTS = 2;
-const IMAGE_UPLOAD_TIMEOUT_MS = 120_000;
 
 function retryableUploadStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
@@ -445,27 +445,15 @@ export async function imageAttachmentFromFile(
   if (file.size > IMAGE_MAX_BYTES) throw new AttachError(file.name, IMAGE_MAX_BYTES);
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new DOMException("Image upload timed out", "TimeoutError");
-      reject(error);
-      controller.abort(error);
-    }, IMAGE_UPLOAD_TIMEOUT_MS);
-  });
-  const saved = await Promise.race([
-    deadline,
-    uploadWithRetry<{ path: string; mime: string; bytes: number }>(
-      `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
-      {
-        method: "POST",
-        headers: { "content-type": file.type },
-        body: bytes,
-        signal: controller.signal,
-      },
-    ),
-  ]).finally(() => clearTimeout(timer));
+  const saved = await withUploadDeadline(file.size, (signal) => uploadWithRetry<{ path: string; mime: string; bytes: number }>(
+    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
+    {
+      method: "POST",
+      headers: { "content-type": file.type },
+      body: bytes,
+      signal,
+    },
+  ));
   const mime = file.type.split(";", 1)[0]!.trim().toLowerCase();
   if (saved?.mime !== mime || saved.bytes !== file.size || typeof saved.path !== "string" ||
       attachmentBasename(saved.path) !== `${uploadId}${IMAGE_EXTENSION_BY_MIME[mime]}`) {

@@ -16,6 +16,7 @@ import {
   fileAttachment,
   fileAttachmentFromFile,
   handoffAttachmentImagePreview,
+  IMAGE_MAX_BYTES,
   imageAttachmentFromFile,
   instanceTakesImages,
   isImageFile,
@@ -724,11 +725,22 @@ describe("private image intake", () => {
     const file = new File(["abc"], "image.png", { type: "image/png" });
     const outcome = vi.fn();
     void imageAttachmentFromFile(file).catch(outcome);
-    await vi.advanceTimersByTimeAsync(120_001);
+    await vi.advanceTimersByTimeAsync(61_000);
     expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }));
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives a big picture the time a slow line needs for it", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
+    const outcome = vi.fn();
+    void imageAttachmentFromFile(new File([new Uint8Array(IMAGE_MAX_BYTES)], "big.png", { type: "image/png" })).catch(outcome);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ name: "TimeoutError" }));
   });
 
   it.each([
