@@ -26,7 +26,7 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     ]),
     [TIDY_MARKER]: '{"pairs": []}',
   }));
-  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TEXT_LOG: learnerLog },
+  const fixture = await launchVerificationServer({ ...process.env, TZ: "Asia/Kolkata", FAKE_CLAUDE_PROMPTS: join(scratch, "turns.jsonl"), FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TEXT_LOG: learnerLog },
     undefined, undefined, undefined, undefined, { scripted: true });
   const planPath = join(fixture.info.dataDir, "room-plan.json");
   const evidence = () => existsSync(`${planPath}.evidence.jsonl`)
@@ -147,6 +147,18 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     await turn(bot, "Show that as a code example.", [], example);
     const history = (await api(`/api/threads/${bot.activeTaskId}/messages?limit=200`)).messages as Array<{ role: string; kind: string; text?: string }>;
     expect(history.filter(row => row.role === "bot" && row.kind === "text").slice(-2).map(row => row.text)).toEqual([raw, example]);
+
+    const terminal = async () => (await api('/api/threads/' + bot.activeTaskId + '/messages?limit=30')).messages
+      .findLast((m: { turnTerminal?: boolean }) => m.turnTerminal);
+    await turn(bot, "Save this rule as a skill for future chats about Maple-102.", [], "Saved.");
+    expect(await terminal()).toMatchObject({ turnSucceeded: false, text: expect.stringContaining("couldn't verify") });
+    await turn(bot, "Return only JSON.", [], "{bad");
+    expect(await terminal()).toMatchObject({ turnSucceeded: false, text: expect.stringContaining("verification_error") });
+    await turn(bot, "Create report.csv with one data row. Return only JSON with path and rows.", [], '{"path":"report.csv","rows":1}');
+    expect(await terminal()).toMatchObject({ turnSucceeded: false, text: expect.stringContaining("private folder") });
+    await turn(bot, "Continue and check the previous result.", [], "The file was not created.");
+    expect(readFileSync(join(scratch, "turns.jsonl"), "utf8").trim().split("\n").at(-1)).toContain("Prior request: Create report.csv");
+    expect(await terminal()).toMatchObject({ turnSucceeded: true, text: "The file was not created." });
   } finally {
     await fixture.close();
     rmSync(scratch, { recursive: true, force: true });

@@ -59,7 +59,7 @@ export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDe
 export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
+export type Message = WireMessage & { checkedFile?: import("./harness/task-file.ts").CheckedFile; /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -1078,12 +1078,12 @@ export class Store {
   /** activePath from its newest message back, read only as far as the caller goes. */
   branchEnd(threadId: string): BranchEnd { return branchEnd(this.threads, threadId); }
 
-  markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
+  markTerminalAssistantMessage(threadId: string, turnId: string, assess?: (reply: string) => Pick<Message, "text" | "checkedFile" | "turnSucceeded">): Message | null {
     const t = this.thread(threadId);
     const path = isLinearPath(t) ? t.messages : branchPath(t.messages, t.activeLeafId);
     const message = path.findLast((m) => m.role === "bot" && m.kind === "text" && m.turnId === turnId);
     if (!message || message.turnTerminal) return message ?? null;
-    return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
+    return this.patchMessage(threadId, message.id, { ...assess?.(message.text ?? ""), turnTerminal: true, turnCompletedAt: Date.now() });
   }
 
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {

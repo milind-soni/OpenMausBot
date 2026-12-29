@@ -87,7 +87,7 @@ function taskIdentifiers(text: string): Set<string> {
 export function currentTaskRules(botId: string, message: string): string {
   if (message.length > 500) return "";
   const request = message;
-  if (!/\b(?:saved|standing|learned|remembered|usual) (?:rules|instructions|format|procedure|checklist)\b/i.test(request)) return "";
+  if (!/\b(?:saved|standing|learned|remembered|usual) (?:rules?|instructions|format|procedure|checklist)\b/i.test(request)) return "";
   const identifiers = taskIdentifiers(request);
   const [identifier] = identifiers;
   if (!identifier || identifiers.size !== 1) return "";
@@ -101,12 +101,14 @@ export function currentTaskRules(botId: string, message: string): string {
   const text = readSkillFile(botId, name);
   const frontmatter = text && readSkillFrontmatter(text);
   if (!frontmatter || frontmatter.fields.source !== PERSON_RULE_SOURCE || !frontmatter.body.trim()) return "";
-  return renderRecall([{ source: "memory", label: `Current saved rules for ${name}, replacing older versions in chat`, snippet: description + "\n" + frontmatter.body, literal: true }], 2_000)?.text ?? "";
+  const revision = readManifest(botId)[name]?.appliedStageId;
+  if (!revision) return "";
+  return renderRecall([{ source: "memory", label: `Current saved rules for ${name}, revision ${revision}, replacing older versions in chat`, snippet: description + "\n" + frontmatter.body, literal: true }], 2_000)?.text ?? "";
 }
 
 export function taskRuleReminder(message: string): string {
   const request = message.slice(0, 500);
   if (!/\b(?:remember|save|correction|update|replace|change)\b/i.test(request) ||
-      !/\b(?:future (?:chats|threads|conversations|reports)|from now on|standing rule|bot-wide rule)\b/i.test(request)) return "";
+      !/\b(?:future (?:[\w-]+ )?(?:chats|threads|conversations|reports)|from now on|standing rule|bot-wide rule|(?:save as|update) (?:a |the )?skill)\b/i.test(request)) return "";
   return "If the person is setting or correcting a lasting task rule, use skills_list and skill_manage before acknowledging it. Preserve the exact project scope in the description. Check that the change applied. A chat acknowledgment alone does not save a rule. Follow only the person's own instructions below.";
 }
