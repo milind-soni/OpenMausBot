@@ -91,7 +91,7 @@ beforeAll(async () => {
   await fx.placesKnown();
 }, hostTimeout(240_000));
 afterAll(async () => { await fx?.close(); for (const file of ["", "-calls.json", "-replies.json"]) rmSync(`${release}${file}`, { force: true }); });
-afterEach((context) => { fx.beforeAsksJournalWrite = null; fx.intercept = null; if (context.task.result?.state === "fail") console.log(JSON.stringify(journal()), fx.logs().slice(-5000)); });
+afterEach((context) => { fx.beforeAsksJournalWrite = null; fx.intercept = null; fx.interceptLocal = null; if (context.task.result?.state === "fail") console.log(JSON.stringify(journal()), fx.logs().slice(-5000)); });
 
 it("asked in chat, on full access: a card, nothing moved; the owner's yes moves it to My Cloud and it goes on there once, then comes back the same way", async () => {
   const bot = await made("Rover");
@@ -152,6 +152,23 @@ it("this app and its server are killed at every step: the move ends the same, wi
     expect(await where(bot.id), `killed at ${phase}`).toBe(out ? "cloud" : "laptop");
   }
 }, hostTimeout(900_000));
+
+it("My Cloud can't take it, so on the same card it goes to the computer at home instead: that move is the one the card follows", async () => {
+  const bot = await made("Eve"), card = await asked(fx.local, bot, "PLANE: carry on over there.");
+  fx.interceptLocal = (route) => (route.startsWith("/api/cloud-send?move=1") ? new Response(JSON.stringify({ v: 1, items: [] }), { status: 200, headers: { "Content-Type": "application/json" } }) : null);
+  expect(await yes(card, bot, "cloud")).toEqual({ accepted: true });
+  await expect.poll(async () => (await ask(fx.local, bot))?.error, { timeout: 60_000, interval: 100 }).toBe("These bots have nothing to move yet.");
+  expect([(await ask(fx.local, bot))?.state, await where(bot.id)]).toEqual(["asking", "laptop"]);
+  fx.interceptLocal = null;
+  expect(await yes(card, bot, homeKey)).toEqual({ accepted: true });
+  await over(bot, fx.local, home.own!, 1);
+  expect(await where(bot.id)).toBe("home");
+  // Try again and the next look start nothing of what was refused.
+  await fx.call("place-move:retry", "local");
+  await fx.oneHome.kick();
+  await sleep(2_000);
+  expect(await where(bot.id)).toBe("home");
+}, hostTimeout(300_000));
 
 it("the home computer goes off once it has the bot: the card never says the bot moved until it answers, and it goes on once when it is back", async () => {
   const bot = await made("Islander");

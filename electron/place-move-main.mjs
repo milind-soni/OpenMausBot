@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 
 import { shownFolder } from "./move-lending.mjs";
 import { openServerSession, serverRequests } from "./own-home-main.mjs";
-import { bothSignals, createPlaceMove } from "./place-move.mjs";
+import { bothSignals, createPlaceMove, movesOneBot } from "./place-move.mjs";
 import { readyAis } from "./places-together.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -239,7 +239,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       try {
         const described = await answer(await place.read("/.well-known/openmausbot/environment", { timeoutMs: ASK_MS }));
         if (described.ok && described.body?.environmentId === place.environmentId) {
-          if (Number(described.body.capabilities?.botMove) >= 1) state = "ready";
+          if (movesOneBot(described.body.capabilities)) state = "ready";
           else {
             // A server that knows the move's words says whether someone else can sign in; an older one knows none of them.
             const asked = await answer(await place.read(`/api/bot-moves/${randomUUID()}`, { method: "POST", timeoutMs: ASK_MS, headers: { "content-type": "application/json" },
@@ -267,7 +267,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
    * can't. */
   async function targets() {
     await readSelf();
-    const here = self ? { here: { name: self.name } } : {};
+    const here = self ? { here: { id: self.environmentId, name: self.name } } : {};
     if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), more: more(), ...here };
     const listed = (ownPlaces()?.places() ?? []).filter((place) => !place.off);
     const places = await Promise.all(listed.map(async (place) => ({ key: place.key, kind: place.kind, name: place.name, state: place.state === "ready" ? await takesBots(place.key) : "offline" })));
@@ -372,7 +372,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const names = { bot: line.name, place: key === CLOUD ? t("cloudSetup.myCloud") : ownPlaces()?.place(key)?.name ?? "", from: line.movedTo.team.name };
     // This computer's own line is pointed at where the bot lives after it: it takes part only while nobody else can sign in.
     const described = await local(ENVIRONMENT).catch(() => null);
-    if (!(Number(described?.capabilities?.botMove) >= 1)) throw new Error(t("native.placeMove.refused.sharedHere", names));
+    if (!movesOneBot(described?.capabilities)) throw new Error(t("native.placeMove.refused.sharedHere", names));
     for (const [end, said] of [[key, { shared: "native.placeMove.refused.shared", place: names.place }], [from, { shared: "native.placeMove.back.shared", place: names.from }]]) {
       if (end === CLOUD) continue;
       const takesIt = await takesBots(end);
@@ -407,7 +407,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     async open(key) {
       await readSelf();
       const place = await goesTo(key);
-      return place ? { name: place.name, session: await place.session().finally(() => { if (key === CLOUD) settleSoon(); }) } : null;
+      return place ? { name: place.name, environmentId: place.environmentId, session: await place.session().finally(() => { if (key === CLOUD) settleSoon(); }) } : null;
     },
     start: (input) => moves.start(input),
     cancel: (botId) => moves.cancel(botId),

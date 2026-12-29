@@ -177,7 +177,7 @@ afterAll(async () => { main?.close(); await fx?.close(); });
 afterEach((context) => { down.clear(); if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
 
 it("My Cloud, the servers and this computer each say they take part in a move of one bot, as nobody else can sign in to them", async () => {
-  for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(1);
+  for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(base === fx.desktopBase ? 2 : 1);
 }, hostTimeout(30_000));
 
 it("server to server: the bot goes with what it did there, nothing of the person's goes, this computer keeps none of it and its line names where it lives; live in one place at every step", async () => {

@@ -11,7 +11,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
   let journal = null, clock = 1_000;
   const timers = [];
   const w = {
-    holds: new Map(), calls: [], cloud: [], passes: [], scopes: [],
+    holds: new Map(), calls: [], leaving: [], cloud: [], passes: [], scopes: [],
     get journal() { return journal; },
     set journal(value) { journal = structuredClone(value); },
     advance(ms) { clock += ms; },
@@ -20,6 +20,10 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
   };
   const local = {
     async call(method, route, body) {
+      if (route === "/api/move/leaving") {
+        w.leaving.push([body.bots, w.passes.length]);
+        return w.taken && body.bots.includes(w.taken) ? reply(409, { error: "taken", busy: "Bot 1" }) : reply(200, { v: 1 });
+      }
       w.calls.push([method, route, body]);
       if (route === "/api/cloud-send/scope") { w.scopes.push(body.bots); return reply(200, { v: 1, scope: `scope-${w.scopes.length}` }); }
       if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: w.chosen().filter((id) => !untouched.includes(id)).map((id) => ({ key: `bot:${id}`, kind: "bot", id, parts: {} })) });
@@ -72,6 +76,39 @@ test("a choice of bots goes as one move: each is held, what was on here goes on 
   assert.deepEqual(w.cloud.find(([, route]) => route === "/api/cloud-send/arrived")[2], { v: 1, computer: "MacBook Air", webhooks: ["w-b0", "w-b1", "w-b2"] });
   assert.deepEqual(w.lent, [["/work/b0", "/work/b1", "/work/b2"]], "My Cloud can reach their folders on this computer");
   assert.deepEqual(w.move.view(), { bot: { id: move.bot.id, name: "Bot 0" }, team: { id: "my-cloud", name: "My Cloud" }, phase: "done", bots: 3 });
+});
+
+test("this computer's server is told which bots leave before anything is copied, and again once they are gone; one another computer moves now isn't copied", async () => {
+  const w = world();
+  w.move.start(bots(2));
+  await settle(w);
+  assert.deepEqual([w.leaving[0], w.leaving.at(-1)], [[["b0", "b1"], 0], [[], 3]]);
+  const taken = world();
+  taken.taken = "b1";
+  taken.move.start(bots(2));
+  await settle(taken);
+  assert.deepEqual([taken.passes, taken.cloud, taken.journal.moves[0].error], [[], [], "Another computer is moving Bot 1 right now."]);
+  taken.taken = null;
+  taken.advance(10 * 60_000);
+  await taken.tick();
+  await settle(taken);
+  assert.equal(taken.journal.moves[0].phase, "done");
+});
+
+test("a move of a bot that stopped for good is let go of, for that bot alone; one that goes on is not", async () => {
+  const w = world({ untouched: ["b0", "b1"] });
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.move.of("b0").stopped, true);
+  w.move.letGo("b0");
+  assert.deepEqual([w.move.of("b0"), w.move.of("b1").stopped], [null, true]);
+  w.move.letGo("b1");
+  assert.deepEqual(w.journal.moves, []);
+  const going = world({ busy: () => "Bot 0" });
+  going.move.start(bots(1));
+  await settle(going);
+  going.move.letGo("b0");
+  assert.equal(going.move.of("b0").stopped, false);
 });
 
 test("while lending can't take the bots' folders yet, a later look does, and the move is done meanwhile", async () => {

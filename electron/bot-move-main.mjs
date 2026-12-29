@@ -65,6 +65,20 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     const kept = parseTeamMoves(journal.read());
     journal.write({ ...kept, moves: kept.moves.map((entry) => (entry.bot.id === id ? { ...entry, ...change } : entry)) });
   };
+  /** This computer's server is told which bots the moves under way take away, before the first copy: a copy can work on My
+   * Cloud at once, so from then on no other computer's move takes the bot from here (server/bots-leaving.ts). `move`: the
+   * one about to begin; without it, those that are over are let go of. */
+  let said = null;
+  async function leave(move = null) {
+    const going = moves().filter((entry) => entry.phase !== "done" && !entry.stopped && !entry.dropped && (entry.leaving === true || entry.bot.id === move?.bot.id));
+    const bots = [...new Set(going.flatMap((entry) => list(entry.bots).map((bot) => bot.id)))];
+    if (!move && said === bots.join()) return;
+    const told = await local.call("POST", "/api/move/leaving", { who: "bots", to: MY_CLOUD.name, bots });
+    if (!told.ok) throw Object.assign(new Error(typeof told.body?.busy === "string" ? `Another computer is moving ${told.body.busy} right now.` : "OpenMausBot on this computer did not answer."), { status: told.status });
+    said = bots.join();
+    if (move) note(move.bot.id, { leaving: true });
+  }
+  const settle = () => leave().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(lendWaiting);
   /** My Cloud reaches the folders of the bots that moved through this computer; while lending can't take them yet, a later look does. */
   let lending = false;
   async function lendWaiting() {
@@ -157,6 +171,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             log(`bot move: waiting for ${other.name || "another computer"} to finish moving to My Cloud`);
             await sleep(QUEUE_POLL_MS);
           }
+          await leave(current());
           await holdLines();
           return { name: move.bot.name };
         },
@@ -203,7 +218,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
   return {
-    kick: () => engine.kick().finally(lendWaiting),
+    kick: () => engine.kick().finally(settle),
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
      * `keepFolders`: false when the person chose not to lend the bots' working folders to My Cloud. `commandsError`: why
      * letting the Clouds run commands here, asked for with this move, failed; the move's line says it. */
@@ -213,7 +228,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       if (!fresh.length) return null;
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
-        ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(lendWaiting).catch((error) => log(`bot move: ${error?.message ?? error}`));
+        ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(settle).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
     },
     /** The move's line, and why commands asked for with it weren't lent, when they weren't. */
@@ -226,6 +241,18 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     of(botId) {
       const move = moves().findLast((entry) => entry.phase !== "done" && list(entry.bots).some((bot) => bot.id === botId));
       return move ? { phase: move.phase, failing: move.failing === true, stopped: move.stopped === true, ...(typeof move.error === "string" ? { error: move.error } : {}) } : null;
+    },
+    /** A move of this bot that stopped for good is over: Try again on another move never starts it again. */
+    letGo(botId) {
+      const kept = parseTeamMoves(journal.read());
+      const left = kept.moves.flatMap((entry) => {
+        if (!entry.stopped || entry.phase === "done" || entry.returning?.length || !list(entry.bots).some((bot) => bot.id === botId)) return [entry];
+        const bots = list(entry.bots).filter((bot) => bot.id !== botId);
+        return bots.length ? [{ ...entry, bots }] : [];
+      });
+      if (left.length === kept.moves.length && left.every((entry, at) => entry === kept.moves[at])) return;
+      journal.write({ ...kept, moves: left });
+      onChange();
     },
     seen: () => engine.seen(),
     retry: () => engine.retry(),

@@ -13,6 +13,8 @@ const PLACES: MovePlace[] = [{ ...CLOUD, state: "ready" }, { key: "s11111111", k
 const OWNER = { kind: "loopback", scopes: ["admin", "client"], desktopMain: true } as unknown as RequestAuth;
 const PHONE = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" } as unknown as RequestAuth;
 const PAGE = { kind: "loopback", scopes: ["admin", "client"] } as unknown as RequestAuth;
+/** This server, and another computer of the person's, by their servers' ids. */
+const LAPTOP = "env-laptop", MINI = "env-mini";
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 function fixture() {
@@ -23,14 +25,14 @@ function fixture() {
   const say = (text: string, over: Partial<Message> = {}) => store.appendMessage(threadId, { role: "user", kind: "text", text, ...over } as Parameters<Store["appendMessage"]>[1]);
   const line = say("I'm getting on a plane, keep going without my laptop");
   const world = {
-    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false, promotions: true, now: Date.now(),
+    active: true, fromPerson: true, owners: true, moves: true, busy: false, queued: false, promotions: true, known: true, now: Date.now(),
     request: { messageId: line.id, generations: new Set(["g1"]), personLine: true } as ReturnType<MoveAsksDeps["request"]>,
   };
   const started: Array<{ text: string; opts: unknown }> = [], told = vi.fn(() => true);
   let fails: Error | null = null;
   const deps: MoveAsksDeps = {
     store, active: () => world.active, request: () => world.request, fromPerson: () => world.fromPerson, ownersLine: () => world.owners, moves: () => world.moves,
-    busy: () => world.busy, queued: () => world.queued, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, promotions: () => world.promotions, now: () => world.now, log: () => {},
+    busy: () => world.busy, queued: () => world.queued, owner: (auth) => (auth === OWNER ? { person: "me" } : null), tellApp: told, promotions: () => world.promotions, self: LAPTOP, known: () => world.known, now: () => world.now, log: () => {},
     continueRequest: async (_bot, text, opts) => { if (fails) throw fails; started.push({ text, opts }); },
   };
   let asks = createMoveAsks(deps);
@@ -102,9 +104,12 @@ describe("someone with no My Cloud yet", () => {
   it("after Not now it rests two weeks, unless they name My Cloud or a place of theirs; a real move is never held back", () => {
     const f = fixture();
     f.raiseWith([SETUP]);
+    // Not now counts from the press: this card had waited a week.
+    f.world.now += 7 * 24 * 60 * 60_000;
     f.answer("deny");
     expect(f.ask().state).toBe("declined");
     again(f);
+    f.world.now += 13 * 24 * 60 * 60_000;
     expect(f.raiseWith([SETUP]).body.text).toContain("Don't bring up MausBot Cloud");
     expect(f.card()).toHaveLength(1);
     f.raiseWith([SETUP], { to: "my cloud", note: "Go on" });
@@ -117,7 +122,7 @@ describe("someone with no My Cloud yet", () => {
     expect(f.card()).toHaveLength(4);
     expect(f.ask()).not.toHaveProperty("offer");
     again(f);
-    f.world.now += 15 * 24 * 60 * 60_000;
+    f.world.now += 2 * 24 * 60 * 60_000;
     f.raiseWith([SETUP]);
     expect(f.card(), "rested").toHaveLength(5);
   });
@@ -169,6 +174,13 @@ describe("who may ask", () => {
     expect(f.card()).toEqual([]);
   });
 
+  it("a bot made on a My Cloud no computer sent a bot to is told that none can move it", () => {
+    const f = fixture();
+    f.world.known = false;
+    expect(f.raise()).toMatchObject({ status: 200, body: { text: expect.stringContaining("you were made on My Cloud") } });
+    expect(f.card()).toEqual([]);
+  });
+
   it("says what a note is when there is none", () => {
     const f = fixture();
     for (const note of [undefined, "", "  \u202e ", 4]) expect(f.raise({ note })).toMatchObject({ status: 400, body: { error: expect.stringContaining('"note"') } });
@@ -199,9 +211,9 @@ describe("who may say yes", () => {
   it("only the app as its owner: a page, a phone and a bot's shell can't reach the routes", async () => {
     const f = fixture();
     f.raise();
-    for (const auth of [PAGE, PHONE]) expect((await f.act({ act: "accept", place: CLOUD }, auth)).status).toBe(403);
+    for (const auth of [PAGE, PHONE]) expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP }, auth)).status).toBe(403);
     expect(f.ask().state).toBe("asking");
-    expect((await f.act({ act: "accept", place: CLOUD })).body.ask).toMatchObject({ state: "waiting", place: CLOUD });
+    expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).body.ask).toMatchObject({ state: "waiting", place: CLOUD });
   });
 
   it("the phone paired with this computer may once the app named the place, and nothing else may answer yes", async () => {
@@ -218,8 +230,23 @@ describe("who may say yes", () => {
     expect(f.refusal(PAGE, "deny")).toBeNull();
     expect(f.refusal(PHONE, "allow")).toBeNull();
     f.answer("allow");
-    expect(f.ask()).toMatchObject({ state: "waiting", place: CLOUD });
+    expect(f.ask(), "this computer's own app runs it").toMatchObject({ state: "waiting", place: CLOUD, by: LAPTOP, phone: true });
     expect(f.told).toHaveBeenCalledTimes(2);
+    expect((await f.act({ act: "accept", place: CLOUD, by: MINI })).status, "one computer runs it").toBe(409);
+  });
+
+  it("two computers show it: the first yes stands, and the other's own words for itself are never read as this one", async () => {
+    const f = fixture();
+    f.raise();
+    const mini = { key: "computer", kind: "this-computer", name: "Mac mini" };
+    expect((await f.act({ act: "accept", place: mini, by: MINI })).body.ask).toMatchObject({ state: "waiting", by: MINI, place: { key: "computer", kind: "home-computer", name: "Mac mini" } });
+    expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to Mac mini?", subtitle: "Moves to Mac mini once it's done answering" });
+    expect((await f.act({ act: "accept", place: mini, by: LAPTOP })).status).toBe(409);
+    expect((await f.act({ act: "accept", place: mini, by: MINI })).status, "pressed twice").toBe(200);
+    f.told.mockClear();
+    // Its app couldn't: the card asks again, and this computer's app is asked to name a place a phone here could confirm.
+    expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it." });
+    expect(f.told).toHaveBeenCalledTimes(1);
   });
 
   it("suggests the place the person named, and none when none or several fit", async () => {
@@ -235,7 +262,7 @@ describe("who may say yes", () => {
 
 describe("before it moves", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
-  const accepted = async () => { const f = fixture(); f.raise(); await f.act({ act: "accept", place: CLOUD }); return f; };
+  const accepted = async () => { const f = fixture(); f.raise(); await f.act({ act: "accept", place: CLOUD, by: LAPTOP }); return f; };
 
   it("waits for the reply to end, then turns into a move once", async () => {
     const f = await accepted();
@@ -250,13 +277,13 @@ describe("before it moves", () => {
   it.each(["asking", "waiting"])("a message from the person while it is %s cancels it, and the card says so", async (state) => {
     const f = fixture();
     f.raise();
-    if (state === "waiting") await f.act({ act: "accept", place: CLOUD });
+    if (state === "waiting") await f.act({ act: "accept", place: CLOUD, by: LAPTOP });
     f.say("Wait, one more thing");
     await settled();
     expect(f.ask().state).toBe("overtaken");
     expect(f.card()[0]!.card).toMatchObject({ dismissed: true, options: [], subtitle: "Not moved, because you wrote a new message." });
     expect((await f.act({ act: "go" })).body.ask.state).toBe("overtaken");
-    expect((await f.act({ act: "accept", place: CLOUD })).status).toBe(409);
+    expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).status).toBe(409);
   });
 
   it("a message still waiting to run cancels it too, and one from a bot doesn't", async () => {
@@ -285,7 +312,7 @@ describe("before it moves", () => {
     await f.act({ act: "go" });
     expect((await f.act({ act: "refused", error: "Update hetzner-1 to move bots here." })).body.ask).toMatchObject({ state: "asking", error: "Update hetzner-1 to move bots here." });
     expect(f.card()[0]!.card).not.toHaveProperty("dismissed");
-    expect((await f.act({ act: "accept", place: CLOUD })).body.ask).not.toHaveProperty("error");
+    expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).body.ask).not.toHaveProperty("error");
   });
 
   it("keeps an accepted card over a restart, and a new line still cancels it", async () => {
@@ -301,14 +328,14 @@ describe("before it moves", () => {
     const f = fixture();
     f.raise();
     expect(await f.act({ act: "fly" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("accept") } });
-    expect((await f.act({ act: "accept", place: { key: "https://x", kind: "my-cloud", name: "x" } })).status).toBe(400);
+    expect((await f.act({ act: "accept", place: { key: "https://x", kind: "my-cloud", name: "x" }, by: LAPTOP })).status).toBe(400);
   });
 });
 
 describe("where it arrived", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
   /** The card as a move carried it: still asking, waiting or moving in the copy. */
-  const carried = async () => { const f = fixture(); f.raise(); await f.act({ act: "accept", place: CLOUD }); await f.act({ act: "go" }); return f; };
+  const carried = async () => { const f = fixture(); f.raise(); await f.act({ act: "accept", place: CLOUD, by: LAPTOP }); await f.act({ act: "go" }); return f; };
 
   it("goes on once with the note in the same conversation, whatever is asked again", async () => {
     const f = await carried();
@@ -322,7 +349,20 @@ describe("where it arrived", () => {
   it("stays quiet when the person wrote first there, and still says it arrived", async () => {
     const f = await carried();
     f.say("I'm here already");
-    expect((await f.act({ act: "arrived", place: CLOUD })).body.ask).toEqual({ state: "moved", note: "Finish the report", place: CLOUD });
+    expect((await f.act({ act: "arrived", place: CLOUD })).body.ask).toEqual({ state: "moved", note: "Finish the report", place: CLOUD, by: LAPTOP });
+    expect(f.started).toEqual([]);
+  });
+
+  it.each(["asking", "declined", "cancelled", "overtaken", "ended"])("a card that is %s there never has the bot go on", async (state) => {
+    const f = fixture();
+    f.raise();
+    if (state === "declined") f.answer("deny");
+    if (state === "cancelled") { await f.act({ act: "accept", place: CLOUD, by: LAPTOP }); f.answer("deny"); }
+    if (state === "overtaken") { f.say("wait"); await settled(); }
+    if (state === "ended") f.stop();
+    expect(await f.act({ act: "arrived", place: CLOUD })).toMatchObject({ status: 409, body: { over: true } });
+    expect((await f.act({ act: "moved", wentOn: true })).body.ask.state).toBe(state);
+    expect(f.ask().state).toBe(state);
     expect(f.started).toEqual([]);
   });
 

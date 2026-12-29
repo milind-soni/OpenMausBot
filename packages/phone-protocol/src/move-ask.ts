@@ -34,6 +34,13 @@ export interface MoveAskCard {
   offer?: true;
   /** Why the last try didn't start, in the app's words. */
   error?: string;
+  /** The computer whose app runs the move the person confirmed, by its server's id: a place's `key` is that computer's
+   * own word for it, so `computer` is that one, and no other computer's app goes on with this card. */
+  by?: string;
+  /** Confirmed on the phone paired with that computer, so its app takes the move up from here. */
+  phone?: true;
+  /** When it was answered Not now. */
+  declinedAt?: number;
   /** Once moved: whether the bot went on by itself. False when the person wrote first, or it couldn't. */
   wentOn?: boolean;
 }
@@ -98,8 +105,7 @@ export const MOVE_ASK_WORDS = {
   "placeMove.row.waitingBotHere": "Moves here once it's done answering",
   "placeMove.row.moving": "Moving to {place}…",
   "placeMove.row.movingHere": "Moving to this computer…",
-  "placeMove.line.done": "{bot} lives on {place} now.",
-  "placeMove.line.doneBack": "{bot} is back on this computer.",
+  "moveAsk.moved": "{bot} moved to {place}.",
   "moveAsk.overtaken": "Not moved, because you wrote a new message.",
   "moveAsk.cancelled": "Move cancelled.",
   "computerAsk.action.notNow": "Not now",
@@ -117,7 +123,8 @@ export function moveAskOutcome(card: Pick<MoveAskCard, "state" | "place">): Move
   switch (card.state) {
     case "waiting": return here ? "placeMove.row.waitingBotHere" : "placeMove.row.waitingBot";
     case "moving": return here ? "placeMove.row.movingHere" : "placeMove.row.moving";
-    case "moved": return here ? "placeMove.line.doneBack" : "placeMove.line.done";
+    // What happened, which stays true once the bot goes on elsewhere; a page that knows where it lives now says so instead.
+    case "moved": return "moveAsk.moved";
     case "declined": return "computerAsk.action.notNow";
     case "cancelled": return "moveAsk.cancelled";
     case "overtaken": return "moveAsk.overtaken";

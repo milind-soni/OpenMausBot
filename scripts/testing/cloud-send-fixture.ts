@@ -105,6 +105,8 @@ export interface CloudSendFixture {
   beforePlaceJournalWrite: ((value: any) => void) | null;
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
+  /** The same for a request main sends the laptop's own server. */
+  interceptLocal: ((route: string) => Response | null) | null;
   /** What main asked for besides: lending, the phone link, which home the window opened, and an app relaunch. */
   spies: { lent: string[][]; phoneStops: number; phoneStarts: number; opened: string[]; relaunches: number };
   /** The app quits or is killed: its main wiring stops, this computer's server is killed, and both start again on the
@@ -118,7 +120,8 @@ export interface CloudSendFixture {
   team: CloudTeamFixture | null;
   /** Another computer of the same person, with its own server, app and MausBot Cloud sign-in, that can move to the same
    * My Cloud. `label`: its name (OMB_ENVIRONMENT_LABEL). */
-  addDesk(options: { label: string }): Promise<CloudSendDesk>;
+  /** `place`: this computer's app has it among the person's own places (`placesKnown`). `engine`: its synthetic Claude's own lines. */
+  addDesk(options: { label: string; place?: boolean; engine?: string }): Promise<CloudSendDesk>;
   /** A server of the person's own (`openmausbot serve`, nothing of MausBot Cloud), paired with this app as a pairing link
    * pairs it. `clock`: a file holding how many ms its clock runs ahead, read every 100 ms: a server that saw time pass
    * while this computer slept, so what it does at intervals came due meanwhile. `computer`: another computer of the
@@ -150,6 +153,8 @@ export interface CloudSendDesk {
   dataDir: string;
   local(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }>;
   oneHome: { kick(): Promise<void>; view(): OneHomeView | null; away(): boolean };
+  /** Its page asks its own main (`call` below, for this computer). */
+  call<T>(channel: string, ...args: unknown[]): Promise<T>;
   account: CloudSendAccount;
   journalFile: string;
   spies: { lent: string[][]; phoneStops: number; phoneStarts: number; opened: string[]; relaunches: number };
@@ -490,7 +495,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     pairTeam: async () => { throw Object.assign(new Error("You're no longer in this team."), { gone: true }); },
   };
   const spies: CloudSendFixture["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
-  const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
+  const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], interceptLocal: null as CloudSendFixture["interceptLocal"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
     beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"], beforeAsksJournalWrite: null as CloudSendFixture["beforeAsksJournalWrite"] };
   const servers: OwnServer[] = [];
   const chatRequests: CloudSendFixture["chatRequests"] = [];
@@ -531,7 +536,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     ipcMain: { handle: (channel, handler) => { handlers.set(channel, handler); } },
     cloudPage: (event) => (event as { page?: "local" | "cloud" })?.page ?? null,
     server: () => port,
-    localRequest: async (route, init = {}) => remember(await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
+    localRequest: async (route, init = {}) => remember(fixture.interceptLocal?.(route) ?? await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
     home: () => ({ origin: cloudBase, grant: async () => ({ origin: cloudBase, code: await mintCode("OpenMausBot app (Cloud)") }) }),
     cookieFetch: throughEdge(owner) as typeof fetch,
     reconnect: async () => false,
@@ -621,11 +626,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     return server;
   }
 
-  async function addDesk({ label }: { label: string }): Promise<CloudSendDesk> {
+  async function addDesk({ label, place = false, engine = desktopEngine }: { label: string; place?: boolean; engine?: string }): Promise<CloudSendDesk> {
     const name = `desktop-${desks.length + 2}`, deskPort = await freePortBlock([0, 1]), base = `http://127.0.0.1:${deskPort}`;
     const capability = randomBytes(32).toString("base64url");
     const startIt = async () => {
-      const child = await start(name, { OMB_DESKTOP_PARENT: "1", OMB_ENVIRONMENT_LABEL: label }, deskPort, ["--import", parentPort], true, onePasswordToken, toolCalls, desktopEngine);
+      const child = await start(name, { OMB_DESKTOP_PARENT: "1", OMB_ENVIRONMENT_LABEL: label }, deskPort, ["--import", parentPort], true, onePasswordToken, toolCalls, engine);
       child.send({ type: "openmausbot:desktop-mutation-token", token: capability });
       return child;
     };
@@ -637,15 +642,18 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     };
     const ready = async () => { for (let tries = 0; (await deskLocal("GET", "/api/bots")).status !== 200 && tries < 50; tries++) await new Promise((resolve) => setTimeout(resolve, 100)); };
     await ready();
-    const journalFile = join(root, `${name}-one-home.json`), keepFile = join(root, `${name}-one-home-keep.json`);
+    // A folder of its own: the app keeps its other journals (one bot's moves, the cards') beside this one.
+    const appDir = join(root, `${name}-app`), journalFile = join(appDir, "one-home.json"), keepFile = join(appDir, "one-home-keep.json");
+    mkdirSync(appDir, { recursive: true });
     const deskAccount: CloudSendDesk["account"] = { state: structuredClone(account.state), exportHome: async () => ({ notHeld: true }),
       pairTeam: async () => { throw Object.assign(new Error("You're no longer in this team."), { gone: true }); } };
-    const teamJournal = join(root, `${name}-team-moves.json`);
+    const teamJournal = join(appDir, "team-moves.json");
     const spies: CloudSendDesk["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
     const ipc = { postMessage: (message: unknown) => { child.send(message as object); } };
     const throughOwner = ((url: string | URL | Request, init?: RequestInit) => throughEdge(owner)(url, init)) as typeof fetch;
+    const deskHandlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const wireIt = () => installOneHome({
-      ipcMain: { handle: () => {} },
+      ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => { deskHandlers.set(channel, handler); } },
       cloudPage: (event) => (event as { page?: "local" | "cloud" })?.page ?? null,
       server: () => ipc,
       localRequest: async (route, init = {}) => remember(await fetch(`${base}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": capability } })),
@@ -653,7 +661,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       cookieFetch: throughOwner,
       reconnect: async () => false,
       power: { asleep: () => false },
-      file: () => join(root, `${name}-cloud-send.json`),
+      file: () => join(appDir, "cloud-send.json"),
       window: () => null,
       localOrigin: () => base,
       fetch: throughEdge(null) as typeof fetch,
@@ -684,9 +692,17 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     const listenIt = () => { child.on("message", (message) => deskMain.receive(ipc, message)); };
     listenIt();
     desks.push({ close: () => deskMain.close() });
+    // This computer's app knows the desk as another computer of the person's, signed in to as its owner.
+    if (place) {
+      const minted = await deskLocal("POST", "/api/auth/pairing", { label: "My desktop" });
+      const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: minted.body.code, label: "OpenMausBot app" }) });
+      const token = ((await paired.json()) as { token: string }).token;
+      servers.push({ name: label, base, token, place: { id: `place-${servers.length + 1}`, kind: "remote", name: label, origin: base } } as AddedServer);
+    }
     return {
       base, dataDir: join(root, name, ".openmausbot"), local: deskLocal, account: deskAccount, journalFile, spies,
       oneHome: { kick: () => deskMain.kick(), view: () => deskMain.view(), away: () => deskMain.away() },
+      call: <T>(channel: string, ...args: unknown[]) => Promise.resolve(deskHandlers.get(channel)!({ page: "local" }, ...args)) as Promise<T>,
       async relaunch({ kill = true } = {}) {
         deskMain.close();
         await waitForExit(child, { signal: kill ? "SIGKILL" : "SIGTERM" });
@@ -726,6 +742,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     },
     get intercept() { return fixture.intercept; },
     set intercept(hook) { fixture.intercept = hook; },
+    get interceptLocal() { return fixture.interceptLocal; },
+    set interceptLocal(hook) { fixture.interceptLocal = hook; },
     oneHome: { kick: () => main.kick(), view: () => main.view(), away: () => main.away() },
     desktopDataDir: join(root, "desktop", ".openmausbot"),
     async relaunch({ kill = true, cloud: cloudMore, dataDir } = {}) {

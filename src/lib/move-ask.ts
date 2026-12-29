@@ -45,8 +45,18 @@ export const placeDetail = (place: MovePlace): string =>
 export const moveAskTitle = (bot: string, place: Pick<MovePlace, "kind" | "name"> | null | undefined): string =>
   !place ? t("moveAsk.where", { bot }) : place.kind === "this-computer" ? t("placeMove.back.title", { bot }) : t("placeMove.confirm.title", { bot, place: placeName(place) });
 
-/** How the card ended or how it goes, in the person's language; null while it asks. */
-export function moveAskLine(ask: Pick<MoveAskCard, "state" | "place">, bot: string): string | null {
-  const key = moveAskOutcome(ask);
-  return key && t(key, { bot, place: ask.place ? placeName(ask.place) : "" });
+/** The card's place as this computer's page knows it: another computer's app calls itself `computer`, which is not here. */
+export function moveAskPlace(ask: Pick<MoveAskCard, "place" | "by">, here: string | undefined): (Pick<MovePlace, "kind" | "name"> & { key: string | null }) | null {
+  const { place } = ask, mine = !ask.by || ask.by === here;
+  if (!place) return null;
+  if (place.key !== HERE) return place;
+  return mine ? { ...place, kind: "this-computer" } : { ...place, key: null, kind: "home-computer" };
+}
+
+/** How the card ended or how it goes, in the person's language; null while it asks. `lives`: the bot is still where this
+ * card moved it. */
+export function moveAskLine(ask: Pick<MoveAskCard, "state">, place: Pick<MovePlace, "kind" | "name"> | null, bot: string, lives = false): string | null {
+  const there = place && { key: "", ...place }, key = moveAskOutcome({ state: ask.state, ...(there ? { place: there } : {}) });
+  if (ask.state === "moved" && lives) return t(place?.kind === "this-computer" ? "placeMove.line.doneBack" : "placeMove.line.done", { bot, place: place ? placeName(place) : "" });
+  return key && t(key, { bot, place: !place ? "" : ask.state === "moved" && place.kind === "this-computer" ? place.name : placeName(place) });
 }

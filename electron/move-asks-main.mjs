@@ -6,6 +6,10 @@
 // twice: the card's own state decides (a second `go` finds it moving, a second `arrived` finds the bot went on already),
 // and where the bot lives, by this computer's own line for it, says whether a move happened.
 //
+// Several computers can show one card. The one whose person pressed Move writes it down on the card (`by`), and only its
+// journal goes on with it: a place's key is that computer's own word. A phone's yes is this computer's only when the phone
+// is paired with it (`phone`).
+//
 // Security: the page names a card, its bot and a place's key. Where the bot lives is this computer's own word; where it
 // goes is a place main lists; and the card's own place refuses a card that no longer asks.
 import nativeText from "./native-text.cjs";
@@ -31,7 +35,7 @@ export function parseMoveAsks(value) {
  * @param {{
  *   journal: { read(): unknown, write(value: unknown): void },
  *   livesOn(botId: string): Promise<string | null>,
- *   open(key: string): Promise<{ name: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
+ *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string): Promise<unknown>,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
@@ -51,6 +55,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
+  /** The sentence an error carries; a request that got no answer has none of its own. */
+  const said = (error) => (error instanceof TypeError || ["AbortError", "TimeoutError"].includes(error?.name) ? t("native.placeMove.notAPlace") : String(error?.message ?? error));
   const read = () => parseMoveAsks(journal.read());
   const entryOf = (id) => read().find((ask) => ask.id === id) ?? null;
   const write = (asks) => { journal.write({ v: 1, asks }); try { changed(); } catch {} };
@@ -77,7 +83,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
   const steps = {
     /** The person's Move. `error`: why the card didn't take it, for the page that asked. */
     async accept(entry) {
-      const answer = await say(entry.at, entry, { act: "accept", place: entry.to });
+      const by = (await open("computer"))?.environmentId;
+      const answer = by ? await say(entry.at, entry, { act: "accept", place: entry.to, by }) : null;
       if (!answer) return again(entry);
       const state = answer.ok ? answer.body?.ask?.state : null;
       if (state === "waiting" || state === "moving") return next(entry, "wait");
@@ -100,7 +107,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
       try { await begin(entry.botId, entry.to.key); }
-      catch (error) { return tell(entry, { act: "refused", error: String(error?.message ?? error).slice(0, 500) }); }
+      catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
     },
     async move(entry) {
@@ -123,7 +130,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
      * keeps the bot waiting for the person's next message. */
     async arrive(entry) {
       const answer = await say(entry.to.key, entry, { act: "arrived", place: entry.to });
-      if (!answer || answer.status === 409) return again(entry);
+      // Over there already (cancelled, or overtaken): the bot moved, and waits for the person's next message.
+      if (!answer || (answer.status === 409 && answer.body?.over !== true)) return again(entry);
       return tell(entry, { act: "moved", wentOn: answer.ok && answer.body?.ask?.wentOn === true });
     },
     async tell(entry) {
@@ -157,9 +165,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
     return run;
   }
 
-  /** This computer's own cards: a phone learns where one would go, and what a phone confirmed is taken up. One that says
-   * it is moving with no entry here is a copy a stopped move left, or a lost journal's: where the bot lives settles it,
-   * and it never starts a move. */
+  /** This computer's own cards: a phone learns where one would go, and what the phone paired with it confirmed is taken up.
+   * Any other card on its way with no entry here is another computer's to finish, or a copy its move left: never touched. */
   async function look() {
     const here = await open("computer");
     const answer = here ? await here.session.call("GET", "/api/move-asks") : null;
@@ -176,7 +183,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
       if (state === "asking" && !place) {
         targets ??= (await places()).filter((target) => target.key !== "computer");
         await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "suggest", places: targets });
-      } else if ((state === "waiting" || state === "moving") && record(place) && KEY.test(place.key ?? "")) {
+      } else if ((state === "waiting" || state === "moving") && card.ask.phone === true && card.ask.by === here.environmentId && record(place) && KEY.test(place.key ?? "") && place.key !== "computer") {
         put({ id: card.id, botId: card.botId, bot: String(card.bot ?? ""), at: "computer", to: { key: place.key, kind: place.kind, name: place.name }, phase: state === "waiting" ? "wait" : "move", at0: now() });
       }
     }
@@ -199,7 +206,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, moving, 
       const id = String(card?.id ?? ""), botId = String(card?.botId ?? "");
       if (!ID.test(id) || !ID.test(botId) || !KEY.test(String(key))) throw new Error(t("native.placeMove.notAPlace"));
       if (entryOf(id)) return advance(id);
-      const [at, listed] = await Promise.all([livesOn(botId), places()]);
+      const [at, listed] = await Promise.all([livesOn(botId), places()]).catch((error) => { throw new Error(said(error)); });
       const to = listed.find((place) => place.key === key && place.state !== "setup");
       if (at === null) throw new Error(t("native.placeMove.refused.gone"));
       if (!to || at === key) throw new Error(t("native.placeMove.notAPlace"));

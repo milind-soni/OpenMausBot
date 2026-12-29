@@ -99,7 +99,7 @@ afterAll(async () => { main?.close(); await fx?.close(); });
 afterEach((context) => { down.clear(); if (context.task.result?.state === "fail") console.log(main.logs().slice(-4000), fx.logs().slice(-4000)); });
 
 it("a computer at home is one of the places, and says it takes part in a move", async () => {
-  expect((await described(home.base)).capabilities.botMove).toBe(1);
+  expect((await described(home.base)).capabilities.botMove).toBe(2);
   expect(await main.page("place-move:state")).toMatchObject({ places: [{ key: homeKey, kind: "home-computer", name: "Mac mini", state: "ready" }], sources: [{ key: homeKey }, { key: "cloud", kind: "my-cloud" }] });
 }, hostTimeout(30_000));
 

@@ -29,7 +29,7 @@ export interface PlaceMoveView {
 
 /** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
  * `here`: this computer, as other places name it. */
-export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { name: string }; more?: PlaceMoveMore }
+export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { id?: string; name: string }; more?: PlaceMoveMore }
 
 /** `cloud`: My Cloud as a place a bot of this computer goes to; `setup`, there is none yet. `asks`: the cards bots put up
  * to move that are on their way, each with its move once one runs. */

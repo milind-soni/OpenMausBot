@@ -82,6 +82,7 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   tooBig: "native.placeMove.refused.tooBig",
   tooManyFiles: "native.placeMove.refused.tooManyFiles",
   overCap: "native.placeMove.refused.overCap",
+  leaving: "native.placeMove.refused.leaving",
   noRoom: "native.placeMove.refused.noRoom",
   noRoomHere: "native.placeMove.refused.noRoomHere",
   alreadyThereHere: "native.placeMove.refused.alreadyThereHere",
@@ -95,6 +96,10 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   liveThere: "native.placeMove.relay.liveThere",
   unchecked: "native.placeMove.relay.unchecked",
 });
+
+/** A place's own word that it moves one bot. A computer has to say 2: before that, another computer's hold on its bots
+ * never lapsed, and its own app's move could take the same bot. */
+export const movesOneBot = (capabilities) => Number(capabilities?.botMove) >= (capabilities?.selfUpdate === "desktop-managed" ? 2 : 1);
 
 const coded = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
 const cancelledError = () => coded("cancelled", "The move was cancelled.", { cancelled: true });
@@ -366,10 +371,10 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         if (otherKey === COMPUTER) { if (!(Number(can.moveBack) >= 1)) throw refuse("updateCloud", at(key)); return; }
         // A Cloud that does not say it takes part in a move with a server is on an older release, or someone else can
         // sign in to it; it is asked nothing more.
-        if (!(Number(can.botMove) >= 1)) throw refuse("cloudServers", at(otherKey));
+        if (!movesOneBot(can)) throw refuse("cloudServers", at(otherKey));
         return;
       }
-      if (Number(can.botMove) >= 1) return;
+      if (movesOneBot(can)) return;
       if (key === COMPUTER) throw refuse("sharedHere", names);
       // Someone else can sign in there, or it is on a release from before a server took one bot: a server that knows
       // the move's words says which, and begins nothing while it is shared.
@@ -388,7 +393,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!arriving.ok) throw noAnswer(toKey, arriving.status);
       if (arriving.body?.environmentId !== move.to.environmentId) throw refuse("changed", at(toKey));
       if (origin.environmentId && leaving.body?.environmentId !== origin.environmentId) throw refuse("changed", at(fromKey));
-      if (mineToo && !(mineToo.ok && Number(mineToo.body?.capabilities?.botMove) >= 1)) throw mineToo.ok ? refuse("sharedHere", names) : noAnswer(COMPUTER, mineToo.status);
+      if (mineToo && !(mineToo.ok && movesOneBot(mineToo.body?.capabilities))) throw mineToo.ok ? refuse("sharedHere", names) : noAnswer(COMPUTER, mineToo.status);
       await movesBots(fromKey, leaving.body, here, team);
       await movesBots(toKey, arriving.body, there, { id: origin.id, name: origin.name });
     }
@@ -405,6 +410,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       // live a second time where it goes.
       if (bot.movedTo?.state === "moved") throw refuse("notThere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
       if (bot.movedTo && bot.movedTo.team?.id !== move.team.id) throw refuse("elsewhere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
+      // Its own app moves it away already, and may have copied it there: only one move takes the bot.
+      const away = far && fromKey !== "cloud" ? sentence((await call(here, "GET", route)).body?.leaving) : null;
+      if (away) throw refuse("elsewhere", { ...names, other: away });
       return bot;
     }
 
@@ -435,6 +443,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
      * move holds again. A bot live there is the person's own and is never taken over. */
     async function heldThere() {
       const kept = await call(there, "GET", route);
+      if (sentence(kept.body?.leaving)) throw refuse("leaving", { ...names, other: sentence(kept.body.leaving) });
       if (kept.status === 404) return { name: move.bot.name };
       if (!kept.ok) throw Object.assign(new Error(sentence(kept.body?.error) ?? "No answer."), { status: kept.status, ...(kept.status === 403 ? { code: "signed_out", place: move.team.name } : {}) });
       const line = kept.body?.movedTo;
@@ -608,6 +617,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
               const held = await call(here, "POST", route, { v: 1, state: said.leaving.moving, team, ...(far ? { lapse: true } : {}) });
               if (held.status === 409 && typeof held.body?.busy === "string") return held;
               if (held.status === 409 && held.body?.shared) throw refuse(far ? "sharedThere" : "sharedHere", far ? at(fromKey) : names);
+              if (sentence(held.body?.leaving)) throw refuse("elsewhere", { ...names, other: sentence(held.body.leaving) });
               if (!held.ok) throw Object.assign(new Error(sentence(held.body?.error) ?? "No answer."), { status: held.status });
               // A place the bot leaves holds the bot itself, never a line that says where it lives.
               if (far && held.body?.movedTo?.state !== "moving") throw refuse("notThere", { ...names, other: sentence(held.body?.movedTo?.team?.name) ?? "" });
@@ -666,7 +676,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
           const on = list(decided.held).filter((key) => typeof key === "string" && AUTOMATION.test(key));
           const arrived = await call(there, "POST", route, { v: 1, state: said.arriving.arrived, team: { id: origin.id, name: origin.name }, on });
           if (arrived.ok) return;
-          if (arrived.status === 409 && arrived.body?.held === false) {
+          // `moved`: that place moved to another home whole and takes nothing any more.
+          if (arrived.status === 409 && (arrived.body?.held === false || arrived.body?.code === "moved")) {
             // Live there already: an earlier try's switch took.
             const kept = await call(there, "GET", route);
             if (kept.ok && !kept.body?.movedTo) return;

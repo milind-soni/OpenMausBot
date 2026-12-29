@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { noCloudYet } from "../../electron/one-home-main.mjs";
 import { resetPlaceMovesForTest, type PlaceMoveFacts, type PlaceMoveState } from "@/lib/place-move";
 import { initialState, StoreContext, type AppState, type Bot, type Message } from "@/state/store";
 import type { MoveAskCard } from "../../shared/move-ask";
@@ -44,7 +45,7 @@ const row = (ask: Partial<MoveAskCard>, bot = ROVER, bots?: Bot[]) => draw(creat
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.ogb = { placeMove: page, cloudSendPage: cloudPage } as never;
-  now.state = { on: true, places: [VPS, MINI], moves: [], sources: [VPS, MINI, { key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" }], here: { name: "Work laptop" }, more: { cloud: "ready", asks: [] } };
+  now.state = { on: true, places: [VPS, MINI], moves: [], sources: [VPS, MINI, { key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" }], here: { id: "env-laptop", name: "Work laptop" }, more: { cloud: "ready", asks: [] } };
   now.facts = { bot: { id: "rover", name: "Rover" }, to: VPS, ai: null, folder: "~/work" };
   for (const fn of [...Object.values(page), ...Object.values(cloudPage)]) fn.mockClear();
   resetPlaceMovesForTest();
@@ -90,7 +91,8 @@ it("words that fit no place, or one that can't take it, open the list and leave 
   expect(page.ask).not.toHaveBeenCalled();
 });
 
-/** This desktop sells MausBot Cloud to someone who has none; `offer`: what the Admin sells, when it answers. */
+/** This desktop sells MausBot Cloud to someone with this sign-in, and says what main says of it; `offer`: what the Admin
+ * sells, when it answers. */
 function selling({ offer, organization = null, cloud = true, account = { status: "signed-out" } }: { offer?: unknown; organization?: unknown; cloud?: boolean; account?: unknown } = {}) {
   Object.assign(window.ogb!, {
     remoteClient: { active: false },
@@ -98,7 +100,7 @@ function selling({ offer, organization = null, cloud = true, account = { status:
     desktopNotices: { state: async () => ({ cloud, seen: [] }) },
     organization: { state: async () => ({ status: organization ? "ready" : "signed-out", organization }), onState: () => () => {} },
   });
-  now.state = { ...now.state, places: [], more: { cloud: "setup" } };
+  now.state = { ...now.state, places: [], more: { cloud: noCloudYet(account) ? "setup" : null } };
 }
 const OFFER = { recommended: "pro", plans: [{ tier: "pro", amount: 2900 }, { tier: "starter", amount: 1500 }] };
 
@@ -114,6 +116,30 @@ it("with no My Cloud, the card offers one with the live starting price, and lead
   expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
 });
 
+const FREE = { status: "connected", account: { id: "a1", email: "x@example.test" }, entitlement: { plan: "free", status: "inactive" } };
+it("signed in with no plan, and while they pay for one, it is the same offer", async () => {
+  selling({ offer: OFFER, account: FREE });
+  await panel();
+  expect(q("[data-approval-title]")!.textContent).toBe("Keep your bots working with MausBot Cloud");
+  expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep", "Plans from $15 a month"]);
+  expect(q("[data-move-ask-action=setup]")!.textContent).toBe("Get MausBot Cloud");
+  selling({ offer: OFFER, account: { ...FREE, checkout: { plan: "pro" }, clouds: [{ id: "c1", teamId: null, managed: true, status: "checkout" }] } });
+  await panel({ offer: true });
+  expect(q("[data-approval-title]")!.textContent).toBe("Keep your bots working with MausBot Cloud");
+  expect(q("[data-move-ask-action=setup]")!.textContent).toBe("Get MausBot Cloud");
+});
+
+it("bought, and still being set up: nothing is sold, and the card waits for My Cloud", async () => {
+  const paid = { ...FREE, entitlement: { plan: "pro", status: "active", tier: "pro" } };
+  for (const account of [{ ...FREE, purchase: { state: "confirming" } }, paid, { ...paid, machine: { status: "provisioning" } }]) {
+    selling({ offer: OFFER, account });
+    await panel({ offer: true });
+    expect(q("[data-approval-title]")!.textContent).toBe("Move Rover to My Cloud?");
+    expect(texts("[data-move-ask-line]")).toEqual(["Setting up My Cloud…"]);
+    expect(texts("[data-move-ask-action]")).toEqual(["Not now", "MausBot Cloud settings"]);
+  }
+});
+
 it("no price is shown when it can't be read, and Not now lets the Cloud popup rest too", async () => {
   localStorage.clear();
   selling();
@@ -124,7 +150,7 @@ it("no price is shown when it can't be read, and Not now lets the Cloud popup re
 });
 
 it("a card raised as an offer never ends up with nothing to press: no price where the account isn't one to sell to, and none with promotional messages off", async () => {
-  selling({ offer: OFFER, account: { status: "connected", checkout: { plan: "pro" } } });
+  selling({ offer: OFFER, account: { ...FREE, checkout: { plan: "pro" } } });
   await panel({ offer: true });
   expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep"]);
   expect(q("[data-move-ask-action=setup]")).toBeTruthy();
@@ -220,20 +246,52 @@ it("while it waits and moves, the chat says how far, to keep this computer awake
   expect(page.retry).toHaveBeenCalledOnce();
 });
 
+const ON_CLOUD = { state: "moved", wentOn: true, place: { key: "cloud", kind: "my-cloud", name: "My Cloud" }, by: "env-laptop" } as const;
+const livesOn = (id: string, name: string) => ({ ...LINE, movedTo: { ...LINE.movedTo!, team: { id, name } } }) as Bot;
+
+it("a card says where the bot lives only while it lives there: once it went on, or came back, it says what happened", async () => {
+  await row(ON_CLOUD, ROVER);
+  expect(q("[data-move-ask-row]")!.textContent, "it is back here").toBe("Rover moved to My Cloud.");
+  await row({ ...ON_CLOUD, wentOn: false }, livesOn(`place-${VPS.key}`, "Hetzner"));
+  expect(q("[data-move-ask-row]")!.textContent, "it went on from there").toBe("Rover moved to My Cloud.");
+  await row({ state: "moved", wentOn: true, by: "env-laptop", place: { key: "computer", kind: "this-computer", name: "Work laptop" } }, LINE);
+  expect(q("[data-move-ask-row]")!.textContent, "it left here again").toBe("Rover moved to Work laptop.");
+});
+
+it("this computer can't be closed while My Cloud reaches the bot's folder on it, or while that isn't known", async () => {
+  const changes = (folder: string | null, folderLent: boolean) => ({ facts: { teammates: [], folder, folders: 1, engine: null, tools: [], skills: [], hidden: [] }, lending: { folderLent, terminal: false, paused: false } });
+  for (const [answer, closable] of [[changes("~/work", true), false], [null, false], [changes("~/work", false), true], [changes(null, false), true]] as const) {
+    cloudPage.moveChanges.mockResolvedValueOnce(answer as never);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await row(ON_CLOUD, LINE);
+    expect(q("[data-move-ask-text]")!.textContent).toBe("Rover lives on My Cloud now.");
+    expect(Boolean(q("[data-move-ask-closable]")), JSON.stringify(answer)).toBe(closable);
+  }
+});
+
+it("a card another computer runs: its own word for itself is that computer, and this one neither carries it nor can be closed for it", async () => {
+  const theirs = { by: "env-mini", place: { key: "computer", kind: "home-computer", name: "Mac mini" } } as const;
+  await row({ state: "moving", ...theirs });
+  expect(q("[data-move-ask-row]")!.textContent).toBe("Moving to Mac mini…");
+  await row({ state: "moved", wentOn: true, ...theirs });
+  expect(q("[data-move-ask-row]")!.textContent).toBe("Rover moved to Mac mini.");
+});
+
 it("only once it lives there does the card say this computer can be closed", async () => {
   await row({ state: "moved", wentOn: true, place: { key: "cloud", kind: "my-cloud", name: "My Cloud" } }, LINE);
   expect(q("[data-move-ask-row]")!.textContent).toBe("Rover lives on My Cloud now.You can close this computer now.Open");
-  await row({ state: "moved", wentOn: false, place: { key: MINI.key, kind: "home-computer", name: "Mac mini" } }, LINE);
+  await row({ state: "moved", wentOn: false, place: { key: MINI.key, kind: "home-computer", name: "Mac mini" } }, livesOn(`place-${MINI.key}`, "Mac mini"));
   expect(q("[data-move-ask-row]")!.textContent).toBe("Rover lives on Mac mini now.Rover works there only while that computer is on.Write to Rover to carry on there.You can close this computer now.Open");
   await row({ state: "moved", wentOn: true, place: { key: "computer", kind: "this-computer", name: "Work laptop" } });
   expect(q("[data-move-ask-row]")!.textContent).toBe("Rover is back on this computer.");
   // The chat as My Cloud's copy shows it here: it is where it says it is.
   await row({ state: "moved", wentOn: true, place: { key: "cloud", kind: "my-cloud", name: "My Cloud" } }, FAR, [FAR, LINE]);
   expect(q("[data-move-ask-open]")).toBeNull();
-  // In a browser, "this computer" is not the one that carried it.
+  // In a browser, "this computer" is not the one that carried it, and nothing says where it lives by now.
   delete (window as { ogb?: unknown }).ogb;
   await row({ state: "moved", wentOn: true, place: { key: "cloud", kind: "my-cloud", name: "My Cloud" } });
-  expect(q("[data-move-ask-row]")!.textContent).toBe("Rover lives on My Cloud now.");
+  expect(q("[data-move-ask-row]")!.textContent).toBe("Rover moved to My Cloud.");
 });
 
 it("says how it ended otherwise, and holds no composer once answered", async () => {

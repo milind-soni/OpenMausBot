@@ -32,6 +32,8 @@ export const PLACE_MOVE_LIMITS: Readonly<{ bytes: number; files: number }>;
 export const FREE_MARGIN_BYTES: number;
 export const PLACE_WAIT_MS: number;
 export const HOLD_RENEW_MS: number;
+/** A place's own word (its description's capabilities) that it moves one bot. */
+export function movesOneBot(capabilities: unknown): boolean;
 export const PLACE_MOVE_REFUSALS: Readonly<Record<string, string>>;
 export function pairFile(fromEnvironmentId: string, toEnvironmentId: string): string;
 export function bothSignals(signal: AbortSignal, own?: AbortSignal | null): AbortSignal;

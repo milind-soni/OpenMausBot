@@ -47,6 +47,10 @@ export interface MoveAsksDeps {
   owner(auth: RequestAuth): unknown;
   /** The app that runs this computer's moves hears that an ask needs it; false where no app listens. */
   tellApp(): boolean;
+  /** This server's id: the computer whose app runs a move confirmed on the phone paired with it. */
+  self: string;
+  /** Some computer of the person's can move the bot from here: false for one made on a My Cloud no computer ever sent a bot to. */
+  known(botId: string): boolean;
   /** Settings → Features → Promotional messages. */
   promotions(): boolean;
   now?(): number;
@@ -65,6 +69,7 @@ const OFFER_REST_MS = 14 * 24 * 60 * 60_000;
 const STAY = "Say in one short sentence that you work only while this computer is on and awake, and go on here.";
 const NOWHERE = `No card was shown: they have no other place of their own to move to. ${STAY}`;
 const RESTING = `No card was shown: no other place of their own can take you now, and they chose Not now when they were offered MausBot Cloud lately. ${STAY} Don't bring up MausBot Cloud.`;
+const MADE_HERE = "No card was shown: you were made on My Cloud, and only a bot that came there from one of their computers can move away. Say so in one short sentence, and go on here.";
 /** What a bot wrote, safe for one line on the card: no control or direction characters. */
 function line(value: unknown, max: number): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -79,7 +84,8 @@ const place = z.object({
 const placesSchema = z.array(place.extend({ state: z.enum(["ready", "update", "shared", "offline", "setup"]) })).max(50);
 const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("suggest"), places: placesSchema }),
-  z.object({ act: z.literal("accept"), place }),
+  // `by`: the computer whose app asks, which runs the move and names the place in its own words.
+  z.object({ act: z.literal("accept"), place, by: z.string().regex(/^[\w-]{1,128}$/u) }),
   z.object({ act: z.literal("go") }),
   z.object({ act: z.literal("cancel") }),
   z.object({ act: z.literal("refused"), error: z.string().max(500) }),
@@ -87,7 +93,7 @@ const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("arrived"), place }),
 ]);
 export type MoveAskAct = z.infer<typeof bodySchema>;
-const SEND = 'send { act }: "suggest" with places, "accept" or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
+const SEND = 'send { act }: "suggest" with places, "accept" (and by) or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
 const NOT_OWNER = "Only this place's owner moves a bot to or from it.";
 const ON_COMPUTER = "Confirm it in the app on your computer: open this chat there.";
 
@@ -99,7 +105,7 @@ export function arrivalText(place: string, note: string): string {
 
 export function createMoveAsks(deps: MoveAsksDeps) {
   const { store } = deps;
-  const log = deps.log ?? (() => {});
+  const log = deps.log ?? (() => {}), now = () => deps.now?.() ?? Date.now();
   /** The cards that can still turn into a move, by conversation: a person's new line cancels them. */
   const open = new Map<string, Set<string>>();
   const track = (threadId: string, messageId: string, state: MoveAskState) => {
@@ -118,7 +124,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     });
   }
   /** Not now on a My Cloud offer, in any chat, within the rest. */
-  const resting = () => every().some(({ message }) => message.card!.moveAsk!.offer && message.card!.moveAsk!.state === "declined" && (deps.now?.() ?? Date.now()) - message.at < OFFER_REST_MS);
+  const resting = () => every().some(({ message }) => message.card!.moveAsk!.offer && message.card!.moveAsk!.state === "declined" && now() - (message.card!.moveAsk!.declinedAt ?? message.at) < OFFER_REST_MS);
   const row = (threadId: string, messageId: string) => store.messagesFor(threadId).find((message) => message.id === messageId && message.card?.moveAsk);
   const every = (): Array<{ threadId: string; message: Message }> => optionCardsForTools([MOVE_ASK_TOOL]).flatMap(({ threadId, messageId }) => {
     const message = row(threadId, messageId);
@@ -144,7 +150,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     track(threadId, message.id, ask.state);
     return ask;
   }
-  const settle = (threadId: string, message: Message, state: MoveAskState) => { const { error: _error, ...ask } = message.card!.moveAsk!; return put(threadId, message, { ...ask, state }); };
+  const settle = (threadId: string, message: Message, state: MoveAskState, more: Partial<MoveAskCard> = {}) => { const { error: _error, ...ask } = message.card!.moveAsk!; return put(threadId, message, { ...ask, ...more, state }); };
 
   for (const { threadId, message } of every()) track(threadId, message.id, message.card!.moveAsk!.state);
   store.onChange((change) => {
@@ -176,6 +182,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (!deps.moves()) return no("Bots don't move from here by themselves: other people can sign in to this place.");
     const asked = askedLine(turn);
     if (!asked) return no(`Only the person's own message in this chat can ask you to move, and this turn isn't answering one. ${MENU}`);
+    if (!deps.known(bot.id)) return { status: 200, body: { text: MADE_HERE } };
     const input = body && typeof body === "object" ? body as { to?: unknown; note?: unknown } : {};
     const note = line(input.note, NOTE_MAX), to = line(input.to, TO_MAX);
     if (!note) return { status: 400, body: { error: 'note must say what you go on with once you are there, for example { "to": "my cloud", "note": "Finish the last two chapters of the report, then send the link." }' } };
@@ -214,8 +221,8 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && candidate.card.moveAsk);
     if (!message) return false;
     const ask = message.card!.moveAsk!;
-    if (behavior === "allow" && ask.state === "asking" && ask.place) { settle(threadId, message, "waiting"); deps.tellApp(); }
-    else if (behavior !== "allow" && moveAskOpen(ask.state)) { settle(threadId, message, ask.state === "asking" ? "declined" : "cancelled"); deps.tellApp(); }
+    if (behavior === "allow" && ask.state === "asking" && ask.place) { settle(threadId, message, "waiting", { by: deps.self, phone: true }); deps.tellApp(); }
+    else if (behavior !== "allow" && moveAskOpen(ask.state)) { if (ask.state === "asking") settle(threadId, message, "declined", { declinedAt: now() }); else settle(threadId, message, "cancelled"); deps.tellApp(); }
     return true;
   }
 
@@ -239,14 +246,14 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (goesOn) {
       void deps.continueRequest(bot.id, arrivalText(at!.name, ask.note), { threadId, cardContinuation: true, requestMessageId: requestMessageId! }).catch((error: unknown) => {
         log(`move asks: the bot could not go on: ${error instanceof Error ? error.message : String(error)}`);
-        const now = row(threadId, message.id);
-        if (now) put(threadId, now, { ...now.card!.moveAsk!, wentOn: false });
+        const kept = row(threadId, message.id);
+        if (kept) put(threadId, kept, { ...kept.card!.moveAsk!, wentOn: false });
       });
     }
     return moved;
   }
 
-  function act(threadId: string, message: Message, body: MoveAskAct): MoveAskCard | string {
+  function act(threadId: string, message: Message, body: MoveAskAct): MoveAskCard | string | { over: true } {
     const ask = message.card!.moveAsk!;
     switch (body.act) {
       case "suggest": {
@@ -255,18 +262,29 @@ export function createMoveAsks(deps: MoveAsksDeps) {
         return put(threadId, message, { ...rest, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}) });
       }
       case "accept": {
-        if (ask.state !== "asking") return ask.state === "waiting" && ask.place?.key === body.place.key ? ask : "This card is no longer open.";
+        // Pressed twice on one computer; another computer's yes, or this one's phone, stands.
+        if (ask.state !== "asking") return ask.state === "waiting" && !ask.phone && ask.by === body.by && ask.place?.key === body.place.key ? ask : "This card is no longer open.";
         if (newestLine(threadId) !== message.requestMessageId) return settle(threadId, message, "overtaken");
         const { error: _error, ...rest } = ask;
-        return put(threadId, message, { ...rest, state: "waiting", place: body.place });
+        // Another computer's app calls itself "computer": here, that is a computer by its name.
+        return put(threadId, message, { ...rest, state: "waiting", by: body.by, place: body.place.kind === "this-computer" && body.by !== deps.self ? { ...body.place, kind: "home-computer" } : body.place });
       }
       case "go": return go(threadId, message);
       case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, "cancelled") : ask;
-      case "refused": return ask.state === "waiting" || ask.state === "moving" ? put(threadId, message, { ...ask, state: "asking", error: body.error }) : ask;
-      case "moved": return ask.state === "moved" ? ask : put(threadId, message, { ...ask, state: "moved", ...(body.wentOn === undefined ? {} : { wentOn: body.wentOn }) });
+      case "refused": {
+        if (ask.state !== "waiting" && ask.state !== "moving") return ask;
+        const { by, phone: _phone, place: _place, ...rest } = ask;
+        // It asks again. A place another computer's app named is not one this computer's phone could confirm: its own app names one.
+        const again = put(threadId, message, { ...rest, ...(by === deps.self && ask.place ? { place: ask.place } : {}), state: "asking", error: body.error });
+        if (!again.place) deps.tellApp();
+        return again;
+      }
+      case "moved": return ask.state !== "waiting" && ask.state !== "moving" ? ask : put(threadId, message, { ...ask, state: "moved", ...(body.wentOn === undefined ? {} : { wentOn: body.wentOn }) });
       case "arrived": {
         const bot = store.botByThread(threadId);
-        return !bot || bot.movedTo ? "This bot doesn't live here yet." : arrived(threadId, message, body.place);
+        if (!bot || bot.movedTo) return "This bot doesn't live here yet.";
+        // Asked again, one that moved answers the same. One that still asks, or ended, never has the bot go on.
+        return ask.state === "waiting" || ask.state === "moving" || ask.state === "moved" ? arrived(threadId, message, body.place) : { over: true };
       }
     }
   }
@@ -298,7 +316,8 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     const found = find(id);
     if (!found) return json(res, 404, { error: "This card is no longer here." });
     const done = act(found.threadId, found.message, parsed.data);
-    return typeof done === "string" ? json(res, 409, { error: done }) : json(res, 200, { v: 1, ask: done });
+    if (typeof done === "string") return json(res, 409, { error: done });
+    return "over" in done ? json(res, 409, { error: "This card is no longer open.", over: true }) : json(res, 200, { v: 1, ask: done });
   };
 
   /** Inside index.ts's /api/internal/ block, after the capability bearer is checked: this route, or PASS. */
