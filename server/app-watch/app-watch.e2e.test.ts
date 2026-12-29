@@ -278,6 +278,11 @@ describe("with a service that tells of new email", () => {
     await api("POST", `/api/routines/${routine.id}/run`, {});
     await expect.poll(() => turn("Tidy the desk."), WAIT).toEqual([false, "0", "1"]);
     await idle();
+    // Nor a thread that a routine's run opens, which has no run of its own.
+    writeFileSync(toolCalls, JSON.stringify({ "Tidy the desk.": [{ name: "start_thread", server: "agents", input: { title: "Old bills", message: "Look for the old bills." } }] }));
+    await api("POST", `/api/routines/${routine.id}/run`, {});
+    await expect.poll(() => turn("Look for the old bills."), WAIT).toEqual([false, "0", "1"]);
+    await idle();
     await deliver(reply("The invoice", "Dana <dana@acme.test>", "Here it is."));
     await expect.poll(() => turn("Label it Invoice."), WAIT).toEqual([false, "0", "1"]);
     await idle();
