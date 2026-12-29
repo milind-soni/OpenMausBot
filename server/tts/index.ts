@@ -131,6 +131,7 @@ export function describeVoice(cfg: AppConfig) {
     } : {}),
     ...(included ? { included: true as const } : {}),
     ...(cfg.tts?.everyReply ? { everyReply: true as const } : {}),
+    ...(cfg.tts?.speakOnlyFinal ? { speakOnlyFinal: true as const } : {}),
     ...(cfg.tts?.playbackRate !== undefined ? { playbackRate: cfg.tts.playbackRate } : {}),
     ...(cfg.tts?.callPauseMs !== undefined ? { callPauseMs: cfg.tts.callPauseMs } : {}),
     ...(cfg.tts?.hearWith === "elevenlabs" ? { hearWith: "elevenlabs" as const } : {}),

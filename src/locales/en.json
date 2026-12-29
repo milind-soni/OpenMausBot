@@ -1310,6 +1310,8 @@
   "voice.callPause": "Wait after you stop talking",
   "voice.callPause.help": "How long a quiet spell ends your turn in a Take turns call. A longer wait suits slower speech or a thinking pause mid-sentence.",
   "voice.callPause.seconds": "{seconds} s",
+  "voice.speakOnlyFinal": "Speak only final responses",
+  "voice.speakOnlyFinal.help": "In Take turns calls, skip tool updates and progress and read only the bot's final answer after it finishes. Approvals and questions are still read aloud.",
   "voice.everyReply": "Voice note with every reply",
   "voice.everyReply.allHelp": "Every bot also sends each reply as a voice note. You can turn it on or off for one bot in that bot's settings.",
   "voice.hearWithEleven": "Hear me with ElevenLabs",
