@@ -97,6 +97,7 @@ const bodySchema = z.discriminatedUnion("act", [
 export type MoveAskAct = z.infer<typeof bodySchema>;
 const SEND = 'send { act }: "suggest" with places, "code" with place and code, "accept" (and by) or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
 const NOT_OWNER = "Only this place's owner moves a bot to or from it.";
+const OVER = "This card is no longer open.";
 const ON_COMPUTER = "Confirm it in the app on your computer: open this chat there.";
 
 /** What the bot reads once it lives at the place its person confirmed. */
@@ -155,7 +156,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return ask;
   }
   /** The card asks again, and may say something else than before: a new request, so that a yes to the old one, as from a
-   * phone that still shows it, answers nothing. */
+   * phone that still shows it, answers nothing. A no to it still is one. */
   const askAgain = (threadId: string, message: Message, ask: MoveAskCard) => put(threadId, message, { ...ask, was: [...(ask.was ?? []), message.card!.requestId!].slice(-10) }, newId());
   const settle = (threadId: string, message: Message, state: MoveAskState, more: Partial<MoveAskCard> = {}) => { const { error: _error, ...ask } = message.card!.moveAsk!; return put(threadId, message, { ...ask, ...more, state }); };
 
@@ -215,18 +216,21 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that they can confirm it on the card, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
   }
 
+  /** The card with this request, or one that had it before it asked again. */
+  const answered = (threadId: string, requestId: string) => store.messagesFor(threadId).find(({ card }) => card?.moveAsk && (card.requestId === requestId || card.moveAsk.was?.includes(requestId)));
   /** Nobody but the person at the app confirms one: a phone paired with this computer may, once the app named the place and read the bot's project. */
   function respondRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null {
     if (behavior === "deny") return null;
-    const ask = store.messagesFor(threadId).find((message) => message.card?.requestId === requestId)?.card?.moveAsk;
+    const card = answered(threadId, requestId)?.card, ask = card?.moveAsk;
     if (!ask) return null;
+    if (card!.requestId !== requestId) return OVER;
     return auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice !== undefined && confirmable(ask) ? null : ON_COMPUTER;
   }
 
   /** An answer on the card itself (`respondRefusal` let it through). True when it was one of these. */
   function answer(threadId: string, requestId: string, behavior: string | undefined): boolean {
-    const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && candidate.card.moveAsk);
-    if (!message) return false;
+    const message = answered(threadId, requestId);
+    if (!message || (behavior === "allow" && message.card!.requestId !== requestId)) return false;
     const ask = message.card!.moveAsk!;
     if (behavior === "allow" && ask.state === "asking" && confirmable(ask)) { settle(threadId, message, "waiting", { by: deps.self, phone: true }); deps.tellApp(); }
     else if (behavior !== "allow" && moveAskOpen(ask.state)) { if (ask.state === "asking") settle(threadId, message, "declined", { declinedAt: now() }); else settle(threadId, message, "cancelled"); deps.tellApp(); }
@@ -271,7 +275,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       case "code": return ask.state === "asking" && ask.place?.key === body.place ? put(threadId, message, { ...ask, code: body.code }) : ask;
       case "accept": {
         // Pressed twice on one computer; another computer's yes, or this one's phone, stands.
-        if (ask.state !== "asking") return ask.state === "waiting" && !ask.phone && ask.by === body.by && ask.place?.key === body.place.key ? ask : "This card is no longer open.";
+        if (ask.state !== "asking") return ask.state === "waiting" && !ask.phone && ask.by === body.by && ask.place?.key === body.place.key ? ask : OVER;
         if (newestLine(threadId) !== message.requestMessageId) return settle(threadId, message, "overtaken");
         const { error: _error, ...rest } = ask;
         // Another computer's app calls itself "computer": here, that is a computer by its name.
@@ -325,7 +329,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (!found) return json(res, 404, { error: "This card is no longer here." });
     const done = act(found.threadId, found.message, parsed.data);
     if (typeof done === "string") return json(res, 409, { error: done });
-    return "over" in done ? json(res, 409, { error: "This card is no longer open.", over: true }) : json(res, 200, { v: 1, ask: done });
+    return "over" in done ? json(res, 409, { error: OVER, over: true }) : json(res, 200, { v: 1, ask: done });
   };
 
   /** Inside index.ts's /api/internal/ block, after the capability bearer is checked: this route, or PASS. */

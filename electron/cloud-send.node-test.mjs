@@ -268,9 +268,9 @@ function preload({ remote = false, activation = false } = {}) {
   return { bridge, invoked };
 }
 
-test("the bridge: a card's yes carries what the card said of the bot's project, and nothing where it said none", async () => {
+test("the bridge: a card's yes carries what the card said of the bot's project, no words where it only said yes, and nothing where the project stays", async () => {
   const local = preload();
-  for (const [code, sent] of [[["a", "b"], ["a", "b"]], [null, null], [true, null]]) {
+  for (const [code, sent] of [[["a", "b"], ["a", "b"]], [null, null], [true, []]]) {
     await local.bridge.placeMove.ask({ id: "ask-1", botId: "b1", bot: "Rover", code }, "cloud");
     assert.deepEqual(JSON.parse(JSON.stringify(local.invoked.pop())), ["place-move:ask", { id: "ask-1", botId: "b1", bot: "Rover", code: sent }, "cloud"]);
   }

@@ -282,6 +282,7 @@ describe("who may say yes", () => {
     await f.act({ act: "go" });
     await f.act({ act: "refused", error: "Older commits in ~/book contain .env, and those go along." });
     await f.act({ act: "code", place: "cloud", code: { goes: true, lines: ["The code in ~/book goes along.", "Older commits in ~/book contain .env, and those go along."] } });
+    expect(f.asks.respondRefusal(PHONE, f.threadId, shown, "allow")).toBe("This card is no longer open.");
     expect(f.asks.answer(f.threadId, shown, "allow")).toBe(false);
     expect(f.ask()).toMatchObject({ state: "asking", was: [shown] });
     expect(f.card()).toHaveLength(1);
@@ -292,8 +293,11 @@ describe("who may say yes", () => {
     expect(f.ask()).toMatchObject({ state: "asking", was: [shown, second], to: "hetzner-1" });
     await f.act({ act: "suggest", places: PLACES });
     await f.act({ act: "code", place: "s11111111", code: null });
-    expect(f.answer("allow")).toBe(true);
-    expect(f.ask().state).toBe("waiting");
+    expect(f.refusal(PHONE, "allow")).toBeNull();
+    // A no is one, whichever it still shows.
+    expect(f.asks.respondRefusal(PHONE, f.threadId, shown, "deny")).toBeNull();
+    expect(f.asks.answer(f.threadId, shown, "deny")).toBe(true);
+    expect(f.ask().state).toBe("declined");
   });
 
   it("suggests the place the person named, and none when none or several fit", async () => {
