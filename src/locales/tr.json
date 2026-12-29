@@ -6927,7 +6927,7 @@
   "botAccess.browser.disabledInSettings": "Yerleşik tarayıcı, Ayarlar → Masaüstü bilgisayarlar ve tarayıcı altından kapatılır.",
   "botAccess.browser.modelUnsupported": "Bu botun mevcut modeli yerleşik tarayıcıyı kullanamıyor.",
   "botAccess.browser.off": "Şurada çalışır Kapalı olarak ayarlı, bu nedenle bu botun tarayıcısı yok. Bir tarayıcı vermek için Ekran panelinde başka bir yer seçin.",
-  "botAccess.browser.enabled": "Bu botun kendi oturum açma bilgilerine sahip kendi tarayıcısı var.",
+  "botAccess.browser.enabled": "Bu botun kendi oturum açma bilgilerine sahip kendi tarayıcısı var. Siz tarayıcıyı kapattıktan sonra bot yeniden açabilir. Bunu önlemek için varsa devam eden turu durdurun ve ardından bu seçeneği kapatın.",
   "botAccess.browser.disabled": "Yerleşik tarayıcıyı bu botun kullanımına kapalı tutun.",
   "botAccess.browser.allow": "Bu bota yerleşik bir tarayıcı verin",
   "botAccess.browser.offShort": "Works on, Kapalı olarak ayarlandığından bu botun tarayıcısı yok",

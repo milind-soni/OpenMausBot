@@ -4001,5 +4001,6 @@
   "teamAutomations.stopRun": "پایان انتظار",
   "teamAutomations.waits": "در انتظار ازسرگیری {bot}",
   "liveConnection.offlineBrief": "آفلاین هستید.",
-  "liveConnection.helpBrief": "هنوز اتصال برقرار نشده است."
+  "liveConnection.helpBrief": "هنوز اتصال برقرار نشده است.",
+  "botAccess.browser.enabled": "این ربات مرورگر و اطلاعات ورود خودش را دارد. اگر مرورگر را ببندید، ربات می‌تواند دوباره آن را باز کند. برای جلوگیری از این کار، اگر نوبت ربات در حال اجراست، ابتدا آن را متوقف کنید و سپس این گزینه را خاموش کنید."
 }

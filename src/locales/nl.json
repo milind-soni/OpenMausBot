@@ -8496,7 +8496,7 @@
   "botAccess.browser.disabledInSettings": "De ingebouwde browser is uitgeschakeld onder Instellingen → Bureaubladen en browser.",
   "botAccess.browser.modelUnsupported": "Het huidige model van deze bot kan de ingebouwde browser niet gebruiken.",
   "botAccess.browser.off": "Werkt op staat op Uit, dus deze bot heeft geen browser. Kies een andere plek in het Scherm-paneel om hem er een te geven.",
-  "botAccess.browser.enabled": "Deze bot heeft een eigen browser met eigen logins.",
+  "botAccess.browser.enabled": "Deze bot heeft een eigen browser met eigen logins. De bot kan de browser opnieuw openen nadat je hem hebt gesloten. Stop om dit te voorkomen eerst een eventuele lopende beurt en zet daarna deze schakelaar uit.",
   "botAccess.browser.disabled": "Houd de ingebouwde browser onbeschikbaar voor deze bot.",
   "botAccess.browser.allow": "Geef deze bot een ingebouwde browser",
   "botAccess.browser.offShort": "Werkt op staat op Uit, dus deze bot heeft geen browser",
