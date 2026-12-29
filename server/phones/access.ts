@@ -1,7 +1,7 @@
 import type { ServerTextParams } from "../../shared/server-text.ts";
 import { noticeSummary } from "../chat-notices.ts";
 // Per-bot checks for phone tool calls: the phone's grant decides which apps exist, the bot's grant decides read or write.
-import { PHONE_SLUG, ALL_PHONE_APPS, isPhoneToolName, isPhoneWrite, phoneToolCapability, type PhoneApps, type PhoneCapability, type PhonePlatform } from "../../shared/phone-apps.ts";
+import { PHONE_SLUG, DEFAULT_PHONE_APPS, isPhoneToolName, isPhoneWrite, phoneToolCapability, type PhoneApps, type PhoneCapability, type PhonePlatform } from "../../shared/phone-apps.ts";
 import { connectorScopeRefusalText } from "../connector-verdict.ts";
 import { PHONE_PROMPT, PHONE_WITHHELD_PROMPT, type PHONE_PLACE_PROMPT } from "./instructions.ts";
 
@@ -14,7 +14,7 @@ export interface PhoneBot {
 export type PhonePlace = keyof typeof PHONE_PLACE_PROMPT;
 
 export function phoneAppsFor(bot: PhoneBot): PhoneApps {
-  return bot.phoneApps ?? ALL_PHONE_APPS;
+  return bot.phoneApps ?? DEFAULT_PHONE_APPS;
 }
 
 export interface PhoneDecisionRow {

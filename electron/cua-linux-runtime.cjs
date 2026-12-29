@@ -353,9 +353,12 @@ function validateWaylandHealthReport(response, { driverVersion = CERTIFIED_DRIVE
   });
 }
 
-async function probeWaylandHealth(socketPath, { request = requestSocket, driverVersion, compositor } = {}) {
+const WAYLAND_HEALTH_TIMEOUT_MS = 5_000;
+const WAYLAND_HEALTH_MAX_TIMEOUTS = 2;
+
+async function probeWaylandHealth(socketPath, { request = requestSocket, driverVersion, compositor, timeoutMs = WAYLAND_HEALTH_TIMEOUT_MS } = {}) {
   return validateWaylandHealthReport(
-    await request(socketPath, { method: "call", name: "health_report", args: {} }),
+    await request(socketPath, { method: "call", name: "health_report", args: {} }, { timeoutMs }),
     { driverVersion, compositor },
   );
 }
@@ -379,7 +382,7 @@ async function probePrivateDaemon(socketPath, {
       const tools = validateToolSurface(await request(socketPath, { method: "list" }));
       const health =
         session === "wayland"
-          ? await probeWaylandHealth(socketPath, { request, driverVersion, compositor })
+          ? await probeWaylandHealth(socketPath, { request, driverVersion, compositor, timeoutMs: Math.max(1, Math.min(WAYLAND_HEALTH_TIMEOUT_MS, deadline - Date.now())) })
           : undefined;
       return { metadata, tools, ...(health ? { health } : {}) };
     } catch (error) {
@@ -640,8 +643,17 @@ function createLinuxCuaRuntime({
     owned.healthTimer = setRecurring(() => {
       if (active !== owned || owned.stopping || owned.healthChecking) return;
       owned.healthChecking = true;
-      void healthProbe(owned.socketPath, { driverVersion: owned.driverVersion, compositor: owned.compositor })
-        .catch((error) => markWaylandHealthLost(owned, error))
+      return healthProbe(owned.socketPath, { driverVersion: owned.driverVersion, compositor: owned.compositor })
+        .then(() => {
+          owned.healthTimeouts = 0;
+        })
+        .catch((error) => {
+          if (error?.code === "handshake-timeout") {
+            owned.healthTimeouts = (owned.healthTimeouts ?? 0) + 1;
+            if (owned.healthTimeouts < WAYLAND_HEALTH_MAX_TIMEOUTS) return;
+          }
+          markWaylandHealthLost(owned, error);
+        })
         .finally(() => {
           owned.healthChecking = false;
         });

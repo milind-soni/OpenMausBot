@@ -142,8 +142,21 @@ describe("routine calendar geometry", () => {
     expect(layouts.get("later")).toEqual({ column: 2, columns: 3 });
   });
 
-  it("reuses a column for adjacent 15 minute events", () => {
+  it("gives the left half to events that meet a reserved span, and only to their cluster", () => {
     const at = new Date(2026, 7, 31, 9).getTime();
+    const layouts = packCalendarCollisions([
+      { id: "one", at, durationMinutes: 15 },
+      { id: "two", at, durationMinutes: 15 },
+      { id: "later", at: at + 60 * 60_000, durationMinutes: 30 },
+    ], [{ top: 9 * 64 - 12, bottom: 9 * 64 + 8 }]);
+
+    expect(layouts.get("one")).toEqual({ column: 0, columns: 2, share: 0.5 });
+    expect(layouts.get("two")).toEqual({ column: 1, columns: 2, share: 0.5 });
+    expect(layouts.get("later")).toEqual({ column: 0, columns: 1 });
+  });
+
+  it.each([[9, 0], [0, 25]])("reuses a column for adjacent 15 minute events starting at %i:%i", (hour, minute) => {
+    const at = new Date(2026, 7, 31, hour, minute).getTime();
     const layouts = packCalendarCollisions([
       { id: "one", at, durationMinutes: 15 },
       { id: "two", at: at + 15 * 60_000, durationMinutes: 15 },
@@ -194,6 +207,16 @@ describe("routine calendar projection", () => {
     expect(items).toHaveLength(2);
     expect(items[0]?.run?.id).toBe(run.id);
     expect(projectedRoutineItems([{ ...monthly, enabled: false }], [], at, Date.UTC(2026, 10, 2))).toEqual([]);
+  });
+
+  it("matches only the same routine's receipts less than a minute away, even outside the view", () => {
+    const at = monthly.nextRunAt!;
+    const once: Routine = { ...monthly, schedule: { type: "once", at } };
+    const run: RoutineRun = { id: "run", routineId: once.id, routineName: once.name,
+      target: "bot", botId: "b1", runOn: "maus", scheduledFor: at - 59_999, status: "completed", manual: false, createdAt: at };
+    const other = { ...once, id: "other" };
+    expect(projectedRoutineItems([once, other], [run], at, at + 1).map(item => item.routine?.id)).toEqual(["other"]);
+    expect(projectedRoutineItems([once], [{ ...run, scheduledFor: at - 60_000 }], at, at + 1)).toHaveLength(1);
   });
 
   it("bounds dense cron projections and refuses to silently drag-convert an expression", () => {

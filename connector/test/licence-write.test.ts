@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { LICENCE_EXIT, licenceCommand } from "../src/customer-run.ts";
+import { LICENCE_EXIT, licenceCommand, licenceEnv } from "../src/customer-run.ts";
 
 const LICENCE = `omb1.${Buffer.from(JSON.stringify({ v: 1, customer: "Acme", features: [] })).toString("base64url")}.${"s".repeat(86)}`;
 const OTHER = `omb1.${Buffer.from(JSON.stringify({ v: 1, customer: "Acme", features: ["budgets"] })).toString("base64url")}.${"t".repeat(86)}`;
@@ -32,7 +32,7 @@ function install() {
 
 function run(data: string, mode: "check" | "write", licence = LICENCE): number {
   const [shell, ...args] = licenceCommand(mode, licence);
-  const result = spawnSync(shell!, args, { env: { PATH: process.env.PATH, OMB_DATA_DIR: data }, encoding: "utf8" });
+  const result = spawnSync(shell!, args, { env: { PATH: process.env.PATH, OMB_DATA_DIR: data, ...licenceEnv(licence) }, encoding: "utf8" });
   return result.status ?? -1;
 }
 

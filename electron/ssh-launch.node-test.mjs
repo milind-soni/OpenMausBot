@@ -38,7 +38,7 @@ function harness({ up = false, tunnel = { state: "connecting" }, saved = null, a
     t,
     store: { read: () => stored, write: (value) => { stored = value; } },
   });
-  const win = { destroyed: false, url: "", isDestroyed() { return this.destroyed; }, webContents: { getURL: () => win.url }, loadURL: async (url) => { loads.push(url); win.url = url; } };
+  const win = { destroyed: false, url: "", isDestroyed() { return this.destroyed; }, webContents: { getURL: () => win.url, loadURL: async (url) => { loads.push(url); win.url = url; } } };
   const tunnelIs = (next) => { current = next; launch.tunnelsChanged({ garage: next }); };
   return { launch, state, loads, switches, boxes, win, timers, tunnelIs, stored: () => stored, later: (ms) => { clock += ms; } };
 }

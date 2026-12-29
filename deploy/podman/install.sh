@@ -502,6 +502,8 @@ HealthOnFailure=kill
 
 [Service]
 Restart=on-failure
+# 78: a start that needs a person's choice (its last log line says which) is not started again in a loop.
+RestartPreventExitStatus=78
 RestartSec=5
 # Room to download the image again if it was removed, and for a slow first start.
 TimeoutStartSec=900

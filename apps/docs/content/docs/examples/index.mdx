@@ -1,0 +1,45 @@
+---
+title: Examples
+description: Real jobs to copy. Each one takes a few minutes to set up.
+---
+
+Pick one, copy its message, and swap in your own names and links.
+
+## Every day
+
+<Cards columns={2}>
+  <Card title="A morning brief" description="Five lines at 8:00: who needs a reply, and what to prepare." href="/docs/examples/morning-brief" face="inbox" />
+  <Card title="Watch a price or page" description="One message when it changes. Silence until then." href="/docs/examples/watch-a-page" face="scout" />
+  <Card title="Plan a trip" description="Three easy days, the cost, and what to book first." href="/docs/examples/plan-a-trip" face="atlas" />
+  <Card title="A calmer inbox" description="New mail sorted, and replies drafted for you to send." href="/docs/examples/inbox-triage" face="inbox" />
+</Cards>
+
+## Work
+
+<Cards columns={2}>
+  <Card title="A report with sources" description="One page with the answer first and a link for every claim." href="/docs/examples/research-report" face="scout" />
+  <Card title="A writer and a checker" description="A finished text, with the wrong date already caught." href="/docs/examples/writer-and-checker" face="nib" and="vera" />
+  <Card title="Weekly numbers, charted" description="A chart every Friday, and the one thing to do next." href="/docs/examples/weekly-numbers" face="sigma" />
+  <Card title="Meeting notes to tasks" description="Messy notes in. Who does what, by when, out." href="/docs/examples/meeting-to-tasks" face="minutes" />
+</Cards>
+
+## Build
+
+<Cards columns={2}>
+  <Card title="Build a small app" description="A calculator in the chat, a minute after you ask." href="/docs/examples/small-app" face="mausbot" />
+  <Card title="Fix a bug" description="The cause, a small fix, and a test, ready to review." href="/docs/examples/fix-a-bug" face="dev" />
+</Cards>
+
+## Write your own
+
+A bot does better work when it knows what you’d tell a new colleague: what you want, what to use, when it’s done, and what to ask you first. This says none of that:
+
+> Help me with the spring workshop.
+
+This says all four:
+
+<Prompt>Write a 60-word post about the spring workshop for our website. Take the dates and prices from notes.md. It’s done when every one of them matches the notes. Ask me before you publish it.</Prompt>
+
+If you don’t know what to say yet, let the bot ask:
+
+<Prompt>I need a hand with the spring workshop. Ask me what you need to know, one question at a time, then tell me which parts you can do.</Prompt>

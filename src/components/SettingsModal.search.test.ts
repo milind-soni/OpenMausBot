@@ -16,7 +16,7 @@ vi.mock("@/state/store", async (importOriginal) => ({
     refreshInstances: vi.fn(),
   }),
 }));
-vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
+vi.mock("@/lib/interface-mode", () => ({ readAdvancedMode: () => false, useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, setAnalyticsEnabled: vi.fn() }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => null }));
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: { host: {} } }) }));
@@ -69,6 +69,17 @@ describe("Settings search in Simple mode", () => {
     flushSync(() => dialog().focus());
     flushSync(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(search());
+  });
+
+  it("returns to the field from the first result and opens it with Enter", () => {
+    type("phone");
+    const press = (key: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(document.querySelector("[data-settings-hit]"));
+    press("ArrowUp");
+    expect(document.activeElement).toBe(search());
+    press("Enter");
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "devices" });
   });
 
   it("lists rows with where they live, the place's or the app's own name first", () => {

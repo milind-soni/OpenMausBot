@@ -11,7 +11,7 @@ export async function callCheckBackTool(args: Json, context: ToolCallContext): P
 export const CHECK_BACK_TOOL_DEFINITIONS = [
   {
     name: "check_back",
-    description: 'Come back to this chat later on your own; no one is asked. No args lists; cancel: id or "all".',
+    description: 'Come back to this chat later on your own; no one is asked. No args lists; cancel: id or "all". To act when something happens, not at a time, use wait_until.',
     inputSchema: {
       type: "object",
       additionalProperties: false,

@@ -35,10 +35,6 @@ export interface LocalAppRecord {
 
 export const localAppsFile = (dataDir: string) => join(dataDir, "local-apps.json");
 
-function readRecords(file: string): LocalAppRecord[] {
-  return readFile(file) ?? [];
-}
-
 /** null when the file is there but isn't one this build reads. */
 function readFile(file: string): LocalAppRecord[] | null {
   let text: string;
@@ -58,9 +54,13 @@ function readFile(file: string): LocalAppRecord[] | null {
   }
 }
 
-/** Every document a saved app keeps, read from its file: the app-docs sweep keeps them however the chat changed. */
+/** Every document a saved app keeps, read from its file: the app-docs sweep keeps them however the chat changed.
+ * Throws when the file is there but unreadable: the sweep then skips this pass instead of treating every saved app's
+ * documents as unused. */
 export function localAppDocRefs(dataDir: string): string[] {
-  return readRecords(localAppsFile(dataDir)).flatMap((app) => app.versions.map((version) => version.doc));
+  const records = readFile(localAppsFile(dataDir));
+  if (records === null) throw new Error("local-apps.json can't be read; its documents can't be listed");
+  return records.flatMap((app) => app.versions.map((version) => version.doc));
 }
 
 /** The chat's documents and the saved apps' together: what the app-docs sweep must keep. */
@@ -88,9 +88,13 @@ export class LocalAppsStore {
     this.records = read ?? [];
   }
 
-  private save(): void {
+  /** Memory follows the file: a save that failed leaves both as they were, so a retry really writes. */
+  private commit(apps: LocalAppRecord[]): void {
+    // Writing over a file this build couldn't read would lose every app saved in it.
+    if (!this.readable) throw new Error("local-apps.json can't be read, so nothing is written over it");
     mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify({ version: 1, apps: this.records }), { mode: 0o600 });
+    writeFileAtomic(this.file, JSON.stringify({ version: 1, apps }), { mode: 0o600 });
+    this.records = apps;
   }
 
   list(): readonly LocalAppRecord[] {
@@ -115,8 +119,7 @@ export class LocalAppsStore {
 
   add(input: Omit<LocalAppRecord, "id" | "createdAt" | "updatedAt">, now = Date.now()): LocalAppRecord {
     const record: LocalAppRecord = { ...input, id: `la_${randomBytes(12).toString("base64url")}`, versions: keptVersions(input.versions), createdAt: now, updatedAt: now };
-    this.records = [record, ...this.records];
-    this.save();
+    this.commit([record, ...this.records]);
     return record;
   }
 
@@ -124,8 +127,7 @@ export class LocalAppsStore {
   append(records: readonly LocalAppRecord[]): void {
     const room = records.filter((record) => !this.get(record.id)).slice(0, Math.max(0, LOCAL_APPS_MAX - this.records.length));
     if (!room.length) return;
-    this.records = [...this.records, ...room.map((record) => ({ ...record, versions: keptVersions(record.versions) }))];
-    this.save();
+    this.commit([...this.records, ...room.map((record) => ({ ...record, versions: keptVersions(record.versions) }))]);
   }
 
   update(id: string, change: (record: LocalAppRecord) => LocalAppRecord, now = Date.now()): LocalAppRecord | null {
@@ -136,16 +138,14 @@ export class LocalAppsStore {
     const { pinnedRev, ...rest } = changed;
     const pinned = pinnedRev !== undefined && versions.some((version) => version.rev === pinnedRev) ? { pinnedRev } : {};
     const record: LocalAppRecord = { ...rest, ...pinned, versions, updatedAt: now };
-    this.records = this.records.map((one, at) => (at === index ? record : one));
-    this.save();
+    this.commit(this.records.map((one, at) => (at === index ? record : one)));
     return record;
   }
 
   remove(id: string): boolean {
-    const before = this.records.length;
-    this.records = this.records.filter((record) => record.id !== id);
-    if (this.records.length === before) return false;
-    this.save();
+    const rest = this.records.filter((record) => record.id !== id);
+    if (rest.length === this.records.length) return false;
+    this.commit(rest);
     return true;
   }
 }

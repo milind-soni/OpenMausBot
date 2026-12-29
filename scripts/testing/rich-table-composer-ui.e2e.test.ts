@@ -1,9 +1,10 @@
 // The transcript's sticky table header must yield to the message entry field
 // where they overlap: elementFromPoint inside the entry returns the composer,
-// never the header. Real renderer against the fake-engine fixture. Needs the
-// pinned agent-browser binary: runs when one resolves (tools directory,
-// OMB_AGENT_BROWSER_PATH, or PATH) or OMB_UI_E2E=1 asks for the verified
-// download; otherwise skipped.
+// never the header. Expanding that table must leave the page itself unscrolled:
+// body hides overflow, so a person cannot scroll it back. Real renderer against
+// the fake-engine fixture. Needs the pinned agent-browser binary: runs when one
+// resolves (tools directory, OMB_AGENT_BROWSER_PATH, or PATH) or OMB_UI_E2E=1
+// asks for the verified download; otherwise skipped.
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,7 +67,17 @@ const PROBE = `(() => {
   };
 })()`;
 
-(enabled ? it : it.skip)("the sticky table header yields to the message entry field", async () => {
+// Anything below the app, such as an element a browser extension adds to body,
+// keeps the page tall enough to hold a scroll that would otherwise snap back.
+const ADD_CONTENT_BELOW_APP = `(() => {
+  const below = document.createElement('div');
+  below.style.cssText = 'position:absolute;width:10px;height:300px';
+  document.body.append(below);
+  return document.documentElement.scrollHeight - innerHeight;
+})()`;
+const PAGE = `({ scrolled: document.documentElement.scrollTop, dialog: Boolean(document.querySelector('dialog[open]')), focus: document.activeElement?.getAttribute('aria-label') })`;
+
+(enabled ? it : it.skip)("a chat table's sticky header yields to the message entry field, and expanding it leaves the page in place", async () => {
   let child: ChildProcess | undefined;
   let info: { ui: string } | undefined;
   try {
@@ -99,6 +110,12 @@ const PROBE = `(() => {
     await expect.poll(probeState, { timeout: 20_000, interval: 250 }).toMatchObject({ overlap: true });
     const state = await probeState();
     expect(state).toMatchObject({ overlap: true, hitIsComposer: true, hitInHeader: false });
+
+    expect(await evaluate(ADD_CONTENT_BELOW_APP)).toBe(300);
+    await evaluate(`document.querySelector('[role="log"] button[aria-label="Expand table"]').click(); true`);
+    await expect.poll(() => evaluate(PAGE), { timeout: 10_000 }).toEqual({ scrolled: 0, dialog: true, focus: "Close table" });
+    await ui("click", "--name", "Close table");
+    await expect.poll(() => evaluate(PAGE), { timeout: 10_000 }).toEqual({ scrolled: 0, dialog: false, focus: "Expand table" });
   } finally {
     await waitForExit(child, { signal: "SIGINT", graceMs: 30_000 });
   }

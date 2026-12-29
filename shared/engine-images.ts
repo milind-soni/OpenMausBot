@@ -11,7 +11,7 @@ export interface EngineImageFacts {
     /** The in-app "Continue with ChatGPT" plan sign-in, not Codex's own login. */
     chatgptPlan?: boolean;
     account?: { method?: "login" | "api-key" | "token" };
-    billing?: "metered" | "subscription";
+    billing?: "metered" | "subscription" | "local";
   };
 }
 
@@ -34,7 +34,7 @@ export function engineImageTool(facts: EngineImageFacts): EngineImageTool | null
   const snapshot = facts.snapshot;
   if (facts.access === "api" || facts.access === "custom" || snapshot?.state === "unavailable" || snapshot?.authenticated !== true) return null;
   if (facts.driverKind === "codex") {
-    if (snapshot.chatgptPlan || snapshot.billing === "metered" || snapshot.account?.method === "api-key") return null;
+    if (snapshot.chatgptPlan || snapshot.billing === "metered" || snapshot.billing === "local" || snapshot.account?.method === "api-key") return null;
     return { engine: "codex", tools: ["image_gen.imagegen"] };
   }
   if (facts.driverKind === "grokAgent") return { engine: "grok", tools: ["image_gen", "image_edit"] };

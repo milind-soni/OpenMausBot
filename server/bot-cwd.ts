@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 
@@ -29,7 +29,9 @@ export function validateBotCwd(input: unknown): CwdValidation {
 export function folderToFollow(bot: { id: string; cwd?: string }, threadId: string, threadCwd: string | null | undefined,
   opts: { worksInFolders: boolean; keepsPrivateFolder: boolean }): string | undefined {
   if (!bot.cwd || !opts.worksInFolders || opts.keepsPrivateFolder) return undefined;
-  return isOwnThreadFolder(threadCwd, bot.id, threadId) ? bot.cwd : undefined;
+  if (isOwnThreadFolder(threadCwd, bot.id, threadId)) return bot.cwd;
+  if (threadCwd && !existsSync(threadCwd) && existsSync(bot.cwd)) return bot.cwd;
+  return undefined;
 }
 
 /** A conversation's folder a teammate may be sent to: one that still exists, outside OpenMausBot's own data (a bot's private workspace).

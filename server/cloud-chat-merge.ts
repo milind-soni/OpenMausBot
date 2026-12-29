@@ -29,7 +29,7 @@ export type ChatStore = Pick<Store, "bots" | "groups" | "bot" | "group" | "messa
 
 const BOT_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "openedBy", "closedBy", "archivedAt", "pinned", "link", "linkAuto",
   "lastReadMessageId", "pinnedMessageId", "routineRunId", "askedAt", "snoozedUntil", "outside"] as const;
-const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "pinned", "pinnedMessageId", "turnTimeoutMinutes"] as const;
+const GROUP_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "pinned", "pinnedMessageId", "turnTimeoutMinutes", "openedByBotId"] as const;
 export const ATTACHMENT_NAME = /^[A-Za-z0-9-]{1,80}\.[A-Za-z0-9]{1,10}$/;
 
 const ownerKey = (owner: Owner) => `${owner.kind}:${owner.id}`;
@@ -244,15 +244,18 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
     const added = tasks.get(`group:${group.id}`);
     if (added) { group.tasks = [...group.tasks ?? [], ...added as GroupTaskRecord[]]; store.patchGroup(group.id, {}); }
   }
-  const touched = new Map<string, Owner>();
+  const touched = new Map<string, Owner>(), merged = new Map<string, string[]>();
   for (const thread of plan.threads) {
     store.importTranscript(thread.threadId, thread.added, thread.leaf, thread.task ? undefined : thread.relinked);
-    if (!thread.task) touched.set(ownerKey(thread.owner), thread.owner);
+    const key = ownerKey(thread.owner), threadIds = merged.get(key);
+    if (threadIds) threadIds.push(thread.threadId);
+    else merged.set(key, [thread.threadId]);
+    if (!thread.task) touched.set(key, thread.owner);
     if (thread.outside && thread.owner.kind === "bot") { const task = store.bot(thread.owner.id)?.tasks?.find((one) => one.threadId === thread.threadId); if (task) { task.outside = true; store.threadChangedInPlace(thread.owner.id, thread.threadId); } }
   }
   // Saves the conversations' new activity times and tells open apps about them; no message frame, so nothing is read aloud or notified.
-  for (const owner of touched.values()) {
-    if (owner.kind === "bot") store.patchBot(owner.id, {});
+  for (const [key, owner] of touched) {
+    if (owner.kind === "bot") store.patchBot(owner.id, {}, merged.get(key));
     else store.patchGroup(owner.id, {});
   }
 }
@@ -371,7 +374,9 @@ export function addSentChats(store: ChatStore, dataDir: string, sourceDataDir: s
   const result: SentChatsResult = { conversations: 0, messages: 0, accepted: [], waiting: [], removed: [] };
   for (const conversation of sent) {
     if (busy(conversation.threadId)) { result.waiting.push(conversation.threadId); continue; }
-    const arriving = owner ? { ...conversation, rows: stampOwner(conversation.rows, owner) } : conversation;
+    // A routine line's owner tag is this server's own record (cloud-lending.ts ownersRoutineLine): no sent row keeps one.
+    const rows = conversation.rows.map(({ ownerRoutineId: _ownerRoutineId, ...row }) => row);
+    const arriving = { ...conversation, rows: owner ? stampOwner(rows, owner) : rows };
     const from = conversation.room === undefined ? botSide(store, arriving) : roomSide(store, arriving);
     if (from === "waiting" || from === "removed") { result[from].push(conversation.threadId); continue; }
     const plan = planChatMerge(from, liveChats(store), Number.NEGATIVE_INFINITY, { keepSummaries: true });

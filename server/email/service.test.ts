@@ -69,12 +69,6 @@ describe("connecting a mailbox", () => {
     expect(email.store.get("me@shop.example")?.username).toBe("me");
   });
 
-  it("the big providers' password rules are said in words", async () => {
-    const { email } = service(WRONG);
-    expect(await email.connect({ address: "me@gmail.com", password: PASSWORD })).toMatchObject({ ok: false, error: expect.stringContaining("app password") });
-    expect(await email.connect({ address: "me@outlook.com", password: PASSWORD })).toMatchObject({ ok: false, error: expect.stringContaining("Microsoft") });
-  });
-
   it("nothing found asks for the server, and a typed one is used alone", async () => {
     const { email, tried, sent } = service((imap) => (imap.host === "post.hoster.example" ? { messages: 2 } : NO_ANSWER()));
     expect(await email.connect({ address: "me@shop.example", password: PASSWORD })).toMatchObject({ ok: false, needsServer: true });

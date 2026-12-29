@@ -43,6 +43,12 @@ const SELF_UPDATE: Readonly<Record<string, readonly string[]>> = {
   codex: ["update"],
 };
 
+/** An app whose own update command is only for the vendor's program: a copy from a package manager is that manager's.
+ * GitHub Copilot's leaves the program alone when it runs as a newer copy it downloaded for itself (CLI 1.0.129). */
+const PROGRAM_UPDATE: Readonly<Record<string, readonly string[]>> = {
+  copilotAgent: ["--no-auto-update", "update"],
+};
+
 /** The npm package whose `latest` tag follows an app's releases, where its install descriptor is a script instead. */
 const RELEASE_PACKAGE: Readonly<Record<string, string>> = {
   qwenAgent: "@qwen-code/qwen-code",
@@ -64,6 +70,8 @@ export interface CliPlan {
   /** Packages an older release of this app was published as: a copy installed from one updates under that name. */
   formerNpm?: readonly string[];
   selfUpdate?: readonly string[];
+  /** The same, for a copy no package manager installed. */
+  programUpdate?: readonly string[];
   /** The vendor's install command for this platform, offered to copy when nothing else fits. */
   installer?: string;
 }
@@ -85,6 +93,7 @@ export function cliPlans(drivers: readonly AnyProviderDriver[], platform: NodeJS
       driverKind: driver.driverKind, name: NAMES[driver.driverKind] ?? driver.metadata.displayName, cli, npm,
       ...(formerNpm?.length ? { formerNpm } : {}),
       ...(SELF_UPDATE[driver.driverKind] ? { selfUpdate: SELF_UPDATE[driver.driverKind] } : {}),
+      ...(PROGRAM_UPDATE[driver.driverKind] ? { programUpdate: PROGRAM_UPDATE[driver.driverKind] } : {}),
       ...(installer ? { installer } : {}),
     }];
   });
@@ -152,6 +161,10 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   if (/\/\.bun\/install\/global\//.test(path)) return { kind: "manual", command: `bun add -g ${pkg}@latest` };
   if (/\/yarn\/global\//.test(path)) return { kind: "manual", command: `yarn global add ${pkg}@latest` };
   if (plan.selfUpdate) return { kind: "manual", command: `${quoted(found)} ${plan.selfUpdate.join(" ")}` };
+  if (plan.programUpdate && !path.includes("/node_modules/")) {
+    const command = `${custom ? quoted(found) : plan.cli} ${plan.programUpdate.join(" ")}`;
+    return custom ? { kind: "manual", command } : { kind: "self", program: found, args: plan.programUpdate, command };
+  }
   if (new RegExp(`/node_modules/${escape(pkg)}/`).test(path)) return { kind: "manual", command: npmCommand };
   return { kind: "manual", command: plan.installer && !plan.installer.startsWith("npm ") ? plan.installer : npmCommand };
 }
@@ -184,14 +197,51 @@ function packageOwner(pkg: string, found: string, real: string, facts: InstallFa
   return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: `npm install -g ${pkg}@latest` };
 }
 
+export const MAX_REGISTRY_BODY_BYTES = 1024 * 1024;
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && /^\d+$/.test(contentLength.trim()) && Number(contentLength.trim()) > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) return undefined;
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+}
+
 /** The newest release on npm, or null when the registry did not answer. */
 export async function npmRegistryLatest(pkg: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   try {
     const response = await fetchImpl(`https://registry.npmjs.org/${pkg}/latest`, {
       signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" },
     });
-    if (!response.ok) return null;
-    const version = (await response.json() as { version?: unknown }).version;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const body = await readBoundedJson(response, MAX_REGISTRY_BODY_BYTES);
+    const version = body !== null && typeof body === "object" ? (body as { version?: unknown }).version : undefined;
     return typeof version === "string" && cliVersionOf(version) === version.replace(/^v/, "") ? version.replace(/^v/, "") : null;
   } catch {
     return null;
@@ -515,7 +565,7 @@ export function cliUpdatesFor(deps: {
     plans: cliPlans(deps.drivers),
     instances: () => deps.registry.instances().map(({ instanceId, driverKind }) => {
       const snapshot = deps.registry.lastSnapshot(instanceId);
-      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.state === "available" ? snapshot.version ?? null : null };
+      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.version ?? null };
     }),
     ...(sealedFixture() ? { latest: async () => null } : {}),
     busy: (instanceIds) => busyProviderSelections(deps.busy).find(({ selection }) => instanceIds.includes(selection.instanceId))?.botName ?? null,

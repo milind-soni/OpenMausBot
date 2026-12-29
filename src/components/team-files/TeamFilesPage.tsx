@@ -1,79 +1,33 @@
+import { imeComposing } from "@/lib/send-key";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Trash2, Upload, X } from "lucide-react";
 
-import type { TeamFileView, TeamFilesListing, TeamFilesRefusal } from "../../../shared/team-files";
+import type { TeamFileView, TeamFilesListing } from "../../../shared/team-files";
 import { cn } from "@/lib/cn";
+import { dataTransferFiles, dataTransferHasFiles } from "@/lib/composer-attachments";
 import { filterableDepartments } from "@/lib/department-filter";
 import { departmentRootPath, ensureFolderAncestors, scopedBreadcrumbs } from "@/lib/department-files";
 import { t } from "@/lib/i18n";
-import { relativeTime } from "@/lib/memory";
-import type { LocaleKey } from "@/locales";
+import { changedLine, DEFAULT_CAP, DEFAULT_UPLOAD_MAX, fileUrl, formatSize, joinPath, PREVIEW_MAX_BYTES, previewKind, refusalText, TEAM_FILES, uploadFile } from "@/lib/team-files";
+import { useTeamShell } from "@/lib/team-shell";
 import { api, ApiError } from "@/state/api";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Select } from "../Select";
+import { FilesPage } from "../team/FilesPage";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "../ToolPageShell";
 import { serverFetch } from "@/lib/relay-server";
 
 // Team files: the Team Cloud's shared folder (server/routes/team-files.ts), with optional department scopes
 // (`departments/<Department>`) so each department can organize files alongside the Organization root.
 
-const BASE = "/api/team-files";
-const PREVIEW_MAX_BYTES = 1024 * 1024;
-const DEFAULT_UPLOAD_MAX = 100 * 1024 ** 2;
-const DEFAULT_CAP = 5 * 1024 ** 3;
-const TEXT = new Set(["txt", "md", "markdown", "csv", "tsv", "json", "log"]);
-const PICTURE = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
-const REFUSALS: Partial<Record<TeamFilesRefusal, LocaleKey>> = {
-  exists: "teamFiles.error.exists", forbidden: "teamFiles.error.forbidden", not_found: "teamFiles.error.notFound",
-  bad_path: "teamFiles.error.badName", link: "teamFiles.error.badName",
-};
-
-const extension = (name: string) => (name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "");
-export const previewKind = (name: string): "text" | "picture" | null => (TEXT.has(extension(name)) ? "text" : PICTURE.has(extension(name)) ? "picture" : null);
-export const fileUrl = (path: string, download = false) => `${BASE}/file?path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`;
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
-
-export function formatSize(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let value = bytes, unit = 0;
-  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
-  return `${unit === 0 ? value : value < 10 ? Number(value.toFixed(1)) : Math.round(value)} ${units[unit]}`;
-}
-
-/** "Changed by Mira with Payroll · 2 hr ago", from the last recorded change. */
-export function changedLine(entry: Pick<TeamFileView, "last">, now = Date.now()): string | null {
-  const last = entry.last;
-  if (!last) return null;
-  const person = last.person || t("teamFiles.someone"), when = relativeTime(last.at, now);
-  if (last.action === "uploaded") return t("teamFiles.uploaded", { person, when });
-  if (last.action === "folder") return t("teamFiles.made", { person, when });
-  if (last.bot) return last.person ? t("teamFiles.changedWith", { person, bot: last.bot, when }) : t("teamFiles.changedBy", { person: last.bot, when });
-  return t("teamFiles.changedBy", { person, when });
-}
-
-/** The words for a refusal the routes answered with, in the person's language. */
-export function refusalText(error: unknown, limits: { uploadMax: number; cap: number }): string {
-  const body = error instanceof ApiError ? error.body : (error as { body?: Record<string, unknown> } | null)?.body;
-  const code = typeof body?.code === "string" ? body.code as TeamFilesRefusal : null;
-  if (code === "too_large") return t("teamFiles.error.tooLarge", { mb: Math.round(limits.uploadMax / 1024 ** 2) });
-  if (code === "full") return t("teamFiles.error.full", { gb: Math.round(limits.cap / 1024 ** 3) });
-  return t((code && REFUSALS[code]) || "teamFiles.error.failed");
-}
-
-/** One file up, the bytes as the request body. One over `uploadMax` is refused here, as the server would refuse it: over
- * a relay link the whole body is read into the page before it is sent. */
-export async function uploadFile(folder: string, file: File, uploadMax: number): Promise<void> {
-  if (file.size > uploadMax) throw new ApiError("413", 413, { code: "too_large" satisfies TeamFilesRefusal });
-  const res = await serverFetch(`${BASE}/file?path=${encodeURIComponent(folder)}&name=${encodeURIComponent(file.name)}`, {
-    method: "PUT", body: file, headers: { "content-type": "application/octet-stream" },
-  });
-  if (!res.ok) throw new ApiError(`${res.status}`, res.status, await res.json().catch(() => ({})));
-}
-
 type Editing = { kind: "folder" } | { kind: "rename"; entry: TeamFileView } | null;
 type Preview = { entry: TeamFileView; text?: string; tooLarge?: boolean } | null;
 
 export function TeamFilesPage() {
+  return useTeamShell() ? <FilesPage /> : <AllTeamFiles />;
+}
+
+function AllTeamFiles() {
   const { team, bots, sections } = useStoreSelector(
     (s) => ({ team: s.config?.team?.name ?? "", bots: s.bots, sections: s.sections }),
     sameFields,
@@ -92,6 +46,7 @@ export function TeamFilesPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [editing, setEditing] = useState<Editing>(null);
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<Preview>(null);
@@ -117,7 +72,7 @@ export function TeamFilesPage() {
     const controller = new AbortController();
     loading.current = controller;
     try {
-      const answer = await api<TeamFilesListing>(`${BASE}?path=${encodeURIComponent(path)}`, { signal: controller.signal });
+      const answer = await api<TeamFilesListing>(`${TEAM_FILES}?path=${encodeURIComponent(path)}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       lastQuota.current = { used: answer.used, cap: answer.cap, uploadMax: answer.uploadMax };
       setListing(answer);
@@ -152,7 +107,7 @@ export function TeamFilesPage() {
   const ensureScopeFolder = async () => {
     if (!folder) return;
     await ensureFolderAncestors(folder, (path) =>
-      api(`${BASE}/folder`, { method: "POST", body: JSON.stringify({ path }) }),
+      api(`${TEAM_FILES}/folder`, { method: "POST", body: JSON.stringify({ path }) }),
     );
   };
 
@@ -180,15 +135,15 @@ export function TeamFilesPage() {
     void act(async () => {
       if (current.kind === "folder") {
         if (scopeRoot) await ensureScopeFolder();
-        await api(`${BASE}/folder`, { method: "POST", body: JSON.stringify({ path: join(folder, wanted) }) });
+        await api(`${TEAM_FILES}/folder`, { method: "POST", body: JSON.stringify({ path: joinPath(folder, wanted) }) });
         return;
       }
-      await api(`${BASE}/rename`, { method: "POST", body: JSON.stringify({ from: current.entry.path, to: join(folder, wanted) }) });
+      await api(`${TEAM_FILES}/rename`, { method: "POST", body: JSON.stringify({ from: current.entry.path, to: joinPath(folder, wanted) }) });
     });
   };
   const remove = (entry: TeamFileView) => {
     if (!window.confirm(t("teamFiles.deleteConfirm", { name: entry.name }))) return;
-    void act(() => api(`${BASE}/delete`, { method: "POST", body: JSON.stringify({ path: entry.path }) }));
+    void act(() => api(`${TEAM_FILES}/delete`, { method: "POST", body: JSON.stringify({ path: entry.path }) }));
   };
   const open = async (entry: TeamFileView) => {
     if (entry.kind === "folder") { setPreview(null); setFolder(entry.path); return; }
@@ -202,11 +157,34 @@ export function TeamFilesPage() {
       setPreview({ entry, text: "" });
     }
   };
-  const drop = (event: DragEvent) => {
+  const onDragEnter = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragOver = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const drop = (event: DragEvent) => {
+    const hasFiles = dataTransferHasFiles(event.dataTransfer);
+    const wasDragging = dragDepth.current > 0 || dragging;
+    dragDepth.current = 0;
     setDragging(false);
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length) void upload(files);
+    if (!hasFiles && !wasDragging) return;
+    event.preventDefault();
+    const files = dataTransferFiles(event.dataTransfer);
+    if (files.length) {
+      void upload(files);
+      return;
+    }
+    setProblem(t("attach.dropUnavailable"));
   };
   const crumbs = scopedBreadcrumbs(folder, scopeRoot);
   const empty = Boolean(listing && listing.entries.length === 0 && !(failed && !listing));
@@ -231,8 +209,9 @@ export function TeamFilesPage() {
         className={cn("relative min-h-0 flex-1 overflow-y-auto", dragging && "bg-accent/5")}
         data-team-files={listing ? listing.entries.length : "loading"}
         data-team-files-scope={activeScope}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
         onDrop={drop}
       >
         <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
@@ -243,21 +222,27 @@ export function TeamFilesPage() {
                 {activeScope === "all" ? t("teamFiles.title") : activeScope}
               </button>
               {crumbs.map((part, index) => (
-                <span key={part.path} className="flex items-center gap-1">
+                <span key={part.path} className="flex min-w-0 max-w-full items-center gap-1">
                   <span className="text-ink-secondary">/</span>
-                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} className="rounded px-1 text-ink hover:underline"
+                  <button type="button" aria-current={index === crumbs.length - 1 ? "page" : undefined} title={part.label} dir="auto" className="truncate rounded px-1 text-ink hover:underline"
                     onClick={() => { setPreview(null); setFolder(part.path); }}>{part.label}</button>
                 </span>
               ))}
             </nav>
           )}
           {listing && activeScope === "all" && <p data-team-files-used={`${listing.used}/${listing.cap}`} className="mb-3 text-[12px] text-ink-secondary">{t("teamFiles.used", { used: formatSize(listing.used), cap: formatSize(listing.cap) })}</p>}
-          {uploading && <p role="status" className="mb-2 text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
+          {uploading && <p role="status" className="mb-2 [overflow-wrap:anywhere] text-[13px] text-ink-secondary">{t("teamFiles.uploading", { name: uploading })}</p>}
           {problem && <p role="alert" className="mb-2 text-[13px] text-danger">{problem}</p>}
           {editing && (
-            <form className="mb-3 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
-              <input autoFocus aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 flex-1 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
-              <button type="submit" className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
+            <form className="mb-3 flex flex-wrap items-center justify-end gap-2" onSubmit={(event) => { event.preventDefault(); submitName(); }}>
+              <input autoFocus dir="auto" onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.stopPropagation();
+                if (imeComposing(event.nativeEvent)) return;
+                event.preventDefault();
+                setEditing(null);
+              }} aria-label={t(editing.kind === "folder" ? "teamFiles.folderName" : "teamFiles.newName")} className="min-w-0 grow basis-44 rounded-lg bg-inset px-3 py-2 text-[13px] text-ink outline-none focus:ring-1 focus:ring-accent" value={name} onChange={(event) => setName(event.target.value)} />
+              <button type="submit" disabled={!name.trim()} className="ui-button ui-button-primary">{t(editing.kind === "folder" ? "teamFiles.create" : "teamFiles.save")}</button>
               <button type="button" className="ui-button" onClick={() => setEditing(null)}>{t("common.cancel")}</button>
             </form>
           )}
@@ -282,7 +267,7 @@ export function TeamFilesPage() {
                 return (
                   <li key={entry.path} data-team-file={entry.path} className="flex items-center gap-3 px-3 py-2.5">
                     <Icon size={18} className="shrink-0 text-ink-secondary" aria-hidden />
-                    <button type="button" className="min-w-0 flex-1 text-left" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
+                    <button type="button" className="min-w-0 flex-1 text-start" aria-label={t("teamFiles.open", { name: entry.name })} onClick={() => void open(entry)}>
                       <span className="block truncate text-[14px] text-ink">{entry.name}</span>
                       <span className="block truncate text-[12px] text-ink-secondary">{[entry.kind === "file" ? formatSize(entry.size) : "", line].filter(Boolean).join(" · ")}</span>
                     </button>

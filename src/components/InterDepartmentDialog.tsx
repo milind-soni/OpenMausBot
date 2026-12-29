@@ -6,8 +6,14 @@ import { DEPARTMENT_REACHES, normalizeDepartmentLinks, type DepartmentCoordinati
 import { stricterReach } from "../../shared/department-reach";
 import type { LocaleKey } from "@/locales";
 
-export const REACH_LABEL: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed" };
-const REACH_HINT: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpenHint", chiefs: "team.coordination.reachChiefsHint", closed: "team.coordination.reachClosedHint" };
+type ReachChoice = DepartmentReach | "coordinator";
+const REACH_CHOICES: readonly ReachChoice[] = [...DEPARTMENT_REACHES, "coordinator"];
+export const REACH_LABEL: Record<ReachChoice, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed", coordinator: "team.coordination.reachCoordinator" };
+const REACH_HINT: Record<ReachChoice, LocaleKey> = { open: "team.coordination.reachOpenHint", chiefs: "team.coordination.reachChiefsHint", closed: "team.coordination.reachClosedHint", coordinator: "team.coordination.reachCoordinatorHint" };
+export const reachChoice = (coordination: DepartmentCoordination, floor?: "chiefs" | "closed"): ReachChoice =>
+  coordination.coordinator ? "coordinator" : stricterReach(coordination.reach, floor);
+const choiceChange = (option: ReachChoice, current: DepartmentCoordination): Partial<DepartmentCoordination> =>
+  option === "coordinator" ? { reach: "chiefs", coordinator: true } : { reach: option, ...(current.coordinator ? { coordinator: false } : {}) };
 import { cn } from "@/lib/cn";
 import { createCrossDepartmentRoom, ensureDefaultGroup, saveDepartmentCoordination } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
@@ -21,7 +27,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
   const isAdmin = useOwnerOrAdmin() !== false;
   const current = state.departmentMeta.coordination;
   const floor = state.departmentMeta.ruleFloor;
-  const reach = stricterReach(current.reach, floor);
+  const reach = stricterReach(current.reach, floor), choice = reachChoice(current, floor);
 
   const departments = useMemo(() => {
     const names = new Set<string>([
@@ -151,8 +157,8 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
         <section className="mb-4 rounded-xl border border-hairline/50 bg-inset/50 p-3.5">
           <div id="inter-dept-reach" className="mb-2 text-[13px] font-semibold text-ink">{t("team.coordination.reachLabel")}</div>
           <div role="radiogroup" aria-labelledby="inter-dept-reach" className="space-y-1.5">
-            {DEPARTMENT_REACHES.map((option) => {
-              const picked = reach === option, looser = stricterReach(option, floor) !== option;
+            {REACH_CHOICES.map((option) => {
+              const picked = choice === option, looser = option !== "coordinator" && stricterReach(option, floor) !== option;
               return (
                 <button
                   key={option}
@@ -161,7 +167,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
                   aria-checked={picked}
                   data-department-reach={option}
                   disabled={!isAdmin || saving !== null || looser}
-                  onClick={() => { if (!picked) void save({ reach: option }, option); }}
+                  onClick={() => { if (!picked) void save(choiceChange(option, current), option); }}
                   className={cn(
                     "flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors disabled:cursor-default",
                     looser && "opacity-50",
@@ -180,7 +186,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
             })}
           </div>
           {floor && <p data-department-floor className="mt-2.5 text-[12px] text-ink-secondary">{t("team.coordination.floorNote", { choice: t(REACH_LABEL[floor]) })}</p>}
-          <p className="mt-2.5 text-[12px] text-ink-tertiary">{t("team.coordination.reachNote")}</p>
+          <p className="mt-2.5 text-[12px] text-ink-tertiary">{t(choice === "coordinator" ? "team.coordination.reachCoordinatorNote" : "team.coordination.reachNote")}</p>
 
           {(
             <div className="mt-3 border-t border-hairline/40 pt-3">

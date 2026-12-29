@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/calls.json";
@@ -40,10 +41,11 @@ async function say(who: Who, text: string) {
   const sent = await as(who, "POST", `/api/bots/${reporter.id}/messages`, { text, threadId: reporter.threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => await idle() && ((await as(who, "GET", `/api/threads/${reporter.threadId}/messages?limit=200`)).body.messages as unknown[]).length >= before + 2);
+  expect(failedTurns(((await as(who, "GET", `/api/threads/${reporter.threadId}/messages?limit=200`)).body.messages as object[]).slice(before))).toEqual([]);
 }
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-templates-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-templates", name: "Acme", engine: ENGINE } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-templates-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-templates", name: "Acme", alone: true, engine: ENGINE } });
   team = fx.team!;
   toolCalls([]);
   for (const [who, person] of [["olive", OLIVE], ["adele", ADELE], ["rui", RUI]] as const) tokens[who] = (await team.pair(person)).token!;

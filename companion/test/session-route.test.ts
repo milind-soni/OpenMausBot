@@ -37,7 +37,7 @@ async function closedPort(): Promise<number> {
   return port;
 }
 
-async function rig(harnessPortOverride?: number) {
+async function rig(harnessPortOverride?: number, paired = () => true) {
   const received: { method?: string; url?: string; headers: IncomingHttpHeaders; body: string }[] = [];
   let hungClosed!: () => void;
   const hung = new Promise<void>((resolve) => { hungClosed = resolve; });
@@ -77,7 +77,7 @@ async function rig(harnessPortOverride?: number) {
   closers.push(() => wss.close());
   const harnessPort = harnessPortOverride ?? await listen(harness);
   const proxy = createProxyHandler({
-    harnessPort, mutationToken: () => "private-relay-secret",
+    harnessPort, speechPaired: paired, mutationToken: () => "private-relay-secret",
     authenticate: (token) => token === "phone-token" ? { id: "web-1", cloudDesktopAccess: false, browserControlAccess: false } : null,
     redeem: () => ({ error: "not pairing", code: "pairing_code_wrong" }), serverName: () => "Fixture",
   });
@@ -249,4 +249,69 @@ it("drops the headers a Connection header names from a live socket's 101 reply",
   expect(text).toMatch(/\r\nx-from: server\r\n/i);
   expect(text.toLowerCase()).not.toContain("x-reply-hop");
   stream.destroy();
+});
+
+it("checks the device again after reading a paired web speech upload", async () => {
+  let checks = 0;
+  const { received, origin } = await rig(undefined, () => ++checks === 1);
+  const res = await send(await origin.connect(DEVICE), null, "POST", "/api/bots/b/speech", {
+    authorization: "Bearer omb_sess_abc", "content-type": "application/json",
+  }, '{"text":"hello"}');
+  expect(res.status).toBe(401);
+  expect(received).toHaveLength(0);
+});
+
+it("forwards paired web speech with the current device and session", async () => {
+  const { received, origin } = await rig();
+  const res = await send(await origin.connect(DEVICE), null, "POST", "/api/groups/r/speech", {
+    authorization: "Bearer omb_sess_abc", "content-type": "application/json", ...FORGED,
+  }, '{"text":"hello"}');
+  expect(res.status).toBe(200);
+  expect(received[0]).toMatchObject({
+    body: '{"text":"hello"}',
+    headers: { authorization: "Bearer omb_sess_abc", "x-openmausbot-companion-device": "web-1",
+      "x-openmausbot-companion-auth": "private-relay-secret" },
+  });
+});
+
+it.each(["begin", "finish", "status", "challenge", "confirm"])("attaches the pinned host on %s and rejects a disconnected pairing", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/speech/devices/" + step;
+  const headers = { authorization: "Bearer omb_sess_abc", "content-type": "application/json", "x-openmausbot-speech-host": "fake" };
+  const ctx = { ...DEVICE, route: "tailscale" as const, speechHost: "desktop:" + "ef".repeat(16) };
+  expect((await send(await origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(200);
+  expect(received[0]?.headers).toMatchObject({
+    "x-openmausbot-speech-host": ctx.speechHost,
+    "x-openmausbot-companion-device": "web-1", "x-openmausbot-companion-auth": "private-relay-secret",
+  });
+  const revoked = await rig(undefined, () => false);
+  expect((await send(await revoked.origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(401);
+  expect(revoked.received).toHaveLength(0);
+  expect((await send(await origin.connect(ctx), null, "POST", url, { ...headers, authorization: "Bearer phone-token" }, "{}")).status).not.toBe(200);
+  expect(received).toHaveLength(1);
+});
+
+it.each(["start", "verify"])("keeps email %s on a live, identified paired desktop", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/auth/email/" + step;
+  const headers = { "content-type": "application/json", "x-openmausbot-speech-host": "fake" };
+  const ctx = { ...DEVICE, route: "tailscale" as const, speechHost: "desktop:" + "ab".repeat(16) };
+  expect((await send(await origin.connect(ctx), null, "POST", url, headers, "{}")).status).toBe(200);
+  expect(received[0]?.headers["x-openmausbot-speech-host"]).toBe(ctx.speechHost);
+  expect(received[0]?.headers.authorization).toBeUndefined();
+  expect((await send(await origin.connect(DEVICE), null, "POST", url, headers, "{}")).status).not.toBe(200);
+  expect(received).toHaveLength(1);
+});
+
+it.each(["start", "verify"])("forwards relay email %s with a stored web session without desktop credentials", async step => {
+  const { received, origin } = await rig();
+  const url = "/api/auth/email/" + step;
+  const authorization = "Bearer omb_sess_stored";
+  const res = await send(await origin.connect(DEVICE), null, "POST", url, {
+    authorization, "content-type": "application/json", ...FORGED, "x-openmausbot-speech-host": "fake",
+  }, "{}");
+  expect(res.status).toBe(200);
+  expect(received[0]).toMatchObject({ url, headers: { authorization }, body: "{}" });
+  expect(received[0]?.headers["x-openmausbot-speech-host"]).toBeUndefined();
+  expect(received[0]?.headers["x-openmausbot-companion-auth"]).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-// Validates announcements/announcements.json and announcements/releases.json. Installs download both from main within the
+// Validates announcements/announcements.json, announcements/releases.json and announcements/prompts.json. Installs download both from main within the
 // hour, so CI holds them to the strict schema and the rules below, and refuses the edit before it can merge.
 //
 //   node scripts/check-announcements.mjs                  check the file
@@ -14,6 +14,7 @@ import {
   ANNOUNCEMENT_IMAGE_PREFIX, ANNOUNCEMENTS_FILE, ANNOUNCEMENTS_SCHEMA_FILE, announcementsJsonSchema, parseAnnouncementFeed,
 } from "../shared/announcements.ts";
 import { cleanReleaseLine, parseReleaseFeed, RELEASES_FILE, RELEASES_SCHEMA_FILE, releasesJsonSchema } from "../shared/release-notes.ts";
+import { parsePromptsFlag, PROMPTS_FILE } from "../shared/prompts-flag.ts";
 import { MAX_RELEASES_FILE_BYTES } from "./release-notes-feed.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -93,6 +94,30 @@ export function releaseProblems(raw, { previous: rawPrevious = null, now = Date.
   return problems;
 }
 
+/** Problems with the upgrade prompts' switch: a shape an install would refuse, a name no install knows (it would switch
+ * nothing off), an updatedAt in the future, and updatedAt moving forward when it changed. */
+export function promptsProblems(raw, { previous: rawPrevious = null, now = Date.now() } = {}) {
+  const text = lf(raw), previous = rawPrevious === null ? null : lf(rawPrevious);
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return [`${PROMPTS_FILE} is not valid JSON`];
+  }
+  const parsed = parsePromptsFlag(doc);
+  if (!parsed.ok) return [`${PROMPTS_FILE}: ${parsed.error}`];
+  const problems = parsed.skipped.map((skipped) => `${PROMPTS_FILE}: ${skipped} names no prompt`);
+  if (Date.parse(parsed.value.updatedAt) > now + DAY) problems.push(`${PROMPTS_FILE}: updatedAt is in the future; installs would refuse every later edit until then`);
+  if (previous !== null && text !== previous) {
+    let before = null;
+    try { before = parsePromptsFlag(JSON.parse(previous)); } catch {}
+    if (before?.ok && Date.parse(parsed.value.updatedAt) <= Date.parse(before.value.updatedAt)) {
+      problems.push(`${PROMPTS_FILE} changed but updatedAt did not move forward; installs keep the copy with the newest updatedAt`);
+    }
+  }
+  return problems;
+}
+
 function main() {
   const { values } = parseArgs({ options: { against: { type: "string" }, "write-schema": { type: "boolean" } } });
   const schemas = [[ANNOUNCEMENTS_SCHEMA_FILE, schemaText], [RELEASES_SCHEMA_FILE, releasesSchemaText]];
@@ -119,6 +144,7 @@ function main() {
   };
   problems.push(...announcementProblems(readFileSync(join(root, ANNOUNCEMENTS_FILE), "utf8"), { previous: earlier(ANNOUNCEMENTS_FILE) }));
   problems.push(...releaseProblems(readFileSync(join(root, RELEASES_FILE), "utf8"), { previous: earlier(RELEASES_FILE) }));
+  problems.push(...promptsProblems(readFileSync(join(root, PROMPTS_FILE), "utf8"), { previous: earlier(PROMPTS_FILE) }));
   if (problems.length) {
     for (const problem of problems) console.error(`announcements: ${problem}`);
     process.exitCode = 1;

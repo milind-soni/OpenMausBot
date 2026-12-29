@@ -16,7 +16,7 @@ const TEAM_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const TIER = /^[a-z][a-z0-9-]{0,23}$/;
 const RUNS_ON = Object.freeze(["cloud", "server"]);
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
-/** Each status as the app's machine summary (cloud-home.mjs CLOUD_MACHINE_STATUSES) reads it; a Cloud still at checkout
+/** Each status as the app's machine summary (cloud-home.d.mts CloudMachineStatus) reads it; a Cloud still at checkout
  * has none yet, and one offline is opened, so its own screen says it does not answer. */
 const MACHINE_STATUS = Object.freeze({ setting_up: "provisioning", ready: "ready", stopped: "stopped", payment_problem: "payment-problem", ended: "stopped", offline: "ready" });
 /** The statuses of a Cloud that isn't running: its files' day and Remove from list are said only for these. */
@@ -124,6 +124,15 @@ export function parseCloudList(input) {
 /** Why the Admin can't add an organization to a Team plan now: none of the account's runs, the plan has as many as it can,
  * too many were added in the last hour, or adding them was turned off. */
 export const ORGANIZATION_BLOCKS = Object.freeze(["no_team_plan", "limit", "rate", "off"]);
+/** The session's `addTrialDays` ({ team: 1, business: 1 }): the days of free trial adding a Cloud of each team plan starts
+ * now for this account, by the add checkout's own rule; 0 is none, so it is charged from today. Null when the Admin doesn't
+ * say (an older one) or says it in a form this app doesn't know: then nothing is said of a team plan's trial or of today. */
+export function parseAddTrialDays(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const entries = Object.entries(input);
+  return entries.length <= 10 && entries.every(([tier, days]) => TIER.test(tier) && Number.isSafeInteger(days) && days >= 0 && days <= 30) ? Object.fromEntries(entries) : null;
+}
+
 /**
  * The session's `organizations` (contract v1, additive): the Team plan this account pays for whose organizations it runs,
  * whether one may be added now (else why), and how many it has of how many. Null without one, or from an older Admin.

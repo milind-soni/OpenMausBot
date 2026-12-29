@@ -149,7 +149,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     flushSync(() => host.querySelector<HTMLButtonElement>('[data-mid="ask"] button[aria-haspopup="menu"]')!.click());
     const edit = [...host.querySelectorAll<HTMLButtonElement>('[data-mid="ask"] [role=menuitem]')].find((item) => (item.textContent ?? "").startsWith("Edit"))!;
     flushSync(() => edit.click());
-    const editor = () => host.querySelector<HTMLTextAreaElement>("textarea:not([aria-label])")!;
+    const editor = () => host.querySelector<HTMLTextAreaElement>("[data-chat-bubble] textarea")!;
     expect(editor().value).toBe("Try the new model");
     expectSendKey(mode, editor, () => sends().length);
     expect(sends()).toEqual([expect.objectContaining({ type: "editMessage", messageId: "ask", text: "Try the new model" })]);
@@ -331,6 +331,17 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(sends().slice(-2).map((action) => [action.text, action.followUp])).toEqual([["clicked", "steer"], ["ctrl-clicked", "queue"]]);
   });
 
+  it("keeps ordinary Chief messages separate from the running turn by default", () => {
+    fixture.instances = [steers];
+    render(createElement(Composer, { bot: { ...working, chiefOfStaff: true } }));
+    type(textarea(), "an independent request");
+    expect(press(textarea()).defaultPrevented).toBe(true);
+    expect(sends().at(-1)).toMatchObject({ type: "send", followUp: "queue" });
+    type(textarea(), "an explicit live steer");
+    expect(press(textarea(), { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(sends().at(-1)).toMatchObject({ type: "send", followUp: "steer" });
+  });
+
   it("keeps the person's choice when a failed send is retried, and again when the retry fails", () => {
     fixture.instances = [steers];
     render(createElement(Composer, { bot: working }));
@@ -388,6 +399,16 @@ describe("a message sent while a one-to-one bot works", () => {
     ]);
     flushSync(() => choices[2]!.click());
     expect(sends().at(-1)).toMatchObject({ type: "send", text: "start again with this", followUp: "restart" });
+  });
+
+  it("queues while the AI account is still unknown, instead of offering Steer or Stop and send", () => {
+    fixture.instances = [];
+    render(createElement(Composer, { bot: working }));
+    expect(textarea().placeholder).toBe("Pepper is working. Sends when this turn finishes");
+    type(textarea(), "later");
+    press(textarea());
+    expect(followUps()).toEqual(["queue"]);
+    expect(host.textContent).not.toContain("Stop and send");
   });
 
   it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {

@@ -15,6 +15,8 @@ function mailbox() {
 describe("sign-in codes through the server's own mail server", () => {
   it("reads TLS, port and the URL-encoded login from the address, and requires STARTTLS off this machine", () => {
     expect(smtpOptions(URL_)).toMatchObject({ host: "smtp.example.test", port: 465, secure: true, requireTLS: false, auth: { user: "signin@example.test", pass: "p@ss" } });
+    expect(smtpOptions("smtps://u:pa%ss@smtp.example.test")).toMatchObject({ auth: { user: "u", pass: "pa%ss" } });
+    expect(smtpOptions("smtps://100%user:p%40ss@smtp.example.test")).toMatchObject({ auth: { user: "100%user", pass: "p@ss" } });
     expect(smtpOptions("smtp://u:p@mail.example.test")).toMatchObject({ port: 587, secure: false, requireTLS: true });
     expect(smtpOptions("smtp://localhost:25")).toMatchObject({ port: 25, requireTLS: false });
     expect(smtpOptions("smtp://localhost:25")).not.toHaveProperty("auth");
@@ -123,6 +125,7 @@ describe("sign-in codes through the server's own mail server", () => {
     expect(await signIn.verify("her@example.test", box.code())).toEqual({ ok: true, email: "her@example.test", userId: "email:her@example.test", scopes: ["admin", "client"] });
     await signIn.start("someone@team.test");
     expect(await signIn.verify("someone@team.test", box.code())).toMatchObject({ ok: true, scopes: ["client"] });
+    expect(await signIn.start("voice@team.test", "desktop:0123456789abcdef0123456789abcdef")).toEqual({ ok: true });
   });
 
   it("says why when the mail server cannot be used", async () => {

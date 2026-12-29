@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { isGoogleServiceName } from "../shared/google-mcp.ts";
 import { RESERVED_MCP_NAMES, slugMcpName } from "../shared/mcp-name.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { MCP_RESTART_ENV } from "./mcp-app-catalog.ts";
@@ -435,8 +436,13 @@ export function parseMcpServerMutation(
 ): Parsed {
   const nameError = mcpServerNameError(name);
   if (nameError) return { ok: false, error: nameError };
+  // The Google card alone writes these entries (server/google-connection.ts); a bot may still pick one by its name. A server
+  // someone set up under such a name before it was kept stays theirs to change.
+  if (isGoogleServiceName(name) && !existing) return { ok: false, error: GOOGLE_NAME_KEPT };
   return looksRemote(raw) ? parseRemote(raw, true, existing) : parseStdio(raw, true, existing);
 }
+
+export const GOOGLE_NAME_KEPT = "That name is kept for the Google connection in Plugins. Choose another name.";
 
 /** Minus `enabled`: a bot may never send that switch. */
 const BOT_MCP_SERVER_KEYS = ["command", "args", "env", "type", "url", "headers", "oauth", "resultBudget"] as const;

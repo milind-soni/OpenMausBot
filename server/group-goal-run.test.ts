@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   GROUP_GOAL_CONTROL_CLOSE,
   GROUP_GOAL_CONTROL_OPEN,
-  GROUP_GOAL_CONTROL_MISSES,
   GROUP_GOAL_MAX_TURNS,
   groupGoalAssignmentKey,
   groupGoalCompletionTurnId,
@@ -92,10 +91,6 @@ describe("group goal runs", () => {
 
   it("reserves the final bounded turn for coordinator evaluation", () => {
     expect(GROUP_GOAL_MAX_TURNS % 2).toBe(1);
-  });
-
-  it("re-asks a malformed control envelope a bounded number of times", () => {
-    expect(GROUP_GOAL_CONTROL_MISSES).toBe(3);
   });
 });
 

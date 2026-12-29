@@ -20,6 +20,8 @@ import { closeMessageDb,
   openCardRows,
   logNotification,
   openRescueMessages,
+  openSubagentMessages,
+  OPEN_SUBAGENT_MESSAGES_SQL,
   LATEST_SAID_BY_BOT_SQL,
   latestSaidByBot,
   markNotificationLogRead,
@@ -117,6 +119,33 @@ describe("message-db", () => {
     insertMessage("t1", rescue("over", { over: true }));
     insertMessage("t1", msg("plain", "", { role: "bot", kind: "activity", tool: { name: "notice: something else", ok: true } }));
     expect(openRescueMessages().map((hit) => [hit.threadId, hit.message.id])).toEqual([["t1", "open"]]);
+  });
+
+  it("indexes only running helpers, including upgrades, status changes and deletions", () => {
+    const helper = (id: string, status: "running" | "done" | "failed") => msg(id, "", {
+      role: "bot", kind: "subagent",
+      subagent: { agentId: id, parentItemId: id, description: id, status, startedAt: 1, entries: [] },
+    });
+    insertMessage("t1", helper("running", "running"));
+    insertMessage("t1", helper("done", "done"));
+    insertMessage("t2", helper("failed", "failed"));
+    insertMessage("t2", { ...helper("ordinary", "running"), kind: "text" });
+    insertMessage("t2", msg("missing", "", { kind: "subagent" }));
+    prepared("DROP INDEX messages_open_subagent").run();
+    const before = openSubagentMessages();
+    closeMessageDb();
+    expect(openSubagentMessages()).toEqual(before);
+    expect(before.map(({ threadId, message }) => [threadId, message.id])).toEqual([["t1", "running"]]);
+    const plan = prepared(`EXPLAIN QUERY PLAN ${OPEN_SUBAGENT_MESSAGES_SQL}`).all() as Array<{ detail: string }>;
+    expect(plan.map((row) => row.detail).join("\n")).toContain("USING INDEX messages_open_subagent");
+
+    updateMessage("t1", helper("running", "done"));
+    updateMessage("t2", helper("failed", "running"));
+    expect(openSubagentMessages().map(({ message }) => message.id)).toEqual(["failed"]);
+    deleteThread("t2");
+    expect(openSubagentMessages()).toEqual([]);
+    closeMessageDb();
+    expect(openSubagentMessages()).toEqual([]);
   });
 
   it("imports a legacy JSON thread file exactly once", () => {
@@ -773,6 +802,19 @@ describe("SQLite cache and prepared statement reuse", () => {
     updateMessage("t-cache", msg("m2", "after reopen, edited"));
     expect(readMessage("t-cache", "m2")?.text).toBe("after reopen, edited");
     expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+  });
+
+  it("skips rewriting the row when updateMessage produces identical columns", () => {
+    const initial = msg("m-noop", "same content");
+    insertMessage("t-noop", initial);
+    const before = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    updateMessage("t-noop", { ...initial });
+    const afterNoop = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    expect(afterNoop).toBe(before);
+    updateMessage("t-noop", { ...initial, text: "changed content" });
+    const afterEdit = (prepared("SELECT total_changes() AS n").get() as { n: number }).n;
+    expect(afterEdit).toBeGreaterThan(afterNoop);
+    expect(readMessage("t-noop", "m-noop")?.text).toBe("changed content");
   });
 
   // Windows will not delete a file SQLite holds open.

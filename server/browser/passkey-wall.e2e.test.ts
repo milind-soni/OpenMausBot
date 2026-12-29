@@ -47,7 +47,7 @@ suite("a passkey step in the bots' browser on real Chrome", () => {
     fx.page("/passkey-enrollment", SIGN_IN(`<h1>Sign in faster with a passkey</h1><button>Not now</button>${ASKS(CREATE)}`));
     real = await startService();
     const agentBrowser = { agentRpc: () => Promise.reject(new Error("agent-browser is not part of this suite")) } as unknown as BrowserRuntime;
-    router = new RuntimeRouter(agentBrowser, { service: real.service } as unknown as ChromeEngine, { annotate: passkeyAnnotation("cloud") });
+    router = new RuntimeRouter(agentBrowser, { service: real.service, current: () => true } as unknown as ChromeEngine, { annotate: passkeyAnnotation("cloud") });
   }, hostTimeout(240_000));
 
   afterAll(async () => {

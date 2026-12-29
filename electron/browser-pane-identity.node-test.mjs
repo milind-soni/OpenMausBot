@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { PANE_IDENTITY_RULES, paneBaseUserAgent, paneIdentityMode, paneRequestUserAgent, paneTabUserAgent, withoutAppToken } from "./browser-pane-identity.mjs";
+import { paneBaseUserAgent, paneIdentityMode, paneRequestUserAgent, paneTabUserAgent, withoutAppToken } from "./browser-pane-identity.mjs";
 
 const ELECTRON = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) OpenMausBot/0.1.175 Chrome/146.0.7680.165 Electron/43.7.9 Safari/537.36";
 const NATIVE = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.7680.165 Electron/43.7.9 Safari/537.36";
@@ -36,15 +36,6 @@ test("Teams' request header drops Electron's token, its page keeps it; Chase get
   assert.equal(paneTabUserAgent(ELECTRON, "native", "https://www.chase.com/"), CLEANED);
   assert.equal(paneTabUserAgent(ELECTRON, "native", "https://notchase.com/"), NATIVE);
   assert.equal(paneTabUserAgent(ELECTRON, "native", "https://example.com/"), NATIVE);
-});
-
-test("the rules are data: three sites, each with its reason, and nothing else", () => {
-  assert.deepEqual(PANE_IDENTITY_RULES.map((rule) => [rule.hosts.join(","), rule.identity, rule.where]), [
-    ["accounts.google.com,accounts.youtube.com", "electron", "request"],
-    ["teams.microsoft.com,teams.live.com,teams.cloud.microsoft", "no-electron-token", "request"],
-    ["chase.com", "chrome-shaped", "tab"],
-  ]);
-  assert.ok(Object.isFrozen(PANE_IDENTITY_RULES));
 });
 
 test("no identity is invented: no other browser's UA, no Chrome brand, no automation switch or script in the pane's code", () => {

@@ -6,11 +6,12 @@ import type { Notification } from "../../shared/notification.ts";
 import type { SecretRequestCardData } from "../../shared/wire.ts";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today.ts";
 import { DATA_DIR } from "../config.ts";
-import { Store, type BotRecord } from "../store.ts";
-import { createPersonWaits } from "./person-waits.ts";
+import { Store, type BotRecord, type Message } from "../store.ts";
+import { createPersonWaits, restingRoutineAsk } from "./person-waits.ts";
 
 const SECRET: SecretRequestCardData = { target: CUSTOM_SECRET_TARGET, label: "Mailbox password", description: "desc", reason: "To read the mail.", placeholder: "", helpUrl: "", requestKey: "k", delivery: "ref" };
 const SIGN_IN = { url: "https://example.com", site: "example.com", place: "browser", reason: "The dashboard is behind a login." } as const;
+const cardsIn = (store: Store, threads: Iterable<string>) => new Map([...threads].map((id) => [id, store.messagesFor(id)]));
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function fixture(now?: () => number) {
@@ -20,7 +21,7 @@ function fixture(now?: () => number) {
   const elsewhere: string[] = [];
   const resumed: string[] = [];
   const held = new Set<string>();
-  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known], heldElsewhere: (threadId) => held.has(threadId),
+  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, cardsSince: () => cardsIn(store, known), heldElsewhere: (threadId) => held.has(threadId),
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
@@ -38,7 +39,7 @@ function savedBeforeRestart() {
   const thread = store.createTask(bot.id, "Work", false)!.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
-  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [thread], heldElsewhere: () => held }).boot();
+  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, cardsSince: () => cardsIn(store, [thread]), heldElsewhere: () => held }).boot();
   return { store, bot, thread, task, card, restart };
 }
 
@@ -217,6 +218,39 @@ describe("a conversation resting on the person", () => {
     expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBeUndefined();
   });
 
+  it("drops a room question after the person tags the asking bot, without settling another bot's question", () => {
+    const { store, bot } = fixture();
+    const pepper = store.createBot({ name: "Pepper" });
+    const room = store.createGroup("Launch", [bot.id, pepper.id]);
+    const asked = store.appendMessage(room.threadId, {
+      role: "bot", kind: "options", text: "Which page?", from: { botId: bot.id, name: bot.name, color: bot.color },
+      card: { title: "Which page?", subtitle: "", options: [], requestId: "room-q", requestType: "question" },
+    });
+    const other = store.appendMessage(room.threadId, {
+      role: "bot", kind: "options", text: "Which date?", from: { botId: pepper.id, name: pepper.name, color: pepper.color },
+      card: { title: "Which date?", subtitle: "", options: [], requestId: "other-q", requestType: "question" },
+    });
+    store.appendMessage(room.threadId, { role: "user", kind: "text", text: `@${bot.name} use the landing page` });
+    expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBe("waiting-on-you");
+    store.patchMessage(room.threadId, other.id, { card: { title: "Which date?", subtitle: "", options: [], requestId: "other-q", requestType: "question", answered: "answer" } });
+    expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBeUndefined();
+    expect(asked.card?.answered).toBeUndefined();
+  });
+
+  it("drops a closed group task's question and restores it when the task reopens", () => {
+    const { store, bot } = fixture();
+    const room = store.createGroup("Launch", [bot.id]);
+    store.appendMessage(room.threadId, {
+      role: "bot", kind: "options", text: "Which page?", from: { botId: bot.id, name: bot.name, color: bot.color },
+      card: { title: "Which page?", subtitle: "", options: [], requestId: "room-q", requestType: "question" },
+    });
+    expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBe("waiting-on-you");
+    store.patchGroupTask(room.id, room.threadId, { closed: { at: Date.now(), by: { kind: "bot", id: bot.id, name: bot.name } } });
+    expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBeUndefined();
+    store.patchGroupTask(room.id, room.threadId, { closed: null });
+    expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBe("waiting-on-you");
+  });
+
   it("follows the branch the person is on", () => {
     const { store, thread, task, card } = fixture();
     const before = store.appendMessage(thread, { role: "user", kind: "text", text: "start" });
@@ -286,11 +320,17 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting()).toEqual([]);
   });
 
+  it("labels a routine's ask with the question it ended on, not the report's opening words", () => {
+    const row = (automation: object) => ({ id: "m", at: 10, role: "bot", kind: "text", text: "No new Granola meetings since Monday.\n\nShould I check last week too?", automation: { ...RUN, needsYou: true, ...automation } }) as Message;
+    expect(restingRoutineAsk([row({ question: "Check last week?" })], 0)?.label).toBe("Check last week?");
+    expect(restingRoutineAsk([row({})], 0)?.label, "a report from before the line kept its question").toBe("Should I check last week too?");
+  });
+
   it("restores a routine's open question after a restart", () => {
     const { store, known, thread, task } = fixture();
     report(store, thread, true);
     (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
-    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
+    const restarted = createPersonWaits({ store, notify: () => {}, cardsSince: () => cardsIn(store, known) });
     known.add(thread);
     restarted.boot();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });

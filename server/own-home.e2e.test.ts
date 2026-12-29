@@ -2,12 +2,13 @@
 // (scripts/testing/own-home-fixture.ts), one theirs alone and one with other people on it, with main's own wiring for the
 // move (electron/own-home-main.mjs) and this computer's real lending (electron/computer-sharing.mjs). Disposable homes; no
 // network.
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { createLendingTarget } from "../electron/lending-target.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { movedRefusal } from "./move-freeze.ts";
 import { webhookMovedLine } from "./cloud-send-arrived.ts";
@@ -16,7 +17,10 @@ let fx: OwnHomeFixture;
 let garage: OwnServer, family: OwnServer;
 
 beforeAll(async () => {
-  fx = await launchOwnHomeFixture();
+  // Each server's routine clock moves on when the test says so (server/testing/routine-clock-hooks.mjs), so Soon comes due
+  // as soon as the move is done instead of on the wall clock.
+  const clock = new URL("./testing/routine-clock-hooks.mjs", import.meta.url).href;
+  fx = await launchOwnHomeFixture({ env: { OMB_TEST_ROUTINE_CLOCK: "1", NODE_OPTIONS: `--import=${clock}` } });
   garage = await fx.addServer("Garage server");
   family = await fx.addServer("Family server", { OMB_SIGNIN_MEMBER_EMAILS: "friend@example.test" });
 }, hostTimeout(120_000));
@@ -35,6 +39,7 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routines = async (side: Side) => (await side("GET", "/api/routines")).body as { routines: Array<{ id: string; enabled: boolean }>; runs: Run[] };
 
@@ -77,7 +82,8 @@ it("Make Garage server my home: bots, chats, memory and routines arrive, this co
   morning = await add({ name: "Morning report", prompt: "Report.", botId: scout.id, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 });
   paused = await add({ name: "Paused one", prompt: "Wait.", botId: scout.id, schedule: { type: "daily", time: "10:00", weekdays: [1] }, durationMinutes: 15 });
   expect((await local("PATCH", `/api/routines/${paused}`, { enabled: false })).status).toBe(200);
-  soonAt = Date.now() + 120_000;
+  // Due after the move is done (about 10 s on a laptop): the occurrence after the switch runs on Garage server only, and once.
+  soonAt = Date.now() + hostTimeout(60_000);
   soon = await add({ name: "Soon", prompt: "Say the time.", botId: scout.id, schedule: { type: "interval", everyMinutes: 1_440, anchorAt: soonAt }, durationMinutes: 15 });
   const webhook = (await local("POST", "/api/webhooks", { name: "Orders", prompt: "File the order.", botId: scout.id })).body;
   await expect.poll(() => idle(local), { timeout: 60_000, interval: 200 }).toBe(true);
@@ -127,8 +133,15 @@ it("Make Garage server my home: bots, chats, memory and routines arrive, this co
   expect(fx.spies.opened).toEqual([garage.base]);
   expect(fx.main.offers(garage.place), "home is there: nothing more to offer").toBe(false);
 
-  // No occurrence of any routine ran on both sides, and the one due soon ran on Garage server only.
-  await sleep(Math.max(0, soonAt + 25_000 - Date.now()));
+  // No occurrence of any routine ran on both sides, and the one due soon ran on Garage server only: its run there, then a
+  // few seconds more in which this computer could have run it too.
+  expect(journal()!.doneAt!, "the move finished before Soon was due").toBeLessThan(soonAt);
+  // Soon's time comes on both servers' routine clocks at once.
+  const ahead = String(Math.max(0, soonAt - Date.now() + 250));
+  for (const dir of [fx.desktopDataDir, garage.dataDir]) writeFileSync(join(dir, "routine-clock-ms"), ahead);
+  await expect.poll(async () => (await routines(garage.as)).runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt).length,
+    { timeout: hostTimeout(25_000), interval: 250 }).toBeGreaterThanOrEqual(1);
+  await sleep(3_000);
   const [here, home] = [await routines(local), await routines(garage.as)];
   const occurrences = new Map<string, Set<string>>();
   for (const run of [...here.runs, ...home.runs]) {

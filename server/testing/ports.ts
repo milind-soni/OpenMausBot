@@ -1,6 +1,8 @@
 // Ports for suites that boot real servers: probe first, so two suites at once never lose an unchecked bind.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { mcpOAuthRedirectUri } from "../mcp-oauth.ts";
 import { forWorker } from "./worker-port.ts";
@@ -12,18 +14,28 @@ const isFree = (port: number): Promise<boolean> =>
     probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)));
   });
 
-/** Ports this process handed out lately. A probe frees its port at once, so two fixtures booting side by side (as
- * Promise.all does) could each be handed the same free port before either binds it; a port handed out stays this
- * suite's until its server has had time to take it. */
-const handedOut = new Map<number, number>();
-const HELD_MS = 120_000;
-const handedOutRecently = (port: number) => {
-  const at = handedOut.get(port);
-  if (at === undefined) return false;
-  if (Date.now() - at < HELD_MS) return true;
-  handedOut.delete(port);
-  return false;
-};
+/** Ports handed out lately by any suite on this computer, a file each. A probe frees its port at once, so two servers
+ * booting at the same time (two fixtures under Promise.all, two agents running tests) could each be handed the same free
+ * port, and one suite then talk to the other's server. A port handed out is held while its server boots. */
+const HELD = join(tmpdir(), "omb-test-ports");
+const HELD_MS = 60_000;
+
+function hold(port: number): boolean {
+  const file = join(HELD, String(port));
+  try {
+    mkdirSync(HELD, { recursive: true });
+    const since = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+    if (since !== undefined && Date.now() - since >= HELD_MS) letGo(port);
+    writeFileSync(file, "", { flag: "wx" });
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "EEXIST";
+  }
+}
+
+function letGo(port: number): void {
+  try { rmSync(join(HELD, String(port)), { force: true }); } catch { /* it runs out by itself */ }
+}
 
 /** A base of this worker where every `base + offset` is free (the harness also opens a webhook receiver one above
  * itself). A probe, not a reservation: the ports are released before they are returned. A range too narrow to share is
@@ -33,12 +45,10 @@ export async function freePortBlock(offsets: number[], from = 19_600, span = 3_0
     const picked = from + Math.floor(Math.random() * span);
     const base = span < 64 ? picked : forWorker(picked);
     const ports = offsets.map((offset) => base + offset);
-    if (ports.some(handedOutRecently)) continue;
-    // Held before the probe, so a second call in this process meanwhile cannot pick the same ports.
-    for (const port of ports) handedOut.set(port, Date.now());
-    const checks = await Promise.all(ports.map(isFree));
-    if (checks.every(Boolean)) return base;
-    for (const port of ports) handedOut.delete(port);
+    const mine = ports.filter(hold);
+    // In a range where every port is held, one that is free will do.
+    if ((mine.length === ports.length || attempt >= 20) && (await Promise.all(ports.map(isFree))).every(Boolean)) return base;
+    mine.forEach(letGo);
   }
   throw new Error(`no free port block for offsets ${offsets.join(",")} in ${from}..${from + span}`);
 }

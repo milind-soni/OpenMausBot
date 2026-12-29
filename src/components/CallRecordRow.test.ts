@@ -42,7 +42,7 @@ describe("CallRecordRow", () => {
     expect(markup).toContain("Call with Pepper");
     expect(markup).toContain("1:42");
     expect(markup).toContain("Searching the web");
-    expect(markup).toContain("Allowed: run a command · by voice");
+    expect(markup).toContain("Approved: run a command · by voice");
     expect(markup).not.toContain("Reading a file");
     expect(markup).not.toContain("secret-query");
     expect(markup).not.toContain("rm -rf build");
@@ -74,7 +74,7 @@ describe("CallRecordRow", () => {
       "Searching the web (Completed)",
       "Running the tests (Failed)",
       "Reading a file (Running)",
-      "Denied: run a command",
+      "Declined: run a command",
     ]);
     expect(markup).toContain('<span class="sr-only"> (Failed)</span>');
   });

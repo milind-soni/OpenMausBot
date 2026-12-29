@@ -147,5 +147,4 @@ export function createEditUndo(now: () => number = Date.now) {
     },
   };
 }
-export type EditUndo = ReturnType<typeof createEditUndo>;
 export const editUndo = createEditUndo();

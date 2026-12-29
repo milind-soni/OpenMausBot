@@ -27,8 +27,8 @@ export interface LoginRouteDeps {
      * read, null when 1Password could not be read just now. */
     grantItem(item: string, bots: LoginBots | null): Promise<boolean | null>;
     /** Every item's own bots at once (what My Cloud keeps of another computer's choices); an item left out goes back to its vault's,
-     * unless `keep` leaves the items not named as they are. */
-    setItemGrants(grants: Record<string, LoginBots>, keep?: boolean): void;
+     * unless `keep` leaves the items not named as they are. How many vault and item choices it held before. */
+    setItemGrants(grants: Record<string, LoginBots>, keep?: boolean): number | void;
   };
   /** Absent where Bitwarden is not offered. */
   bitwarden?: {
@@ -221,8 +221,9 @@ export function createLoginRoutes(deps: LoginRouteDeps): RouteHandler {
         if (!ITEM_KEY.test(key) || !bots.ok || bots.value === undefined) return json(res, 400, { error: bots.ok ? LOGIN_ERRORS.bots : bots.error });
         grants[key] = bots.value;
       }
-      deps.onePassword.setItemGrants(grants, body.keep === true);
-      return json(res, 200, { items: Object.keys(grants).length });
+      // `had`: how many vault and item choices this server held before, whose they were (a copy names what it replaced).
+      const had = deps.onePassword.setItemGrants(grants, body.keep === true);
+      return json(res, 200, { items: Object.keys(grants).length, ...(typeof had === "number" ? { had } : {}) });
     }
     if (path === ONE_PASSWORD || path.startsWith(`${ONE_PASSWORD}/`)) return json(res, 405, { error: "method not allowed" });
     if (path === "/api/logins" && method === "POST") {

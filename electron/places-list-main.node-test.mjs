@@ -1,4 +1,4 @@
-// Main's side of the sidebar's list of every place (places-together.mjs, behind `features.allPlaces`): a server's bot and
+// Main's side of the sidebar's list of every place (places-together.mjs): a server's bot and
 // a new bot there are asked for by the place's key, never a saved id or an address; the window's rail stands aside only
 // while the list holds every circle it has; and a header's menu reaches a place's circle only for a place the list shows.
 import assert from "node:assert/strict";
@@ -15,11 +15,11 @@ const computer = { id: "local", name: "This computer", kind: "computer", opens: 
 const server = { id: "a", name: "Server a", kind: "server", opens: true, renames: true, removable: true, forget: true };
 
 function setup(over = {}) {
-  const f = { flag: over.flag ?? true, shown: "computer", opened: [], made: [], read: 0, bots: [{ id: "ada", threadId: "t-ada", name: "Ada" }], circles: over.circles ?? [computer, cloud, server], cloudOrigin: "cloud" in over ? over.cloud : CLOUD, switch: { v: 1, on: true } };
+  const f = { shown: "computer", opened: [], made: [], read: 0, bots: [{ id: "ada", threadId: "t-ada", name: "Ada" }], circles: over.circles ?? [computer, cloud, server], cloudOrigin: "cloud" in over ? over.cloud : CLOUD, switch: over.switch ?? { v: 1, on: true } };
   f.together = createPlacesTogether({
     pref: { read: () => f.switch, write: (value) => { f.switch = value; } },
     cloud: () => ({ origin: f.cloudOrigin, account: "acct-a", asleep: false }), computer: () => "computer:/data", powerChecked: async () => true,
-    local: async (route) => (route === "/api/config" ? response(200, { features: { allPlaces: f.flag } }) : route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
+    local: async (route) => (route === "/.well-known/openmausbot/environment" ? response(200, { environmentId: SELF }) : response(200, { bots: [] })),
     cloudFetch: async () => response(200, { bots: [{ id: "nova", threadId: "t-nova", name: "Nova" }], together: { newBot: true } }),
     shown: () => f.shown, focused: () => true, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => {},
     ...(over.inPlace ? { inPlace: over.inPlace } : {}),
@@ -118,7 +118,7 @@ test("a new bot made long ago is not looked for again, and with the one list off
   assert.deepEqual(await f.together.openInPlace("computer", "late", { place: KEY_A }), { ok: false });
   assert.equal(f.read, before);
 
-  const off = setup({ flag: false, inPlace });
+  const off = setup({ switch: { v: 1, on: false }, inPlace });
   await off.look();
   assert.equal(off.together.newBot("computer", KEY_A), false);
   assert.equal(await off.together.newBotInPlace("computer", "a"), null);
@@ -154,8 +154,8 @@ test("the rail stands aside only while this computer's page lists every circle i
   assert.equal(f.together.railCovered(), false, "and a place turned off, which the list no longer shows");
 });
 
-test("with the flag off, or one place, the rail stays", async () => {
-  const off = setup({ flag: false });
+test("with the places apart the rail stays", async () => {
+  const off = setup({ switch: { v: 1, on: false } });
   await off.look();
   assert.equal(off.together.railCovered(), false);
   assert.equal(off.together.placeOnRail("computer", "cloud"), null);

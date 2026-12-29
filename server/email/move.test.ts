@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EmailError, MOVE_MAX, MOVE_ROLES, moveMessages, openGuard, type MoveRole } from "./client.ts";
 import { EMAIL_READ_TOOL_NAMES, EMAIL_TOOL_NAMES } from "../../shared/email.ts";
 import type { EmailAccount } from "./store.ts";
-import { EMAIL_TOOLS, emailToolCallProblem, isEmailRead } from "./tools.ts";
+import { EMAIL_TOOLS, emailToolCallProblem } from "./tools.ts";
 
 const imap = vi.hoisted(() => ({
   capabilities: new Map<string, boolean | number>(),
@@ -163,8 +163,6 @@ describe("the move tool as the harness advertises it", () => {
   it("is a write tool, not one of the reads", () => {
     expect(EMAIL_TOOL_NAMES).toContain("EMAIL_MOVE_MESSAGES");
     expect(EMAIL_READ_TOOL_NAMES as readonly string[]).not.toContain("EMAIL_MOVE_MESSAGES");
-    expect(isEmailRead("EMAIL_MOVE_MESSAGES")).toBe(false);
-    expect(isEmailRead("EMAIL_READ_MESSAGE")).toBe(true);
     expect(EMAIL_TOOLS.find((tool) => tool.name === "EMAIL_MOVE_MESSAGES")?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 

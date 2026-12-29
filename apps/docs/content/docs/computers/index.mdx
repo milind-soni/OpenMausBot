@@ -1,98 +1,66 @@
 ---
-title: Give a bot a computer
-description: Choose the right desktop or isolated environment for a task.
-icon: Monitor
+title: Where bots work
+description: Your computer, a browser, or a desktop of the bot’s own.
 ---
 
-A bot can work without a computer, use the computer running MausBot, or work inside an isolated desktop.
+Some jobs need a screen: a website to click through, or an app such as PowerPoint. A bot can use yours, or one of its own. Every bot starts on **Let it choose**, which picks the place that suits the job. Most people never change it.
 
-<ProductScreenshot name="docs-computer-panel" alt="MausBot computer panel offering cloud, local VM, host computer, and off modes" caption="Computer placement is explicit per bot and can be changed without changing its model." />
+<WhereDemo />
 
-| Backend | Isolation | Best for |
-|---|---|---|
-| This computer | None | Working with local apps and files you explicitly approve |
-| Local VM | Containerized desktop | Repeatable browser and desktop work on your machine |
-| Boat cloud computer | Hosted remote desktop | Always-available isolated Linux work |
-| Self-hosted VPS | Hardened container over SSH | Using infrastructure you own |
+## Compare the places
 
-To let bots on your own server use your Windows PC or Mac, see [Let bots on your own server use this computer](/docs/computers/lend-to-your-server).
+| Place | What it is | Your files and sign-ins | Cost | With your computer off |
+|---|---|---|---|---|
+| This computer | Your own screen and apps | Yes | None | Stops |
+| [Browser](/docs/computers/browser) | The bot’s own browser | No | None | Stops, except in MausBot Cloud |
+| [Private desktop](/docs/computers/private-desktop) | A second desktop inside your computer | Only folders you share | None, but needs a free app | Stops |
+| [Cloud desktop](/docs/computers/cloud-desktop) | A desktop on the internet | No | A paid Boat account, or a MausBot Cloud plan | Stops, except in MausBot Cloud |
 
-To use your own Linux server as the desktop, start with [Your own VPS (BYO)](/docs/computers/byo-vps), including the 0.1.151 and 0.1.152 existing-bot selector workaround.
+A bot can also use a desktop on [a server you rent](/docs/computers/byo-vps), or a real [Android phone](/docs/computers/android).
 
-## Auto, local, and cloud selection
+## When your computer is off
 
-Each bot has a default computer, its **Works on** setting. Auto may reuse a ready, verified backend, but it does not silently provision every backend or turn on host control.
+Bots run inside MausBot. When MausBot is on your computer, quitting it or closing the laptop stops every bot. That includes one with a cloud desktop: the desktop is still there, with nobody at the keyboard.
 
-## A different computer for one chat
+To keep bots going, run MausBot itself somewhere that stays on: [MausBot Cloud](/docs/cloud) or [a server of your own](/docs/self-hosting).
 
-One chat can work somewhere other than its bot's default, so the same bot can work on this computer in one chat and on its Local VM or cloud desktop in another, at the same time. This choice is in **Advanced mode**: open the **+** under the message box and choose **Works on**.
+## Change where a bot works
 
-- **Follow this bot's setting** (or **Auto**) is the default: the chat uses whatever the bot works on.
-- Any other place is for this chat only. Places this bot can't use are listed but dimmed, with the reason.
+<Steps>
+<Step>
+Click the bot’s picture at the top of its chat, then the gear.
+</Step>
+<Step>
+Open **Where Vera works** and pick a place. It counts from your next message.
+</Step>
+</Steps>
 
-While a chat has its own place, a small icon under the message box shows it; open it to change it or to follow the bot again. Other chats of the bot, other bots and the bot's own setting are unchanged.
+If that place isn’t ready, the chat says why. The bot doesn’t go and work somewhere else.
 
-In **Simple mode** there is no picker. A chat given its own place in Advanced mode keeps it, and shows a small icon of that place beside the **+** (not on a phone); the Screen panel says the chat has its own place and can switch it back to the bot's.
+<Shot name="where-it-works" alt="Where Vera works, with Let it choose, This Mac, Browser, Cloud desktop and Private desktop" />
 
-- The change applies from the chat's next message. It can't be changed while the bot is working in that chat.
-- The choice is saved on the server with the chat, so every device you use shows the same one.
-- A fork of the chat keeps its place. A new chat follows the bot.
-- If the chosen place isn't available when the bot starts, the bot doesn't work anywhere else instead: the chat says why in one line, with the fix (such as connecting the cloud desktop service) or a button to follow the bot again. In Advanced mode, the chat's icon switches it back at any time.
-- If the bot's **Works on** is **Off**, no chat of that bot gets a computer.
-- The choice is a kind of place (this computer, Local VM, cloud desktop, Browser). Which cloud desktop or VPS server a bot uses is still set for the whole bot.
+For one job, say it in the message:
 
-## Preview and takeover
+<Prompt to="Nib" face="nib">On this computer, open the workshop slides in PowerPoint and save them as a PDF on my desktop.</Prompt>
 
-The Screen panel can show live frames while an agent works. Supported cloud desktops also provide an interactive viewer. MausBot opens that viewer in the app when possible, with a browser fallback for external join flows.
+The place is only the screen. Wherever a bot works, it can still read files and run commands on the computer MausBot runs on, as far as its [access](/docs/bots/approvals) allows.
 
-When a bot needs you to sign in to a website, it asks with a **Sign in needed** card instead of asking for a password in chat. **Open** goes to the computer or browser the bot is working in, with **Take control**; **Done** hands it back and resumes the bot. See [Website sign-in](/docs/security/permissions-and-secrets#website-sign-in).
+## Watch, or take over
 
-In the built-in browser (and in My Chrome) a bot can also sign in with a login you saved, from the card's **Save a login** or **Settings → Vault**, or with one from a connected 1Password vault: it calls `fill_login` on the site's login page, and MausBot types the username, password and any one-time code into the page itself and submits the form, only on that login's own site. The bot never sees the password. See [Saved logins](/docs/security/permissions-and-secrets#saved-logins), including what a screenshot can still show.
+Click the monitor icon at the top of a chat to see the bot’s screen live. **Take control** gives you its mouse and keyboard. The bot can’t click or type until you hand them back.
 
-<Callout type="warn" title="Preview is not permission">
-  Starting a screen preview does not grant the bot control. Local input requires a separate opt-in and remains subject to the computer-use safety boundary.
-</Callout>
+## Let bots use this computer
 
-## See all your devices
+<Tabs items={['Mac', 'Windows', 'Linux']}>
+<Tab value="Mac">
+In System Settings → Privacy & Security, allow MausBot under **Accessibility** and **Screen Recording** (macOS calls it “Screen & System Audio Recording”). Then reopen MausBot. This needs macOS 15 or later.
+</Tab>
+<Tab value="Windows">
+There is nothing to allow. If you see “Screen control isn’t running on this PC”, press **Start screen control**.
+</Tab>
+<Tab value="Linux">
+Click the monitor icon in a chat and press **Enable local control (Beta)**. It needs an Xorg session, such as Ubuntu on Xorg. On Wayland, use a private or cloud desktop. The bot asks you before every action.
+</Tab>
+</Tabs>
 
-**Settings → Devices** draws every device connected to the place you have open, on one small map. The place is at the top. Every other device hangs off a line named for how it connects:
-
-- **Same network**: a phone on the same Wi-Fi.
-- **Private network**: anything that reaches this computer over Tailscale. It is drawn as a group of its own, with Tailscale's state.
-- **Through MausBot**: a phone using the relay.
-- **MausBot Cloud**: the Cloud, or devices signed in to it.
-- **Internet**: a server of your own at a public address.
-- **Signed in**: a browser or device paired with a code.
-- **SSH**: a server your bots work on.
-
-Each device shows whether it is online, when it was last seen, or the one thing it needs: **Update it**, **Pair it again** or **Can't reach it**. Choose a device to see its details and the actions that already exist for it:
-
-- Switch to it.
-- Try now.
-- Pair again.
-- Copy its address.
-- Copy the update command for that install.
-- Remove it.
-- Manage it on its own settings page.
-
-**Add a device** takes each kind into the flow it already has:
-
-- **Phone** opens Pair a phone.
-- **Computer** makes a pairing link over your private network. It shows the link and code, and says when the other computer has connected. A Cloud's page says to sign in on the other computer instead.
-- **Your own server** gives you one line to run on that machine. `npx openmausbot account login && npx openmausbot serve --tunnel` makes it reachable from anywhere; `npx openmausbot serve --tailscale` keeps it on your private network. Then **Paste the link it shows**.
-- **Cloud** opens Get a Cloud.
-
-### Private network (Tailscale)
-
-MausBot only asks Tailscale about this computer when you press **Set up** or **Check again**. After that, it checks again each time you come back to the window. Each state has one next step:
-
-| Map says | Next step |
-|---|---|
-| Not set up | **Set up**: checks Tailscale and lets your other computers on it connect here |
-| Not installed | **Get Tailscale** for your system, then sign in |
-| Signed out, Not running | Open Tailscale and sign in, then **Check again** |
-| Waiting for approval | Approve this computer in the Tailscale admin console, then **Check again** |
-| Needs MagicDNS | Turn on MagicDNS in Tailscale, then **Check again** |
-| On | **Add a computer** |
-
-MausBot never installs Tailscale, signs you in, or changes your tailnet.
+A bot on **Let it choose** uses a private or cloud desktop before your screen, if one is ready. Unless it has **Full access**, it asks before it uses your screen. Most of its work happens behind your own windows, but some steps borrow your mouse or the front window for a moment.

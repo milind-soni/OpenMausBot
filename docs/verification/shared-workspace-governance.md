@@ -140,9 +140,12 @@ A review of #1717 reproduced eight problems; each is now covered.
   through `memberBody` ("sends a member every bot without its audience list
   or hidden teammates, whichever route answers": read, display edit,
   profile, task create and switch, list).
-- **Streams after an audience change.** Member streams end at the change and
-  any member cursor at or before it resumes with a fresh snapshot
-  (`resumed:false`), including a member who was away; admin streams stay up.
+- **Streams after an audience change.** The streams of the members it changes
+  something for end at the change (`server/host/sharing-change.ts` compares
+  what each member sees and may do just before and just after the write, and
+  ends every member's when it cannot tell), and any member cursor at or before
+  it resumes with a fresh snapshot (`resumed:false`), including a member who
+  was away; admin streams stay up.
 - **Redaction.** Flag values after `--api-key`/`--token` and credential URL
   parameters are hidden (`server/admin-activity.test.ts`).
 - **Attribution.** Config rows come from each `saveConfig` in the request's

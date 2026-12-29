@@ -30,7 +30,8 @@ export function acpHandshake(command: string, args: readonly string[], env: Node
     timer.unref?.();
     child.once("error", (error) => finish(error.message));
     child.stdin.on("error", (error) => finish(error.message));
-    child.once("exit", (code) => {
+    // Node's exit event can precede the final stdout and stderr data.
+    child.once("close", (code) => {
       const said = stripVTControlCharacters(stderr).split(/\r?\n/u).map((line) => line.trim()).find(Boolean);
       finish(said ? said.slice(0, 400) : `it stopped with exit code ${code} before the ACP handshake`);
     });

@@ -11,6 +11,7 @@ import type { CloudHomeConfig } from "./cloud-home.ts";
 import { isTeamRole } from "./cloud-team.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import { cloudSignedTimestamp } from "./cloud-clock.ts";
+import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 
 /** On the Admin; must match openmaus-cloud's TEAM_ROSTER_MACHINE_PATH. */
 export const TEAM_ROSTER_ADMIN_PATH = "/api/cloud/machines/team-member";
@@ -77,9 +78,8 @@ export function startTeamRoster(options: TeamRosterOptions): TeamRoster {
       if (response.status !== 404) log(`team roster: the Admin answered HTTP ${response.status}; sessions end at their hour`);
       return;
     }
-    const text = await response.text().catch(() => "");
-    let parsed: z.ZodSafeParseResult<z.infer<typeof answerSchema>>;
-    try { parsed = text.length > ANSWER_MAX_BYTES ? answerSchema.safeParse(null) : answerSchema.safeParse(JSON.parse(text)); } catch { parsed = answerSchema.safeParse(null); }
+    // Past the limit, cut off or not JSON: no answer, so nothing changes. The reader stops at the limit and cancels the rest.
+    const parsed = answerSchema.safeParse(await readBoundedJson(response, ANSWER_MAX_BYTES).catch(() => null));
     if (!parsed.success) { log("team roster: the Admin's answer can't be read"); return; }
     let left = 0;
     for (const email of emails) {

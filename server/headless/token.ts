@@ -5,6 +5,8 @@ import { existsSync } from "node:fs";
 import { EXIT, flag, HeadlessError, oneOf, parseDuration, usageError } from "./args.ts";
 import { writeTokenFile } from "./connect.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { ago, changed, onDay, view } from "./view.ts";
+import { tokenLines } from "./views.ts";
 
 type Rec = Record<string, any>;
 
@@ -46,6 +48,10 @@ async function create(ctx: VerbContext): Promise<VerbOutcome> {
       `Saved to ${out}. Use it with: openmausbot ${scope === "admin" ? "doctor" : "bots"} --url ${client.baseUrl} --token-file ${out}`,
       `Revoke it with: openmausbot token revoke ${session.id}`,
     ],
+    view: changed(`Saved the token “${session.label}” to ${out}`, [
+      `${scope === "admin" ? "Full access" : "Chat and approvals only"}, until ${onDay(session.expiresAt)}`,
+      `Use it with openmausbot ${scope === "admin" ? "doctor" : "bots"} --url ${client.baseUrl} --token-file ${out}`,
+      `Revoke it with openmausbot token revoke ${session.id}`]),
   };
 }
 
@@ -57,6 +63,7 @@ async function list(ctx: VerbContext): Promise<VerbOutcome> {
     human: found.length
       ? found.map((token) => `${token.name} · ${token.scope} · until ${day(token.expiresAt)} · last used ${day(token.lastSeenAt)} · id ${token.id}`)
       : ["No access tokens. Make one with: openmausbot token create NAME --out FILE"],
+    view: view(found.map((token) => ({ id: String(token.id), name: String(token.name), scope: token.scope === "admin" ? "full access" : "chat only", until: onDay(token.expiresAt), used: ago(token.lastSeenAt) })), tokenLines),
   };
 }
 
@@ -66,7 +73,8 @@ async function revoke(ctx: VerbContext): Promise<VerbOutcome> {
   const token = (await tokens(ctx)).find((session) => session.id === id);
   if (!token) throw new HeadlessError(`no access token with id ${id}`, EXIT.failed, "openmausbot token list shows them; a device's session is revoked with openmausbot sessions revoke ID");
   await (await ctx.client()).json(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
-  return { result: { ok: true, revoked: { id, name: token.label } }, exitCode: EXIT.done, human: [`Revoked "${token.label}" (${id}): it no longer works.`] };
+  return { result: { ok: true, revoked: { id, name: token.label } }, exitCode: EXIT.done, human: [`Revoked "${token.label}" (${id}): it no longer works.`],
+    view: changed(`Revoked “${token.label}”. It no longer works`) };
 }
 
 export function tokenVerb(ctx: VerbContext): Promise<VerbOutcome> {

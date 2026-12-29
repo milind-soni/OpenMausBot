@@ -56,6 +56,7 @@ it("reads, streams and sends a My Cloud bot's conversation through this computer
   expect(await codeOf(await page(`/api/bots/cloud:${bot.id}`))).toBe("place_closed");
 
   fx.tellDesktop({ type: "openmausbot:place-session", place: "cloud", origin: edgeBase, token });
+  fx.tellDesktop({ type: "openmausbot:place-bot", place: "cloud", bot: bot.id });
   let opened: Response | null = null;
   for (let tries = 0; tries < 50; tries++) {
     opened = await page(`/api/bots/cloud%3A${bot.id}?messages=80`);
@@ -122,7 +123,49 @@ it("reads, streams and sends a My Cloud bot's conversation through this computer
   expect((after.bot as { tasks: Array<{ threadId: string; modelSelection?: unknown }> }).tasks.find((task) => task.threadId === bot.threadId)?.modelSelection).toMatchObject(picked);
   expect((await fetch(`${fx.desktopBase}/api/places/cloud/models`)).status).toBeGreaterThanOrEqual(400);
 
-  // Nobody but the app's window gets anything through, and a bot's settings stay on its own page.
+  // Nobody but the app's window gets anything through.
   expect((await fetch(`${fx.desktopBase}/api/bots/cloud:${bot.id}`)).status).toBeGreaterThanOrEqual(400);
-  expect(await codeOf(await page(`/api/bots/cloud:${bot.id}/soul`))).toBe("place_unsupported");
+}, hostTimeout(120_000));
+
+it("is the whole bot: its settings, memory, skills and routines change on My Cloud from this computer's page, and nothing of My Cloud's account comes through", async () => {
+  const { body: listed } = await fx.onCloud("GET", "/api/bots?messages=0");
+  const bot = (listed.bots as Array<{ id: string; threadId: string }>)[0]!, id = encodeURIComponent(`cloud:${bot.id}`);
+  const asked = async (path: string, init: RequestInit = {}) => {
+    const answer = await page(path, init);
+    expect(answer.status, `${init.method ?? "GET"} ${path}: ${await answer.clone().text()}`).toBeLessThan(300);
+    const text = await answer.text();
+    expect(text).not.toContain(token);
+    expect(text).not.toContain(edgeBase);
+    return JSON.parse(text);
+  };
+
+  // A setting of the bot's, saved there.
+  await asked(`/api/bots/${id}`, { method: "PATCH", body: JSON.stringify({ title: "Finds flats" }) });
+  expect(((await fx.onCloud("GET", `/api/bots/${bot.id}?messages=0`)).body.bot as { title?: string }).title).toBe("Finds flats");
+  // Its instructions and its history read there.
+  expect(await asked(`/api/bots/${id}/soul`)).toBeTypeOf("object");
+  expect(await asked(`/api/bots/${id}/history?limit=20`)).toBeTypeOf("object");
+  // Its memory: read, then a note saved and read back there, by its own path there.
+  await asked(`/api/bots/${id}/memory`);
+  const doc = await asked(`/api/bots/${id}/memory/file?path=MEMORY.md`) as { path: string; hash?: string };
+  expect(doc.path).toBe("MEMORY.md");
+  await asked(`/api/bots/${id}/memory/file`, { method: "PUT", body: JSON.stringify({ path: "MEMORY.md", text: "- Likes flats near the river\n", expectedHash: doc.hash }) });
+  const { body: kept } = await fx.onCloud("GET", `/api/bots/${bot.id}/memory/file?path=MEMORY.md`);
+  expect(kept.text).toContain("Likes flats near the river");
+  // Its skills, and its computer's state.
+  expect(await asked(`/api/bots/${id}/skills`)).toBeTypeOf("object");
+  expect(await asked(`/api/bots/${id}/computer?threadId=${encodeURIComponent(`cloud:${bot.threadId}`)}`)).toBeTypeOf("object");
+  // A routine of its own, made there and listed here in the page's ids.
+  const { routine } = await asked("/api/places/cloud/routines", { method: "POST", body: JSON.stringify({ name: "Flats", prompt: "Look for flats.", botId: `cloud:${bot.id}`, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } }) }) as { routine: { id: string; botId: string } };
+  expect(routine.botId).toBe(`cloud:${bot.id}`);
+  const mine = await asked(`/api/places/cloud/routines?bot=${id}`) as { routines: Array<{ id: string; botId: string }> };
+  expect(mine.routines.map((one) => [one.id, one.botId])).toEqual([[routine.id, `cloud:${bot.id}`]]);
+  await asked(`/api/places/cloud/routines/${routine.id}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
+  expect(((await fx.onCloud("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean }>).find((one) => one.id === routine.id)?.enabled).toBe(false);
+  await asked(`/api/places/cloud/routines/${routine.id}`, { method: "DELETE" });
+
+  // My Cloud's account, its machine's addresses and its other bots stay on My Cloud's own page.
+  expect(await codeOf(await page(`/api/bots/${id}/computer/join`, { method: "POST", body: "{}" }))).toBe("place_unsupported");
+  expect(await codeOf(await page("/api/bots/cloud:someone-else"))).toBe("place_unsupported");
+  for (const path of ["/api/places/cloud/config", "/api/places/cloud/vault", "/api/places/cloud/instances"]) expect((await page(path)).status, path).toBe(404);
 }, hostTimeout(120_000));

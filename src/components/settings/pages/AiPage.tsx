@@ -4,8 +4,7 @@ import { AdminOnly } from "../../AdminOnly";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { ContinueAfterLimitSetting } from "../../ContinueAfterLimitSetting";
 import { DecisionModelSettings } from "../../DecisionModelSettings";
-import { EnginesSettings } from "../../EnginesSettings";
-import { GrokConnectorPart } from "../../GrokConnector";
+import { EnginesSettings, OwnSignInSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
 import { SettingsFoldRow, SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { VideoGenerationSettings } from "../../VideoGenerationSettings";
@@ -14,6 +13,7 @@ import { KEYS_ANCHOR_FOR_FOCUS } from "../../keys/key-focus";
 import { KeysPage } from "../../keys/KeysPage";
 import { AdvancedSection } from "../AdvancedSection";
 import { useSettingsShell } from "../settings-shell";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 
 export function AiPage() {
   const { ctx, anchor } = useSettingsShell();
@@ -24,7 +24,9 @@ export function AiPage() {
   useEffect(() => { if (asksForKeys) setServices(true); }, [asksForKeys]);
   const shown = ctx.advanced || services;
   const count = KEY_SECTIONS.filter((section) => section.id !== "ai").length;
+  const member = useOwnerOrAdmin() === false;
   return <>
+    {member && <OwnSignInSettings />}
     <AdminOnly>
       <div data-settings-block="providers" className="flex scroll-mt-4 flex-col gap-6">
         <EnginesSettings simple more={{ id: "ai-more", open: more, onToggle: () => setMore((open) => !open) }} />
@@ -42,10 +44,9 @@ export function AiPage() {
         </SettingsGroup>
       )}
       <AdvancedSection anchor="backup-model"><SettingsGroup label={t("settings.ai.backupModel")} block="backup-model"><AutomaticRecoverySettings /></SettingsGroup><SettingsGroup label={t("settings.continueAfterLimit.group")} block="continue-after-limit"><ContinueAfterLimitSetting /></SettingsGroup></AdvancedSection>
-      <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
+      <AdvancedSection anchor="routing" also={["meeting-decisions"]}><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
       <AdvancedSection anchor="videos"><VideoGenerationSettings /></AdvancedSection>
-      <GrokConnectorPart />
     </AdminOnly>
   </>;
 }

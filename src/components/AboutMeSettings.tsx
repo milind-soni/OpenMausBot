@@ -1,29 +1,30 @@
 import { FIELD_EDGE } from "./SettingsPrimitives";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, type ConfigStatus } from "@/state/store";
+import { asAdmin } from "@/lib/admin-scope";
 import { t } from "@/lib/i18n";
 import { saveTeamProfile } from "@/lib/own-profile";
 import { createAboutMeDraft } from "./about-me-draft";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-const drafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMeDraft>; team: { current: boolean } }>();
+const drafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMeDraft>; own: { current: boolean } }>();
 
 export function AboutMeSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const confirmed = state.config?.profile?.aboutMe ?? "";
-  const team = Boolean(state.config?.team);
+  const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   let draft = drafts.get(dispatch);
   if (!draft) {
-    const savesToTeam = { current: team };
-    draft = { team: savesToTeam, controller: createAboutMeDraft(confirmed, async (sent) => {
-      const profile = savesToTeam.current
+    const savesOwn = { current: own };
+    draft = { own: savesOwn, controller: createAboutMeDraft(confirmed, async (sent) => {
+      const profile = savesOwn.current
         ? await saveTeamProfile({ aboutMe: sent })
         : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { aboutMe: sent } }), timeoutMs: 10_000 })).profile;
       dispatch({ type: "profileSaved", profile: { aboutMe: profile?.aboutMe ?? sent } });
     }) };
     drafts.set(dispatch, draft);
   }
-  draft.team.current = team;
+  draft.own.current = own;
   const controller = draft.controller;
   const { value, status } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const { flush } = controller;
@@ -33,11 +34,11 @@ export function AboutMeSettings() {
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor="profile-about-me" title={t("settings.profile.aboutMeHelp")} className="text-[13px] font-medium leading-[18px] text-ink">{t("settings.profile.aboutMe")}</label>
-      <textarea id="profile-about-me" value={value} rows={5} maxLength={team ? 4_000 : 24_000}
+      <textarea id="profile-about-me" value={value} rows={5} maxLength={own ? 4_000 : 24_000}
         onChange={(event) => controller.edit(event.target.value)}
         onBlur={() => void flush()}
         placeholder={t("settings.profile.aboutMeHelp")}
-        className={`min-h-[96px] w-full resize-none rounded-lg ${FIELD_EDGE} bg-app px-2 py-1.5 text-[13px] leading-5 text-ink placeholder:text-ink-tertiary focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus`}
+        className={`min-h-[96px] w-full resize-none rounded-lg ${FIELD_EDGE} bg-app px-2 py-1.5 text-[13px] leading-5 text-ink placeholder:text-ink-tertiary touch:text-[16px] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-focus`}
       />
       <LearnedFacts onChanged={(aboutMe) => { controller.confirm(aboutMe); dispatch({ type: "profileSaved", profile: { aboutMe } }); }} />
       <div className="text-[12px] leading-4 empty:hidden" role="status">
@@ -65,8 +66,8 @@ function LearnedFacts({ onChanged }: { onChanged: (aboutMe: string) => void }) {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ learned: LearnedFact[] }>("/api/profile/learned")
-      .then((result) => { if (!cancelled) setFacts(result.learned); })
+    asAdmin<{ learned: LearnedFact[] } | null>("/api/profile/learned", () => api("/api/profile/learned"), null)
+      .then((result) => { if (!cancelled && result) setFacts(result.learned); })
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);

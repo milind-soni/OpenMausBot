@@ -17,7 +17,11 @@ const withoutUrls = (markdown: string) => markdown.replace(/https?:\/\/\S+/g, " 
 const cited = (pattern: RegExp) => {
   const hits: string[] = [];
   for (const recipe of recipes) {
-    for (const match of withoutUrls(text(recipe)).matchAll(pattern)) hits.push(`${recipe}: ${match[1]!}`);
+    for (const match of withoutUrls(text(recipe)).matchAll(pattern)) {
+      // A pattern may name the part it wants in a group, or leave it as the first one.
+      const part = match.groups?.name ?? match[1];
+      hits.push(`${recipe}: ${part!}`);
+    }
   }
   return hits;
 };
@@ -100,6 +104,31 @@ describe("docs/verification recipes cite things that exist", () => {
   it("are all reachable from README.md", () => {
     const linked = new Set([...text("README.md").matchAll(/\]\(([^)#\s]+\.md)/g)].map((match) => match[1]!));
     expect(recipes.filter((recipe) => recipe !== "README.md" && !linked.has(recipe))).toEqual([]);
+  });
+
+  it("are reached only by links that name a recipe that is there", () => {
+    // The other way round: a recipe that was renamed leaves the map pointing at nothing.
+    const onDisk = new Set(recipes);
+    const dangling = [...text("README.md").matchAll(/\]\(([^)#\s]+\.md)/g)]
+      .map((match) => match[1]!)
+      .filter((name) => !onDisk.has(name));
+    expect(dangling).toEqual([]);
+  });
+
+  it("name only scripts and tools the project has", () => {
+    // A recipe that names a command the project has since renamed still reads as runnable.
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts?: Record<string, string> };
+    const scripts = new Set(Object.keys(pkg.scripts ?? {}));
+    const tools = new Set(readdirSync(join(ROOT, "node_modules", ".bin")));
+    // The command a recipe names is what pnpm would run: the script after `run`, the binary after `exec`, and the
+    // script itself in the shorthand form. An option pnpm takes comes before that, not instead of it, and `run` or
+    // `exec` is a verb only when whitespace follows it, so `pnpm runbuild` names no command at all.
+    const unknown = cited(/pnpm (?:(?:-{1,2}[a-z][\w-]*|--)\s+)*(?:(?<verb>exec|run)\s+)?(?<name>[a-z][a-z0-9:._-]*)/g)
+      .filter((hit) => {
+        const name = target(hit);
+        return !scripts.has(name) && !tools.has(name) && name !== "exec" && name !== "run";
+      });
+    expect(unknown).toEqual([]);
   });
 
   it("link to files and headings that exist", () => {

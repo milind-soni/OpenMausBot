@@ -1,32 +1,205 @@
 ---
-title: Networking
-description: Understand the harness, webhook, and companion network boundaries.
-icon: Network
+title: Reach your server
+description: Choose a domain, a tunnel, Tailscale or your local network.
 ---
 
-MausBot separates its network surfaces by trust level.
+MausBot answers only on its own machine until you give it a way in. Choose one, then connect each device once.
 
-| Surface | Default bind | Purpose |
+If you used [the installer](/docs/self-hosting/deploy-vps), your domain is already the way in. Go on to [your devices](#connect-a-computer).
+
+## Choose a way in
+
+| You have | Option | Who can open the address |
 |---|---|---|
-| Harness | `127.0.0.1:8799` (every private address with `serve --lan`) | Full app API and event stream |
-| Webhook receiver | `127.0.0.1:8800` | Health and secret hook endpoints only |
-| Companion sidecar | `0.0.0.0:8810` when enabled | Paired-device, token-authenticated allowlist |
-| Companion control | `127.0.0.1:8811` | Pairing and device administration |
+| Nothing yet | `--tunnel` | Anyone, from anywhere. MausBot gives you the address for free. |
+| A domain name, and ports 80 and 443 open | `--domain` | Anyone, from anywhere |
+| [Tailscale](https://tailscale.com) on the server and your devices | `--tailscale` | Your Tailscale devices |
+| Only devices in one home or office | `--lan` | That network, without encryption |
+| Your own proxy with HTTPS | `--public-url` | Whoever your proxy lets in |
 
-## Remote access
+Opening the address is not enough to get in. A device needs a code, and people you invite sign in by email.
 
-Never forward the harness port yourself. A self-hosted server is reached through one of `openmausbot serve`'s ways in:
+## Start the server
 
-- `--public-url https://…`: your own cloudflared tunnel, Caddy or nginx in front;
-- `--domain HOST`: a managed Caddy that gets the certificate;
-- `--tailscale`: your tailnet, with Tailscale's HTTPS when the tailnet has certificates turned on, otherwise plain http on this machine's own tailnet address;
-- `--lan`: this network only, plain http. It listens on every address, but answers only connections whose two ends are both private;
-- `--tunnel`: a free MausBot web address.
+You need Node.js 24 or newer. Pick your way in:
 
-Each prints one pairing link; paste it into the desktop app under **＋ → Connect to another computer**. The app accepts plain http only on private networks: LAN addresses, Tailscale's 100.64/10 and `*.ts.net`, and `*.local`. The phone app is stricter. Over plain http it takes LAN addresses, `*.ts.net` and `*.local`, but not a 100.64/10 address, a bare machine name or a `*.home.arpa` name, so the server shows no phone QR for those. On a tailnet, use `--tailscale`, which links to the machine's `.ts.net` name.
+<Tabs items={['Free address', 'Your domain', 'Tailscale', 'Local network', 'Your proxy']}>
+<Tab value="Free address">
 
-A loopback request counts as the owner only when it really comes from this machine; a LAN client that writes `Host: 127.0.0.1` is still a stranger. For webhook delivery, proxy only the dedicated webhook receiver. Never forward the main harness port to the public internet.
+```sh
+npx openmausbot account login
+npx openmausbot serve --tunnel
+```
 
-## Port overrides
+The first command asks for your email and the code it sends. You do that once. Your address looks like `https://c-….openmausbot.com`, and its traffic goes through Cloudflare. `npx openmausbot account logout` gives the address back.
 
-Source and advanced deployments can change documented ports with the relevant environment settings. When the default harness port is occupied, packaged builds may fall back to another local port and communicate the selected address internally.
+</Tab>
+<Tab value="Your domain">
+
+```sh
+npx openmausbot serve --domain maus.example.com
+```
+
+Point the domain at the server first, with an A record. MausBot gets the HTTPS certificate and renews it. On Linux, the first start may print a `setcap` command: run it once, then start again.
+
+</Tab>
+<Tab value="Tailscale">
+
+```sh
+npx openmausbot serve --tailscale
+```
+
+Your address is the machine’s Tailscale name, which ends in `.ts.net`. It starts with `https://` once you turn on HTTPS certificates in [Tailscale’s DNS settings](https://login.tailscale.com/admin/dns). Until then it starts with `http://`, and Tailscale still encrypts the connection.
+
+</Tab>
+<Tab value="Local network">
+
+```sh
+npx openmausbot serve --lan
+```
+
+Your address looks like `http://192.168.1.20:8799`. Use it only on a network you trust, because the connection isn’t encrypted. You can add `--lan` to any other option.
+
+</Tab>
+<Tab value="Your proxy">
+
+```sh
+npx openmausbot serve --public-url https://maus.example.com
+```
+
+MausBot listens on port 8799 of that machine, and its webhooks on 8800. With Caddy, this is all the proxy needs:
+
+```text title="Caddyfile"
+maus.example.com {
+	handle /hooks/* {
+		reverse_proxy 127.0.0.1:8800
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8799 {
+			flush_interval -1
+		}
+	}
+}
+```
+
+Any other proxy must keep the `Host` header, set `X-Forwarded-For` and `X-Forwarded-Proto`, allow WebSockets, and not buffer answers (`proxy_buffering off` in nginx). If you use webhooks, also set `OMB_WEBHOOK_PUBLIC_URL=https://maus.example.com` before you start MausBot.
+
+</Tab>
+</Tabs>
+
+A good start ends like this:
+
+```text
+Reach    https://maus.example.com   ✓ answers as this server (11:04)
+
+Pairing code   7KQ2-M9XD-H4TP   works once, until 11:14 · everything
+Link           https://maus.example.com/pair#code=7KQ2-M9XD-H4TP
+```
+
+Open the link in a browser, and you are signed in. The server runs until you press Ctrl+C. To keep it on after a restart, [make it a service](/docs/self-hosting/deploy-vps#other-ways-to-install).
+
+<Callout type="warn" title="Never open port 8799 to the internet">
+It isn’t encrypted. Every option above protects it for you.
+</Callout>
+
+## Connect a computer
+
+<Steps>
+<Step>
+On your server’s page, open **Settings** → **Devices** → **Add a device**. Choose **Computer**, then **Copy link**.
+</Step>
+<Step>
+On the other computer, open the link in a browser. To use the desktop app instead, open **Settings** → **This app**, choose **Connect to another computer** and paste the link.
+</Step>
+</Steps>
+
+<Shot name="devices" alt="Settings, Devices: the server, the phone and computers connected to it, and Add a device" />
+
+You can also make a link on the server:
+
+```sh
+npx openmausbot pair
+```
+
+It works once, for 10 minutes. With `--ttl 24h` it waits a day. If you used the installer, write `sudo /opt/openmausbot/openmausbot` in place of `npx openmausbot`, here and in the commands below.
+
+A device stays signed in for 30 days after you last used it, and for 180 days at most.
+
+## Pair a phone
+
+Open **Settings** → **Devices** → **Add a device** → **Phone**, and scan the code with [the MausBot app](/docs/mobile).
+
+`npx openmausbot pair --phone` shows a code to scan too. That phone can chat and answer approvals, and can’t change settings. For the same choice in Settings, turn on **Advanced mode** and pick **Chat and approvals only**.
+
+## Let people sign in by email
+
+Links are for your own devices. Give other people a sign-in of their own.
+
+<Steps>
+<Step>
+Open **Settings** → **People** and type their email. `@example.com` lets in everyone at that domain.
+</Step>
+<Step>
+Choose a role. A **User** chats and answers approvals. An **Admin** also changes settings, AIs and keys.
+</Step>
+<Step>
+Press **Invite**, then **Copy** the link and send it.
+</Step>
+</Steps>
+
+They open the link and type the code that arrives by email. Until your first invite, this page says that email sign-in is not enabled. Inviting someone turns it on.
+
+<Callout type="warn" title="Invite people only to a server from the installer">
+It keeps bots in [a sandbox](/docs/self-hosting/deploy-vps#what-bots-can-reach). On a server started with `npx`, an invited person’s bot can reach the server’s settings and keys.
+</Callout>
+
+<Accordions>
+<Accordion title="Invite from the command line">
+
+```sh
+npx openmausbot access add tom@example.com --chat-only
+npx openmausbot access list
+npx openmausbot access remove tom@example.com
+```
+
+Without `--chat-only`, the person is an admin. `access remove` stops new sign-ins only, so [sign out their devices](#remove-a-device-or-a-person) too.
+
+</Accordion>
+<Accordion title="Send the codes from your own mail server">
+
+MausBot’s account service sends the codes, so you don’t need a mail server. To use yours, set these on the server:
+
+```sh
+OMB_SIGNIN_SMTP_URL="smtps://signin%40example.com:PASSWORD@smtp.example.com:465"
+OMB_SIGNIN_SMTP_FROM="MausBot <signin@example.com>"
+```
+
+Use `smtps://` with port 465 and `smtp://` with port 587. In the user name and password, write `@` as `%40`. With the installer, these lines go in [the `.env` file](/docs/self-hosting/deploy-vps#settings-in-env).
+
+</Accordion>
+<Accordion title="Fix the list in the environment">
+
+`OMB_SIGNIN_EMAILS` names the admins and `OMB_SIGNIN_MEMBER_EMAILS` the users, separated by commas. While one is set, **Settings** → **People** can’t change that list.
+
+</Accordion>
+</Accordions>
+
+## Remove a device or a person
+
+- To sign out a computer, open its row in **Settings** → **Devices** and choose **Sign it out**. For a phone, choose **Remove**. It needs a new code to come back.
+- To remove a person, choose **Remove** next to their name in **Settings** → **People**. This ends their sign-ins at once. A device you connected for them with a code needs signing out too.
+
+On the command line, `npx openmausbot devices` lists every device with its ID, and `npx openmausbot devices revoke ID` signs one out.
+
+## If it doesn’t connect
+
+| You see | Do this |
+|---|---|
+| `doesn't reach this server` | Your proxy points somewhere else. Point it at `http://127.0.0.1:8799`. |
+| `doesn't answer yet` | Check the domain’s A record, and that ports 80 and 443 are open. Then wait a minute. |
+| `answers as a different server` | The address leads to another MausBot server. |
+| “…is on the open internet and isn’t encrypted” | Use the address that starts with `https://`. |
+| “Too many wrong codes” | Wait five minutes, or make a new code. |
+| No code in a service’s log | Codes stay out of logs. Run `npx openmausbot pair`. |
+
+`npx openmausbot account status` checks the address again.

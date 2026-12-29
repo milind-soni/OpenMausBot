@@ -38,7 +38,7 @@ const botFrames = (text: string, botId: string): Bot[] => text.split("\n").filte
 const scoutOf = async (token: string) => ((await team.as(token, "GET", "/api/bots?messages=0")).body.bots as Bot[]).find((bot) => bot.id === scout.id)!;
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-8", name: "Acme" } });
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-8", name: "Acme", alone: true } });
   team = fx.team!;
   ada = (await team.pair(ADA)).token!;
   mira = (await team.pair(MIRA)).token!;

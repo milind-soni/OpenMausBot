@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GROK_LINK_ANSWER_MAX, type LinkManifest } from "../../../shared/grok-link";
-import { LinkRelay, type RelaySocket, type RelayStore } from "./grok-link-relay";
+import { LinkRelay, TRANSFER_BYTES_PER_SECOND, type RelaySocket, type RelayStore } from "./grok-link-relay";
 
 const told = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true as const });
 const MANIFEST: LinkManifest = {
@@ -117,6 +117,25 @@ describe("one Grok Bot link's relay", () => {
     expect((await read(answer)).body.result).toEqual(MANIFEST.offline);
     expect(attached.closedWith).toBe(4003);
     expect((await read(relay().call(toolCall()))).body.result).toEqual(MANIFEST.offline);
+  });
+
+  it("gives a large call the time it takes to download at 2 Mbps before it counts the desktop asleep", async () => {
+    const { relay, desktop } = fixture();
+    const attached = await desktop();
+    const large = rpc("tools/call", { name: "send_export", arguments: { document: "x".repeat(3 * 1024 * 1024) } });
+    const allowance = Math.floor((large.length / TRANSFER_BYTES_PER_SECOND) * 1000);
+    const answer = relay().call(large);
+    await vi.advanceTimersByTimeAsync(5_000 + allowance - 1);
+    expect(attached.closedWith, "a slow download is not a sleeping computer").toBeUndefined();
+    await relay().received(attached, JSON.stringify({ t: "got", id: attached.sent[0]!.id }));
+    await vi.advanceTimersByTimeAsync(40_000 - 5_000);
+    await relay().received(attached, JSON.stringify({ t: "answer", id: attached.sent[0]!.id, status: 200, body: { done: true } }));
+    expect((await read(answer)).body).toEqual({ done: true });
+
+    const silent = relay().call(large);
+    await vi.advanceTimersByTimeAsync(5_000 + allowance);
+    expect((await read(silent)).body.result).toEqual(MANIFEST.offline);
+    expect(attached.closedWith).toBe(4003);
   });
 
   it("says the app was late when it took the call and gave no answer in 40 seconds, and stays attached", async () => {

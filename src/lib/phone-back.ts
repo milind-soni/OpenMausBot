@@ -1,3 +1,44 @@
+/** Something open on top of the screen that has its own way back: a menu, a dialog, a page inside a column. */
+export interface BackLayer {
+  steps: number;
+  /** Takes one of the steps. */
+  back: () => void;
+}
+
+const layers: BackLayer[] = [];
+const listeners = new Set<() => void>();
+const changed = () => { for (const listener of listeners) listener(); };
+
+/** The layer opened last is the first to step back; the function returned takes it away. */
+export function openBackLayer(layer: BackLayer): () => void {
+  layers.push(layer);
+  changed();
+  return () => {
+    layers.splice(layers.indexOf(layer), 1);
+    changed();
+  };
+}
+
+export function setBackLayerSteps(layer: BackLayer, steps: number): void {
+  if (layer.steps === steps) return;
+  layer.steps = steps;
+  changed();
+}
+
+export const backLayerSteps = (): number => layers.reduce((sum, layer) => sum + layer.steps, 0);
+
+export function onBackLayers(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** Whether a layer was open and took the step. */
+export function stepBackLayer(): boolean {
+  const top = layers.at(-1);
+  top?.back();
+  return top !== undefined;
+}
+
 /** What is on a phone's screen that the back button can step back from, nearest first. */
 export interface PhoneBackPlace {
   /** The automations calendar, which covers the list and the menu button. */

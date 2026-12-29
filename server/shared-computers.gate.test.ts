@@ -60,6 +60,7 @@ const PUBLIC_ROUTES = [
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/lease",
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/result",
   "/api/shared-computers/11111111-1111-4111-8111-111111111111/disconnect",
+  "/api/shared-computers/11111111-1111-4111-8111-111111111111/forget",
   "/api/desktop/shared-computer-control",
 ];
 
@@ -77,6 +78,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,

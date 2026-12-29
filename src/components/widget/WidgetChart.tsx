@@ -39,7 +39,10 @@ export function WidgetChart({ node }: { node: WidgetNode }) {
       if (!alive) return;
       const target = document.createElement("div");
       element.replaceChildren(target);
-      const result = await embed(target, { ...spec, ...size.current } as Parameters<typeof embed>[1], { actions: false, ast: true, config: vegaConfig(theme) });
+      // The first series wears the skin's accent, so a chart belongs to the app it is drawn in; later series keep the shared palette.
+      const config = vegaConfig(theme) as { range?: { category?: string[] }; mark?: { color?: string } }, accent = getComputedStyle(element).getPropertyValue("--color-accent").trim();
+      if (accent && config.range?.category) { config.range.category = [accent, ...config.range.category.slice(1)]; config.mark = { ...config.mark, color: accent }; }
+      const result = await embed(target, { ...spec, ...size.current } as Parameters<typeof embed>[1], { actions: false, ast: true, config });
       if (!alive) { result.finalize(); return; }
       drawn.current = result;
     })().catch((cause) => {

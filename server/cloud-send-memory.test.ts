@@ -1,3 +1,5 @@
+import { ensureSections, writeNoteReview } from "./section-context.ts";
+import { teamsHere } from "./cloud-send-memory.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,4 +73,11 @@ describe("a team's memory and a bot's journal", () => {
     expect(rows[0]).toMatchObject({ before: null, canRevert: false });
     expect(readMemoryJournal("b9", 10).map((row) => row.id)).toEqual([own.id, older.id]);
   });
+});
+
+it("carries a team that reviews bot notes, even when it has no notes or brief yet", () => {
+  ensureSections(["Ops"]);
+  expect(teamsHere({ list: () => [] }).some((team) => team.section === "Ops")).toBe(false);
+  writeNoteReview("Ops", true);
+  expect(teamsHere({ list: () => [] })).toEqual([{ section: "Ops", context: null, memory: [], review: true }]);
 });

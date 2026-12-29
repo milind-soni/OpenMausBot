@@ -62,6 +62,16 @@ describe("a Team Cloud bot's owner", () => {
     expect(store.bot(fox.id)?.createdBy).toBe(ADA);
   });
 
+  it("leaves whoever owned a bot able to edit it, or with only what everyone has, as asked", () => {
+    const store = new Store(selection), cara = "cara@acme.test";
+    const fox = store.createBot({ name: "Fox", createdBy: ADA }), owl = store.createBot({ name: "Owl", createdBy: ADA });
+    for (const bot of [fox, owl]) store.patchBot(bot.id, { access: { everyone: "view", people: { [cara]: "chat" } } });
+    expect(setReportsTo(store, [fox.id], BOB).ok).toBe(true);
+    expect(setReportsTo(store, [owl.id], BOB, "nothing").ok).toBe(true);
+    expect(store.bot(fox.id)?.access).toEqual({ everyone: "view", people: { [cara]: "chat", [ADA]: "edit" } });
+    expect(store.bot(owl.id)?.access).toEqual({ everyone: "view", people: { [cara]: "chat" } });
+  });
+
   it("changes nothing for bots nobody owns: one Chief per department, as before", () => {
     const store = new Store(selection);
     const first = store.createBot({ section: "Work" });

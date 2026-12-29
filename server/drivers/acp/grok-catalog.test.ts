@@ -45,8 +45,8 @@ name = "MiniMax M3 4bit (oMLX)"
       default: "ollama-ornith-35b-bf16",
       options: [
         { id: "grok-4.7", label: "Grok 4.7", contextWindow: 500_000 },
-        { id: "grok-4.6", label: "Grok 4.6" },
-        { id: "grok-4.5", label: "Grok 4.5" },
+        { id: "grok-4.6", label: "Grok 4.6", older: true },
+        { id: "grok-4.5", label: "Grok 4.5", older: true },
         { id: "ollama-ornith-35b-bf16", label: "ornith:35b-bf16 (Ollama)", custom: true },
         { id: "omlx-minimax-m3", label: "MiniMax M3 4bit (oMLX)", custom: true },
       ],

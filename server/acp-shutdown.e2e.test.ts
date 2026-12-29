@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { waitForExit } from "./testing/cleanup.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("keeps an ACP partial reply in the transcript across graceful shutdown and restart", async () => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["cline"]);
@@ -15,6 +16,8 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
   let server = fixture.child;
   const start = async () => {
     const env = verificationServerEnvironment({}, dataDir, port);
+    // This server exits by itself, and Node then first writes its compile cache, a file for each of thousands of modules.
+    delete env.NODE_COMPILE_CACHE;
     const log = openSync(logPath, "a", 0o600);
     // Windows child.kill("SIGTERM") terminates immediately without running Node's signal handlers.
     const bootstrap = `process.on('message', message => { if (message === 'stop') process.emit('SIGTERM'); });
@@ -25,12 +28,13 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     closeSync(log);
     await expect.poll(async () => {
       try { return (await fetch(`${url}/api/health`)).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
+    }, { timeout: hostTimeout(30_000) }).toBe(true);
   };
   const stop = async () => {
     if (server.connected) {
       server.send("stop");
-      await waitForExit(server, { graceMs: 10_000 });
+      // A loaded Windows runner can take longer than ten seconds to finish a graceful shutdown.
+      await waitForExit(server, { graceMs: hostTimeout(10_000) });
     } else {
       await waitForExit(server, { signal: "SIGTERM" });
     }
@@ -52,7 +56,7 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
         return readFileSync(join(dataDir, "events", `${bot.activeTaskId}.ndjson`), "utf8")
           .includes('"delta":"half an answer, then silence"');
       } catch { return false; }
-    }, { timeout: 15_000 }).toBe(true);
+    }, { timeout: hostTimeout(15_000) }).toBe(true);
 
     await stop();
     expect(server.exitCode).toBe(0);
@@ -69,4 +73,4 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     await stop();
     await fixture.close();
   }
-}, 90_000);
+}, hostTimeout(90_000));

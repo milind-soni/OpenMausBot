@@ -15,7 +15,8 @@ export interface BotSoulHistoryRouteDeps {
   store: Pick<Store, "bot" | "setSoul" | "patchBot">;
   visibleFor(auth: RequestAuth): VisibleSet;
   wireBot(bot: BotRecord): WireBot;
-  broadcastBot(bot: WireBot): void;
+  /** Only the bot's own fields did. */
+  botChanged(bot: BotRecord): void;
   previewSystemPrompt(bot: BotRecord): unknown;
   botOverview(bot: BotRecord, shown: { routine(routine: Routine): boolean; run(run: RoutineRun): boolean }): Promise<BotOverview>;
 }
@@ -60,7 +61,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
       if (!updated) return json(res, 404, { error: "no such bot" });
       recordProfileChange(bot.id, "file", "ui", beforeProfile, profileSnapshot(updated));
       const visible = deps.wireBot(updated);
-      deps.broadcastBot(visible);
+      deps.botChanged(updated);
       return json(res, 200, { bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/soul\/discard-file$/);
@@ -78,7 +79,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
       writeSoulMirror(bot.id, bot.soul ?? "");
       const updated = store.patchBot(bot.id, { soulDrift: false }) ?? bot;
       const visible = deps.wireBot(updated);
-      deps.broadcastBot(visible);
+      deps.botChanged(updated);
       return json(res, 200, { bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/system-prompt$/);
@@ -138,7 +139,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
       if (!updated) return json(res, 404, { error: "no such bot" });
       recordProfileChange(bot.id, "user", "rollback", before, profileSnapshot(updated));
       const visible = deps.wireBot(updated);
-      deps.broadcastBot(visible);
+      deps.botChanged(updated);
       return json(res, 200, { bot: visible });
     }
     return PASS;

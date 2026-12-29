@@ -15,11 +15,20 @@
 //   - The person can cancel until the switch: the decision is kept in the journal, every request of the move reads it
 //     first, and the request under way is aborted.
 //
-// A bot coming to this computer (`from.key` in its journal entry) leaves a place whose hold lapses, as this computer may
-// sleep half-way (server/bot-moves.ts). So that place is held with `lapse`, the hold is asked for again before every
-// step that relies on it, and at the switch that place switches first: a hold that lapsed is refused there and the move
-// starts again from the copy, so what the bot did meanwhile is never lost and it is never live in two places. Everything
-// read of that place is read over its owner's session, proved again for each run.
+// A bot leaving a place that is not this computer (`from.key` in its journal entry: coming here, or carried by this
+// computer from one such place to another) leaves a place whose hold lapses, as this computer may sleep half-way
+// (server/bot-moves.ts). So that place is held with `lapse`, the hold is asked for again before every step that relies
+// on it, and at the switch that place switches first: a hold that lapsed is refused there and the move starts again from
+// the copy, so what the bot did meanwhile is never lost and it is never live in two places. Everything read of that place
+// is read over its owner's session, proved again for each run.
+//
+// Known open risk: between the place it leaves switching and the place it goes to making it live (two requests, back to
+// back), the bot is live nowhere. A computer that sleeps in between leaves it so until it wakes and finishes; nothing can
+// lapse back from there without risking two live copies. The place it goes to is proved reachable and still holding the
+// copy for this move just before the switch, so only that one gap is left.
+//
+// Carried from one place to another (neither is this computer), the bot passes through this app's memory only: nothing of
+// it is written here but the send's record of what went, which is deleted once the move is over.
 //
 // Security: `only` below is the whole of what a move may write at the destination; any other write is refused here, before
 // it is sent, whatever the send asked for.
@@ -50,7 +59,8 @@ export const HOLD_RENEW_MS = 5 * 60_000;
 /** What each place calls the steps of a move: My Cloud keeps the words it had before a server took one bot. */
 const WORDS = Object.freeze({ moving: "place-moving", returning: "place-returning", moved: "place-moved", arrived: "place-arrived" });
 const CLOUD_WORDS = Object.freeze({ moving: "moving", returning: "returning", moved: "moved", arrived: "arrived" });
-const wordsAt = (key) => (key === "cloud" ? CLOUD_WORDS : WORDS);
+/** My Cloud keeps its older words with this computer; with a server at the other end only the newer ones name it. */
+const wordsAt = (key, other) => (key === "cloud" && other === COMPUTER ? CLOUD_WORDS : WORDS);
 const ENVIRONMENT = "/.well-known/openmausbot/environment";
 const CARRIED = new Set(["bot", "skill", "routine", "webhook", "imported-skill", "library-skill"]);
 const AUTOMATION = /^(?:routine|webhook):[\w-]{1,128}$/u;
@@ -80,6 +90,10 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   defaultThere: "native.placeMove.back.default",
   sharedThere: "native.placeMove.back.shared",
   updateCloud: "native.placeMove.back.updateCloud",
+  cloudServers: "native.placeMove.relay.cloud",
+  notThere: "native.placeMove.relay.notThere",
+  liveThere: "native.placeMove.relay.liveThere",
+  unchecked: "native.placeMove.relay.unchecked",
 });
 
 const coded = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
@@ -253,38 +267,49 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
   const resolve = (key) => (key === COMPUTER ? from() : to(key));
   /** Where the bot leaves: this computer, unless the move says another place. */
   const sourceKey = (move) => (typeof move.from?.key === "string" ? move.from.key : COMPUTER);
-  const comesHere = (move) => sourceKey(move) !== COMPUTER;
-  /** The end of the move that is not this computer. */
-  const farKey = (move) => (comesHere(move) ? sourceKey(move) : move.to?.key);
+  /** The bot leaves a place that is not this computer: its hold there lapses, and that place switches first. */
+  const leavesFar = (move) => sourceKey(move) !== COMPUTER;
+  /** The bot comes to this computer: a sentence about it says "this computer". */
+  const comesHere = (move) => move.to?.key === COMPUTER;
+  /** The ends of the move that are not this computer. */
+  const farKeys = (move) => [sourceKey(move), move.to?.key].filter((key) => typeof key === "string" && key !== COMPUTER);
   const words = (move) => ({ bot: move.bot.name, place: move.team.name, from: move.from.name });
-  /** The same, said of the place that is not this computer: the one that can be out of reach, signed out or out of date. */
-  const farWords = (move) => ({ ...words(move), place: comesHere(move) ? move.from.name : move.team.name });
+  /** The same, said of one end: the one that can be out of reach, signed out or out of date. */
+  const wordsOf = (move, key) => ({ ...words(move), place: key === sourceKey(move) ? move.from.name : move.team.name });
+  /** Said of the far end when nothing says which: the place the bot leaves, unless that is this computer. */
+  const farWords = (move) => wordsOf(move, leavesFar(move) ? sourceKey(move) : move.to.key);
   const refuse = (code, params, extra = {}) => coded(code, t(PLACE_MOVE_REFUSALS[code], params), { final: true, refusal: { code, params }, ...extra });
 
   function open(move) {
-    const botId = move.bot.id, names = words(move), far = farWords(move), gate = gateOf(botId);
-    const origin = move.from, back = comesHere(move), fromKey = sourceKey(move), route = `/api/bot-moves/${botId}`;
-    const said = { leaving: wordsAt(fromKey), arriving: wordsAt(move.to.key) };
+    const botId = move.bot.id, names = words(move), gate = gateOf(botId);
+    const origin = move.from, fromKey = sourceKey(move), toKey = move.to.key, route = `/api/bot-moves/${botId}`;
+    const far = leavesFar(move), arrivesHere = comesHere(move), carried = far && !arrivesHere;
+    const said = { leaving: wordsAt(fromKey, toKey), arriving: wordsAt(toKey, fromKey) };
+    const at = (key) => wordsOf(move, key);
     const noAnswer = (key, status) => (key === COMPUTER ? Object.assign(new Error(t("native.home.localNoAnswer")), { status: status ?? 503 })
-      : coded("unreachable", t("native.placeMove.unreachable", far), status ? { status } : {}));
+      : coded("unreachable", t("native.placeMove.unreachable", at(key)), { place: at(key).place, ...(status ? { status } : {}) }));
     const mine = () => {
       const place = resolve(fromKey);
       if (!place) throw noAnswer(fromKey);
-      if (place.id !== origin.id || (origin.environmentId && place.environmentId !== origin.environmentId)) throw refuse("changed", far);
+      if (place.id !== origin.id || (origin.environmentId && place.environmentId !== origin.environmentId)) throw refuse("changed", at(fromKey));
       return place;
     };
     const found = () => {
-      const place = resolve(move.to.key);
-      if (!place) throw noAnswer(move.to.key);
-      if (place.environmentId !== move.to.environmentId) throw refuse("changed", far);
+      const place = resolve(toKey);
+      if (!place) throw noAnswer(toKey);
+      if (place.environmentId !== move.to.environmentId) throw refuse("changed", at(toKey));
       return place;
     };
+    /** A place's owner session; a sign-in that fails names the place it failed at. */
+    const sessionOf = async (place) => {
+      try { return await place.session(); } catch (error) { throw Object.assign(error ?? new Error("No answer."), { place: place.name }); }
+    };
     const target = () => found().via(gate.through);
-    const here = lazy(() => mine().via(gate.through).session());
-    const there = lazy(() => target().session());
+    const here = lazy(() => sessionOf(mine().via(gate.through)));
+    const there = lazy(() => sessionOf(target()));
     // Security: a place that is not this computer is read only over its owner's session, which proves again for this run
     // that it is the same server and the person's own before anything of it is read.
-    const source = { read: back ? async (path, init) => (await here.get()).fetch(path, init) : (path, init) => mine().via(gate.through).read(path, init) };
+    const source = { read: far ? async (path, init) => (await here.get()).fetch(path, init) : (path, init) => mine().via(gate.through).read(path, init) };
     const call = async (side, method, path, body, options) => (await side.get()).call(method, path, body, options);
     let token = null;
     const scope = async () => {
@@ -293,6 +318,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!asked.ok || typeof asked.body?.scope !== "string") throw noAnswer(fromKey, asked.status);
       return (token = asked.body.scope);
     };
+    const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
       local: botOnlyRead(source),
       cloud: {
@@ -302,7 +328,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         open: async () => botOnlySession(await there.get(), { botId, from: origin, log }),
       },
       handoff: () => Promise.reject(coded("bot_only", "Nothing of yours but the bot moves.")),
-      store: sendState(pairFile(mine().environmentId, move.to.environmentId)),
+      store: pairStore(),
       sleep: gate.sleep,
       ...(patience ? { patience } : {}),
       onChange: (snapshot) => {
@@ -326,16 +352,21 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         if (error?.cancelled || moveOf(botId)?.cancelled) throw cancelledError();
         if (error?.refusal) { note(botId, { code: error.refusal.code, params: error.refusal.params, detail: sentence(error.detail) ?? undefined }); throw error; }
         const code = error?.code === "unreachable" || error?.code === "signed_out" ? error.code : "failed";
-        note(botId, { code, params: undefined, detail: sentence(error?.message) ?? "No answer." });
-        throw Object.assign(new Error(failedLine(code, move)), { ...(error?.final ? { final: true } : {}), ...(error?.restart ? { restart: true } : {}) });
+        const params = code !== "failed" && typeof error?.place === "string" ? { place: error.place } : undefined;
+        note(botId, { code, params, detail: sentence(error?.message) ?? "No answer." });
+        throw Object.assign(new Error(failedLine(code, move, params)), { ...(error?.final ? { final: true } : {}), ...(error?.restart ? { restart: true } : {}) });
       }
     };
 
     /** One end says it moves one bot. `other`: the other end, as this one names it. */
     async function movesBots(key, described, side, other) {
       const can = described?.capabilities ?? {};
+      const otherKey = key === fromKey ? toKey : fromKey;
       if (key === "cloud") {
-        if (!(Number(can.moveBack) >= 1)) throw refuse("updateCloud", far);
+        if (otherKey === COMPUTER) { if (!(Number(can.moveBack) >= 1)) throw refuse("updateCloud", at(key)); return; }
+        // A Cloud that does not say it takes part in a move with a server is on an older release, or someone else can
+        // sign in to it; it is asked nothing more.
+        if (!(Number(can.botMove) >= 1)) throw refuse("cloudServers", at(otherKey));
         return;
       }
       if (Number(can.botMove) >= 1) return;
@@ -343,18 +374,23 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       // Someone else can sign in there, or it is on a release from before a server took one bot: a server that knows
       // the move's words says which, and begins nothing while it is shared.
       const asked = await call(side, "POST", route, { v: 1, state: "place-returning", team: other });
-      throw refuse(asked.status === 409 && asked.body?.shared === true ? (back ? "sharedThere" : "shared") : "update", far);
+      throw refuse(asked.status === 409 && asked.body?.shared === true ? (key === fromKey ? "sharedThere" : "shared") : "update", at(key));
     }
 
     /** Both places say they move one bot, and are the places the move began with: asked before the first hold, and again
-     * just before the switch. */
+     * just before the switch. Carried between two other places, this computer must take part in moves too: its own line
+     * for the bot is pointed at where the bot lives after it. */
     async function bothMoveBots() {
-      const [leaving, arriving] = await Promise.all([source.read(ENVIRONMENT).then(answer), target().read(ENVIRONMENT).then(answer)]);
+      const self = carried ? resolve(COMPUTER) : null;
+      if (carried && !self) throw noAnswer(COMPUTER);
+      const [leaving, arriving, mineToo] = await Promise.all([source.read(ENVIRONMENT).then(answer), target().read(ENVIRONMENT).then(answer), self ? Promise.resolve(self.read(ENVIRONMENT)).then(answer) : null]);
       if (!leaving.ok) throw noAnswer(fromKey, leaving.status);
-      if (!arriving.ok) throw noAnswer(move.to.key, arriving.status);
-      if (arriving.body?.environmentId !== move.to.environmentId || (origin.environmentId && leaving.body?.environmentId !== origin.environmentId)) throw refuse("changed", far);
+      if (!arriving.ok) throw noAnswer(toKey, arriving.status);
+      if (arriving.body?.environmentId !== move.to.environmentId) throw refuse("changed", at(toKey));
+      if (origin.environmentId && leaving.body?.environmentId !== origin.environmentId) throw refuse("changed", at(fromKey));
+      if (mineToo && !(mineToo.ok && Number(mineToo.body?.capabilities?.botMove) >= 1)) throw mineToo.ok ? refuse("sharedHere", names) : noAnswer(COMPUTER, mineToo.status);
       await movesBots(fromKey, leaving.body, here, team);
-      await movesBots(move.to.key, arriving.body, there, { id: origin.id, name: origin.name });
+      await movesBots(toKey, arriving.body, there, { id: origin.id, name: origin.name });
     }
 
     /** The bot as the place it is in has it now: still there, one that moves alone, and not on its way anywhere else. */
@@ -362,9 +398,12 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const listed = await call(here, "GET", "/api/bots?messages=0");
       if (!listed.ok) throw noAnswer(fromKey, listed.status);
       const bot = list(listed.body?.bots).find((entry) => entry?.id === botId);
-      if (!bot) throw refuse(back ? "goneThere" : "gone", names);
-      if (bot.defaultBot) throw refuse(back ? "defaultThere" : "default", names);
+      if (!bot) throw refuse(far ? "goneThere" : "gone", names);
+      if (bot.defaultBot) throw refuse(far ? "defaultThere" : "default", names);
       if (bot.chiefOfStaff) throw refuse("chief", names);
+      // Security: a line that says where the bot lives is not the bot. A move from it would carry an old copy and make it
+      // live a second time where it goes.
+      if (bot.movedTo?.state === "moved") throw refuse("notThere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
       if (bot.movedTo && bot.movedTo.team?.id !== move.team.id) throw refuse("elsewhere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
       return bot;
     }
@@ -373,7 +412,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     async function fits() {
       const measured = await call(here, "GET", `${route}/size`);
       // A Cloud from before a move said how much it would carry: nothing is measured, so nothing goes.
-      if (measured.status === 404 && fromKey === "cloud") throw refuse("updateCloud", far);
+      if (measured.status === 404 && fromKey === "cloud") throw refuse("updateCloud", at(fromKey));
       if (!measured.ok || !Number.isSafeInteger(measured.body?.bytes)) throw noAnswer(fromKey, measured.status);
       const size = measured.body;
       if (size.overCap) throw refuse("overCap", { ...names, count: count(size.cap), limit: count(limits.files) });
@@ -388,7 +427,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (bytes > limits.bytes) throw refuse("tooBig", { ...names, size: gb(bytes), limit: gb(limits.bytes) });
       const room = await call(there, "GET", `/api/cloud-send/files?bot=${botId}`);
       const free = room.ok && Number.isSafeInteger(room.body?.space?.freeBytes) ? room.body.space.freeBytes : null;
-      if (free !== null && free < bytes + FREE_MARGIN_BYTES) throw refuse(back ? "noRoomHere" : "noRoom", { ...names, free: gb(free), size: gb(bytes + FREE_MARGIN_BYTES) });
+      if (free !== null && free < bytes + FREE_MARGIN_BYTES) throw refuse(arrivesHere ? "noRoomHere" : "noRoom", { ...names, free: gb(free), size: gb(bytes + FREE_MARGIN_BYTES) });
       return { bytes, files: size.files };
     }
 
@@ -397,20 +436,44 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     async function heldThere() {
       const kept = await call(there, "GET", route);
       if (kept.status === 404) return { name: move.bot.name };
-      if (!kept.ok) throw Object.assign(new Error(sentence(kept.body?.error) ?? "No answer."), { status: kept.status, ...(kept.status === 403 ? { code: "signed_out" } : {}) });
-      if (!kept.body?.movedTo) throw refuse(back ? "alreadyThereHere" : "alreadyThere", names);
-      const held = await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: { id: origin.id, name: origin.name } });
+      if (!kept.ok) throw Object.assign(new Error(sentence(kept.body?.error) ?? "No answer."), { status: kept.status, ...(kept.status === 403 ? { code: "signed_out", place: move.team.name } : {}) });
+      const line = kept.body?.movedTo;
+      if (!line) throw refuse(arrivesHere ? "alreadyThereHere" : "alreadyThere", names);
+      const leaving = { id: origin.id, name: origin.name };
+      // A line there that names a third place is out of date once the bot is live where this move takes it from (movable,
+      // which ran first) and not live at that third place.
+      if (line.state === "moved" && !line.back && line.team?.id !== origin.id) {
+        await notLiveAt(line.team);
+        await call(there, "POST", route, { v: 1, state: "repoint", team: leaving, from: line.team.id });
+      }
+      const held = await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: leaving });
       if (held.ok) return { name: move.bot.name };
-      if (held.status === 400) throw refuse("update", far);
-      if (held.body?.shared) throw refuse(move.to.key === COMPUTER ? "sharedHere" : "shared", names);
-      throw refuse(back ? "alreadyThereHere" : "alreadyThere", names, { detail: held.body?.error });
+      if (held.status === 400) throw refuse("update", at(toKey));
+      if (held.body?.shared) throw refuse(arrivesHere ? "sharedHere" : "shared", names);
+      throw refuse(arrivesHere ? "alreadyThereHere" : "alreadyThere", names, { detail: held.body?.error });
+    }
+
+    /** The place a line names has no live bot of this id: asked there, over its owner's session. One this app can't ask
+     * (another computer, or out of reach) leaves the line as it is and the move refused. */
+    async function notLiveAt(named) {
+      const key = named?.id === "my-cloud" ? "cloud" : /^place-(s[0-9a-f]{8})$/u.exec(String(named?.id))?.[1] ?? (named?.id === resolve(COMPUTER)?.id ? COMPUTER : null);
+      const naming = { ...names, other: sentence(named?.name) ?? "" };
+      const place = key && key !== fromKey && key !== toKey ? resolve(key) : null;
+      if (!place) throw refuse("unchecked", naming);
+      const listed = await Promise.resolve().then(async () => (await place.via(gate.through).session()).call("GET", "/api/bots?messages=0")).catch((error) => {
+        if (error?.cancelled) throw error;
+        return { ok: false };
+      });
+      if (!listed.ok) throw refuse("unchecked", naming);
+      const bot = list(listed.body?.bots).find((entry) => entry?.id === botId);
+      if (bot && !bot.movedTo) throw refuse("liveThere", naming);
     }
 
     /** Lets go of both holds, past the gate a cancel closed. The source's must end; the destination's copy stays hidden
      * either way. */
     async function release() {
       if (moveOf(botId)?.switching) throw new Error("A move at its switch only goes forward.");
-      if (back) return releaseBoth();
+      if (far) return releaseBoth();
       const freed = await answer(await mine().read(route, { method: "DELETE" }));
       // A move refused before it began there has nothing held there, and asks that place nothing.
       if (!freed.ok || !moveOf(botId)?.there) return freed;
@@ -423,8 +486,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       return freed;
     }
 
-    /** A bot that was coming here stays where it is: this computer's line is the line of where it lives again (it draws
-     * no row while it is held), and the place it is in lets it go on. Both are asked, and both must end. */
+    /** A bot leaving a place that is not this computer stays where it is: the place it was going to keeps its copy as the
+     * line of where it lives (it draws no row while it is held), and the place it is in lets it go on. Both are asked,
+     * and both must end. */
     async function releaseBoth() {
       const unanswered = (error) => ({ ok: false, status: 0, body: { error: sentence(error?.message) ?? "No answer." } });
       const line = moveOf(botId)?.there ? await Promise.resolve().then(async () => (await found().session()).call("DELETE", route)).catch(unanswered) : { ok: true, status: 200, body: null };
@@ -449,13 +513,13 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
      * may have worked in between, so the move starts again from the copy. */
     async function stillHeld() {
       const since = moveOf(botId)?.holdAt;
-      if (!back || since === undefined) return;
+      if (!far || since === undefined) return;
       const held = await call(here, "POST", route, { v: 1, state: said.leaving.moving, team, lapse: true });
-      if (!held.ok || held.body?.movedTo?.at !== since) throw lost();
+      if (!held.ok || held.body?.movedTo?.state !== "moving" || held.body.movedTo.at !== since) throw lost();
     }
     /** A step that relies on that hold: asked for before it, and now and then while it runs. */
     async function whileHeld(work) {
-      if (!back) return work();
+      if (!far) return work();
       await stillHeld();
       let gone = false;
       const beat = setInterval(() => { stillHeld().catch((error) => { if (error?.restart) gone = true; }); }, renewMs);
@@ -466,9 +530,19 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         return done;
       } finally { clearInterval(beat); }
     }
+    /** The place the bot goes to still holds its copy for this move: asked just before the place it leaves switches, so
+     * that once it has, nothing but a computer that sleeps keeps the bot from being live there. */
+    async function stillComing() {
+      const kept = await call(there, "GET", route);
+      if (!kept.ok) throw noAnswer(toKey, kept.status);
+      const line = kept.body?.movedTo;
+      if (!line?.back || line.team?.id !== origin.id || kept.body?.holding === false) {
+        throw Object.assign(new Error(`${move.team.name} no longer holds ${move.bot.name}'s copy for this move.`), { restart: true });
+      }
+    }
 
-    /** The bot is made live here, where it came to, after the place it left switched. Forward only: a line here that is
-     * no longer held for this move is held again first, as the bot is live nowhere until this answers. */
+    /** The bot is made live where it goes, after the place it left switched. Forward only: a line there that is no longer
+     * held for this move is held again first, as the bot is live nowhere until this answers. */
     async function arrive() {
       const on = list(moveOf(botId)?.held).filter((key) => typeof key === "string" && AUTOMATION.test(key));
       const ask = () => call(there, "POST", route, { v: 1, state: said.arriving.arrived, team: { id: origin.id, name: origin.name }, on });
@@ -488,6 +562,31 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       return arrived;
     }
 
+    /** Carried between two other places: this computer's own line for the bot named the place it left, and names where it
+     * lives now. A line that names neither (or none here) is left as it is. */
+    async function pointHere() {
+      const self = resolve(COMPUTER);
+      if (!self) throw noAnswer(COMPUTER);
+      const session = await self.session();
+      const kept = await session.call("GET", route);
+      if (kept.status === 404 || (kept.ok && kept.body?.movedTo?.team?.id !== origin.id)) return;
+      if (!kept.ok) throw noAnswer(COMPUTER, kept.status);
+      const pointed = await session.call("POST", route, { v: 1, state: "repoint", team, from: origin.id });
+      if (pointed.ok) return;
+      if (pointed.status !== 409) throw noAnswer(COMPUTER, pointed.status);
+      log(`place move: this computer's line for ${move.bot.name} still names ${origin.name} (${pointed.body?.error ?? pointed.status})`);
+    }
+    /** Where it went makes it live (once), then this computer's line says so. */
+    async function arriveCarried() {
+      if (moveOf(botId)?.arrived !== true) {
+        const arrived = await arrive();
+        if (!arrived.ok) return arrived;
+        note(botId, { arrived: true });
+      }
+      await pointHere();
+      return { ok: true, status: 200, body: null };
+    }
+
     return {
       engine: {
         move: (options) => step(() => (options?.final === true ? whileHeld : (work) => work())(async () => send.get().send({ reason: "move", final: options?.final === true, scope: await scope() }))),
@@ -499,16 +598,19 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
           if (method === "DELETE") return release();
           if (body?.state === "moving") {
             return step(async () => {
-              const held = await call(here, "POST", route, { v: 1, state: said.leaving.moving, team, ...(back ? { lapse: true } : {}) });
+              const held = await call(here, "POST", route, { v: 1, state: said.leaving.moving, team, ...(far ? { lapse: true } : {}) });
               if (held.status === 409 && typeof held.body?.busy === "string") return held;
-              if (held.status === 409 && held.body?.shared) throw refuse(back ? "sharedThere" : "sharedHere", back ? far : names);
+              if (held.status === 409 && held.body?.shared) throw refuse(far ? "sharedThere" : "sharedHere", far ? at(fromKey) : names);
               if (!held.ok) throw Object.assign(new Error(sentence(held.body?.error) ?? "No answer."), { status: held.status });
-              if (back) note(botId, { holdAt: held.body?.movedTo?.at });
+              // A place the bot leaves holds the bot itself, never a line that says where it lives.
+              if (far && held.body?.movedTo?.state !== "moving") throw refuse("notThere", { ...names, other: sentence(held.body?.movedTo?.team?.name) ?? "" });
+              if (far) note(botId, { holdAt: held.body?.movedTo?.at });
               return held;
             });
           }
-          // The place the bot left switched in `done`: what is left is this computer making it live.
-          if (back) return arrive();
+          // The place the bot left switched in `done`: what is left is where it goes making it live.
+          if (carried) return arriveCarried();
+          if (far) return arrive();
           // Past the switch: the source keeps the bot as the line of where it lives, and the move says done only once the
           // bot is read live where it went.
           const moved = () => call(here, "POST", route, { v: 1, state: said.leaving.moved, team });
@@ -534,7 +636,10 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
          * only goes forward, and the source is never let go of again. */
         async done() {
           const going = moveOf(botId);
-          if (!going?.switching) await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); }).catch((error) => { throw Object.assign(error, error?.cancelled ? {} : { restart: true }); });
+          if (!going?.switching) {
+            await step(async () => { await movable(); await bothMoveBots(); await stillHeld(); if (far) await stillComing(); })
+              .catch((error) => { throw Object.assign(error, error?.cancelled ? {} : { restart: true }); });
+          }
           const decided = note(botId, (kept) => (kept.cancelled ? null : { ...kept, switching: true }));
           if (!decided) throw cancelledError();
           onChange();
@@ -543,11 +648,11 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
             note(botId, { switching: undefined, code: "failed", params: undefined, detail: sentence(answered.body?.error) ?? undefined });
             return Object.assign(new Error(sentence(answered.body?.error) ?? "The copy was no longer held."), { restart: true });
           };
-          if (back) {
+          if (far) {
             // The place it leaves switches first: its hold is the one that lapses, and one that lapsed is refused here,
-            // before anything is live on this computer.
+            // before anything is live where it goes.
             const kept = await call(here, "POST", route, { v: 1, state: said.leaving.moved, team });
-            if (kept.ok) { if (record(kept.body?.stays)) note(botId, { stays: kept.body.stays }); return; }
+            if (kept.ok) { if (arrivesHere && record(kept.body?.stays)) note(botId, { stays: kept.body.stays }); return; }
             if (kept.status === 409 && kept.body?.held === false) throw again(kept);
             throw Object.assign(new Error(sentence(kept.body?.error) ?? `${origin.name} did not answer.`), { status: kept.status });
           }
@@ -563,7 +668,15 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
           throw Object.assign(new Error(sentence(arrived.body?.error) ?? `${move.team.name} did not answer.`), { status: arrived.status });
         },
       },
-      close: async () => {},
+      /** Carried between two other places, the send's record of what went is deleted once the move is over (done, cancelled
+       * or refused), unless another move between the same two places still uses it. */
+      close: async () => {
+        if (!carried) return;
+        const kept = moveOf(botId);
+        if (kept && kept.phase !== "done" && !kept.cancelled && !kept.stopped) return;
+        if (moves().some((other) => other.bot.id !== botId && other.phase !== "done" && !other.cancelled && sourceKey(other) === fromKey && other.to?.key === toKey)) return;
+        try { const store = pairStore(); if (store.remove) store.remove(); else store.write(null); } catch (error) { log(`place move: ${error?.message ?? error}`); }
+      },
     };
   }
 
@@ -578,17 +691,29 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!from()) return PLACE_WAIT_MS;
       if (reachable(move)) return 0;
       // A place the person removed takes no bot; one at its switch is still finished once that place is back.
-      if (move.phase !== "switch" && forgotten(farKey(move))) return 0;
+      if (move.phase !== "switch" && farKeys(move).some((key) => forgotten(key))) return 0;
       return PLACE_WAIT_MS;
     },
   });
 
-  /** The places what is left of the move asks are there: a bot coming here whose place it left has switched needs only
-   * this computer, as it is live nowhere until this computer makes it live. */
-  const reachable = (move) => (comesHere(move) && move.teamDone === true ? Boolean(from()) : Boolean(to(farKey(move))));
+  /** The place what is left of the move needs that can't be reached now, or null. Once the place a bot leaves has
+   * switched, only where it goes is asked (and once that made it live, only this computer): the bot is live nowhere until
+   * it is. */
+  const unreached = (move) => {
+    const asked = leavesFar(move) && move.teamDone === true ? (move.arrived === true ? [COMPUTER] : [move.to.key, COMPUTER]) : [sourceKey(move), move.to.key, COMPUTER];
+    return asked.find((key) => !resolve(key)) ?? null;
+  };
+  const reachable = (move) => unreached(move) === null;
+  /** The words for the place that can't be reached now; at a switch the place it leaves has made, the place it goes to. */
+  const unreachedWords = (move) => {
+    const key = unreached(move) ?? (leavesFar(move) && move.teamDone === true && move.arrived !== true ? move.to.key : null);
+    return key === COMPUTER ? { here: true } : key ? { place: wordsOf(move, key).place } : undefined;
+  };
 
-  const failedLine = (code, move) => (code === "signed_out" ? t("native.placeMove.signedOut", farWords(move)) : code === "unreachable" ? t("native.placeMove.unreachable", farWords(move))
-    : t(comesHere(move) ? "native.placeMove.back.failed" : "native.placeMove.failed", words(move)));
+  const failedLine = (code, move, params) => (code === "signed_out" ? t("native.placeMove.signedOut", { ...farWords(move), ...params })
+    : code === "unreachable" && params?.here === true ? t("native.placeMove.unreachableHere")
+    : code === "unreachable" ? t("native.placeMove.unreachable", { ...farWords(move), ...params })
+    : t(comesHere(move) ? "native.placeMove.back.failed" : leavesFar(move) ? "native.placeMove.relay.failed" : "native.placeMove.failed", words(move)));
 
   /** A move as a page draws it: `error` says what happened and what to do, `detail` is what was answered, to copy. */
   function shown(move) {
@@ -596,12 +721,13 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     const state = done ? "done" : move.cancelled && !move.switching ? "cancelling" : move.switching || move.phase === "switch" ? "finishing"
       : move.stopped ? "refused" : move.failing ? "failed" : !reached ? "waiting" : "moving";
     const at = state === "moving" ? progress.get(move.bot.id) : null;
+    const params = record(move.params) ? move.params : undefined;
     // What the phases themselves said (the check's own sentence, a switch that did not answer), when it is not the line.
-    const said = typeof move.error === "string" && !["failed", "unreachable", "signed_out"].some((code) => failedLine(code, move) === move.error) && state !== "refused" ? move.error : null;
+    const said = typeof move.error === "string" && !["failed", "unreachable", "signed_out"].some((code) => failedLine(code, move, params) === move.error) && state !== "refused" ? move.error : null;
     const stuck = state === "finishing" && (move.retryAt > now() || !reached);
-    const error = stuck ? failedLine("unreachable", move) : state === "refused" ? (PLACE_MOVE_REFUSALS[move.code] && record(move.params) ? t(PLACE_MOVE_REFUSALS[move.code], move.params) : move.error ?? failedLine("failed", move))
-      : state === "failed" ? failedLine(move.code, move) : state === "waiting" ? failedLine("unreachable", move) : null;
-    return { bot: { id: move.bot.id, name: move.bot.name }, to: { key: move.to.key, name: move.team.name }, ...(comesHere(move) ? { from: { key: sourceKey(move), name: move.from.name } } : {}),
+    const error = stuck ? failedLine("unreachable", move, unreachedWords(move)) : state === "refused" ? (PLACE_MOVE_REFUSALS[move.code] && params ? t(PLACE_MOVE_REFUSALS[move.code], params) : move.error ?? failedLine("failed", move))
+      : state === "failed" ? failedLine(move.code, move, params) : state === "waiting" ? failedLine("unreachable", move, unreachedWords(move)) : null;
+    return { bot: { id: move.bot.id, name: move.bot.name }, to: { key: move.to.key, name: move.team.name }, ...(leavesFar(move) ? { from: { key: sourceKey(move), name: move.from.name } } : {}),
       state, step: move.phase, cancel: !done && !move.switching && !move.cancelled,
       ...(at ? { progress: at } : {}), ...(error ? { error } : {}), ...(error && move.code ? { code: move.code } : {}), ...(error && (said ?? move.detail) ? { detail: said ?? move.detail } : {}),
       ...(done && record(move.offHere) ? { offHere: move.offHere } : {}) };
@@ -612,11 +738,11 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     /** Every move not closed yet, oldest first. */
     views: () => moves().filter((move) => !move.told && record(move.to) && record(move.from)).map(shown),
     /** Starts moving `bot` to the place with `key` from the place with the key `from` (this computer's, unless said); one
-     * already on its way there goes on. One end is always this computer. */
+     * already on its way there goes on. Neither end may be this computer: then it carries the bot between the two. */
     start({ bot, key, from: fromKey = COMPUTER }) {
       const origin = resolve(fromKey), place = resolve(key);
       if (!ID.test(String(bot?.id ?? "")) || typeof bot.name !== "string") throw refuse("gone", { bot: "", place: place?.name ?? "" });
-      if (!origin || !place || (fromKey === COMPUTER) === (key === COMPUTER)) throw coded("unreachable", t("native.placeMove.notAPlace"));
+      if (!origin || !place || fromKey === key) throw coded("unreachable", t("native.placeMove.notAPlace"));
       const going = moveOf(bot.id);
       if (going && going.phase !== "done" && !going.stopped && !going.cancelled) {
         // This computer is "this computer" in a sentence on its own page, whatever name other places know it by.

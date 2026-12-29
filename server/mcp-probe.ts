@@ -1,10 +1,12 @@
 import { APP_EXTENSION_KEY } from "../shared/app.ts";
+import { redactSecretsInText } from "../shared/redact.ts";
 import { augmentedPath } from "./env-path.ts";
 import {
   PROVIDER_CREDENTIAL_ENV,
   stripCredentialEnv, stripWorkspaceCredentialEnv,
 } from "./config.ts";
 import { createLineSplitter } from "./mcp-bridge.ts";
+import { directStart } from "./mcp-inline-start.ts";
 import { mcpCommandEnvironment } from "./mcp-environment.ts";
 import { UI_EXTENSION, withUiExtension } from "./mcp-app-observer.ts";
 import { MAX_REMOTE_MCP_BYTES, McpHttpError, McpRpcError, REMOTE_MCP_STARTUP_MS, RemoteMcpClient } from "./mcp-http.ts";
@@ -112,6 +114,41 @@ function publicTools(raw: unknown[], secrets: Record<string, string>): { tools: 
   return named.length > tools.length ? { tools, total: named.length } : { tools };
 }
 
+function probeRedactionSecrets(server: StoredRemoteMcpServer): Record<string, string> {
+  const secrets: Record<string, string> = {};
+  let index = 0;
+  const add = (value: string | undefined) => {
+    if (value) secrets[`s${index++}`] = value;
+  };
+  for (const value of Object.values(server.headers)) {
+    const trimmed = value.trim();
+    if (trimmed.length >= 4) add(trimmed);
+    const authPayload = /^(?:bearer|basic|token|digest|apikey|api-key)\s+(.+)$/i.exec(trimmed)?.[1]?.trim();
+    if (authPayload && authPayload.length >= 4) add(authPayload);
+    for (const word of value.split(/\s+/)) if (word.length >= 8) add(word);
+  }
+  add(server.oauth?.clientSecret);
+  add(server.url);
+  try {
+    const parsed = new URL(server.url);
+    add(parsed.href);
+    add(`${parsed.origin}${parsed.pathname}`);
+    if (parsed.pathname.length > 1) add(parsed.pathname);
+    for (const segment of parsed.pathname.split("/")) if (segment.length >= 16) add(segment);
+    for (const value of parsed.searchParams.values()) if (value.length >= 4) add(value);
+  } catch {}
+  return secrets;
+}
+
+function publicRemoteErrorDetail(detail: string | undefined, server: StoredRemoteMcpServer): string | undefined {
+  if (!detail) return undefined;
+  const scrubbed = redactSecretsInText(redactConfiguredValues(detail, probeRedactionSecrets(server)))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!scrubbed) return undefined;
+  return scrubbed.length > 240 ? `${scrubbed.slice(0, 239)}…` : scrubbed;
+}
+
 /** Never returns what the renderer must not see: child stderr, environment values, header values. */
 export function probeMcpServer(
   server: StoredMcpServer,
@@ -209,18 +246,27 @@ async function probeRemoteMcpServer(
     return { ok: true, ...publicTools(tools, secrets) };
   } catch (error) {
     if (signal?.aborted) return { ok: false, error: publicProbeError("cancelled") };
-    if (timeout.signal.aborted) return { ok: false, error: publicProbeError("timeout"), reason: "timeout" };
     if (error instanceof McpHttpError && error.status === 401 && await asksForSignIn(server.url, error, "connect", signal)) {
       return { ok: false, auth: "required", error: SIGN_IN_REQUIRED };
     }
     if (error instanceof McpHttpError && error.kind === "status" && (error.status === 401 || error.status === 403)) {
       return { ok: false, error: `The server didn't accept the keys (HTTP ${error.status}). Check the header values.`, reason: "keys", status: error.status };
     }
+    if (error instanceof McpHttpError && error.kind === "status") {
+      const detail = publicRemoteErrorDetail(error.responseDetail, server);
+      return {
+        ok: false,
+        error: detail ? `The server answered HTTP ${error.status}: ${detail}` : `The server answered HTTP ${error.status}. Check the address and headers.`,
+        ...(error.status !== undefined && error.status >= 500 ? { reason: "unreachable" as const } : {}),
+      };
+    }
+    if (timeout.signal.aborted) return { ok: false, error: publicProbeError("timeout"), reason: "timeout" };
     if (error instanceof McpRpcError && UNAUTHORIZED.test(error.detail)) {
       return { ok: false, error: "The server didn't accept the keys. Check the header values.", reason: "keys" };
     }
-    if (error instanceof McpHttpError && error.kind === "status") {
-      return { ok: false, error: `The server answered HTTP ${error.status}. Check the address and headers.`, ...(error.status !== undefined && error.status >= 500 ? { reason: "unreachable" as const } : {}) };
+    if (error instanceof McpRpcError) {
+      const detail = publicRemoteErrorDetail(error.detail, server);
+      return { ok: false, error: detail ? `The server returned an MCP error: ${detail}` : "The server did not return a valid MCP tools list." };
     }
     if (error instanceof McpHttpError && error.kind === "protocol") {
       return { ok: false, error: "The server did not return a valid MCP tools list." };
@@ -249,11 +295,12 @@ function probeStdioMcpServer(
 
     let child: ReturnType<typeof spawnCli>;
     try {
-      child = spawnCli(server.command, server.args, {
+      const start = directStart(server);
+      child = spawnCli(start.command, start.args, {
         ...(options.asBot ? (options.asBot.cwd ? { cwd: options.asBot.cwd } : {}) : { cwd: process.cwd() }),
-        env: probeEnvironment(server),
+        env: probeEnvironment(start),
         stdio: ["pipe", "pipe", "pipe"],
-        ...(options.asBot ? { box: { ...(options.asBot.id ? { botId: options.asBot.id } : {}), allowEnv: Object.keys(server.env), configured: true } } : {}),
+        ...(options.asBot ? { box: { ...(options.asBot.id ? { botId: options.asBot.id } : {}), allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) } } : {}),
       });
     } catch {
       resolve({ ok: false, error: publicProbeError("spawn") });

@@ -7,6 +7,7 @@
 import { AFTER_RESET_MS, type LimitResetSchedule } from "../../shared/limit-reset.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { LimitResetClock } from "../limit-resets.ts";
+import { LIMIT_RECHECK_MS } from "../limit-poll.ts";
 import type { RoutineRequestService } from "../routine-requests.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -65,6 +66,7 @@ export async function continueAfterReset(deps: LimitResetRouteDeps, botId: strin
   if (title === null) return { ok: false, status: 404, error: "no such conversation" };
   const engine = wait?.engine ?? deps.threadEngine(botId, threadId);
   const existing = waitingIn(deps.routines.listRoutines(), botId, threadId, engine);
+  if (existing?.resetWarning) return { ok: false, status: 409, error: existing.resetWarning };
   if (existing) return { ok: true, status: 200, routine: existing };
   if (!engine) return { ok: false, status: 409, error: "This conversation has no engine to wait for." };
   const short = title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title;
@@ -88,8 +90,10 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/limit-resets" && method === "GET") {
       res.setHeader("cache-control", "no-store");
-      const fresh = deps.clock.ensureFresh();
-      if (url.searchParams.get("refresh") === "1" || deps.clock.report().checkedAt === 0) await fresh;
+      // Check again reads usage again unless it was read moments ago; a background look keeps to the five-minute read.
+      const refresh = url.searchParams.get("refresh") === "1";
+      const fresh = deps.clock.ensureFresh(refresh ? LIMIT_RECHECK_MS : undefined, { refresh });
+      if (refresh || deps.clock.report().checkedAt === 0) await fresh;
       return json(res, 200, deps.clock.report());
     }
     if (path === "/api/limit-resets/release" && method === "POST") {

@@ -21,7 +21,7 @@ import {
   type ConnectedAccountResponse,
   type AuthConfigMap,
 } from "./composio-project.ts";
-import { foreignUser, rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
+import { rememberSessionLimits, sessionLimits, sessionLimitsCurrent } from "./composio-user-choice.ts";
 
 const sessionResponseSchema = z.object({
   session_id: z.string().min(1),
@@ -144,6 +144,7 @@ export function authConfigRefusal(id: string): string | undefined {
 async function getProjectSession(apiKey: string, sessionId: string): Promise<SessionResponse | null> {
   const res = await fetch(`${apiBase()}/tool_router/session/${encodeURIComponent(sessionId)}`, {
     headers: projectHeaders(apiKey),
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (res.status === 404) return null;
@@ -181,7 +182,7 @@ async function createProjectSession(apiKey: string, userId: string, authConfigs:
     const sessionRequest: SessionCreateRequest = {
       user_id: userId,
       // Security: a bot never deletes an account of the person's own Composio user, which this app did not make.
-      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: !foreignUser(userId) },
+      manage_connections: { enable: true, enable_wait_for_connections: true, enable_connection_removal: false },
       multi_account: MULTI_ACCOUNT_CONFIG,
       ...limits,
     };
@@ -190,6 +191,7 @@ async function createProjectSession(apiKey: string, userId: string, authConfigs:
       method: "POST",
       headers: projectHeaders(apiKey, true),
       body: JSON.stringify(sessionRequest),
+      redirect: "error",
       signal: AbortSignal.timeout(30_000),
     });
   };
@@ -302,6 +304,7 @@ async function nameAuthConfigsInPlace(apiKey: string, session: SessionResponse, 
     method: "PATCH",
     headers: projectHeaders(apiKey, true),
     body: JSON.stringify({ auth_configs: configs }),
+    redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
@@ -321,6 +324,7 @@ export async function raiseAccountCap(apiKey: string, session: SessionResponse):
     method: "PATCH",
     headers: projectHeaders(apiKey, true),
     body: JSON.stringify({ multi_account: MULTI_ACCOUNT_CONFIG }),
+    redirect: "error",
     signal: AbortSignal.timeout(30_000),
   }).catch((error: unknown) => {
     console.warn(`[composio] Could not reach Composio to raise the Session's account cap (${error instanceof Error ? error.message : String(error)})`);

@@ -5,7 +5,7 @@ export interface StoreActions {
   dispatch: Dispatch<Action>;
   flushBotPatches: (botId: string) => Promise<BotAnnouncement | null>;
   refreshInstances: (options?: { reportErrors?: boolean; cached?: boolean }) => Promise<void>;
-  refreshModels: (instanceId: string) => Promise<void>;
+  refreshModels: (instanceId: string, discover?: boolean) => Promise<void>;
 }
 
 export interface StoreValue extends StoreActions {

@@ -24,7 +24,10 @@ function record(value: unknown): value is Record<string, unknown> {
 const windowsPath = (path: string) => WINDOWS_ROOT.test(path);
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export function restorePaths(source: string, destination: string) {
+/** Paths only move between computers of the same kind: no archive name rules, just no traversal. */
+const sameKindRelative = (path: string) => !path.includes("\0") && path.split("/").every((part) => !!part && part !== "." && part !== "..");
+
+export function restorePaths(source: string, destination: string, validSuffix: (path: string) => boolean = validRelative) {
   const windows = windowsPath(source);
   const crossing = windows !== windowsPath(destination);
   const root = source.replaceAll("\\", "/").replace(/\/$/, "");
@@ -45,7 +48,7 @@ export function restorePaths(source: string, destination: string) {
   };
   const rebase = (value: string): string => {
     const suffix = inside(value);
-    if (suffix === null || (suffix && !validRelative(suffix))) return value;
+    if (suffix === null || (suffix && !validSuffix(suffix))) return value;
     return suffix ? join(destination, suffix) : destination;
   };
   const foreign = (value: string) => crossing && inside(value) === null && (windows ? windowsPath(value) : value.startsWith("/"));
@@ -113,5 +116,32 @@ export function restorePaths(source: string, destination: string) {
     text,
     message,
     leftBehind: (): WorkspaceLeftBehind | null => left.size || bots.size ? { bots: bots.size, paths: [...left.values()] } : null,
+  };
+}
+
+const USER_HOMES = [/^\/Users\/[^/]+$/, /^\/home\/[^/]+$/, /^[A-Za-z]:\\Users\\[^\\]+$/i];
+const homeOf = (dataDir: string) => /^(.+)[\\/]\.openmausbot$/.exec(dataDir)?.[1] ?? null;
+
+/** Both data folders at the default place in a person's home folder of the same kind of computer, under another name:
+ * the old home folder and the new one. A Cloud home or a data folder set elsewhere gives null. */
+export function movedHome(source: string, destination: string): [string, string] | null {
+  const from = homeOf(source), to = homeOf(destination);
+  if (!from || !to || !USER_HOMES.some((home) => home.test(from) && home.test(to))) return null;
+  const sameHome = from.startsWith("/home/") ? from === to : from.toLowerCase() === to.toLowerCase();
+  return sameHome ? null : [from, to];
+}
+
+/** restorePaths, and then paths in the old home folder outside the data folder (working folders) move to the new one. */
+export function restoreWorkspacePaths(source: string, destination: string): ReturnType<typeof restorePaths> {
+  const paths = restorePaths(source, destination);
+  const homes = movedHome(source, destination);
+  if (!homes) return paths;
+  const home = restorePaths(...homes, sameKindRelative);
+  return {
+    fields: (value) => { paths.fields(value); home.fields(value); },
+    definitions: (value, bot) => { paths.definitions(value, bot); home.definitions(value, bot); },
+    text: (value) => home.text(paths.text(value)),
+    message: (value) => { paths.message(value); home.message(value); },
+    leftBehind: paths.leftBehind,
   };
 }

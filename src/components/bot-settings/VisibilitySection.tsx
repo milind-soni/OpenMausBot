@@ -59,11 +59,6 @@ export function useChoosesVisibility(): boolean {
   return !window.ogb && ownerOrAdmin === true && Boolean(state.config) && !teamName;
 }
 
-export function visibilityLabel(visibility: BotVisibility | undefined): string {
-  const { mode } = formFromVisibility(visibility);
-  return t(OPTIONS.find((option) => option.mode === mode)!.key);
-}
-
 export function VisibilitySection({ bot }: { bot: Bot }) {
   const mixed = useStoreSelector((s) => mixedRooms(bot, s.groups, s.bots), sameJson);
   const saved = formFromVisibility(bot.visibility);

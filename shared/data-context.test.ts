@@ -21,7 +21,7 @@ describe("dataContextFor", () => {
     expect(dataContextFor("", view, recipient)).toBeUndefined();
   });
 
-  it.each(["/setup", "/setup watch Discord", " \n/LEARN\nthis workflow", "/compact", "/native-command argument", SAVE_RUN_AS_SKILL_LINE, ` \n${SAVE_RUN_AS_SKILL_LINE}\nGoal: preserve these steps`])("sends nothing ahead of an opening command the server parses first: %s", (text) => {
+  it.each(["/setup", "/setup watch Discord", " \n/BURST\nthis workflow", "/compact", "/native-command argument", SAVE_RUN_AS_SKILL_LINE, ` \n${SAVE_RUN_AS_SKILL_LINE}\nGoal: preserve these steps`])("sends nothing ahead of an opening command the server parses first: %s", (text) => {
     expect(dataContextFor(text, view, recipient)).toBeUndefined();
   });
 

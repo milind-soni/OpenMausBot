@@ -26,6 +26,7 @@ export const HOST_E2E: Readonly<Record<string, string>> = {
   "server/shared-computers.e2e.test.ts": "PowerShell commands and Windows process trees on a shared computer",
   "server/speech-generation.e2e.test.ts": "a voiceover in the Mac's own system voice, measured from the file",
   "server/surface-pins.e2e.test.ts": "the desktop's own computer connection, validated per OS and absent on Linux",
+  "server/testing/test-server-contacts.e2e.test.ts": "the tests' server bundle, which each host builds from its own paths",
   "server/voice-notes.e2e.test.ts": "the built-in Mac voices",
 };
 

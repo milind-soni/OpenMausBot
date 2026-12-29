@@ -12,6 +12,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { LibraryThumbnail } from "./LibraryThumbnail";
 import { allLibraryItems, libraryItems, threadLabel } from "./library-items";
 import { useBotLibrary } from "./use-bot-library";
+import { useLeftOutOf } from "@/state/use-left-out-threads";
 
 /** Each group shows its newest few; Show all opens the rest in place. */
 export const LIBRARY_SHOWN = 20;
@@ -39,6 +40,7 @@ export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void 
   const { pages, apps, shared, unshared } = useMemo(() => allLibraryItems(bot, local, remote), [bot, local, remote]);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const shown = <T,>(group: string, items: T[]) => (open.has(group) ? items : items.slice(0, LIBRARY_SHOWN));
+  useLeftOutOf(bot, [...shown("pages", pages), ...shown("apps", apps), ...shown("files", shared)].map((item) => item.threadId));
   const more = (group: string, items: readonly unknown[]): ReactNode => !open.has(group) && items.length > LIBRARY_SHOWN
     ? <ShowAll group={group} onClick={() => setOpen((groups) => new Set(groups).add(group))} /> : null;
   const showInChat = (threadId: string, messageId: string) => {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { importedSkillRequest } from "./skill-request-card.ts";
+import { importedSkillRequest, skillRequestData } from "./skill-request-card.ts";
+import { learnSource } from "./skill-learn.ts";
+import { REVIEW_SOURCE } from "./skill-review.ts";
 import { fakeGitHub } from "./testing/fake-github.ts";
 
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: Does ${name} things.\n---\n\n# ${name}\n`;
@@ -39,6 +41,31 @@ describe("importedSkillRequest", () => {
     expect(await importing("not a link")).toEqual({ importError: expect.stringMatching(/^Could not import a skill from not a link: /) });
     expect(await importing("acme/skills")).toEqual({ importError: expect.stringContaining("acme/skills has 2 skills (") });
     expect(await importing("acme/notes")).toEqual({ importError: expect.stringMatching(/^Could not import a skill from acme\/notes: /) });
+  });
+
+  it("imports an mcp: source through the bot's MCP fetcher, never GitHub, and says what it left behind", async () => {
+    const asked: string[] = [];
+    const source = "mcp:docs:skill://pdf/SKILL.md";
+    const before = github.requests.length;
+    const body = await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async (wanted) => {
+      asked.push(wanted);
+      return { skills: [{ source: wanted, files: [{ path: "SKILL.md", content: Buffer.from(SKILL("pdf")) }, { path: "references/forms.md", content: Buffer.from("# Forms\n") }], skipped: [{ path: "scripts/fill.py" }] }] };
+    });
+    expect(asked).toEqual([source]);
+    expect(github.requests.length).toBe(before);
+    expect(body).toMatchObject({
+      action: "create",
+      skill_md: SKILL("pdf"),
+      references: [{ path: "references/forms.md", content: "# Forms\n" }],
+      source,
+      gist: expect.stringMatching(/Not brought in \(only SKILL\.md and references\/\*\.md are\): scripts\/fill\.py$/),
+    });
+    const noted = await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async (wanted) =>
+      ({ skills: [{ source: wanted, files: [{ path: "SKILL.md", content: Buffer.from(SKILL("pdf")) }], skipped: [], note: "Its allowed-tools was left out." }] }));
+    expect(noted).toMatchObject({ gist: `Imported from ${source}. Its allowed-tools was left out.` });
+    expect(await importedSkillRequest({ action: "import", source }, github.fetch, undefined, undefined, async () => ({ error: "its SKILL.md frontmatter differs from the one the server lists for it" })))
+      .toEqual({ importError: `Could not import a skill from ${source}: its SKILL.md frontmatter differs from the one the server lists for it` });
+    expect(await importedSkillRequest({ action: "import", source }, github.fetch)).toEqual({ importError: expect.stringMatching(/^Could not import a skill from mcp:docs:/) });
   });
 
   it("stops fetching once the turn's signal aborts", async () => {
@@ -87,5 +114,28 @@ describe("importedSkillRequest", () => {
     expect(raw.every((call) => call.headers.get("authorization") === null)).toBe(true);
     expect(JSON.stringify(body)).not.toContain(token);
     expect(calls.every((call) => !call.url.includes(token))).toBe(true);
+  });
+});
+
+describe("skillRequestData", () => {
+  const staged = (source: string) => ({
+    id: "stage-1", action: "update" as const, name: "pdf", gist: "Notes the form step.", source,
+    files: [{ path: "SKILL.md", content: SKILL("pdf") }, { path: "references/forms.md", content: "# Forms\n" }],
+    sha256: "a".repeat(64), referencesSha256: "b".repeat(64), warnings: [],
+  });
+  const previous = { preview: SKILL("old"), source: "conversation" };
+
+  it("leaves the SKILL.md out of the automatic review's own receipt, keeping what Undo and Share use", () => {
+    const receipt = skillRequestData({ botId: "b", threadId: "t", staged: staged(learnSource(REVIEW_SOURCE)), applied: true, previous });
+    expect(receipt.preview).toBeUndefined();
+    expect(receipt.references).toBeUndefined();
+    expect(receipt).toMatchObject({ name: "pdf", gist: "Notes the form step.", sha256: "a".repeat(64), referencesSha256: "b".repeat(64), previous });
+  });
+
+  it("still shows the whole SKILL.md on a review's proposal, and on a receipt for a change the bot made itself", () => {
+    expect(skillRequestData({ botId: "b", threadId: "t", staged: staged(learnSource(REVIEW_SOURCE)) }).preview).toBe(SKILL("pdf"));
+    const own = skillRequestData({ botId: "b", threadId: "t", staged: staged("conversation"), applied: true, previous });
+    expect(own.preview).toBe(SKILL("pdf"));
+    expect(own.references).toEqual([{ path: "references/forms.md", content: "# Forms\n" }]);
   });
 });

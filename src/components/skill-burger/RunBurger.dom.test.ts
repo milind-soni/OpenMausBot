@@ -7,8 +7,9 @@ import { onCase, type Workflow } from "../../../shared/skill-burger/format";
 import { RUN_STEP_MARK, type RunMessage } from "../../../shared/skill-burger/layers";
 import { latestRun, runView } from "../../../shared/skill-burger/run-view";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), draft: vi.fn() }));
 vi.mock("@/state/api", () => ({ api: (...args: unknown[]) => fixture.api(...args) }));
+vi.mock("@/lib/drafts", async (original) => ({ ...(await original<typeof import("@/lib/drafts")>()), startComposerDraft: (...args: unknown[]) => fixture.draft(...args) }));
 
 const { SkillBurgerSlot } = await import("./SkillBurgerSlot");
 
@@ -34,8 +35,8 @@ const step = (id: string, state?: string, extra: Record<string, unknown> = {}): 
   tool: { name: id, input: JSON.stringify({ [RUN_STEP_MARK]: "run-1", name: "files-new-support-email", step: id }), ...(state ? { ok: state !== "failed", output: JSON.stringify({ state, ...extra }) } : {}) },
 });
 
-const render = async (messages: RunMessage[], busy = false) => {
-  await act(async () => root.render(createElement(SkillBurgerSlot, { botId: "scout", threadId: "t1", busy, canWrite: true, messages, liveTools: new Set<string>(), transcriptKey: "scout:t1" })));
+const render = async (messages: RunMessage[], busy = false, canWrite = true) => {
+  await act(async () => root.render(createElement(SkillBurgerSlot, { botId: "scout", threadId: "t1", busy, canWrite, messages, liveTools: new Set<string>(), transcriptKey: "scout:t1" })));
   await act(async () => { await Promise.resolve(); });
 };
 const card = () => host.querySelector<HTMLElement>("[data-skill-burger]");
@@ -44,6 +45,7 @@ const button = (text: string) => [...host.querySelectorAll("button")].find((node
 
 beforeEach(() => {
   fixture.api.mockReset();
+  fixture.draft.mockReset();
   fixture.api.mockImplementation(async (path: string) => (path.includes("?runner=") ? { workflow } : {}));
   host = document.createElement("div");
   document.body.append(host);
@@ -73,7 +75,7 @@ it("cooks the running step, greys the case not taken and a skipped step, and end
   await render([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "done"), step("c2", "not_taken"), step("s2", "skipped")]);
   expect(card()?.dataset.skillBurger).toBe("ran");
   expect(rows()).toEqual([
-    "done Fetch emails", "done Decide: What kind of emailsupportsalesspam", "done If supportCreate issue", "not_taken If salesCreate dealnot this time", "skipped STell the teamskipped",
+    "done Fetch emails", "done Decide: What kind of emailsupportsalesspam", "done If supportCreate issue", "not_taken If salesCreate dealnot this time", "skipped Tell the teamskipped",
   ]);
   expect(button("Add the")).toBeUndefined();
 });
@@ -89,6 +91,43 @@ it("keeps the run a closed pill while it runs, after it ends and when it fails, 
   expect(host.querySelector("[data-burger-pill] .text-danger")?.textContent).toContain("Stopped");
   await act(async () => host.querySelector<HTMLButtonElement>("[data-burger-pill] button[aria-controls]")!.click());
   expect(folded()).toBe("false");
+});
+
+it("offers to go on from the failed step once the run has stopped, by putting the resume in the message box", async () => {
+  const stopped = [ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" })];
+  await render(stopped, true);
+  expect(button("Go on")).toBeUndefined();
+  await render(stopped, false, false);
+  expect(button("Go on")).toBeUndefined();
+  await render(stopped);
+  await act(async () => button("Go on from “Create issue”")!.click());
+  expect(fixture.draft).toHaveBeenCalledWith("bot:scout:t1", "Go on with the Skill Burger run from “Create issue”: resume run run-1.", []);
+  await render([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "done")]);
+  expect(button("Go on")).toBeUndefined();
+});
+
+it("keeps the steps a run already ran when it is resumed after the person's message", () => {
+  const go = { id: "u2", role: "user", kind: "text", text: "Go on" } as RunMessage;
+  const seen = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" }), go, step("c1", "done")]);
+  expect(runView(workflow, seen).rows.map((row) => [row.id, row.state])).toEqual([["s1", "done"], ["d1", "done"], ["c1", "done"], ["c2", "waiting"], ["s2", "waiting"]]);
+  expect(latestRun([ask, step("s1", "done"), go])).toBeNull();
+});
+
+it("keeps a run's steps when another run came between, and carries no step still showing as running", () => {
+  const again = (id: string) => ({ id, role: "user", kind: "text", text: "Go on" }) as RunMessage;
+  const other = (id: string): RunMessage => ({ id: `o-${id}`, role: "bot", kind: "activity", tool: { name: id, ok: true, input: JSON.stringify({ [RUN_STEP_MARK]: "run-2", name: "files-new-support-email", step: id }), output: JSON.stringify({ state: "done" }) } });
+  const seen = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" }), again("u2"), other("s1"), again("u3"), step("c1", "done")]);
+  expect(runView(workflow, seen).rows.map((row) => [row.id, row.state])).toEqual([["s1", "done"], ["d1", "done"], ["c1", "done"], ["c2", "waiting"], ["s2", "waiting"]]);
+  const handed = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "spam" }), step("s2"), again("u2"), step("c1", "failed", { error: "nope" })]);
+  expect(handed?.steps.get("s2")).toBeUndefined();
+  expect(runView(workflow, handed).rows.find((row) => row.id === "s2")?.state).toBe("waiting");
+});
+
+it("offers Go on before adding a path when the run stopped at a failed step", async () => {
+  const handed: RunMessage = { id: "call-1", role: "bot", kind: "activity", tool: { name: "mcp__agents__run_workflow", ok: true, input: "{}", output: 'resume "run-1"' } };
+  await render([ask, step("s1", "done"), step("d1", "done", { case: "spam" }), handed, step("s2", "failed", { error: "nope" })]);
+  expect(button("Add the")).toBeUndefined();
+  expect(button("Go on from “Tell the team”")).toBeDefined();
 });
 
 it("offers to keep what the bot did for a case nobody saved, once it's done, with an Undo", async () => {

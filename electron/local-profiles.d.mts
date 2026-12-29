@@ -30,8 +30,9 @@ export interface LocalProfiles {
   mode(): "cloud" | "server" | "local" | null;
   settling(): { id: string | null; name: string } | null;
   creatable(): boolean;
-  open(id: string): Promise<boolean | null>;
+  open(id: string, stale?: () => boolean): Promise<boolean | null>;
   computer(): Promise<boolean | null>;
+  stayed(): string | null;
   cancel(): void;
   create(input: { name: unknown; color?: unknown }): { outcome: "made"; id: string } | { outcome: "name" | "taken" | "failed" };
   rename(id: string, name: unknown): { outcome: "saved" | ProfileRefusal };
@@ -54,6 +55,7 @@ export function createLocalProfiles(deps: {
   allowed?(): boolean;
   remember?(place: { profile: string } | null): void;
   changed?(): void;
+  stayed?(): string | null;
   log?(line: string): void;
   fs?: typeof import("node:fs");
   sleep?(ms: number): Promise<void>;

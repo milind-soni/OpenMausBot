@@ -84,6 +84,30 @@ describe("LiveSteps: what the call works on", () => {
     const other = { ...own, itemId: "call-9" } as ProgressEvent;
     expect(steps.progress(other)).toBe(other);
   });
+
+  it("stamps and announces a call whose target arrives on item.updated, then refines it while keeping output tail", () => {
+    const start = started("acpAgent", "acp-upd-1", { title: "shell", input: toolDetailPreview({ cwd: "/w" }) });
+    expect(steps.observe(start, false)).toBe(start);
+    steps.announce(start);
+    expect(offered).toEqual([]);
+
+    const secret = "sk-proj-" + "a".repeat(30);
+    const firstCmd = "OPENAI_API_KEY=" + secret + " grep -n foo notes.md";
+    const updated1 = steps.observe({ ...base("acpAgent", { itemId: "acp-upd-1" }), type: "item.updated", itemType: "tool", title: "grep -n foo notes.md", summary: commandSummary({ command: firstCmd }), input: toolDetailPreview({ command: firstCmd }) } as RuntimeEvent, false);
+    expect(updated1).toMatchObject({ step: { activity: "command", target: "grep foo" } });
+    steps.announce(updated1);
+    expect(last()).toMatchObject({ type: "turn.progress", itemId: "acp-upd-1", activity: "command", target: "grep foo", detail: "OPENAI_API_KEY=… grep -n foo notes.md" });
+    expect(JSON.stringify(offered)).not.toContain(secret);
+
+    steps.output({ ...base("acpAgent", { itemId: "acp-upd-1" }), type: "item.output", itemType: "tool", text: "match line 1\n" } as Extract<RuntimeEvent, { type: "item.output" }>);
+    const updated2 = steps.observe({ ...base("acpAgent", { itemId: "acp-upd-1" }), type: "item.updated", itemType: "tool", title: "pnpm test", summary: commandSummary({ command: "pnpm test" }) } as RuntimeEvent, false);
+    steps.announce(updated2);
+    expect(last()).toMatchObject({ itemId: "acp-upd-1", target: "pnpm test", tail: ["match line 1"] });
+
+    steps.observe({ ...base("acpAgent", { itemId: "acp-upd-1" }), type: "item.completed", itemType: "tool", ok: true } as RuntimeEvent, false);
+    const own = { ...base("acpAgent", { itemId: "acp-upd-1" }), type: "turn.progress", activity: "command" } as ProgressEvent;
+    expect(steps.progress(own)).toBe(own);
+  });
 });
 
 describe("LiveSteps: a long call's sign of life", () => {

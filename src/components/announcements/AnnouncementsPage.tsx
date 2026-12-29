@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 
 import { Cloud, Megaphone, Rocket, UsersRound } from "lucide-react";
 import type { CloudOffer } from "../../../electron/cloud-home.mjs";
 import { itemSeen, rememberNoticeSeen, withDownloadedUpdate, type HistoryAction, type HistoryItem, type HistoryMark, type HistoryModal } from "@/lib/announcement-history";
+import { offerTrialDays } from "@/lib/cloud-plan";
 import { appVersion, desktopAppVersion } from "@/lib/app-links";
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
-import { EARLIER_WHATS_NEW_NOTICE } from "@/lib/notices";
+import { CLOUD_INTRO, EARLIER_WHATS_NEW_NOTICE } from "@/lib/notices";
 import { activeLocale, t } from "@/lib/i18n";
 import { reportTeams, teamsAction } from "@/lib/teams-whats-new";
 import { installUpdate, useUpdaterState } from "@/lib/updater";
@@ -54,8 +55,8 @@ function Mark({ item }: { item: NoticeItem }) {
 }
 
 /** One announcement: its date, mark, title and line or two, and its own buttons; a popup's row opens the popup again. */
-function Row({ item, locale, onModal, canReopen, to }: {
-  item: NoticeItem; locale: string; onModal: (modal: HistoryModal) => void; canReopen: (modal: HistoryModal) => boolean; to: AnnouncementRun;
+function Row({ item, locale, onModal, canReopen, to, cloudTrial }: {
+  item: NoticeItem; locale: string; onModal: (modal: HistoryModal) => void; canReopen: (modal: HistoryModal) => boolean; to: AnnouncementRun; cloudTrial: boolean;
 }) {
   const title = item.source === "built-in" ? t(item.entry.title) : localized(item.card.title, locale);
   const body = item.source === "built-in" ? t(item.entry.body) : localized(item.card.body, locale);
@@ -78,7 +79,7 @@ function Row({ item, locale, onModal, canReopen, to }: {
   if (item.source === "built-in" && item.ended) buttons = <span data-announcement-ended className={CHIP}>{t("announcements.ended")}</span>;
   else if (item.source === "built-in" && "buttons" in item.entry.open) {
     buttons = item.entry.open.buttons.map((button, index) => <button key={button.label} type="button" className={index === 0 ? PRIMARY_BUTTON : QUIET_BUTTON}
-      onClick={() => run(button.action, to)}>{t(button.label)}</button>);
+      onClick={() => run(button.action, to)}>{t(cloudTrial && button.trialLabel ? button.trialLabel : button.label)}</button>);
   } else if (item.source === "feed") {
     buttons = [item.card.primary, item.card.secondary].flatMap((button, index) => button ? [<button key={index} type="button" className={index === 0 ? PRIMARY_BUTTON : QUIET_BUTTON}
       onClick={() => run(button.action, to)}>{localized(button.label, locale)}</button>] : []);
@@ -92,10 +93,11 @@ function Row({ item, locale, onModal, canReopen, to }: {
   </li>;
 }
 
-/** The list itself, as the page draws it: newest first. */
-export function AnnouncementList({ items, locale = activeLocale(), onModal, canReopen = () => true, to, release = { installed: appVersion(), updater: null }, onRestart = () => {} }: {
+/** The list itself, as the page draws it: newest first. `cloudTrial`: the Admin's offer gives a Cloud plan for one person a free
+ * trial; unknown counts as none. */
+export function AnnouncementList({ items, locale = activeLocale(), onModal, canReopen = () => true, to, release = { installed: appVersion(), updater: null }, onRestart = () => {}, cloudTrial = false }: {
   items: readonly HistoryItem[]; locale?: string; onModal: (modal: HistoryModal) => void; canReopen?: (modal: HistoryModal) => boolean; to: AnnouncementRun;
-  release?: ReleaseContext; onRestart?: () => void;
+  release?: ReleaseContext; onRestart?: () => void; cloudTrial?: boolean;
 }) {
   if (!items.length) {
     return <section aria-label={t("announcements.empty")} className="px-6 py-16 text-center">
@@ -106,22 +108,27 @@ export function AnnouncementList({ items, locale = activeLocale(), onModal, canR
   return <ul aria-label={t("announcements.title")} className="flex flex-col divide-y divide-hairline/40 rounded-2xl border border-hairline/50 bg-card/40">
     {items.map(item => item.source === "release"
       ? <ReleaseRow key={`${item.source}:${item.id}`} item={item} date={dateText(item.at, locale)} context={release} onRestart={onRestart} />
-      : <Row key={`${item.source}:${item.id}`} item={item} locale={locale} onModal={onModal} canReopen={canReopen} to={to} />)}
+      : <Row key={`${item.source}:${item.id}`} item={item} locale={locale} onModal={onModal} canReopen={canReopen} to={to} cloudTrial={cloudTrial} />)}
   </ul>;
+}
+
+/** The Admin's offer for this desktop's Cloud account, read only while a listed row needs it; undefined until it is read. */
+function usePageOffer(found: Announcements, needed: boolean): CloudOffer | null | undefined {
+  const bridge = found.cloudBridge ? window.ogb?.cloudAccount : undefined;
+  const [offer, setOffer] = useState<CloudOffer | null | undefined>(undefined);
+  useEffect(() => {
+    if (!needed || !bridge?.offer) return;
+    let active = true;
+    void bridge.offer().then(next => { if (active) setOffer(next); }, () => { if (active) setOffer(null); });
+    return () => { active = false; };
+  }, [needed, bridge]);
+  return bridge?.offer ? offer : null;
 }
 
 /** The earlier What's new needs this desktop's Cloud account and the Admin's offer to say anything; null when it has nothing
  * for this account. */
-function useWhatsNewView(found: Announcements, listed: boolean): WhatsNewView | null {
-  const bridge = found.cloudBridge ? window.ogb?.cloudAccount : undefined;
-  const [offer, setOffer] = useState<CloudOffer | null | undefined>(undefined);
-  useEffect(() => {
-    if (!listed || !bridge?.offer) return;
-    let active = true;
-    void bridge.offer().then(next => { if (active) setOffer(next); }, () => { if (active) setOffer(null); });
-    return () => { active = false; };
-  }, [listed, bridge]);
-  const view = listed && bridge?.offer ? whatsNewView(found.account, offer) : "none";
+function whatsNewFor(found: Announcements, listed: boolean, offer: CloudOffer | null | undefined): WhatsNewView | null {
+  const view = listed && found.cloudBridge && window.ogb?.cloudAccount?.offer ? whatsNewView(found.account, offer) : "none";
   return typeof view === "object" ? view : null;
 }
 
@@ -158,7 +165,9 @@ export function AnnouncementsPage() {
   const updater = useUpdaterState();
   const [openedAt] = useState(Date.now);
   const items = withDownloadedUpdate(found.items, downloadedUpdate(updater, openedAt), found.branded, openedAt);
-  const whatsNew = useWhatsNewView(found, found.items.some(item => item.source === "built-in" && "modal" in item.entry.open && item.entry.open.modal === "whats-new"));
+  const whatsNewListed = found.items.some(item => item.source === "built-in" && "modal" in item.entry.open && item.entry.open.modal === "whats-new");
+  const offer = usePageOffer(found, whatsNewListed || found.items.some(item => item.source === "built-in" && item.id === CLOUD_INTRO));
+  const whatsNew = whatsNewFor(found, whatsNewListed, offer);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => { if (found.unread) found.markRead(); }, [found.unread]);
   const to: AnnouncementRun = {
@@ -175,7 +184,7 @@ export function AnnouncementsPage() {
       <div className="min-h-0 flex-1 overflow-y-auto" data-announcements={items.length}>
         <div className={cn("mx-auto w-full max-w-2xl p-4 sm:p-6")}>
           <AnnouncementList items={items} onModal={setOpen} canReopen={modal => modal !== "whats-new" || whatsNew !== null} to={to}
-            release={{ installed: desktopAppVersion(), updater }} onRestart={() => void installUpdate().catch(() => undefined)} />
+            release={{ installed: desktopAppVersion(), updater }} onRestart={() => void installUpdate().catch(() => undefined)} cloudTrial={offerTrialDays(offer) !== null} />
         </div>
       </div>
       {open && <Replay modal={open} found={found} whatsNew={whatsNew} onClose={() => setOpen(null)} />}

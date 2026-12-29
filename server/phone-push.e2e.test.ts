@@ -50,6 +50,7 @@ async function boot(env: Record<string, string>, features: Record<string, boolea
   const child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
       ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home,
@@ -188,6 +189,7 @@ describe("phone push on by default, with phones paired", () => {
     await expect.poll(() => sends().length, { timeout: 15_000 }).toBe(2);
     expect(sends()[1]!.body).toMatchObject({ token: FCM_B, collapseId: `openmaus.${question.notification.threadId}.${question.seq}`, notification: { kind: "question", title: "Sage has a question" } });
     await api(on, "POST", `/api/bots/${sage.id}/interrupt`, {}).catch(() => undefined);
+    expect((await api(on, "DELETE", `/api/bots/${sage.id}`)).status).toBe(200);
 
     expect((await api(on, "POST", "/api/auth/logout", {}, phoneB.token)).status).toBe(200);
     await expect.poll(() => stub.pushes.at(-1), { timeout: 10_000 }).toEqual({ path: "/v1/installations/self/push/unregister", body: { v: 1, platform: "fcm", token: FCM_B } });

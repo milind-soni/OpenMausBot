@@ -1,0 +1,542 @@
+[
+  {
+    "page": "appearance",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "appearance",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 1440,
+    "skin": "daylight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 1440,
+    "skin": "midnight",
+    "touch": false,
+    "documentWidth": 1440,
+    "paneWidth": 698,
+    "paneScrollWidth": 698,
+    "smallTouchControls": []
+  },
+  {
+    "page": "appearance",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "appearance",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 390,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 390,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 390,
+    "paneWidth": 388,
+    "paneScrollWidth": 388,
+    "smallTouchControls": []
+  },
+  {
+    "page": "appearance",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "appearance",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "app",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "features",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "ai",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "devices",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "usage",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "transfer",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "people",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 320,
+    "skin": "daylight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  },
+  {
+    "page": "privacy",
+    "width": 320,
+    "skin": "midnight",
+    "touch": true,
+    "documentWidth": 320,
+    "paneWidth": 318,
+    "paneScrollWidth": 318,
+    "smallTouchControls": []
+  }
+]
