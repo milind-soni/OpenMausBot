@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, openSync, readSync, appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -476,4 +476,65 @@ it.skipIf(platform === "win32")("waits for queued capture on Mac shortcut releas
   close.flush.mock.calls[0][0]();
   expect(close).toHaveBeenCalledOnce();
   expect(existsSync(session.finish)).toBe(true);
+});
+
+it("rejects a stalled flush and ignores its late acknowledgment", async () => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = Object.assign(vi.fn(), { flush: vi.fn() });
+  await start(sink, { input: () => close });
+  const { proc } = fixture.launches.at(-1);
+  proc.stdin.end = vi.fn();
+  proc.stdout.emit("data", '{"pcmReady":true}\n');
+  vi.useFakeTimers();
+  try {
+    finishSpeech(sink);
+    vi.runOnlyPendingTimers();
+    close.flush.mock.calls[0][0]();
+    expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-missing" });
+    expect(proc.stdin.end).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
+it.skipIf(platform === "win32")("drains a full Mac FIFO in order before publishing finish", async () => {
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = Object.assign(vi.fn(), { flow: vi.fn(), flush: done => done() });
+  const input = vi.fn(() => close);
+  let reader;
+  await start(sink, { input }, session => {
+    reader = openSync(session.args[session.args.indexOf("--lifeline-file") + 1], constants.O_RDONLY | constants.O_NONBLOCK);
+    emit(session, { pcmReady: true });
+  });
+  const session = fixture.launches.at(-1);
+  try {
+    const [send] = input.mock.calls[0];
+    const frames = [];
+    for (let i = 0; i < 512 && !close.flow.mock.calls.length; i++) {
+      frames.push(Buffer.alloc(4096, i % 256));
+      send(frames.at(-1));
+    }
+    expect(close.flow).toHaveBeenCalledWith("pause");
+    finishSpeech(sink);
+    expect(existsSync(session.finish)).toBe(false);
+    const expected = Buffer.concat(frames);
+    const received = Buffer.alloc(expected.length);
+    let offset = 0;
+    await vi.waitFor(() => {
+      while (offset < received.length) {
+        try {
+          const n = readSync(reader, received, offset, received.length - offset);
+          if (!n) break;
+          offset += n;
+        } catch (error) {
+          if (error.code !== "EAGAIN") throw error;
+          break;
+        }
+      }
+      expect(offset).toBe(expected.length);
+      expect(existsSync(session.finish)).toBe(true);
+    }, { interval: 5 });
+    expect(received.equals(expected)).toBe(true);
+    expect(sink.end).not.toHaveBeenCalled();
+  } finally { closeSync(reader); }
 });

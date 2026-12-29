@@ -13,8 +13,8 @@ import {
   unwatchFile,
   watchFile,
   writeFileSync,
-  writeSync,
 } from "node:fs";
+import { Socket } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app } from "electron";
@@ -86,12 +86,13 @@ function speechTarget(target) {
 
 // Begin only after the helper has authorized recognition and can consume PCM.
 // A late port message must never reach another session, even if its file descriptor was reused.
-function selectedInput(session, input, write) {
+function selectedInput(session, input, getStream, { waitForWrites = false } = {}) {
   if (typeof input !== "function") return;
-  let closed = false, close;
+  let closed = false, close, deadline;
   session.closeInput = () => {
     if (closed) return;
     closed = true;
+    clearTimeout(deadline);
     close?.();
   };
   const lost = reason => {
@@ -99,7 +100,11 @@ function selectedInput(session, input, write) {
     stopSpeech(session.owner);
     session.target.end({ code: 1, reason: reason === "microphone-denied" ? reason : "microphone-missing" });
   };
-  let finishing = false;
+  let finishing = false, paused = false, pending = 0, onDrained;
+  const written = error => {
+    if (error) return lost();
+    if (--pending === 0) onDrained?.();
+  };
   session.finishInput = () => {
     if (closed || finishing) return;
     finishing = true;
@@ -110,10 +115,16 @@ function selectedInput(session, input, write) {
         session.closeInput();
       } catch { lost(); }
     };
-    if (!close?.flush) return complete();
-    try { close.flush(complete); } catch { lost(); }
+    const flushed = () => {
+      if (closed || child !== session) return;
+      if (pending) onDrained = complete;
+      else complete();
+    };
+    deadline = setTimeout(lost, 3000);
+    if (!close?.flush) return flushed();
+    try { close.flush(flushed); } catch { lost(); }
   };
-  session.flow = command => {
+  const flow = command => {
     if (!closed && !finishing && child === session) close?.flow?.(command);
   };
   session.ready = () => {
@@ -122,7 +133,16 @@ function selectedInput(session, input, write) {
       close = input(bytes => {
         if (closed || child !== session) return;
         try {
-          if (!write(bytes)) lost();
+          const stream = getStream(lost);
+          if (waitForWrites) pending++;
+          if (!stream.write(bytes, waitForWrites ? written : undefined) && !paused) {
+            paused = true;
+            flow("pause");
+            stream.once("drain", () => {
+              paused = false;
+              flow("resume");
+            });
+          }
         } catch { lost(); }
       }, lost);
     } catch { lost(); }
@@ -241,19 +261,7 @@ function startWindowsSpeech(sink, endpointMs, language, input) {
   }
   speechSession.proc = proc;
   speechSession.stop = () => proc.kill();
-  let paused = false;
-  selectedInput(speechSession, input, bytes => {
-    // A false return means the stream accepted this chunk but needs time to drain.
-    if (!proc.stdin.write(bytes) && !paused) {
-      paused = true;
-      speechSession.flow("pause");
-      proc.stdin.once("drain", () => {
-        paused = false;
-        speechSession.flow("resume");
-      });
-    }
-    return true;
-  });
+  selectedInput(speechSession, input, () => proc.stdin);
   speechSession.finish = () => {
     if (!input) proc.stdin.write("finish\n");
     else if (!proc.stdin.writableEnded) proc.stdin.end();
@@ -396,7 +404,16 @@ export function startSpeech(target, options = {}) {
     turn: turnPath ? (turn) => writeFileSync(turnPath, turnState(turn)) : null,
     owner: sink.owner, target: sink,
   };
-  selectedInput(speechSession, options?.input, bytes => writeSync(lifeline, bytes) === bytes.length);
+  let pipe;
+  selectedInput(speechSession, options?.input, lost => {
+    if (!pipe) {
+      // The FIFO doubles as the helper lifeline. Keep it open after the final PCM write.
+      pipe = new Socket({ fd: lifeline, readable: false, writable: true });
+      lifeline = undefined;
+      pipe.on("error", lost);
+    }
+    return pipe;
+  }, { waitForWrites: true });
   child = speechSession;
   const forgetWindow = sink.whenGone(() => stopSpeech(sink.owner));
   let buf = "";
@@ -424,6 +441,7 @@ export function startSpeech(target, options = {}) {
     if (cleaned) return;
     cleaned = true;
     speechSession.closeInput?.();
+    pipe?.destroy();
     if (lifeline !== undefined) closeSync(lifeline);
     forgetWindow();
     unwatchFile(outputPath, drain);
