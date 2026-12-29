@@ -129,11 +129,15 @@ export interface CloudSendPageBridge extends CloudCopyBridge {
   /** The bots of this computer's a person can choose to move, asked on either page. */
   botChoices?(): Promise<{ bots: Array<{ id: string; name: string }> }>;
   /** Moves these bots to My Cloud; the others stay here and go on working. `options`: what the move step chose to lend,
-   * the working folders (on unless false) and commands (main asks its own dialog first). */
-  moveBots?(ids: string[], options?: { folder?: boolean; commands?: boolean }): Promise<BotMoveState>;
+   * the working folders (on unless false) and commands (main asks its own dialog first). `code`: the step said that the
+   * code in their folders goes along; without it that stays. */
+  moveBots?(ids: string[], options?: { folder?: boolean; commands?: boolean; code?: boolean }): Promise<BotMoveState>;
   /** On this computer's page: what moving these bots changes for them, before the person presses Move; null when it
    * can't be read. */
   moveChanges?(ids: string[]): Promise<{ facts: import("../shared/move-changes.ts").MoveFacts; lending: Omit<import("../shared/move-changes.ts").MoveLending, "together"> } | null>;
+  /** Whether the code in their working folders goes along: how many of them it does for, and the lines that say so. It can
+   * take a while; null when it can't be read. */
+  moveCode?(ids: string[]): Promise<{ goes: number; lines: string[] } | null>;
   /** Moves everything to My Cloud: this computer's one-time move. */
   moveEverything?(): Promise<BotMoveState>;
   botMoveRetry?(): Promise<BotMoveView | null>;

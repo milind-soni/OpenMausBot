@@ -630,3 +630,54 @@ test("code that fails each time it is carried stops the choice, and is named as 
   w.move.start(bots(2).slice(1));
   assert.equal(w.move.moving().includes("b1"), true);
 });
+
+const AHEAD = "~/code/app stays where it is: My Cloud has commits on main that it doesn't.";
+for (const [why, params] of [["ahead", { branch: "main" }], ["noRoom", {}]]) {
+  test(`${why}: code My Cloud turns away after the person's yes is known at the next step, and the bot goes without it`, async () => {
+    const there = { git: "ok", tip: "abc", roots: ["r"] };
+    const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(200, { there }) : what.endsWith("/look") ? reply(200, { goes: false, why, params }) : null));
+    w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+    await settle(w);
+    assert.equal(w.move.view().phase, "failed");
+    assert.match(w.move.view().codeError, /^Bot 0 didn't move, because its code can't go along any more\. ~\/code\/app stays/u);
+    assert.deepEqual(w.move.codeThere("b0"), there);
+    assert.deepEqual(w.move.moving(), [], "it can be chosen again");
+    w.move.start(bots(1));
+    assert.deepEqual(w.move.moving(), ["b0"]);
+    await settle(w);
+    assert.deepEqual(w.journal.moves.map((move) => move.phase), ["done"], "the choice that stopped is over");
+    assert.equal(w.move.codeThere("b0"), null);
+    assert.equal(steps.filter((step) => step.endsWith("/look")).length, 1);
+  });
+}
+
+test("a choice of several stops with all that can't go known, not one a try, and goes then without that code", async () => {
+  const there = { tip: "abc" };
+  const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(200, { there }) : /b[02]\/code\/look/u.test(what) ? reply(200, { goes: false, why: "ahead", params: { branch: "main" } }) : null));
+  w.move.start(bots(4), null, { code: { b0: "~/code/app", b1: "~/code/b", b2: "~/code/c" } });
+  await settle(w);
+  assert.ok(w.move.view().codeError.includes(AHEAD), w.move.view().codeError);
+  assert.deepEqual(["b0", "b1", "b2", "b3"].map((id) => w.move.codeThere(id)), [there, null, there, null]);
+  assert.equal(w.passes.length, 0, "nothing was copied");
+  // Without one of them, the choice that stopped keeps the rest.
+  w.move.start(bots(4).filter((bot) => bot.id !== "b2"), null, { code: { b1: "~/code/b" } });
+  await settle(w);
+  assert.deepEqual(w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]), [["copy", true, ["b2"]], ["done", false, ["b0", "b1", "b3"]]]);
+  assert.deepEqual(steps.filter((step) => step.endsWith("/place")), ["POST b1/code/place"]);
+  assert.deepEqual(w.move.codeThere("b2"), there);
+});
+
+test("a choice whose code brings My Cloud down each time stops after five tries, and can be chosen again without it", async () => {
+  const steps = [], w = withCode(steps, (what) => (what.endsWith("/stage") ? reply(502) : null));
+  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  await settle(w);
+  for (let tries = 0; tries < 12; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
+  assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 5);
+  assert.equal(w.holds.size, 0);
+  assert.equal(w.move.view().phase, "failed");
+  assert.deepEqual(w.move.codeStuck("b0"), { why: "failed", params: {} });
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(w.journal.moves.at(-1).phase, "done");
+  assert.equal(w.move.codeStuck("b0"), null);
+});

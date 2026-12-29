@@ -424,6 +424,34 @@ it("code that can't go any more after the yes stops the move with nothing change
   await tidy(bot);
 }, hostTimeout(240_000));
 
+it("code the server has gone on with since the yes stops the move, and the bot goes the next time without it; another project there goes", async () => {
+  const { bot } = await working("Ahead");
+  await moveTo(bot, garageKey);
+  await moveTo(bot, "computer");
+  const there = join(projectsOn(garage.dataDir, bot), "ahead"), mine = (await botOn(fx.local, bot.id))!.cwd!;
+  expect((await main.page("place-move:facts", bot.id, garageKey)).code.goes).toBe(true);
+  put(there, "later.txt", "later\n");
+  const tip = commit(there, "later"), before = digest(mine);
+  await main.page("place-move:start", bot.id, garageKey);
+  await settled(bot.id, ["done", "failed", "refused"]);
+  const stays = `${named(mine)} stays where it is: Garage server has commits on main that it doesn't.`;
+  expect(view(bot.id)).toMatchObject({ state: "refused", code: "code", error: `Ahead didn't move, because its code can't go along any more. ${stays} To move Ahead without it, start the move again.` });
+  await main.page("place-move:cancel", bot.id);
+  await expect.poll(() => view(bot.id), { timeout: 30_000, interval: 25 }).toBeNull();
+  expect((await moveTo(bot, garageKey)).code).toEqual({ goes: false, lines: [stays] });
+  expect(await where(bot.id)).toBe("garage");
+  expect([digest(mine), run(there, "rev-parse", "HEAD").trim()]).toEqual([before, tip]);
+  await moveTo(bot, "computer");
+
+  const other = repository(join(fx.root, "projects", "elsewhere"));
+  run(other, "commit", "-q", "--amend", "-m", "another beginning");
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { cwd: other })).status).toBe(200);
+  expect((await moveTo(bot, garageKey)).code?.goes).toBe(true);
+  expect(run(join(projectsOn(garage.dataDir, bot), "elsewhere"), "log", "-1", "--format=%s").trim()).toBe("another beginning");
+  expect(run(there, "rev-parse", "HEAD").trim()).toBe(tip);
+  await tidy(bot);
+}, hostTimeout(240_000));
+
 it("code that fails each time it is carried stops the move, which then says the code stays, and the bot goes without it", async () => {
   const { bot, src } = await working("Stubborn"), before = digest(src);
   // Where its code would arrive there is something no move can write into.

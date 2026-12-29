@@ -29,6 +29,8 @@ export function moveChangeText(line: MoveChangeLine, facts: Pick<MoveFacts, "fol
     }
     case "code":
       return line.text;
+    case "reading":
+      return t("cloudSend.changes.readingCode");
     case "engine":
       return t("cloudSend.changes.engine", { engine: line.engine });
     case "commands":

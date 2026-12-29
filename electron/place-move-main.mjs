@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
-import { codeLines, codeThere, lookAtCode, takesCode } from "./move-code.mjs";
+import { codeLines, codeThere, lookAtCode, lookUntil, takesCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
 import { openServerSession, serverRequests } from "./own-home-main.mjs";
 import { bothSignals, createPlaceMove } from "./place-move.mjs";
@@ -305,7 +305,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       const [there, here] = await Promise.all([target, source].map((side) => side.call("GET", ENVIRONMENT, undefined, { timeoutMs: ASK_MS })));
       if (!takesCode(there.body)) return said({ goes: false, why: "update" });
       if (!takesCode(here.body)) return said({ goes: false, why: "update" }, names.from);
-      const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target) });
+      const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target), until: lookUntil() });
       const stuck = look?.goes ? moves.codeStuck(bot.id, going.place.key) : null;
       return look && said(stuck ? { goes: false, ...stuck } : look);
     } catch (error) {

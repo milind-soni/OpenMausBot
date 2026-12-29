@@ -210,7 +210,7 @@ export function createTeamMove(deps) {
         else if (move.phase === "final") move = await final(io, move);
         else if (move.phase === "check") move = await check(io, move);
         else if (move.phase === "switch") move = await switchOver(io, move);
-        if (move?.retryAt > now()) break;
+        if (move?.stopped || move?.retryAt > now()) break;
       }
     } finally { await io.close().catch(() => {}); }
   }

@@ -169,7 +169,10 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         const carried = new Set(list(listed.body?.items).filter((item) => item?.kind === "bot").map((item) => item.id));
         const bots = list(current().bots).filter((bot) => carried.has(bot.id));
         if (!bots.length) throw Object.assign(new Error("These bots have nothing to move yet."), { final: true });
-        for (const project of code(bots.map((bot) => bot.id))) await project.prepare();
+        // Each is looked at before the choice stops for one: the next step then knows of all that can't go.
+        let stays = null;
+        for (const project of code(bots.map((bot) => bot.id))) await project.prepare().catch((error) => { if (!error?.refused) throw error; stays ??= error; });
+        if (stays) { note(move.bot.id, { codeError: stays.message }); throw stays; }
         return { bots };
       },
       team: {
@@ -231,6 +234,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
   const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && !move.teamDone,
     ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
+  /** What the last move this bot was in keeps of its code. */
+  const projectOf = (botId) => moves().filter((move) => list(move.bots).some((bot) => bot.id === botId)).at(-1)?.projects?.[botId];
+
   return {
     kick: () => engine.kick().finally(lendWaiting),
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
@@ -241,6 +247,13 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const moving = new Set(moves().filter((move) => move.phase !== "done" && !move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id)));
       const fresh = bots.filter((bot) => !moving.has(bot.id));
       if (!fresh.length) return null;
+      // An earlier choice that stopped lets go of the bots that start again.
+      const going = new Set(fresh.map((bot) => bot.id)), kept = parseTeamMoves(journal.read());
+      journal.write({ ...kept, moves: kept.moves.flatMap((move) => {
+        if (!move.stopped) return [move];
+        const left = list(move.bots).filter((bot) => !going.has(bot.id));
+        return left.length === list(move.bots).length ? [move] : left.length ? [{ ...move, bots: left }] : [];
+      }) });
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
         ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
@@ -259,9 +272,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       return engine.retry();
     },
     /** Why this bot's code could not be carried to My Cloud the last time it was to go there, until it goes there. */
-    codeStuck: (botId) => stuckCode(moves().filter((move) => list(move.bots).some((bot) => bot.id === botId)).at(-1)?.projects?.[botId]),
-    /** The bots on their way now, by id. */
-    moving: () => moves().filter((move) => move.phase !== "done").flatMap((move) => list(move.bots).map((bot) => bot.id)),
+    codeStuck: (botId) => stuckCode(projectOf(botId)),
+    /** What My Cloud said of itself when this bot's code last could not go there; null once the bot went. */
+    codeThere: (botId) => projectOf(botId)?.there ?? null,
+    /** The bots on their way now, by id: not those of a choice that stopped, which can be chosen again. */
+    moving: () => moves().filter((move) => move.phase !== "done" && !move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id)),
     /** Everything is moving now instead: a choice still on its way stops, and its bots go on here until that move takes them.
      * One at its switch is past the point of no return (My Cloud has switched its automations on), so it finishes: let go
      * here, its bots would run in both places. */

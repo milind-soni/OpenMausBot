@@ -566,8 +566,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
             await place();
           });
         } catch (error) {
-          if (!error?.own) throw error;
-          if (!error.gone && !stuckCode(moveOf(botId)?.project)) continue;
+          const stuck = stuckCode(moveOf(botId)?.project);
+          if (!error?.own && !stuck) throw error;
+          if (!error.gone && !stuck) continue;
           log(`place move: ${move.bot.name}'s code could not be placed here, and stays on ${origin.name}`);
           return note(botId, { placed: { how: "stayed" } });
         }

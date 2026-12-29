@@ -4,8 +4,9 @@
 //
 // The code goes only when the step the person confirmed said so (`project` in the move's journal entry, with the name
 // both ends know this carrying by). Once agreed it is never left behind quietly: a move whose code can't go any more
-// stops, and says why. One whose carrying fails by itself, and not for want of an answer, is tried TRIES times and then
-// stops too; the step says from then on that the code stays, so the bot can go without it. The parts pass through this app's memory only, so a move this computer carries for two others
+// stops, and says why. One whose carrying fails by itself is tried TRIES times and then stops too, and one that both ends
+// keep breaking off after they answered is tried QUIET_TRIES times; the step says from then on that the code stays, so the
+// bot can go without it. The parts pass through this app's memory only, so a move this computer carries for two others
 // leaves none here.
 import { randomUUID } from "node:crypto";
 
@@ -17,8 +18,12 @@ import nativeText from "./native-text.cjs";
 const PART_BYTES = 8 * 1024 * 1024;
 const POLL_MS = 1_000;
 const PATIENCE_MS = 30 * 60_000;
+/** The most a step reads projects for while the person waits. */
+const LOOK_MS = 2 * 60_000;
 const ROUNDS = 3;
 const TRIES = 2;
+const QUIET_TRIES = 5;
+const ENVIRONMENT = "/.well-known/openmausbot/environment";
 const nap = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/gu, " ").slice(0, 300) : null);
 const params = (value) => Object.fromEntries(Object.entries(Object(value)).filter(([, said]) => typeof said === "string").map(([name, said]) => [name, said.slice(0, 200)]));
@@ -35,7 +40,8 @@ const REASONS = Object.freeze({
 export const takesCode = (described) => Number(described?.capabilities?.botCode) >= 1;
 
 /** What the step says of code that goes: that it does, and what its older commits hold that would otherwise stay behind. */
-export const codeLines = (look, names, t = nativeText.englishText.t) => [codeLine(look, names, t), ...(look.goes && look.history ? [t("native.moveCode.history", { folder: names.folder, file: look.history })] : [])];
+export const codeLines = (look, names, t = nativeText.englishText.t) => [codeLine(look, names, t),
+  ...(look.goes && look.history ? [t("native.moveCode.history", { folder: names.folder, file: look.history })] : look.goes && look.unchecked ? [t("native.moveCode.unchecked", { folder: names.folder })] : [])];
 
 /**
  * What the step says of the code, in one line. `names`: how the page calls the folder and both places; a place is null
@@ -51,12 +57,12 @@ export function codeLine(look, { folder, from, place }, t = nativeText.englishTe
 }
 
 /** One answer that can take minutes: 202 until it is ready, asked for again under the same name. */
-async function answered(call, route, body, { sleep, now = Date.now }) {
-  const asked = { v: 1, ask: randomUUID(), ...body }, until = now() + PATIENCE_MS;
+async function answered(call, route, body, { sleep, until = Date.now() + PATIENCE_MS }) {
+  const asked = { v: 1, ask: randomUUID(), ...body };
   for (;;) {
     const said = await call("POST", route, asked, { timeoutMs: 60_000 });
     if (said.status !== 202) return said;
-    if (now() > until) throw own(new Error("The project's code took too long to read."));
+    if (Date.now() > until) throw own(new Error("The project's code took too long to read."));
     await sleep(POLL_MS);
   }
 }
@@ -71,15 +77,15 @@ function failed(said) {
 
 /**
  * Whether the bot's code can go from `source` to a place that says `there` of itself, and if not why; null when the bot
- * works in no folder.
- * @param {{ botId: string, source: Pick<CodeSource, "call">, there: unknown, sleep?(ms: number): Promise<void> }} input
+ * works in no folder. `until`: when the one who asks stops waiting.
+ * @param {{ botId: string, source: Pick<CodeSource, "call">, there: unknown, until?: number, sleep?(ms: number): Promise<void> }} input
  */
-export async function lookAtCode({ botId, source, there, sleep = nap }) {
-  const said = await answered(source.call, `/api/bot-moves/${botId}/code/look`, { there }, { sleep });
+export async function lookAtCode({ botId, source, there, until, sleep = nap }) {
+  const said = await answered(source.call, `/api/bot-moves/${botId}/code/look`, { there }, { sleep, ...(until ? { until } : {}) });
   if (!said.ok && silent(said.status)) throw failed(said);
   if (!said.ok) return { goes: false, why: "unread", params: {} };
   if (said.body?.goes === null) return null;
-  return said.body?.goes === true ? { goes: true, ...(typeof said.body.history === "string" ? { history: said.body.history.slice(0, 200) } : {}) } : { goes: false, why: String(said.body?.why ?? "unread"), params: params(said.body?.params) };
+  return said.body?.goes === true ? { goes: true, ...(typeof said.body.history === "string" ? { history: said.body.history.slice(0, 200) } : said.body.unchecked === true ? { unchecked: true } : {}) } : { goes: false, why: String(said.body?.why ?? "unread"), params: params(said.body?.params) };
 }
 
 /** What the place with this session says of itself, for a project that would go there. */
@@ -91,23 +97,28 @@ export async function codeThere(botId, target) {
   return said.body.there;
 }
 
+/** When a step that asks now stops waiting for what it says of the code. */
+export const lookUntil = () => Date.now() + LOOK_MS;
+
 /** My Cloud before a move opens a session there: a Linux computer of ours with a Git that will do. Each session costs one
- * of the Admin's codes, so the step asks nothing more, and the move itself looks before it copies anything. */
-const CLOUD = Object.freeze({ git: "ok", ignoresCase: false, pathRoom: 3_900, freeBytes: null, tip: null, branch: null });
+ * of the Admin's codes, so the step asks nothing more, and the move itself looks before it copies anything. Once it did and
+ * the code could not go, the step knows better: what My Cloud said of itself then. */
+const CLOUD = Object.freeze({ git: "ok", ignoresCase: false, pathRoom: 3_900, freeBytes: null, tip: null, branch: null, roots: [] });
 /** A choice of more bots with a folder than this is not read one by one while the person waits: their code stays. */
 const READ_AT_MOST = 10;
 
 /**
  * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, and the folder of each bot
  * whose code goes, by its id. `described`: My Cloud's own description; null when it did not answer in time. `stuck(id)`:
- * why a bot's code could not be carried there just now.
- * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, t?(key: string, params?: Record<string, string | number>): string }} input
+ * why a bot's code could not be carried there just now. `there(id)`: what My Cloud said of itself when that code last could
+ * not go there.
+ * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, there?(id: string): unknown, t?(key: string, params?: Record<string, string | number>): string }} input
  */
-export async function codeForCloud({ bots, source, described, name, stuck = () => null, t = nativeText.englishText.t }) {
-  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [];
+export async function codeForCloud({ bots, source, described, name, stuck = () => null, there = () => null, t = nativeText.englishText.t }) {
+  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], until = lookUntil();
   if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [] };
   for (const { id, folder } of working) {
-    const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: CLOUD }).catch(() => ({ goes: false, why: "unread" }));
+    const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: there(id) ?? CLOUD, until }).catch(() => ({ goes: false, why: "unread" }));
     const names = { folder, from: null, place: name }, kept = look?.goes ? stuck(id) : null;
     if (look?.goes && !kept) { goes[id] = folder; history.push(...codeLines(look, names, t).slice(1)); }
     else if (look) stays.push(codeLine(kept ? { goes: false, ...kept } : look, names, t));
@@ -116,8 +127,9 @@ export async function codeForCloud({ bots, source, described, name, stuck = () =
   return { goes, lines: [...(folders.length ? [codeLine({ goes: true }, { folder: folders.join(", "), from: null, place: name }, t)] : []), ...history, ...stays] };
 }
 
-/** What a move's journal keeps of the tries that failed: how many, and the last one's why. */
-export const stuckCode = (project) => (Number(project?.failures) >= TRIES ? { why: String(project.why ?? "failed"), params: params(project.params) } : null);
+/** What a move's journal keeps of the tries that failed: how many, by themselves (`failures`, and the last one's why) or
+ * for want of an answer from places that had answered (`quiet`). */
+export const stuckCode = (project) => (Number(project?.failures) >= TRIES || Number(project?.quiet) >= QUIET_TRIES ? { why: String(project.why ?? "failed"), params: params(project.params) } : null);
 
 /**
  * One bot's code on one move. `source` and `target` answer that end's session, proved for this run. `refuse(look)`: the
@@ -127,32 +139,43 @@ export const stuckCode = (project) => (Number(project?.failures) >= TRIES ? { wh
  */
 export function createCodeCarrier({ botId, id, source, target, refuse, kept, sleep = nap, log = () => {} }) {
   const route = `/api/bot-moves/${botId}/code`;
-  const thereOf = (to) => codeThere(botId, to).catch((error) => { throw error?.stays ? refuse(error.stays) : error; });
+  const refused = (look) => Object.assign(refuse(look), { refused: true });
+  const thereOf = (to) => codeThere(botId, to).catch((error) => { throw error?.stays ? refused(error.stays) : error; });
   const stays = (look) => Object.assign(refuse(look), { own: true, look });
-  /** One step past the look: each failure of its own is written down, so that it does not go on failing for good. */
-  const counted = (work) => async () => {
-    try { return await work(); }
-    catch (error) {
-      if (error?.own) {
-        log(`move code: ${error.message}`);
-        kept.write({ failures: (Number(kept.read()?.failures) || 0) + 1, why: error.look?.why ?? "failed", params: error.look?.params ?? {} });
-      }
+  /** One step, with each end it needs asked first whether it is there at all. A failure of its own is written down, and so
+   * is an answer that did not come from an end that was there a moment before: it may be what is asked of it that breaks it.
+   * Neither goes on failing for good. */
+  const counted = (ends, work, restart = {}) => async () => {
+    let up = false;
+    try {
+      const sides = await Promise.all(ends.map((end) => end()));
+      for (const side of sides) { const said = await side.call("GET", ENVIRONMENT, undefined, { timeoutMs: 60_000 }); if (silent(said.status)) throw Object.assign(failed(said), restart); }
+      up = true;
+      return await work(...sides);
+    } catch (error) {
+      const add = (name, more) => { log(`move code: ${error.message}`); kept.write({ [name]: (Number(kept.read()?.[name]) || 0) + 1, ...more }); };
+      if (error?.own) add("failures", { why: error.look?.why ?? "failed", params: error.look?.params ?? {} });
+      else if (up && !error?.refused && !error?.cancelled && !error?.farther && error?.held !== false && error?.status !== 401) add("quiet");
       throw error;
     }
   };
+  const looked = counted([source, target], async (from, to) => {
+    const there = await thereOf(to), look = await lookAtCode({ botId, source: from, there, sleep });
+    if (look?.goes !== false) return;
+    kept.write({ there });
+    throw refused(look);
+  });
   return {
     /** Read before anything is copied: code that can't go, or could not be carried, stops the move while nothing has
-     * changed. */
+     * changed. What the other end said of itself is kept, for a step that can't ask it. */
     async prepare() {
-      const from = await source(), look = await lookAtCode({ botId, source: from, there: await thereOf(await target()), sleep });
-      if (look?.goes === false) throw refuse(look);
       const stuck = stuckCode(kept.read());
-      if (stuck) throw refuse(stuck);
+      if (stuck) throw refused(stuck);
+      await looked();
     },
     /** Packs the code of the held bot and brings it to the other side, unpacked and checked there; what is there whole
      * already is not carried again. */
-    carry: counted(async () => {
-      const from = await source(), to = await target();
+    carry: counted([source, target], async (from, to) => {
       const made = await answered(from.call, `${route}/pack`, { id, there: await thereOf(to) }, { sleep });
       if (!made.ok) throw failed(made);
       // The bot was taken out of its folder since: there is no code to carry.
@@ -169,19 +192,20 @@ export function createCodeCarrier({ botId, id, source, target, refuse, kept, sle
       }
     }),
     /** Whether it is there whole, ready for its place; changes nothing. One that is not starts the move again from the copy. */
-    ready: counted(async () => {
-      const said = await answered((await target()).call, `${route}/place`, { id, ready: true }, { sleep });
+    ready: counted([target], async (to) => {
+      const said = await answered(to.call, `${route}/place`, { id, ready: true }, { sleep });
       if (!said.ok || said.body?.ready !== true) throw Object.assign(failed(said), { restart: true });
-    }),
+    }, { restart: true }),
     /** Puts it in its place, and the bot there works in it. Asked again, the same answer. A copy that is no longer there
      * starts the move again from the copy. */
-    place: counted(async () => {
-      const said = await answered((await target()).call, `${route}/place`, { id }, { sleep });
+    place: counted([target], async (to) => {
+      const said = await answered(to.call, `${route}/place`, { id }, { sleep });
       if (!said.ok || !said.body?.placed) throw Object.assign(failed(said), { restart: true, held: said.body?.held, gone: said.body?.gone });
       const { how, folder, left, partly } = said.body.placed;
       return { how: String(how), folder: String(folder), ...(typeof left === "string" ? { left, ...(partly === true ? { partly } : {}) } : {}) };
-    }),
-    /** Removes what the carrying left at both ends. A folder it can't remove now goes by itself within a day or so. */
+    }, { restart: true }),
+    /** Removes what the carrying left at both ends. A folder it can't remove now stays until a later look at the code of a
+     * bot there finds it more than a day old. */
     async drop(ends = [source, target]) {
       for (const end of ends) {
         try { await (await end()).call("DELETE", `${route}?id=${id}`, undefined, { timeoutMs: 60_000 }); } catch (error) { log(`move code: tidied later (${error?.message ?? error})`); }
@@ -189,16 +213,20 @@ export function createCodeCarrier({ botId, id, source, target, refuse, kept, sle
     },
   };
 
+  /** The parts still missing there. One that breaks off after some arrived is `farther` than before. */
   async function parts(from, to, { size, sha256 }, start) {
-    for (let offset = start; offset < size;) {
-      const got = await from.fetch(`${route}/part?id=${id}&offset=${offset}&length=${Math.min(PART_BYTES, size - offset)}`);
-      if (!got.ok) throw failed({ status: got.status });
-      const bytes = new Uint8Array(await got.arrayBuffer());
-      if (!bytes.length) throw own(new Error("The project's code could not be read."));
-      const said = await to.upload(`${route}/part?id=${id}&sha256=${sha256}&offset=${offset}`, bytes, "application/octet-stream");
-      if (!Number.isSafeInteger(said.body?.received) || (!said.ok && said.status !== 409)) throw failed(said);
-      if (said.body.received === offset) throw own(new Error("The project's code did not arrive."));
-      offset = said.body.received;
-    }
+    let offset = start;
+    try {
+      while (offset < size) {
+        const got = await from.fetch(`${route}/part?id=${id}&offset=${offset}&length=${Math.min(PART_BYTES, size - offset)}`);
+        if (!got.ok) throw failed({ status: got.status });
+        const bytes = new Uint8Array(await got.arrayBuffer());
+        if (!bytes.length) throw own(new Error("The project's code could not be read."));
+        const said = await to.upload(`${route}/part?id=${id}&sha256=${sha256}&offset=${offset}`, bytes, "application/octet-stream");
+        if (!Number.isSafeInteger(said.body?.received) || (!said.ok && said.status !== 409)) throw failed(said);
+        if (said.body.received === offset) throw own(new Error("The project's code did not arrive."));
+        offset = said.body.received;
+      }
+    } catch (error) { throw offset > start ? Object.assign(error, { farther: true }) : error; }
   }
 }

@@ -718,9 +718,10 @@ const bridge = {
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),
     // `options`: what the move step chose to lend (main asks its own dialog before commands are lent).
     moveBots: (ids, options) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true })
+      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true, code: options?.code === true })
       : Promise.reject(new Error("Choose which bots move.")),
     moveChanges: ids => ipcRenderer.invoke("cloud-send:move-changes", Array.isArray(ids) ? ids.map(String) : []),
+    moveCode: ids => ipcRenderer.invoke("cloud-send:move-code", Array.isArray(ids) ? ids.map(String) : []),
     moveEverything: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
     botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),

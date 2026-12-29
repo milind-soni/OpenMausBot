@@ -39,6 +39,13 @@ describe("what moving a bot to My Cloud changes for it", () => {
     expect(moveChanges(some, off, nothing).filter((line) => line.kind !== "commands").map((line) => line.kind)).toEqual(["folder", "code", "code"]);
   });
 
+  it("while the code is read, says so in place of the folder, and offers the folder once it is known", () => {
+    const facts: MoveFacts = { ...none, folder: "~/code/app", folders: 1, engine: "Ollama", code: "reading" };
+    expect(moveChanges(facts, off, nothing).filter((line) => line.kind !== "commands").map((line) => line.kind)).toEqual(["reading", "engine"]);
+    expect(moveOffers(facts, off)).toMatchObject({ folder: false, commands: true });
+    expect(moveChanges({ ...none, code: "reading" }, off, nothing), "a bot that works in no folder").toEqual([]);
+  });
+
   it("names a local model engine only when it runs on one", () => {
     expect(moveChanges({ ...none, engine: "Ollama" }, off, nothing)).toEqual([{ kind: "engine", engine: "Ollama" }]);
     expect(kinds({ engine: null })).toEqual([]);

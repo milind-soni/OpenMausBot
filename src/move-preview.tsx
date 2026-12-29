@@ -1,6 +1,6 @@
 // Dev-only gallery of moving a bot from this computer to My Cloud, served at /move-preview.html; not in the packaged app.
 // It mounts the real confirm, chooser and line over fake bridges, with no server behind them.
-// ?state=confirm|confirm-more|chooser|chooser-end|done|intro|server|back|back-done&code=goes|history|stays&skin=midnight|daylight&lang=de
+// ?state=confirm|confirm-more|chooser|chooser-end|done|intro|server|back|back-done&code=goes|history|unchecked|stays|reading&skin=midnight|daylight&lang=de
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { CloudOffer } from "../electron/cloud-home.mjs";
@@ -25,8 +25,7 @@ const facts = { folder: "/Volumes/Work/shop-app", folders: 1, engine: "Ollama", 
 // What main says of the code in its folder.
 const code = params.get("code");
 const codeLine = (folder: string) => (code === "stays" ? `${folder} stays where it is: a merge or rebase in it isn't finished.` : `The code in ${folder} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`);
-const codeLines = (folder: string) => [codeLine(folder), ...(code === "history" ? [`Older commits in ${folder} contain .env, and those go along.`] : [])];
-if (code) Object.assign(facts, { code: { goes: code === "stays" ? 0 : 1, lines: codeLines(facts.folder) } });
+const codeLines = (folder: string) => [codeLine(folder), ...(code === "history" ? [`Older commits in ${folder} contain .env, and those go along.`] : code === "unchecked" ? [`Older commits in ${folder} go along too. There wasn't time to check them for .env files.`] : [])];
 const SERVER = { key: "s0a1b2c3d", name: "Garage server" }, HERE = { key: "computer", name: "MacBook Air" };
 const back = stateName.startsWith("back");
 const lending = { paused: false, folderLent: false, terminal: false };
@@ -35,6 +34,7 @@ Object.assign(window, { ogb: {
     botMoveState: async () => ({ available: true, moving: [] }),
     botChoices: async () => ({ bots }),
     moveChanges: async (ids: string[]) => ({ facts: ids.length > 1 ? { ...facts, folders: 2, teammates: ["Release Notes"] } : facts, lending }),
+    ...(code ? { moveCode: () => (code === "reading" ? new Promise(() => {}) : Promise.resolve({ goes: code === "stays" ? 0 : 1, lines: codeLines(facts.folder) })) } : {}),
     moveBots: async () => ({ available: true, moving: [] }), moveEverything: async () => ({ available: true, moving: [] }),
     openMyCloud: async () => {}, botMoveRetry: async () => null, dismiss: async () => ({}),
   },

@@ -33,7 +33,7 @@ function world({ size = 20, said = () => null } = {}) {
   } };
   w.code = createCodeCarrier({ botId: "rover", id: "m1", source: async () => source, target: async () => target, sleep: async () => { w.naps++; },
     refuse: (look) => Object.assign(new Error(look.why), { refused: true, look }), kept: { read: () => w.project, write: (change) => { w.project = { ...w.project, ...change }; } } });
-  w.pack = pack;
+  Object.assign(w, { pack, target });
   return w;
 }
 
@@ -86,15 +86,53 @@ test("a carrying that fails by itself twice stops the move at its next look; a p
   const refused = world({ said: (what) => (what.endsWith("/stage") ? reply(200, { goes: false, why: "names", params: { file: "a:b" } }) : null) });
   for (let tries = 0; tries < 2; tries++) await fails(refused.code.carry());
   await assert.rejects(refused.code.prepare(), (error) => error.look.why === "names" && error.look.params.file === "a:b", "what the look doesn't see and the other side refuses each time");
-  for (const status of [0, 401, 403, 429, 502, 503, 504]) {
-    const away = world({ said: (what) => (/stage|pack|place/u.test(what) ? reply(status || 599, { error: "away" }) && { ok: false, status, body: null } : null) });
-    for (let tries = 0; tries < 4; tries++) { await fails(away.code.carry()); await fails(away.code.place()); }
-    await away.code.prepare();
-    assert.equal(stuckCode(away.project), null, String(status));
+  for (const status of [0, 401, 403, 429, 502, 503, 504]) for (const side of ["from", "to"]) {
+    const away = world({ said: (what) => (what.startsWith(side) ? { ok: false, status, body: null } : null) });
+    for (let tries = 0; tries < 8; tries++) { await fails(away.code.prepare()); await fails(away.code.carry()); if (side === "to") await assert.rejects(away.code.ready(), { restart: true }); }
+    assert.deepEqual(away.project, { id: "m1" }, `${side} ${status}`);
   }
   const lapsed = world({ said: (what) => (what.endsWith("/place") ? reply(409, { held: false }) : null) });
   for (let tries = 0; tries < 4; tries++) await fails(lapsed.code.place());
   assert.equal(stuckCode(lapsed.project), null, "a hold that lapsed is held again");
+});
+
+test("a step that both ends keep breaking off, though they answered a moment before, stops the move after five tries", async () => {
+  for (const [route, status] of [["to POST /stage", 502], ["to POST /stage", 503], ["to POST /stage", 0], ["from POST /pack", 408], ["to GET /there", 503], ["to POST /place", 504]]) {
+    const w = world({ said: (what) => (what === route ? { ok: false, status, body: null } : null) }), step = route.endsWith("/place") ? w.code.place : w.code.carry;
+    for (let tries = 0; tries < 4; tries++) await assert.rejects(step(), (error) => !error.refused);
+    assert.equal(stuckCode(w.project), null, route);
+    await assert.rejects(step());
+    assert.deepEqual(stuckCode(w.project), { why: "failed", params: {} }, route);
+    await assert.rejects(w.code.prepare(), (error) => error.refused && error.look.why === "failed");
+  }
+  const thrown = world({ said: (what) => { if (what === "to POST /stage") throw new Error("socket hang up"); return null; } });
+  for (let tries = 0; tries < 5; tries++) await assert.rejects(thrown.code.carry(), /hang up/u);
+  assert.equal(stuckCode(thrown.project)?.why, "failed");
+  const looks = world({ said: (what) => (what === "to GET /there" ? reply(500) : null) });
+  for (let tries = 0; tries < 2; tries++) await assert.rejects(looks.code.prepare(), (error) => !error.refused);
+  await assert.rejects(looks.code.prepare(), (error) => error.refused && error.look.why === "failed", "one that breaks as it is asked about itself, twice");
+  const signedOut = world({ said: (what) => (what.endsWith("/stage") ? reply(401) : null) });
+  for (let tries = 0; tries < 8; tries++) await assert.rejects(signedOut.code.carry());
+  assert.equal(stuckCode(signedOut.project), null);
+});
+
+test("a line that drops while parts still arrive is no failure: each try goes on from there", async () => {
+  let sent = 0;
+  const dropping = world({ size: PART * 8 }), { upload } = dropping.target;
+  dropping.target.upload = async (...args) => (++sent % 2 ? upload(...args) : { ok: false, status: 0, body: null });
+  let tries = 0;
+  for (; dropping.arrived.length < PART * 8; tries++) await dropping.code.carry().catch((error) => assert.ok(!error.refused));
+  assert.ok(tries >= 7, String(tries));
+  assert.equal(stuckCode(dropping.project), null);
+});
+
+test("what the other side said of itself is kept when the code can't go there, and not else", async () => {
+  const w = world({ said: (what) => (what.endsWith("/look") ? reply(200, { goes: false, why: "ahead", params: { branch: "main" } }) : null) });
+  await assert.rejects(w.code.prepare(), (error) => error.refused && error.look.why === "ahead");
+  assert.deepEqual(w.project, { id: "m1", there: THERE });
+  const goes = world();
+  await goes.code.prepare();
+  assert.deepEqual(goes.project, { id: "m1" });
 });
 
 test("a look that got no answer fails the try, and is not taken for code that can't be read", async () => {
@@ -106,6 +144,7 @@ test("what older commits hold that would stay behind is a line of its own, only 
   const names = { folder: "~/code/app", from: null, place: "Garage" };
   assert.equal(codeLines({ goes: true }, names).length, 1);
   assert.deepEqual(codeLines({ goes: true, history: "config/.env" }, names).slice(1), ["Older commits in ~/code/app contain config/.env, and those go along."]);
+  assert.deepEqual(codeLines({ goes: true, unchecked: true }, names).slice(1), ["Older commits in ~/code/app go along too. There wasn't time to check them for .env files."]);
   assert.equal(codeLines({ goes: false, why: "busy", history: ".env" }, names).length, 1);
 });
 
@@ -148,6 +187,11 @@ test("to My Cloud: one line for all the code that goes, one for each that stays,
   assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name }), { goes: { a: "~/a" }, lines: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
     "Older commits in ~/a contain .env, and those go along."] });
   assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."] });
+  const seen = [], ahead = { tip: "abc", roots: ["r"] };
+  const looks = { call: async (_, route, body) => { seen.push(body.there); return reply(200, body.there.tip ? { goes: false, why: "ahead", params: { branch: "main" } } : { goes: true, unchecked: true }); } };
+  assert.deepEqual(await codeForCloud({ bots: [bots[0], bots[2]], source: looks, described, name, there: (id) => (id === "a" ? ahead : null) }), { goes: { c: "~/c" }, lines: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
+    "Older commits in ~/c go along too. There wasn't time to check them for .env files.", "~/a stays where it is: My Cloud has commits on main that it doesn't."] });
+  assert.deepEqual([seen[0], seen[1].tip, seen[1].roots], [ahead, null, []], "what My Cloud said of itself when that code last could not go there");
   assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."] });
   assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [] });
 });

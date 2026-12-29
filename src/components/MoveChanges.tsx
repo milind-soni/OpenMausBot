@@ -31,17 +31,20 @@ function Choice({ on, label, hint, onChange, id }: { on: boolean; label: string;
 }
 
 /** What the caller passes to Move: `folder` only when the step offered it (left out, the move lends the working folders as
- * it always did), `commands` and `together` as the person set them. */
-export type MoveOptions = { folder?: boolean; commands: boolean; together: boolean };
+ * it always did), `code` only when the step said the project goes along (left out, it stays), `commands` and `together` as
+ * the person set them. */
+export type MoveOptions = { folder?: boolean; code?: boolean; commands: boolean; together: boolean };
 
 /** How long the chooser waits after a tick before it reads what the choice changes. */
 const READ_AFTER_MS = 250;
 
 /** What moving `ids` changes, as the confirm or the chooser shows it; `bot` names the one bot moving. `choice` is what the
- * person lets them use, which the caller passes to Move; what they set themselves stays set while the bots ticked change. */
-export function useMoveChanges(ids: readonly string[], bot: string | null): { view: ReactNode; choice: MoveOptions | null } {
+ * person lets them use, which the caller passes to Move; what they set themselves stays set while the bots ticked change.
+ * `reading`: it is not known yet whether their code goes along, and Move waits for that. */
+export function useMoveChanges(ids: readonly string[], bot: string | null): { view: ReactNode; choice: MoveOptions | null; reading: boolean } {
   const key = ids.join(",");
   const [known, setKnown] = useState<{ key: string; value: Known | null } | null>(null);
+  const [code, setCode] = useState<{ key: string; value: Exclude<MoveFacts["code"], "reading"> | null } | null>(null);
   const [mine, setMine] = useState<Partial<MoveChoice>>({});
   const [all, setAll] = useState(false);
   const together = togetherState(usePlacesTogether());
@@ -50,28 +53,34 @@ export function useMoveChanges(ids: readonly string[], bot: string | null): { vi
     let alive = true;
     const read = bridge()?.moveChanges;
     if (!read) return;
-    const go = () => void read(key.split(",")).then((value) => {
-      if (!alive) return;
-      setKnown({ key, value });
-      setAll(false);
-    }, () => { if (alive) setKnown({ key, value: null }); });
+    const go = () => {
+      void read(key.split(",")).then((value) => {
+        if (!alive) return;
+        setKnown({ key, value });
+        setAll(false);
+      }, () => { if (alive) setKnown({ key, value: null }); });
+      void bridge()?.moveCode?.(key.split(",")).catch(() => null).then((value) => { if (alive) setCode({ key, value }); });
+    };
     // One bot is read at once; a choice waits for the ticks to settle.
     const timer = key.includes(",") ? setTimeout(go, READ_AFTER_MS) : (go(), null);
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [key]);
   // While a new choice of bots is read, the last answer stays on screen, and what the person set stays theirs: Move then
   // never lends a folder they turned off.
-  const value = known?.value ?? null;
-  const lending: MoveLending | null = value ? { ...value.lending, together } : null;
+  const lending: MoveLending | null = known?.value ? { ...known.value.lending, together } : null;
   const fresh = known?.key === key;
-  if (!value || !lending) return { view: null, choice: key ? { ...(mine.folder === false ? { folder: false } : {}), commands: mine.commands === true, together: mine.together === true } : null };
+  // Without a folder, or with nothing read at all, there is no code to wait for.
+  const reading = Boolean(key && bridge()?.moveCode && code?.key !== key && (!fresh || (known.value && known.value.facts.folders > 0)));
+  const goes = code?.key === key ? code.value ?? undefined : undefined;
+  const value = known?.value ? { facts: { ...known.value.facts, ...(reading ? { code: "reading" as const } : goes ? { code: goes } : {}) } } : null;
+  if (!value || !lending) return { view: null, reading, choice: key ? { ...(mine.folder === false ? { folder: false } : {}), commands: mine.commands === true, together: mine.together === true } : null };
   const offers = moveOffers(value.facts, lending);
   const choice: MoveChoice = { ...defaultMoveChoice(value.facts, lending), ...mine };
   const options: MoveOptions = fresh
-    ? { ...(offers.folder ? { folder: choice.folder } : {}), commands: offers.commands && choice.commands, together: offers.together && choice.together }
+    ? { ...(offers.folder ? { folder: choice.folder } : {}), commands: offers.commands && choice.commands, together: offers.together && choice.together, ...(goes?.goes ? { code: true } : {}) }
     : { ...(mine.folder === false ? { folder: false } : {}), commands: mine.commands === true, together: mine.together === true };
   const lines = moveChanges(value.facts, lending, { folder: offers.folder ? choice.folder : false, commands: options.commands, together: options.together });
-  if (!lines.length && !offers.folder && !offers.commands) return { view: null, choice: options };
+  if (!lines.length && !offers.folder && !offers.commands) return { view: null, choice: options, reading };
   const shown = all ? lines : lines.slice(0, MOVE_LINES_SHOWN);
   const set = (change: Partial<MoveChoice>) => setMine({ ...mine, ...change });
   const view = <span data-move-changes={lines.map((line) => line.kind).join(" ")} className="mt-1 flex flex-col">
@@ -93,5 +102,5 @@ export function useMoveChanges(ids: readonly string[], bot: string | null): { vi
         label={t("cloudSend.changes.lendCommands")} hint={t("cloudSend.changes.lendCommandsHint")} />}
     </span>}
   </span>;
-  return { view, choice: options };
+  return { view, choice: options, reading };
 }

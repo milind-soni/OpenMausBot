@@ -450,29 +450,40 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     const mine = oneHomeCloud(account()?.state());
     const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
       signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;
-    return codeForCloud({ bots, source: { call: (method, route, body) => local.call(method, route, body) }, described, name: t("cloudSetup.myCloud"), stuck: (id) => botMove.codeStuck(id), t });
+    return codeForCloud({ bots, source: { call: (method, route, body) => local.call(method, route, body) }, described, name: t("cloudSetup.myCloud"), stuck: (id) => botMove.codeStuck(id), there: (id) => botMove.codeThere(id), t });
   }
+  const askedBots = (ids) => (Array.isArray(ids) ? ids.map(String) : []).filter((id) => /^[\w-]{1,128}$/u.test(id)).slice(0, 500);
   sendDeps.ipcMain.handle("cloud-send:move-changes", localPage("cloud-send:move-changes", async (ids) => {
-    const asked = (Array.isArray(ids) ? ids.map(String) : []).filter((id) => /^[\w-]{1,128}$/u.test(id)).slice(0, 500);
+    const asked = askedBots(ids);
     if (!asked.length) return null;
-    // The last answer stays on the page, and stands, until this one is read or fails.
+    const got = await local.call("GET", `/api/cloud-send/changes?bots=${asked.map(encodeURIComponent).join(",")}`);
+    if (!got.ok || !got.body?.facts) return null;
+    const lent = await Promise.resolve().then(moveLending).catch(() => null);
+    const { paths, ...facts } = got.body.facts;
+    return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()) },
+      lending: lendingFacts({ state: lent?.state ?? null, paused: lent?.paused === true, folders: Array.isArray(paths) ? paths : [], home: homedir() }) };
+  }));
+  // Whether their code goes along: apart from the rest, as a large project takes a while to read. The last answer stays on
+  // the page, and stands, until this one is there or fails.
+  sendDeps.ipcMain.handle("cloud-send:move-code", localPage("cloud-send:move-code", async (ids) => {
+    const asked = askedBots(ids);
     let goes = {};
     try {
-      const got = await local.call("GET", `/api/cloud-send/changes?bots=${asked.map(encodeURIComponent).join(",")}`);
-      if (!got.ok || !got.body?.facts) return null;
-      const [lent, code] = await Promise.all([Promise.resolve().then(moveLending).catch(() => null), codeOf(asked).catch((error) => { log(`bot move: code not read (${error?.message ?? error})`); return { goes: {}, lines: [] }; })]);
+      const code = await codeOf(asked);
       goes = code.goes;
-      const { paths, ...facts } = got.body.facts;
-      return { facts: { ...facts, folder: shownFolder(facts.folder ?? null, homedir()), code: { goes: Object.keys(code.goes).length, lines: code.lines } },
-        lending: lendingFacts({ state: lent?.state ?? null, paused: lent?.paused === true, folders: Array.isArray(paths) ? paths : [], home: homedir() }) };
+      return { goes: Object.keys(goes).length, lines: code.lines };
+    } catch (error) {
+      log(`bot move: code not read (${error?.message ?? error})`);
+      return null;
     } finally { for (const id of asked) if (goes[id]) agreedCode.set(id, goes[id]); else agreedCode.delete(id); }
   }));
   // `options`, from the move step: `folder` false keeps the bots' working folders from being lent (they were before the
   // step showed it, and are whenever it says nothing); `commands` asks main's own dialog, which defaults to Cancel, to let
-  // the person's Clouds run commands here, unless they may already. A grant that fails is said on the move's own line.
+  // the person's Clouds run commands here, unless they may already; `code`: the page said that code goes along. A grant
+  // that fails is said on the move's own line.
   sendDeps.ipcMain.handle("cloud-send:move-bots", onPage("cloud-send:move-bots", async (ids, options) => {
-    // What the step said as Move was pressed, whatever is read of the bots from here on.
-    const code = Object.fromEntries(agreedCode);
+    // What the step said as Move was pressed, whatever is read of the bots from here on, and only when it was on the page.
+    const code = options?.code === true ? Object.fromEntries(agreedCode) : {};
     if (!botMoveState().available) throw new Error(t("native.cloud.keepNoCloud"));
     const asked = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const bots = (await botsHere()).filter((bot) => asked.has(bot.id)).map((bot) => ({ id: bot.id, name: bot.name }));
