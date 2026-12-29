@@ -359,6 +359,7 @@ describe("the full picker's search and the rows around it", () => {
     expect(focused()).toBe(search);
     press("ArrowUp", search);
     expect(focused()?.hasAttribute("data-follow-bot-model")).toBe(true);
+    expect(focused()?.textContent).toContain("Reset the model and effort for this thread and new threads.");
     press("ArrowDown");
     expect(focused()).toBe(search);
     press("ArrowDown", search);

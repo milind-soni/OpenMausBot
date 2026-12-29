@@ -4073,6 +4073,7 @@
   "model.providerSwitch.botBody": "O modelo do bot passa para {model}, com permissões “Pedir”. As aprovações de ferramentas existentes são apagadas para esta conversa e para o bot. Todas as conversas que usam o modelo do bot também passam para o novo modelo e voltam para “Pedir” nos casos em que o novo provedor exigir. Conversas com modelo próprio continuam como estão. Você pode revisar o acesso do novo provedor depois.",
   "model.providerSwitch.confirm": "Trocar com “Pedir”",
   "model.useBotModel": "Usar o modelo de {name}",
+  "model.resetScope": "Redefinir o modelo e o esforço de raciocínio para esta conversa e as novas.",
   "model.botModelTag": "(modelo do bot)",
   "model.followsBot": "Usa o modelo de {name}",
   "model.ownModel": "Modelo próprio desta conversa",

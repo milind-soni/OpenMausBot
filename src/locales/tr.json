@@ -3312,6 +3312,7 @@
   "model.providerSwitch.botBody": "Botun modelini {model} olarak değiştirin; bu iş parçacığı ve bot için izinler Onay iste olarak ayarlanır ve mevcut araç onayları temizlenir. Botun modelini kullanan her iş parçacığı da geçiş yapar ve yeni sağlayıcının gerektirdiği yerlerde Onay iste moduna döner. Kendi modeli olan iş parçacıkları olduğu gibi kalır. Yeni sağlayıcı için erişimi daha sonra inceleyebilirsiniz.",
   "model.providerSwitch.confirm": "Onay iste ile değiştir",
   "model.useBotModel": "{name} adlı botun modelini kullan",
+  "model.resetScope": "Bu sohbet ve yeni sohbetler için modeli ve akıl yürütme düzeyini sıfırla.",
   "model.botModelTag": "(botun modeli)",
   "model.followsBot": "{name} adlı botun modelini kullanır",
   "model.ownModel": "Bu konunun kendi modeli",

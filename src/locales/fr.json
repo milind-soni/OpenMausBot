@@ -1309,6 +1309,7 @@
   "task.renameTitle": "Renommer ce fil",
   "task.deleteAria": "Supprimer le fil",
   "task.deleteTitle": "Supprimer ce fil et sa conversation",
+  "model.resetScope": "Réinitialiser le modèle et l’effort de raisonnement pour ce fil et les nouveaux.",
   "model.effort.max": "Max",
   "model.simple.model": "Modèle",
   "model.simple.reasoning": "Raisonnement",

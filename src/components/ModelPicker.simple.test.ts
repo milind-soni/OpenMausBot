@@ -1100,6 +1100,7 @@ describe("a thread's picker and its bot's model", () => {
     expect(menu(opened.html)).not.toContain("data-follow-bot-model");
     const html = menu(go(opened, onHaiku, "model").html);
     expect(html).toContain("Use Scout&#x27;s model");
+    expect(region(html, "data-follow-bot-model", 'role="separator"')).toContain("Reset the model and effort for this thread and new threads.");
     expect(html).toContain('title="Claude · Opus 5.5"');
     expect(html).toContain('data-follow-bot-model="true" aria-pressed="false"');
     expect(region(html, "data-follow-bot-model", 'role="separator"')).toContain(">Opus 5.5</span>");

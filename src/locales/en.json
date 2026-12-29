@@ -4380,6 +4380,7 @@
   "model.providerSwitch.botBody": "Switch the bot's model to {model}, with Ask permissions and existing tool approvals cleared for this thread and the bot. Every thread that uses the bot's model switches too, back to Ask where the new provider needs it. Threads with their own model stay as they are. You can review access for the new provider afterward.",
   "model.providerSwitch.confirm": "Switch with Ask",
   "model.useBotModel": "Use {name}'s model",
+  "model.resetScope": "Reset the model and effort for this thread and new threads.",
   "model.botModelTag": "(bot's model)",
   "model.followsBot": "Uses {name}'s model",
   "model.ownModel": "This thread's own model",

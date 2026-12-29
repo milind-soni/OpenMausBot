@@ -317,6 +317,7 @@ export function SimpleModelList(props: SimpleModelListProps) {
               <Gutter><BotAvatar bot={props.bot} size={16} state="happy" animated={false} label="" /></Gutter>
               <RowLines label={t("model.useBotModel", { name: props.bot.name })}>
                 <span className={SIMPLE_MENU_META}>{props.botModel.label}</span>
+                <span className="text-[12px] leading-4 text-ink-secondary">{t("model.resetScope")}</span>
               </RowLines>
             </button>
           )}

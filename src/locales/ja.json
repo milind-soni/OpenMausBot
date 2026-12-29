@@ -3708,6 +3708,7 @@
   "model.providerSwitch.botBody": "ボットのモデルを {model} に切り替え、権限を「承認を求める」にし、このスレッドとボットの既存のツール承認を消去します。ボットのモデルを使うすべてのスレッドも切り替わり、新しいプロバイダーが必要とする場合は「承認を求める」に戻ります。独自のモデルを使うスレッドは変わりません。切り替え後に、新しいプロバイダーのアクセス権を確認できます。",
   "model.providerSwitch.confirm": "「承認を求める」で切り替える",
   "model.useBotModel": "{name} のモデルを使う",
+  "model.resetScope": "このスレッドと新しいスレッドのモデルと推論レベルをリセットします。",
   "model.botModelTag": "（ボットのモデル）",
   "model.followsBot": "{name} のモデルを使用",
   "model.ownModel": "このスレッド独自のモデル",
