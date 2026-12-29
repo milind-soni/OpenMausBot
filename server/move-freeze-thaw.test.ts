@@ -34,7 +34,7 @@ function frozenCopy({ exportOnly = false } = {}) {
   const call = calls.create({ name: "Sync", botIds: ["b1"], schedule: { type: "once", at: clock + 30 * 60_000 }, durationMinutes: 120 });
   const webhook = webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
   const appEvents = { switched: [] as Array<[string, unknown]>, list: () => [{ id: "e1", enabled: true }], update: async (id: string, patch: unknown) => { appEvents.switched.push([id, patch]); return null; } };
-  const appWatch = { switched: [] as string[], switches: () => [{ kind: "app-watch", id: "w1" }, { kind: "app-follow", id: "f1" }], switchOff: (id: string) => { appWatch.switched.push(id); } };
+  const appWatch = { switched: [] as string[], switches: () => ["b1", "b2"], switchOff: (id: string) => { appWatch.switched.push(id); } };
   const freeze = createMoveFreeze({ dataDir: dir, exportOnly });
   freeze.freeze("https://omb-t-1.fly.dev");
   freeze.hold(() => routines.start(), () => routines.stop());
@@ -42,7 +42,7 @@ function frozenCopy({ exportOnly = false } = {}) {
   // Frozen past both times: the morning routine and the call are due the moment the schedulers start.
   clock += 75 * 60_000;
   const automations = { routines: () => routines, calls: () => calls, webhooks: () => webhooks, appEvents: () => appEvents, appWatch: () => appWatch, waits: () => null } as unknown as MoveAutomations;
-  const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, automationsOff: () => switchAutomationsOff(automations) });
+  const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, automationsOff: () => switchAutomationsOff(automations), watches: () => appWatch });
   const lift = async (body: unknown) => {
     let answered: { status: number; body: any } | undefined;
     await route({ path: "/api/move/freeze", method: "DELETE", url: new URL("http://127.0.0.1/api/move/freeze"), req: {} as never, res: {} as never,
@@ -76,18 +76,18 @@ it("lifted while another computer is home now, every automation is switched off 
     expect(copy.calls.list().map((call) => call.nextRunAt)).toEqual([null]);
     expect(copy.webhooks.list().map((webhook) => webhook.enabled)).toEqual([false]);
     expect(copy.appEvents.switched).toEqual([["e1", { enabled: false }]]);
-    expect(copy.appWatch.switched, "no bot listens or follows up here any more").toEqual(["w1", "f1"]);
+    expect(copy.appWatch.switched, "no bot listens or follows up here any more").toEqual(["b1", "b2"]);
     // Each stays where the person can switch it on by hand.
     expect(copy.routines.update(copy.ids.morning, { enabled: true })?.enabled).toBe(true);
     expect(copy.calls.update(copy.ids.call, {}).nextRunAt).not.toBeNull();
   } finally { copy.close(); }
 });
 
-it("switches off only the watches and follows that are named", async () => {
+it("switches off what a bot watches and follows only for the bots that are named", async () => {
   const copy = frozenCopy();
   try {
-    expect(await switchAutomationsOff(copy.automations, new Set(["app-follow:f1", "app-watch:other"]))).toEqual(["app-follow:f1"]);
-    expect([copy.appWatch.switched, copy.appEvents.switched]).toEqual([["f1"], []]);
+    expect(await switchAutomationsOff(copy.automations, new Set(["app-watch:b2", "app-watch:other"]))).toEqual(["app-watch:b2"]);
+    expect([copy.appWatch.switched, copy.appEvents.switched]).toEqual([["b2"], []]);
   } finally { copy.close(); }
 });
 
@@ -99,5 +99,14 @@ it("an ended Cloud open for its owner's export is never lifted, and switches not
     expect(copy.routines.listRoutines().filter((routine) => routine.enabled).map((routine) => routine.name).sort()).toEqual(["At every start", "Morning"]);
     expect(copy.appEvents.switched).toEqual([]);
     expect(await copy.lift({ automations: "on" }), "only off is understood").toMatchObject({ status: 400 });
+  } finally { copy.close(); }
+});
+
+it("lifted when My Cloud ended, only what bots watched there is off first", async () => {
+  const copy = frozenCopy();
+  try {
+    copy.appWatch.switchOff = (id) => { expect(copy.freeze.frozen()).toBe(true); copy.appWatch.switched.push(id); };
+    expect((await copy.lift({ watches: "off" })).status).toBe(200);
+    expect([copy.appWatch.switched, copy.appEvents.switched, copy.freeze.frozen()]).toEqual([["b1", "b2"], [], false]);
   } finally { copy.close(); }
 });

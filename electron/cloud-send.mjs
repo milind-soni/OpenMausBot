@@ -367,7 +367,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** Every item that waits, and then the chats, over one owner session, always signed out; what My Cloud holds after. A
    * move's apps and keys go first, so the bots that follow find their engines; then the skills only a move carries, the
    * bots, their memory and files, the chats with each conversation's settings, and last the automations, switched off. An
-   * app event goes only in the final pass, when this computer lets go of it. */
+   * app event goes only in the final pass, when this computer lets go of it; what a bot watches too, each time as it is
+   * then, and not in the top-up after a move (`files: false`), when the bots live there. */
   async function sendItems(origin, mine, result, { keys, force, job, withChats }) {
     const move = job.carries, outdated = move && !job.copy ? OUTDATED_FOR_MOVE : OUTDATED;
     const summaryRoute = move ? scoped("/api/cloud-send?move=1") : "/api/cloud-send";
@@ -407,11 +408,15 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);
+      if (job.final && job.files) {
+        for (const item of mine.items) if (item.kind === "bot") delete entry(origin).on[`app-watch:${item.id}`];
+        if (theirs.appWatch) rows.push(...mine.watches ?? []);
+      }
       const total = rows.length;
       progress = total ? { done: 0, total } : null;
       publish();
       const cloudBots = botsThere(theirs);
-      const localItems = new Map(mine.items.map((item) => [item.key, item]));
+      const localItems = new Map([...mine.items, ...mine.watches ?? []].map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
         sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), owned, move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
@@ -450,7 +455,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (move) {
         try { result.conversationSettings = await kinds.moveSettings(ctx); }
         catch (error) { result.failed.push({ key: "conversation-settings", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats' settings could not be added." }); }
-        const last = rows.filter((entry) => automations.has(entry.kind));
+        const last = rows.filter((entry) => automations.has(entry.kind) && (entry.kind !== "app-watch" || cloudBots.has(entry.id)));
         for (const row of last) await goRow(row);
         // The pass's closing plan reads My Cloud as it is now: read before the automations went, it would take each one
         // just carried for one removed there.
@@ -642,7 +647,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * again only once it changes here; one it could not take just now is left out, so it stays to send. `keys`: only these. */
   function remember(origin, ctx, after, keys = ctx.sentKeys) {
     const kept = entry(origin);
-    const there = new Map(after.items.map((item) => [item.key, item]));
+    const there = new Map([...after.items, ...after.watches ?? []].map((item) => [item.key, item]));
     for (const key of keys) {
       const mine = ctx.localItems.get(key), theirs = there.get(key);
       if (!mine || !theirs) continue;
@@ -943,6 +948,11 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     switches() {
       const origin = cloud.origin();
       return origin ? { ...entry(origin).on } : {};
+    },
+    /** The same, and for each bot sent there what it began to watch there: what may come home. */
+    bringsHome() {
+      const origin = cloud.origin(), kept = origin ? entry(origin) : { sent: {}, on: {} };
+      return { ...Object.fromEntries(Object.keys(kept.sent).filter((key) => key.startsWith("bot:")).map((key) => [`app-watch:${key.slice("bot:".length)}`, false])), ...kept.on };
     },
     /** For the native menu: what is waiting, from the last comparison, without asking anyone. */
     waiting() {

@@ -216,3 +216,15 @@ test("an answer about the attachments that names no list is never read as nothin
   const session = { call: async () => ({ ok: true, status: 200, body: {} }) };
   await assert.rejects(missingAttachments(session, ["00000001.png"]), /did not check the attachments/u);
 });
+
+test("what a bot watches is missing only on a My Cloud that takes it, and never in a copy", () => {
+  const mine = { key: "bot:ember", kind: "bot", id: "ember", label: "Ember", parts: { soul: "s" } };
+  const watch = { key: "app-watch:ember", kind: "app-watch", id: "ember", bot: "ember", label: "Ember", parts: { def: "1" } };
+  const here = { items: [mine, watch] }, there = { items: [mine] };
+  assert.equal(noGaps(manifestGaps(here, there)), true, "an older My Cloud");
+  assert.deepEqual(manifestGaps(here, { ...there, appWatch: 1 }).items.map(({ key }) => key), ["app-watch:ember"]);
+  assert.equal(noGaps(manifestGaps(here, { ...there, appWatch: 1 }, { copy: true })), true);
+  const arrived = { appWatch: 1, items: [mine, { ...watch, parts: { def: "there" } }] };
+  assert.equal(noGaps(manifestGaps(here, arrived, { sent: { "app-watch:ember": { def: ["1", "there"] } } })), true);
+  assert.equal(noGaps(manifestGaps(here, arrived, { sent: { "app-watch:ember": { def: ["0", "there"] } } })), false, "what an earlier try brought is old");
+});

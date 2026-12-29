@@ -47,7 +47,7 @@ const APP_WATCH: WatchData = {
   checks: [], cards: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
   sent: [{ id: "p1", botId: "bot", threadId: "thread", at: 5_000, own: true, mail: { app: "gmail", to: ["eli@x.com"], subject: "Lunch" } }],
   offers: [{ id: "o1", botId: "bot", threadId: "thread", accounts: [{ app: "gmail", accountId: "ca_1", name: "me@x.com" }] }],
-  botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], counts: {},
+  botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], gone: [], arriving: [], counts: {},
 };
 const scratch: string[] = [];
 function directory(): string {
@@ -292,7 +292,9 @@ describe("encrypted full workspace backups", () => {
       expect(readJson(join(target, "app-triggers.json")).triggers).toEqual([{ id: "trigger", botId: "bot", enabled: false }]);
       // The bots stop watching and following as well, and nothing that waited is told from the restored copy.
       const { sending: _sending, ...watching } = APP_WATCH;
-      const restoredWatching = { ...watching, watches: [{ ...WATCH_ROW, id: "on", state: "stopped", rules: [] }, { ...WATCH_ROW, id: "offered", state: "offered", rules: [] }], followed: [{ ...FOLLOW_ROW, closed: true }], items: [], sent: [], lost: [] };
+      const restoredWatching = { ...watching, watches: [{ ...WATCH_ROW, id: "on", state: "stopped", rules: [] }, { ...WATCH_ROW, id: "offered", state: "offered", rules: [] }], followed: [{ ...FOLLOW_ROW, closed: true }], items: [], sent: [], lost: [],
+        // What was on waits for a move home to switch it on; nothing else does.
+        gone: expect.any(Array), arriving: [{ botId: "bot", at: expect.any(Number), record: expect.objectContaining({ enabled: true }) }] };
       expect(readJson(join(target, "app-watch.json"))).toEqual(restoredWatching);
       expect(createWatchState(join(target, "app-watch.json"), () => FOLLOW_ROW.startedAt).get()).toEqual(restoredWatching);
       expect(readJson(join(target, "delegations.json"))).toEqual({});

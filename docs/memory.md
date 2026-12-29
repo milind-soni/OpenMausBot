@@ -172,9 +172,16 @@ prepared. Nothing goes out until the person presses **Send**.
   the person saw is ([how it is checked](verification/gmail-drafts.md#which-address-an-email-goes-from)).
 - **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
   30 days. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
-- **A move or a restored backup.** In a restored copy, and on a computer that goes on after its bots moved away,
-  following ends as other automations do and what waited to be told is dropped, so two computers never follow the same
-  email. It does not go on by itself in the new home.
+- **A move.** What a bot watches, with its rules, and the emails it follows go along when it moves to My Cloud, to another
+  computer of yours, and back, whether it moves alone or with everything. They stop in the old home first and go on in the
+  new one from there: what comes in between is told once, and so is news that was still waiting for the morning. When a
+  move fails or is cancelled, they go on where they were. A prepared answer can only be sent in the home it was prepared
+  in. An account that is not connected in the new home is not watched there, and the bot says so once. An account that
+  another bot in the new home watches already stays with that bot. A new home that is too old to take them leaves them
+  off. They never go along to a team or in a copy to My Cloud. The setting is each home's own: while it
+  is off in the new one, nothing is followed there, and what was waiting to be told is dropped.
+- **A restored backup.** In a restored copy following ends as other automations do and what waited to be told is
+  dropped, so two computers never follow the same email. You can start a watch there again.
 
 ## What loads, and the budget
 

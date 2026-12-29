@@ -25,9 +25,16 @@ export interface WatchData {
   lost: string[];
   /** `seenKey`s of handled items, oldest first. */
   seen: string[];
+  /** `seenKey`s of news that left untold with its bot, oldest first: it may come back with it. */
+  gone: string[];
+  /** What a bot brings from another place, or took along to one, until the move switches it on here. */
+  arriving: { botId: string; at: number; record: Moving }[];
   /** AI calls by bot, on `day` in the person's time zone. */
   counts: Record<string, { day: string; decide: number; write: number }>;
 }
+
+/** All one bot watches and follows, as it goes along when the bot moves. `enabled`: some of it is on. */
+export interface Moving extends Pick<WatchData, "watches" | "followed" | "items" | "checks" | "offers" | "sent" | "botSent" | "seen"> { enabled: boolean }
 
 type SeenItem = Pick<Happening, "app" | "accountId" | "itemId">;
 export const seenKey = ({ app, accountId, itemId }: SeenItem): string => JSON.stringify([app, accountId, itemId]);
@@ -52,8 +59,7 @@ const row = { id: z.string(), botId: z.string(), threadId: z.string(), app: z.st
 const keys = z.array(z.string());
 // Written by this server alone: a key it no longer knows shows as the key.
 const note = z.object({ key: z.string(), params: z.record(z.string(), z.string()).optional() }) as unknown as z.ZodType<Note>;
-const stateSchema: z.ZodType<WatchData, unknown> = z.object({
-  version: z.literal(1),
+const travels = {
   watches: z.array(z.object({ ...row, state: z.enum(["offered", "on", "stopped"]), rules: z.array(z.string()), notUseful: z.array(z.object({ from: z.string(), title: z.string() })).optional(), startedAt: z.number().optional(), lost: z.literal(true).optional() })),
   followed: z.array(z.object({
     ...row, subjectId: z.string().optional(), itemId: z.string().optional(), to: z.array(z.string()), title: z.string(), startedAt: z.number(),
@@ -67,15 +73,6 @@ const stateSchema: z.ZodType<WatchData, unknown> = z.object({
     stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
   })),
   checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), left: z.number().optional(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
-  sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
-  cards: z.array(z.object({
-    id: z.string(), botId: z.string(), threadId: z.string(), postedAt: z.number(), language: z.string().optional(), title: z.string().optional(), text: z.string().optional(), line: note.optional(),
-    rows: z.array(z.object({
-      threadId: z.string(), app: z.string(), accountId: z.string(), followId: z.string().optional(), itemId: z.string().optional(), ownId: z.string().optional(), subjectId: z.string().optional(), at: z.number(), who: z.string(), title: z.string(), from: z.string(), about: z.string(), body: z.string(),
-      reply: z.string().optional(), out: z.object({ from: z.string(), to: keys, cc: keys, replyTo: z.string().optional() }).optional(),
-      claim: z.enum(["looking", "calling"]).optional(), note: note.optional(), done: z.literal(true).optional(),
-    })),
-  })),
   offers: z.array(z.object({
     id: z.string(), botId: z.string(), threadId: z.string(), closed: z.literal(true).optional(),
     accounts: z.array(z.object({ app: z.string(), accountId: z.string(), name: z.string(), note: note.optional() })),
@@ -85,9 +82,25 @@ const stateSchema: z.ZodType<WatchData, unknown> = z.object({
     mail: z.object({ app: z.enum(["gmail", "outlook"]), account: z.string().optional(), conversationId: z.string().optional(), messageId: z.string().optional(), to: z.array(z.string()), subject: z.string() }),
   })),
   botSent: z.array(z.object({ key: z.string(), at: z.number() })),
-  lost: keys,
   seen: keys,
+};
+export const movingSchema: z.ZodType<Moving, unknown> = z.object({ enabled: z.boolean(), ...travels });
+export const stateSchema: z.ZodType<WatchData, unknown> = z.object({
+  ...travels,
+  version: z.literal(1),
+  sending: z.object({ id: z.string(), botId: z.string(), threadId: z.string(), title: z.string(), urgent: z.boolean(), items: keys, answered: keys, offered: keys }).optional(),
+  cards: z.array(z.object({
+    id: z.string(), botId: z.string(), threadId: z.string(), postedAt: z.number(), language: z.string().optional(), title: z.string().optional(), text: z.string().optional(), line: note.optional(),
+    rows: z.array(z.object({
+      threadId: z.string(), app: z.string(), accountId: z.string(), followId: z.string().optional(), itemId: z.string().optional(), ownId: z.string().optional(), subjectId: z.string().optional(), at: z.number(), who: z.string(), title: z.string(), from: z.string(), about: z.string(), body: z.string(),
+      reply: z.string().optional(), out: z.object({ from: z.string(), to: keys, cc: keys, replyTo: z.string().optional() }).optional(),
+      claim: z.enum(["looking", "calling"]).optional(), note: note.optional(), done: z.literal(true).optional(),
+    })),
+  })),
+  lost: keys,
   counts: z.record(z.string(), z.object({ day: z.string(), decide: z.number(), write: z.number() })),
+  gone: keys.default([]),
+  arriving: z.array(z.object({ botId: z.string(), at: z.number(), record: movingSchema })).default([]),
 });
 
 const textOf = (state: WatchData) => `${JSON.stringify(state)}\n`;
@@ -126,7 +139,7 @@ function heldBy(current: WatchData, next: WatchData): string | undefined {
 }
 
 export function createWatchState(file: string, now: () => number = Date.now): WatchState {
-  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], counts: {} };
+  let state: WatchData = { version: 1, watches: [], followed: [], items: [], checks: [], cards: [], offers: [], sent: [], botSent: [], lost: [], seen: [], gone: [], arriving: [], counts: {} };
   let disk: OwnedFile | undefined = new OwnedFile(file, { mode: 0o600 });
   try {
     state = stateSchema.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -147,7 +160,7 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   }
 
   function save(next: WatchData): void {
-    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), cards: next.cards.filter((one) => now() - one.postedAt <= FOLLOW_MS).slice(-MAX_CARDS), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN) });
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), cards: next.cards.filter((one) => now() - one.postedAt <= FOLLOW_MS).slice(-MAX_CARDS), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN), gone: keepNewest(next.gone, MAX_SEEN), arriving: next.arriving.filter((one) => now() - one.at <= FOLLOW_MS) });
     if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
     disk.write(textOf(saved));
     state = saved;
@@ -169,8 +182,8 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
       return holder;
     },
     forgetBot(botId) {
-      const { [botId]: counted, ...counts } = state.counts, offers = state.offers.filter((one) => one.botId !== botId);
-      if (offers.length !== state.offers.length) save({ ...state, offers });
+      const { [botId]: counted, ...counts } = state.counts, other = (one: { botId: string }) => one.botId !== botId, offers = state.offers.filter(other), arriving = state.arriving.filter(other);
+      if (offers.length !== state.offers.length || arriving.length !== state.arriving.length) save({ ...state, offers, arriving });
       return forget((one) => one.botId === botId, counted ? counts : undefined);
     },
     forgetThread: (threadId) => forget((one) => one.threadId === threadId),

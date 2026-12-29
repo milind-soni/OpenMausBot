@@ -555,7 +555,7 @@ describe("a restart", () => {
 });
 
 describe("switched off, as when another computer is home now", () => {
-  const off = (ids = w.engine.switches().map(({ id }) => id)) => { for (const id of ids) w.engine.switchOff(id); };
+  const off = (ids = w.engine.switches()) => { for (const id of ids) w.engine.switchOff(id); };
 
   it("a watch is stopped, a follow closed, and nothing that waited or was under way is told later", async () => {
     quietLog();
@@ -577,7 +577,7 @@ describe("switched off, as when another computer is home now", () => {
     w.restart();
     expect(w.saved()).toMatchObject({ items: [{ stage: "roundup" }, {}, {}], sent: [{}], sending: {} });
     const { alerts, changes } = w, said = w.allSaid(), told = alerts.length;
-    expect(w.engine.switches().map(({ kind }) => kind)).toEqual(["app-watch", "app-follow", "app-follow"]);
+    expect(w.engine.switches()).toEqual(["mailer", "scout"]);
     off();
     expect(w.saved()).toMatchObject({ watches: [{ state: "stopped" }], followed: [{ closed: true }], items: [], sent: [] });
     expect(w.saved()).not.toHaveProperty("sending");
@@ -592,7 +592,7 @@ describe("switched off, as when another computer is home now", () => {
     await mailerAndScout();
     w.arrive("Van price");
     w.arrive("Re: Offer", { threadId: "t1" });
-    off([w.saved().followed[0]!.id]);
+    off(["scout"]);
     expect(w.saved()).toMatchObject({ watches: [{ state: "on" }], followed: [{ closed: true }], items: [{ happening: { title: "Van price" } }] });
     await w.seconds(10);
     expect([titles("mailer-main"), w.said("offer").length]).toEqual([["About Van price"], 1]);

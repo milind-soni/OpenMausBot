@@ -125,7 +125,7 @@ describe("an email its bot holds and cannot tell", () => {
   it.each(cases)("is told by the inbox check when it %s %s %s", (end, restart, run) => held(pause, ends[end]!, restart, run));
   it("is told by the inbox check when its account was lost", () => held(lose, ends["is stopped"]!, "", ""));
 
-  it("is told by the inbox check when it answers what another bot sent, came before the watch began, and is not followed any more", async () => {
+  it("is told once, by the bot that watches, when it answers what another bot sent, came before the watch began, and is not followed any more", async () => {
     await check("08:00");
     w.bot("scout");
     await w.send("scout", "scout-main", "t1");
@@ -134,9 +134,10 @@ describe("an email its bot holds and cannot tell", () => {
     await w.until("08:10");
     w.watcher();
     await check("08:15");
-    w.engine.switchOff(w.saved().followed[0]!.id);
+    w.unfollow("scout-main");
     await check("08:30");
-    expect([told, byBot()]).toEqual([["Held"], []]);
+    await check("09:15");
+    expect([told, byBot().length]).toEqual([[], 1]);
   });
 
   it.each([["first", 0], ["second", 1]])("is told once when the setting is switched off and the %s save fails", async (_which, fails) => {
@@ -330,7 +331,7 @@ describe("a reply in a conversation a bot follows", () => {
     w.paused.clear();
     w.event(late);
     expect(w.saved().items).toHaveLength(1);
-    const steps = [() => { settles(run); }, () => { w.engine.switchOff(w.saved().followed[0]!.id); }];
+    const steps = [() => { settles(run); }, () => { w.unfollow("scout-main"); }];
     if (first) steps.reverse();
     for (const step of steps) step();
     await check("10:30");
@@ -339,7 +340,7 @@ describe("a reply in a conversation a bot follows", () => {
   });
 
   it.each([
-    ["is not followed any more", () => { w.engine.switchOff(w.saved().followed[0]!.id); }],
+    ["is not followed any more", () => { w.unfollow("scout-main"); }],
     ["may not be read by that bot any more", () => { w.noAccess.add("scout"); }],
   ])("is told by the bot that watches the account when the other bot could not, and it %s", async (_what, ends) => {
     await check("10:00");
@@ -467,7 +468,7 @@ describe("random days", () => {
       () => { w.noAccess.add("mailer"); }, () => { w.noAccess.clear(); },
       ...(follows ? [
         () => w.send("scout", "scout-main", `c${chance(0.5) ? threads : ++threads}`, { app }), () => w.send("scout", "scout-main", `c${++threads}`, { app }),
-        () => { w.paused.add("scout"); }, () => { w.noAccess.add("scout"); }, () => { const one = w.engine.state.get().followed.find(({ closed }) => !closed); if (one) w.engine.switchOff(one.id); },
+        () => { w.paused.add("scout"); }, () => { w.noAccess.add("scout"); }, () => { w.unfollow("scout-main"); },
       ] : []),
     ];
     whileReading = () => { if (run && chance(0.3)) end(run.works); };

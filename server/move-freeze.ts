@@ -50,7 +50,7 @@ export interface MoveAutomations {
 }
 
 /** Switches off every automation that is on, or only those named by key ("routine:<id>", "call:<id>", "webhook:<id>",
- * "app-event:<id>", "app-watch:<id>", "app-follow:<id>", "wait:<id>"); the person can switch each on again by hand, and a wait or a follow ends. Done while frozen,
+ * "app-event:<id>", "app-watch:<bot>", "wait:<id>"); the person can switch each on again by hand, and a wait or a follow ends. Done while frozen,
  * so none of them runs once the freeze lifts. One that can't be switched off is logged, never a reason to stay frozen.
  * The keys of those switched off. */
 export async function switchAutomationsOff(automations: MoveAutomations, only?: ReadonlySet<string>): Promise<string[]> {
@@ -65,7 +65,7 @@ export async function switchAutomationsOff(automations: MoveAutomations, only?: 
   for (const call of calls?.list() ?? []) if (call.nextRunAt !== null) await off("call", call.id, () => calls!.switchOff(call.id));
   for (const webhook of webhooks?.list() ?? []) if (webhook.enabled) await off("webhook", webhook.id, () => webhooks!.update(webhook.id, { enabled: false }));
   for (const trigger of appEvents?.list() ?? []) if (trigger.enabled) await off("app-event", trigger.id, () => appEvents!.update(trigger.id, { enabled: false }));
-  for (const { kind, id } of appWatch?.switches() ?? []) await off(kind, id, () => appWatch!.switchOff(id));
+  for (const botId of appWatch?.switches() ?? []) await off("app-watch", botId, () => appWatch!.switchOff(botId));
   for (const wait of waits?.all() ?? []) await off("wait", wait.id, () => { if (!waits!.cancel(wait.id, wait.botId)) throw new Error("it already ended"); });
   return done;
 }

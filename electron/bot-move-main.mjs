@@ -21,7 +21,7 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  * @param {{
  *   journal: { read(): unknown, write(value: unknown): void },
  *   local: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> },
- *   send: { move(options: { final?: boolean, scope: string }): Promise<unknown>, check(options: { scope: string }): Promise<{ ok: boolean }> },
+ *   send: { move(options: { final?: boolean, scope: string }): Promise<unknown>, check(options: { scope: string }): Promise<{ ok: boolean }>, switches(): Record<string, boolean> },
  *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> }>,
  *   lease?: { take(): Promise<null | { name: string }>, release(): Promise<void> },
  *   ready(): boolean,
@@ -164,7 +164,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         async done() {
           const there = await session();
           const held = list(current().held).filter((key) => typeof key === "string");
-          for (const key of held) {
+          // Not among the held: a hold switches nothing of it off (server/bot-moves.ts).
+          const going = new Set(ids()), watching = Object.entries(send.switches()).filter(([key, on]) => on && key.startsWith("app-watch:") && going.has(key.slice("app-watch:".length))).map(([key]) => key);
+          for (const key of [...held, ...watching]) {
             const change = switchOn(key);
             if (!change) continue;
             const answer = await there.call(change.method, change.route, change.body);
@@ -178,7 +180,6 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
           const webhooks = held.flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
           const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });
-          const going = new Set(ids());
           const bots = list((await local.call("GET", "/api/bots?messages=0").catch(() => null))?.body?.bots);
           // The working folders go with the person's say in the move step: a choice made before the step said nothing lends them.
           const lendFolders = current().keepFolders !== false;

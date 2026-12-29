@@ -47,6 +47,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
     send: {
       async move(options) { w.passes.push({ ...options }); },
       async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
+      switches: () => w.switches ?? {},
     },
     session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
     ready, lease, sleep, ...(installation ? { installation } : {}),
@@ -550,4 +551,14 @@ test("a choice dropped while its check runs never reaches its switch", async () 
   assert.deepEqual(w.journal.moves, []);
   assert.equal(w.hold.has("b0"), false);
   assert.equal(w.cloud.some((call) => call.includes("arrived")), false);
+});
+
+test("what the bots of the choice watch goes on there once it was brought; another bot's from an earlier move does not", async () => {
+  const w = world();
+  w.switches = { "app-watch:b0": true, "app-watch:b1": false, "app-watch:other": true, "routine:old": true };
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.deepEqual(w.cloud.filter(([, route]) => route.startsWith("/api/app-watch/")), [["PATCH", "/api/app-watch/b0", { enabled: true }]]);
+  assert.ok(!w.cloud.some(([, route]) => route.includes("old")));
 });

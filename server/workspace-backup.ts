@@ -18,6 +18,7 @@ import { cjkSearchText } from "./cjk-search.ts";
 import { setAsideRequestFor, threadRowsFile, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
+import { restoredWatches } from "./app-watch/moving.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 import {
   assertLocalAuthOutsideSnapshot, backupRoot, copyRegular, countRoster, databaseCounts, ensurePrivateDir, entryExists,
@@ -639,10 +640,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   });
   changeJson("app-watch.json", (value) => {
     if (!record(value)) throw new Error("Invalid app watches in workspace backup.");
-    if (Array.isArray(value.watches)) for (const watch of value.watches) if (record(watch) && watch.state === "on") watch.state = "stopped";
-    if (Array.isArray(value.followed)) for (const followed of value.followed) if (record(followed)) followed.closed = true;
-    // News that waited, or was on its way to a chat, is not told again from here.
-    Object.assign(value, { items: [], sent: [], lost: [] });
+    Object.assign(value, restoredWatches(value, Date.now()));
     delete value.sending;
   });
   if (existsSync(join(prepared, "delegations.json"))) writeJson(join(prepared, "delegations.json"), {});

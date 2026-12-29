@@ -29,6 +29,7 @@
 import type { BotMovedTo } from "../shared/wire.ts";
 import { peerKey } from "./bot-link/protocol.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
+import type { AppWatchEngine } from "./app-watch/engine.ts";
 import type { Arrivals, ArrivedFacts, MovedAutomation, StaysOnCloud } from "./move-back.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
@@ -58,6 +59,8 @@ export interface BotMovesDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
   webhooks(): Pick<WebhookManager, "list" | "update"> | null;
   appEvents(): Pick<AppTriggerManager, "list" | "update"> | null;
+  /** What bots watch and follow. A bot that is held or lives elsewhere hears nothing here, so a hold switches none of it off. */
+  appWatch?(): Pick<AppWatchEngine, "leave" | "arrive" | "unpark"> | null;
   waits(): Pick<WaitManager, "all" | "cancel"> | null;
   /** A turn or a routine run of this bot is going. */
   busy(botId: string): boolean;
@@ -189,6 +192,8 @@ export function createBotMoves(deps: BotMovesDeps) {
       const { lapseAt: _lapse, ...kept } = held;
       const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: bot.mcpServers ? [...bot.mcpServers] : null } };
       set(bot.id, next, { hidden: true });
+      // What an earlier try brought is old.
+      deps.appWatch?.()?.unpark(bot.id);
       return { movedTo: next };
     }
     if (held) return { refused: botMoveRefusal(bot)! };
@@ -303,6 +308,8 @@ export function createBotMoves(deps: BotMovesDeps) {
         const { lapseAt: _lapse, ...kept } = held;
         set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
       }
+      // Each time it is asked: a stop right after the line was kept leaves this for the next time.
+      deps.appWatch?.()?.leave(botId);
       const stays = team.id.startsWith(COMPUTER_TEAM_PREFIX) ? deps.stays?.(botId) : undefined;
       return { movedTo: movedOf(deps.store.bot(botId))!, ...(stays ? { stays } : {}) };
     },
@@ -322,6 +329,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       for (const routine of facts.on.routines) await switchTo(`routine:${routine.id}`, true);
       for (const hook of facts.on.webhooks) await switchTo(`webhook:${hook.id}`, true);
       for (const trigger of facts.on.appEvents) await switchTo(`app-event:${trigger.id}`, true);
+      deps.appWatch?.()?.arrive(botId);
       set(botId, undefined, { hidden: held.archived ?? false });
       return { arrived: facts };
     },

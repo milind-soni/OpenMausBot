@@ -138,6 +138,13 @@ describe("POST /api/cloud-send/automations-off", () => {
     expect((await ask(deps, { v: 1, keys: ["routine:a1"] })).body, "asked again after a crash: nothing else changes").toEqual({ v: 1, off: [] });
   });
 
+  it("stops what a bot watches and follows, by its bot, and only for the bots named", async () => {
+    const { deps } = automations(), off: string[] = [];
+    deps.appWatch = () => ({ switches: () => ["scout", "pip"], switchOff: (botId) => { off.push(botId); } });
+    expect((await ask(deps, { v: 1, keys: ["app-watch:scout", "app-watch:gone"] })).body).toEqual({ v: 1, off: ["app-watch:scout"] });
+    expect(off).toEqual(["scout"]);
+  });
+
   it("only from My Cloud's owner, only by key, only POST", async () => {
     const { on, deps } = automations();
     expect((await ask(deps, { v: 1, keys: ["routine:b1"] }, { owner: false })).status).toBe(403);

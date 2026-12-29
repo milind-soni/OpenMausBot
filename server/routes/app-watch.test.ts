@@ -10,7 +10,7 @@ const GUEST = { kind: "session", scopes: ["client"], session: { id: "s1", role: 
 
 async function ask(path: string, { method = "POST", auth = OWNER, off = false } = {}) {
   const stopFollowing = vi.fn(), start = vi.fn(async () => null), stop = vi.fn(() => true), sent: { status?: number; body?: unknown } = {};
-  const answer = await createAppWatchRoutes({ watch: () => (off ? null : { stopFollowing, start, stop, list: async () => ({ watches: [], canWatch: [] }) }) })({
+  const answer = await createAppWatchRoutes({ watch: () => (off ? null : { stopFollowing, start, stop, arrive: () => true, list: async () => ({ watches: [], canWatch: [] }) }) })({
     path, method, auth, json: (_res: unknown, status: number, body: unknown) => { sent.status = status; sent.body = body; },
   } as unknown as RouteContext);
   return { answer, stopped: stopFollowing.mock.calls.flat(), ...sent };
@@ -27,12 +27,27 @@ it("lets a guest stop nothing, and answers nothing else", async () => {
   for (const path of ["/api/threads/t-1/app-follows", "/api/threads/t-1/app-follows/f-1", "/api/threads/t-1/app-follows/a/b/stop"]) expect((await ask(path)).answer).toBe(PASS);
 });
 
+it("a move switches on what it brought, or the record it kept, for the owner only", async () => {
+  const arrive = vi.fn((_botId: string, record?: unknown) => record !== "no record");
+  const call = async (body: unknown, auth = OWNER, watch = true) => {
+    const sent: { status?: number; body?: unknown } = {};
+    await createAppWatchRoutes({ watch: () => (watch ? { arrive } as never : null) })({ path: "/api/app-watch/b1", method: "PATCH", auth, readBody: async () => body,
+      json: (_res: unknown, status: number, answer: unknown) => { sent.status = status; sent.body = answer; } } as unknown as RouteContext);
+    return sent.status;
+  };
+  expect([await call({ enabled: true }), await call({ enabled: true, record: { enabled: true } })]).toEqual([200, 200]);
+  expect(arrive.mock.calls).toEqual([["b1", undefined], ["b1", { enabled: true }]]);
+  expect([await call({ enabled: true, record: "no record" }), await call({ enabled: false }), await call(undefined)]).toEqual([400, 400, 400]);
+  expect([await call({ enabled: true }, GUEST), await call({ enabled: true }, OWNER, false)]).toEqual([403, 404]);
+  expect(arrive).toHaveBeenCalledTimes(3);
+});
+
 describe("the watches", () => {
   const LIST = { watches: [{ id: "w1", botId: "b1", app: "gmail", appName: "Gmail", accountId: "ca_1", account: "me@x.com" }], canWatch: [] };
   const NOTE = { key: "watch.card.offerNoAccount" as const, params: { app: "Gmail" } };
   async function call(method: string, path: string, { auth = OWNER, body, watch = true, note = null as typeof NOTE | null } = {} as { auth?: RequestAuth; body?: unknown; watch?: boolean; note?: typeof NOTE | null }) {
     const start = vi.fn(async (_input: unknown) => note), stop = vi.fn((id: string) => id === "w1"), sent: { status?: number; body?: unknown } = {};
-    await createAppWatchRoutes({ watch: () => (watch ? { stopFollowing: () => {}, start, stop, list: async () => LIST } : null) })({
+    await createAppWatchRoutes({ watch: () => (watch ? { stopFollowing: () => {}, start, stop, arrive: () => true, list: async () => LIST } : null) })({
       path, method, auth, readBody: async () => body, json: (_res: unknown, status: number, answer: unknown) => { sent.status = status; sent.body = answer; },
     } as unknown as RouteContext);
     return { ...sent, started: start.mock.calls.map(([input]) => input), stopped: stop.mock.calls.flat() };

@@ -37,7 +37,8 @@ export const askedAbout = (prompt: string) => [...prompt.matchAll(/^Item \d+\nFr
 
 export function world(options: { start?: string; zone?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "app-watch-engine-"));
-  vi.useFakeTimers({ toFake: ["Date"], now: at(options.start ?? "10:00") });
+  // A test with two worlds has one clock.
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["Date"], now: at(options.start ?? "10:00") });
   // Without the real one's wait for the disk, which took most of the time of every test here.
   vi.spyOn(OwnedFile.prototype, "write").mockImplementation(function (this: OwnedFile, text) {
     writeFileSync(`${this.path}.tmp`, text);
@@ -163,6 +164,11 @@ export function world(options: { start?: string; zone?: string } = {}) {
       const { id: messageId } = w.mail(sent.subject, { threadId: conversationId ?? "unknown", from: ME, folder: "sent" }, accountId);
       w.engine.sent(botId, threadId, [{ messageId, ...sent }]);
       await w.settle();
+    },
+    /** The person presses Don't on the chat's quiet line. */
+    unfollow(threadId: string) {
+      const line = path(threadId).find((message) => message.appFollow && !message.appFollow.closed);
+      if (line) w.engine.stopFollowing(threadId, line.appFollow!.id);
     },
     /** The person writes in a conversation from the mail app itself. */
     writes: (threadId: string, accountId = "ca_1") => w.mail("Re: mine", { threadId, from: ME, folder: "sent" }, accountId),

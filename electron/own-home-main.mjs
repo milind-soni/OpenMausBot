@@ -145,7 +145,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       ended: !placeOf(picked) };
   };
   async function unfreeze(options) {
-    const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
+    const got = await local.call("DELETE", "/api/move/freeze", options);
     if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
   }
   const home = createOneHome({

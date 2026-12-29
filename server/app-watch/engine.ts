@@ -9,6 +9,7 @@ import { watchedApp } from "./apps/index.ts";
 import { listed } from "./apps/mail.ts";
 import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
 import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
+import { recordOf, readRecord, switchedOff, withArrived, withParked } from "./moving.ts";
 import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createOffers, type Offers } from "./offer.ts";
@@ -16,7 +17,7 @@ import { createFollowUps, nextFollowUp } from "./quiet.ts";
 import { tellRoundups } from "./roundup.ts";
 import { listenerFor } from "./sift.ts";
 import { createPresses, type Presses } from "./press.ts";
-import { errorName, seenKey, type WatchData, type WatchState } from "./state.ts";
+import { errorName, seenKey, type Moving, type WatchData, type WatchState } from "./state.ts";
 import { goesOut, tellBatch, type Heard } from "./tell.ts";
 import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Listener, type MailApp, type Pending, type SentMail } from "./types.ts";
 
@@ -52,10 +53,20 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   working(): boolean;
   /** When a sleeping Cloud is needed again. */
   nextWakeAt(): number | null;
-  /** What is on here: the watches, the follows, and the emails that wait to be followed. */
-  switches(): { kind: "app-watch" | "app-follow"; id: string }[];
-  /** Another computer does this now: it stops here, and what waited for it is never told. */
-  switchOff(id: string): void;
+  /** The bots that watch or follow something here, or have emails that wait to be followed. */
+  switches(): string[];
+  /** What this bot takes along to another place, or, unless it is `leaving`, what waits here to be switched on. */
+  moves(botId: string, leaving: boolean): Moving | null;
+  /** Another place does this bot's work now: it stops here. What was on waits, for the bot's way back. */
+  switchOff(botId: string): void;
+  /** The bot lives in another place now, which has what it took along. */
+  leave(botId: string): void;
+  /** The bot comes here: its record waits until `arrive`. False: it is none. */
+  park(botId: string, record: unknown): boolean;
+  /** What an earlier move brought for this bot is old. */
+  unpark(botId: string): void;
+  /** The bot lives here now, and goes on where the other place stopped. Once more changes nothing. False: `record` is none. */
+  arrive(botId: string, record?: unknown): boolean;
   forgetBot(botId: string): void;
   forgetThread(threadId: string): void;
   /** One account of an app, or all of them. */
@@ -388,35 +399,53 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     }
   }
 
-  const switchedOn = (id: string) => state.get().watches.find((one) => one.id === id && one.state === "on");
-
   /** What waited for it is not told by it; the inbox check may, or another bot that watches the account. */
-  function switchOff(id: string): void {
-    const watch = switchedOn(id);
-    const waits = unsaved.findIndex((one) => one.id === id);
-    if (waits >= 0) unsaved.splice(waits, 1);
+  function stop(id: string): boolean {
+    const watch = state.get().watches.find((one) => one.id === id && one.state === "on");
+    if (!watch) return false;
     ctx.change((data) => {
       const items = data.items.filter((item) => {
         const listener = listenerFor(data, item.happening);
         return listener !== null && rowOf(listener).id !== id;
       });
       const watches = data.watches.map((one) => (one.id === id ? { ...one, state: "stopped" as const } : one));
-      const followed = data.followed.map((one) => (one.id === id ? { ...one, closed: true as const } : one));
-      const on = [...watches.filter((one) => one.state === "on"), ...followed.filter((one) => !one.closed)];
+      const on = [...watches.filter((one) => one.state === "on"), ...data.followed.filter((one) => !one.closed)];
       const { sending, ...rest } = data;
       const untold = data.items.filter((item) => !items.includes(item) && !sending?.items.includes(keyOf(item)));
       const goesOn = sending && (items.some((item) => sending.items.includes(keyOf(item))) || on.some((one) => sending.offered.includes(one.id)));
-      return { ...ctx.giveBack(rest, untold), ...(goesOn ? { sending } : {}), watches, followed, items, sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
+      return { ...ctx.giveBack(rest, untold), ...(goesOn ? { sending } : {}), watches, items, lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
     });
     changed();
-    if (watch) offers.showAgain(watch);
-  }
-
-  function stop(id: string): boolean {
-    if (!switchedOn(id)) return false;
-    switchOff(id);
+    offers.showAgain(watch);
     return true;
   }
+
+  const leaves = (botId: string): Moving | null => {
+    const data = state.get(), { sending } = data;
+    return recordOf({ ...data, sent: [...data.sent, ...unsaved] }, botId, now(), sending && deps.store.messagesFor(sending.threadId).find((message) => message.watchCard === sending.id)?.at);
+  };
+  const waiting = (botId: string) => state.get().arriving.find((one) => one.botId === botId)?.record;
+  function off(botId: string, keep: boolean): void {
+    const record = leaves(botId);
+    if (!record?.enabled) return;
+    unsaved.splice(0, unsaved.length, ...unsaved.filter((one) => one.botId !== botId));
+    ctx.change((data) => switchedOff(keep ? withParked(data, botId, record, now()) : data, botId, record.items));
+    changed();
+    for (const one of record.watches) if (one.state === "on") offers.showAgain(one);
+  }
+  function unpark(botId: string): void {
+    if (waiting(botId)) ctx.change((data) => ({ ...data, arriving: data.arriving.filter((one) => one.botId !== botId) }));
+  }
+  function arrive(botId: string, raw?: unknown): boolean {
+    const record = raw === undefined ? waiting(botId) : readRecord(botId, raw);
+    if (!record) return raw === undefined;
+    ctx.change((data) => withArrived(data, botId, record));
+    changed();
+    for (const one of record.watches) offers.showAgain(one);
+    if (deps.on()) void pass();
+    return true;
+  }
+
   const tool = createAsk(ctx, offers, stop);
 
   return {
@@ -470,14 +499,16 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       const times = [waits || state.get().lost.length ? nextMorning(now(), ctx.zone()) : null, nextFollowUp(ctx)].filter((time) => time !== null);
       return times.length ? Math.min(...times) : null;
     },
-    switches() {
-      const { watches, followed, sent } = state.get();
-      return [
-        ...watches.filter((one) => one.state === "on").map(({ id }) => ({ kind: "app-watch" as const, id })),
-        ...[...followed.filter((one) => !one.closed), ...sent, ...unsaved].map(({ id }) => ({ kind: "app-follow" as const, id })),
-      ];
+    switches: () => [...new Set([...state.get().watches, ...state.get().followed, ...state.get().sent, ...unsaved].map((one) => one.botId))].filter((botId) => leaves(botId)?.enabled),
+    moves: (botId, leaving) => (leaving ? null : waiting(botId)) ?? leaves(botId),
+    switchOff: (botId) => off(botId, true),
+    leave(botId) { off(botId, false); unpark(botId); },
+    park(botId, raw) {
+      const record = readRecord(botId, raw);
+      if (record) ctx.change((data) => withParked(data, botId, record, now()));
+      return record !== null;
     },
-    switchOff,
+    unpark, arrive,
     forgetBot: (botId) => forgets(() => state.forgetBot(botId)),
     forgetThread: (threadId) => forgets(() => state.forgetThread(threadId)),
     forgetAccount: (app, accountId) => forgets(() => state.forgetAccount(app, accountId)),

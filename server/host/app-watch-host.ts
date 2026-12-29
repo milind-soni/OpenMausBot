@@ -77,8 +77,9 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   /** With the bots unreadable, every watch and follow would look like one of a bot that is gone. */
   const stopped = () => place.stopped() || store.botsUnreadable;
 
-  /** Its bot lives in another place now, or is on its way there. */
-  const moved = (botId: string) => Boolean((store.bot(botId) as { movedTo?: unknown } | null)?.movedTo);
+  /** Its bot lives in another place now, or is on its way there or here. */
+  const movedTo = (botId: string) => (store.bot(botId) as { movedTo?: { back?: true } } | null)?.movedTo;
+  const moved = (botId: string) => Boolean(movedTo(botId));
 
   /** Security invariant: a bot's Access and the owner's Rules hold for what is read for it, with nobody there to ask, and
    *  for what the person sends from its message with `tool`. */
@@ -181,6 +182,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
       const bot = store.botByThread(threadId), lines = store.messagesFor(threadId), line = lines.find((one) => one.id === request.messageId);
       if (bot && line && isOwnersLine(line, isOwner) && !lines.some((one) => isOthersLine(one, isOwner))) engine.turnDone(bot.id, threadId);
     },
+    /** What it takes along, as it is here; at a place it comes to, what was brought and waits. */
+    moves: (botId: string) => engine.moves(botId, place.stopped() || (moved(botId) && !movedTo(botId)!.back)),
     known: () => !store.botsUnreadable,
     /** A bot's call to a connected app that ran, and its answer. Never throws. */
     relayed(botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): void {
