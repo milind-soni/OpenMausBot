@@ -165,7 +165,7 @@ export interface CloudTeamFixture {
   capability(botId: string, threadId: string, kind?: string): Promise<string>;
   /** The server stopped and started again on the same data (a deploy). `whileDown` changes its files in between: one changed
    * while it runs can be written over as it stops. */
-  relaunch(env?: NodeJS.ProcessEnv, whileDown?: () => void): Promise<void>;
+  relaunch(env?: NodeJS.ProcessEnv, whileDown?: () => void | Promise<void>): Promise<void>;
 }
 
 const TEAM_MACHINE_ID = "0d9e8f7a-6b5c-4d3e-9f8a-7b6c5d4e3f2a";
@@ -445,7 +445,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
           teamServer.send("stop");
           await waitForExit(teamServer, { graceMs: 10_000 });
         } else await waitForExit(teamServer, { signal: "SIGTERM", graceMs: 10_000 });
-        whileDown?.();
+        await whileDown?.();
         teamServer = await startTeam(more);
       },
     };
