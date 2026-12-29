@@ -1,6 +1,6 @@
 import type { OptionCardData } from "../../shared/wire.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
-import type { Store } from "../store.ts";
+import type { Message, Store } from "../store.ts";
 import { WAIT_CARD_CLOSED_REASON } from "./handoff-sent.ts";
 
 function decision(card: OptionCardData | undefined): { kind: string; request: { result?: unknown; resumed?: boolean } } | null {
@@ -70,4 +70,26 @@ export function retireCard(store: Pick<Store, "messagesFor">, coordinator: Pick<
   if (parked.some((node) => !goesOn || !theirs(node) || coordinator.children(node.id).length > 0)) return;
   retire();
   for (const node of parked) if (!anyCardLive(store, threadId, node.cards ?? [])) coordinator.releaseParked(node.id, WAIT_CARD_CLOSED_REASON);
+}
+
+/** The cards that close when this thread is stopped: those its parked work waits on. A stop of one hand-off ends only that
+ * one, so work parked beside it keeps its cards. */
+export function cardsToStop(coordinator: Pick<Coordinator, "active" | "stoppingOneHandoff">, threadId: string): Set<string> {
+  if (coordinator.stoppingOneHandoff()) return new Set();
+  return new Set(coordinator.active().filter((node) => node.threadId === threadId && (node.status === "waiting" || node.status === "queued")).flatMap((node) => node.cards ?? []));
+}
+
+/** Stop only the cards that belong to the retiring turn. */
+export function stopResumableCards(store: Pick<Store, "messagesFor" | "patchMessage">, threadId: string, ids: ReadonlySet<string>, settleHelp: (id: string) => void, releaseBatch: (thread: string, message: Message, card: OptionCardData) => void): void {
+  if (!ids.size) return;
+  for (const message of store.messagesFor(threadId)) {
+    if (!ids.has(message.id)) continue;
+    if (message.secret) store.patchMessage(threadId, message.id, { secret: { ...message.secret, stopped: true } });
+    else if (message.connector) store.patchMessage(threadId, message.id, { connector: { ...message.connector, stopped: true } });
+    else if (message.signIn) { store.patchMessage(threadId, message.id, { signIn: { ...message.signIn, stopped: true } }); settleHelp(message.id); }
+    else {
+      const closed = closedByStop(message.card);
+      if (closed) { store.patchMessage(threadId, message.id, { card: closed }); releaseBatch(threadId, message, closed); }
+    }
+  }
 }

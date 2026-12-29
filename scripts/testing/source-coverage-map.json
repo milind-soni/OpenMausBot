@@ -1,6 +1,7 @@
 [
   "electron/boot.mjs",
   "electron/build-widgets.mjs",
+  "electron/chat-bubble-preload.cjs",
   "electron/companion-e2e-desktop.mjs",
   "electron/desktop-mutation-token.mjs",
   "electron/environments-file.mjs",
@@ -50,6 +51,7 @@
   "server/host/mcp-chat.ts",
   "server/host/meetings-host.ts",
   "server/host/member-own-bot.ts",
+  "server/host/name-lookup-process.ts",
   "server/host/phone-integration.ts",
   "server/host/relayed-turn.ts",
   "server/host/room-routing-input.ts",

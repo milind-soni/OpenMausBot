@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -38,6 +39,7 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await messages(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await messages(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await messages(side, bot.threadId)).slice(before))).toEqual([]);
 }
 
 /** This computer's stores a move would change: its sign-ins and every automation. Each file's bytes, hashed. The app

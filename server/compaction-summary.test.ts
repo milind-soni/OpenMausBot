@@ -214,3 +214,14 @@ it("forwards threadId to generateText when compacting a conversation thread", as
   expect(summary).toContain("Thread summary.");
   expect(received).toEqual([{ threadId: "thr-compact-1" }]);
 });
+
+it("forwards an explicit summary deadline to the provider without overriding its default otherwise", async () => {
+  const seen: Array<number | undefined> = [];
+  for (const options of [{}, { timeoutMs: 90_000 }]) {
+    await draftSummary(history, {
+      ...options, signal: new AbortController().signal,
+      generateText: async (_prompt, call) => { seen.push(call?.timeoutMs); return "A summary."; },
+    });
+  }
+  expect(seen).toEqual([undefined, 90_000]);
+});

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PairedSuggestion } from "../CloudSuggestion";
 import { Check, ChevronLeft, Cloud, Laptop, Server, Smartphone } from "lucide-react";
 import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
@@ -80,7 +81,7 @@ function NetworkStep({ network, action, waiting, onCheck, checking }: { network:
 }
 
 /** A device that joined while this panel was open: confirmation, optional quick bot move, and Done back to the list. */
-function Connected({ device, onDone }: { device: Device; onDone: (id: string) => void }) {
+function Connected({ device, onDone, localPhone }: { device: Device; localPhone: boolean; onDone: (id: string) => void }) {
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { done.current?.focus(); }, []);
   return (
@@ -90,6 +91,7 @@ function Connected({ device, onDone }: { device: Device; onDone: (id: string) =>
         {t("devicesPage.addFlow.connected", { name: device.name })}
       </span>
       <p className={BODY}>{t("devicesPage.addFlow.connectedLine")}</p>
+      {localPhone && <PairedSuggestion />}
       {!device.here && <DeviceMoveControls device={device} />}
       <button ref={done} type="button" data-add-done="" className="ui-button ui-button-primary" onClick={() => onDone(device.id)}>{t("devices.pair.done")}</button>
     </div>
@@ -268,7 +270,7 @@ export function AddDevicePanel(props: AddDeviceProps) {
 
       {kind && (
         <div data-add-card="" className={CARD}>
-          {joined ? <Connected device={joined} onDone={(id) => onBack(id)} /> : <>
+          {joined ? <Connected localPhone={kind === "phone" && here && !cloud} device={joined} onDone={(id) => onBack(id)} /> : <>
             {kind === "phone" && (phoneSteps ?? <PairCodePanel kind="phone" address={null} onConnected={onConnected} cloudHome={cloud} advanced={props.advanced} />)}
             {kind === "computer" && (cloud
               ? <p className={BODY}>{t("devicesPage.addFlow.computerCloud", { app: productName() })}</p>

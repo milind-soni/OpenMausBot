@@ -106,7 +106,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...answer }) + "\\n");
 }).on("close", () => process.exit(0));`;
 
-  it("are each started once from a file, and one that fails does not stop the turn", async () => {
+  it("are each started once from a file, and only one that fails is named at the turn's end", async () => {
     await fx.create();
     process.env.FAKE_CODEX_MCP_START = "1";
     const temp = join(fx.scratch, "server-tmp"), starts = join(fx.scratch, "starts");
@@ -114,7 +114,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     const long = (name: string): StdioMcpSpec => ({ command: process.execPath, args: ["-e", PROGRAM, starts, name, "x".repeat(20_000)], env: { API_KEY: `key-of-${name}`, TMPDIR: temp, TEMP: temp, TMP: temp } });
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "long.json");
     await fx.instance.adapter.sendTurn({ threadId: "t-long", text: "go", integrations: { custom: { answers: long("answers"), refuses: long("refuses") } } });
-    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["refuses"] });
     const started = readFileSync(starts, "utf8").trim().split("\n").sort().map((line) => line.split(" "));
     expect(started.map(([name, key]) => [name, key])).toEqual([["answers", "key-of-answers"], ["refuses", "key-of-refuses"]]);
     const config = JSON.parse(readFileSync(dump, "utf8")).calls.find((call: { method: string }) => call.method === "thread/start").params.config;
