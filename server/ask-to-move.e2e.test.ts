@@ -38,10 +38,8 @@ async function oneLive<T>(bot: Bot, work: () => Promise<T>, first = false): Prom
   let on = true;
   const look = async () => {
     if (first && await wentOn(fx.onCloud, bot) > before && !(await botOn(fx.local, bot.id))?.movedTo) return "went on before the switch: laptop+cloud";
-    // Three places are never read at one instant: two only count when a second look still finds both.
     const at = await where(bot.id);
-    if (!at.includes("+") || (first && at === "laptop+cloud")) return at.replace("+", " and ahead ");
-    return where(bot.id);
+    return first && at === "laptop+cloud" ? "laptop, a copy ahead" : at;
   };
   const loop = (async () => { while (on) { seen.add(await look().catch(() => "")); await sleep(25); } })();
   try { return await work(); } finally { on = false; await loop; expect([...seen].filter((at) => at.includes("+")), "never live in two places").toEqual([]); }

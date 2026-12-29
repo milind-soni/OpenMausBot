@@ -8,6 +8,7 @@ import { rememberCloudPopupHere } from "@/lib/cloud-popup";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { promotionsEnabled } from "@/lib/feature-flags";
 import { firstPlace, moveAskBot, moveAskLine, moveAskTitle, movePlaces, placeDetail, placeName } from "@/lib/move-ask";
 import { openPlaceBot } from "@/lib/place-chat";
 import { HERE, MY_CLOUD, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts } from "@/lib/place-move";
@@ -57,14 +58,15 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const bots = useStoreSelector((state) => state.bots);
   const at = moveAskBot(bot ?? { id: "" }, bots);
   const onComputer = Boolean(bridge()?.ask) && Boolean(bot);
-  const plan = useCloudPlan(), offered = useCloudOffered(plan);
-  const places = (onComputer && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => one.state !== "setup" || offered);
+  // A card raised as an offer keeps it: the app on this computer and its server settled that one may be made here.
+  const plan = useCloudPlan(), offered = useCloudOffered(plan), promotions = useStoreSelector((state) => promotionsEnabled(state.config));
+  const places = (onComputer && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => one.state !== "setup" || offered || (ask.offer === true && promotions));
   const [picked, setPicked] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const place = places.find((candidate) => candidate.key === picked) ?? firstPlace(ask.to, places);
-  const price = cloudOfferView(useCloudOffer(place?.state === "setup", plan?.account?.offer), plan?.account ?? null).price;
+  const price = cloudOfferView(useCloudOffer(place?.state === "setup" && offered, plan?.account?.offer), plan?.account ?? null).price;
   const name = bot?.name ?? t("approval.someone");
   const facts = useFacts(at.id, at.from, place, name);
   const listed = places.length > 0 && (open || !place);

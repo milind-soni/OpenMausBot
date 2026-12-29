@@ -91,10 +91,10 @@ it("words that fit no place, or one that can't take it, open the list and leave 
 });
 
 /** This desktop sells MausBot Cloud to someone who has none; `offer`: what the Admin sells, when it answers. */
-function selling({ offer, organization = null, cloud = true }: { offer?: unknown; organization?: unknown; cloud?: boolean } = {}) {
+function selling({ offer, organization = null, cloud = true, account = { status: "signed-out" } }: { offer?: unknown; organization?: unknown; cloud?: boolean; account?: unknown } = {}) {
   Object.assign(window.ogb!, {
     remoteClient: { active: false },
-    cloudAccount: { state: async () => ({ status: "signed-out" }), onState: () => () => {}, offer: async () => offer ?? null },
+    cloudAccount: { state: async () => account, onState: () => () => {}, offer: async () => offer ?? null },
     desktopNotices: { state: async () => ({ cloud, seen: [] }) },
     organization: { state: async () => ({ status: organization ? "ready" : "signed-out", organization }), onState: () => () => {} },
   });
@@ -120,6 +120,17 @@ it("no price is shown when it can't be read, and Not now lets the Cloud popup re
   expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off"]);
   await click("[data-move-ask-action=deny]");
   expect(localStorage.getItem("openmausbot.cloudPopup.v1")).toContain('"shown"');
+});
+
+it("a card raised as an offer never ends up with nothing to press: no price where the account isn't one to sell to, and none with promotional messages off", async () => {
+  selling({ offer: OFFER, account: { status: "connected", checkout: { plan: "pro" } } });
+  await panel({ offer: true });
+  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off"]);
+  expect(q("[data-move-ask-action=setup]")).toBeTruthy();
+  promotions = false;
+  await panel({ offer: true });
+  promotions = true;
+  expect(q("[data-move-ask-action=setup]")).toBeNull();
 });
 
 it("the same card becomes Move once My Cloud is there", async () => {
