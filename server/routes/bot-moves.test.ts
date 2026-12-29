@@ -161,6 +161,13 @@ describe("who may ask, and when", () => {
     expect((await stopped.ask("GET", "/api/bot-moves/scout")).status).toBe(200);
   });
 
+  it("on a computer only a hold another computer asks for lapses, never one of its own app", async () => {
+    const own = fixture("computer");
+    expect((await own.post("place-moving", GARAGE, { lapse: true }, APP)).body.movedTo).not.toHaveProperty("lapseAt");
+    const elsewhere = fixture("computer");
+    expect((await elsewhere.post("place-moving", GARAGE, { lapse: true })).body.movedTo).toHaveProperty("lapseAt");
+  });
+
   it("only the owner asks a place state or a size; on a server, only the owner asks anything", async () => {
     const laptop = fixture("computer");
     for (const body of PLACE_BODIES) expect((await laptop.ask("POST", "/api/bot-moves/scout", body, ADMIN)).status).toBe(403);

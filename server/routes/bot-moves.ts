@@ -102,7 +102,9 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
       const moved = moves.moved(bot, body.team);
       return "refused" in moved ? json(res, 409, { error: moved.refused, ...notHeld() }) : json(res, 200, { v: 1, ...moved });
     }
-    const answer = await moves.hold(bot, body.team, body.state === "returning" || body.state === "place-returning" ? { back: true } : { lapse: body.lapse === true });
+    const answer = await moves.hold(bot, body.team, body.state === "returning" || body.state === "place-returning" ? { back: true }
+      // Asked by a computer's own app, a hold never lapses there: the place it moves the bot to switches first.
+      : { lapse: body.lapse === true && (moves.selfKind !== "computer" || auth.kind === "session") });
     if ("busy" in answer) return json(res, 409, { error: `${answer.busy} is answering. The move goes on once it is done.`, busy: answer.busy });
     if ("refused" in answer) return json(res, 409, { error: answer.refused, ...(answer.here ? { here: true } : {}) });
     return json(res, 200, { v: 1, movedTo: answer.movedTo });
