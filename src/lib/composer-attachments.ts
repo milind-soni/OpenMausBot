@@ -365,6 +365,7 @@ const IMAGE_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
 };
 
 const UPLOAD_ATTEMPTS = 2;
+const IMAGE_UPLOAD_TIMEOUT_MS = 120_000;
 
 function retryableUploadStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
@@ -378,6 +379,7 @@ function serverErrorFields(error: unknown): { errorKey?: string; errorParams?: u
 
 async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
   for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
+    init.signal?.throwIfAborted();
     let response: Response;
     try {
       response = await serverFetch(url, init);
@@ -443,14 +445,32 @@ export async function imageAttachmentFromFile(
   if (file.size > IMAGE_MAX_BYTES) throw new AttachError(file.name, IMAGE_MAX_BYTES);
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
-  const saved = await uploadWithRetry<{ path: string; mime: string; bytes: number }>(
-    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
-    {
-      method: "POST",
-      headers: { "content-type": file.type },
-      body: bytes,
-    },
-  );
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException("Image upload timed out", "TimeoutError");
+      reject(error);
+      controller.abort(error);
+    }, IMAGE_UPLOAD_TIMEOUT_MS);
+  });
+  const saved = await Promise.race([
+    deadline,
+    uploadWithRetry<{ path: string; mime: string; bytes: number }>(
+      `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
+      {
+        method: "POST",
+        headers: { "content-type": file.type },
+        body: bytes,
+        signal: controller.signal,
+      },
+    ),
+  ]).finally(() => clearTimeout(timer));
+  const mime = file.type.split(";", 1)[0]!.trim().toLowerCase();
+  if (saved?.mime !== mime || saved.bytes !== file.size || typeof saved.path !== "string" ||
+      attachmentBasename(saved.path) !== `${uploadId}${IMAGE_EXTENSION_BY_MIME[mime]}`) {
+    throw new Error("upload returned invalid image metadata");
+  }
   return {
     kind: "image",
     id: optimistic?.id ?? newId(),
