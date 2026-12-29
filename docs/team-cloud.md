@@ -625,8 +625,10 @@ the server again.
 To give closed conversations back, put a `thread-starters.json` from an older copy of the disk beside the current one as
 `thread-starters.restore.json` and restart. It changes closed conversations only: an owner recorded since then stays, and
 one of someone who has left stays closed. A copy with `owners-complete` also gives the team back what was open to all when
-the copy was made, but only a conversation older than the newest one the copy lists: a newer one it doesn't list stays
-closed. A copy without `owners-complete` gives back only what it lists. A used file is renamed
+the copy was made: a conversation it doesn't list that is older than the newest one it lists (of those that still exist).
+A newer one it doesn't list stays closed, and so does, whatever its age, one restored from a backup or any of a bot that
+was moved in; those don't count as the newest one either. A copy without `owners-complete` gives back only what it
+lists. A used file is renamed
 (`thread-starters.restored-<time>.json`; `fileKept` in the activity says it could not be), and one that cannot be read
 changes nothing. A routine that was switched off has to be turned on again. When someone leaves, *Left the team*
 counts what is still closed (`closedConversations`), as some of it may be theirs.

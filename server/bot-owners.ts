@@ -1,7 +1,7 @@
 // Who a Team Cloud bot reports to, kept on its record: `reportsTo`, and `createdBy`, recorded once.
 import { visibilityFromAccess, type BotAccess } from "../shared/bot-access.ts";
 import { botOwner, chiefConflict, ownerEmail } from "../shared/bot-owner.ts";
-import { accessOf, storedVisibility } from "./bot-visibility.ts";
+import { accessOf, parseVisibility, storedVisibility } from "./bot-visibility.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 type Owners = Pick<Store, "bots" | "bot" | "patchBot">;
@@ -65,9 +65,11 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
       if (looked) handedBack.push(current);
     }
     if (added || listed || (looked && bot.access !== undefined) || (looked && typeof seenBy === "object")) {
-      const people = { ...shared.people };
-      delete people[address];
-      share(current, { everyone: shared.everyone, people });
+      const access = { everyone: shared.everyone, people: { ...shared.people } };
+      delete access.people[address];
+      // Security invariant: a leave opens no bot. One whose visibility can't be read stays the Admins' only, whoever its list names.
+      if (parseVisibility(bot.visibility ?? null).ok) share(current, access);
+      else store.patchBot(bot.id, { access });
     }
   }
   return handedBack;

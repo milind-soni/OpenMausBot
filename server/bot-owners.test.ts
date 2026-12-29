@@ -49,6 +49,14 @@ describe("forgetMember", () => {
     expect(forgetMember(store, BOB, () => {}).map((bot) => bot.id)).toEqual(["made"]);
   });
 
+  it.each([{}, { people: BOB }, "nobody"])("opens no bot whose stored visibility can't be read, and still takes them off its list: %j", (visibility) => {
+    const store = storeOf([{ id: "damaged", reportsTo: BOB, visibility: visibility as never, access: { everyone: "chat", people: { [BOB]: "edit", "ben@acme.test": "chat" } } }]);
+    const shared: string[] = [];
+    expect(forgetMember(store, BOB, (bot) => { shared.push(bot.id); }).map((bot) => bot.id)).toEqual(["damaged"]);
+    expect(shared).toEqual([]);
+    expect(store.bot("damaged")).toEqual({ id: "damaged", reportsTo: undefined, createdBy: undefined, visibility, access: { everyone: "chat", people: { "ben@acme.test": "chat" } } });
+  });
+
   it("uncrowns a Chief that would be a second one in its department once nobody owns it", () => {
     const store = storeOf([
       { id: "dept-chief", section: "Sales", chiefOfStaff: true },
