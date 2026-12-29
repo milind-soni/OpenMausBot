@@ -530,4 +530,42 @@ describe("session slash commands and collision handling", () => {
     ]);
     expect(available.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
   });
+
+  it("retains dotted engine command candidates when typing /my. in the slash picker", () => {
+    const trigger = composerSlashTrigger("/my.", 4);
+    expect(trigger).toEqual({ query: "my.", start: 0, end: 4 });
+    const sessionCommands = [
+      { name: "my.cmd", description: "Run dotted command" },
+      { name: "boost", description: "Deep reasoning mode" },
+    ];
+    const rows = assembleComposerSlashCommands({
+      query: trigger!.query,
+      atStart: trigger!.start === 0,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands,
+    });
+    expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual(["session:my.cmd"]);
+
+    const segmentRows = assembleComposerSlashCommands({
+      query: "cmd",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands,
+    });
+    expect(segmentRows.map((row) => `${row.kind}:${row.id}`)).toEqual(["session:my.cmd"]);
+  });
 });

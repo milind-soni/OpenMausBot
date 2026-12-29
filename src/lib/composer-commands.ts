@@ -38,7 +38,7 @@ export function slashCommandMatches(command: ComposerSlashCommand, query: string
   const needle = query.toLowerCase();
   const id = command.id.toLowerCase();
   return !needle || id.startsWith(needle) ||
-    ((command.kind === "skill" || command.kind === "session") && id.split(/[-_:]/).some((word) => word.startsWith(needle))) ||
+    ((command.kind === "skill" || command.kind === "session") && id.split(/[-_:.]/).some((word) => word.startsWith(needle))) ||
     command.description.toLowerCase().includes(needle) ||
     (command.kind === "command" && Boolean(command.aliases?.some((alias) => alias.toLowerCase().startsWith(needle))));
 }
@@ -141,7 +141,7 @@ export interface ComposerSlashTrigger {
 export function composerSlashTrigger(text: string, caretInput: number): ComposerSlashTrigger | null {
   const caret = Math.max(0, Math.min(text.length, Math.floor(caretInput)));
   const prefix = text.slice(0, caret);
-  const match = /(?:^|\s)\/([\p{L}\p{N}\p{M}_:-]*)$/u.exec(prefix);
+  const match = /(?:^|\s)\/([\p{L}\p{N}\p{M}_:.-]*)$/u.exec(prefix);
   if (!match) return null;
   const query = match[1] ?? "";
   const start = caret - query.length - 1;
