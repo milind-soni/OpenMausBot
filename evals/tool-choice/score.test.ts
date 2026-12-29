@@ -46,12 +46,15 @@ describe("tool-choice scoring", () => {
     }
   });
 
-  it("knows who watches email: watch_app while Watch apps for me is on, and an automation for anything more, for another app, or with it off", () => {
+  it("knows who watches email: watch_app while Watch apps for me is on, and an automation for what a watch cannot do, for another app, or with it off", () => {
     const cases = (JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8")) as ToolChoiceCase[]).filter((item) => item.appWatch);
     const passing = (tool: string, on: string) => cases.filter((item) => item.appWatch === on && scoreCase(item, ["ToolSearch", `mcp__agents__${tool}`]).pass).map((item) => item.id);
     expect(passing("watch_app", "on")).toEqual(["track-my-email", "watch-my-inbox", "someone-important-writes", "email-and-replies"]);
-    expect(passing("trigger", "on")).toEqual(["label-invoices", "post-email-in-slack", "new-pull-requests"]);
-    expect(passing("trigger", "off")).toEqual(["track-my-email-setting-off"]);
+    // No app is connected in the eval, so a right choice may end at the lookup.
+    for (const tool of ["trigger", "trigger_info"]) {
+      expect(passing(tool, "on"), tool).toEqual(["label-invoices", "post-email-in-slack", "new-pull-requests", "app-approval", "every-single-email"]);
+      expect(passing(tool, "off"), tool).toEqual(["track-my-email-setting-off"]);
+    }
     expect(passing("watch_app", "off")).toEqual([]);
     for (const { id, text, appWatch, tools } of cases) {
       const listed = agentsToolList({ OMB_BOT_ID: "bot", OMB_APP_WATCH: appWatch === "on" ? "1" : "0" }).listed.map((tool) => tool.name);

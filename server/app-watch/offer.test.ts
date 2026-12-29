@@ -447,7 +447,7 @@ describe("what the bot is told to do in place of an automation on each new item"
 
   it("is watch_app start, for any bot in the person's own chat, and nothing changes by it", async () => {
     w.bot("ada");
-    for (const botId of ["mailer", "ada"]) expect(await instead({}, { botId })).toBe('To tell the person what is new in their Gmail, call watch_app with action "start" and app "gmail" now: it shows them a card here to press.');
+    for (const botId of ["mailer", "ada"]) expect(await instead({}, { botId })).toBe('To tell the person what matters in their Gmail, call watch_app with action "start" and app "gmail" now: it shows them a card here to press.');
     expect(await instead({ app: "outlook", event: "OUTLOOK_MESSAGE_TRIGGER" })).toBeNull();
     w.connected.outlook = [{ id: "ca_o" }];
     expect(await instead({ app: "outlook", event: "OUTLOOK_MESSAGE_TRIGGER" })).toContain('app "outlook"');
@@ -470,6 +470,37 @@ describe("what the bot is told to do in place of an automation on each new item"
     expect(await instead({}, { botId: "second" })).toBe("Mailer already watches Gmail (me@x.com) and tells the person what matters. Only one bot watches an account, so tell them that and start nothing.");
     w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
     expect(await instead({}, { botId: "second" }), "another account is free").toContain('"start"');
+  });
+
+  it("never says that they are told while the watching bot is paused or can't read the account", async () => {
+    w.watcher("mailer");
+    second({ name: "Second" });
+    const other = () => instead({}, { botId: "second" }), mine = w.saved().watches[0]!;
+    w.paused.add("mailer");
+    expect(await other()).toBe("Mailer watches Gmail (me@x.com), but is paused, so it tells nothing now. Only one bot watches an account, so tell them that and start nothing.");
+    w.paused.clear();
+    w.noAccess.add("mailer");
+    expect(await other()).toContain("Mailer watches Gmail (me@x.com), but can't read it now, so it tells nothing now.");
+    w.noAccess.clear();
+    w.engine.state.set({ ...w.engine.state.get(), watches: [{ ...mine, lost: true }] });
+    expect(await other()).toContain("can't read it now");
+    expect(await instead()).toBe("You watch Gmail (me@x.com), but can't read it now, so you tell nothing now. Tell them that.");
+  });
+
+  it("speaks of pausing an existing automation only beside an offer to start, and only when it does the same", async () => {
+    expect(await instead({ existing: true })).toContain("If this automation only tells them too, pause it once they have pressed.");
+    expect(await instead()).not.toContain("pause");
+    w.watcher("mailer");
+    expect(await instead({ existing: true })).toBe(await instead());
+  });
+
+  it("waits no longer for the account's address than an offer does", async () => {
+    w.onRead = (name) => (name === "address" ? new Promise<void>(() => {}) : undefined);
+    w.watcher("mailer");
+    const waits: unknown[] = [];
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: (value: false) => void, ms: number) => { waits.push(ms); run(false); }) as never);
+    expect(await instead()).toContain("You already watch Gmail and tell the person what matters");
+    expect(waits).toEqual([4_000]);
   });
 
   it("is nothing for another event or app, with the setting off, in a turn that is not the person's own, or for a bot or an account that can't be watched here", async () => {

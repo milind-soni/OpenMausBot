@@ -247,7 +247,7 @@ describe("with a service that tells of new email", () => {
     };
 
     const first = await asks(text, ["trigger", create], ["watch_app", { action: "start", app: "gmail" }]);
-    expect(first).toContain("Nothing was set up. To tell the person what is new in their Gmail, call watch_app");
+    expect(first).toContain("Nothing was set up. To tell the person what matters in their Gmail, call watch_app");
     expect(await automations()).toEqual([]);
     const [offer, ...others] = await cards(chat), button = widgetActions(offer.widget.root).find((one) => one.label === "Start watching")!;
     expect([others, state().watches.filter((one) => one.botId === chat.id)]).toEqual([[], []]);
@@ -265,8 +265,23 @@ describe("with a service that tells of new email", () => {
 
     expect(await asks("track it once more", ["trigger", create])).toContain("You already watch Gmail (me@example.test)");
     expect(await automations()).toEqual([]);
-    await asks("label every new invoice email", ["trigger", { ...create, name: "Label invoices", instructions: "Label it Invoice.", more_than_telling: true }]);
+    await asks("label every new invoice email", ["trigger", { ...create, name: "Label invoices", instructions: "Label it Invoice.", watch_app_cannot: true }]);
     expect(await automations()).toEqual(["Label invoices"]);
+
+    // Only the person's own turn is pointed to the watch: not a routine's run, nor one an outside event starts.
+    const turn = (words: string) => {
+      const { prompt, systemPrompt, mcpConfig } = JSON.parse(readFileSync(join(server.dataDir, "fake-claude-dump.json"), "utf8")), { env } = mcpConfig.mcpServers.agents;
+      return JSON.stringify(prompt).includes(words) && [systemPrompt.includes("is watch_app action=start"), env.OMB_WATCH_CUE, env.OMB_APP_WATCH];
+    };
+    expect(turn("label every new invoice email")).toEqual([true, "1", "1"]);
+    const { routine } = await api("POST", "/api/routines", { botId: chat.id, name: "Tidy", prompt: "Tidy the desk.", schedule: { type: "daily", time: "03:00", timezone: "UTC" } });
+    await api("POST", `/api/routines/${routine.id}/run`, {});
+    await expect.poll(() => turn("Tidy the desk."), WAIT).toEqual([false, "0", "1"]);
+    await idle();
+    await deliver(reply("The invoice", "Dana <dana@acme.test>", "Here it is."));
+    await expect.poll(() => turn("Label it Invoice."), WAIT).toEqual([false, "0", "1"]);
+    await idle();
+    await api("DELETE", `/api/routines/${routine.id}`);
 
     for (const { id } of (await api("GET", "/api/app-triggers")).triggers) await api("DELETE", `/api/app-triggers/${id}`);
     await asks("stop it now", ["watch_app", { action: "stop" }]);

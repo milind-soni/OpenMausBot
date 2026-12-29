@@ -1805,7 +1805,7 @@ function agentsIntegration(
   // Only advertises the tools; the routes behind them refuse regardless.
   const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
     voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, speech: tts.speechReady(cfg, speaking?.voice), x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: true, videoGeneration: true, hindsight: Boolean(bot) && bot!.memoryEnabled !== false && hindsightUseHere(threadId) !== null, callPhone: callPhoneHere(botId), appWatch: proactive.suggestionStatus().appWatch === "on", meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), teammateSkills: liveTeammateSkillsMode() };
-  return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ? { ...bot, memoryEnabled: builtInMemoryOn(bot, threadId) } : { id: botId }, room: Boolean(store.groupByThread(threadId)), meeting: meetingHost.askOnly(threadId), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
+  return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ? { ...bot, memoryEnabled: builtInMemoryOn(bot, threadId) } : { id: botId }, room: Boolean(store.groupByThread(threadId)), meeting: meetingHost.askOnly(threadId), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), personAsked: !automated && !activeRoutineRunForThread(threadId) && !eventTurn(threadId) && !cloudGuestDriven(threadId) && !(roomHandoffId && turnOrigin({ threadId, generation, roomHandoffId }).kind !== "user"), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
     (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, ...turn }), `http://127.0.0.1:${PORT}`) };
 }
@@ -7998,7 +7998,7 @@ async function beginTurn(
           ? peerRosterPrompt(sectionPeers, bot, linkedRoster.forPeer(bot))
           : { rules: "", roster: "" }, integrations.agents ? placesElsewhere.roster("roster", botLink.reaches) : ""); const coordinationPrompt = teamPrompt.rules + (integrations.agents ? personalReach.prompt(bot, threadId, sectionPeers) : "") + departmentDirectoryPrompt(bot, sectionPeers, store.sections, departmentWallHost.prompt(bot)) + networkSitesPrompt(CLOUD_TEAM ? networkConnectorStore.list() : []);
       const credentialPrompt = integrations.agents ? CREDENTIAL_PROMPT + botLogins.secretsPrompt(bot.id, vaultReaders.turn(threadId)) + THREADS_PROMPT + WIDGET_PROMPT : "";
-      const routinePrompt = integrations.agents ? triggerPrompt(integrations.agents.env.OMB_APP_WATCH === "1") : "";
+      const routinePrompt = integrations.agents ? triggerPrompt(integrations.agents.env.OMB_WATCH_CUE === "1") : "";
       const profilePrompt = integrations.agents ? PROFILE_PROMPT : "";
       const recallPrompt = integrations.agents && builtInMemoryOn(bot, threadId) ? SESSION_SEARCH_SYSTEM_PROMPT : "";
       const learnPrompt = skillAuthoring ? profilePrompt ? LEARN_RULES_PROMPT : LEARN_PROMPT : "";
@@ -12953,7 +12953,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, persistence.status, { error: persistence.error });
         }
         const sender = owner.group ? { botId: from.id, name: from.name, color: from.color } : undefined;
-        if (request.kind === "app") return appTriggers.submit(res, json, { ...triggerContext, operation: request.operation, forBot, sender, moreThanTelling: request.moreThanTelling });
+        if (request.kind === "app") return appTriggers.submit(res, json, { ...triggerContext, operation: request.operation, forBot, sender, watchAppCannot: request.watchAppCannot });
         if (request.kind === "webhook") {
           // Its calls start the owner's bot: a turn the Cloud's owner did not drive cannot add or change one.
           if (cloudGuestDriven(fromThreadId)) return json(res, 403, { error: "Only the Cloud's owner can set up or change webhook triggers. Tell the person to ask from their own conversation." });

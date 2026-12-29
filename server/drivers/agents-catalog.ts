@@ -26,7 +26,7 @@ import { VIDEO_TOOL_DEFINITIONS, VIDEO_TOOL_NAMES } from "./agents-video-tools.t
 import { SPEECH_TOOL_DEFINITIONS, SPEECH_TOOL_NAMES } from "./agents-speech-tools.ts";
 import { HOSTING_TOOL_DEFINITIONS, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
-import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_DEFINITIONS, CALL_PHONE_TOOL_NAMES } from "./agents-call-phone-tool.ts"; import { WATCH_APP_TOOL_DEFINITIONS, WATCH_APP_TOOL_NAMES } from "./agents-watch-app-tool.ts";
+import { HINDSIGHT_TOOL_DEFINITIONS, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_DEFINITIONS, CALL_PHONE_TOOL_NAMES } from "./agents-call-phone-tool.ts"; import { WATCH_APP_CUED_DESCRIPTION, WATCH_APP_TOOL_DEFINITIONS, WATCH_APP_TOOL_NAMES } from "./agents-watch-app-tool.ts";
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
@@ -918,7 +918,7 @@ const NO_LOCAL_VM_SURFACE = {
 
 export function availableTools(profile: CatalogProfile) {
   const listed = withoutToolsOff(catalogTools(profile), profile.toolsOff ?? []);
-  const tools = profile.appWatch === true ? listed.map(besideWatchApp) : listed;
+  const tools = profile.watchCue === true ? listed.map(withWatchCue) : listed;
   const placed = profile.cloudHome
     ? tools.filter(tool => !LOCAL_VM_TOOL_NAMES.has(tool.name)).map(tool => tool.name === "select_computer"
       ? { ...tool, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE } } }
@@ -940,11 +940,13 @@ export function fullInputSchema(name: string): unknown {
   return FULL_INPUT_SCHEMAS.get(name);
 }
 
-/** `trigger` beside watch_app, whose work the server points a bot to unless this field says that it is not that. */
-function besideWatchApp<T extends { name: string; inputSchema: { properties: object } }>(tool: T): T {
+/** `trigger` and `watch_app` in work the person asked for: each says which wishes about email are its own. The server
+ * points a bot from an automation to watch_app unless `watch_app_cannot` is set. */
+function withWatchCue<T extends { name: string; description: string; inputSchema: { properties: object } }>(tool: T): T {
+  if (tool.name === "watch_app") return { ...tool, description: WATCH_APP_CUED_DESCRIPTION };
   if (tool.name !== "trigger") return tool;
-  const more_than_telling = { type: "boolean", description: "app_event on new email: true when each one is to be labelled, filed, posted or the like, as the person asked. Only telling them is watch_app." };
-  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, more_than_telling } } };
+  const watch_app_cannot = { type: "boolean", description: "app_event on new email: true when each one is to be labelled, filed, posted or the like, or they want every single email or a particular automated one (a receipt, code, approval, newsletter). Any other wish to be told is watch_app's." };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, watch_app_cannot } } };
 }
 
 function catalogTools(profile: CatalogProfile) {

@@ -213,7 +213,7 @@ export function listTriggers(input: {
   };
 }
 
-const source = { fromBotId: z.string().min(1).max(128), fromThreadId: z.string().min(1).max(128), forBotId: z.unknown().optional(), moreThanTelling: z.boolean().optional() };
+const source = { fromBotId: z.string().min(1).max(128), fromThreadId: z.string().min(1).max(128), forBotId: z.unknown().optional(), watchAppCannot: z.boolean().optional() };
 const triggerRequestSchema = z.union([
   z.object({ ...source, action: z.literal("create"), kind: z.literal("schedule"), routine: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("create"), kind: z.literal("webhook"), webhook: z.unknown() }).strict(),
@@ -229,7 +229,7 @@ export type ParsedTriggerRequest =
   | { ok: false; error: string }
   | { ok: true; kind: "schedule"; forBotId: unknown; proposal: { action: string; routine?: unknown; routineId?: string; changes?: unknown } }
   | { ok: true; kind: "webhook"; forBotId: unknown; operation: { action: string; webhook?: unknown; webhookId?: string; changes?: unknown } }
-  | { ok: true; kind: "app"; forBotId: unknown; moreThanTelling?: boolean; operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown } };
+  | { ok: true; kind: "app"; forBotId: unknown; watchAppCannot?: boolean; operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown } };
 
 /** A create names its kind; a change finds it from the trigger id (routine, webhook and app-event ids never collide). */
 export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "schedule" | "app" | "webhook"): ParsedTriggerRequest {
@@ -237,7 +237,7 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
   if (!parsed.success) return { ok: false, error: "invalid trigger request" };
   const request = parsed.data;
   if (request.action === "create") {
-    if (request.kind === "app") return { ok: true, kind: "app", forBotId: request.forBotId, moreThanTelling: request.moreThanTelling, operation: { action: "create", trigger: request.trigger } };
+    if (request.kind === "app") return { ok: true, kind: "app", forBotId: request.forBotId, watchAppCannot: request.watchAppCannot, operation: { action: "create", trigger: request.trigger } };
     return request.kind === "schedule"
       ? { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: "create", routine: request.routine } }
       : { ok: true, kind: "webhook", forBotId: request.forBotId, operation: { action: "create", webhook: request.webhook } };
@@ -250,7 +250,7 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
   if (kind === "app") {
     const misplaced = changes && Object.keys(changes).find((key) => !APP_FIELDS.has(key));
     if (misplaced) return { ok: false, error: `An app-event trigger has no ${misplaced} to change. Change name, instructions, run_on, filter, event_config or same_conversation; to watch another app, event or account, delete it and create a new one.` };
-    return { ok: true, kind: "app", forBotId: request.forBotId, moreThanTelling: request.moreThanTelling, operation: { action: request.action, triggerId: request.triggerId, ...(changes ? { changes } : {}) } };
+    return { ok: true, kind: "app", forBotId: request.forBotId, watchAppCannot: request.watchAppCannot, operation: { action: request.action, triggerId: request.triggerId, ...(changes ? { changes } : {}) } };
   }
   if (kind === "schedule") {
     if (changes && "eventTypes" in changes) return { ok: false, error: "webhook_event_types applies only to webhook triggers" };

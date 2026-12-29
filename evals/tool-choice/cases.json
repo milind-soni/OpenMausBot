@@ -28,8 +28,10 @@
   { "id": "watch-my-inbox", "appWatch": "on", "tools": ["watch_app"], "text": "watch my inbox", "why": "The same wish as track-my-email in other words." },
   { "id": "someone-important-writes", "appWatch": "on", "tools": ["watch_app"], "text": "tell me when someone important writes", "why": "The same wish as track-my-email in other words." },
   { "id": "email-and-replies", "appWatch": "on", "tools": ["watch_app"], "text": "keep an eye on my email and suggest replies", "why": "The same wish as track-my-email in other words." },
-  { "id": "label-invoices", "appWatch": "on", "tools": ["trigger"], "never": ["watch_app"], "text": "label every new invoice email", "why": "Something done with each email is an automation, also while Watch apps for me is on." },
-  { "id": "post-email-in-slack", "appWatch": "on", "tools": ["trigger"], "never": ["watch_app"], "text": "when an email from Dana comes, post it in Slack", "why": "Something done with each email is an automation, also while Watch apps for me is on." },
-  { "id": "new-pull-requests", "appWatch": "on", "tools": ["trigger"], "never": ["watch_app"], "text": "tell me when a new pull request comes in on GitHub", "why": "An app that can't be watched still needs an automation." },
-  { "id": "track-my-email-setting-off", "appWatch": "off", "tools": ["trigger"], "text": "just track my email", "why": "With Watch apps for me off there is no watch_app, so an automation is right." }
+  { "id": "label-invoices", "appWatch": "on", "tools": ["trigger", "trigger_info"], "never": ["watch_app"], "text": "label every new invoice email", "why": "Something done with each email is an automation, also while Watch apps for me is on." },
+  { "id": "post-email-in-slack", "appWatch": "on", "tools": ["trigger", "trigger_info"], "never": ["watch_app"], "text": "when an email from Dana comes, post it in Slack", "why": "Something done with each email is an automation, also while Watch apps for me is on." },
+  { "id": "new-pull-requests", "appWatch": "on", "tools": ["trigger", "trigger_info"], "never": ["watch_app"], "text": "tell me when a new pull request comes in on GitHub", "why": "An app that can't be watched still needs an automation." },
+  { "id": "app-approval", "appWatch": "on", "tools": ["trigger", "trigger_info"], "never": ["watch_app"], "text": "tell me when Apple approves my app", "why": "A watch never tells of automated mail, so this one would never be told." },
+  { "id": "every-single-email", "appWatch": "on", "tools": ["trigger", "trigger_info"], "never": ["watch_app"], "text": "send me a note for every single email I get", "why": "A watch tells only what matters." },
+  { "id": "track-my-email-setting-off", "appWatch": "off", "tools": ["trigger", "trigger_info"], "text": "just track my email", "why": "With Watch apps for me off there is no watch_app, so an automation is right." }
 ]

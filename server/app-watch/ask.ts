@@ -76,18 +76,21 @@ export function createAsk(ctx: Context, offers: Offers, stop: (id: string) => bo
   }
 
   /** What the bot does in place of an automation on `event`, when all the person wants is to be told. It changes nothing.
-   *  Null: that event is not one a watch tells of, or this bot can't watch it for them from here. `account`: an id or a name. */
-  async function watchInstead({ botId, threadId, own }: WatchAsker, { app, event, account }: { app: string; event: string; account?: string }): Promise<string | null> {
+   *  Null: that event is not one a watch tells of, or this bot can't watch it for them from here. `account`: an id or a name. `existing`: that automation is there already. */
+  async function watchInstead({ botId, threadId, own }: WatchAsker, { app, event, account, existing }: { app: string; event: string; account?: string; existing?: boolean }): Promise<string | null> {
     if (!own || !offers.mayOffer(botId, threadId) || watchedApp(app)?.newItem(app) !== event) return null;
     const { accounts } = await deps.connected(app).catch(() => ({ accounts: [] }));
     const usable = accounts.filter(({ id, name = "" }) => deps.mayUse(botId, app, id) && isAccount({ accountId: id, name }, account));
     if (!usable.length) return null;
     const holders = usable.flatMap(({ id }) => offers.holderOf({ app, accountId: id }) ?? []);
-    if (holders.length < usable.length) return `To tell the person what is new in their ${appName(app)}, call watch_app with action "start" and app "${app}"${account ? ` and account "${usable[0]!.id}"` : ""} now: it shows them a card here to press.`;
-    const holder = holders.find((one) => one.botId === botId) ?? holders[0]!, what = label({ app, name: await offers.nameOf(holder) });
-    return holder.botId === botId
+    if (holders.length < usable.length) return `To tell the person what matters in their ${appName(app)}, call watch_app with action "start" and app "${app}"${account ? ` and account "${usable[0]!.id}"` : ""} now: it shows them a card here to press.${existing ? " If this automation only tells them too, pause it once they have pressed." : ""}`;
+    const holder = holders.find((one) => one.botId === botId) ?? holders[0]!, mine = holder.botId === botId, { accountId } = holder;
+    const [named] = await offers.named(holder.botId, [{ app, accountId, name: usable.find(({ id }) => id === accountId)?.name }]), what = label(named!), name = ctx.botOf(holder.botId)?.name;
+    const why = deps.paused(holder.botId) ? "is paused" : holder.lost || !ctx.able(holder) ? "can't read it now" : null;
+    if (why) return mine ? `You watch ${what}, but ${why}, so you tell nothing now. Tell them that.` : `${name} watches ${what}, but ${why}, so it tells nothing now. Only one bot watches an account, so tell them that and start nothing.`;
+    return mine
       ? `You already watch ${what} and tell the person what matters, so tell them that. With watch_app action "rule" you change what they hear.`
-      : `${ctx.botOf(holder.botId)?.name} already watches ${what} and tells the person what matters. Only one bot watches an account, so tell them that and start nothing.`;
+      : `${name} already watches ${what} and tells the person what matters. Only one bot watches an account, so tell them that and start nothing.`;
   }
 
   async function tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer> {

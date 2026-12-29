@@ -930,6 +930,31 @@
       "use_tool"
     ]
   },
+  "default+app-watch+cue": {
+    "bytes": 18948,
+    "sha256": "41bdc8053bb4104bf6fbf36749e446c39cdd7d575f5734edcfaf6fb24b74ee7d",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "select_computer",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
   "skills+shared+voice+x+team+board": {
     "bytes": 23922,
     "sha256": "8da1e93d9eff25894764764a832a1f34ca294ec87a501c84df55d55feb3a1420",

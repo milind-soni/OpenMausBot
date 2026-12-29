@@ -69,11 +69,11 @@ describe("an automation on new email that a watch does better", () => {
     expect(await callTool("trigger", CREATE, ctx)).toEqual({ text });
   });
 
-  it("sends more_than_telling on a create or a change only when it is said", async () => {
+  it("sends watch_app_cannot on a create or a change only when it is said", async () => {
     const body = async (args: Record<string, unknown>) => { const { calls, context: ctx } = context(); await callTool("trigger", args, ctx); return calls[0]!.body as Record<string, unknown>; };
-    expect(await body({ ...CREATE, more_than_telling: true })).toMatchObject({ kind: "app", moreThanTelling: true, trigger: expect.not.objectContaining({ moreThanTelling: true }) });
-    expect(await body({ action: "update", trigger_id: "t-1", instructions: "Label it.", more_than_telling: true })).toMatchObject({ moreThanTelling: true, changes: { instructions: "Label it." } });
-    for (const args of [CREATE, { ...CREATE, more_than_telling: false }]) expect(await body(args)).not.toHaveProperty("moreThanTelling");
+    expect(await body({ ...CREATE, watch_app_cannot: true })).toMatchObject({ kind: "app", watchAppCannot: true, trigger: expect.not.objectContaining({ watchAppCannot: true }) });
+    expect(await body({ action: "update", trigger_id: "t-1", instructions: "Label it.", watch_app_cannot: true })).toMatchObject({ watchAppCannot: true, changes: { instructions: "Label it." } });
+    for (const args of [CREATE, { ...CREATE, watch_app_cannot: false }]) expect(await body(args)).not.toHaveProperty("watchAppCannot");
   });
 });
 

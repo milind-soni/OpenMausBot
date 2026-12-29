@@ -52,6 +52,8 @@ export interface CatalogProfile {
   callPhone?: boolean;
   /** Watch apps for me is on, on a personal place, and not a room: watch_app is mounted. */
   appWatch?: boolean;
+  /** The person asked for this work, so trigger and watch_app say which of the two a wish about email is for. */
+  watchCue?: boolean;
   /** A cloud computer can be had here (Boat): the meeting tools and reset_cloud_computer are mounted. */
   meetings?: boolean;
   /** The plan's included app hosting reaches this server: publish_app is mounted. */
@@ -87,6 +89,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     hindsight: env.OMB_HINDSIGHT === "1",
     callPhone: env.OMB_CALL_PHONE === "1",
     appWatch: env.OMB_APP_WATCH === "1",
+    watchCue: env.OMB_WATCH_CUE === "1",
     meetings: env.OMB_MEETINGS === "1",
     appHosting: env.OMB_APP_HOSTING === "1",
     toolsOff: toolsOffFromEnv(env.OMB_TOOLS_OFF),

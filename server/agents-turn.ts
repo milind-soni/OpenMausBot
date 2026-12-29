@@ -19,6 +19,8 @@ export interface AgentsConversation {
   teamComputer: boolean;
   /** Only bots or automation drive it (`botDrivenConversation`): no turn in it is a person's own message to pick a computer for. */
   botDriven?: boolean;
+  /** The person asked for this work: no routine's run, outside event or guest drives it. Only then is a wish to hear of email pointed to watch_app. */
+  personAsked?: boolean;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
    * the plan's included app hosting reaches this server; `teammateSkills`: the server's setting, "off" leaving the
    * Chief's teammates action out. */
@@ -62,7 +64,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     OMB_HINDSIGHT: flag(host.hindsight === true),
     OMB_MEETINGS: flag(host.meetings === true && !conversation.room),
     OMB_CALL_PHONE: flag(host.callPhone === true && !conversation.room),
-    OMB_APP_WATCH: flag(host.appWatch === true && !conversation.room),
+    OMB_APP_WATCH: flag(host.appWatch === true && !conversation.room), OMB_WATCH_CUE: flag(host.appWatch === true && !conversation.room && conversation.personAsked === true),
     OMB_APP_HOSTING: flag(host.appHosting === true),
     OMB_COMPUTER_SELECTION: flag(!conversation.room && bot.computer !== "off" && !conversation.teamComputer && !conversation.botDriven),
     OMB_LOCAL_VM: flag(host.localVm),
