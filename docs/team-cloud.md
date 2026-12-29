@@ -1157,9 +1157,8 @@ run belongs to the person whose own request it answers (`server/host/run-owner.t
 - **Someone else's line waits its turn.** Sent while Priya's request runs, Tom's line never reaches her run, never stops
   it and never cuts it short to be answered first: it waits in the queue and runs after hers, as its own turn, with his
   name on it. The send answers `{ queued: true, queueId }`. Lines from different people never join one turn; a run of
-  one person's lines does, as before. Priya adding to her own request is steered into it and, after a step has run a
-  minute with her line unread, answered first (`server/host/person-first.ts`), exactly as in a private chat; her own
-  line goes ahead of anyone else's waiting.
+  one person's lines does, as before. Priya adding to her own request is steered into it without stopping a
+  long step or its parallel work, just as in a private chat. If her line has to queue, it goes ahead of anyone else's.
 - **Everyone there sees the queue.** Each waiting line carries its writer (`BotQueuedMessages[…].sender`) and the
   conversation, while it works, the person whose request runs (`WireTask.askedBy`). The app's working line reads
   "Working on Priya's request", with one quiet line under it, "Next: Tom's request" ("…, then 2 more" when more wait);

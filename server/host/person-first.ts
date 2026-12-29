@@ -1,15 +1,8 @@
-// The person's own message in their one-to-one chat goes first. Sent while the bot works, it is steered into the running
-// turn or waits in the queue, and the engine reads a steered message only once the tool call it is in returns: a command
-// that polls CI can keep it unread for ten minutes. So once a tool call has run PERSON_FIRST_MS while the person's message
-// waits unanswered, the turn is stopped and the message runs next, ahead of anything else queued in that chat. Only a
-// person's own message does this: rooms, routines, teammates and apps wait their turn. Where several people write (a Team
-// Cloud's shared chat), only the person whose request runs does it; anyone else's line waits in the queue
-// and never reaches this. A turn waiting on the person (a question, a sign-in) or on a computer is
-// never stopped this way.
+// A follow-up waits for the current tool results by default. Keep unread steers for explicit Stop and send.
+// Only hosts that supply a deadline interrupt a long step to answer the person first.
 import type { RuntimeEvent } from "../contracts.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 
-export const PERSON_FIRST_MS = 60_000;
 /** How soon a turn that was waiting on the person or a computer when its time came is looked at again. */
 const RECHECK_MS = 10_000;
 
@@ -80,7 +73,7 @@ function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): stri
 }
 
 export function createPersonFirst(deps: PersonFirstDeps) {
-  const firstMs = Math.max(500, deps.firstMs ?? PERSON_FIRST_MS);
+  const firstMs = deps.firstMs !== undefined && deps.firstMs > 0 && Number.isFinite(deps.firstMs) ? Math.max(500, deps.firstMs) : undefined;
   const now = deps.now ?? Date.now;
   const schedule = deps.schedule ?? ((run: () => void, ms: number) => {
     const timer = setTimeout(run, ms);
@@ -136,7 +129,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
     const watch = watches.get(threadId);
     if (!watch) return;
     disarm(watch);
-    if (watch.acted || watch.waits.length === 0) return;
+    if (firstMs === undefined || watch.acted || watch.waits.length === 0) return;
     let oldest: RunningTool | null = null;
     for (const tool of watch.tools.values()) if (!oldest || tool.at < oldest.at) oldest = tool;
     if (!oldest) return;
@@ -162,7 +155,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
   return {
     /** The person's own message is waiting on this thread's running turn. */
     wait(threadId: string, wait: PersonWait): void {
-      if (!current(wait)) return;
+      if (!current(wait) || (firstMs === undefined && !wait.requeue)) return;
       const watch = watchOf(threadId);
       watch.waits.push(wait);
       check(threadId);
@@ -185,7 +178,7 @@ export function createPersonFirst(deps: PersonFirstDeps) {
           forget(threadId);
           return;
         case "item.started":
-          if (event.itemType !== "tool" || !event.itemId) return;
+          if (firstMs === undefined || event.itemType !== "tool" || !event.itemId) return;
           watchOf(threadId).tools.set(event.itemId, { at: now(), label: toolLabel(event) });
           check(threadId);
           return;
