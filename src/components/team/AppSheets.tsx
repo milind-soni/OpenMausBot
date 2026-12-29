@@ -7,9 +7,11 @@ import { openExternalLink } from "@/lib/app-links";
 import { copyText } from "@/lib/copy-text";
 import { githubSignIn, groupCode, isGithubDeviceUrl, spellCode, useGithubSignIn } from "@/lib/github-sign-in";
 import { t } from "@/lib/i18n";
-import { mcpServersOfBot, mcpSwitch, type McpServerSummary } from "@/lib/mcp-servers";
+import type { McpServerSummary } from "@/lib/mcp-servers";
+import { useMcpSwitch } from "@/lib/use-mcp-switch";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { mcpSelectionAllows } from "../../../shared/mcp-bot-access";
 import { botsForApps } from "../AppGrantPrompt";
 import { Switch } from "../SettingsPrimitives";
 import { BotFace } from "./BotFace";
@@ -51,11 +53,11 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
   const dispatch = useStoreDispatch();
   const everyBot = useStoreSelector((state) => state.bots), instances = useStoreSelector((state) => state.instances);
   const bots = teamBots(target.kind === "app" ? botsForApps(everyBot, instances) : everyBot);
-  const usable = servers.filter((server) => server.enabled);
-  const uses = (bot: Bot) => (target.kind === "app" ? botAppScope(bot, target.id) !== null : !bot.mcpServers || bot.mcpServers.includes(target.id));
+  const switching = useMcpSwitch(), server = servers.find((each) => each.name === target.id) ?? { name: target.id };
+  const uses = (bot: Bot) => (target.kind === "app" ? botAppScope(bot, target.id) !== null : mcpSelectionAllows(switching.shown(bot, servers), server));
   const flip = (bot: Bot) => {
-    const patch = target.kind === "app" ? appSwitchPatch(bot, connected, target.id, !uses(bot)) : { mcpServers: mcpSwitch(mcpServersOfBot(usable, bot.id), bot.mcpServers, target.id) };
-    dispatch({ type: "updateBot", botId: bot.id, patch });
+    if (target.kind === "mcp") switching.send(bot.id, { name: target.id, on: !uses(bot) });
+    else dispatch({ type: "updateBot", botId: bot.id, patch: appSwitchPatch(bot, connected, target.id, !uses(bot)) });
   };
   return (
     <Sheet title={t("teamApps.bots.title", { app: target.label })} onClose={onClose} data={{ "data-app-bots": target.id }}>
@@ -70,6 +72,7 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
           ))}
         </ul>
       ) : <p className={cn(NOTE, "text-center")}>{t("teamApps.bots.none")}</p>}
+      <FailedLine failure={switching.error ? { text: switching.error } : null} className="mt-2" />
     </Sheet>
   );
 }

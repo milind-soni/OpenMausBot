@@ -71,6 +71,7 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
   "server/bot-visibility.e2e.test.ts", "server/cloud-team-changed-rows.e2e.test.ts",
   "shared/app-frame/theme-variables.test.ts",
+  "shared/mcp-bot-access.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
