@@ -4,6 +4,10 @@ import { cuaExecArgs } from "./container-computer.ts";
 import { runMcpBridge } from "./mcp-bridge.ts";
 import { bridgeJournal } from "./saved-steps/journal-tap.ts";
 
+const CONNECTION_STOPPED =
+  "The connection to the Local VM's desktop stopped, so this call has no result and may not have been performed. " +
+  "Take a fresh screenshot, which opens a new connection, then continue from what it shows. If that fails the same way, tell the person the Local VM is not answering.";
+
 const [runtime, container, socket] = process.argv.slice(2);
 if (!runtime || !["docker", "podman", "container"].includes(runtime)) {
   process.stderr.write("invalid Local VM runtime\n");
@@ -40,7 +44,7 @@ function textInputResultLine(line: string): string {
 }
 
 runMcpBridge({
-  ...(process.env.OMB_VM_DISCOVERY ? { discovery: vmDiscovery(process.env.OMB_VM_DISCOVERY) } : {}),
+  ...(process.env.OMB_VM_DISCOVERY ? { discovery: vmDiscovery(process.env.OMB_VM_DISCOVERY) } : { respawn: { stopped: CONNECTION_STOPPED, eachTurn: true } }),
   command: runtime,
   args: cuaExecArgs(["mcp", "--socket", socket], { container, interactive: true }),
   label: "Cua Driver",

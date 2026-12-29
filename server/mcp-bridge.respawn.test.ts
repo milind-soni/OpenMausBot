@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
+import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 import { writeListRecord } from "./mcp-list-front.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -49,7 +49,7 @@ function bridgeHome(helperBody: string) {
   const log = join(home, "helper.log");
   const helper = join(home, "fake-helper.mjs");
   writeFileSync(helper, `
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import readline from "node:readline";
 const logFile = ${JSON.stringify(log)};
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\\n");
@@ -104,7 +104,7 @@ function startBridge(entry: string, env: NodeJS.ProcessEnv = {}) {
     write({ jsonrpc: "2.0", method: "notifications/initialized" });
   };
   const call = (id: number, name: string) => write({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
-  return { bridge, write, reply, call, initialize };
+  return { bridge, frames, write, reply, call, initialize };
 }
 
 const CRASHES = `
@@ -219,13 +219,13 @@ globalThis.setTimeout = (run, ms, ...rest) => {
 
   /** A bridge whose helper crashed and whose next one answers `initialize` only once let go. The first call that waits for
    * it runs out of time at once; `waited` says how long it was to wait. */
-  async function slowRestart(answers: Parameters<typeof startGate>[0] = [{}, { takeSequence: 0 }]) {
+  async function slowRestart(answers: Parameters<typeof startGate>[0] = [{}, { takeSequence: 0 }], respawn = "") {
     const { home, log, entry, helper } = bridgeHome(`
   if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
     const gate = await startGate(answers);
     const waited = join(home, "waited");
     const free = join(home, "free");
-    writeFileSync(entry, `${readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`)}
+    writeFileSync(entry, `${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn: {${respawn}`)}
 import { existsSync, writeFileSync } from "node:fs";
 const later = setTimeout;
 globalThis.setTimeout = (run, ms, ...rest) => {
@@ -333,6 +333,82 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
     expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash"]);
     call(4, "look");
     expect((await reply(4)).result.content[0].text).toBe("ok");
+  }, 30_000);
+
+  it.each([
+    ["in the turn it started in", [1, 1], ["1 look", "1 press"]],
+    ["when a new turn begins", [1, 2, 2], ["1 look", "2 press"]],
+    ["when it started before the turn of its first call", [Number.MAX_SAFE_INTEGER], ["2 look", "2 press"]],
+    ["when the gate names no turn", [undefined], ["2 look", "3 press"]],
+    ["when the next turn begins while a new helper starts", [1, 2, 3], ["1 look"]],
+  ])("keeps or replaces a helper per turn: %s", async (_label, turns, calls) => {
+    const { log, entry } = bridgeHome(`
+  if (frame.method === "tools/call") { appendFileSync(logFile, "call " + readFileSync(logFile, "utf8").split("start").slice(1).length + " " + frame.params.name + "\\n");
+    send({ jsonrpc: "2.0", id: frame.id, result: { content: [{ type: "text", text: "ok" }] } }); }`);
+    const gate = await startGate(turns.map((turn) => ({ takeSequence: 0, turn })));
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn: { eachTurn: true,`));
+    const { call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "look");
+    await reply(2);
+    call(3, "press");
+    expect((await reply(3)).result.content[0].text).toBe(calls.length === 2 ? "ok" : CONTROL_TURN_ENDED);
+    expect(readFileSync(log, "utf8").match(/(?<=^call ).*$/gm)).toEqual(calls);
+  }, 30_000);
+
+  it.each([
+    ["serves the rest of that turn", 2, 2],
+    ["is replaced in the next turn", 3, 3],
+  ])("a helper that came up after its call was refused %s", async (_label, nextTurn, starts) => {
+    const { log, letGo, call, reply } = await slowRestart([1, 2, nextTurn].map((turn) => ({ takeSequence: 0, turn })), " eachTurn: true,");
+    call(3, "press");
+    expect((await reply(3)).result.content[0].text).toBe(CONTROL_RESTARTING);
+    letGo();
+    await vi.waitFor(() => expect(readFileSync(log, "utf8").match(/^initialized$/gm)).toHaveLength(2), 10_000);
+    call(4, "look");
+    expect((await reply(4)).result.content[0].text).toBe("ok");
+    call(5, "again");
+    expect((await reply(5)).result.content[0].text).toBe("ok");
+    const helperLog = readFileSync(log, "utf8");
+    expect(helperLog.match(/^start$/gm)).toHaveLength(starts);
+    expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash", "call look", "call again"]);
+  }, 30_000);
+
+  it("asks the gate again when a helper died and came back by itself before the gate's first answer", async () => {
+    const { log, entry, helper } = bridgeHome(`
+  if (frame.method === "tools/list") { appendFileSync(logFile, "list\\n"); return; }
+  if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");`);
+    writeFileSync(helper, readFileSync(helper, "utf8").replace('"start\\n"', '"start\\npid " + process.pid + "\\n"'));
+    let answer!: (answer: GateAnswer) => void;
+    const gate = await startGate([new Promise<GateAnswer>((settle) => { answer = settle; }), { held: true, blockedReason: CONTROL_HANDED_BACK }]);
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn: { eachTurn: true,`));
+    const { write, call, reply, initialize } = startBridge(entry);
+    const logged = (line: RegExp, times: number) => vi.waitFor(() => expect(readFileSync(log, "utf8").match(line)).toHaveLength(times), 10_000);
+    await initialize(1);
+    write({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    await logged(/^list$/gm, 1);
+    call(3, "press");
+    await vi.waitFor(() => expect(gate.asked).toHaveLength(1), 10_000);
+    process.kill(Number(readFileSync(log, "utf8").match(/^pid (\d+)$/m)![1]), "SIGKILL");
+    await logged(/^list$/gm, 2);
+    answer({ takeSequence: 0, turn: 1 });
+    expect((await reply(3)).result.content[0].text).toBe(CONTROL_HANDED_BACK);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=0"]);
+    expect(readFileSync(log, "utf8")).not.toContain("call press");
+  }, 30_000);
+
+  it.each(["initialize", "tools/list"])("asks a new helper when one dies before it answers %s", async (method) => {
+    const { home, entry, log, helper } = bridgeHome(`
+  if (frame.method === "tools/list") send({ jsonrpc: "2.0", id: frame.id, result: { tools: [] } });`);
+    writeFileSync(helper, readFileSync(helper, "utf8").replace("const frame = JSON.parse(line);", `const frame = JSON.parse(line);
+  if (frame.method === ${JSON.stringify(method)} && !existsSync(${JSON.stringify(join(home, "died"))})) { writeFileSync(${JSON.stringify(join(home, "died"))}, ""); process.exit(1); }`)
+      .replace("import { appendFileSync,", "import { appendFileSync, existsSync, writeFileSync,"));
+    const { reply, write, initialize } = startBridge(entry);
+    await initialize(1);
+    expect((await reply(1)).result.serverInfo.name).toBe("fake");
+    write({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect((await reply(2)).result).toEqual({ tools: [] });
+    expect(readFileSync(log, "utf8").match(/^start$/gm)).toHaveLength(2);
   }, 30_000);
 
   it("without respawn the bridge still ends with its helper", async () => {
