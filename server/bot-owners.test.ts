@@ -37,6 +37,13 @@ describe("forgetMember", () => {
     ]);
   });
 
+  it("takes them off a bot they no longer look after but whose list still has them, as a leave that stopped halfway left it", () => {
+    const store = storeOf([{ id: "ledger", access: { everyone: "none", people: { "ben@acme.test": "chat" } }, visibility: { people: [BOB, "ben@acme.test"] } }]);
+    const shared: Array<[string, BotAccess]> = [];
+    expect(forgetMember(store, BOB, (bot, access) => { shared.push([bot.id, access]); })).toEqual([]);
+    expect(shared).toEqual([["ledger", { everyone: "none", people: { "ben@acme.test": "chat" } }]]);
+  });
+
   it("uncrowns a Chief that would be a second one in its department once nobody owns it", () => {
     const store = storeOf([
       { id: "dept-chief", section: "Sales", chiefOfStaff: true },

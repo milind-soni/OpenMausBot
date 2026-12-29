@@ -447,9 +447,9 @@ describe("a team bot shared with a level per person", () => {
     const openAll = async () => { for (const [name, who] of windows) if (open.get(name)?.ended() !== false) open.set(name, await listen(who)); };
     let turn = 0;
     /** The windows a change to Payroll's sharing ended; every other one was sent the event that came next. */
-    const ended = async (access: Parameters<typeof share>[2]) => {
+    const ended = async (access: unknown, method = "PUT") => {
       await openAll();
-      expect((await share("ada", payroll.id, access)).status).toBe(200);
+      expect((await as("ada", method, `/api/bots/${payroll.id}/access`, access)).status).toBe(200);
       const title = `Desk ${turn += 1}`;
       expect((await as("ada", "PATCH", `/api/bots/${helpdesk.id}`, { title })).status).toBe(200);
       const next = (stream: Awaited<ReturnType<typeof listen>>) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.id === helpdesk.id && frame.bot.title === title);
@@ -475,6 +475,11 @@ describe("a team bot shared with a level per person", () => {
 
       expect(await ended({ everyone: "view", people: {} }), "it opens to everyone").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
       expect(await botOf("eve", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await ended({ everyone: "none", people: { [BOB.email]: "view", [DAN.email]: "chat" } }, "PATCH"), "only the people added see it again").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
+      expect(await ended({ people: { [CARA.email]: "chat" } }, "PATCH"), "one change: Cara is added").toEqual(["cara"]);
+      expect(await ended({ people: { [DAN.email]: null } }, "PATCH"), "and Dan is taken out").toEqual(["dan"]);
+      expect([(await botOf("bob", payroll.id))?.yourAccess, (await botOf("cara", payroll.id))?.yourAccess, await botOf("dan", payroll.id)]).toEqual(["view", "chat", undefined]);
     } finally {
       for (const stream of open.values()) await stream.close();
     }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ChevronLeft, Search, UserPlus } from "lucide-react";
 
-import { GRANTED_LEVELS, higherLevel, levelRank, sharedLevel, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
+import { GRANTED_LEVELS, higherLevel, levelRank, sharedLevel, type BotAccessChange, type BotAccessLevel, type GrantedLevel } from "../../../shared/bot-access";
 import type { DepartmentMetaSnapshot } from "../../../shared/departments";
 import { QuietMenu, choiceItem } from "./ShareControls";
 import { botOwner } from "../../../shared/bot-owner";
@@ -13,13 +13,13 @@ import { ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/stat
 import { BotAvatar } from "../Avatar";
 import { useTeamInviteLink } from "../InvitePeople";
 import { PersonFace } from "../TeamOwner";
-import { accessOfBot, saveAccess, withPerson } from "./access";
+import { accessOfBot, changeAccess, undoAccess, withPerson, type AccessChange } from "./access";
 import { UndoToast, useTeamName } from "./ShareBotButton";
 import { ShareBotDialog } from "./ShareBotDialog";
 import { PeopleStack } from "./PeopleStack";
 import { useStoreSelector } from "@/state/store-select";
 
-type Change = { botId: string; before: BotAccess; after: BotAccess; text: string };
+type Change = AccessChange & { botId: string };
 type Listing = "bot" | "person";
 
 const ROW = "flex w-full min-w-0 items-center gap-3 px-3 py-2 text-start";
@@ -71,15 +71,16 @@ export function AccessOverview() {
   const members = team.people.filter((person) => person.role === "member").sort((a, b) => a.name.localeCompare(b.name));
   const bots = sharedBots(allBots);
   const sharing = sharingId ? bots.find((bot) => bot.id === sharingId) : undefined;
+  const changed = change ? allBots.find((bot) => bot.id === change.botId) : undefined;
   const person = personEmail ? members.find((member) => member.email === personEmail) : undefined;
   const wanted = query.trim().toLowerCase();
 
-  const apply = async (bot: Bot, after: BotAccess, text: string) => {
+  const apply = async (bot: Bot, set: BotAccessChange, text: string) => {
     setError("");
     const before = accessOfBot(bot);
     try {
-      await saveAccess(bot.id, after);
-      setChange({ botId: bot.id, before, after, text });
+      await changeAccess(bot.id, set);
+      setChange({ botId: bot.id, change: set, before, text });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -118,8 +119,7 @@ export function AccessOverview() {
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       {sharing && <ShareBotDialog bot={sharing} teamName={teamName} onClose={() => setSharingId(null)}
         onChanged={(next) => setChange({ botId: sharing.id, ...next })} />}
-      {change && <UndoToast key={`${change.botId}:${change.text}:${JSON.stringify(change.after)}`} text={change.text}
-        onUndo={() => saveAccess(change.botId, change.before)} onDone={settled} />}
+      {change && changed && <UndoToast key={JSON.stringify(change)} text={change.text} onUndo={() => undoAccess(changed, change)} onDone={settled} />}
     </div>
   );
 }
@@ -192,7 +192,7 @@ function PeopleList({ people, anyPeople, bots, onOpen }: { people: TeamPerson[];
 
 function PersonBots({ person, bots, team, teamName, apply, onBack }: {
   person: TeamPerson; bots: Bot[]; team: TeamPeople; teamName: string;
-  apply: (bot: Bot, after: BotAccess, text: string) => Promise<void>; onBack: () => void;
+  apply: (bot: Bot, change: BotAccessChange, text: string) => Promise<void>; onBack: () => void;
 }) {
   return (
     <>
@@ -218,7 +218,7 @@ function PersonBots({ person, bots, team, teamName, apply, onBack }: {
 }
 
 function PersonBotRow({ bot, person, team, teamName, apply }: {
-  bot: Bot; person: TeamPerson; team: TeamPeople; teamName: string; apply: (bot: Bot, after: BotAccess, text: string) => Promise<void>;
+  bot: Bot; person: TeamPerson; team: TeamPeople; teamName: string; apply: (bot: Bot, change: BotAccessChange, text: string) => Promise<void>;
 }) {
   const access = accessOfBot(bot);
   const owns = botOwner(bot) === person.email;
@@ -234,7 +234,7 @@ function PersonBotRow({ bot, person, team, teamName, apply }: {
     if (busy || value === own || !team.admin || bot.yourAccess !== "edit" || owns) return;
     setBusy(true);
     try {
-      await apply(bot, value ? withPerson(access, person.email, value) : cleared,
+      await apply(bot, { people: { [person.email]: value } },
         t(!value && inherited === "none" ? "botAccess.overview.toastRemoved" : "botAccess.updated", { bot: bot.name, name: person.name }));
     } finally { setBusy(false); }
   };

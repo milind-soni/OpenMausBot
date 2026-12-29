@@ -148,12 +148,19 @@ export class WebhookRequestService {
     return webhook;
   }
 
+  /** Whose a webhook is once somebody only turns it on: nobody's when its maker may no longer use its bot. */
+  private makerOnceOn(webhookId: string): null | undefined {
+    return this.options.webhooks.barred(webhookId) ? null : undefined;
+  }
+
   submit(args: {
     botId: string;
     threadId: string;
     operation: unknown;
     from?: { botId: string; name: string; color: string };
     canCommit?: () => boolean;
+    /** On a team, the one person the turn works for; null for several, or for nobody. */
+    maker?: string | null;
   }): WebhookRequestResult {
     const parsed = operationSchema.safeParse(args.operation);
     if (!parsed.success) throw new WebhookRequestError(parsed.error.issues[0]?.message ?? "Invalid webhook trigger request");
@@ -177,14 +184,16 @@ export class WebhookRequestService {
     let runId: string | undefined;
     switch (operation.action) {
       case "create":
-        after = webhooks.create({ ...managerInput(operation.webhook), name: operation.webhook.name, prompt: operation.webhook.instructions, botId: owner, enabled: true }).webhook;
+        after = webhooks.create({ ...managerInput(operation.webhook), name: operation.webhook.name, prompt: operation.webhook.instructions, botId: owner, enabled: true }, args.maker).webhook;
         break;
       case "update":
-        after = webhooks.update(operation.webhookId, managerInput(operation.changes));
+        after = webhooks.update(operation.webhookId, managerInput(operation.changes), args.maker);
         break;
       case "pause":
+        after = webhooks.update(operation.webhookId, { enabled: false, verificationPending: false });
+        break;
       case "resume":
-        after = webhooks.update(operation.webhookId, { enabled: operation.action === "resume", verificationPending: false });
+        after = webhooks.update(operation.webhookId, { enabled: true, verificationPending: false }, this.makerOnceOn(operation.webhookId));
         break;
       case "run_now": {
         const result = webhooks.test(operation.webhookId);
@@ -264,7 +273,7 @@ export class WebhookRequestService {
           const patch = operation.action === "update"
             ? before ? { ...managerInput(before), eventTypes: before.eventTypes ?? [], payloadFilter: before.payloadFilter ?? null, sameConversation: before.sameConversation === true, enabled: before.enabled } : undefined
             : { enabled: before?.enabled ?? (operation.action === "pause") };
-          if (!patch || !webhooks.update(webhookId, patch)) return stale;
+          if (!patch || !webhooks.update(webhookId, patch, patch.enabled ? this.makerOnceOn(webhookId) : undefined)) return stale;
           break;
         }
         case "delete":

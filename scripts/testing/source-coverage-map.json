@@ -57,7 +57,6 @@
   "server/host/room-routing-input.ts",
   "server/host/routine-resolution.ts",
   "server/host/share.ts",
-  "server/host/team-away-host.ts",
   "server/host/team-join-host.ts",
   "server/host/telegram-host.ts",
   "server/host/thread-waits.ts",

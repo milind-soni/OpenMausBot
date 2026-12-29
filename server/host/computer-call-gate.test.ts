@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createComputerCallGate } from "./computer-call-gate.ts";
+import { createComputerCallGate, takesAsked } from "./computer-call-gate.ts";
 import type { AutoVmClaimSlot } from "../auto-vm-claims.ts";
 import { botsWorking } from "../bots-working.ts";
 import { Store } from "../store.ts";
@@ -40,6 +40,31 @@ it.each([5_000, 5_001, 8_000, 45_000, 45_001])("checks concurrent startup at %i 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([true, false])("says how often people took a computer only when asked: %s", async (countTakes) => {
+  const owner = { threadId: "t", generation: "g", botId: "b" };
+  const gate = createComputerCallGate({
+    autoVmClaims: new Map(), turnComputerResources: new Map(),
+    sharedVm: { snapshot: () => ({ held: false, helpReason: null }), takeSequence: () => 7 },
+    computerGateAnswers: { personCame: () => false },
+    internalCapabilityIsActive: () => true,
+    COMPUTER_CALL_WAIT_MS: 45_000, COMPUTER_CALL_ACT_WITHIN_MS: 5_000,
+    COMPUTER_CALL_POLL_MS: 250, COMPUTER_WAIT_MAX_MS: 60_000,
+  } as unknown as Parameters<typeof createComputerCallGate>[0]);
+  expect(await gate(owner, undefined, undefined, undefined, countTakes)).toEqual({ held: false, helpOpen: false, ...(countTakes ? { takeSequence: 7 } : {}) });
+});
+
+it.each([
+  ["", [undefined, false]],
+  ["takes=", [undefined, true]],
+  ["takes=0", [0, true]],
+  ["takes=12", [12, true]],
+  ["takes=-1", [undefined, true]],
+  ["takes=1.5", [undefined, true]],
+  ["takes=9007199254740993", [undefined, true]],
+])("reads what a check asks about takes from %j", (query, asked) => {
+  expect(takesAsked(new URLSearchParams(query))).toEqual(asked);
 });
 
 describe.each(["conversation", "room"] as const)("a call in a %s that asks to use the person's computer", (where) => {
