@@ -123,7 +123,7 @@ export interface AcpSessionCommandsTracker {
     update: unknown,
     turnId?: string,
   ): boolean;
-  clear(threadId: string, turnId?: string, force?: boolean): void;
+  clear(threadId: string, turnId?: string, options?: { force?: boolean; session?: AcpCommandSessionState }): void;
 }
 
 export function createAcpSessionCommandsTracker(
@@ -138,7 +138,11 @@ export function createAcpSessionCommandsTracker(
         emit(threadId, commands, turnId);
       });
     },
-    clear(threadId, turnId, force = false) {
+    clear(threadId, turnId, { force = false, session } = {}) {
+      if (session) {
+        session.availableCommands = undefined;
+        session.commands = undefined;
+      }
       if (!force && !advertisedThreads.has(threadId)) return;
       advertisedThreads.delete(threadId);
       emit(threadId, [], turnId);

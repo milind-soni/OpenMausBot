@@ -9,7 +9,7 @@ import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
-import { parseAvailableCommandsUpdate, receiveAvailableCommands, sameSessionCommands } from "./session-commands.ts";
+import { createAcpSessionCommandsTracker, parseAvailableCommandsUpdate, receiveAvailableCommands, sameSessionCommands, type AcpCommandSessionState } from "./session-commands.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
 
@@ -465,4 +465,131 @@ describe("ACP driver session.commands over fake-acp-cli", () => {
     expect(cmdEvents).toHaveLength(2);
     expect(cmdEvents[1]).toMatchObject({ type: "session.commands", threadId: "t-refused-resume", commands: [] });
   }, 30_000);
+
+  it("re-emits an identical command list when refused session/resume falls back to session/new on a reused session", async () => {
+    const countFile = join(scratch, "launches-reused-same");
+    const rpcFile = join(scratch, "rpc-reused-same.json");
+    const commands = [{ name: "boost", description: "Deep reasoning" }];
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_RPC_DUMP", rpcFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify(commands));
+    setEnv("FAKE_ACP_LOAD_ERROR", JSON.stringify({
+      code: -32602,
+      message: 'Invalid params: Session "missing-cursor" not found',
+    }));
+    await create(ResumeTestDriver);
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-reused-same", text: "one" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(1);
+
+    const second = await instance.adapter.sendTurn({
+      threadId: "t-reused-same",
+      text: "two",
+      resumeCursor: "missing-cursor",
+      recoveryText: "User: one\nAssistant: ok",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(1);
+    const rpcs = JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
+    expect(rpcs).toContain("session/resume");
+    expect(rpcs.filter((method) => method === "session/new")).toHaveLength(2);
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands" && e.threadId === "t-reused-same");
+    expect(cmdEvents.map((e) => (e.type === "session.commands" ? e.commands : null))).toEqual([
+      commands,
+      [],
+      commands,
+    ]);
+  }, 30_000);
+
+  it("emits a changed command list after idle close when refused session/resume falls back to session/new", async () => {
+    const countFile = join(scratch, "launches-refused-changed");
+    const rpcFile = join(scratch, "rpc-refused-changed.json");
+    setEnv("OMB_ACP_SESSION_IDLE_MIN_MS", "10000");
+    setEnv("OMB_ACP_SESSION_IDLE_MS", "10000");
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_RPC_DUMP", rpcFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning" },
+    ]));
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await create(ResumeTestDriver);
+      const first = await instance.adapter.sendTurn({ threadId: "t-refused-changed", text: "one" });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const updated = [{ name: "plan", description: "Plan steps" }];
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify(updated));
+    setEnv("FAKE_ACP_LOAD_ERROR", JSON.stringify({
+      code: -32602,
+      message: 'Invalid params: Session "fake-acp-session" not found',
+    }));
+    const second = await instance.adapter.sendTurn({
+      threadId: "t-refused-changed",
+      text: "two",
+      resumeCursor: "fake-acp-session",
+      recoveryText: "User: one\nAssistant: ok",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(2);
+    const rpcs = JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
+    expect(rpcs).toContain("session/resume");
+    expect(rpcs).toContain("session/new");
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands" && e.threadId === "t-refused-changed");
+    expect(cmdEvents.map((e) => (e.type === "session.commands" ? e.commands : null))).toEqual([
+      [{ name: "boost", description: "Deep reasoning" }],
+      [],
+      updated,
+    ]);
+  }, 30_000);
+});
+
+describe("createAcpSessionCommandsTracker", () => {
+  it("resets cached commands on a reused session so identical and changed re-advertisements both emit", () => {
+    const emitted: Array<{ threadId: string; commands: SessionSlashCommand[]; turnId?: string }> = [];
+    const tracker = createAcpSessionCommandsTracker((threadId, commands, turnId) => {
+      emitted.push({ threadId, commands, turnId });
+    });
+    const session: AcpCommandSessionState = { sessionId: "s-1" };
+    const boostUpdate = {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "boost", description: "Deep reasoning" }],
+    };
+
+    expect(tracker.receive("t-1", session, "s-1", boostUpdate, "turn-1")).toBe(true);
+    expect(session.commands?.has("boost")).toBe(true);
+
+    tracker.clear("t-1", "turn-2", { session });
+    expect(session.availableCommands).toBeUndefined();
+    expect(session.commands).toBeUndefined();
+
+    session.sessionId = "s-2";
+    expect(tracker.receive("t-1", session, "s-2", boostUpdate, "turn-2")).toBe(true);
+    expect(session.commands?.has("boost")).toBe(true);
+
+    tracker.clear("t-1", "turn-3", { session });
+    session.sessionId = "s-3";
+    const planUpdate = {
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "plan", description: "Plan steps" }],
+    };
+    expect(tracker.receive("t-1", session, "s-3", planUpdate, "turn-3")).toBe(true);
+    expect(session.commands?.has("boost")).toBe(false);
+    expect(session.commands?.has("plan")).toBe(true);
+
+    expect(emitted).toEqual([
+      { threadId: "t-1", commands: [{ name: "boost", description: "Deep reasoning" }], turnId: "turn-1" },
+      { threadId: "t-1", commands: [], turnId: "turn-2" },
+      { threadId: "t-1", commands: [{ name: "boost", description: "Deep reasoning" }], turnId: "turn-2" },
+      { threadId: "t-1", commands: [], turnId: "turn-3" },
+      { threadId: "t-1", commands: [{ name: "plan", description: "Plan steps" }], turnId: "turn-3" },
+    ]);
+  });
 });

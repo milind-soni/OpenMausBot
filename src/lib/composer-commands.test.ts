@@ -489,4 +489,45 @@ describe("session slash commands and collision handling", () => {
     expect(btwIndex).toBeGreaterThanOrEqual(0);
     expect(initialSlashCommandIndex(aliasRows, "side")).toBe(btwIndex);
   });
+
+  it("hides engine-advertised /btw and its aliases when side questions are unavailable and lets built-in /btw win when available", () => {
+    const sessionCommands = [
+      { name: "btw", description: "Engine side note" },
+      { name: "BYB", description: "Engine alias collision" },
+      { name: "boost", description: "Deep reasoning mode" },
+    ];
+    const unavailable = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: false,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands,
+    });
+    expect(unavailable.some((row) => row.id.toLowerCase() === "btw" || row.id.toLowerCase() === "byb")).toBe(false);
+    expect(unavailable.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
+
+    const available = assembleComposerSlashCommands({
+      query: "",
+      atStart: true,
+      inGroup: false,
+      isDm: false,
+      supportsAgents: false,
+      canFork: false,
+      canSide: true,
+      canRefine: false,
+      threadCommands: [],
+      skills: [],
+      sessionCommands,
+    });
+    expect(available.filter((row) => row.id.toLowerCase() === "btw")).toEqual([
+      expect.objectContaining({ kind: "command", id: "btw", label: "/btw" }),
+    ]);
+    expect(available.filter((row) => row.kind === "session").map((row) => row.id)).toEqual(["boost"]);
+  });
 });

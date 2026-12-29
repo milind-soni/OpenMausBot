@@ -120,9 +120,7 @@ export function assembleComposerSlashCommands(input: AssembleComposerSlashInput)
       }
       if (command.id === "swarm") reserved.add("burst");
     }
-    // `/new` and `/chat` are intercepted by the composer in every 1:1 chat even when not listed.
-    reserved.add("new");
-    reserved.add("chat");
+    for (const name of ["new", "chat", "btw", ...SIDE_QUESTION_ALIASES]) reserved.add(name.toLowerCase());
     for (const skill of skillRows) reserved.add(skill.id.toLowerCase());
     sessionRows = sessionSlashCommands(input.sessionCommands).filter((command) => !reserved.has(command.id.toLowerCase()));
   }

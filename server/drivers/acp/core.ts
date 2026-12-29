@@ -931,7 +931,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
         if (turn.sessionReset) {
           closeSession(threadId, "reset");
-          sessionAllows.delete(threadId); sessionCommands.clear(threadId, turnId, true);
+          sessionAllows.delete(threadId); sessionCommands.clear(threadId, turnId, { force: true });
         }
         const pooled = sessions.get(threadId);
         let session: AcpSession;
@@ -1160,7 +1160,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 init = session.initResult;
                 continue;
               }
-              sessionAllows.delete(threadId); sessionCommands.clear(threadId, turnId);
+              sessionAllows.delete(threadId); sessionCommands.clear(threadId, turnId, { session });
               if (cursor) {
                 if (toolCallLoopContinued(turn) || !turn.recoveryText?.trim()) throw new Error(toolCallLoopContinued(turn) ? `${support.displayName} session could not be resumed, so the stopped turn was not continued` : `${support.displayName} session could not be resumed and the turn carries no recovery text to rebuild from`);
                 const recovery = recoveryPromptFor({
