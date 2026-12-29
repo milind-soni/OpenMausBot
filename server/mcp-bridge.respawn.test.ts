@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_UNCONFIRMED } from "./control-client.ts";
+import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
+import { writeListRecord } from "./mcp-list-front.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 
 const STOPPED = "Computer control stopped; try again in a few seconds.";
@@ -334,31 +335,6 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
     expect((await reply(4)).result.content[0].text).toBe("ok");
   }, 30_000);
 
-  it("tells the gate when each call arrived, however long it waited behind another or for a new helper", async () => {
-    const { entry } = bridgeHome(CRASHES);
-    let answer!: (answer: GateAnswer) => void;
-    const gate = await startGate([{}, new Promise<GateAnswer>((settle) => { answer = settle; }), { takeSequence: 0 }]);
-    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn: {`));
-    const { write, call, reply, initialize } = startBridge(entry);
-    await initialize(1);
-    call(2, "crash");
-    await reply(2);
-    call(3, "look");
-    call(4, "press");
-    write({ jsonrpc: "2.0", id: 5, method: "ping" });
-    await reply(5);
-    const bothIn = Date.now();
-    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(bothIn));
-    answer({ takeSequence: 0 });
-    expect((await reply(4)).result.content[0].text).toBe("ok");
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=0", "/control"]);
-    expect(gate.arrived[2]).toBe(gate.arrived[1]);
-    for (const at of gate.arrived) {
-      expect(at).toBeGreaterThan(bothIn - 30_000);
-      expect(at).toBeLessThanOrEqual(bothIn);
-    }
-  }, 30_000);
-
   it("without respawn the bridge still ends with its helper", async () => {
     const { entry, home } = bridgeHome(CRASHES);
     const body = readFileSync(entry, "utf8").replace(/ respawn: \{[^}]*\} /, " ");
@@ -371,6 +347,65 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
     call(2, "crash");
     await expect(Promise.race([closed, new Promise((settle) => setTimeout(() => settle("timeout"), 15_000))])).resolves.not.toBe("timeout");
     expect(existsSync(home)).toBe(true);
+  }, 30_000);
+});
+
+describe("when the agent sent a call", () => {
+  /** A bridge whose clock stands still until the test lets `ms` pass. */
+  async function clockedBridge(home: string, entry: string, options: string, ms: number, answers: Parameters<typeof startGate>[0]) {
+    const gate = await startGate(answers);
+    const later = join(home, "later");
+    const start = Date.now();
+    writeFileSync(entry, `import { existsSync } from "node:fs";
+Date.now = () => ${start} + (existsSync(${JSON.stringify(later)}) ? ${ms} : 0);
+${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, ${options} respawn: {`)}`);
+    return { ...startBridge(entry), gate, start, passTime: () => writeFileSync(later, "") };
+  }
+
+  it("reaches the gate however long the call waited behind another or for a new helper", async () => {
+    const { home, entry } = bridgeHome(CRASHES);
+    let answer!: (answer: GateAnswer) => void;
+    const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry, "", 1_000,
+      [{}, new Promise<GateAnswer>((settle) => { answer = settle; }), { takeSequence: 0 }]);
+    await initialize(1);
+    call(2, "crash");
+    await reply(2);
+    call(3, "look");
+    call(4, "press");
+    write({ jsonrpc: "2.0", id: 5, method: "ping" });
+    await reply(5);
+    passTime();
+    answer({ takeSequence: 0 });
+    expect((await reply(4)).result.content[0].text).toBe("ok");
+    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=0", "/control"]);
+    expect(gate.arrived).toEqual([start, start, start, start]);
+  }, 30_000);
+
+  it("reaches the gate and the journal when the call waited for the helper's own tool list, and the call still acts", async () => {
+    const { home, entry, helper } = bridgeHome(`
+  if (frame.method === "tools/list") { while (!existsSync(join(import.meta.dirname, "free"))) await new Promise((settle) => setTimeout(settle, 5));
+    send({ jsonrpc: "2.0", id: frame.id, result: { tools: [] } }); }${CRASHES}`);
+    writeFileSync(helper, `import { existsSync } from "node:fs";
+import { join } from "node:path";
+${readFileSync(helper, "utf8").replace('.on("line", (line)', '.on("line", async (line)')}`);
+    const listCache = join(home, "lists", "saved.json");
+    const journal = await startGate([{}]);
+    const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry,
+      `listCache: ${JSON.stringify(listCache)}, journal: { url: ${JSON.stringify(journal.url)}, token: "fixture" },`, CONTROL_WAIT_MS, [{}]);
+    writeListRecord(listCache, { v: 1, savedAt: start, protocol: "2025-06-18", answers: {
+      initialize: { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "9.9.9" } } },
+      "tools/list": { result: { tools: [] } },
+    } }, []);
+    await initialize(1);
+    call(2, "look");
+    write({ jsonrpc: "2.0", id: 3, method: "ping" });
+    await reply(3);
+    expect(gate.asked).toEqual([]);
+    passTime();
+    writeFileSync(join(home, "free"), "");
+    expect((await reply(2)).result.content[0].text).toBe("ok");
+    expect(gate.arrived).toEqual([start]);
+    expect(journal.arrived).toEqual([start]);
   }, 30_000);
 });
 

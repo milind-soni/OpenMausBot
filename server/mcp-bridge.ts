@@ -170,11 +170,11 @@ export function createGateInterceptor(options: {
   forward: (line: string, checked?: boolean) => void | Promise<void>;
   refuse: (line: string) => void;
   actWithinMs?: number;
-}): (line: string) => Promise<void> {
+}): (line: string, arrivedAt?: number) => Promise<void> {
   const actWithinMs = options.actWithinMs ?? CONTROL_ACT_WITHIN_MS;
   let queue: Promise<void> = Promise.resolve();
-  return (line: string) => {
-    const arrivedAt = Date.now();
+  return (line, arrivedAt = Date.now()) => {
+    const queuedAt = Date.now();
     queue = queue.then(async () => {
       let frame: any = null;
       try {
@@ -188,7 +188,7 @@ export function createGateInterceptor(options: {
       const checkingAt = Date.now();
       const msLeft: MsLeft = ({ startupMs = 0 }) => {
         const now = Date.now();
-        return arrivedAt - now + Math.min(CONTROL_WAIT_MS, actWithinMs + Math.min(startupMs, Math.max(0, now - checkingAt)));
+        return queuedAt - now + Math.min(CONTROL_WAIT_MS, actWithinMs + Math.min(startupMs, Math.max(0, now - checkingAt)));
       };
       const state = await options.check(frame, msLeft, arrivedAt).catch((): ControlState => ({ held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED }));
       if (!state.held && msLeft(state) >= 0) {
@@ -217,11 +217,11 @@ export interface McpBridgeInterceptorOptions {
 /** The bundled cua-driver (through at least v0.22.1) answers MCP `ping` with -32601, so ping is answered here. */
 export function createMcpBridgeInterceptor(
   options: McpBridgeInterceptorOptions,
-): (line: string) => void | Promise<void> {
+): (line: string, arrivedAt?: number) => void | Promise<void> {
   const afterPing = options.gate
     ? createGateInterceptor({ check: options.gate.check, forward: options.forward, refuse: options.answer })
     : (line: string) => options.forward(line);
-  return (line: string) => {
+  return (line, arrivedAt) => {
     let frame: any = null;
     try {
       frame = JSON.parse(line);
@@ -234,7 +234,7 @@ export function createMcpBridgeInterceptor(
       }
       return;
     }
-    return afterPing(line);
+    return afterPing(line, arrivedAt);
   };
 }
 
@@ -384,7 +384,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     ? createJournalTap({ post: postJournal(options.journal.url, options.journal.token) })
     : null;
   const front = createListFront({ file: options.listCache, label: options.label, waitMs: listWaitFromEnv(), secrets: secretValues({ ...env, ...process.env }),
-    toClient: (line) => process.stdout.write(line + "\n"), toServer: (line) => fromClient(line) });
+    toClient: (line) => process.stdout.write(line + "\n"), toServer: (line, sentAt) => fromClient(line, sentAt) });
   const reply = createReplyQueue(tap, (written) => front.fromServer(written));
   const answer = (line: string) => reply(line, line);
   const logList = (line: string) => process.stderr.write(`${options.label}: ${line}\n`);
@@ -552,7 +552,7 @@ export function runMcpBridge(options: BridgeOptions): void {
     ...(client ? { gate: { check } } : {}),
   });
   let pendingInput = Promise.resolve();
-  function fromClient(line: string): void {
+  function fromClient(line: string, arrivedAt = Date.now()): void {
     toolLists.observeRequest(line);
     if (discovery && childGone) {
       let request;
@@ -568,8 +568,8 @@ export function runMcpBridge(options: BridgeOptions): void {
         return;
       }
     }
-    tap?.request(line);
-    const completion = intercept(line);
+    tap?.request(line, arrivedAt);
+    const completion = intercept(line, arrivedAt);
     if (completion) pendingInput = completion;
   }
   const inbound = createLineSplitter((line) => front.fromClient(line));

@@ -59,10 +59,11 @@ describe(`POST ${COMPUTER_JOURNAL_PATH}`, () => {
     const { recorded, send, desk } = await fixture({ ...HOST, turnStartedAt: 100 }, true, true);
     expect(await send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?arrived=99`)).toEqual({ status: 200, body: { ok: true, recorded: false } });
     expect(recorded).toEqual([]);
-    expect(desk.snapshot("t1")?.calls ?? []).toEqual([]);
     expect(await send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?arrived=101`)).toEqual({ status: 200, body: { ok: true } });
     expect(await send(ENTRY)).toEqual({ status: 200, body: { ok: true } });
     expect(recorded).toHaveLength(2);
+    desk.settled("t1", "ask", new Set(["g1"]));
+    expect(desk.snapshot("t1")?.calls).toHaveLength(2);
   });
 
   it("drops entries while saved steps are off", async () => {
