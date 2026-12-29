@@ -20,6 +20,16 @@ it("starts at the new model's own first row when it carries on what another mode
   expect(starts(person("ask"), step("tried", "t1"), step("limit reached"), step("read", "t2"), reply)).toEqual(["read: reply"]);
 });
 
+it("stands under the notice that the model asked first could not start", () => {
+  expect(starts(person("ask"), step("could not start"), step("read", "t2"), reply)).toEqual(["read: reply"]);
+});
+
+it("passes over an emoji that woke the bot, which the chat does not show", () => {
+  const emoji = person("emoji", { reaction: "👍" });
+  expect(starts(bot("before", { turnId: "t1" }), emoji, step("read", "t2"), reply)).toEqual(["read: reply"]);
+  expect(starts(person("ask"), emoji, reply)).toEqual(["ask: reply"]);
+});
+
 it("starts at the reply when nothing before it is loaded, and nowhere without a change", () => {
   expect(starts(reply)).toEqual(["reply: reply"]);
   expect(starts(bot("before"), { ...reply, turnId: undefined })).toEqual(["reply: reply"]);
