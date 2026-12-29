@@ -313,6 +313,7 @@ export const SRC_OUTSIDE_RENDERER = [
   "src/lib/random-uuid.ts",
   "src/lib/receipts.ts",
   "src/lib/relay-server.ts",
+  "src/lib/upload-deadline.ts",
 ];
 
 /** Renderer files every test loads through vite.config.ts's setupFiles (src/testing/all-locales.ts), with English, which
