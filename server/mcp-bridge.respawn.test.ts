@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
 import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_UNCONFIRMED } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
+import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 
 const STOPPED = "Computer control stopped; try again in a few seconds.";
 const homes: string[] = [];
@@ -32,10 +33,11 @@ async function startGate(answers: (GateAnswer | Promise<GateAnswer>)[]) {
   return { asked, url: `http://127.0.0.1:${(gate.address() as AddressInfo).port}/control` };
 }
 
-afterEach(() => {
-  for (const bridge of bridges.splice(0)) if (bridge.exitCode === null) bridge.kill("SIGKILL");
+afterEach(async () => {
+  // The bridge ends its helper first: Windows does not remove a log the helper still writes to.
+  await Promise.all(bridges.splice(0).map((bridge) => { bridge.stdin.end(); return waitForExit(bridge); }));
   for (const gate of gates.splice(0)) gate.close();
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  await Promise.all(homes.splice(0).map(removeTempDir));
 });
 
 function bridgeHome(helperBody: string) {
