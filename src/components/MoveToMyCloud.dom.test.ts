@@ -153,7 +153,7 @@ it("with code that goes along the folder is not lent unless turned on, and Move 
 const moveButton = () => all("button").find((button) => button.textContent === "Move") as HTMLButtonElement;
 
 it("what else changes shows at once, and Move waits until it is known whether the code goes along", async () => {
-  let known = (_: { goes: number; lines: string[] }) => {};
+  let known: (said: { goes: number; lines: string[] }) => void = () => {};
   window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode: () => new Promise((resolve) => { known = resolve; }) } } as never;
   await menu({ id: "ada", name: "Ada" });
   await click(q("[data-item]"));
