@@ -433,7 +433,7 @@ it("a conversation somebody may no longer read leaves their app, and nothing of 
 
     for (const who of PEOPLE) {
       const sent = [apps[who], back[who], start[who]].map((one) => one.sent()).join("\n");
-      expect.soft(sent.includes("tasksPartial"), `${who} is sent whole bots cut to what they may read`).toBe(false);
+      expect.soft(sent.includes("tasksPartial"), `${who} is sent what changed of what they may read`).toBe(true);
       const mayNot = { owner: ["Raise", raise, "Ada alone", "Cleo alone"], ben: ["Raise", raise, "Ada alone", "Cleo alone"], ada: ["Cleo alone"], cleo: ["Ada alone", "while Cleo is out"] }[who];
       for (const word of mayNot) expect.soft(sent.includes(word), `${who} is sent nothing of: ${word}`).toBe(false);
     }
