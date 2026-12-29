@@ -13,6 +13,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { acpToolDetailFields } from "./acp/tool-items.ts";
 import type { AcpTurnObserver, AcpTurnObserverEvent, AcpTurnObserverFactory } from "./acp/turn-observer.ts";
+import { antigravityChildToolSessionId as parseAntigravityChildToolSessionId } from "./antigravity-plan-updates.ts";
 import {
   appendLiveTextChunk,
   clearLiveText,
@@ -108,21 +109,16 @@ export function splitAntigravityChildToolCallId(
   toolCallId: string,
   sessionId: string | null | undefined,
 ): { childSessionId: string; childToolCallId: string } | undefined {
-  const separator = toolCallId.indexOf(":");
-  if (separator <= 0) return undefined;
-  const suffix = toolCallId.slice(separator + 1);
-  if (suffix.trim().length === 0) return undefined;
-  const prefix = toolCallId.slice(0, separator);
-  if (!isAntigravityConversationId(prefix)) return undefined;
-  if (sessionId && prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
-  return { childSessionId: prefix, childToolCallId: suffix };
+  const childSessionId = parseAntigravityChildToolSessionId(toolCallId, sessionId ?? undefined);
+  if (!childSessionId) return undefined;
+  return { childSessionId, childToolCallId: toolCallId.slice(childSessionId.length + 1) };
 }
 
 export function antigravityChildToolSessionId(
   toolCallId: string,
   sessionId: string | null | undefined,
 ): string | undefined {
-  return splitAntigravityChildToolCallId(toolCallId, sessionId)?.childSessionId;
+  return parseAntigravityChildToolSessionId(toolCallId, sessionId ?? undefined);
 }
 
 export function isAntigravityForwardedChildToolUpdate(
