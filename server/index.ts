@@ -765,7 +765,7 @@ const onePassword = new OnePasswordLogins({
 });
 if (logins.onePasswordToken()) void onePassword.refresh();
 const bitwardenVault = createBitwardenVault({ dataDir: DATA_DIR, credentials: () => logins.bitwardenCredentials() }), botLogins = new BotLogins(logins, onePassword, () => store.bots, (value, bots) => heldSecrets.remember(value, "password", bots), bitwardenVault, createBitwardenSecrets({ credentials: () => logins.bitwardenSecretsCredentials() })); const mcpKeys = createMcpKeys({ store: logins, linked: { fresh: () => botLogins.fresh(), byId: (id) => botLogins.linkedById(id) } });
-const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID);
+const SESSION_COOKIE = sessionCookieName(PORT, ENVIRONMENT_ID, process.env.OMB_HOST_ONLY_COOKIE === "1");
 let workspaceAccess: WorkspaceAccess | null = null;
 const SHARED_WORKSPACE_FULL_ACCESS = sharedWorkspaceFullAccessConfigured();
 const sharedWorkspaceFullAccessEnabled = () => SHARED_WORKSPACE_FULL_ACCESS && Boolean(workspaceAccess) && entitled("admin");

@@ -206,6 +206,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_BOT_BOX === "required") childEnv.OMB_BOT_BOX = "required";
   // The extension whose browser link the server takes: a test stands in for it.
   if (parentEnv.OMB_EXTENSION_IDS) childEnv.OMB_EXTENSION_IDS = parentEnv.OMB_EXTENSION_IDS;
+  // The session cookie no other subdomain can set.
+  if (parentEnv.OMB_HOST_ONLY_COOKIE) childEnv.OMB_HOST_ONLY_COOKIE = parentEnv.OMB_HOST_ONLY_COOKIE;
   // Claude Code's tool search (server/drivers/claude-tool-search.ts): a test turns it off to see a bridged Claude turn.
   if (parentEnv.ENABLE_TOOL_SEARCH) childEnv.ENABLE_TOOL_SEARCH = parentEnv.ENABLE_TOOL_SEARCH;
   // A loopback fake only: the key never reaches a real provider.

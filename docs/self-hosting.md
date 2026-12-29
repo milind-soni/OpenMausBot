@@ -1635,6 +1635,29 @@ the public address. `serve` checks the address answers as this server and
 says so on its Reach line. [`deploy/Caddyfile`](../deploy/Caddyfile)
 is the reference implementation.
 
+### Other people's sites on the same domain
+
+A page on one subdomain can set a cookie for the whole domain, and the browser
+then sends it to every subdomain. If other people run the sites beside yours
+(`maus.example.app` among their `*.example.app`), a page of theirs can sign
+someone out of your server that way, or put them into another person's
+session. To stop that, set `OMB_HOST_ONLY_COOKIE=1` in the server's environment
+(with [Docker on your own domain](#docker-with-your-own-domain), in `.env`) and
+restart it. The session cookie is then called `__Host-omb_session_…`, and a
+browser takes a cookie of that name only from the host it goes back to.
+
+- Every browser and desktop app must reach the server over HTTPS. Over plain
+  HTTP (`--lan`) the cookie is dropped and the sign-in page comes back.
+- Everyone signs in once more in their browsers and desktop apps, because the
+  server no longer reads the old cookie. Phones, MausBot in Chrome and scripts
+  send a token instead and stay signed in.
+- The desktop app needs this release or a newer one. In an older one, Show and
+  tell and voice don't see that you are signed in there.
+- A page there can still set hundreds of cookies until the browser drops yours.
+  That signs you out, but never into another session. Only the domain's owner
+  can prevent it, with an entry on the
+  [Public Suffix List](https://publicsuffix.org).
+
 ## Opening a desktop from another device
 
 In a paired admin browser, as in the desktop app, **Take control** turns the

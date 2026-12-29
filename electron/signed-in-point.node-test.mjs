@@ -66,6 +66,16 @@ test("replacing a sign-in cancels an outstanding capture even if fetch resolves"
   assert.equal(cookies.listenerCount("changed"), 0);
 });
 
+test("a server that names its cookie for its host alone (OMB_HOST_ONLY_COOKIE=1) counts as signed in until sign-out", async () => {
+  const { options, cookies } = fixture();
+  const hostOnly = { ...cookie, name: "__Host-" + cookie.name };
+  cookies.get = async () => [hostOnly];
+  const target = await signedInPoint(options);
+  assert.equal(target?.signal.aborted, false);
+  cookies.emit("changed", {}, hostOnly, "explicit", true);
+  assert.equal(target.signal.aborted, true);
+});
+
 test("sign-out while reading the initial session leaves no live capture", async () => {
   const { options, cookies } = fixture();
   const opening = signedInPoint(options);

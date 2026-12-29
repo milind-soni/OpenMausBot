@@ -7,7 +7,9 @@ export function parseCookies(header: string | undefined): Map<string, string> {
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq < 0) continue;
-    const name = part.slice(0, eq).trim();
+    // Security: a browser strips only spaces and tabs from a name. trim() would strip a no-break space too, and so read a
+    // cookie any subdomain may set as one only this host may.
+    const name = part.slice(0, eq).replace(/^[ \t]+/, "").trimEnd();
     if (!name) continue;
     out.set(name, part.slice(eq + 1).trim());
   }

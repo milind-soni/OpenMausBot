@@ -80,7 +80,16 @@ describe("origin and cookies", () => {
     expect(sessionCookieName(8799, "3f2a-uuid-like-id")).toBe("omb_session_8799_3f2auuidlike");
     expect(serializeSessionCookie("c", "t", { secure: true, maxAgeSeconds: 60 })).toBe("c=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure");
     expect(serializeSessionCookie("c", "t", { secure: false, maxAgeSeconds: 60 })).not.toContain("Secure");
-    expect(clearSessionCookie("c")).toContain("Max-Age=0");
+    expect(clearSessionCookie("c")).toBe("c=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+  });
+  it("gives a cookie named for this host alone Secure in every header, since a browser ignores one without it", () => {
+    const name = sessionCookieName(8799, "3f2a-uuid-like-id", true);
+    expect(name).toBe("__Host-omb_session_8799_3f2auuidlike");
+    expect(serializeSessionCookie(name, "t", { secure: false, maxAgeSeconds: 60 })).toBe(`${name}=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=60; Secure`);
+    expect(clearSessionCookie(name)).toBe(`${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`);
+  });
+  it("tells a cookie any subdomain may set from its own: to a browser, a no-break space is part of the name", () => {
+    expect(parseCookies("__Host-c=mine; \u00a0__Host-c=theirs").get("__Host-c")).toBe("mine");
   });
 });
 

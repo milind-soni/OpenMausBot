@@ -324,7 +324,7 @@ describe("desktop companion loopback relay", () => {
     }
   });
 
-  it("uses a separate email session on the paired channel and keeps the sign-in secret out of the web page", async () => {
+  it.each(["omb_session_1234_fixture", "__Host-omb_session_1234_fixture"])("uses a separate email session on the paired channel and keeps the sign-in secret out of the web page (%s)", async (name) => {
     const host = "desktop:" + "ab".repeat(16);
     const cookie = "omb_sess_" + "Z".repeat(43);
     const received = [];
@@ -332,7 +332,7 @@ describe("desktop companion loopback relay", () => {
       for await (const _chunk of req) { /* drain the request */ }
       received.push([req.url, req.headers.authorization]);
       if (req.url === "/api/auth/session") res.statusCode = 401;
-      if (req.url === "/api/auth/email/verify") res.setHeader("set-cookie", "omb_session_1234_fixture=" + cookie + "; HttpOnly");
+      if (req.url === "/api/auth/email/verify") res.setHeader("set-cookie", name + "=" + cookie + "; HttpOnly");
       res.end("{}");
     });
     servers.push(computer);

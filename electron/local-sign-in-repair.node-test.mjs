@@ -35,6 +35,12 @@ test("drops this server's ended session cookie, keeps another port's and other c
   assert.equal(w.reloads, 1);
 });
 
+test("drops it as well when the server names it for its host alone (OMB_HOST_ONLY_COOKIE=1)", async () => {
+  const w = world({ jar: ["__Host-omb_session_8799_3f2aabcdef01", "__Host-omb_session_8800_3f2aabcdef01", "theme"] });
+  await w.repair();
+  assert.deepEqual(w.removed, ["__Host-omb_session_8799_3f2aabcdef01"]);
+});
+
 test("with no cookie (the page loaded before the server had the window's token), it only loads the page again", async () => {
   const w = world({ jar: [] });
   await w.repair();

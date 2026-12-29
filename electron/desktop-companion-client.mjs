@@ -334,7 +334,7 @@ function pairedSpeech(origin, access, session, voice) {
     }
     if (signingIn && target.pathname === "/api/auth/email/verify" && response.statusCode === 200) {
       const cookies = response.headers["set-cookie"];
-      const match = cookies?.length === 1 && /^omb_session_\d+_[A-Za-z0-9]+=(omb_sess_[A-Za-z0-9_-]{43});/.exec(cookies[0]);
+      const match = cookies?.length === 1 && /^(?:__Host-)?omb_session_\d+_[A-Za-z0-9]+=(omb_sess_[A-Za-z0-9_-]{43});/.exec(cookies[0]);
       if (!match) throw new Error("Missing voice session");
       return match[1];
     }

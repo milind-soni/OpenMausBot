@@ -517,6 +517,8 @@ services:
       OMB_MAX_WORKSPACE_BOTS:
       # "service": programs on this server, bots' commands and this server's own openmausbot command included, must sign in.
       OMB_LOOPBACK_TRUST:
+      # "1": no other site on the same domain can set the sign-in cookie; everyone signs in once more.
+      OMB_HOST_ONLY_COOKIE:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s

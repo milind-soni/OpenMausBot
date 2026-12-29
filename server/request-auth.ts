@@ -317,9 +317,13 @@ export function bearerToken(header: string | string[] | undefined): string | und
   return m?.[1];
 }
 
+/** Security: a browser takes a cookie so named only over HTTPS and only from the host it goes back to, so no page on a
+ * neighbouring subdomain can set it. It ignores any Set-Cookie for such a name without Secure, a clearing one included. */
+const HOST_ONLY = "__Host-";
+
 /** Cookies are scoped by host, not port; the environment id stops a reinstalled server reading its predecessor's cookie. */
-export function sessionCookieName(port: number, environmentId: string): string {
-  return `omb_session_${port}_${environmentId.replace(/[^a-z0-9]/gi, "").slice(0, 12)}`;
+export function sessionCookieName(port: number, environmentId: string, hostOnly = false): string {
+  return `${hostOnly ? HOST_ONLY : ""}omb_session_${port}_${environmentId.replace(/[^a-z0-9]/gi, "").slice(0, 12)}`;
 }
 
 export function serializeSessionCookie(
@@ -328,12 +332,12 @@ export function serializeSessionCookie(
   options: { secure: boolean; maxAgeSeconds: number },
 ): string {
   const parts = [`${name}=${token}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${options.maxAgeSeconds}`];
-  if (options.secure) parts.push("Secure");
+  if (options.secure || name.startsWith(HOST_ONLY)) parts.push("Secure");
   return parts.join("; ");
 }
 
 export function clearSessionCookie(name: string): string {
-  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return serializeSessionCookie(name, "", { secure: false, maxAgeSeconds: 0 });
 }
 
 /** One Skill Burger's name segment, as `shared/skill-md.ts` defines it. */

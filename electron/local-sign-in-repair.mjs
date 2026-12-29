@@ -18,7 +18,7 @@ export function createLocalSignInRepair({ ready, origin, port, cookies, window, 
     if (lastAt !== null && now() - lastAt < LOCAL_REPAIR_EVERY_MS) throw new Error("already tried signing this window in again");
     lastAt = now();
     const url = origin(), prefix = `omb_session_${port()}_`, jar = cookies(); // request-auth.ts sessionCookieName
-    const ended = (await jar.get({ url })).filter(({ name }) => name.startsWith(prefix));
+    const ended = (await jar.get({ url })).filter(({ name }) => name.replace(/^__Host-/, "").startsWith(prefix));
     for (const { name } of ended) await jar.remove(url, name);
     log(`own window read signed out: ${ended.length} session cookie(s) dropped, loading it again`);
     const win = window();

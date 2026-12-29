@@ -96,3 +96,45 @@ describe("a browser on a self-hosted server's own machine", () => {
     }
   }, 60_000);
 });
+
+describe("the session cookie behind a proxy that ends HTTPS", () => {
+  const page = { host: "a.example.test", origin: "https://a.example.test", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", "content-type": "application/json" };
+
+  it.each([
+    ["with OMB_HOST_ONLY_COOKIE=1", { OMB_HOST_ONLY_COOKIE: "1" }, "__Host-", "", "; Secure"],
+    ["without OMB_HOST_ONLY_COOKIE", {}, "", "__Host-", ""],
+  ])("on a server started %s, is set, read and cleared under one name alone", async (_started, env, prefix, otherPrefix, cleared) => {
+    const fixture = await launchVerificationServer(env);
+    const { url } = fixture.info;
+    const signIn = async () => {
+      const opened = await fetch(`${url}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const { code } = await opened.json() as { code: string };
+      const paired = await raw(url, "/api/auth/pair", page, "POST", JSON.stringify({ code, cookie: true }));
+      const [cookie, ...attributes] = String(paired.headers["set-cookie"]).split("; ");
+      const [name, token] = cookie!.split("=");
+      return { id: JSON.parse(paired.body).session.id as string, name: name!, token: token!, attributes };
+    };
+    const who = (cookie: string) => raw(url, "/api/auth/session", { ...page, cookie });
+    try {
+      const me = await signIn(), neighbour = await signIn();
+      expect(me.name).toMatch(new RegExp(`^${prefix}omb_session_\\d+_[a-f0-9]{12}$`));
+      // The whole list: a Domain would hand the cookie to the neighbours too.
+      expect(me.attributes).toEqual(["Path=/", "HttpOnly", "SameSite=Lax", expect.stringMatching(/^Max-Age=\d+$/), "Secure"]);
+
+      const mine = `${me.name}=${me.token}`, otherName = otherPrefix + me.name.slice(prefix.length);
+      for (const cookie of [mine, `${mine}; ${otherName}=${neighbour.token}`, `${otherName}=${neighbour.token}; ${mine}`]) {
+        const answer = await who(cookie);
+        expect(answer.status).toBe(200);
+        expect(JSON.parse(answer.body).id).toBe(me.id);
+        expect(String(answer.headers["set-cookie"])).toMatch(new RegExp(`^${mine}; .*; Secure$`));
+      }
+      expect((await who(`${otherName}=${me.token}`)).status).toBe(403);
+
+      const signedOut = await raw(url, "/api/auth/logout", { ...page, cookie: mine }, "POST");
+      expect(signedOut.headers["set-cookie"]).toEqual([`${me.name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cleared}`]);
+      expect((await who(mine)).status).toBe(401);
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+});
