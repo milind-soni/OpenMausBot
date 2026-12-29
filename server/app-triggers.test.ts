@@ -457,6 +457,49 @@ describe("createAppTriggerHost", () => {
   });
 });
 
+describe("an automation that a watch does better", () => {
+  it("changes nothing at the person's own first call, and applies the same call once it says that more is wanted", async () => {
+    const { createAppTriggerHost } = await import("./app-trigger-host.ts");
+    const asked: unknown[] = [], lines: any[] = [], bots: Record<string, any> = { scout: { id: "scout", name: "Scout", color: "#000" }, ada: { id: "ada", name: "Ada", color: "#000" } };
+    let instead: string | null = "Watch it.";
+    const host = createAppTriggerHost({
+      file: join(dir, "watch-app-triggers.json"),
+      store: { bot: (id) => bots[id], messagesFor: () => lines, appendMessage: (_threadId, message) => { lines.push({ id: `m${lines.length}`, ...message }); return lines.at(-1); }, patchMessage: () => undefined },
+      connectionMode: () => "managed", access: () => ({ url: broker.url, token: owner.token }), connectedApps: async () => connected, routines: () => routines,
+      webhooks: { list: () => [] } as never, webhookBase: () => "", botState: () => "ready", timeZone: () => "UTC", visibleBot: () => true, emit: () => {}, audit: () => {},
+      watches: { wanted: () => [], receive: () => {}, lost: () => {}, watchInstead: async (asker, item) => { asked.push([asker, item]); return instead; } },
+    });
+    const trigger = { name: "Track new email", instructions: "Tell me what came in.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" };
+    const submit = async (more: Record<string, unknown> = {}, operation: Record<string, unknown> = { action: "create", trigger }) => {
+      let got: any;
+      await host.submit({} as never, ((_res: unknown, status: number, body: unknown) => { got = { status, body }; }) as never, {
+        from: bots.scout, threadId: "thread-1", ownsThread: () => true, guestDriven: false, outsideDriven: () => false, canCommit: () => true, own: () => true, operation: operation as never, ...more,
+      });
+      return got;
+    };
+    const MORE = ' Only if they asked for something else to be done with each one, such as labelling, filing, forwarding or posting it, send this same call again with "more_than_telling": true.';
+    for (let i = 0; i < 2; i += 1) expect(await submit()).toEqual({ status: 200, body: { state: "unchanged", text: `Nothing was set up. Watch it.${MORE}` } });
+    expect([host.manager.list(), lines, asked[0]]).toEqual([[], [], [{ botId: "scout", threadId: "thread-1", own: true }, { app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", account: undefined }]]);
+
+    asked.length = 0;
+    const made = await submit({ moreThanTelling: true });
+    expect(made).toMatchObject({ status: 201, body: { state: "applied", action: "create" } });
+    const id = made.body.resultId, update = (changes: Record<string, unknown>) => ({ action: "update", triggerId: id, changes });
+    expect((await submit({}, update({ name: "Email" }))).status, "a change of anything but what it does").toBe(201);
+    expect(asked).toEqual([]);
+    expect(await submit({}, update({ instructions: "Tell me everything." }))).toEqual({ status: 200, body: { state: "unchanged", text: `Nothing was changed. Watch it. Once it is watched, pause this automation, or they hear of everything twice.${MORE}` } });
+    expect([host.manager.get(id)!.prompt, asked]).toEqual(["Tell me what came in.", [[{ botId: "scout", threadId: "thread-1", own: true }, { app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", account: host.manager.get(id)!.accountId }]]]);
+    expect((await submit({ moreThanTelling: true }, update({ instructions: "Label each one." }))).status).toBe(201);
+
+    asked.length = 0;
+    expect((await submit({ forBot: { botId: "ada", name: "Ada" } })).status, "for another bot").toBe(201);
+    expect((await submit({}, { action: "pause", triggerId: id })).status).toBe(201);
+    expect(asked).toEqual([]);
+    instead = null;
+    expect((await submit()).status, "where nothing can be watched").toBe(201);
+  });
+});
+
 describe("instructions in the person's words", () => {
   it("tells the bot to write plain actions, and tells each run where its event is", async () => {
     const { TRIGGER_PROMPT } = await import("./system-prompt.ts");

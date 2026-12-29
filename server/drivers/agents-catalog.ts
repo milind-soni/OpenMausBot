@@ -917,7 +917,8 @@ const NO_LOCAL_VM_SURFACE = {
 };
 
 export function availableTools(profile: CatalogProfile) {
-  const tools = withoutToolsOff(catalogTools(profile), profile.toolsOff ?? []);
+  const listed = withoutToolsOff(catalogTools(profile), profile.toolsOff ?? []);
+  const tools = profile.appWatch === true ? listed.map(besideWatchApp) : listed;
   const placed = profile.cloudHome
     ? tools.filter(tool => !LOCAL_VM_TOOL_NAMES.has(tool.name)).map(tool => tool.name === "select_computer"
       ? { ...tool, inputSchema: { ...tool.inputSchema, properties: { surface: CLOUD_HOME_SURFACE } } }
@@ -937,6 +938,13 @@ const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...MAU
 /** A tool's input schema as the catalog writes it, before tools/list leaves anything out: what every call is held to. */
 export function fullInputSchema(name: string): unknown {
   return FULL_INPUT_SCHEMAS.get(name);
+}
+
+/** `trigger` beside watch_app, whose work the server points a bot to unless this field says that it is not that. */
+function besideWatchApp<T extends { name: string; inputSchema: { properties: object } }>(tool: T): T {
+  if (tool.name !== "trigger") return tool;
+  const more_than_telling = { type: "boolean", description: "app_event on new email: true when each one is to be labelled, filed, posted or the like, as the person asked. Only telling them is watch_app." };
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, more_than_telling } } };
 }
 
 function catalogTools(profile: CatalogProfile) {

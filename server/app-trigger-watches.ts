@@ -22,6 +22,8 @@ export interface AppEventWatches {
   receive(watch: AppEventWatch, event: { id: string; receivedAt: number; data: Record<string, unknown> }): void;
   /** The account needs the person; said once until it has worked again. */
   lost(accountId: string): void;
+  /** What the bot does in place of an automation that would only tell the person of each `event`; null: make it. Changes nothing. */
+  watchInstead?(asker: { botId: string; threadId: string; own: boolean }, item: { app: string; event: string; account?: string }): Promise<string | null>;
 }
 
 /** What Composio makes a trigger from. */

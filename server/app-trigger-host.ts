@@ -55,10 +55,13 @@ export interface InternalTriggerContext {
   /** A run a webhook or app event started, or work one handed on. */
   outsideDriven: () => boolean;
   canCommit: () => boolean;
+  /** A turn the person started themselves, in their own chat with this bot. */
+  own?: () => boolean;
   /** Whether this turn may know of the routine: on a Team Cloud one that lives in someone's private chat only in theirs. */
   routineShown?: (routine: Routine) => boolean;
 }
 
+const MORE_THAN_TELLING = 'Only if they asked for something else to be done with each one, such as labelling, filing, forwarding or posting it, send this same call again with "more_than_telling": true.';
 const GUEST_REFUSAL = "Only the Cloud's owner can make a bot watch their connected apps. Tell the person to ask from their own conversation.";
 
 function status(error: unknown): number {
@@ -212,11 +215,24 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     return json(res, 200, { ...listing, trigger: { ...shown, ...address } });
   };
 
+  /** The event that would start these instructions; none where a script takes it. */
+  function startedBy(operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown }): { app: string; event: string; account?: string } | null {
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    if (operation.action === "create") {
+      const { automationId, app, event, account } = (operation.trigger ?? {}) as Record<string, unknown>;
+      return automationId ? null : { app: text(app).toLowerCase(), event: text(event), account: text(account) || undefined };
+    }
+    const saved = operation.action === "update" && (operation.changes as { instructions?: unknown } | undefined)?.instructions !== undefined ? manager.get(operation.triggerId ?? "") : null;
+    return saved && !saved.automationId ? { app: saved.app, event: saved.event, account: saved.accountId } : null;
+  }
+
   /** trigger create (when=app_event) and every change to one: applies at once and leaves the receipt card. */
   async function submit(res: ServerResponse, json: RouteContext["json"], input: InternalTriggerContext & {
     operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown };
     forBot?: { botId: string; name: string };
     sender?: { botId: string; name: string; color: string };
+    /** The bot says that the person asked for more than to be told. */
+    moreThanTelling?: boolean;
   }): Promise<void> {
     // Its events would stream the owner's app data into a conversation someone else drives.
     if (input.guestDriven) return json(res, 403, { error: GUEST_REFUSAL });
@@ -225,6 +241,12 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       ? String((input.operation.trigger as { app?: unknown }).app ?? "").toLowerCase() : "";
     if (owner && app && !botMayWatchApp(owner, app)) {
       return json(res, 403, { error: `${owner.name} has not been given access to ${appLabel(app)}. Ask the person to allow it under the bot's Access settings; do not retry until they have.` });
+    }
+    const about = input.moreThanTelling || input.forBot || !input.own?.() ? null : startedBy(input.operation);
+    const instead = about && await deps.watches?.watchInstead?.({ botId: input.from.id, threadId: input.threadId, own: true }, about);
+    if (instead) {
+      const text = input.operation.action === "create" ? `Nothing was set up. ${instead}` : `Nothing was changed. ${instead} Once it is watched, pause this automation, or they hear of everything twice.`;
+      return json(res, 200, { state: "unchanged", text: `${text} ${MORE_THAN_TELLING}` });
     }
     try {
       const applied = await requests.submit({ botId: input.from.id, threadId: input.threadId, operation: { ...input.operation, forBot: input.forBot }, from: input.sender, canCommit: input.canCommit });

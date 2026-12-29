@@ -119,6 +119,11 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
   finished turn in its own chat, when its name, title, description or Access says it is there for that app; on the card
   it shows when asked; or with the bot's own switch in the list under the setting. No bot, email or web page can start one. The press checks again
   that the account is connected, that the bot may read it, and that no other bot watches it: one account has one watcher.
+- **A watch or an automation.** Being told about new email is a watch; doing something else with each email, such as a
+  label or a post in Slack, is an automation. When a bot sets up an automation on new email at the person's own request,
+  the server changes nothing the first time and tells the bot about `watch_app`, or who watches that account already. The
+  bot sends the same call again with `more_than_telling` when the person asked for more. This holds in the person's own
+  chat with a bot that can watch that account; everywhere else, and in the app, automations are made as always.
 - **How it stops.** The same switch, or asking the bot, which has the tool `watch_app` for it. What it had not told
   yet is dropped, and the inbox check may tell it. When the chat it tells in is deleted, it goes on in the
   bot's main chat. Emails the bot sent are still followed. Turning the setting off stops

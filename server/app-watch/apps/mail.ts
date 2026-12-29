@@ -120,6 +120,8 @@ export const mail: WatchedApp = {
   tools: (app) => (app === GMAIL_APP ? [GMAIL_FETCH_TOOL, GMAIL_MESSAGE_TOOL, GMAIL_PROFILE_TOOL, GMAIL_THREAD_TOOL] : [OUTLOOK_LIST_TOOL, OUTLOOK_MESSAGE_TOOL]),
   // The config of an ordinary "new email" automation with no filter, so the two share one trigger.
   events: (app) => (app === GMAIL_APP ? [{ event: GMAIL_NEW_MESSAGE, config: {} }] : []),
+  // Outlook's is from Composio's documentation; no real one was seen.
+  newItem: (app) => (app === GMAIL_APP ? GMAIL_NEW_MESSAGE : "OUTLOOK_MESSAGE_TRIGGER"),
   happening(event, app, accountId) {
     const { data } = event;
     const { conversationId, messageId } = mailIds(data);

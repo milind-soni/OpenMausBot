@@ -376,7 +376,7 @@ describe("the bot's tool", () => {
   it("watch_app start shows the same offer, and starts nothing", async () => {
     await w.turn("mailer");
     await press("Not now");
-    expect((await ask({ action: "start" })).text).toContain("Start watching");
+    expect((await ask({ action: "start" })).text).toBe("The person now sees a card here with Start watching. You watch nothing until they press it, and you can't press it for them. Say one short sentence: one press starts it, and then you tell them in this chat what matters.");
     expect([w.said("mailer-main").length, w.said("mailer-main").at(-1), w.buttons("mailer-main"), on()]).toEqual([2, OFFER, ["Start watching", "Not now"], []]);
     await press("Start watching");
     expect(on()).toHaveLength(1);
@@ -437,6 +437,53 @@ describe("the bot's tool", () => {
     expect([(await ask({ action: "status" }, false)).ok, on().length, w.saved().watches[0]!.rules, w.said("mailer-main")]).toEqual([true, 1, ["Not the shop"], []]);
     w.on = false;
     for (const action of ["start", "stop", "status", "rule"]) expect((await ask({ action, rule: "x" })).ok, action).toBe(false);
+  });
+});
+
+describe("what the bot is told to do in place of an automation on each new item", () => {
+  const NEW = { app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" };
+  const instead = (item: Partial<Parameters<World["engine"]["watchInstead"]>[1]> = {}, more: { own?: boolean; botId?: string } = {}) =>
+    w.engine.watchInstead({ botId: more.botId ?? "mailer", threadId: `${more.botId ?? "mailer"}-main`, own: more.own ?? true }, { ...NEW, ...item });
+
+  it("is watch_app start, for any bot in the person's own chat, and nothing changes by it", async () => {
+    w.bot("ada");
+    for (const botId of ["mailer", "ada"]) expect(await instead({}, { botId })).toBe('To tell the person what is new in their Gmail, call watch_app with action "start" and app "gmail" now: it shows them a card here to press.');
+    expect(await instead({ app: "outlook", event: "OUTLOOK_MESSAGE_TRIGGER" })).toBeNull();
+    w.connected.outlook = [{ id: "ca_o" }];
+    expect(await instead({ app: "outlook", event: "OUTLOOK_MESSAGE_TRIGGER" })).toContain('app "outlook"');
+    expect([w.allSaid(), on()]).toEqual([[], []]);
+  });
+
+  it("names the account the call named, in words start takes", async () => {
+    w.connected.gmail = [{ id: "ca_1", name: "home" }, { id: "ca_2", name: "sales" }];
+    w.addresses.set("ca_2", "shop@x.com");
+    expect(await instead()).not.toContain("account");
+    expect(await instead({ account: "Sales" })).toContain('app "gmail" and account "ca_2" now');
+    expect((await w.engine.tool({ botId: "mailer", threadId: "mailer-main", own: true }, { action: "start", app: "gmail", account: "ca_2" })).ok).toBe(true);
+    expect(w.buttons("mailer-main")).toEqual(["Start watching", "Not now"]);
+  });
+
+  it("says who watches the account already, this bot or another, so that nobody starts a second watch", async () => {
+    w.watcher("mailer");
+    expect(await instead()).toBe("You already watch Gmail (me@x.com) and tell the person what matters, so tell them that. With watch_app action \"rule\" you change what they hear.");
+    second({ name: "Second" });
+    expect(await instead({}, { botId: "second" })).toBe("Mailer already watches Gmail (me@x.com) and tells the person what matters. Only one bot watches an account, so tell them that and start nothing.");
+    w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
+    expect(await instead({}, { botId: "second" }), "another account is free").toContain('"start"');
+  });
+
+  it("is nothing for another event or app, with the setting off, in a turn that is not the person's own, or for a bot or an account that can't be watched here", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const item of [{ event: "GMAIL_NEW_SENT_MESSAGE" }, { app: "github", event: "GITHUB_PULL_REQUEST_EVENT" }, { app: "slack" }, { account: "nobody" }]) expect(await instead(item), JSON.stringify(item)).toBeNull();
+    expect(await instead({}, { own: false })).toBeNull();
+    const not = async (change: () => void, back: () => void) => { change(); expect(await instead(), String(change)).toBeNull(); back(); };
+    await not(() => { w.on = false; }, () => { w.on = true; });
+    await not(() => { w.forbidden.add("mailer-main"); }, () => { w.forbidden.clear(); });
+    await not(() => { w.paused.add("mailer"); }, () => { w.paused.clear(); });
+    await not(() => { w.noAccess.add("mailer"); }, () => { w.noAccess.clear(); });
+    await not(() => { w.connected.gmail = []; }, () => { w.connected.gmail = [{ id: "ca_1" }]; });
+    await not(() => { w.onList = () => { throw new Error("offline"); }; }, () => { w.onList = () => {}; });
+    expect(await instead()).not.toBeNull();
   });
 });
 

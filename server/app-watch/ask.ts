@@ -45,7 +45,7 @@ export function createAsk(ctx: Context, offers: Offers, stop: (id: string) => bo
     const taken = accounts.flatMap((one) => { const holder = offers.holderOf(one); return holder ? [holder.botId === botId ? `You already watch ${label(one)}.` : `${ctx.botOf(holder.botId)?.name} already watches ${label(one)}. Only one bot watches an account.`] : []; });
     if (taken.length === accounts.length) return said(taken.join(" "));
     if (!offers.mayOffer(botId, threadId) || !offers.post(botId, threadId, accounts)) return no("The offer could not be shown here.");
-    return said(["The person now sees a card with Start watching. You watch nothing until they press it; you can't press it for them.", ...taken].join(" "));
+    return said(["The person now sees a card here with Start watching. You watch nothing until they press it, and you can't press it for them. Say one short sentence: one press starts it, and then you tell them in this chat what matters.", ...taken].join(" "));
   }
 
   async function rule({ botId }: WatchAsker, ask: WatchAsk): Promise<WatchAnswer> {
@@ -75,7 +75,22 @@ export function createAsk(ctx: Context, offers: Offers, stop: (id: string) => bo
     ].join("\n\n"));
   }
 
-  return async function tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer> {
+  /** What the bot does in place of an automation on `event`, when all the person wants is to be told. It changes nothing.
+   *  Null: that event is not one a watch tells of, or this bot can't watch it for them from here. `account`: an id or a name. */
+  async function watchInstead({ botId, threadId, own }: WatchAsker, { app, event, account }: { app: string; event: string; account?: string }): Promise<string | null> {
+    if (!own || !offers.mayOffer(botId, threadId) || watchedApp(app)?.newItem(app) !== event) return null;
+    const { accounts } = await deps.connected(app).catch(() => ({ accounts: [] }));
+    const usable = accounts.filter(({ id, name = "" }) => deps.mayUse(botId, app, id) && isAccount({ accountId: id, name }, account));
+    if (!usable.length) return null;
+    const holders = usable.flatMap(({ id }) => offers.holderOf({ app, accountId: id }) ?? []);
+    if (holders.length < usable.length) return `To tell the person what is new in their ${appName(app)}, call watch_app with action "start" and app "${app}"${account ? ` and account "${usable[0]!.id}"` : ""} now: it shows them a card here to press.`;
+    const holder = holders.find((one) => one.botId === botId) ?? holders[0]!, what = label({ app, name: await offers.nameOf(holder) });
+    return holder.botId === botId
+      ? `You already watch ${what} and tell the person what matters, so tell them that. With watch_app action "rule" you change what they hear.`
+      : `${ctx.botOf(holder.botId)?.name} already watches ${what} and tells the person what matters. Only one bot watches an account, so tell them that and start nothing.`;
+  }
+
+  async function tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer> {
     if (!deps.on()) return no("Watch apps for me is off. The person turns it on in Settings.");
     if (ask.action === "status") return status(asker, ask);
     // Security invariant: what a stranger wrote, a routine or another bot never starts, stops or changes a watch.
@@ -84,5 +99,7 @@ export function createAsk(ctx: Context, offers: Offers, stop: (id: string) => bo
     if (ask.action === "rule") return rule(asker, ask);
     const stopped = (await mine(asker.botId, ask)).filter((one) => stop(one.id));
     return stopped.length ? said(`Stopped watching ${stopped.map(label).join(", ")}. You still follow the answers to what you sent.`) : said("You are not watching that.");
-  };
+  }
+
+  return { tool, watchInstead };
 }

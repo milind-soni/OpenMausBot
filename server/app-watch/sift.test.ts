@@ -61,6 +61,7 @@ describe("listenerFor", () => {
       apps: ["github"],
       tools: () => ["GITHUB_GET_A_PULL_REQUEST"],
       events: () => [{ event: "GITHUB_PULL_REQUEST_EVENT", config: {} }],
+      newItem: () => "GITHUB_PULL_REQUEST_EVENT",
       happening: (event, app, accountId) => ({ eventId: event.id, app, accountId, itemId: String(event.data.id), subjectId: String(event.data.pr), from: "octo", title: "New pull request", preview: "", at: event.receivedAt, bulk: false }),
       neverNews: (one, own) => own.includes(one.from),
       sender: () => null,

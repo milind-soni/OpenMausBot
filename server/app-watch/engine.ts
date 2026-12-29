@@ -52,6 +52,7 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   stop(id: string): boolean;
   /** The bot's own tool. */
   tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer>;
+  watchInstead: NonNullable<AppEventWatches["watchInstead"]>;
   /** Something is on its way to the person: a Cloud must stay awake. */
   working(): boolean;
   /** When a sleeping Cloud is needed again. */
@@ -475,7 +476,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     return true;
   }
 
-  const tool = createAsk(ctx, offers, stop);
+  const { tool, watchInstead } = createAsk(ctx, offers, stop);
 
   return {
     state,
@@ -508,7 +509,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),
-    start: offers.start, turnDone: offers.turnDone, list: offers.list, named: offers.named, knownNames: offers.knownNames, stop, tool,
+    start: offers.start, turnDone: offers.turnDone, list: offers.list, named: offers.named, knownNames: offers.knownNames, stop, tool, watchInstead,
     watched(app, accountId) {
       const account = { app, accountId }, watch = offers.holderOf(account);
       const waits = Math.min(...state.get().items.filter((item) => sameAccount(item.happening, account)).map((item) => item.happening.at));

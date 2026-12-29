@@ -109,6 +109,8 @@ export interface WatchedApp {
   tools(app: string): readonly string[];
   /** The events to listen to, or none: then only the hourly check covers it. */
   events(app: string): { event: string; config: Record<string, unknown> }[];
+  /** The service's own event for each new item, also where it is not listened to. */
+  newItem(app: string): string;
   happening(event: { id: string; receivedAt: number; data: Record<string, unknown> }, app: string, accountId: string): Happening | null;
   /** Never told, decided without AI. `own`: the person's own addresses or logins in this app. `followed`: it belongs
    *  to a conversation a bot follows. */

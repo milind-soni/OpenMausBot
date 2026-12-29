@@ -231,6 +231,48 @@ describe("with a service that tells of new email", () => {
     }
   }, 90_000);
 
+  it("asked in a few words to track email, a bot that begins an automation is told of the watch instead, and tells in this chat", async () => {
+    await api("PUT", "/api/config", { features: { appWatch: "on" } });
+    writeFileSync(routes, JSON.stringify({ [WRITING]: JSON.stringify(TOLD), [DECIDING]: JSON.stringify({ decisions: [{ item: 1, verdict: "now" }] }) }));
+    const chat = await newBot("Ziggy"), text = "just track my email";
+    const create = { action: "create", when: "app_event", name: "Track new email", instructions: "Tell me what came in.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" };
+    const automations = async () => (await api("GET", "/api/app-triggers")).triggers.map((one: any) => one.name);
+    const asks = async (words: string, ...input: Array<[string, object]>) => {
+      writeFileSync(toolCalls, JSON.stringify({ [words]: input.map(([name, args]) => ({ name, server: "agents", input: args })) }));
+      const before = (await messages(chat)).length;
+      await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, text: words });
+      await expect.poll(async () => (await messages(chat)).slice(before).some((message) => message.role === "bot" && message.kind === "text"), WAIT).toBe(true);
+      await idle();
+      return JSON.stringify((await messages(chat)).slice(before));
+    };
+
+    const first = await asks(text, ["trigger", create], ["watch_app", { action: "start", app: "gmail" }]);
+    expect(first).toContain("Nothing was set up. To tell the person what is new in their Gmail, call watch_app");
+    expect(await automations()).toEqual([]);
+    const [offer, ...others] = await cards(chat), button = widgetActions(offer.widget.root).find((one) => one.label === "Start watching")!;
+    expect([others, state().watches.filter((one) => one.botId === chat.id)]).toEqual([[], []]);
+
+    await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, sendId: randomBytes(8).toString("hex"), widgetAction: { messageId: offer.id, ref: button.ref, rev: offer.widget.rev } });
+    await expect.poll(() => state().watches.filter((one) => one.state === "on").map((one) => [one.botId, one.threadId]), WAIT).toEqual([[chat.id, chat.threadId]]);
+    await listens();
+    await deliver(reply("The quote for the boat", "Dana <dana@acme.test>", "Do you want it? I need an answer today."));
+    await heard();
+    await pass(GATHER);
+    await expect.poll(async () => (await cards(chat)).length, WAIT).toBe(2);
+    const told = JSON.stringify((await cards(chat))[1]);
+    for (const said of [TOLD.title, TOLD.text, TOLD.reply]) expect(told).toContain(said);
+    expect(await automations()).toEqual([]);
+
+    expect(await asks("track it once more", ["trigger", create])).toContain("You already watch Gmail (me@example.test)");
+    expect(await automations()).toEqual([]);
+    await asks("label every new invoice email", ["trigger", { ...create, name: "Label invoices", instructions: "Label it Invoice.", more_than_telling: true }]);
+    expect(await automations()).toEqual(["Label invoices"]);
+
+    for (const { id } of (await api("GET", "/api/app-triggers")).triggers) await api("DELETE", `/api/app-triggers/${id}`);
+    await asks("stop it now", ["watch_app", { action: "stop" }]);
+    await expect.poll(gmailTriggers, WAIT).toEqual([]);
+  }, 90_000);
+
   it("tells of the answer once, with one alert that each phone app and window gets in the form it knows", async () => {
     await restart(() => setting("on"));
     const older = await token("Older phone"), newer = await token("Newer phone");

@@ -2134,8 +2134,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 89174,
-    "sha256": "2405acc9ca07bd5c51f26706535c21a5e0e0236a67e5accb204e101f3a4c43a8",
+    "bytes": 89417,
+    "sha256": "913d768ca46077205ec5994d5ecb73f878ad0013ea37303a7fb61570eab12132",
     "tools": [
       "tool_result_read",
       "list_shared_computers",
@@ -2431,8 +2431,8 @@
     ]
   },
   "default+app-watch": {
-    "bytes": 68475,
-    "sha256": "26ba2d3397879681b945f17978532f186653adcdb8376e50a516fd0a5ae77d49",
+    "bytes": 68718,
+    "sha256": "30896774ced4d57da51b79160dcd0273feedc2939cbaadbec7825bd3c454489e",
     "tools": [
       "tool_result_read",
       "list_room_targets",

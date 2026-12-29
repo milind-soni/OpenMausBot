@@ -253,6 +253,8 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         if (profile.env.OMB_ROOM === "1" && ROOM_ONLY_TOOLS.includes(tool.name)) continue;
         if (profile.env.OMB_ROOM_MEETING === "1" && MEETING_ONLY_TOOLS.includes(tool.name)) continue;
+        // The fullest profile has watch_app, which adds more_than_telling to trigger.
+        if (profile.env.OMB_APP_WATCH !== "1" && tool.name === "trigger") continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
     }
@@ -361,11 +363,13 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
-  it("mounts watch_app only while Watch apps for me is on, and adds nothing else", () => {
+  it("mounts watch_app only while Watch apps for me is on, and adds nothing else but one field of trigger", () => {
     const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
     expect(names(wires["default+app-watch"]!).filter((tool) => tool !== "watch_app")).toEqual(names(wires.default!));
+    const fields = (wire: string) => Object.keys((toolsOf(wire).find((tool) => tool.name === "trigger") as Tool & { inputSchema: { properties: object } }).inputSchema.properties);
+    expect(fields(wires["default+app-watch"]!)).toEqual([...fields(wires.default!), "more_than_telling"]);
     for (const [name, profile] of Object.entries(PROFILES)) {
-      expect(names(wires[name]!).includes("watch_app"), name).toBe(profile.env.OMB_APP_WATCH === "1");
+      expect([names(wires[name]!).includes("watch_app"), fields(wires[name]!).includes("more_than_telling")], name).toEqual(Array(2).fill(profile.env.OMB_APP_WATCH === "1"));
     }
   });
 
