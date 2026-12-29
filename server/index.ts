@@ -13972,10 +13972,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const botId = url.searchParams.get("botId") ?? "";
         const bot = store.bot(botId);
         if (!bot) return json(res, 404, { error: "no such bot" });
-        if (method === "GET") { if (fromEarlierTurn(url.searchParams.get("arrived"), internalCapability)) return json(res, 200, TURN_ENDED); savedSteps.gateChecked(internalCapability);
+        if (method === "GET") { if (fromEarlierTurn(url.searchParams.get("arrived"), internalCapability)) return json(res, 200, TURN_ENDED); const takes = takesAsked(url.searchParams); savedSteps.gateChecked(internalCapability, takes[0] !== undefined);
           const abort = new AbortController();
           res.once("close", () => { if (!res.writableEnded) abort.abort(); });
-          return json(res, 200, await computerCallGate(internalCapability, abort.signal, yourComputerCallFrom(url.searchParams), ...takesAsked(url.searchParams)));
+          return json(res, 200, await computerCallGate(internalCapability, abort.signal, yourComputerCallFrom(url.searchParams), ...takes));
         }
         return json(res, 405, { error: "method not allowed" });
       }
