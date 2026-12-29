@@ -465,13 +465,13 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
 import { join } from "node:path";
 ${readFileSync(helper, "utf8").replace('.on("line", (line)', '.on("line", async (line)')}`);
     const listCache = join(home, "lists", "saved.json");
-    const journal = await startGate([{}]);
-    const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry,
-      `listCache: ${JSON.stringify(listCache)}, journal: { url: ${JSON.stringify(journal.url)}, token: "fixture" },`, CONTROL_WAIT_MS, [{}]);
-    writeListRecord(listCache, { v: 1, savedAt: start, protocol: "2025-06-18", answers: {
+    writeListRecord(listCache, { v: 1, savedAt: Date.now(), protocol: "2025-06-18", answers: {
       initialize: { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "9.9.9" } } },
       "tools/list": { result: { tools: [] } },
     } }, []);
+    const journal = await startGate([{}]);
+    const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry,
+      `listCache: ${JSON.stringify(listCache)}, journal: { url: ${JSON.stringify(journal.url)}, token: "fixture" },`, CONTROL_WAIT_MS, [{}]);
     await initialize(1);
     call(2, "look");
     write({ jsonrpc: "2.0", id: 3, method: "ping" });
