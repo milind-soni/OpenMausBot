@@ -8,6 +8,7 @@ import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
 import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig } from "./applied-config.ts";
+import type { AcpSubagentObserver } from "./driver-hooks.ts";
 import type { AcpTurnSteering } from "./steer.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import type { ToolCallDetails } from "./tool-call-details.ts";
@@ -52,6 +53,7 @@ export interface AcpTurn {
   /** What this turn's tool call notifications said, for a permission request that names only the call. */
   toolDetails: ToolCallDetails;
   toolItems: AcpToolTracker;
+  subagents?: AcpSubagentObserver;
   interruptTimer: ReturnType<typeof setTimeout> | null;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;
