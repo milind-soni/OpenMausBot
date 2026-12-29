@@ -1,12 +1,18 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type { WireGroup } from "../../shared/wire.ts";
+import { writeFileAtomic } from "../atomic.ts";
 import { BranchEnd, loadedRows, type PathMessage } from "../branch-end.ts";
 import { personKey } from "../person-key.ts";
 import { createPersonRooms, createRoomReads, newestSaid, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
+
+vi.mock("../atomic.ts", async (original) => {
+  const real = await original<typeof import("../atomic.ts")>();
+  return { ...real, writeFileAtomic: vi.fn(real.writeFileAtomic) };
+});
 
 /** A conversation whose visible branch is `path`, oldest first, and whose messages were written in the order of `written`. */
 const branch = (path: readonly PathMessage[], written: readonly PathMessage[] = path) => new BranchEnd(loadedRows({
@@ -66,17 +72,15 @@ it("keeps each person's line apart and across a restart", () => {
   expect(createRoomReads(dir).readUpTo("room", "p_ada", "fork")).toBeUndefined();
 });
 
-it("forgets a person's lines in every room, and one person's line in one room", () => {
+it("forgets a person's lines in every room, and nobody else's", () => {
   const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
   const reads = createRoomReads(dir);
   reads.read("a", "p_ada", "m1");
   reads.read("b", "p_ada", "m2");
   reads.read("b", "p_ben", "m3");
-  reads.forget("b", "p_ben");
-  expect(reads.readUpTo("b", "p_ben")).toBeUndefined();
   reads.forgetPerson("p_ada");
   const reloaded = createRoomReads(dir);
-  expect([reloaded.readUpTo("a", "p_ada"), reloaded.readUpTo("b", "p_ada")]).toEqual([undefined, undefined]);
+  expect([reloaded.readUpTo("a", "p_ada"), reloaded.readUpTo("b", "p_ada"), reloaded.readUpTo("b", "p_ben")]).toEqual([undefined, undefined, "m3"]);
 });
 
 it("keeps a person's background fork unread after they read the room's main conversation", () => {
@@ -165,6 +169,46 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   const own = { threadId: "mine", unread: true, lastReadMessageId: "m2" };
   expect(rooms.personMarkThread!(ada, "mine", false), "a private chat keeps its one mark").toBe(false);
   expect(rooms.taskForPerson(own, adaKey)).toBe(own);
+});
+
+it("reads a list of a bot's conversations for one person with one save and one frame, and leaves the private chats to the caller", () => {
+  const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
+  const file = join(dir, "room-reads.json");
+  const thread = [{ id: "m1", role: "user" }, { id: "m2", role: "bot" }];
+  const frames: Array<{ person: string }> = [];
+  const rooms = createPersonRooms({
+    reads: createRoomReads(dir),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, branchEnd: () => branch(thread), botByThread: () => ({ id: "scout" }), ...noRoom }),
+    shared: (threadId) => threadId !== "mine",
+    wireBot: (id) => ({ id }),
+    newestMessageId: () => thread.at(-1)!.id,
+    publicGroupState: (room) => room as never,
+    broadcast: (_payload, options) => frames.push(options),
+  });
+  const session = (email: string) => ({ kind: "session", session: { id: "s1", email } }) as never;
+  const ada = session("ada@acme.test"), adaKey = personKey({ id: "", email: "ada@acme.test" }), cleoKey = personKey({ id: "", email: "cleo@acme.test" });
+  const unread = (person: string) => ["a", "b", "c"].map((threadId) => rooms.taskForPerson({ threadId, unread: true }, person).unread);
+  rooms.personMarkThread!(ada, "b", true);
+  rooms.personMarkThread!(session("cleo@acme.test"), "c", true);
+  const saves = vi.mocked(writeFileAtomic);
+  saves.mockClear();
+  frames.length = 0;
+  expect(rooms.personReadThreads(ada, ["a", "mine", "b", "c"])).toEqual(["mine"]);
+  expect(saves, "one save").toHaveBeenCalledTimes(1);
+  expect(frames, "one frame, to Ada alone").toEqual([{ person: adaKey }]);
+  expect(unread(adaKey)).toEqual([false, false, false]);
+  expect(rooms.personHeldUnread!(ada, "b")).toBe(false);
+  expect(unread(cleoKey)).toEqual([true, true, true]);
+  expect(createRoomReads(dir).readUpTo("thread:c", adaKey), "saved").toBe("m2");
+  expect(rooms.personReadThreads(ada, ["mine"])).toEqual(["mine"]);
+  expect(frames).toHaveLength(1);
+
+  renameSync(file, join(dir, "saved"));
+  mkdirSync(file);
+  thread.push({ id: "m3", role: "bot" });
+  saves.mockClear();
+  expect(rooms.personReadThreads(ada, ["a", "mine"]), "a save that fails never leaves a shared one to the mark everyone reads").toEqual(["mine"]);
+  expect(saves.mock.results.map((result) => result.type), "it was tried, and failed").toEqual(["throw"]);
 });
 
 it("forgets a person's other marks of their own with their read lines", () => {
