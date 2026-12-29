@@ -3150,6 +3150,8 @@
   "model.providerSwitch.botBody": "將機器人的模型切換為 {model}，並將此對話與該機器人的權限設為「詢問」、清除現有的工具核准。所有使用機器人模型的對話也會一併切換，並在新供應商需要時改回「詢問」。使用自己模型的對話則維持不變。之後你可以檢查新供應商的存取權。",
   "model.providerSwitch.confirm": "以「詢問」權限切換",
   "model.useBotModel": "使用 {name} 的模型",
+  "model.resetScope": "重設目前對話和新對話的模型及推理強度。",
+  "model.resetThreadScope": "重設目前對話的模型及推理強度。",
   "model.botModelTag": "（機器人的模型）",
   "model.followsBot": "使用 {name} 的模型",
   "model.ownModel": "此對話自己的模型",

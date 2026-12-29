@@ -2828,6 +2828,8 @@
   "model.providerSwitch.botBody": "봇의 모델을 {model}(으)로 바꾸고, 이 스레드와 봇의 권한을 확인 요청으로 바꾸며 기존 도구 승인을 지워요. 봇의 모델을 쓰는 모든 스레드도 함께 바뀌고, 새 제공자에 필요하면 확인 요청으로 돌아가요. 자체 모델이 있는 스레드는 그대로예요. 나중에 새 제공자의 접근 권한을 검토할 수 있어요.",
   "model.providerSwitch.confirm": "확인 요청으로 바꾸기",
   "model.useBotModel": "{name}의 모델 사용",
+  "model.resetScope": "이 스레드와 새 스레드의 모델과 추론 수준을 초기화합니다.",
+  "model.resetThreadScope": "이 스레드의 모델과 추론 수준을 초기화합니다.",
   "model.botModelTag": "(봇의 모델)",
   "model.followsBot": "{name}의 모델 사용 중",
   "model.ownModel": "이 스레드의 자체 모델",

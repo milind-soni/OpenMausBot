@@ -1311,6 +1311,8 @@
   "task.renameTitle": "इस थ्रेड का नाम बदलें",
   "task.deleteAria": "थ्रेड हटाएँ",
   "task.deleteTitle": "इस थ्रेड और इसकी बातचीत को हटाएँ",
+  "model.resetScope": "इस थ्रेड और नए थ्रेड के लिए मॉडल और तर्क का स्तर रीसेट करें।",
+  "model.resetThreadScope": "इस थ्रेड के लिए मॉडल और तर्क का स्तर रीसेट करें।",
   "model.effort.max": "अधिकतम",
   "model.simple.model": "मॉडल",
   "model.simple.reasoning": "सोचने का स्तर",

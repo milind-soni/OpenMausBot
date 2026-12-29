@@ -1498,6 +1498,8 @@
   "task.renameTitle": "Перейменувати цю гілку",
   "task.deleteAria": "Видалити гілку",
   "task.deleteTitle": "Видалити цю гілку та її розмову",
+  "model.resetScope": "Скинути модель і рівень міркування для цієї та нових розмов.",
+  "model.resetThreadScope": "Скинути модель і рівень міркування для цієї розмови.",
   "model.effort.max": "Максимум",
   "model.simple.model": "Модель",
   "model.simple.reasoning": "Міркування",

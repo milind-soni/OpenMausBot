@@ -4067,6 +4067,8 @@
   "model.providerSwitch.botBody": "Zet het model van de bot over op {model}, met machtigingen op Vragen en bestaande goedkeuringen voor tools gewist voor dit gesprek en de bot. Elk gesprek dat het model van de bot gebruikt, wordt ook overgezet en gaat terug naar Vragen waar de nieuwe provider dat vereist. Gesprekken met een eigen model blijven zoals ze zijn. Je kunt de toegang voor de nieuwe provider daarna controleren.",
   "model.providerSwitch.confirm": "Wijzigen met Vragen",
   "model.useBotModel": "Gebruik het model van {name}",
+  "model.resetScope": "Stel het model en de denkinspanning voor deze en nieuwe gesprekken opnieuw in.",
+  "model.resetThreadScope": "Stel het model en de denkinspanning voor dit gesprek opnieuw in.",
   "model.botModelTag": "(model van bot)",
   "model.followsBot": "Gebruikt het model van {name}",
   "model.ownModel": "Eigen model van dit gesprek",

@@ -4017,6 +4017,8 @@
   "model.providerSwitch.botBody": "Ganti model bot ke {model}, dengan izin “Tanya” dan persetujuan alat yang ada dihapus untuk percakapan ini dan bot. Setiap percakapan yang menggunakan model bot juga ikut berganti, kembali ke “Tanya” jika penyedia baru memerlukannya. Percakapan dengan modelnya sendiri tetap seperti semula. Anda dapat meninjau akses untuk penyedia baru setelahnya.",
   "model.providerSwitch.confirm": "Ganti dengan “Tanya”",
   "model.useBotModel": "Gunakan model {name}",
+  "model.resetScope": "Atur ulang model dan tingkat penalaran untuk utas ini dan utas baru.",
+  "model.resetThreadScope": "Atur ulang model dan tingkat penalaran untuk utas ini.",
   "model.botModelTag": "(model bot)",
   "model.followsBot": "Menggunakan model {name}",
   "model.ownModel": "Model khusus percakapan ini",

@@ -2029,6 +2029,8 @@
   "composer.send.steerSimple": "افزودن این به کاری که {name} می‌کند",
   "task.renameAria": "تغییر نام رشته",
   "task.deleteAria": "حذف رشته",
+  "model.resetScope": "مدل و میزان تلاش را برای این گفتگو و گفتگوهای جدید بازنشانی کنید.",
+  "model.resetThreadScope": "مدل و میزان تلاش را برای این گفتگو بازنشانی کنید.",
   "model.effort.max": "حداکثر",
   "model.simple.model": "مدل",
   "model.simple.reasoning": "استدلال",

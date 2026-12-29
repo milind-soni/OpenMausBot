@@ -2565,6 +2565,8 @@
   "model.providerSwitch.botBody": "El modelo del bot pasará a {model}, con permisos «Preguntar» y sin las aprobaciones de herramientas existentes, tanto en este hilo como en el bot. Todos los hilos que usan el modelo del bot también cambian, y vuelven a «Preguntar» donde el nuevo proveedor lo necesite. Los hilos con su propio modelo se quedan como están. Después podrás revisar el acceso del nuevo proveedor.",
   "model.providerSwitch.confirm": "Cambiar con «Preguntar»",
   "model.useBotModel": "Usar el modelo de {name}",
+  "model.resetScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo y los nuevos.",
+  "model.resetThreadScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo.",
   "model.botModelTag": "(modelo del bot)",
   "model.followsBot": "Usa el modelo de {name}",
   "model.ownModel": "Modelo propio de este hilo",

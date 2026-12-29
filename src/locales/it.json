@@ -3612,6 +3612,8 @@
   "model.providerSwitch.botBody": "Passa il modello del bot a {model}, con i permessi Chiedi e le approvazioni degli strumenti già date cancellate per questa conversazione e per il bot. Passa anche ogni conversazione che usa il modello del bot, di nuovo su Chiedi dove lo richiede il nuovo provider. Le conversazioni con un modello proprio restano come sono. Poi puoi rivedere l'accesso per il nuovo provider.",
   "model.providerSwitch.confirm": "Passa con Chiedi",
   "model.useBotModel": "Usa il modello di {name}",
+  "model.resetScope": "Reimposta il modello e lo sforzo di ragionamento per questa conversazione e quelle nuove.",
+  "model.resetThreadScope": "Reimposta il modello e lo sforzo di ragionamento per questa conversazione.",
   "model.botModelTag": "(modello del bot)",
   "model.followsBot": "Usa il modello di {name}",
   "model.ownModel": "Modello proprio di questa conversazione",
