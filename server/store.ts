@@ -826,9 +826,8 @@ export class Store {
     return group;
   }
 
-  private deleteThreadRecord(threadId: string, dbAlreadyDeleted = false, botId?: string) {
+  private deleteThreadRecord(threadId: string, botId?: string) {
     this.threads.delete(threadId); discardNativeLog(threadId);
-    if (!dbAlreadyDeleted) mdb.deleteThread(threadId);
     for (const file of [
       messagesFile(threadId),
       `${messagesFile(threadId)}.imported`,
@@ -838,8 +837,9 @@ export class Store {
     this.emit({ type: "thread.deleted", threadId, ...(botId ? { botId } : {}) });
   }
   private deleteThreadRecords(threadIds: Iterable<string>, dbAlreadyDeleted = false, botId?: string) {
-    const gone: string[] = [];
-    try { for (const id of threadIds) { this.deleteThreadRecord(id, dbAlreadyDeleted, botId); gone.push(id); } } finally { this.emit({ type: "threads.deleted", threadIds: gone }); }
+    const ids = [...threadIds], gone: string[] = [];
+    if (!dbAlreadyDeleted) mdb.deleteThreads(ids);
+    try { for (const id of ids) { this.deleteThreadRecord(id, botId); gone.push(id); } } finally { this.emit({ type: "threads.deleted", threadIds: gone }); }
   }
 
   deleteGroup(id: string): boolean {
