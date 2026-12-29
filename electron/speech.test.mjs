@@ -14,7 +14,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
     if (args.includes("-File")) {
       // Windows: the helper talks over pipes. A copy of its script is read while it runs.
       proc.stdout = Object.assign(new EventEmitter(), { setEncoding: () => {} });
-      proc.stdin = Object.assign(new EventEmitter(), { written: [], write(data) { this.written.push(data); return true; } });
+      proc.stdin = Object.assign(new EventEmitter(), { written: [], write(data, done) { this.written.push(data); done?.(); return true; } });
       proc.kill = () => { proc.killed = true; return true; };
       const script = arg("-File");
       fixture.launches.push({ proc, file, args, options, script, scriptText: readFileSync(script, "utf8") });
@@ -418,6 +418,33 @@ it.skipIf(platform === "win32")("selects PCM for Mac recordings and stops on a l
   expect(close).toHaveBeenCalledOnce();
   expect(existsSync(session.stop)).toBe(true);
   expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-missing" });
+});
+
+it.each(["error", "callback", "success"])("handles Windows PCM completion on %s", async outcome => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = vi.fn();
+  const input = vi.fn(() => close);
+  await start(sink, { input });
+  const { proc } = fixture.launches.at(-1);
+  proc.stdin.write = vi.fn(() => true);
+  proc.stdin.end = vi.fn();
+  proc.stdout.emit("data", '{"pcmReady":true}\n');
+  input.mock.calls[0][0](Buffer.from([1, 0]));
+  finishSpeech(sink);
+  expect(proc.stdin.end).not.toHaveBeenCalled();
+  const error = new Error("broken pipe");
+  if (outcome !== "error") proc.stdin.write.mock.calls[0][1](outcome === "callback" ? error : undefined);
+  proc.stdin.emit("error", error);
+  expect(close).toHaveBeenCalledOnce();
+  if (outcome === "success") {
+    expect(proc.stdin.end).toHaveBeenCalledOnce();
+    expect(sink.end).not.toHaveBeenCalled();
+  } else {
+    expect(proc.stdin.end).not.toHaveBeenCalled();
+    expect(sink.end).toHaveBeenCalledOnce();
+    expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-missing" });
+  }
 });
 
 it("pauses Windows input until drain without resending accepted audio", async () => {

@@ -86,7 +86,7 @@ function speechTarget(target) {
 
 // Begin only after the helper has authorized recognition and can consume PCM.
 // A late port message must never reach another session, even if its file descriptor was reused.
-function selectedInput(session, input, getStream, { waitForWrites = false } = {}) {
+function selectedInput(session, input, getStream) {
   if (typeof input !== "function") return;
   let closed = false, close, deadline;
   session.closeInput = () => {
@@ -134,8 +134,8 @@ function selectedInput(session, input, getStream, { waitForWrites = false } = {}
         if (closed || child !== session) return;
         try {
           const stream = getStream(lost);
-          if (waitForWrites) pending++;
-          if (!stream.write(bytes, waitForWrites ? written : undefined) && !paused) {
+          pending++;
+          if (!stream.write(bytes, written) && !paused) {
             paused = true;
             flow("pause");
             stream.once("drain", () => {
@@ -147,6 +147,7 @@ function selectedInput(session, input, getStream, { waitForWrites = false } = {}
       }, lost);
     } catch { lost(); }
   };
+  return lost;
 }
 
 /** One helper line at a time: transcripts reach the page only while this session is current; the end says why it stopped. */
@@ -261,12 +262,12 @@ function startWindowsSpeech(sink, endpointMs, language, input) {
   }
   speechSession.proc = proc;
   speechSession.stop = () => proc.kill();
-  selectedInput(speechSession, input, () => proc.stdin);
+  const lost = selectedInput(speechSession, input, () => proc.stdin);
   speechSession.finish = () => {
     if (!input) proc.stdin.write("finish\n");
     else if (!proc.stdin.writableEnded) proc.stdin.end();
   };
-  proc.stdin.on("error", () => {});
+  proc.stdin.on("error", lost ?? (() => {}));
   let buf = "";
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (chunk) => {
@@ -413,7 +414,7 @@ export function startSpeech(target, options = {}) {
       pipe.on("error", lost);
     }
     return pipe;
-  }, { waitForWrites: true });
+  });
   child = speechSession;
   const forgetWindow = sink.whenGone(() => stopSpeech(sink.owner));
   let buf = "";
