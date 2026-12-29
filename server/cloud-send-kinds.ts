@@ -186,8 +186,9 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   for (const trigger of deps.appEvents()?.list() ?? []) {
     if (bots.has(trigger.botId)) add("app-event", trigger.id, trigger.name, { def: definitionHash(trigger, APP_EVENT_FIELDS, deps.dataDir) }, trigger.botId);
   }
-  for (const bot of deps.store.bots) {
-    const watches = bots.has(bot.id) && deps.appWatch?.()?.moves(bot.id);
+  const watching = deps.appWatch?.();
+  for (const bot of watching ? deps.store.bots : []) {
+    const watches = bots.has(bot.id) && watching!.moves(bot.id);
     if (!watches) continue;
     // Another bot here may go on with the same account.
     const { checks: _checks, seen: _seen, botSent: _botSent, ...own } = watches;
