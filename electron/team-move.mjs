@@ -272,10 +272,10 @@ export function createTeamMove(deps) {
       publish();
       return kick();
     },
-    /** Try again: now, not at the next try. */
-    retry() {
+    /** Try again: now, not at the next try. `only`: the one move, by its bot's id. One that was cancelled stays so. */
+    retry(only = null) {
       const journal = read();
-      for (const move of journal.moves) if (move.phase !== "done" && (move.retryAt || move.stopped)) { delete move.retryAt; delete move.stopped; }
+      for (const move of journal.moves) if ((only === null || move.bot.id === only) && move.phase !== "done" && !deps.cancelled?.(move) && (move.retryAt || move.stopped)) { delete move.retryAt; delete move.stopped; }
       deps.journal.write(journal);
       publish();
       return kick();

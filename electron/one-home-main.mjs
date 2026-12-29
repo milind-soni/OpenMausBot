@@ -300,6 +300,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
   const botMoves = jsonFile(() => join(dirname(journalFile()), "bot-moves.json"));
   botMove = createBotMove({ journal: botMoves, local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
+    // A move of one bot elsewhere that stopped is over once the bot goes to My Cloud (placeMove, below).
+    elsewhere: { going: (botId) => placeMove.going(botId), leave: (botId) => { if (placeMove.moving().includes(botId)) placeMove.cancel(botId); } },
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
   // switch. A bot coming back from My Cloud, or carried to or from it, has an owner session of its own there, kept for the
@@ -311,6 +313,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
+    toCloud: { has: (botId) => botMove.has(botId), leave: (botId) => botMove.letGo(botId) },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => tellPage(),
@@ -506,6 +509,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     const asked = new Set(Array.isArray(ids) ? ids.map(String) : []);
     const bots = (await botsHere()).filter((bot) => asked.has(bot.id)).map((bot) => ({ id: bot.id, name: bot.name }));
     if (!bots.length) throw new Error(t("teamMove.refused.notABot"));
+    if (bots.every((bot) => placeMove.going(bot.id))) throw new Error(t("native.placeMove.refused.elsewhere", { bot: bots[0].name, other: placeMove.going(bots[0].id) }));
     let commandsError = null;
     if (options?.commands === true) {
       const lent = await Promise.resolve().then(moveLending).catch(() => null);

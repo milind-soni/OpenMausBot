@@ -532,6 +532,7 @@ describe("CI outputs", () => {
       "server/lent-folders.e2e.test.ts",
       "server/move-back.e2e.test.ts",
       "server/move-chosen-bots.e2e.test.ts",
+      "server/move-one-at-a-time.e2e.test.ts",
       "server/one-home-keep.e2e.test.ts",
       "server/one-home-outdated.e2e.test.ts",
       "server/one-home-retry.e2e.test.ts",

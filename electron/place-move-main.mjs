@@ -129,12 +129,13 @@ export function moveFacts({ bot, instances, there, folder }) {
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
  * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
+ * `toCloud`: the moves of chosen bots to My Cloud: whether one has this bot now, and taking it out of one that stopped.
  * `publish()`: the moves changed, for the page. `blocked()`: every bot of this computer is moving, or has moved, to one
  * home: no bot moves alone then, and one on its way that has not reached its switch stops. `more()`: what else the page
  * is told with the places (one-home-main.mjs: My Cloud as a place, and the cards bots put up to move).
  */
 export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, more = () => ({}), now = Date.now, log = () => {},
-  left = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
+  left = () => {}, toCloud = { has: () => false, leave: () => {} }, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
   let self = null, selfAsking = null;
   /** This computer as a place, once its server has said who it is. */
@@ -331,12 +332,22 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     ]);
     return { ...moveFacts({ bot, instances, there, folder: shownFolder(changes?.facts?.folder ?? null, homedir()) }), to: { key: place.key, name: place.name } };
   }));
+  const free = (bot) => { if (toCloud.has(bot.id)) throw new Error(t("native.placeMove.refused.elsewhere", { bot: bot.name, other: t("cloudSetup.myCloud") })); };
+  /** Every move of one bot to another place begins here, and one move at a time has a bot: one on its way to My Cloud
+   * refuses this one, and one that stopped is let go of as this one is written down. */
+  function start(input) {
+    free(input.bot);
+    const run = moves.start(input);
+    toCloud.leave(input.bot.id);
+    return run;
+  }
   /** The engine writes a move down before its first wait, so one it refuses is said to whoever started it. */
-  const launch = (input) => { moves.start(input)?.catch?.((error) => log(`place move: ${error?.message ?? error}`)); return { started: true }; };
+  const launch = (input) => { start(input)?.catch?.((error) => log(`place move: ${error?.message ?? error}`)); return { started: true }; };
   async function begin(botId, key) {
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
     await readSelf();
     const bot = ID.test(String(botId)) ? await botHere(String(botId)) : null;
+    if (bot) free(bot);
     if (key === COMPUTER) return startBack(bot);
     if (bot && livesOnKey(bot)) return startCarried(bot, String(key));
     const place = destination(key);
@@ -384,7 +395,12 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     return launch({ bot: { id: line.id, name: line.name }, key, from });
   }
   ipcMain.handle("place-move:cancel", localPage("place-move:cancel", (botId) => ({ cancelled: moves.cancel(String(botId)), moves: moves.views() })));
-  ipcMain.handle("place-move:retry", localPage("place-move:retry", () => { void moves.retry(); return { moves: moves.views() }; }));
+  ipcMain.handle("place-move:retry", localPage("place-move:retry", () => {
+    // One that stopped is over once the bot is on its way to My Cloud.
+    for (const botId of moves.moving()) if (toCloud.has(botId) && !moves.going(botId)) moves.cancel(botId);
+    void moves.retry();
+    return { moves: moves.views() };
+  }));
   ipcMain.handle("place-move:seen", localPage("place-move:seen", (botId) => { moves.seen(String(botId)); return { moves: moves.views() }; }));
   ipcMain.handle("place-move:open", localPage("place-move:open", (key) => {
     const place = KEY.test(String(key)) ? ownPlaces()?.place(key) ?? null : null;
@@ -409,7 +425,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       const place = await goesTo(key);
       return place ? { name: place.name, environmentId: place.environmentId, session: await place.session().finally(() => { if (key === CLOUD) settleSoon(); }) } : null;
     },
-    start: (input) => moves.start(input),
+    start,
+    going: (botId) => moves.going(botId),
     cancel: (botId) => moves.cancel(botId),
     targets,
     close: () => { clearInterval(watch); if (settling) clearTimeout(settling); moves.close(); if (sessionOut) { sessionOut = false; try { cloud()?.done?.(); } catch {} } },

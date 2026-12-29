@@ -70,6 +70,7 @@ export function createPlaceMove(deps: {
   cancel(botId: string): boolean;
   retry(): Promise<void>;
   seen(botId: string): void;
+  going(botId: string): string | null;
   moving(): string[];
   movingWith(key: string): string[];
   close(): void;

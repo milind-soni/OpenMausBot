@@ -478,12 +478,15 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (bot && !bot.movedTo) throw refuse("liveThere", naming);
     }
 
+    /** What the place it leaves is not asked: a move that stopped let go of the bot there as it stopped, and another move
+     * may hold it by now. */
+    const LET_GO = { ok: true, status: 200, body: null };
     /** Lets go of both holds, past the gate a cancel closed. The source's must end; the destination's copy stays hidden
      * either way. */
     async function release() {
       if (moveOf(botId)?.switching) throw new Error("A move at its switch only goes forward.");
       if (far) return releaseBoth();
-      const freed = await answer(await mine().read(route, { method: "DELETE" }));
+      const freed = moveOf(botId)?.stopped ? LET_GO : await answer(await mine().read(route, { method: "DELETE" }));
       // A move refused before it began there has nothing held there, and asks that place nothing.
       if (!freed.ok || !moveOf(botId)?.there) return freed;
       try {
@@ -508,7 +511,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         return kept.ok && kept.body?.movedTo?.state === "moved" && kept.body.movedTo.back !== true ? kept : gone;
       };
       const line = moveOf(botId)?.there ? await Promise.resolve().then(letLineGo).catch(unanswered) : { ok: true, status: 200, body: null };
-      const freed = await Promise.resolve().then(async () => answer(await (await mine().session()).fetch(route, { method: "DELETE" }))).catch(unanswered);
+      const freed = moveOf(botId)?.stopped ? LET_GO : await Promise.resolve().then(async () => answer(await (await mine().session()).fetch(route, { method: "DELETE" }))).catch(unanswered);
       if (freed.ok) note(botId, { holdAt: undefined });
       if (!freed.ok || line.ok || line.status === 404) return freed;
       log(`place move: ${move.team.name} keeps ${move.bot.name}'s line held (${line.body?.error ?? line.status})`);
@@ -794,6 +797,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       note(botId, (move) => (move.phase === "done" ? { ...move, told: true } : null));
       onChange();
     },
+    /** Where this bot is on its way to; null when it is not, or its move stopped. */
+    going: (botId) => { const move = moveOf(botId); return move && move.phase !== "done" && !move.stopped ? move.team.name : null; },
     /** The bots on their way now, by id. */
     moving: () => moves().filter((move) => move.phase !== "done" && move.to).map((move) => move.bot.id),
     /** The moves on their way now that have the place with `key` at one end. */
