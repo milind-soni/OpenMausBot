@@ -27,6 +27,19 @@ export function limitBackupAllowed(from: Engine, to: Engine, toConfig?: Pick<Ins
   return !ACCOUNT_ONLY_DRIVERS.has(to.driverKind) && (billsEachUse(toConfig) || billsEachUse(fromConfig));
 }
 
+export type RecoveryLimit = Engine & { scope: "engine" | "model" | "credits" | "signed-out" };
+
+export function recoveryPolicy(previous: RecoveryLimit[] = [], failed: Engine, scope: RecoveryLimit["scope"] | undefined,
+  configs: Record<string, InstanceConfig | undefined>) {
+  const limits = scope ? [...previous, { instanceId: failed.instanceId, driverKind: failed.driverKind, scope }] : previous;
+  const allows = (target: Engine | null) => Boolean(target && limits.every(source => {
+    if (source.scope === "signed-out") return source.instanceId !== target.instanceId;
+    if (source.instanceId === target.instanceId) return source.scope !== "engine";
+    return limitBackupAllowed(source, target, configs[target.instanceId], configs[source.instanceId]);
+  }));
+  return { limits, allows };
+}
+
 /** An engine instance that bills each use (a pay-per-use key, as its access or in its environment) instead of drawing on
  * a plan's limit. */
 export function billsEachUse(config?: Pick<InstanceConfig, "environment" | "access">): boolean {
@@ -71,6 +84,8 @@ export interface LimitFailover {
   why?: "signed-out";
   /** Only the usage meter held the engine, not a refusal: the conversation goes back once the meter no longer holds it. */
   meter?: true;
+  /** A retry saved a thread pin. Following the bot default supersedes that retry. */
+  requiresPin?: true;
 }
 
 /** With no reset time known, a conversation tries its own engine again no sooner than this. */
@@ -98,7 +113,7 @@ export interface LimitFailoverDeps {
   /** When this engine's model hold expires, so an extended hold still wakes the restore timer. */
   modelHeldUntil?: (engine: string, model: string) => number | null;
   /** The thread's model now, or null when the thread is gone. */
-  threadModel: (botId: string, threadId: string) => ModelSelection | null;
+  threadModel: (botId: string, threadId: string, pinOnly: boolean) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
   switchBack: (failover: LimitFailover) => boolean;
   /** One plain line in the conversation. */
@@ -143,6 +158,15 @@ export class LimitFailovers {
     this.save();
   }
 
+  retarget(botId: string, threadId: string, current: ModelSelection, next: ModelSelection, pinned = false): void {
+    const row = this.rows.find(entry => entry.botId === botId && entry.threadId === threadId);
+    if (!row || !sameModelSelection(row.to, current)) return;
+    row.to = next;
+    if (pinned) row.requiresPin = true;
+    else delete row.requiresPin;
+    this.save();
+  }
+
   /** Before a turn (or from the reset timer / hold release): a thread on a backup goes back to its own engine once that
    * engine's limit has reset (its reset time passed, or its usage read since the move shows room, as after a reset used
    * early), or it is signed in again, with one line saying so. A thread someone moved to another model since is left alone. */
@@ -150,7 +174,7 @@ export class LimitFailovers {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
     const now = this.deps.now?.() ?? Date.now();
-    const current = this.deps.threadModel(botId, threadId);
+    const current = this.deps.threadModel(botId, threadId, row.requiresPin === true);
     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
     const held = row.held ?? row.from;
     const blocked = this.deps.blockedUntil(held.instanceId, held.model) !== null;
@@ -221,8 +245,9 @@ export class LimitFailovers {
     return changed;
   }
 
-  forget(threadId: string): false {
-    const kept = this.rows.filter((row) => row.threadId !== threadId);
+  forget(threadIds: string | readonly string[]): false {
+    const ids = new Set(typeof threadIds === "string" ? [threadIds] : threadIds);
+    const kept = this.rows.filter((row) => !ids.has(row.threadId));
     if (kept.length !== this.rows.length) {
       this.rows = kept;
       this.save();

@@ -64,7 +64,7 @@ export interface PhonePushRegistration {
   /** APNs only: `sandbox` for a development build. */
   environment?: ApnsEnvironment;
   pairing?: string;
-  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: none,
+  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: no listed kinds,
    * the registration is kept. `call`: bots may ring this phone (never part of the default). */
   kinds?: PushRegistrationKind[];
   /** APNs only: the app's PushKit VoIP token (hex), sent only while Let bots call me is on and `call` is in `kinds`. The
@@ -82,6 +82,9 @@ export interface PhonePushRegistration {
   /** `false`: no push for a bot's suggestion, urgent or not. `true`: an urgent one is pushed even without `done` in
    * `kinds`. Absent: suggestions follow `done`. Send it only to a computer whose readback lists `suggestions`. */
   suggestions?: boolean;
+  /** Explicit opt-in to scheduled reports even without `done` in kinds. Only send to a computer whose device
+   * readback lists this field. Never infer consent from routineReports. A false routineReports still wins. */
+  reportsWithoutChat?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -109,6 +112,8 @@ export interface PublicPushDevice {
   /** Whether bots' suggestions are pushed (absent from the registration reads as true). A computer that takes
    * `suggestions` always lists it, so a phone sends it only to one that answers with it. */
   suggestions?: boolean;
+  /** Present when this computer supports a separate opt-in for reports while chat replies are muted. */
+  reportsWithoutChat?: boolean;
   updatedAt: number;
 }
 
@@ -192,6 +197,25 @@ export interface ActivityStatuses {
 }
 export type ActivityEvent = "start" | "update" | "end";
 
+/** The most choices a pushed activity carries, and the longest: the island draws short pills, and an APNs payload is 4 KB. */
+export const ACTIVITY_ANSWERS_MAX = 3;
+export const ACTIVITY_ANSWER_MAX = 60;
+
+/** The card a pushed activity's choices answer. */
+export interface ActivityRequest {
+  threadId: string;
+  requestId: string;
+  /** A tool permission: a choice allows or denies it. Otherwise the choice's own words are the answer. */
+  permission: boolean;
+}
+
+/** One of the waiting card's own options, as a button on the pushed activity. */
+export interface ActivityAnswer {
+  label: string;
+  /** It turns the ask down: the phone draws it quiet. */
+  refusal: boolean;
+}
+
 /** How the phone draws a bot: its colour, body gradient and mascot body, as its own widgets do. */
 export interface ActivityVisual {
   color: string;
@@ -219,6 +243,9 @@ export interface PhoneActivityRegistration {
   /** The status words for content state version 1. A phone that registers them draws version 1, and a pushed
    * activity is sent in it; without them the earlier shape (`headline`) is sent. */
   statuses?: ActivityStatuses;
+  /** The phone answers a card from the buttons of a pushed activity: with `statuses`, a pushed ask carries its
+   * `request` and `answers`. */
+  answers?: boolean;
 }
 
 /** What the server sends the relay for one activity change. */
@@ -241,6 +268,10 @@ export interface PushRelayActivityRequest {
     ask?: ActivityAsk;
     status?: string;
     waiting?: number;
+    /** Version 1 `needsYou` only, for a phone that registered `answers`: the waiting card and its choices, both or
+     * neither. The choices are the card's own option labels, never the question or any other message text. */
+    request?: ActivityRequest;
+    answers?: ActivityAnswer[];
   } & ActivityVisual;
 }
 

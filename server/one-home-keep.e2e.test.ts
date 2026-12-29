@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendDesk, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { webhookHomeLine } from "./cloud-send-arrived.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const TOKEN = `ops_fake-keep-${randomBytes(8).toString("hex")}`;
@@ -39,6 +40,7 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routines = async (side: Side) => (await side("GET", "/api/routines")).body as { routines: Array<{ id: string; name: string; enabled: boolean }>; runs: Run[] };
 const switches = async (side: Side) => (await routines(side)).routines.map((routine) => [routine.name, routine.enabled]).sort();

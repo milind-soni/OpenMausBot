@@ -933,20 +933,20 @@ export class RoutineRequestService {
       const refusal = this.validateTarget(botId, operation.forBot);
       if (refusal) throw new RoutineRequestError(refusal, 403);
     }
+    const definition = effectiveDefinition(operation, this.routines);
+    if (definition && (operation.action === "create" || operation.action === "update" || operation.action === "resume")) {
+      const warning = this.routines.resetWarning?.(definition.schedule);
+      if (warning) throw new RoutineRequestError(warning);
+    }
     await this.requireCloudReadiness(operation, botId);
     // The probe is async: re-check the captured revision before persisting the snapshot.
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
     const requestId = newId();
     const payload: RoutineRequestCardData = {
-      version: 1,
-      requestId,
-      botId,
-      threadId,
-      createdAt: cardAt,
+      version: 1, requestId, botId, threadId, createdAt: cardAt,
       operation,
     };
-    const definition = effectiveDefinition(operation, this.routines);
     const timeZone = definition?.schedule.type === "cron" ? definition.schedule.timeZone : this.timeZone();
     const copy = cardCopy(operation, this.routines, timeZone, cardAt, this.engines, conversationLanguage(threadId));
     const messageInput: Parameters<RoutineRequestStore["appendMessage"]>[1] = {

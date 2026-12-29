@@ -43,7 +43,7 @@ import { answerAsleep, backgroundWhileAsleep } from "../cloud-power.ts";
 import { heldTail } from "../host/snapshot-tail.ts";
 import { createReadAhead } from "../read-ahead.ts";
 import type { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
-import { createJobRoutes } from "./jobs.ts";
+import { createJobRoutes, type JobRouteDeps } from "./jobs.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 const UPLOADED_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
@@ -55,7 +55,7 @@ export interface ThreadRouteDeps {
     | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
     | "onChange" | "sections" | "tails" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
-  stopRefusal?(auth: RequestAuth, threadId: string): string | null;
+  workStopRefusal?: JobRouteDeps["workStopRefusal"];
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
@@ -133,7 +133,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
     return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
-  const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.stopRefusal ? { stopRefusal: deps.stopRefusal } : {}) });
+  const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.workStopRefusal ? { workStopRefusal: deps.workStopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const member = auth.kind === "session" && auth.session.membershipAuthority === "team" ? auth.session.email : undefined;

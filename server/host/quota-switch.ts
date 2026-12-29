@@ -1,12 +1,9 @@
-import type { ResolvedSender } from "../../shared/wire.ts";
+import type { DirectLine } from "../direct-send.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
-import type { DataContext } from "../data-context.ts";
-import type { DirectApp } from "../direct-send.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
-import type { BotRecord, Message } from "../store.ts";
-import type { UsageTrigger } from "../usage-ledger.ts";
+import type { BotRecord } from "../store.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
 
 export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "coordinator" | "turnStops" | "takeover" | "signedOutNotice"> {
@@ -21,16 +18,27 @@ export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "co
   directRequestOwners: { get(threadId: string): QuotaRequest | undefined };
   /** Other cards the harness raises and settles itself: true when it was one. */
   ownCards?(requestId: string, behavior: "allow" | "deny" | "answer"): boolean;
-  startOrQueueDirectMessage(
-    botId: string, threadId: string, text: string, replyTo?: Message, sendId?: string, sender?: ResolvedSender,
-    trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp,
-  ): Promise<unknown>;
+  directDelivery(line: DirectLine): Promise<{ queued?: true; threadId: string }>;
+}
+
+export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"]): QuotaSwitchDeps["resend"] {
+  return async (botId, threadId, message, replyTo, spoken) => {
+    let onDispatch!: (accepted: boolean) => void;
+    const dispatched = new Promise<boolean>(resolve => { onDispatch = resolve; });
+    const receipt = await directDelivery({
+      botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
+      ...spoken, dataContext: message.dataContext, onDispatch,
+      ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
+    });
+    if (receipt.queued) onDispatch(true);
+    return { dispatched };
+  };
 }
 
 export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
   const {
     store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal,
-    checkedTaskModelSwitch, threadBusy, directRequestOwners, startOrQueueDirectMessage, takeover,
+    checkedTaskModelSwitch, threadBusy, directRequestOwners, directDelivery, takeover,
   } = deps;
 
   const quotaSwitch = createQuotaSwitch({
@@ -41,7 +49,7 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
     reset: (from, to) => hostedModels?.resetTask(from, to),
     busy: threadBusy,
     request: threadId => directRequestOwners.get(threadId),
-    resend: (botId, threadId, message, replyTo, spoken) => startOrQueueDirectMessage(botId, threadId, message.text ?? "", replyTo, undefined, message.sender, undefined, spoken.via, spoken.callId, message.dataContext, message.wordsFrom !== undefined ? { wordsFrom: message.wordsFrom } : undefined),
+    resend: quotaResend(directDelivery),
     signedOutNotice: deps.signedOutNotice,
   });
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const OWNER = { email: "olive@acme.test", role: "owner" as const };
@@ -46,6 +47,7 @@ async function say(bot: { id: string }, threadId: string, text: string) {
   const before = (await rows(fx.onCloud, threadId)).length;
   expect((await fx.onCloud("POST", `/api/bots/${bot.id}/messages`, { text, threadId })).status).toBe(202);
   await expect.poll(async () => await idle(fx.onCloud) && (await rows(fx.onCloud, threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(fx.onCloud, threadId)).slice(before))).toEqual([]);
 }
 const onTeam = (who: string) => (method: string, path: string, body?: unknown) => team.as(tokens[who]!, method, path, body);
 const teamBots = async (who: string) => (await onTeam(who)("GET", "/api/bots")).body.bots as Bot[];

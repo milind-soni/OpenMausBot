@@ -1,6 +1,7 @@
 import { ownerEmail } from "../../shared/bot-owner.ts";
 import * as boat from "../boat.ts";
 import type { BoatRecovery } from "../boat-recovery.ts";
+import { wakeMissOf } from "../boat-wake.ts";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { RemoteComputerProvider } from "./config.ts";
@@ -10,7 +11,7 @@ export interface CloudComputerAsideRouteDeps {
   store: Pick<Store, "bot">;
   cfg: AppConfig;
   managedBoatOwners(): boat.ManagedBoatOwner[];
-  boatRecovery: Pick<BoatRecovery, "takeBack" | "opened">;
+  boatRecovery: Pick<BoatRecovery, "takeBack" | "opened" | "openedAwake">;
   computerProviderConfigTransitions: Pick<Set<RemoteComputerProvider>, "has">;
   providerTransitionMessage(provider: RemoteComputerProvider): string;
   botHasActiveTurn(botId: string): boolean;
@@ -30,6 +31,20 @@ const MEMBERS_OWN = "Only the member whose own MausBot this is can open or take 
  * against the plan's computers at once first, and its refusal is said as it is. Take back makes it the bot's computer again,
  * setting the bot's computer until then aside in its place (boat-recovery.ts takeBack). Admin-only like every computer route. */
 export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps): RouteHandler {
+  /** Its desktop's link and the date it is kept until; null when it did not wake in time. */
+  async function openAside(botId: string, boxId: string) {
+    // Recorded before the wake: kept at least seven days from now, never deleted within a day (the sweep never races the
+    // wake), and put back to sleep in an hour, also when the wake outlasts this request.
+    const until = deps.boatRecovery.opened(botId, boxId), asked = Date.now();
+    try {
+      const opened = await boat.openBoatDesktop(deps.cfg, boxId);
+      return opened && { ...opened, ...(until === null ? {} : { asideUntil: until }) };
+    } finally {
+      const missed = wakeMissOf(boxId, asked);
+      if (!missed || missed.accepted) deps.boatRecovery.openedAwake(boxId);
+    }
+  }
+
   return async ({ req, res, path, method, auth, json, readBody }) => {
     const m = path.match(/^\/api\/computers\/boxes\/([\w-]+)\/(open|take-back)$/);
     if (!m || method !== "POST") return PASS;
@@ -58,12 +73,9 @@ export function createCloudComputerAsideRoutes(deps: CloudComputerAsideRouteDeps
       if (action === "open") {
         const releaseBox = deps.claimManagedBoatMutation(instance);
         try {
-          // Recorded before the wake: kept at least seven days from now, never deleted within a day (the sweep never races the
-          // wake), and put back to sleep in an hour, also when the wake outlasts this request.
-          const until = deps.boatRecovery.opened(bot.id, boxId);
-          const opened = await boat.openBoatDesktop(deps.cfg, boxId);
+          const opened = await openAside(bot.id, boxId);
           if (!opened) return json(res, 409, { error: "the cloud computer did not wake in time — try again" });
-          return json(res, 200, { ...opened, ...(until === null ? {} : { asideUntil: until }) });
+          return json(res, 200, opened);
         } catch (error) {
           // The relay's refusal (the plan's computers at once, say), in its own words.
           const refused = error as Error & { boatStatus?: number; boatCode?: string };

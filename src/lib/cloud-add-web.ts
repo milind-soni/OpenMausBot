@@ -1,3 +1,4 @@
+import type { CloudSuggestion } from "./cloud-suggestion";
 import { webFunnel } from "./cloud-funnel";
 import { track } from "@/lib/analytics";
 import { CLOUD_PLAN_URL, openExternalLink, withSource } from "@/lib/app-links";
@@ -5,7 +6,7 @@ import type { CloudSource } from "@/lib/cloud-plan";
 import { TEAM_MENU_SOURCE } from "@/lib/teams-whats-new";
 import { WHATS_NEW_SOURCES } from "@/lib/whats-new";
 
-export type CloudAddRequest = { source: CloudSource; signIn?: true };
+export type CloudAddRequest = { source: CloudSource; signIn?: true; cue?: CloudSuggestion };
 
 /** The desktop's own MausBot Cloud sign-in, which Add a Cloud runs on: none in a browser or on a desktop showing another computer. */
 export function cloudAccountBridge() {

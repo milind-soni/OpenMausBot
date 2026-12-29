@@ -14,7 +14,8 @@ import { claimedNotice, createMcpServersHost } from "./mcp-servers-host.ts";
 import { startCheckTimeout } from "../mcp-start-time.ts";
 import * as probeModule from "../mcp-probe.ts";
 import type { BrokerPath } from "../bot-box/broker-probe.ts";
-import { notMcpError, type UrlAnswer } from "./mcp-url-checks.ts";
+import { customMcpPrompt } from "../system-prompt.ts";
+import { notMcpError, UNREACHABLE, type UrlAnswer } from "./mcp-url-checks.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -29,7 +30,7 @@ function script(data: string, ...parts: string[]): string {
   return path;
 }
 
-function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null } = {}) {
+function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: string; name: string; mcpServers?: string[]; toolScope?: unknown }>; urls?: Record<string, UrlAnswer>; policy?: <T extends object>(servers: Record<string, T>) => Record<string, T>; botsPath?: () => BrokerPath | null; down?: Set<string>; personal?: string[]; connectsUrlMcp?: (bot: { id: string }) => boolean; startsServers?: (bot: { id: string; modelSelection?: { instanceId: string } }) => boolean } = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
   if (!options.data) dirs.push(data);
   const cfg: AppConfig = {
@@ -43,14 +44,14 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
   } as AppConfig;
   const told: Array<{ text: string; about: string }> = [];
   const started: string[] = [];
-  const probed: string[] = [];
+  const probed: string[] = [], tried: string[] = [];
   const fetchers: Array<Record<string, string>> = [];
   const host = createMcpServersHost({
     dataDir: data,
     cfg: () => cfg,
     persist: (next) => { cfg.mcpServers = next; },
     bots: () => options.bots ?? [IRIS, PAUL, ROSA, NOTES_ONLY, NO_SERVERS],
-    startsServers: (botId) => botId !== NO_SERVERS.id,
+    startsServers: (bot) => options.startsServers?.(bot) ?? bot.id !== NO_SERVERS.id,
     boxed: () => options.boxed ?? true,
     policy: options.policy ?? ((servers) => servers),
     ...(options.botsPath ? { botsPath: options.botsPath } : {}),
@@ -61,6 +62,10 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
       if (name === "broken") return { ok: false, error: "The server stopped before the MCP handshake finished." };
       return server.command === "/usr/bin/python3" && botId !== "iris" ? { ok: false, error: "No module named 'mcp'" } : { ok: true };
     },
+    // No network: every address but those in `down` takes a connection.
+    connects: async (url) => { tried.push(url); return !options.down?.has(url); },
+    connectsUrlMcp: options.connectsUrlMcp ?? (() => true),
+    ...(options.personal ? { personMcp: () => options.personal! } : {}),
     // No network: a URL server answers as `urls` says, else it lists no tools.
     probeUrl: async (server, via) => {
       probed.push(server.url);
@@ -68,7 +73,7 @@ function setup(options: { boxed?: boolean; data?: string; bots?: Array<{ id: str
       return options.urls?.[server.url] ?? { ok: true };
     },
   });
-  return { cfg, host, told, started, data, probed, fetchers };
+  return { cfg, host, told, started, data, probed, fetchers, tried };
 }
 
 it("moves servers in one bot's folders to that bot once, says so once, and keeps them out of every other bot's turns", async () => {
@@ -225,13 +230,91 @@ it("leaves out a URL server whose address is no MCP endpoint, says so once, and 
 });
 
 it("never contacts a URL server the organisation's policy blocks", async () => {
-  const { cfg, host, probed } = setup({ boxed: false, bots: [PAUL], policy: (servers) => Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "blocked")) });
+  const { cfg, host, probed, tried } = setup({ boxed: false, bots: [PAUL], policy: (servers) => Object.fromEntries(Object.entries(servers).filter(([name]) => name !== "blocked")) });
   cfg.mcpServers!.blocked = { type: "http", url: "https://blocked.example.test/mcp", headers: {}, enabled: true };
   host.boot();
   host.health.changed("blocked");
   host.health.engineFailed(PAUL.id, ["blocked"]);
+  host.turnEnded(PAUL, true);
+  await host.prepare(PAUL);
   await host.health.settled();
   expect(probed).toEqual([]);
+  expect(tried).toEqual([]);
+});
+
+it("leaves a server whose address takes no connection out of the bot's turns, tells the bot and the person, and mounts it once it is back", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  const { cfg, host, told, probed } = setup({ boxed: false, bots: [PAUL], down });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  await host.prepare(PAUL);
+  expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+  host.turnEnded(PAUL, false);
+  await host.health.settled();
+  expect(Object.keys(host.mounted(PAUL)), "a turn that started all its servers").toEqual(["wiki"]);
+  host.turnEnded(PAUL, false, ["wiki"]);
+  await host.prepare(PAUL);
+  expect(host.mounted(PAUL)).toEqual({});
+  expect(customMcpPrompt([], host.off(PAUL))).toBe(` The MCP server "wiki" is set up for you but unreachable right now, so you don't have its tools in this message. ${UNREACHABLE} It is tried again with every message. If you need it, say it can't be reached, not that you don't have it.`);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: ["paul"], unreachable: true });
+  expect(told).toEqual([{ text: "The Wiki tool can't be reached, so it's off for now. It comes back on its own once it answers.", about: "paul" }]);
+  expect(probed).toEqual([]);
+  down.clear();
+  await host.prepare(PAUL);
+  expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki" });
+});
+
+it("tries every address of a turn the person stopped, which no engine reported on", async () => {
+  const url = "https://wiki.example.test/mcp";
+  const { cfg, host } = setup({ boxed: false, bots: [PAUL], down: new Set([url]) });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(host.mounted(PAUL)).toEqual({});
+});
+
+it("never tries the address of a server each person connects themselves, of a boxed turn's server, or of one the bot's AI reaches some other way", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  const path = { socketPath: "/nonexistent/broker.sock", broker: { port: 4567, mintForThread: () => ({ token: "tok" }), revokeThread: () => {} } } as unknown as BrokerPath;
+  const cases: Array<Parameters<typeof setup>[0]> = [{ personal: ["wiki"] }, { botsPath: () => path }, { connectsUrlMcp: () => false }];
+  for (const options of cases) {
+    const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down, ...options });
+    cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+    host.boot();
+    host.turnEnded(PAUL, true, ["wiki"]);
+    await host.prepare(PAUL);
+    await host.health.settled();
+    expect(Object.keys(host.mounted(PAUL))).toEqual(["wiki"]);
+    expect(tried).toEqual([]);
+  }
+});
+
+it("keeps an unreachable server for a bot whose AI connects by itself, and leaves it out for the other", async () => {
+  const url = "https://wiki.example.test/mcp";
+  const { cfg, host, told } = setup({ boxed: false, bots: [IRIS, PAUL], down: new Set([url]), connectsUrlMcp: (bot) => bot.id === PAUL.id });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, false, ["wiki"]);
+  await host.health.settled();
+  for (const bot of [IRIS, PAUL]) await host.prepare(bot);
+  expect([IRIS, PAUL].map((bot) => Object.keys(host.mounted(bot)))).toEqual([["wiki"], []]);
+  expect([IRIS, PAUL].map((bot) => host.off(bot).map(({ name }) => name))).toEqual([[], ["wiki"]]);
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: [PAUL.id], unreachable: true });
+  expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
+});
+
+it("goes by the AI a turn runs on, not the one saved for the bot", async () => {
+  const url = "https://wiki.example.test/mcp", onCodex = { ...PAUL, modelSelection: { instanceId: "codex" } };
+  const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down: new Set([url]), startsServers: (bot) => bot.modelSelection?.instanceId === "codex" });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(tried, "the saved AI starts no servers").toEqual([]);
+  host.turnEnded(onCodex, true);
+  await host.health.settled();
+  await host.prepare(onCodex);
+  expect(tried.length).toBeGreaterThan(1);
+  expect(host.off(onCodex).map(({ name }) => name)).toEqual(["wiki"]);
+  expect(host.off(PAUL)).toEqual([]);
 });
 
 it("where turns are boxed, checks a URL server through the credential broker as turns reach it, with no headers of its own", async () => {
@@ -295,6 +378,68 @@ it("starts a server with its key read from the Vault, tells a bot the item keeps
   expect(host.off(IRIS)).toEqual([{ name: "stripe", error: expect.stringContaining("no longer in the Vault"), key: true }]);
   expect(host.listing({ name: "stripe" })).toEqual({ name: "stripe", keyOff: true });
   expect(told.join()).not.toContain("doesn't start");
+});
+
+it("lists an unreachable server as off only for the bots its Vault key lets use it", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const vault = new VaultStore({ dataDir: data });
+  const secret = vault.saveSecret({ name: "Wiki key", value: "wk_fake", source: "card", bots: ["iris"] });
+  vault.grantMcpKeys("wiki", [secret.id]);
+  const cfg = { mcpServers: { wiki: { type: "http", url: "https://wiki.example.test/mcp", headers: { "x-api-key": `vault:${secret.id}` }, enabled: true } } } as unknown as AppConfig;
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [IRIS, PAUL], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {},
+    keys: createMcpKeys({ store: vault, linked: { fresh: async () => {}, byId: () => null } }), connects: async () => false, connectsUrlMcp: () => true,
+  });
+  host.turnEnded(IRIS, false, ["wiki"]);
+  await host.health.settled();
+  expect(host.listing({ name: "wiki" })).toEqual({ name: "wiki", offFor: ["iris"], unreachable: true });
+  expect(host.off(PAUL)).toEqual([{ name: "wiki", error: expect.stringContaining("kept to other bots"), key: true }]);
+});
+
+it("checks no server after a stopped reply whose Vault key is kept from the bot", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const vault = new VaultStore({ dataDir: data });
+  const secret = vault.saveSecret({ name: "Wiki key", value: "wk_fake", source: "card", bots: ["iris"] });
+  vault.grantMcpKeys("wiki", [secret.id]);
+  const cfg = { mcpServers: { wiki: { type: "http", url: "https://wiki.example.test/mcp", headers: { "x-api-key": `vault:${secret.id}` }, enabled: true } } } as unknown as AppConfig;
+  const contacted: string[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [IRIS, PAUL], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {},
+    keys: createMcpKeys({ store: vault, linked: { fresh: async () => {}, byId: () => null } }), connectsUrlMcp: () => true,
+    connects: async (url) => { contacted.push(`connection ${url}`); return true; }, probeUrl: async (server) => { contacted.push(`request ${server.url}`); return { ok: true }; },
+  });
+  host.turnEnded(PAUL, true);
+  await host.health.settled();
+  expect(contacted).toEqual([]);
+  host.turnEnded(IRIS, true);
+  await host.health.settled();
+  expect(contacted).toEqual(["connection https://wiki.example.test/mcp", "request https://wiki.example.test/mcp"]);
+});
+
+it("ends a stopped reply though the Vault can't save that a key was used", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const vault = new VaultStore({ dataDir: data });
+  const secret = vault.saveSecret({ name: "Wiki key", value: "wk_fake", source: "card", bots: "all" });
+  vault.grantMcpKeys("wiki", [secret.id]);
+  const cfg = { mcpServers: { wiki: { type: "http", url: "https://wiki.example.test/mcp", headers: { "x-api-key": `vault:${secret.id}` }, enabled: true } } } as unknown as AppConfig;
+  const tried: string[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [PAUL], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {},
+    keys: createMcpKeys({ store: vault, linked: { fresh: async () => {}, byId: () => null } }), connectsUrlMcp: () => true, connects: async (url) => { tried.push(url); return false; },
+  });
+  const marked = vi.spyOn(vault, "markUsed").mockImplementation(() => { throw new Error("fixture disk full"); });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => host.turnEnded(PAUL, true)).not.toThrow();
+    await host.health.settled();
+  } finally {
+    logged.mockRestore();
+  }
+  expect(marked).toHaveBeenCalledOnce();
+  expect(tried).toEqual(["https://wiki.example.test/mcp"]);
 });
 
 it("ties a saved grant to the server as config.json holds it: a restart or a new key value keeps it, a changed server ends it", async () => {
@@ -375,6 +520,22 @@ it("ties a saved grant to the server as config.json holds it: a restart or a new
   expect(key(IRIS), "and a changed variable").not.toBe(first);
 });
 
+it("moves the saved grants of the turn's own bot when the turn runs on another AI than the bot's", async () => {
+  const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
+  dirs.push(data);
+  const cfg = { mcpServers: { plain: { command: "npx", args: ["plain-mcp"], env: {}, enabled: true } } } as unknown as AppConfig;
+  const movedFor: unknown[] = [];
+  const host = createMcpServersHost({
+    dataDir: data, cfg: () => cfg, persist: () => {}, bots: () => [IRIS], startsServers: (bot) => bot.modelSelection?.instanceId === "claude", boxed: () => false, policy: (servers) => servers, tell: () => {},
+    start: async () => ({ ok: true }), moveGrants: (bot) => { movedFor.push(bot); },
+  });
+  const turn = { ...IRIS, modelSelection: { instanceId: "codex" }, alwaysAllow: [] };
+  await host.prepare(turn, { instanceId: "claude" });
+  expect(movedFor).toHaveLength(1);
+  expect(movedFor[0], "a copy would leave the running turn with the grants in their old form").toBe(turn);
+  expect(turn.modelSelection).toEqual({ instanceId: "codex" });
+});
+
 it("keeps a turn starting when its bot's grants cannot be saved in their new form", async () => {
   const cfg = { mcpServers: { plain: { command: "npx", args: ["plain-mcp"], env: {}, enabled: true } } } as unknown as AppConfig;
   const data = mkdtempSync(join(tmpdir(), "omb-mcp-host-"));
@@ -426,4 +587,20 @@ it("still forgets the sign-in when forgetting the server's Vault items fails", (
   const host = createMcpServersHost({ dataDir: data, cfg: () => cfg, persist: (next) => { cfg.mcpServers = next; }, bots: () => [IRIS], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {}, keys, forgetSignIn: (name) => forgotten.push(name) });
   expect(() => host.botDeleted("iris")).toThrow("vault write failed");
   expect(forgotten).toEqual(["linear_iris"]);
+});
+
+it("starts a selected-only server only for the bots picked for it, and starts nothing for the rest", async () => {
+  const picked = { id: "iris", name: "Iris", mcpOptIns: ["lab"] }, listed = { id: "paul", name: "Paul", mcpServers: ["notes", "lab"] };
+  const { cfg, host, started } = setup({ bots: [picked, PAUL, ROSA, listed] });
+  cfg.mcpServers!.lab = { command: "npx", args: ["lab-mcp"], enabled: true, optIn: true } as never;
+  await host.prepare(picked);
+  await host.prepare(PAUL);
+  await host.health.settled();
+  expect(Object.keys(host.mounted(picked))).toContain("lab");
+  expect(Object.keys(host.mounted(PAUL)), "a bot on every server that was not picked").not.toContain("lab");
+  expect(Object.keys(host.mounted(listed)), "a fixed list that names it").toContain("lab");
+  expect(host.mounted(ROSA)).toEqual({});
+  expect(host.given(picked)).toContain("lab");
+  expect(host.given(PAUL)).not.toContain("lab");
+  expect(started.filter((entry) => entry.startsWith("lab:")), "never started for a bot it is not for").toEqual(["lab:iris"]);
 });

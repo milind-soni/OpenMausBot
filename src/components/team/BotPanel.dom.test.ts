@@ -282,7 +282,7 @@ describe("Apps", () => {
     expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Notion"], ["Slack"], ["Support inbox"], ["Wiki", "Didn't start for this bot"]]);
     expect(host.querySelectorAll("[role=switch]"), "one that is off for the team isn't here").toHaveLength(4);
     await click(button("Prod triage can use Support inbox"));
-    expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
+    expect(wrote).toEqual([["/api/bots/triage", { mcpSwitch: { name: "support-inbox", on: false } }]]);
   });
   it("have the picture they have on the Apps page, and Email, which is no app of the logo service, its initial", async () => {
     answers = { "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] } } }, "/api/email": { state: "connected" }, "/api/mcp/servers": { servers: [] } };

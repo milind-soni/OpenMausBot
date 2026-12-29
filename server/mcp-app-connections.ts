@@ -7,6 +7,7 @@ import { APP_EXTENSION_KEY } from "../shared/app.ts";
 import type { McpServerSpec, RemoteMcpSpec, StdioMcpSpec } from "./contracts.ts";
 import { botBox } from "./bot-box/box.ts";
 import { createLineSplitter } from "./mcp-bridge.ts";
+import { directStart } from "./mcp-inline-start.ts";
 import { UI_EXTENSION, withUiExtension } from "./mcp-app-observer.ts";
 import { MAX_REMOTE_MCP_BYTES, McpHttpError, McpRpcError, REMOTE_MCP_STARTUP_MS, RemoteMcpClient } from "./mcp-http.ts";
 import { probeEnvironment, type McpProbeOptions } from "./mcp-probe.ts";
@@ -50,10 +51,11 @@ class StdioAppClient implements AppClient {
 
   constructor(server: StdioMcpSpec, hooks: AppClientHooks, as: AppServerAs = {}) {
     // With the box off `box` changes nothing, and the server starts where it always did.
-    this.child = spawnCli(server.command, server.args, {
+    const start = directStart(server);
+    this.child = spawnCli(start.command, start.args, {
       ...(botBox.enabled() ? (as.cwd ? { cwd: as.cwd } : {}) : { cwd: process.cwd() }),
-      env: probeEnvironment(server), stdio: ["pipe", "pipe", "pipe"],
-      box: { ...(as.id ? { botId: as.id } : {}), allowEnv: Object.keys(server.env), configured: true },
+      env: probeEnvironment(start), stdio: ["pipe", "pipe", "pipe"],
+      box: { ...(as.id ? { botId: as.id } : {}), allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) },
     });
     const splitter = createLineSplitter((line) => this.onLine(line, hooks));
     this.child.stdout.on("data", (chunk: Buffer) => {

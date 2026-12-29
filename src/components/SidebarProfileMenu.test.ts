@@ -366,7 +366,7 @@ describe("Announcements in the profile menu", () => {
     expect(switchPlaceOffered({ places: [], add }), "no rail: the menu switches").toBe(true);
     expect(switchPlaceOffered({ places: [], add, beside: true }), "the rail at the window's edge switches").toBe(false);
     expect(switchPlaceOffered({ places: [], add, beside: true, tabs: true }), "tabs in the top bar").toBe(true);
-    expect(switchPlaceOffered({ places: [{ id: "local", name: "", color: null, kind: "computer", opens: true }], add }), "a rail drawn on the page").toBe(false);
+    expect(switchPlaceOffered({ places: [{ id: "local", name: "", color: null, kind: "computer", opens: true }], add }), "a list without tabs still needs a switcher").toBe(true);
   });
 
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {

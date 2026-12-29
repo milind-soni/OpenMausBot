@@ -82,6 +82,7 @@ if (argv[0] === "update" && argv.includes("--models")) {
 }
 
 if (mode === "exit-early") {
+  if (process.env.FAKE_PI_EXIT_STDERR) process.stderr.write(process.env.FAKE_PI_EXIT_STDERR);
   process.exit(1);
 }
 if (launchModel && process.env.FAKE_PI_MODEL_MISSING) {
@@ -91,6 +92,13 @@ if (launchModel && process.env.FAKE_PI_MODEL_MISSING) {
 if (launchSession && mode === "session-error") {
   process.stderr.write("Error: fake pi: session unavailable\n");
   process.exit(1);
+}
+
+// The extension's own line for a server it could not mount, in two writes.
+if (process.env.FAKE_PI_MCP_FAILED && !argv.includes("--no-session")) {
+  process.stderr.write("[openmausbot-pi-");
+  process.stderr.write(`mcp] ${process.env.FAKE_PI_MCP_FAILED} did not start: Remote MCP request failed\n`);
+  process.stderr.write("[openmausbot-pi-mcp] notes: skipped a tool with no valid name\n");
 }
 
 const send = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");

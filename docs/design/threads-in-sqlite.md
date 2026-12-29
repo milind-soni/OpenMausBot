@@ -1642,8 +1642,10 @@ memory.
   - **`asOf`.** Whole bots repair a client that lets an older answer overwrite a newer frame, so only a client that
     compares the two may ask. Every answer with a bot says how far the live events were when it was read, and every
     `bot`, `bot.deleted` and `thread.deleted` frame says where it stands. The app does this in `src/state/older-copies.ts`.
-  - **Who.** As for `frames=thread`, only a viewer who sees every conversation. Everyone else gets whole bots, cut to
-    what they may read.
+  - **Who.** With `frames=thread` alone, only a viewer who sees every conversation; everyone else gets whole bots, cut
+    to what they may read. With `changes=any`, everyone else's copy is worked out from the whole bot the same way, and
+    goes without the conversations that stream was already sent (`server/host/sent-rows.ts`). It is whole for the first
+    frame of a bot on a stream, for every replayed one, and when a conversation goes or moves.
   - **Coming back.** For a bot with more than 200 conversations, the whole form of such a change is made only while a
     stream is open that gets it and for five minutes after one closed. A stream that missed one that was not made is told
     `resumed: false`.
