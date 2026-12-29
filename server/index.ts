@@ -264,7 +264,7 @@ import {
   directSendKey, sendFingerprint,
   SendSequencer,
 } from "./send-idempotency.ts";
-import { EventBus } from "./harness/bus.ts"; import { publicReplyEvent } from "./harness/public-reply.ts";
+import { EventBus } from "./harness/bus.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts";
 import { watchSelectedModelVariants } from "./model-variant-discovery.ts"; import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
@@ -1864,7 +1864,7 @@ const directTurnGenerationByThread = new Map<string, string>();
 const directRequestOwners = new Map<string, {
   generation: string; dispatchedSelection?: ModelSelection; messageId?: string; reportAnchor?: ReportAnchor; generations: Set<string>; turnId: string | null; stopped?: boolean; autoEffort?: ModelSelection;
   automation?: RoutineRunTrigger; automationRunId?: string;
-  origin?: WorkOrigin; personLine?: true; kind?: TurnKind;
+  origin?: WorkOrigin; personLine?: true; kind?: TurnKind; jsonOnly?: boolean;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 }>();
 
@@ -2005,7 +2005,8 @@ function settleDirectFollowup(generation: string | undefined, outcome: DirectTur
 }
 // A running conversation keeps its exact bot settings: another thread or a changed default must not retarget its tools.
 const directTurnBots = new Map<string, BotRecord>();
-const outputRequestMessageId = (threadId: string, turnId?: string): string | undefined => { const owner = directRequestOwners.get(threadId); return owner && !owner.stopped && owner.generation === directTurnGenerationByThread.get(threadId) && owner.turnId && (!turnId || turnId === owner.turnId) ? owner.reportAnchor?.messageId ?? owner.messageId : undefined; };
+const outputRequest = (threadId: string, turnId?: string) => { const owner = directRequestOwners.get(threadId); return owner && !owner.stopped && owner.generation === directTurnGenerationByThread.get(threadId) && owner.turnId && (!turnId || turnId === owner.turnId) ? owner : undefined; };
+const outputRequestMessageId = (threadId: string, turnId?: string) => { const owner = outputRequest(threadId, turnId); return owner?.reportAnchor?.messageId ?? owner?.messageId; };
 const turnPromptBytes = new Map<string, { stable: number; volatile: number }>();
 const sessionTurnModels = createSessionTurnModels();
 
@@ -6107,11 +6108,7 @@ bus.subscribe((event: RuntimeEvent) => {
     return;
   }
   // Buffer the whole provider turn: a model can split the private envelope across items, so item-by-item sanitizing would leak it.
-  if (
-    event.type === "item.completed" &&
-    event.itemType === "assistant_text" &&
-    (goalCoordinatorTurn || ambiguousCoordinatorText)
-  ) {
+  if (event.type === "item.completed" && event.itemType === "assistant_text" && (goalCoordinatorTurn || ambiguousCoordinatorText)) {
     if (goalCoordinatorTurn && !goalCoordinatorTurn.discard) goalCoordinatorTurn.assistantItems.push(event.text);
     return;
   }
@@ -6133,6 +6130,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (goalCoordinatorTurn && event.type === "turn.completed") {
     goalTurns.remove(event.threadId, goalCoordinatorTurn);
   }
+  if (event.type === "item.completed" && event.itemType === "assistant_text") event = formatCompletedReply(event, outputRequest(event.threadId, event.turnId)?.jsonOnly === true);
   if (coordinatorVisibleText) {
     const publicAssistantEvent: RuntimeEvent = {
       ...event,
@@ -7426,6 +7424,7 @@ async function beginTurn(
   const requestOrigin = requestWorkOrigin({ trigger: opts?.automationSource, guest: guestConfined, event: outsideLineage.eventRun(threadId), handed: opts?.origin, continued,
     line: !continuation && requestMessageId === userMessage.id ? userMessage : undefined });
   directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, messageId: requestMessageId, reportAnchor: opts?.reportAnchor,
+    jsonOnly: continued ? previousRequest?.jsonOnly : requestOrigin.kind === "user" && !continuation && wantsJsonOnly(userMessage.text ?? ""),
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),

@@ -16,3 +16,21 @@ export function publicReplyEvent(event: RuntimeEvent, speakerId?: string, botId?
   if (event.type === "content.delta" && event.streamKind === "assistant_text" && speakerId) return { ...event, botId: speakerId };
   return event;
 }
+
+export function wantsJsonOnly(request: string): boolean {
+  return /(?:^|[.!?]\s+)(?:please\s+)?(?:return|reply(?: with)?|respond(?: with)?|output|emit)\s+(?:only (?:valid |raw )?json|(?:valid |raw )?json only)(?=[.!?,:]|\s+(?:with|using|containing)\b|\s*$)/i.test(request)
+    && !/\b(?:markdown|fenced?|code block)\b/i.test(request);
+}
+
+export function formatCompletedReply(event: RuntimeEvent, jsonOnly: boolean): RuntimeEvent {
+  if (!jsonOnly || event.type !== "item.completed" || event.itemType !== "assistant_text") return event;
+  const match = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(event.text.trim());
+  if (!match) return event;
+  const text = match[1]!.trim();
+  try {
+    JSON.parse(text);
+    return { ...event, text };
+  } catch {
+    return event;
+  }
+}

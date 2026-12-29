@@ -140,6 +140,13 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
     expect(messages.some((message) => message.role === "bot" && message.text === "Checking 8:30 at the first place now.")).toBe(true);
     // The card stays answerable: a typed reply neither settled nor removed it.
     expect(messages.find((message) => message.widget)?.widget?.settled).toBeUndefined();
+
+    const raw = '{"total":263}';
+    const example = "```json\n" + raw + "\n```";
+    await turn(bot, "Count the rows. Return only JSON with key total.", [], example);
+    await turn(bot, "Show that as a code example.", [], example);
+    const history = (await api(`/api/threads/${bot.activeTaskId}/messages?limit=200`)).messages as Array<{ role: string; kind: string; text?: string }>;
+    expect(history.filter(row => row.role === "bot" && row.kind === "text").slice(-2).map(row => row.text)).toEqual([raw, example]);
   } finally {
     await fixture.close();
     rmSync(scratch, { recursive: true, force: true });
