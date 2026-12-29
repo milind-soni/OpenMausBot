@@ -228,7 +228,7 @@ describe("who may say yes", () => {
     expect(f.refusal(PHONE, "allow")).toContain("on your computer");
     f.answer("allow");
     expect(f.ask().state).toBe("asking");
-    const code = { goes: true, lines: ["The code in ~/book goes along."], folder: "~/book" };
+    const code = { goes: true, lines: ["The code in ~/book goes along."] };
     expect((await f.act({ act: "code", place: "s11111111", code })).body.ask, "of another place").not.toHaveProperty("code");
     await f.act({ act: "code", place: "cloud", code });
     expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Move", "Cancel"], subtitle: "The code in ~/book goes along. It starts once Scout is done answering. Keep your computer awake until the move is done." });
@@ -253,7 +253,7 @@ describe("who may say yes", () => {
     expect((await f.act({ act: "accept", place: mini, by: MINI })).status, "pressed twice").toBe(200);
     f.told.mockClear();
     // Its app couldn't: the card asks again, and this computer's app is asked to name a place a phone here could confirm.
-    expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it." });
+    expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it.", was: [expect.any(String)] });
     expect(f.told).toHaveBeenCalledTimes(1);
   });
 
@@ -270,6 +270,30 @@ describe("who may say yes", () => {
     expect(f.ask()).not.toHaveProperty("code");
     expect(f.card()[0]!.card!.options).toEqual(["Cancel"]);
     expect(f.told).toHaveBeenCalledTimes(1);
+  });
+
+  it("asked again, the card is a new request: a yes from a phone that still shows the old one agrees to nothing it didn't say", async () => {
+    const f = fixture();
+    f.raise();
+    await f.act({ act: "suggest", places: PLACES });
+    await f.act({ act: "code", place: "cloud", code: { goes: true, lines: ["The code in ~/book goes along."] } });
+    const shown = f.id();
+    await f.act({ act: "accept", place: CLOUD, by: LAPTOP });
+    await f.act({ act: "go" });
+    await f.act({ act: "refused", error: "Older commits in ~/book contain .env, and those go along." });
+    await f.act({ act: "code", place: "cloud", code: { goes: true, lines: ["The code in ~/book goes along.", "Older commits in ~/book contain .env, and those go along."] } });
+    expect(f.asks.answer(f.threadId, shown, "allow")).toBe(false);
+    expect(f.ask()).toMatchObject({ state: "asking", was: [shown] });
+    expect(f.card()).toHaveLength(1);
+    // The bot asks once more in the same turn: that says something else as well.
+    const second = f.id();
+    f.raise({ to: "hetzner-1", note: "Go on" });
+    expect(f.asks.answer(f.threadId, second, "allow")).toBe(false);
+    expect(f.ask()).toMatchObject({ state: "asking", was: [shown, second], to: "hetzner-1" });
+    await f.act({ act: "suggest", places: PLACES });
+    await f.act({ act: "code", place: "s11111111", code: null });
+    expect(f.answer("allow")).toBe(true);
+    expect(f.ask().state).toBe("waiting");
   });
 
   it("suggests the place the person named, and none when none or several fit", async () => {

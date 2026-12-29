@@ -48,7 +48,7 @@ async function working(name: string) {
 it("the code of each bot that has some goes with the choice, and comes back with one of them", async () => {
   const ada = await working("Ada"), bo = await working("Bo");
   const was = [state(ada.src), state(bo.src)], before = [digest(ada.src), digest(bo.src)];
-  expect(await facts([ada.bot, bo.bot])).toEqual({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
+  expect(await facts([ada.bot, bo.bot])).toMatchObject({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
   // What is read of another bot meanwhile takes nothing from what this step said.
   const other = (await fx.local("POST", "/api/bots", { name: "Di", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect(await facts([other])).toEqual({ goes: 0, lines: [] });
@@ -76,7 +76,7 @@ it("the code of each bot that has some goes with the choice, and comes back with
   commit(there, "from My Cloud");
   const kept = state(bo.src);
   const back = await fx.call<{ code: { goes: boolean; lines: string[] } }>("place-move:facts", "local", bo.bot.id, "computer");
-  expect(back.code).toEqual({ goes: true, lines: ["The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
+  expect(back.code).toMatchObject({ goes: true, lines: ["The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
   const view = await home(bo.bot);
   const mine = join(fx.desktopDataDir, "workspaces", bo.bot.id, "moved-projects", "bo");
   expect(view).toMatchObject({ state: "done", project: { how: "own", folder: named(mine), left: named(bo.src) } });

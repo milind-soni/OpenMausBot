@@ -268,6 +268,14 @@ function preload({ remote = false, activation = false } = {}) {
   return { bridge, invoked };
 }
 
+test("the bridge: a card's yes carries what the card said of the bot's project, and nothing where it said none", async () => {
+  const local = preload();
+  for (const [code, sent] of [[["a", "b"], ["a", "b"]], [null, null], [true, null]]) {
+    await local.bridge.placeMove.ask({ id: "ask-1", botId: "b1", bot: "Rover", code }, "cloud");
+    assert.deepEqual(JSON.parse(JSON.stringify(local.invoked.pop())), ["place-move:ask", { id: "ask-1", botId: "b1", bot: "Rover", code: sent }, "cloud"]);
+  }
+});
+
 test("the bridge: either page gets only the move's line and the switch that keeps this computer's bots here; its Try again, moving a bot into a team, and turning that switch go only from the person's click on My Cloud's page", async () => {
   const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveCode", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];
   const local = preload();

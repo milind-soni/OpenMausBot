@@ -87,7 +87,7 @@ const bodySchema = z.discriminatedUnion("act", [
   // `by`: the computer whose app asks, which runs the move and names the place in its own words.
   z.object({ act: z.literal("accept"), place, by: z.string().regex(/^[\w-]{1,128}$/u) }),
   // What the app read of the bot's project for a move to that place; null when it works in no folder.
-  z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10), folder: z.string().max(300).optional() }).nullable() }),
+  z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10) }).nullable() }),
   z.object({ act: z.literal("go") }),
   z.object({ act: z.literal("cancel") }),
   z.object({ act: z.literal("refused"), error: z.string().max(500) }),
@@ -148,12 +148,15 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       : { title, subtitle: moveAskText("moveAsk.onComputer", names), options: ["Cancel"] };
   }
 
-  function put(threadId: string, message: Message, ask: MoveAskCard): MoveAskCard {
+  function put(threadId: string, message: Message, ask: MoveAskCard, requestId = message.card!.requestId!): MoveAskCard {
     const { dismissed: _dismissed, ...card } = message.card!;
-    store.patchMessage(threadId, message.id, { card: { ...card, ...words(ask, store.botByThread(threadId)?.name ?? ""), ...(ask.state === "asking" ? {} : { dismissed: true }), moveAsk: ask } });
+    store.patchMessage(threadId, message.id, { card: { ...card, requestId, ...words(ask, store.botByThread(threadId)?.name ?? ""), ...(ask.state === "asking" ? {} : { dismissed: true }), moveAsk: ask } });
     track(threadId, message.id, ask.state);
     return ask;
   }
+  /** The card asks again, and may say something else than before: a new request, so that a yes to the old one, as from a
+   * phone that still shows it, answers nothing. */
+  const askAgain = (threadId: string, message: Message, ask: MoveAskCard) => put(threadId, message, { ...ask, was: [...(ask.was ?? []), message.card!.requestId!].slice(-10) }, newId());
   const settle = (threadId: string, message: Message, state: MoveAskState, more: Partial<MoveAskCard> = {}) => { const { error: _error, ...ask } = message.card!.moveAsk!; return put(threadId, message, { ...ask, ...more, state }); };
 
   for (const { threadId, message } of every()) track(threadId, message.id, message.card!.moveAsk!.state);
@@ -195,7 +198,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (state === "declined") return { status: 200, body: { text: "They chose Not now, so you stay here. Carry on here, and don't ask again unless they do." } };
     if (before && state === "asking") {
       const { place: _place, code: _code, error: _error, to: _to, ...ask } = before.card!.moveAsk!;
-      put(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
+      askAgain(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
     } else if (before) return { status: 200, body: { text: "They already answered that card. End your turn now." } };
     else {
       const listed = places?.filter((candidate) => candidate.state !== "setup" || deps.promotions());
@@ -280,7 +283,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
         if (ask.state !== "waiting" && ask.state !== "moving") return ask;
         const { by, phone: _phone, place: _place, code: _code, ...rest } = ask;
         // It asks again. A place another computer's app named is not one this computer's phone could confirm: its own app names one.
-        const again = put(threadId, message, { ...rest, ...(by === deps.self && ask.place ? { place: ask.place } : {}), state: "asking", error: body.error });
+        const again = askAgain(threadId, message, { ...rest, ...(by === deps.self && ask.place ? { place: ask.place } : {}), state: "asking", error: body.error });
         deps.tellApp();
         return again;
       }

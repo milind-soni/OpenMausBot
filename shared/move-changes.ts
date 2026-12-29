@@ -25,7 +25,7 @@ export interface MoveFacts {
   teammates: string[];
   /** Their projects' code, read by main apart from the rest: how many go along, and the lines that say so, or why one
    * stays. "reading": not known yet. */
-  code?: { goes: number; lines: string[] } | "reading";
+  code?: { goes: number; lines: string[]; said?: string[] } | "reading";
 }
 
 /** What this computer lends My Cloud now (electron/move-lending.mjs). */

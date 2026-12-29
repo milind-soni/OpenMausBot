@@ -48,8 +48,9 @@ export interface PlaceMoveFacts {
   to: { key: string; name: string };
   ai: { name: string; kind: string } | null;
   folder: string | null;
-  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the lines that say so. */
-  code?: { goes: boolean; lines: string[] } | null;
+  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the lines that say so.
+   * `said`: those of what goes, in one language, which a card's yes carries. */
+  code?: { goes: boolean; lines: string[]; said?: string[] } | null;
   /** Coming from a place that is not this computer: where from, and how many of its webhooks are on there. */
   from?: { key: string; name: string };
   webhooks?: number;
@@ -64,8 +65,9 @@ export interface PlaceMoveBridge {
   retry(botId?: string): Promise<{ moves: PlaceMoveView[] }>;
   seen(botId: string): Promise<{ moves: PlaceMoveView[] }>;
   open(key: string): Promise<{ opened: boolean }>;
-  /** The person pressed Move on a card a bot put up: starts it, or throws why not. */
-  ask?(card: { id: string; botId: string; bot: string; code?: boolean }, key: string): Promise<{ accepted: boolean }>;
+  /** The person pressed Move on a card a bot put up: starts it, or throws why not. `code`: what the card said of the bot's
+   * project that goes along; null, it stays. */
+  ask?(card: { id: string; botId: string; bot: string; code: string[] | null }, key: string): Promise<{ accepted: boolean }>;
   onChanged(callback: () => void): () => void;
 }
 
