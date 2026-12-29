@@ -77,6 +77,30 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     expect(live(laptop)).toBe(true);
   });
 
+  it("a move lets go of the hold it took itself, never of another move's or of a line, also of holds from before it could say which", async () => {
+    const outbound = { team: TEAMS.cloud.id, back: false }, toServer = { team: TEAMS.server.id, back: false };
+    const laptop = place("computer", { scout: "live" });
+    await laptop.moves.hold("scout", TEAMS.server);
+    expect(await laptop.moves.release("scout", outbound)).toEqual({ released: true });
+    expect([live(laptop), laptop.moves.state("scout")?.movedTo], "the server's move still holds it").toEqual([false, expect.objectContaining({ team: TEAMS.server, state: "moving" })]);
+    expect(await laptop.moves.release("scout", { ...toServer, back: true }), "nor one that would bring it back from there").toEqual({ released: true });
+    expect(live(laptop)).toBe(false);
+    await laptop.moves.release("scout", toServer);
+    expect([live(laptop), laptop.routines[0]!.enabled]).toEqual([true, true]);
+
+    // It went there: the line stays, whoever cleans up.
+    await laptop.moves.hold("scout", TEAMS.server);
+    laptop.moves.moved("scout", TEAMS.server);
+    expect(await laptop.moves.release("scout", outbound)).toEqual({ released: true });
+    expect(await laptop.moves.release("scout", toServer), "past its switch it only goes forward").toMatchObject({ refused: expect.any(String) });
+    await laptop.moves.hold("scout", TEAMS.server, { back: true });
+    await laptop.moves.release("scout", toServer);
+    expect(laptop.moves.state("scout")?.movedTo, "it is coming back, and the move that took it away does not end that").toMatchObject({ back: true });
+    await laptop.moves.release("scout", { ...toServer, back: true });
+    expect(laptop.moves.state("scout")?.movedTo).toMatchObject({ team: TEAMS.server, state: "moved" });
+    expect(live(laptop)).toBe(false);
+  });
+
   it("a server's hold of a bot leaving it lapses after 30 minutes unless renewed; a computer's never does, to a server either", async () => {
     const garage = place("server", { scout: "live" });
     expect(await garage.moves.hold("scout", TEAMS.computer, { lapse: true })).toMatchObject({ movedTo: { lapseAt: 40 * MINUTE } });

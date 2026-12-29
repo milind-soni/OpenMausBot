@@ -42,7 +42,7 @@ import { homedir } from "node:os";
 import { createCloudSend } from "./cloud-send.mjs";
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
-import { createTeamMove, parseTeamMoves } from "./team-move.mjs";
+import { createTeamMove, ownHold, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -293,6 +293,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
   function open(move) {
     const botId = move.bot.id, names = words(move), gate = gateOf(botId);
     const origin = move.from, fromKey = sourceKey(move), toKey = move.to.key, route = `/api/bot-moves/${botId}`;
+    /** The two holds this move takes, to let go of them alone. */
+    const hold = `${route}?${ownHold(move.team.id, "moving")}`, lineHold = `${route}?${ownHold(origin.id, "returning")}`;
     const far = leavesFar(move), arrivesHere = comesHere(move), carried = far && !arrivesHere;
     const said = { leaving: wordsAt(fromKey, toKey), arriving: wordsAt(toKey, fromKey) };
     const at = (key) => wordsOf(move, key);
@@ -487,13 +489,13 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     async function release() {
       if (moveOf(botId)?.switching) throw new Error("A move at its switch only goes forward.");
       if (far) return releaseBoth();
-      const freed = await answer(await mine().read(route, { method: "DELETE" }));
+      const freed = await answer(await mine().read(hold, { method: "DELETE" }));
       // A move refused before it began there has nothing held there, and asks that place nothing.
       if (!freed.ok || !moveOf(botId)?.there) return freed;
       try {
         const place = to(move.to.key);
         const session = place && place.environmentId === move.to.environmentId ? await place.session() : null;
-        const freedThere = session ? await session.call("DELETE", route) : null;
+        const freedThere = session ? await session.call("DELETE", lineHold) : null;
         if (freedThere && !freedThere.ok && freedThere.status !== 404) log(`place move: ${move.team.name} keeps ${move.bot.name}'s copy held (${freedThere.body?.error ?? freedThere.status})`);
       } catch (error) { log(`place move: ${move.team.name} keeps ${move.bot.name}'s copy held (${error?.message ?? error})`); }
       return freed;
@@ -504,8 +506,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
      * and both must end. */
     async function releaseBoth() {
       const unanswered = (error) => ({ ok: false, status: 0, body: { error: sentence(error?.message) ?? "No answer." } });
-      const line = moveOf(botId)?.there ? await Promise.resolve().then(async () => (await found().session()).call("DELETE", route)).catch(unanswered) : { ok: true, status: 200, body: null };
-      const freed = await Promise.resolve().then(async () => answer(await (await mine().session()).fetch(route, { method: "DELETE" }))).catch(unanswered);
+      const line = moveOf(botId)?.there ? await Promise.resolve().then(async () => (await found().session()).call("DELETE", lineHold)).catch(unanswered) : { ok: true, status: 200, body: null };
+      const freed = await Promise.resolve().then(async () => answer(await (await mine().session()).fetch(hold, { method: "DELETE" }))).catch(unanswered);
       if (freed.ok) note(botId, { holdAt: undefined });
       if (!freed.ok || line.ok || line.status === 404) return freed;
       log(`place move: ${move.team.name} keeps ${move.bot.name}'s line held (${line.body?.error ?? line.status})`);
@@ -829,6 +831,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       note(botId, (move) => (move.phase === "done" ? { ...move, told: true } : null));
       onChange();
     },
+    /** Where this bot is on its way to; null when it is not, or its move stopped. */
+    going: (botId) => { const move = moveOf(botId); return move && move.phase !== "done" && !move.stopped ? move.team.name : null; },
     /** The bots on their way now, by id. */
     moving: () => moves().filter((move) => move.phase !== "done" && move.to).map((move) => move.bot.id),
     /** The moves on their way now that have the place with `key` at one end. */

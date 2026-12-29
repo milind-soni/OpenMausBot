@@ -191,6 +191,7 @@ export const VITEST_SUBSETS = {
       "server/move-back.e2e.test.ts",
       "server/move-chosen-bots.e2e.test.ts",
       "server/move-code-cloud.e2e.test.ts",
+      "server/move-twice.e2e.test.ts",
       "server/routes/bot-move-code.test.ts",
       "server/one-home-keep.e2e.test.ts",
       "server/one-home-outdated.e2e.test.ts",

@@ -7,7 +7,7 @@ const reply = (status, body = {}) => ({ ok: status < 400, status, body });
 const bots = (count) => Array.from({ length: count }, (_, i) => ({ id: `b${i}`, name: `Bot ${i}` }));
 
 /** This computer's server (each bot holds or goes on as it is told), the send, My Cloud's session, and the clock's timers. */
-function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
+function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, elsewhere, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
   let journal = null, clock = 1_000;
   const timers = [];
   const w = {
@@ -25,9 +25,9 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
       if (route === "/api/cloud-send/scope") { w.scopes.push(body.bots); return reply(200, { v: 1, scope: `scope-${w.scopes.length}` }); }
       if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: w.chosen().filter((id) => !untouched.includes(id)).map((id) => ({ key: `bot:${id}`, kind: "bot", id, parts: {} })) });
       if (route === "/api/cloud-connections") return reply(200, { computer: { label: "MacBook Air" } });
-      if (route === "/api/bots?messages=0") return reply(200, { bots: w.chosen().map((id) => ({ id, cwd: `/work/${id}` })) });
-      const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
-      if (id && method === "DELETE") { w.holds.delete(id); return reply(200, { v: 1, released: true }); }
+      if (route === "/api/bots?messages=0") return reply(200, { bots: [...new Set([...w.chosen(), ...(w.away?.keys() ?? [])])].map((id) => ({ id, cwd: `/work/${id}`, ...(w.away?.has(id) ? { movedTo: w.away.get(id), hidden: true } : {}) })) });
+      const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
+      if (id && method === "DELETE") { assert.ok(route.endsWith("?team=my-cloud&state=moving"), "only its own hold"); w.holds.delete(id); return reply(200, { v: 1, released: true }); }
       if (id && body.state === "moving") {
         const who = busy(id);
         if (who) return reply(409, { busy: who });
@@ -50,7 +50,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
       async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
     },
     session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
-    ready, lease, sleep, ...(installation ? { installation } : {}),
+    ready, lease, sleep, ...(installation ? { installation } : {}), ...(elsewhere ? { elsewhere } : {}),
     lend: async (projects) => { (w.lender ?? ((seen) => w.lent.push(seen)))(projects); },
     now: () => clock,
     timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); } },
@@ -215,7 +215,7 @@ test("only the bots a person can move are offered: never the helper every place 
 test("a bot that came back from My Cloud goes there again onto the line it left: held as coming back before the copy, live there at the switch, before this computer lets go", async () => {
   const lines = new Map([["b0", "line"]]);
   const w = world({ installation: async () => "inst-1", cloudAnswer: (method, route, body) => {
-    const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+    const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
     if (id && body?.state === "returning") {
       if (!lines.has(id)) return reply(409, { error: "This bot is no longer here." });
       lines.set(id, "returning");
@@ -248,7 +248,7 @@ test("without this computer's name for My Cloud, nothing is held there: the move
 const linesThere = (answers) => {
   const back = new Map();
   return (method, route, body) => {
-    const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+    const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
     if (id && body?.state === "returning") {
       const next = answers.length ? answers.shift() : "ok";
       if (next !== "ok") return reply(next, { error: `answered ${next}` });
@@ -296,7 +296,7 @@ test("a pass that fails lets My Cloud's line go, and the next pass that holds it
   await settle(w);
   assert.equal(w.journal.moves[0].failing, true, "the check failed");
   assert.equal(w.journal.moves[0].returning, undefined, "the failed pass let My Cloud's line go");
-  assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE").map(([, route]) => route), ["/api/bot-moves/b0"]);
+  assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE").map(([, route]) => route), ["/api/bot-moves/b0?team=computer-inst-1&state=returning"]);
   w.advance(w.journal.moves[0].retryAt);
   await w.tick();
   assert.equal(w.journal.moves[0].phase, "copy", "the 503 stops this pass too");
@@ -323,7 +323,7 @@ test("a bot that came back from My Cloud on a move of its own is no longer this 
 /** My Cloud's lines (`w.lines`: id → line | returning | live | gone, `w.team`: who holds them as coming back): held,
  * read, let go of (DELETE, answered `release`, which may wait), made live. */
 const cloudLines = (w, { release = () => 200 } = {}) => async (method, route, body) => {
-  const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+  const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
   if (!id) return reply(200, { v: 1 });
   if (!w.lines.has(id) || w.lines.get(id) === "gone") return reply(404, { error: "This bot is no longer here." });
   const state = w.lines.get(id);
@@ -502,7 +502,7 @@ function slowWorld({ frozen = () => false, passMs = 5 } = {}) {
   const w = { hold: new Map(), cloud: [], timers: [], steps: 0, get journal() { return journal; }, lag };
   const local = { async call(method, route, body) {
     await lag(1);
-    const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+    const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
     if (id) {
       if (frozen()) return reply(409, { error: "This computer is moving." });
       if (method === "DELETE") { w.hold.delete(id); return reply(200, { v: 1, released: true }); }
@@ -695,4 +695,93 @@ test("a choice whose code brings My Cloud down each time stops after five tries,
   await settle(w);
   assert.equal(w.journal.moves.at(-1).phase, "done");
   assert.equal(w.move.codeStuck("b0"), null);
+});
+
+/** Code of these bots that My Cloud has no room for, until `clear()`. */
+function stoppedWorld(ids, more = {}) {
+  const full = new Set(ids);
+  const w = withCode([], (what) => (what.endsWith("/look") && full.has(what.split(" ")[1].split("/")[0]) ? reply(200, { goes: false, why: "noRoom" }) : null), more);
+  w.clear = () => full.clear();
+  w.codeFor = (...chosen) => ({ code: Object.fromEntries(chosen.map((id) => [id, `~/code/${id}`])) });
+  return w;
+}
+const phases = (w) => w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]);
+const GARAGE = { team: { id: "place-s0a1b2c3d", name: "Garage" }, state: "moved" };
+
+test("a bot another move takes leaves the choice that stopped: its line speaks of the others, and Try again moves only them", async () => {
+  const w = stoppedWorld(["b0", "b1"]);
+  w.move.start(bots(2), null, w.codeFor("b0", "b1"));
+  await settle(w);
+  assert.match(w.move.view().codeError, /^Bot 0 didn't move/u);
+  w.move.leave(["b0"]);
+  assert.deepEqual([w.move.view().bot.name, w.move.view().bots], ["Bot 1", 1]);
+  assert.match(w.move.view().codeError, /^Bot 1 didn't move.*~\/code\/b1/u);
+  w.clear();
+  await Promise.all([w.move.retry(), w.move.retry()]);
+  await settle(w);
+  assert.deepEqual(phases(w), [["done", false, ["b1"]]]);
+  assert.equal(w.holds.has("b0"), false);
+});
+
+test("the choice is over once its last bot goes elsewhere, and Try again then does nothing", async () => {
+  const w = stoppedWorld(["b0"]);
+  w.move.start(bots(1), null, w.codeFor("b0"));
+  await settle(w);
+  w.move.leave(["b0"]);
+  w.clear();
+  assert.equal(w.move.view(), null);
+  await w.move.retry();
+  await settle(w);
+  assert.deepEqual([phases(w), w.passes], [[], []]);
+});
+
+test("Try again is for the move whose line is shown, not for an earlier one that stopped", async () => {
+  const w = stoppedWorld(["b0", "b1"]);
+  w.move.start(bots(2).slice(0, 1), null, w.codeFor("b0"));
+  await settle(w);
+  w.move.start(bots(2).slice(1), null, w.codeFor("b1"));
+  await settle(w);
+  w.clear();
+  await w.move.retry();
+  await settle(w);
+  assert.deepEqual(phases(w), [["copy", true, ["b0"]], ["done", false, ["b1"]]]);
+});
+
+test("a bot that another move has, or that lives elsewhere by now, is not moved by Try again or by an app that opens again", async () => {
+  const going = new Set(), w = stoppedWorld(["b0"], { elsewhere: { going: (id) => (going.has(id) ? "Garage" : null), leave() {} } });
+  w.move.start(bots(2), null, w.codeFor("b0"));
+  await settle(w);
+  w.clear();
+  const kept = structuredClone(w.journal);
+  going.add("b0");
+  await w.move.retry();
+  await settle(w);
+  assert.deepEqual(phases(w), [["done", false, ["b1"]]]);
+  // A journal written before the other move began, read by an app that opens after it was over.
+  going.clear();
+  w.journal = kept;
+  w.away = new Map([["b0", GARAGE]]);
+  await w.move.kick();
+  assert.deepEqual(phases(w), [["copy", true, ["b1"]]]);
+});
+
+test("a bot taken by another move while its choice waits for the next try is left out of it", async () => {
+  let fail = true;
+  const w = withCode([], (what) => (what.endsWith("/stage") && fail ? reply(500) : null));
+  w.move.start(bots(2), null, { code: { b1: "~/b" } });
+  await settle(w);
+  w.away = new Map([["b0", GARAGE]]);
+  fail = false;
+  w.advance(3_600_000);
+  await w.tick();
+  await settle(w);
+  assert.deepEqual(phases(w), [["done", false, ["b1"]]]);
+});
+
+test("a choice takes no bot another move has, and ends one of its bots' moves elsewhere that stopped", async () => {
+  const left = [], w = world({ elsewhere: { going: (id) => (id === "b0" ? "Garage" : null), leave: (id) => left.push(id) } });
+  assert.equal(w.move.start(bots(1)), null);
+  w.move.start(bots(2));
+  await settle(w);
+  assert.deepEqual([phases(w), left], [[["done", false, ["b1"]]], ["b1"]]);
 });

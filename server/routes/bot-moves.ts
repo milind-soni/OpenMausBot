@@ -9,8 +9,9 @@
 // only, and "repoint" names where a line's bot lives now. They are the owner's alone. No place begins such a move
 // ("place-moving", "place-returning", "repoint") while someone else can sign in there; the two switches finish a move
 // that began, whoever can sign in by then, as a move past its first switch only goes forward. A server takes no other
-// state, and the older states never take a server's id. GET /api/bot-moves/:bot/size says how much a move of the bot
-// would carry (server/bot-move-size.ts).
+// state, and the older states never take a server's id. DELETE with ?team=<the id the hold names>&state=moving|returning
+// lets go of that hold alone: a move that cleans up never ends another one's. GET /api/bot-moves/:bot/size says how much
+// a move of the bot would carry (server/bot-move-size.ts).
 import { z } from "zod";
 
 import { botMoveSize } from "../bot-move-size.ts";
@@ -56,7 +57,7 @@ export interface BotMoveRouteDeps {
 }
 
 export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: BotMoveRouteDeps): RouteHandler {
-  return async ({ req, res, path, method, auth, json, readBody }) => {
+  return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const [, bot, size] = /^\/api\/bot-moves\/([\w-]{1,128})(\/size)?$/u.exec(path) ?? [];
     if (!bot) return PASS;
     if (!enabled || !moves) { req.resume(); return json(res, 404, { error: "Bots move into a team from My Cloud." }); }
@@ -72,7 +73,9 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
       return state ? json(res, 200, { v: 1, ...state }) : json(res, 404, { error: "This bot is no longer here." });
     }
     if (method === "DELETE") {
-      const released = await moves.release(bot);
+      const asked = url.searchParams, holder = asked.get("team"), state = asked.get("state");
+      if (holder !== null && (!TEAM_ID.test(holder) || (state !== "moving" && state !== "returning"))) return json(res, 400, { error: "send ?team=<id>&state=moving|returning, or neither" });
+      const released = await moves.release(bot, holder === null ? null : { team: holder, back: state === "returning" });
       return "refused" in released ? json(res, 409, { error: released.refused }) : json(res, 200, { v: 1, released: true });
     }
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });

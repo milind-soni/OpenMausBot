@@ -98,6 +98,8 @@ export interface CloudSendFixture {
   placeMove: { kick(): Promise<void>; views(): any[] };
   placeJournalFile: string;
   beforePlaceJournalWrite: ((value: any) => void) | null;
+  /** The servers of the person's own main knows (own-places.mjs), which this window's sign-ins then reach; none unless set. */
+  ownPlaces: Parameters<typeof installOneHome>[0]["ownPlaces"] | null;
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
   /** What main asked for besides: lending, the phone link, which home the window opened, and an app relaunch. */
@@ -477,7 +479,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   };
   const spies: CloudSendFixture["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
   const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
-    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"] };
+    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"], ownPlaces: null as CloudSendFixture["ownPlaces"] };
   const chatRequests: CloudSendFixture["chatRequests"] = [];
   const sessions: CloudSendFixture["sessions"] = [];
   const throughEdge = (bearer: string | null) => async (url: string | URL | Request, init: RequestInit = {}) => {
@@ -499,7 +501,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     server: () => port,
     localRequest: async (route, init = {}) => remember(await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
     home: () => ({ origin: cloudBase, grant: async () => ({ origin: cloudBase, code: await mintCode("OpenMausBot app (Cloud)") }) }),
-    cookieFetch: throughEdge(owner) as typeof fetch,
+    cookieFetch: (async (url: string | URL | Request, init: RequestInit = {}) => {
+      const server = servers.find((entry) => String(url).startsWith(`${entry.base}/`));
+      return server ? fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, authorization: `Bearer ${server.token}` } }) : throughEdge(owner)(url, init);
+    }) as typeof fetch,
+    ownPlaces: () => fixture.ownPlaces?.() ?? null,
     reconnect: async () => false,
     power: { asleep: () => false },
     file: () => join(root, "cloud-send.json"),
@@ -673,6 +679,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     placeJournalFile,
     get beforePlaceJournalWrite() { return fixture.beforePlaceJournalWrite; },
     set beforePlaceJournalWrite(hook) { fixture.beforePlaceJournalWrite = hook; },
+    get ownPlaces() { return fixture.ownPlaces; },
+    set ownPlaces(places) { fixture.ownPlaces = places; },
     get intercept() { return fixture.intercept; },
     set intercept(hook) { fixture.intercept = hook; },
     oneHome: { kick: () => main.kick(), view: () => main.view(), away: () => main.away() },

@@ -72,6 +72,7 @@ export function createPlaceMove(deps: {
   retry(): Promise<void>;
   codeStuck(botId: string, key: string): { why: string; params: Record<string, string> } | null;
   seen(botId: string): void;
+  going(botId: string): string | null;
   moving(): string[];
   movingWith(key: string): string[];
   close(): void;
