@@ -8,9 +8,15 @@ import {
   normalizeDisplayPath,
   PRE_EDIT_FILE_LIMIT,
   readPreEditWorkspaceFile,
-  sanitizeSingleLinePath,
 } from "./edit-diff-fs.ts";
-import { createFilePemIndex, type FilePemIndex, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch } from "./edit-diff-redact.ts";
+import {
+  createFilePemIndex,
+  type FilePemIndex,
+  maskHunkPemLines,
+  pemBodyLineFlags,
+  redactDiffPatch,
+  redactSingleLinePath,
+} from "./edit-diff-redact.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
 export { PRE_EDIT_FILE_LIMIT, readPreEditWorkspaceFile } from "./edit-diff-fs.ts";
@@ -389,8 +395,8 @@ function formatFilePatch(hunks: readonly DiffHunk[], header?: { oldPath: string;
   if (hunks.length === 0) return "";
   const out: string[] = [];
   if (header) {
-    out.push(`--- ${sanitizeSingleLinePath(header.oldPath)}`);
-    out.push(`+++ ${sanitizeSingleLinePath(header.newPath)}`);
+    out.push(`--- ${redactSingleLinePath(header.oldPath, redactSecretsInText)}`);
+    out.push(`+++ ${redactSingleLinePath(header.newPath, redactSecretsInText)}`);
   }
   for (const hunk of hunks) {
     out.push(formatHunkHeader(hunk));
@@ -593,7 +599,7 @@ function finalizeDiff(input: {
   truncated?: true;
 }): WireToolDiff | undefined {
   if (!input.rawPatch) return undefined;
-  const cleanPath = sanitizeSingleLinePath(redactSecretsInText(sanitizeSingleLinePath(input.path)));
+  const cleanPath = redactSingleLinePath(input.path, redactSecretsInText);
   const cleanPatch = redactDiffPatch(input.rawPatch, (line) => redactSecretsInText(line));
   const { added, removed } = countPatchChanges(cleanPatch);
   if (added === 0 && removed === 0) return undefined;

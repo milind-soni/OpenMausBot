@@ -337,11 +337,20 @@ export function redactDiffPatch(patch: string, scrub: (text: string) => string):
   return out.join("\n");
 }
 
+export function sanitizeSingleLinePath(path: string): string {
+  return path.replace(/[\r\n]+/gu, " ");
+}
+
+/** Redacts a path before flattening line breaks so multiline held credentials still match. */
+export function redactSingleLinePath(path: string, scrub: (text: string) => string): string {
+  return sanitizeSingleLinePath(maskPemLine(scrub(path), false).text);
+}
+
 /** Redacts both path and unified patch of a `WireToolDiff` while keeping diff structure idempotent. */
 export function redactWireToolDiff(diff: WireToolDiff, scrub: (text: string) => string): WireToolDiff {
   return {
     ...diff,
-    path: scrubSingleLine(diff.path.replace(/[\r\n]+/gu, " "), scrub),
+    path: redactSingleLinePath(diff.path, scrub),
     patch: redactDiffPatch(diff.patch, scrub),
   };
 }

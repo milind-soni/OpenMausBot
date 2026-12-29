@@ -115,6 +115,134 @@ describe("readPreEditWorkspaceFile security invariants", () => {
     writeFileSync(join(root, "src", "huge.txt"), "x".repeat(PRE_EDIT_FILE_LIMIT + 1));
     expect(readPreEditWorkspaceFile("src/huge.txt", root)).toEqual({ kind: "unreadable" });
   });
+
+  it("rejects Windows pre-open to post-open identity swaps including two-swap ancestor races", () => {
+    const root = makeTempDir();
+    const outside = makeTempDir("omb-win-outside-");
+    const realTarget = join(root, "src", "app.ts");
+    // Distinct 64-bit NTFS-style file IDs that collapse to the same IEEE-754 Number.
+    const expectedStat = {
+      dev: 1n,
+      ino: 9007199254740992n,
+      size: 6n,
+      isFile: () => true,
+      isSymbolicLink: () => false,
+    };
+    const outsideStat = {
+      dev: 1n,
+      ino: 9007199254740993n,
+      size: 6n,
+      isFile: () => true,
+      isSymbolicLink: () => false,
+    };
+
+    let lstatCalls = 0;
+    let opened = false;
+    let readCalled = false;
+    let closed = false;
+    const twoSwap = readPreEditWorkspaceFile("src/app.ts", root, {
+      platform: "win32",
+      realpathNative: (target) => target,
+      lstatBigInt: () => {
+        lstatCalls += 1;
+        return lstatCalls <= 2 ? expectedStat : outsideStat;
+      },
+      openSync: () => {
+        opened = true;
+        return 42;
+      },
+      fstatBigInt: () => outsideStat,
+      readSync: () => {
+        readCalled = true;
+        return 0;
+      },
+      closeSync: () => {
+        closed = true;
+      },
+    });
+    expect(twoSwap).toEqual({ kind: "outside" });
+    expect(opened).toBe(true);
+    expect(closed).toBe(true);
+    expect(readCalled).toBe(false);
+
+    let initialSwapCalls = 0;
+    let initialSwapOpened = false;
+    const initialSwap = readPreEditWorkspaceFile("src/app.ts", root, {
+      platform: "win32",
+      realpathNative: (target) => target,
+      lstatBigInt: () => {
+        initialSwapCalls += 1;
+        return initialSwapCalls === 1 ? expectedStat : outsideStat;
+      },
+      openSync: () => {
+        initialSwapOpened = true;
+        return 43;
+      },
+    });
+    expect(initialSwap).toEqual({ kind: "outside" });
+    expect(initialSwapOpened).toBe(false);
+
+    let preRealCalls = 0;
+    let preRealOpened = false;
+    const preRealEscape = readPreEditWorkspaceFile("src/app.ts", root, {
+      platform: "win32",
+      realpathNative: (target) => {
+        preRealCalls += 1;
+        return preRealCalls === 3 ? join(outside, "app.ts") : target;
+      },
+      lstatBigInt: () => expectedStat,
+      openSync: () => {
+        preRealOpened = true;
+        return 44;
+      },
+    });
+    expect(preRealEscape).toEqual({ kind: "outside" });
+    expect(preRealOpened).toBe(false);
+
+    let postMismatchCalls = 0;
+    let postMismatchRead = false;
+    let postMismatchClosed = false;
+    const postMismatch = readPreEditWorkspaceFile("src/app.ts", root, {
+      platform: "win32",
+      realpathNative: (target) => target,
+      lstatBigInt: () => {
+        postMismatchCalls += 1;
+        return postMismatchCalls <= 2 ? expectedStat : outsideStat;
+      },
+      openSync: () => 45,
+      fstatBigInt: () => expectedStat,
+      readSync: () => {
+        postMismatchRead = true;
+        return 0;
+      },
+      closeSync: () => {
+        postMismatchClosed = true;
+      },
+    });
+    expect(postMismatch).toEqual({ kind: "outside" });
+    expect(postMismatchClosed).toBe(true);
+    expect(postMismatchRead).toBe(false);
+
+    let readDone = false;
+    let okClosed = false;
+    const ok = readPreEditWorkspaceFile(realTarget, root, {
+      platform: "win32",
+      realpathNative: (target) => target,
+      lstatBigInt: () => outsideStat,
+      openSync: () => 46,
+      fstatBigInt: () => outsideStat,
+      readSync: (_fd, buf) => {
+        if (readDone) return 0;
+        readDone = true;
+        return buf.write("hello\n");
+      },
+      closeSync: () => {
+        okClosed = true;
+      },
+    });
+    expect(ok).toEqual({ kind: "file", text: "hello\n", displayPath: "src/app.ts" });
+    expect(okClosed).toBe(true);
+  });
 });
 
 describe("captureAcpEditDiff", () => {
@@ -959,6 +1087,97 @@ describe("captureAcpEditDiff", () => {
     expect(scrubbed).not.toContain("DIRECTSECRET54321");
     expect(scrubbed).toContain("\\token=«redacted ");
     expect(redactDiffPatch(scrubbed, (s) => redactSecretsInText(s))).toBe(scrubbed);
+  });
+
+  it("redacts multiline held credentials in paths before normalizing line breaks", () => {
+    const root = makeTempDir();
+    const remove = addHeldSecretScrubber((text) => text.replaceAll("fixture\nvalue", HELD_SECRET_MASK));
+    try {
+      const secretRelPath = "dir/fixture\nvalue.txt";
+      const secretWithExtraBreak = "dir/fixture\nvalue\nextra.txt";
+
+      const multiFile = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            { type: "diff", path: join(root, secretRelPath), oldText: "old1\n", newText: "new1\n" },
+            { type: "diff", path: join(root, secretWithExtraBreak), oldText: "old2\n", newText: "new2\n" },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(multiFile).toBeDefined();
+      expect(multiFile?.path).toBe(`dir/${HELD_SECRET_MASK}.txt`);
+      expect(multiFile?.path).not.toContain("fixture");
+      expect(multiFile?.path).not.toContain("value");
+      expect(multiFile?.path).not.toContain("\n");
+      expect(multiFile?.path).not.toContain("\r");
+      expect(multiFile?.patch).not.toContain("fixture");
+      expect(multiFile?.patch).not.toContain("value");
+      expect(multiFile?.patch).toContain(`--- a/dir/${HELD_SECRET_MASK}.txt`);
+      expect(multiFile?.patch).toContain(`+++ b/dir/${HELD_SECRET_MASK}.txt`);
+      expect(multiFile?.patch).toContain(`--- a/dir/${HELD_SECRET_MASK} extra.txt`);
+      expect(multiFile?.patch).toContain(`+++ b/dir/${HELD_SECRET_MASK} extra.txt`);
+      const patchLines = multiFile!.patch.split("\n");
+      expect(patchLines.filter((line) => line.startsWith("--- "))).toHaveLength(2);
+      expect(patchLines.filter((line) => line.startsWith("+++ "))).toHaveLength(2);
+      expect(redactWireToolDiff(multiFile!, (s) => redactSecretsInText(s))).toEqual(multiFile);
+
+      const fallbackDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [{ type: "diff", path: secretRelPath, oldText: "a\n", newText: "b\n" }],
+        },
+        { allowDiskRead: false, status: "completed" },
+      );
+      expect(fallbackDiff?.path).toBe(`dir/${HELD_SECRET_MASK}.txt`);
+      expect(fallbackDiff?.path).not.toContain("fixture");
+      expect(fallbackDiff?.path).not.toContain("value");
+
+      const reRedacted = redactWireToolDiff(
+        {
+          path: secretWithExtraBreak,
+          patch: "@@ -1,1 +1,1 @@\n-old\n+new",
+          added: 1,
+          removed: 1,
+        },
+        (s) => redactSecretsInText(s),
+      );
+      expect(reRedacted.path).toBe(`dir/${HELD_SECRET_MASK} extra.txt`);
+      expect(reRedacted.path).not.toContain("fixture");
+      expect(reRedacted.path).not.toContain("value");
+
+      expect(readPreEditWorkspaceFile(secretRelPath, root)).toEqual({
+        kind: "missing",
+        displayPath: `dir/${HELD_SECRET_MASK}.txt`,
+      });
+
+      if (process.platform !== "win32") {
+        mkdirSync(join(root, "dir"), { recursive: true });
+        writeFileSync(join(root, secretRelPath), "alpha\nbeta\n");
+        const disk = readPreEditWorkspaceFile(secretRelPath, root);
+        expect(disk).toEqual({
+          kind: "file",
+          text: "alpha\nbeta\n",
+          displayPath: `dir/${HELD_SECRET_MASK}.txt`,
+        });
+        const onDiskEdit = captureAcpEditDiff(
+          {
+            title: "edit_file",
+            kind: "edit",
+            rawInput: { path: secretRelPath, old_string: "beta", new_string: "BETA" },
+          },
+          { cwd: root, allowDiskRead: true, status: "pending" },
+        );
+        expect(onDiskEdit?.path).toBe(`dir/${HELD_SECRET_MASK}.txt`);
+        expect(onDiskEdit?.path).not.toContain("fixture");
+        expect(onDiskEdit?.path).not.toContain("value");
+        expect(onDiskEdit?.patch).not.toContain("fixture");
+        expect(onDiskEdit?.patch).not.toContain("value");
+      }
+    } finally {
+      remove();
+    }
   });
 });
 
