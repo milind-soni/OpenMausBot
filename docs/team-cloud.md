@@ -1180,7 +1180,11 @@ the Automations page (the bot makes one for them in chat).
   edit the bot may take it over by saving its instructions. A follow-up waiting in that person's private chat goes too.
   A webhook follows the same rule for whoever made it (`maker` in `webhooks.json`, sent to nobody): its address answers
   as a paused one's, the runs it has end, and it stays off when the access returns. Whoever may edit it turns it on
-  again, nobody's from then on, or takes it over by writing its instructions. One nobody is recorded for keeps running.
+  again, nobody's from then on, or takes it over by writing its instructions. A save that moves it to a bot its maker
+  can't use and does one of the two counts the same, and one that was on stays on. Its address stays as it was: whoever
+  made it can still call it, which starts work confined as any outside event's and shows them nothing of the bot.
+  *Replace address*, under *Show secret / settings* of the automation, ends that. One nobody is recorded for keeps
+  running.
 - **The app.** In the team layout, *Share* beside the bot's name opens the Share sheet ([The team
   layout](#the-team-layout)), with *Can use* and *Can edit* for each person. The header and dialog described next, and
   Bot access below, are what Advanced mode and a team with the layout off show. The bot's Share button (the top right
