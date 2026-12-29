@@ -9,7 +9,7 @@ import { AppBotsSheet, RemoveAppSheet, type BotsTarget } from "./AppSheets";
 
 const bot = (name: string, more: object = {}) => ({ id: name.toLowerCase(), name, tasks: [], createdBy: "ada@acme.test", modelSelection: { instanceId: "claude" }, access: { everyone: "none", people: {} }, ...more });
 const BOTS = [
-  bot("Refunds"), bot("Contracts", { modelSelection: { instanceId: "plain" } }), bot("Ads"), bot("Old", { hidden: true }),
+  bot("Refunds", { mcpOptIns: ["vinted"] }), bot("Contracts", { modelSelection: { instanceId: "plain" } }), bot("Ads"), bot("Old", { hidden: true }),
   bot("MausBot", { defaultBot: { person: "ada@acme.test" } }), bot("Seedling", { chiefOfStaff: true, createdBy: undefined }),
 ];
 const INSTANCES = [{ instanceId: "claude", capabilities: { composioMcp: true } }, { instanceId: "plain", capabilities: { composioMcp: false } }];
@@ -30,6 +30,25 @@ it("offers the team's own bots by name, and for an app only those whose AI can u
   };
   expect(await offered({ kind: "app", id: "slack", label: "Slack" })).toEqual(["Ads", "Refunds"]);
   expect(await offered({ kind: "mcp", id: "handbook", label: "Handbook" })).toEqual(["Ads", "Contracts", "Refunds"]);
+});
+
+it("shows a server for chosen bots as on for those only, sends the one switch, and puts it back with the reason when it was refused", async () => {
+  const saves: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), "http://x");
+    if (init?.method !== "PATCH") return Response.json({ servers: [] });
+    saves.push([pathname, JSON.parse(String(init.body))]);
+    return Response.json({ error: "Ads is working right now." }, { status: 409 });
+  }));
+  await draw(createElement(AppBotsSheet, { target: { kind: "mcp", id: "vinted", label: "Vinted" }, connected: [], servers: [{ name: "vinted", enabled: true, optIn: true }], onClose: () => {} }));
+  const switches = () => [...document.querySelectorAll<HTMLElement>('[data-app-bots] [role="switch"]')];
+  const on = () => switches().filter((each) => each.getAttribute("aria-checked") === "true").map((each) => each.getAttribute("aria-label"));
+  expect(on()).toEqual(["Refunds can use Vinted"]);
+  await act(async () => switches()[0]!.click());
+  await vi.waitFor(() => expect(document.querySelector("[data-app-bots] [role=alert]")?.textContent).toBe("Ads is working right now."));
+  expect(saves).toEqual([["/api/bots/ads", { mcpSwitch: { name: "vinted", on: true } }]]);
+  expect(on()).toEqual(["Refunds can use Vinted"]);
+  expect(dispatch).not.toHaveBeenCalled();
 });
 
 it("keeps the question when an app was not removed, says so plainly, and tries again", async () => {

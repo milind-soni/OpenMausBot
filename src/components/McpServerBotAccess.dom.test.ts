@@ -170,6 +170,30 @@ describe("the Bots section of a server", () => {
     expect(summary()).toContain("Off. When on:");
   });
 
+  it("keeps Undo to press again after it stopped part way, and says the server stays off until then", async () => {
+    let stopped = false;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (!init?.method) return reads[0];
+      if (!path.endsWith("/bots/undo")) return { ...view({ fingerprint: "f2", state: { kind: "none", bots: 3 }, bots: [row("ada"), row("ben"), row("cy")] }), undo: "token-1" };
+      if (stopped) return reads[0];
+      stopped = true;
+      throw new FakeApiError("Undo stopped part way (disk full).", 500, { code: "partial", undo: "token-1", view: view({ enabled: false, pending: true }) });
+    });
+    await mount();
+    await click("Change");
+    await mode("No bots");
+    await click("Review this change");
+    await click("Save");
+    await click("Undo");
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Undo stopped part way. This server stays off until you press Undo again or save a selection.");
+    expect(host.querySelector("[data-mcp-access-pending]")).not.toBeNull();
+    await click("Undo");
+    expect(posts().slice(1)).toEqual([1, 2].map(() => ["/api/mcp/servers/vinted/bots/undo", { token: "token-1" }]));
+    expect(host.textContent).toContain("Undone.");
+    expect(host.querySelector("[data-mcp-access-pending]")).toBeNull();
+    expect(button("Undo")).toBeUndefined();
+  });
+
   it("refuses an empty Selected bots list before asking the server", async () => {
     reads = [view({ optIn: false, state: { kind: "all", bots: 3 }, bots: [row("ada", { selected: true, status: "on" }), row("ben", { selected: true }), row("cy", { selected: true })] })];
     await mount();

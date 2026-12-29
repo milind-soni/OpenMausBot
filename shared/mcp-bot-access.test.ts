@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  applyMcpBotPatches, effectiveMcpNames, mcpPlanRefusal, invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpPickerToggle, mcpPickerUseAll,
+  applyMcpBotPatches, effectiveMcpNames, mcpPlanRefusal, invertMcpAccessPlan, isEmptyMcpAccessPlan, mcpAccessSnapshot, mcpAccessState, mcpFirstListIsStale, mcpPickerToggle, mcpPickerUseAll,
   mcpSelectionAllows, mcpSelectionWidens, mcpServerOnForBot, newBotsGetMcpServer, parseMcpAccessRequest, planMcpBotAccess, usesFixedMcpList,
   type McpAccessBot, type McpAccessPlan, type McpAccessRequest, type McpAccessServer, type McpBotSelection,
 } from "./mcp-bot-access.ts";
@@ -300,6 +300,16 @@ describe("saving a bot's own selection", () => {
     expect(mcpSelectionWidens({}, { mcpServers: ["vinted"] }, servers), "every server to a list naming a selected-only one").toBe(true);
     expect(mcpSelectionWidens({}, { mcpOptIns: ["vinted"] }, servers)).toBe(true);
     expect(mcpSelectionWidens({ mcpOptIns: ["vinted"] }, {}, servers)).toBe(false);
+  });
+
+  it("finds a first list built from an older read by the selected-only server that slips in with another change", () => {
+    const facts = [{ name: "notes", enabled: true }, { name: "docs", enabled: true }, { name: "vinted", enabled: true, optIn: true }];
+    expect(mcpFirstListIsStale({}, facts, ["notes", "vinted"]), "docs was switched off on a page that still showed vinted on").toBe(true);
+    expect(mcpFirstListIsStale({}, facts, ["notes", "docs", "vinted"]), "vinted alone was switched on").toBe(false);
+    expect(mcpFirstListIsStale({}, facts, ["notes"]), "docs alone was switched off").toBe(false);
+    expect(mcpFirstListIsStale({}, facts, []), "every server was switched off").toBe(false);
+    expect(mcpFirstListIsStale({ mcpOptIns: ["vinted"] }, facts, ["notes", "vinted"]), "the bot was picked for vinted").toBe(false);
+    expect(mcpFirstListIsStale({ mcpServers: ["docs"] }, facts, ["notes", "vinted"]), "the bot has a list already").toBe(false);
   });
 
   it("keeps a bot on every server when a selected-only server is ticked, and converts only for an ordinary one", () => {

@@ -345,6 +345,15 @@ describe("whole-team export (package v2)", () => {
     expect(result.skipped.filter((skip) => skip.reason === "selected_only_server")).toEqual([{ part: "connections[vinted]", reason: "selected_only_server" }]);
   });
 
+  it("says nothing of a server a bot is picked for only beside its own list, where the pick does not count", () => {
+    const base = fixture();
+    const input = { ...base, mcpServers: { ...base.mcpServers, vinted: { type: "http", url: "https://mcp.example.com/vinted", enabled: true, optIn: true } } as Record<string, unknown> };
+    input.bots[1] = { ...input.bots[1]!, mcpServers: ["crm"], mcpOptIns: ["vinted"] };
+    const result = createTeamPackageExport(input as typeof base);
+    expect(result.skipped.filter((skip) => skip.reason === "selected_only_server")).toEqual([]);
+    expect(JSON.stringify(result.document)).not.toContain("vinted");
+  });
+
   it("exports an ordinary server and a bot's ordinary list exactly as before", () => {
     const input = fixture();
     const plain = createTeamPackageExport(input);

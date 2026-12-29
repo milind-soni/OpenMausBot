@@ -11,7 +11,7 @@ import { setAdvancedMode } from "@/lib/interface-mode";
 const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   config: null as null | { team?: { id: string; name: string } },
-  bots: [] as Array<{ id: string; name: string; hidden?: boolean }>,
+  bots: [] as Array<{ id: string; name: string; hidden?: boolean; mcpServers?: string[] }>,
   servers: [] as Array<Record<string, unknown>>,
   sharedHeaders: {} as Record<string, Record<string, string>>,
   personalMcp: [] as string[],
@@ -45,6 +45,11 @@ const type = async (selector: string, value: string) => {
     Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await settle();
+};
+const chooseBots = async (mode: string) => {
+  const label = [...host.querySelectorAll("[data-mcp-add-access] label")].find((element) => element.textContent?.startsWith(mode))!;
+  await act(async () => label.querySelector("input")!.click());
   await settle();
 };
 const calls = (method: string, path?: string) => fixture.api.mock.calls
@@ -152,6 +157,23 @@ describe("Adding an MCP server from one paste box", () => {
     await act(async () => (host.querySelector('[data-mcp-bot-row="ps"] input') as HTMLInputElement).click());
     await click("Add");
     expect(calls("POST", "/api/mcp/servers")[1]?.body).toEqual({ name: "other", type: "http", url: "https://mcp.other.example/mcp", headers: {}, access: { mode: "selected", bots: ["ps"] } });
+  });
+
+  it("says which bots with a fixed list a new server leaves out, and adds it to their lists only when All bots is chosen", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }, { id: "seller", name: "Seller", mcpServers: ["notes"] }];
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.vinted.example/mcp");
+    expect([...host.querySelectorAll<HTMLInputElement>('[data-mcp-add-access] input[type="radio"]')].map((radio) => radio.checked)).toEqual([false, false, false]);
+    expect(host.querySelector("[data-mcp-current]")?.textContent).toBe("Without a choice, every bot gets it except those with a fixed list: Seller. Choose All bots to add it to their lists too.");
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[0]?.body).not.toHaveProperty("access");
+
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "https://mcp.other.example/mcp");
+    await chooseBots("All bots");
+    expect(host.querySelector("[data-mcp-current]")).toBeNull();
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[1]?.body.access).toEqual({ mode: "all" });
   });
 
   it("says a saved server it can't reach is saved but off, and why, and turns it on from Try again", async () => {
@@ -265,6 +287,30 @@ describe("Adding an MCP server on a Team Cloud", () => {
     expect(host.querySelector("[data-mcp-team-scope] input")).toBeNull();
     await click("Add");
     expect(calls("PUT")).toEqual([]);
+  });
+
+  it("offers no choice of bots, and sends none, for a server each person connects on their own", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }];
+    const offered = () => host.querySelector("[data-mcp-add-access]") !== null;
+    const onlyMe = async () => { await act(async () => host.querySelector<HTMLInputElement>("[data-mcp-team-scope] input[type=checkbox]")!.click()); await settle(); };
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", 'claude mcp add --transport http mail https://mail.example.com/mcp -H "X-Api-Key: $MAIL_KEY"');
+    await type("input[aria-label='X-Api-Key']", "mail-key-12345");
+    expect(offered()).toBe(false);
+    await onlyMe();
+    expect(offered(), "with the team's own key").toBe(true);
+    await chooseBots("No bots");
+    await onlyMe();
+    expect(offered()).toBe(false);
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[0]?.body).toEqual({ name: "mail", type: "http", url: "https://mail.example.com/mcp", headers: { "X-Api-Key": "" } });
+
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "claude mcp add --transport http corp https://corp.example.com/mcp --client-id corp-app");
+    expect(offered(), "each person signs in to it").toBe(false);
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers")[1]?.body).toMatchObject({ name: "corp", oauth: { clientId: "corp-app" } });
+    expect(calls("POST", "/api/mcp/servers")[1]?.body).not.toHaveProperty("access");
   });
 
   it.each(["Authorization", "X-Api-Key"])("keeps %s as this person's own when it's Only for me", async (header) => {

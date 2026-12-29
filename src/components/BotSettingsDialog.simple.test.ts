@@ -1576,20 +1576,19 @@ describe("the drill-in pages", () => {
     expect(rendered.html).toContain("MCP servers");
     expect(find(rendered, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(true);
     click(find(rendered, "aria-label", "Scout can use dodopayments-remote"));
-    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", {
+    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "botPatched", bot: savedBot }));
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", {
       method: "PATCH",
       body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: false } }),
     });
-
-    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "botPatched", bot: savedBot }));
     const narrowed = body("apps", savedBot);
     expect(find(narrowed, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(false);
     click(find(narrowed, "aria-label", "Scout can use dodopayments-remote"));
-    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", {
+    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledTimes(2));
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", {
       method: "PATCH",
       body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: true } }),
     });
-    await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledTimes(2));
   });
 
   it("keeps a selected-only server choice local to the new-bot draft", () => {

@@ -1470,6 +1470,37 @@ describe("Store", () => {
     expect(new Store(selection).bot(member.id)?.modelSelection.effort).toBe("high");
   });
 
+  it("saves a setup's server list and the picks beside it at once, and drops the picks of a bot it keeps none for", () => {
+    const store = new Store(selection);
+    const chief = store.createBot({ name: "Chief" });
+    store.patchBot(chief.id, { chiefOfStaff: true });
+    const kept = store.createBot({ name: "Ada" }), dropped = store.createBot({ name: "Bea" });
+    for (const bot of [kept, dropped]) store.patchBot(bot.id, { mcpOptIns: ["vinted"] });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    store.applyTeamSetup({ version: 1, requestId: "setup-servers", botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
+      requesterRevision: "fixture", newTeams: [], operations: [kept, dropped].map((bot) => ({ action: "update", botId: bot.id, fields: { mcpServers: ["linear"] } })) },
+    undefined, new Map([[kept.id, ["vinted"]]]));
+    expect(save).toHaveBeenCalledTimes(1);
+    const saved = new Store(selection);
+    expect(saved.bot(kept.id)).toMatchObject({ mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    expect(saved.bot(dropped.id)).toMatchObject({ mcpServers: ["linear"] });
+    expect(saved.bot(dropped.id)).not.toHaveProperty("mcpOptIns");
+  });
+
+  it("does not let the picks beside a list count once the list goes, unless the change names them", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined });
+    for (const saved of [store.bot(bot.id), new Store(selection).bot(bot.id)]) {
+      expect(saved?.mcpServers).toBeUndefined();
+      expect(saved?.mcpOptIns).toBeUndefined();
+    }
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(new Store(selection).bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
+  });
+
   it("completes every new bot's selection with the workspace defaults, whichever path creates it", () => {
     const store = new Store(selection, (chosen) => ({ ...chosen, effort: "medium" }));
     const defaulted = store.createBot();

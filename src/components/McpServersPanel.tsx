@@ -149,9 +149,9 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const [cardFailure, setCardFailure] = useState<{ id: HostedMcpAppId; message: string } | null>(null);
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [signInsLocked, setSignInsLocked] = useState<"keys" | "read" | null>(null);
   /** A server that was added but whose choice of bots did not finish: its Bots section opens for the person to finish it. */
   const [finishing, setFinishing] = useState<string | null>(null);
-  const [signInsLocked, setSignInsLocked] = useState<"keys" | "read" | null>(null);
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
