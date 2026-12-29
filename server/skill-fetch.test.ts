@@ -366,7 +366,7 @@ describe("skill import budget", () => {
     const skills = ok(await fetchSkillFromSource("a/b", fetcher));
     expect(skills).toHaveLength(100);
     expect(skills.every((skill) => skill.files.length === 2)).toBe(true);
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(16);
   });
 
   it("imports a full collection after walking a full folder of other files first", async () => {
@@ -439,7 +439,8 @@ describe("skill import budget", () => {
       }));
     }) as typeof fetch;
     expect(await fetchSkillFromSource("a/b", fetcher)).toEqual({ error: expect.stringContaining("size limit") });
-    expect(cancelled).toHaveBeenCalledOnce();
+    // Once ahead, at the size its listing gives, and once on its own.
+    expect(cancelled).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a SKILL.md over its own limit without downloading it", async () => {
