@@ -22,12 +22,12 @@ export function createComputerCallGate<T extends { threadId: string; generation:
   return computerCallGate;
 
   /** Waits here up to COMPUTER_CALL_WAIT_MS; a call that waited through a person's hold, or whose turn ended, is never performed. `since`, a `takeSequence`, is where a call that waited its turn counts takes from. */
-  async function computerCallGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number): Promise<ControlState> {
+  async function computerCallGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number, countTakes = false): Promise<ControlState> {
     const returned = yourComputerCallWaits(internalCapability);
-    try { return await waitAtGate(internalCapability, signal, call, since); } finally { returned(); }
+    try { return await waitAtGate(internalCapability, signal, call, since, countTakes); } finally { returned(); }
   }
 
-  async function waitAtGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number): Promise<ControlState> {
+  async function waitAtGate(internalCapability: T, signal?: AbortSignal, call?: ReturnType<typeof yourComputerCallFrom>, since?: number, countTakes = false): Promise<ControlState> {
     const { botId, threadId, generation } = internalCapability;
     const askedAt = Date.now();
     const deadline = askedAt + COMPUTER_CALL_WAIT_MS;
@@ -71,7 +71,7 @@ export function createComputerCallGate<T extends { threadId: string; generation:
           if (signal?.aborted || now > deadline || now - askedAt - startupMs > COMPUTER_CALL_ACT_WITHIN_MS) {
             return { held: true, helpOpen, blockedReason: computerGateAnswers.waited(owner) };
           }
-          return { held: false, helpOpen, ...(lazyClaim?.localVmStartup ? { takeSequence: tookFrom } : {}), ...(startupMs ? { startupMs } : {}) };
+          return { held: false, helpOpen, ...(countTakes || lazyClaim?.localVmStartup ? { takeSequence: tookFrom } : {}), ...(startupMs ? { startupMs } : {}) };
         }
       }
       if (Date.now() >= deadline || signal?.aborted || !internalCapabilityIsActive(internalCapability)) return held;

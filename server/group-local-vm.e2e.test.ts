@@ -1180,6 +1180,8 @@ describe("Group Local VM ownership on the real isolated server", () => {
     const c = computer(await dump());
     const body = await (await gate(c)).json();
     expect(body).toEqual({ held: false, helpOpen: false });
+    const counted = await fetch(`${c.env.OMB_CONTROL_URL}&takes=1`, { headers: { authorization: `Bearer ${c.env.OMB_CONTROL_TOKEN}` } });
+    expect(await counted.json()).toEqual({ held: false, helpOpen: false, takeSequence: expect.any(Number) });
     await stop(group.id); await idle(bots[0].id);
   });
 

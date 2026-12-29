@@ -127,7 +127,8 @@ export interface BridgeOptions {
   /** Tools the bridge lists beside the child's, which `relay` answers. */
   ownTools?: readonly Record<string, unknown>[];
   /** The child can die and come back behind this bridge (the app restarts the driver), so the agent's connection stays up:
-   * calls that were waiting are answered with `stopped`, and the next call starts a new child. */
+   * calls that were waiting are answered with `stopped` and never sent again, and the next call starts a new child. The
+   * gate is asked again once that child is up: a person may have taken the computer while it started. */
   respawn?: { stopped: string };
   /** The file of the child's last answers, which the agent gets at once while the child starts (mcp-list-front.ts). */
   listCache?: string;
@@ -249,6 +250,8 @@ export function createReplyQueue(
 }
 
 const OWN_ID = "omb-bridge-";
+/** Asks the gate for its `takeSequence`, which tells whether a person took the computer between two checks. */
+const COUNT_TAKES = { takes: "1" };
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -478,7 +481,8 @@ export function runMcpBridge(options: BridgeOptions): void {
   const ownNames = new Set((options.ownTools ?? []).map((tool) => tool.name));
   const send = async (line: string) => {
     const frame = line.includes('"tools/call"') ? relayableCall(line) : null;
-    if (respawn && !(frame && ownNames.has(frame.call.name)) && !(await childAlive())) {
+    // A gated call was checked with its helper up, so a helper that died since is not waited for here.
+    if (respawn && !(frame && ownNames.has(frame.call.name)) && !(client && frame ? !childGone : await childAlive())) {
       const request = noteRequest(line);
       if (request) answerStopped(request.id, request.method, request.params?._meta, respawn.stopped);
       waitingOnChild.clear();
@@ -507,12 +511,15 @@ export function runMcpBridge(options: BridgeOptions): void {
   };
   const check = async (frame: unknown): Promise<ControlState> => {
     if (!client) return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
-    const state = await client.state(true, options.gate?.describe?.(frame));
-    if (!discovery || !childGone || state.held) return state;
-    if (initializeParams === undefined || state.takeSequence === undefined || !(await startChild())) {
+    const state = await client.state(true, { ...options.gate?.describe?.(frame), ...(respawn && childGone ? COUNT_TAKES : {}) });
+    if (state.held || !childGone || ownNames.has((frame as { params?: { name?: string } }).params?.name ?? "")) return state;
+    if (state.takeSequence === undefined || (discovery && initializeParams === undefined)) {
       return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
     }
-    const current = await client.state(true);
+    if (!(await (discovery ? startChild() : childAlive()))) {
+      return { held: true, helpOpen: false, blockedReason: respawn?.stopped ?? CONTROL_UNCONFIRMED };
+    }
+    const current = await client.state(true, respawn ? COUNT_TAKES : undefined);
     if (current.held) return current;
     if (current.takeSequence !== state.takeSequence) return { held: true, helpOpen: false, blockedReason: CONTROL_HANDED_BACK };
     return state;

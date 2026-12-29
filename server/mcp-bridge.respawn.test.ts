@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,14 +8,30 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
+import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_UNCONFIRMED } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 
 const STOPPED = "Computer control stopped; try again in a few seconds.";
 const homes: string[] = [];
 const bridges: ChildProcessWithoutNullStreams[] = [];
+const gates: Server[] = [];
+
+/** A gate that answers each check in turn, then goes on with its last answer. */
+async function startGate(answers: Record<string, unknown>[]) {
+  const asked: string[] = [];
+  const gate = createServer((request, response) => {
+    asked.push(request.url ?? "");
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ held: false, helpOpen: false, ...answers[Math.min(asked.length, answers.length) - 1] }));
+  });
+  gates.push(gate);
+  await new Promise<void>((settle) => gate.listen(0, "127.0.0.1", settle));
+  return { asked, url: `http://127.0.0.1:${(gate.address() as AddressInfo).port}/control` };
+}
 
 afterEach(() => {
   for (const bridge of bridges.splice(0)) if (bridge.exitCode === null) bridge.kill("SIGKILL");
+  for (const gate of gates.splice(0)) gate.close();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
@@ -147,6 +163,28 @@ globalThis.setTimeout = (run, ms, ...rest) => {
     await new Promise((settle) => bridge.once("close", settle));
   }, 45_000);
 
+  it.each([
+    ["nobody took the computer", { takeSequence: 0 }, null],
+    ["a person holds it", { held: true, reason: "person" }, CONTROL_REFUSAL_PLAIN],
+    ["a person took it and handed it back", { takeSequence: 1 }, CONTROL_HANDED_BACK],
+    ["the gate cannot say", { held: true }, CONTROL_UNCONFIRMED],
+  ])("asks the gate again once a new helper is up: %s", async (_label, afterRestart, refusal) => {
+    const { log, entry } = bridgeHome(`
+  if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
+    const gate = await startGate([{}, { takeSequence: 0 }, afterRestart]);
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`));
+    const { bridge, call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "crash");
+    expect(JSON.stringify(await reply(2))).toContain(STOPPED);
+    call(3, "press");
+    const { result } = await reply(3);
+    expect(result.content[0].text).toBe(refusal ?? "ok");
+    expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(refusal ? ["call crash"] : ["call crash", "call press"]);
+    expect(gate.asked).toEqual(["/control", "/control?takes=1", "/control?takes=1"]);
+    expect(bridge.exitCode).toBeNull();
+  }, 30_000);
+
   it("without respawn the bridge still ends with its helper", async () => {
     const { entry, home } = bridgeHome(CRASHES);
     const body = readFileSync(entry, "utf8").replace(/ respawn: \{[^}]*\} /, " ");
@@ -168,33 +206,24 @@ describe("the local computer proxy", () => {
     ["a call the bridge relays itself", "win32", "click"],
   ])("keeps the agent's connection through a driver crash under %s and tells the bot in plain words", async (_label, platform, tool) => {
     const { helper } = bridgeHome(CRASHES);
-    const gate = createServer((_request, response) => {
-      response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ held: false, helpOpen: false }));
+    const gate = await startGate([{}, { takeSequence: 0 }]);
+    const { bridge, call, reply, initialize } = startBridge(resolve("server/local-computer-proxy.ts"), {
+      OMB_CUA_COMMAND: process.execPath,
+      OMB_CUA_ARGS: JSON.stringify([helper]),
+      OMB_CUA_PLATFORM: platform,
+      OMB_CONTROL_URL: gate.url,
+      OMB_CONTROL_TOKEN: "fixture-token",
+      OMB_COMPUTER_JOURNAL: "0",
     });
-    await new Promise<void>((settle) => gate.listen(0, "127.0.0.1", settle));
-    try {
-      const { port } = gate.address() as AddressInfo;
-      const { bridge, call, reply, initialize } = startBridge(resolve("server/local-computer-proxy.ts"), {
-        OMB_CUA_COMMAND: process.execPath,
-        OMB_CUA_ARGS: JSON.stringify([helper]),
-        OMB_CUA_PLATFORM: platform,
-        OMB_CONTROL_URL: `http://127.0.0.1:${port}/control`,
-        OMB_CONTROL_TOKEN: "fixture-token",
-        OMB_COMPUTER_JOURNAL: "0",
-      });
-      await initialize(1);
-      call(2, tool);
-      const stopped = await reply(2);
-      expect(stopped.result).toMatchObject({ isError: true, content: [{ type: "text", text: COMPUTER_HELPER_STOPPED }] });
-      expect(JSON.stringify(stopped)).not.toMatch(/transport closed/i);
-      call(3, "echo");
-      expect((await reply(3)).result.content[0].text).toBe("ok");
-      bridge.stdin.end();
-      await new Promise((settle) => bridge.once("close", settle));
-    } finally {
-      await new Promise((settle) => gate.close(settle));
-    }
+    await initialize(1);
+    call(2, tool);
+    const stopped = await reply(2);
+    expect(stopped.result).toMatchObject({ isError: true, content: [{ type: "text", text: COMPUTER_HELPER_STOPPED }] });
+    expect(JSON.stringify(stopped)).not.toMatch(/transport closed/i);
+    call(3, "echo");
+    expect((await reply(3)).result.content[0].text).toBe("ok");
+    bridge.stdin.end();
+    await new Promise((settle) => bridge.once("close", settle));
   }, 30_000);
 });
 
