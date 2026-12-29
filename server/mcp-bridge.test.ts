@@ -325,6 +325,33 @@ describe("createGateInterceptor", () => {
     }
   });
 
+  it("counts the time a call has left from its arrival, also while it queued behind another", async () => {
+    vi.useFakeTimers();
+    try {
+      const left: number[] = [];
+      const forwarded: string[] = [];
+      const refused: string[] = [];
+      const intercept = createGateInterceptor({
+        check: async (_frame, msLeft) => {
+          left.push(msLeft(free));
+          await new Promise((resolve) => setTimeout(resolve, 4_000));
+          left.push(msLeft(free));
+          return free;
+        },
+        forward: (line) => { forwarded.push(line); },
+        refuse: (line) => refused.push(line),
+      });
+      const both = Promise.all([intercept(frame("tools/call", 1)), intercept(frame("tools/call", 2))]);
+      await vi.advanceTimersByTimeAsync(8_000);
+      await both;
+      expect(left).toEqual([5_000, 1_000, 1_000, -3_000]);
+      expect(forwarded).toEqual([frame("tools/call", 1)]);
+      expect(refused.map((line) => JSON.parse(line).id)).toEqual([2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("checks the next call only once a relayed one has acted, so the agent's calls act in order", async () => {
     const order: string[] = [];
     let finishRelay!: () => void;
