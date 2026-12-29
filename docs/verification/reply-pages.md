@@ -3,7 +3,9 @@
 A page a bot makes with `show_html` sits in its reply: as wide as the reply, as tall as its content, on the chat's own
 ground with no card around it. `features.inlinePages` set to `false` puts new pages in a preview card instead (see
 [Feature switches](../feature-flags.md)). These always come in a card: a page in a room, one shown by work from outside
-(a webhook, the Bot API), one imported from another bot app, and one whose height follows its frame.
+(a webhook, the Bot API) and one imported from another bot app. A page whose height follows its frame would grow without
+end in the reply, so the bot is told why it was not shown; a version no bot is there to be told about, such as a live
+folder's reload, goes into a card.
 
 ## Renderer, end to end
 
