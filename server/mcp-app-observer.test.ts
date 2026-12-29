@@ -336,4 +336,3 @@ describe("OMB's own client and the UI extension", () => {
     }
   });
 });
-

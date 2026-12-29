@@ -61,9 +61,10 @@ export function createResumeCheck(deps: ResumeCheckDeps) {
     if (!bot || !task || bot.modelSelection.instanceId !== instance.instanceId) return false;
     const { model, effort } = bot.modelSelection;
     const { context, replayable, record, selection } = replayInputs(bot, threadId, sinceFreshStart(deps.store.activePath(threadId)), input.excludedIds);
+    const strictResume = deps.strictResume(instance.instanceId);
     const plan = resumePlan({ task, instanceId: instance.instanceId, driverKind: instance.driverKind, model,
       codexRoute: instance.driverKind === "codex" ? deps.codexRoute?.(instance.instanceId) : undefined,
-      strictResume: deps.strictResume(instance.instanceId), compacted: selection.compacted, recordId: record?.id,
+      strictResume, refreshesPrompt: strictResume && instance.driverKind === "claudeAgent", compacted: selection.compacted, recordId: record?.id,
       folderChanged: deps.folderToFollow(bot, threadId, task, instance.driverKind) !== undefined, contextOrder: context.map((m) => m.id), replayable,
       externalMarker: deps.externalMarker(task.lastInstanceId), coordinationResumed: false, effort });
     return plan.cursor === session && plan.resumes(sessionConfigFor(bot, instance.driverKind, model, effort)(bot.soul));

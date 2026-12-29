@@ -15,4 +15,3 @@ it("keeps the spacing between paragraphs inside a blockquote", () => {
   expect(quote.querySelectorAll(":scope > p")).toHaveLength(2);
   expect(quote.className).toContain("[&>:where(:not(:first-child))]:mt-2");
 });
-

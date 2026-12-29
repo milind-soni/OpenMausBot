@@ -17,4 +17,3 @@ it("puts the ellipsis on the value text itself, so it also shows in Firefox, and
   const html = renderToStaticMarkup(createElement(NavRow, { title: "Apps it can use", value: "google-calendar, gmail, notion, slack, linear, github", onClick: () => {} }));
   expect(html).toMatch(/<span class="truncate" title="google-calendar, gmail, notion, slack, linear, github">google-calendar, gmail, notion, slack, linear, github<\/span>/);
 });
-

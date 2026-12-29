@@ -24,4 +24,3 @@ it("answers an empty list for nothing chosen", () => {
   expect(skillFilesOf(undefined)).toEqual([]);
   expect(skillFilesOf([])).toEqual([]);
 });
-

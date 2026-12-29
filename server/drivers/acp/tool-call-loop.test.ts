@@ -253,4 +253,3 @@ describe("toolCallLoopSteerFailure with an open approval", () => {
     expect(await toolCallLoopSteerFailure(steering, () => false)).toBe(unrelated);
   });
 });
-
