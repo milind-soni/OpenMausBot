@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { inflateSync } from "node:zlib";
@@ -294,11 +294,11 @@ try {
   const { refusalFor } = await import("../server/browser/egress/policy.ts");
   const rules = { host: "desktop", ownPort: () => false, botPort: async () => false, localNetwork: true, allowed: () => false };
   gate = await openGate({ decide: (target, addresses) => refusalFor(target, addresses, rules) });
-  for (const name of ["alpha", "beta"]) {
+  const openPage = async (label, chrome, launcher) => {
     const integration = agentBrowserIntegration({ binaryPath: status.binaryPath,
-      session: `omb-${name[0]}-${randomBytes(4).toString("hex")}`,
-      encryptionKey: randomBytes(32).toString("hex"), persistent: false, env, egressPort: gate.port });
-    assert.equal(resolve(integration.env.AGENT_BROWSER_EXECUTABLE_PATH ?? ""), resolve(paths.chrome), "MCP did not receive bundled Chromium");
+      session: `omb-${label}-${randomBytes(4).toString("hex")}`,
+      encryptionKey: randomBytes(32).toString("hex"), persistent: false, env, egressPort: gate.port, launcher });
+    assert.equal(resolve(integration.env.AGENT_BROWSER_EXECUTABLE_PATH ?? ""), resolve(chrome), "MCP did not receive the browser under test");
     assert.equal(integration.env.AGENT_BROWSER_RESTORE_SAVE, "never");
     // Use the production preparation path. Guest preparation creates only
     // managed config; it must not prewarm a daemon and mask cold-start bugs.
@@ -312,8 +312,10 @@ try {
     const inventory = await client.request("tools/list");
     assert(inventory.tools.some((tool) => tool.name === "agent_browser_open"), "Browser tools missing from MCP core profile");
     await client.tool("agent_browser_open", { url });
-  }
-  const [alpha, beta] = clients;
+    return client;
+  };
+  const alpha = await openPage("a", paths.chrome);
+  const beta = await openPage("b", paths.chrome);
   assert.equal((await alpha.tool("agent_browser_get_title")).data.title, title);
   await alpha.tool("agent_browser_fill", { selector: "#message", text: "Bundled browser works" });
   await alpha.tool("agent_browser_click", { selector: "#submit" });
@@ -368,7 +370,32 @@ try {
   assert(image?.data, "MCP did not return the screenshot image to the agent");
   const screenshotInfo = pngInfo(await readFile(screenshotPath));
   assert.deepEqual(pngInfo(Buffer.from(image.data, "base64")), screenshotInfo, "MCP image differs from screenshot file");
-  report = { ok: true, target, engineMode: values["engine-candidate"] ? "vendor-candidate" : "packaged", engineVersion, chromeVersion, checks: ["fresh-home auto-discovery", "real MCP cold-start navigation", "title", "input and click", "loopback relay reads, ref box and screenshot", "same-MCP close and reopen", "PNG screenshot after restart", "two-bot cookie and localStorage isolation"], screenshot: screenshotInfo };
+  const launchers = [];
+  if (values["engine-candidate"]) {
+    // On Windows the app never names Chrome to the engine but a launcher of its own: a small program, or a batch file
+    // where none can be built. An engine that starts Chrome itself and neither of these opens no page for any bot.
+    const { ChromeLauncher } = await import("../server/browser/chrome/launcher.ts");
+    const { chromeHost, installedGoogleChrome } = await import("../server/browser/chrome/resolve.ts");
+    const installed = installedGoogleChrome(chromeHost({ dataDir: env.OMB_DATA_DIR, env }));
+    assert(installed, "Checking the app's own launcher needs Google Chrome on this machine");
+    for (const { label, file, options } of [
+      { label: "exe", file: /^chrome-launcher-[0-9a-f]{12}\.exe$/, options: {} },
+      { label: "cmd", file: /^chrome-launcher\.cmd$/, options: { buildLauncher: async () => { throw new Error("this check wants the batch file"); } } },
+    ]) {
+      phase = `launcher (${label})`;
+      const launcher = new ChromeLauncher({ dataDir: join(fixture, `launcher-${label}`), env: { ...env, OMB_CHROME_PATH: installed },
+        log: (line) => console.error(`[browser-smoke] ${line}`), ...options });
+      await launcher.prepare();
+      assert.match(basename(launcher.path), file);
+      const client = await openPage(label, launcher.path, launcher.env());
+      assert.equal((await client.tool("agent_browser_get_title")).data.title, title);
+      await client.tool("agent_browser_fill", { selector: "#message", text: `Started by ${label}` });
+      await client.tool("agent_browser_click", { selector: "#submit" });
+      assert.equal((await client.tool("agent_browser_get_text", { selector: "#result" })).data.text, `Started by ${label}`);
+      launchers.push(basename(launcher.path));
+    }
+  }
+  report = { ok: true, target, engineMode: values["engine-candidate"] ? "vendor-candidate" : "packaged", engineVersion, chromeVersion, checks: ["fresh-home auto-discovery", "real MCP cold-start navigation", "title", "input and click", "loopback relay reads, ref box and screenshot", "same-MCP close and reopen", "PNG screenshot after restart", "two-bot cookie and localStorage isolation", ...launchers.map((file) => `a page opened through ${file}`)], screenshot: screenshotInfo };
 } catch (error) {
   failure = error;
   try { await failureDiagnostics(); } catch (diagnosticError) {

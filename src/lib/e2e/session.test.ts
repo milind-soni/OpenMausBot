@@ -20,7 +20,7 @@ interface Ready {
   direct: string;
   relayTransport: string;
   wrongKey: string;
-  removed: string;
+  relayRemoved: string;
   k: string;
   deviceToken: string;
   pairingToken: string;
@@ -309,7 +309,7 @@ describe("dialRelay: the browser phone through a relay node", () => {
 
   it("reads a GoAway(3) that comes with message 2 before the 4001 behind it, and says the device was removed", async () => {
     const { node, options } = await admittingNode();
-    node.computer = ready.removed;
+    node.computer = ready.relayRemoved;
     const release = holdCheckUntilClose();
     try {
       await expect(dialRelay({ ...options, urls: [node.url] })).rejects.toMatchObject({ code: 4001, removed: true });
@@ -320,7 +320,7 @@ describe("dialRelay: the browser phone through a relay node", () => {
 
   it("says the device was removed when the 4001 comes after the session started", async () => {
     const { node, options } = await admittingNode();
-    node.computer = ready.removed;
+    node.computer = ready.relayRemoved;
     let passClose!: () => void;
     node.holdClose = new Promise((resolve) => (passClose = resolve));
     const session = await dialRelay({ ...options, urls: [node.url] });

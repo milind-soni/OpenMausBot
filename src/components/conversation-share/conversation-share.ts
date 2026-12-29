@@ -7,6 +7,8 @@ import { api, type Bot, type Task } from "@/state/store";
 
 export interface ConversationTarget { botId: string; threadId: string }
 export type ConversationDialog =
+  | { kind: "result"; messageId: string; text: string; botId?: never }
+  | (ConversationTarget & { kind: "phone" })
   | (ConversationTarget & { kind: "team" | "person" })
   | (ConversationTarget & { kind: "memory"; messageId: string; text: string });
 

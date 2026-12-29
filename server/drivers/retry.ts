@@ -274,6 +274,22 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
   return Math.round(base - jitter + random() * jitter * 2);
 }
 
+/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds a turn's waiting to two minutes. */
+export const RETRY_AFTER_MAX_MS = 60_000;
+
+/** The wait a 429 or 503 asks for: `retry-after-ms` (OpenAI and Azure OpenAI send it) before RFC 9110 `Retry-After`,
+ * which is delay-seconds or an HTTP date. Every HTTP-date format starts with the day's name; Date.parse alone also reads
+ * "-2030" as a year. */
+export function providerRetryDelay(status: number, headers: Headers, now = Date.now()): number | undefined {
+  if (status !== 429 && status !== 503) return undefined;
+  const millis = headers.get("retry-after-ms")?.trim();
+  const seconds = headers.get("retry-after")?.trim();
+  const asked = millis && /^\d+(?:\.\d+)?$/.test(millis) ? Number(millis)
+    : seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1_000
+      : seconds && /^[A-Za-z]/.test(seconds) ? Date.parse(seconds) - now : NaN;
+  return Number.isFinite(asked) && asked >= 0 ? Math.min(Math.ceil(asked), RETRY_AFTER_MAX_MS) : undefined;
+}
+
 /** An interrupt during the wait resolves "cancelled" at once, so no relaunch outlives the user's stop. */
 export interface BackoffWait {
   promise: Promise<"elapsed" | "cancelled">;

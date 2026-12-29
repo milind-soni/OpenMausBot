@@ -72,7 +72,12 @@ export function outboundFrame(body: unknown) {
   const name = rpc?.method === "tools/call" && typeof rpcParams?.name === "string" ? rpcParams.name : undefined;
   const outboundCalls = name === undefined ? [] : heldCallsIn(name, rpcParams?.arguments);
   const connectorCalls = name === undefined ? [] : connectorCallsIn(name, rpcParams?.arguments);
-  return { rpc, outboundCalls, connectorCalls, name };
+  const fishSpeech = "FISH_AUDIO_SYNTHESIZE_SPEECH";
+  const batchRefusal = connectorCalls.some((call) => call.slug === fishSpeech)
+    && connectorCalls.some((call) => call.slug !== fishSpeech)
+    ? "Run Fish Audio speech separately from other tools so files are saved under the right app. No calls were sent."
+    : undefined;
+  return { rpc, outboundCalls, connectorCalls, name, batchRefusal };
 }
 
 /** A durable permission covers one exact tool. A proxy, a send, an upload or a batch that mixes tools still needs its own

@@ -28,7 +28,7 @@ const FIELDS = [
   "url", "baseUrl", "customUrl", "model", "headers", "providerKeys", "everyClaudeBot", "enabled", "bank", "replaceMemory",
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
-  "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
+  "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "automationCanvas", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
   "roomMemoryCapture", "skillAuthoring", "skillReview", "skillReviewSteps", "shareLearnedSkills", "autoRecall", "eventLogRetentionDays", "eventLogMaxBytes", "maxConcurrentPerBot",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
   "callPauseMs", "everyReply", "fishModel", "hearWith", "hearLanguage", "customEndpoint", "azureEndpoint",

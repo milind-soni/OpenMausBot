@@ -55,7 +55,7 @@ export interface ConversationShareDeps {
   /** The conversation now runs in another audience: its next turn opens a new engine session with the whole history. */
   audienceChanged(botId: string, threadId: string): void;
   /** Each person's copy of the bot goes out again. */
-  changed(botId: string): void;
+  changed(botId: string, threadId: string): void;
   inbox(): Pick<PersonInbox, "keepOne">;
   /** Whether this person has the conversation open in a window now (host/team-presence-host.ts). */
   looking(email: string, threadId: string): boolean;
@@ -128,7 +128,7 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
       const to = recipient ? personKey({ id: "", email: recipient.email }) : "team";
       const saved = deps.shares.share(threadId, me.person, to);
       deps.audienceChanged(bot.id, threadId);
-      deps.changed(bot.id);
+      deps.changed(bot.id, threadId);
       if (recipient) tell(to, bot, threadId, "server.share.withYouTitle", "server.share.withYou", { name: deps.nameOf(me.email), title: task.title || bot.name, bot: bot.name }, { name: deps.nameOf(me.email), email: me.email }, "shared");
       return json(res, 200, { shared: sharedAs(saved) });
     }

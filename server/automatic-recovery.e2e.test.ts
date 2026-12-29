@@ -514,3 +514,19 @@ it("moves an OpenCode bot whose refused turn had already run a tool to its own b
       evidence.push({ messages: await messages() });
     });
 }, 90_000);
+
+it("reaches the second provider when the first backup is signed out and removed from the eligible list", async () => {
+  await withRecoveryFixture({ enabled: false, backupFails: true, codexBackup: true }, async ({ api, control, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Two backups");
+    const threadId = bot.activeTaskId;
+    const healthy = { instanceId: "codex", model: "gpt-fake-default" };
+    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [backup, healthy] });
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "TWO_BACKUPS_9T");
+    const wait = await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
+    expect(backupPrompts()).toHaveLength(1);
+    expect(wait.status).toBe("settled");
+    const { messages } = await api("GET", `/api/threads/${threadId}/messages?limit=100`);
+    expect(messages.filter((message: any) => message.role === "user" && message.text === "TWO_BACKUPS_9T")).toHaveLength(1);
+    expect(messages.filter((message: any) => message.tool?.name?.startsWith("recovery:"))).toHaveLength(2);
+  });
+}, 90_000);

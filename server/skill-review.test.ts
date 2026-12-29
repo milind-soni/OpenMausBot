@@ -613,4 +613,26 @@ describe("the scheduler", () => {
     expect(await noEngine.review.run(BOT.id, "gone")).toMatchObject({ state: "skipped" });
     expect(noEngine.review.status(BOT.id, "gone").steps).toBe(0);
   });
+
+  it("never reads or applies a room's turns when the room is narrower than the bot's audience", async () => {
+    const { review, state } = harness({
+      transcript: () => ({ messages: [say("user", "the reorg list is in the room"), say("bot", "Noted.", "t1")], room: true }),
+      roomFeeds: () => false,
+    });
+    review.noteTurn(BOT.id, "thread-room", 3, "tool-recovery");
+    expect(await review.run(BOT.id, "thread-room")).toMatchObject({ state: "skipped" });
+    expect(state.prompts).toEqual([]);
+    expect(state.applied).toEqual([]);
+    expect(review.status(BOT.id, "thread-room")).toMatchObject({ steps: 0, reviewing: false, waiting: false });
+  });
+
+  it("reviews a room whose audience reaches everyone who sees the bot", async () => {
+    const { review, state } = harness({
+      transcript: () => ({ messages: [say("user", "make me a chart"), say("bot", "Here it is", "t1")], room: true }),
+      roomFeeds: () => true,
+    });
+    review.noteTurn(BOT.id, "thread-room", 3, "tool-recovery");
+    expect(await review.run(BOT.id, "thread-room")).toMatchObject({ state: "applied", applied: ["chart-making"] });
+    expect(state.prompts).toHaveLength(1);
+  });
 });

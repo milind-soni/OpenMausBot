@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?, routineReports?}`. The
+   botChannels?, mutedBots?, routineReports?, reportsWithoutChat?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -112,9 +112,11 @@ person.
 
 ## What a push contains
 
-Never message text: the only free words it can carry are a line you wrote
-yourself for a routine (see below). The control plane's schema refuses any field that could
-carry it (`400 invalid_request`, not silently dropped).
+Never message text: the only free words an alert can carry are a line you wrote
+yourself for a routine, and a Live Activity can carry the short choices of the
+card a bot waits on, never its question (both below). The control plane's schema
+refuses any field that could carry more (`400 invalid_request`, not silently
+dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
@@ -162,6 +164,40 @@ control plane refuses `alert` on anything else. A phone that registers its
 status words (`statuses`) gets the activity in its content state version 1
 (`status`, `ask`, `waiting`, `version`); a phone that does not gets the
 earlier shape with `headline`, which the phone app also draws.
+
+A bot needs the person, and gets its activity started, whenever its
+conversation waits on them: an approval or question card, a sign-in, a
+password, an app to connect, or a question it rests on. Of several it shows the
+newest that the inbox lists under Needs you. A phone that also
+registers `answers: true` gets the waiting card's own choices on a pushed ask:
+the server sends `request` (`threadId`, `requestId`, `permission`) and
+`answers` (up to three option labels of at most 60 characters, each with
+`refusal`), and the control plane turns each into a button whose target is
+`{"answer": requestId, "t": threadId, "choice": label, "p": 0 | 1}`. That
+target is not a URL: only the activity's own button hands it to the app, which
+answers only a card it holds live under those ids. The question itself and any
+other message text are never sent. A card with a longer option, or a skill
+request, carries no choices and is answered in the chat; so is one whose
+choices would make the push larger than the 4 KB Apple takes, where the control
+plane leaves them out. A control plane or an
+Admin from before this refuses the two fields with `400`; the server then sends
+the same ask without them.
+
+An iPhone keeps one Live Activity: iOS wraps a lone activity around the
+camera and sets a second one apart from it. The server pushes to that one
+activity whichever bot it was started for, showing the bot that most needs the
+person in the phone app's own order: a card the island can answer, then any
+other wait, newest ask first, then a bot working, longest first. When the bot
+it shows stops needing the person and another still does, the activity moves to
+that bot; it ends only when no bot is left to show. `waiting` counts the bots
+this phone may see that wait on the person, and a change of the count alone is
+sent too, at the lower priority. The server starts an activity by push only
+while the phone has registered none, and only for a new ask. The phone then has
+a minute to register that activity before another start may go out, and what
+changed meanwhile goes to it as an update. A push that did not reach the phone
+is tried again at the next change, and an activity's token is kept until its
+end was taken. A phone that still lists an activity per bot has the others
+ended. Android keeps its ongoing notification per bot.
 
 ## No duplicates with local notifications
 
@@ -439,6 +475,11 @@ start themselves, in the chat the bot rang from.
   on, so older phones are unchanged. The answer's `device` always lists
   `routineReports` on a computer that takes the field, and the phone sends it
   only to a computer that answers with it.
+- When chat replies are muted (`done` absent), scheduled reports stay silent
+  unless the person explicitly opts in. A phone may send `reportsWithoutChat: true`
+  only when the device readback lists that field. Never derive it from a saved
+  or default `routineReports: true`. Bot mutes and `routineReports: false`
+  still take precedence. Omitting the opt-in on registration clears it.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 

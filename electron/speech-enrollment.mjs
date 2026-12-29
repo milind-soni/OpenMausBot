@@ -22,7 +22,8 @@ export function cloudSpeechSession(auth) {
 
 export function createMacEnrollment({ dir, encryption, prompt }) {
   const pending = new Set();
-  return async function enrolledMac(server, call, fetch) {
+  return async function enrolledMac(origin, call, fetch, desktop) {
+    const server = desktop ?? origin;
     const { signal } = call;
     function check() {
       signal.throwIfAborted();
@@ -30,7 +31,7 @@ export function createMacEnrollment({ dir, encryption, prompt }) {
     }
     async function request(path, data) {
       check();
-      const response = await fetch(server + path, {
+      const response = await fetch(origin + path, {
         method: data ? "POST" : "GET", signal, cache: "no-store", redirect: "error",
         ...(data && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
       });
@@ -55,7 +56,9 @@ export function createMacEnrollment({ dir, encryption, prompt }) {
       return { email: auth.email, id: auth.id, teamId: auth.team?.id, portal: auth.hosted === true };
     }
 
-    requireTrust(server.startsWith("https://") && new URL(server).origin === server && await encryption.available());
+    requireTrust(desktop === undefined ? origin.startsWith("https://") && new URL(origin).origin === origin :
+      /^desktop:[a-f0-9]{32}$/.test(desktop) && /^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
+    requireTrust(await encryption.available());
     const { email, id, teamId, portal, personal } = await session();
     const scope = createHash("sha256").update(JSON.stringify(personal ? ["personal", server, email] : portal ? ["portal", server, email] : teamId ? [server, email, teamId] : [server, email])).digest("hex");
     requireTrust(!pending.has(scope));
@@ -79,8 +82,8 @@ export function createMacEnrollment({ dir, encryption, prompt }) {
       const { publicKey, privateKey } = generateKeyPairSync("ed25519");
       const device = randomUUID();
       const mac = { session: id, device, publicKey: publicKey.export({ type: "spki", format: "der" }).toString("base64") };
-      const { server: origin, match } = await request("/api/speech/devices/begin", mac);
-      requireTrust(origin === server && typeof match === "string" && /^\d{6}$/.test(match));
+      const { server: approvedHost, match } = await request("/api/speech/devices/begin", mac);
+      requireTrust(approvedHost === server && typeof match === "string" && /^\d{6}$/.test(match));
       const proof = await prompt({ server, match, signal });
       requireTrust(typeof proof === "string" && /^\d{8}$/.test(proof));
       const current = await session();

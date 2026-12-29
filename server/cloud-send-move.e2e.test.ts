@@ -14,6 +14,7 @@ import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 // Obvious fakes only.
@@ -91,6 +92,7 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await history(side, bot.threadId)).stored;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await history(side, bot.threadId)).stored >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await history(side, bot.threadId)).rows.slice(before))).toEqual([]);
 }
 const newBot = async (name: string) => (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as { id: string; threadId: string };
 

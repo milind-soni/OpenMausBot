@@ -443,6 +443,21 @@ server's row in Settings says who it is off for, and it is tried again on its
 own every half hour (one that started is checked again every six hours). The
 checks are kept in `<data>/mcp-health.json`.
 
+A URL server whose address takes no connection (refused, no such host, or no
+answer) is left out too, so messages don't wait about 20 seconds for it. MausBot
+finds out with its own connection, tried twice over about three seconds when it
+starts, when the server is added or changed, and when a bot's AI reports that it
+did not connect or you stop a reply. Only a TCP connection is opened: no request
+or key goes out. Each message tries the address again for up to 0.3 seconds, so
+the server is back in the next message after it answers. You hear about it once,
+in one line for all such servers, and the bot knows the tool can't be reached. A
+server that accepts the connection stays in, however slow it is. This is only
+for bots on Codex, Pi and API models, whose URL servers MausBot connects to
+itself. Bots on Claude and other AIs keep the server as before, since their AI may
+have its own way there. So do bots that run boxed, or whose AI has an HTTP proxy
+set or runs that server from its own settings, and servers each person connects
+themselves on a team.
+
 ### Servers with hundreds of tools
 
 Some servers offer more tools than a model can usefully read at once: Whop's

@@ -6,6 +6,7 @@ import {
   stripCredentialEnv, stripWorkspaceCredentialEnv,
 } from "./config.ts";
 import { createLineSplitter } from "./mcp-bridge.ts";
+import { directStart } from "./mcp-inline-start.ts";
 import { mcpCommandEnvironment } from "./mcp-environment.ts";
 import { UI_EXTENSION, withUiExtension } from "./mcp-app-observer.ts";
 import { MAX_REMOTE_MCP_BYTES, McpHttpError, McpRpcError, REMOTE_MCP_STARTUP_MS, RemoteMcpClient } from "./mcp-http.ts";
@@ -294,11 +295,12 @@ function probeStdioMcpServer(
 
     let child: ReturnType<typeof spawnCli>;
     try {
-      child = spawnCli(server.command, server.args, {
+      const start = directStart(server);
+      child = spawnCli(start.command, start.args, {
         ...(options.asBot ? (options.asBot.cwd ? { cwd: options.asBot.cwd } : {}) : { cwd: process.cwd() }),
-        env: probeEnvironment(server),
+        env: probeEnvironment(start),
         stdio: ["pipe", "pipe", "pipe"],
-        ...(options.asBot ? { box: { ...(options.asBot.id ? { botId: options.asBot.id } : {}), allowEnv: Object.keys(server.env), configured: true } } : {}),
+        ...(options.asBot ? { box: { ...(options.asBot.id ? { botId: options.asBot.id } : {}), allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) } } : {}),
       });
     } catch {
       resolve({ ok: false, error: publicProbeError("spawn") });

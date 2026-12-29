@@ -1,12 +1,14 @@
 // The Electron entry scripts/bench-launch.mjs stages beside a copy of electron/: it points the app at the bench's own
 // temporary folders, refuses anything that would reach outside them (the network, the keychain, link and login-item
-// registration, global shortcuts), stamps each launch phase on one clock, then loads the app's real main module.
+// registration, global shortcuts, `open`), stamps each launch phase on one clock, then loads the app's real main module.
 import { app, globalShortcut, safeStorage, session, utilityProcess } from "electron";
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { useWindow } from "./bench-launch-session.mjs";
 
 const config = JSON.parse(process.env.OMB_BENCH_LAUNCH ?? "null");
 if (!config) { console.error("bench-launch-entry runs only under scripts/bench-launch.mjs"); app.exit(64); await new Promise(() => {}); }
@@ -49,6 +51,8 @@ refuse(app, "setAsDefaultProtocolClient", true);
 refuse(app, "setLoginItemSettings", undefined);
 refuse(globalShortcut, "register", false);
 refuse(globalShortcut, "registerAll", undefined);
+const behind = config.behind && process.platform === "darwin";
+if (behind) { app.setActivationPolicy("accessory"); refuse(app, "focus", undefined); }
 
 // Synchronous file calls and child processes started on the main thread, by name.
 const sync = { calls: 0, ms: 0, byName: {} };
@@ -69,8 +73,10 @@ const command = (args) => [args[0], ...(Array.isArray(args[1]) ? args[1].slice(0
 for (const name of ["spawn", "execFile", "exec", "fork", "spawnSync", "execFileSync", "execSync"]) {
   const original = childProcess[name];
   childProcess[name] = function (...args) {
-    const at = now();
-    try { return original.apply(this, args); } finally { spawns.push({ fn: name, command: command(args), t: at, ms: name.endsWith("Sync") ? now() - at : undefined }); }
+    const at = now(), asked = command(args);
+    // On macOS a program that `open` starts gets this environment and outlives the bench.
+    if (path.basename(String(args[0])) === "open") { refused.open = (refused.open ?? 0) + 1; args[0] = "/usr/bin/false"; }
+    try { return original.apply(this, args); } finally { spawns.push({ fn: name, command: asked, t: at, ms: name.endsWith("Sync") ? now() - at : undefined }); }
   };
 }
 syncBuiltinESMExports();
@@ -103,7 +109,7 @@ utilityProcess.fork = function (entry, ...rest) {
 
 const COLLECT = (target) => `(() => {
   if (window.__ombLaunch) return;
-  const L = window.__ombLaunch = { seen: {}, painted: {}, longtasks: [], paints: {} };
+  const L = window.__ombLaunch = { seen: {}, painted: {}, longtasks: [], paints: {}, resources: [] };
   const abs = () => performance.timeOrigin + performance.now();
   const checks = {
     root: () => (document.getElementById("root")?.childElementCount ?? 0) > 0,
@@ -123,16 +129,17 @@ const COLLECT = (target) => `(() => {
   check();
   try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) L.longtasks.push([entry.startTime, entry.duration]); }).observe({ type: "longtask", buffered: true }); } catch {}
   try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) L.paints[entry.name] = entry.startTime; }).observe({ type: "paint", buffered: true }); } catch {}
+  try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) L.resources.push({ url: entry.name.replace(location.origin, ""), kind: entry.initiatorType, start: entry.startTime, end: entry.responseEnd, wait: entry.responseStart - entry.requestStart, transfer: entry.transferSize, encoded: entry.encodedBodySize, decoded: entry.decodedBodySize }); }).observe({ type: "resource", buffered: true }); } catch {}
 })()`;
 const REPORT = `(() => {
-  const L = window.__ombLaunch ?? { seen: {}, painted: {}, longtasks: [], paints: {} };
+  const L = window.__ombLaunch ?? { seen: {}, painted: {}, longtasks: [], paints: {}, resources: [] };
   const nav = performance.getEntriesByType("navigation")[0];
   return {
     timeOrigin: performance.timeOrigin, now: performance.now(), seen: L.seen, painted: L.painted, longtasks: L.longtasks, paints: L.paints,
     visibility: document.visibilityState, rows: document.querySelectorAll("[data-sidebar-bot-row]").length, messages: document.querySelectorAll("[data-mid]").length,
     title: document.title, text: (document.body?.innerText ?? "").slice(0, 400),
     nav: nav ? { responseStart: nav.responseStart, responseEnd: nav.responseEnd, domInteractive: nav.domInteractive, dcl: nav.domContentLoadedEventEnd, load: nav.loadEventEnd, bytes: nav.transferSize } : null,
-    resources: performance.getEntriesByType("resource").map((entry) => ({ url: entry.name.replace(location.origin, ""), kind: entry.initiatorType, start: entry.startTime, end: entry.responseEnd, wait: entry.responseStart - entry.requestStart, transfer: entry.transferSize, encoded: entry.encodedBodySize, decoded: entry.decodedBodySize })),
+    resources: L.resources,
   };
 })()`;
 
@@ -143,8 +150,9 @@ app.on("browser-window-created", (_event, win) => {
   const id = (windows += 1);
   mark("window-created", { id });
   win.once("ready-to-show", () => mark("window-ready-to-show", { id }));
+  if (behind) { win.setAlwaysOnTop(true, "normal", -1); for (const name of ["focus", "moveTop"]) refuse(win, name, undefined); }
   for (const name of ["show", "showInactive"]) {
-    const original = win[name];
+    const original = behind ? win.showInactive : win[name];
     win[name] = function (...args) { mark("window-show", { id }); if (win.webContents === main) snapshot("mainShown"); return original.apply(this, args); };
   }
 });
@@ -189,6 +197,7 @@ async function finish() {
     const lastLong = page.longtasks.reduce((latest, [start, duration]) => Math.max(latest, start + duration), 0);
     if (page.now - Math.max(lastLong, page.seen[want] - page.timeOrigin) >= (config.quietMs ?? 1500)) break;
   }
+  const timedOut = Date.now() >= deadline;
   const steps = [];
   if (config.prime && main && !main.isDestroyed()) {
     steps.push(await main.executeJavaScript(`(async () => {
@@ -206,11 +215,19 @@ async function finish() {
   if (config.screenshot && main && !main.isDestroyed()) {
     try { fs.writeFileSync(config.screenshot, (await main.capturePage()).toPNG()); } catch (error) { steps.push({ screenshot: String(error) }); }
   }
+  let session;
+  if (config.session && !timedOut) {
+    if (config.session.pictures) fs.mkdirSync(config.session.pictures, { recursive: true });
+    session = await useWindow(main, config.session);
+    // The browser lists a request when it has ended, so one that was still open at rest stands in the later list only.
+    const later = await main.executeJavaScript(REPORT).catch(() => page);
+    page.resources = later.resources.filter((entry) => entry.start <= page.now);
+  }
   let metrics = [];
   try { metrics = app.getAppMetrics().map((entry) => ({ type: entry.type, name: entry.name ?? entry.serviceName, rssMb: Math.round((entry.memory?.workingSetSize ?? 0) / 1024) })); } catch {}
   fs.writeFileSync(config.out, JSON.stringify({
-    processStart: process.getCreationTime(), marks, sync, syncAt, spawns, refused, egress, page, steps, metrics, derived,
-    timedOut: Date.now() >= deadline, versions: { electron: process.versions.electron, node: process.versions.node, app: app.getVersion() },
+    processStart: process.getCreationTime(), quitAt: Date.now(), session, marks, sync, syncAt, spawns, refused, egress, page, steps, metrics, derived,
+    timedOut, versions: { electron: process.versions.electron, node: process.versions.node, app: app.getVersion() },
   }));
   const hardStop = setTimeout(() => app.exit(0), 10_000);
   hardStop.unref();

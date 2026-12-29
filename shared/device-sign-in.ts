@@ -1,13 +1,14 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
 // the machine running OpenMausBot (`codex login --device-auth`, `grok login
 // --device-auth`, `kimi login`, `mcode login`, `copilot login`),
-// or, for a sign-in that shows no code (Grok Build's SDK login), the one link
-// that finishes it. The server reads the page and
+// or, for a sign-in that shows no code, the one link that finishes it (Grok
+// Build's SDK login) or whose page ends on something to paste back into the app
+// (`devin auth login`). The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "minimax" | "copilot" | "grokBuild";
+export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "minimax" | "copilot" | "grokBuild" | "devin";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -37,8 +38,10 @@ const RULES: Record<DeviceSignInProvider, {
   code: RegExp | null;
   /** The words a CLI prints before the page or the code on the same line. */
   label?: RegExp;
-  /** One line that holds both, the page as its first group and the code as its second. */
+  /** One line that holds the page as its first group, and the code as its second where there is one. */
   line?: RegExp;
+  /** The page ends on something the person pastes back into the app. */
+  pastedBack?: true;
 }> = {
   codex: {
     page: (value) => (/^https:\/\/auth\.openai\.com\/codex\/device\/?$/.test(value) ? CODEX_PAGE : null),
@@ -85,8 +88,8 @@ const RULES: Record<DeviceSignInProvider, {
     label: /^(?:open|code):\s+/i,
   },
   copilot: {
-    // github.com, or a GitHub Enterprise Cloud address with its own sign-in (<name>.ghe.com, picked with GH_HOST).
-    // Copilot CLI 1.0.129 prints "To authenticate, visit <page> and enter code <code>".
+    // github.com, or a GitHub Enterprise Cloud address with its own sign-in (<name>.ghe.com, picked with GH_HOST). The
+    // engine process prints both in the words of `copilot login` (server/drivers/copilot/bridge.ts).
     page: (value) => {
       const url = providerPage(value, /^(github\.com|[a-z0-9-]+\.ghe\.com)$/);
       return url && url.pathname === "/login/device" && !url.search ? url.href : null;
@@ -96,11 +99,27 @@ const RULES: Record<DeviceSignInProvider, {
   },
   // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
+  devin: {
+    // Devin CLI 3000.18.13 prints "Visit <page> to sign in, then copy the code and paste it below.", on app.devin.ai, or on
+    // windsurf.com while it cannot read its own settings from the network. The PKCE challenge marks the page as a sign-in.
+    page: (value) => {
+      const url = providerPage(value, /(^|\.)(devin\.ai|windsurf\.com)$/);
+      return url?.searchParams.has("code_challenge") ? url.href : null;
+    },
+    code: null,
+    line: /^Visit (\S+) to sign in\b/,
+    pastedBack: true,
+  },
 };
 
 /** Whether this provider's CLI prints a code to enter, or only a link that finishes the sign-in. */
 export function deviceSignInHasCode(provider: DeviceSignInProvider): boolean {
   return RULES[provider].code !== null;
+}
+
+/** Whether the sign-in ends on something the person pastes back into the app. */
+export function deviceSignInPastedBack(provider: DeviceSignInProvider): boolean {
+  return RULES[provider].pastedBack === true;
 }
 
 /** The provider's own page for entering `userCode`, or null for anything
@@ -130,8 +149,10 @@ export function deviceSignInPrompt(provider: DeviceSignInProvider, text: string)
   for (const [at, line] of lines.entries()) {
     if (both) {
       const [, address, userCode] = both.exec(line) ?? [];
-      const authorizationUrl = isDeviceSignInCode(provider, userCode) ? deviceSignInLink(provider, address, userCode) : null;
-      if (authorizationUrl) prompt = { authorizationUrl, userCode };
+      const authorizationUrl = deviceSignInLink(provider, address, userCode);
+      if (!authorizationUrl) continue;
+      if (!deviceSignInHasCode(provider)) prompt = { authorizationUrl };
+      else if (isDeviceSignInCode(provider, userCode)) prompt = { authorizationUrl, userCode };
       continue;
     }
     if (page(line) === null) continue;

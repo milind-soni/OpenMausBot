@@ -85,6 +85,7 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
     removeEngine: async (instanceId) => { engineCalls.push({ remove: instanceId }); engines.splice(engines.findIndex((engine) => engine.instanceId === instanceId), 1); return null; },
   });
   const host = createAppSettings({
+    selfHelp: { about: (_, settings) => settings?.join("\n") ?? "", doctor: async () => "" },
     store: store as never, dataDir, entries,
     turnOwner: () => (options.owner === false ? null : "owner"),
     ownerAfterPeer: () => options.afterPeer === true,
@@ -194,6 +195,60 @@ describe("reads", () => {
       expect((await denied.set("general.language", "de")).status).toBe(403);
       expect(denied.saved).toEqual([]);
     }
+  });
+
+  it("allows safe bot picture updates (with Undo) for a verified single-owner session on a service-trust server while blocking engines, secrets and shared service servers", async () => {
+    const singleOwnerService = { owner: false, ownerRefusal: "service" as const, afterPeer: true };
+    const fx = fixture(singleOwnerService);
+    const done = await fx.set("bots.picture", JSON.stringify({ botId: "clive", path: "/work/clive.png" }));
+    expect(done.status).toBe(200);
+    const second = await fx.set("bots.picture", JSON.stringify({ botId: "kiwi", path: "/work/kiwi.png" }));
+    expect(second.status).toBe(200);
+    expect(fx.botPatches).toEqual([
+      { botId: "clive", body: { avatarUrl: "/api/attachments/stored-1.png", avatarCrop: "circle", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } },
+      { botId: "kiwi", body: { avatarUrl: "/api/attachments/stored-2.png", avatarCrop: "circle", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } },
+    ]);
+    // Undoing an earlier teammate's picture after another bot's picture was updated still succeeds independently.
+    expect(await fx.host.undo({ threadId: fx.turn.threadId, requestId: String(fx.cards()[0]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(fx.botPatches[2]).toEqual({ botId: "clive", body: { avatarUrl: null, avatarCrop: "mascot", avatarZoom: 1, avatarFocusX: 0.5, avatarFocusY: 0.5 } });
+
+    expect((await fx.set("engines", JSON.stringify({ kind: "ollama", url: "http://127.0.0.1:11434" }))).status).toBe(403);
+    expect((await fx.set("keys.openaiApiKey")).status).toBe(403);
+    expect((await fx.set("profile.photo", JSON.stringify({ path: "/work/me.png" }))).status).toBe(403);
+    expect((await fx.host.handle({ action: "show_card", card: "ai-sign-in" }, fx.turn)).status).toBe(403);
+
+    const sharedService = fixture({ owner: false, ownerRefusal: "service", afterPeer: false });
+    const refused = await sharedService.set("bots.picture", JSON.stringify({ botId: "clive", path: "/work/clive.png" }));
+    expect(refused.status).toBe(403);
+    expect(String(refused.body.error)).toContain("set up as a shared or hosted server");
+    expect(sharedService.botPatches).toEqual([]);
+  });
+
+  it("directs shared computer sharing queries to the workspace administrator without changing access", async () => {
+    const { host, turn, set, saved } = fixture({ owner: false, ownerRefusal: "shared" });
+    const id = "computer.sharing";
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "Computer sharing" }, turn)).body.text));
+    const entry = found.find((item: { id: string }) => item.id === id);
+    expect(entry.where).toContain("workspace administrator");
+    expect(entry).not.toHaveProperty("inSimple");
+    const detail = JSON.parse(String((await host.handle({ action: "get", id }, turn)).body.text));
+    expect(detail.where).toBe(entry.where);
+    expect(detail.change).toBe(entry.where);
+    const about = await host.handle({ action: "about", query: "Computer sharing" }, turn);
+    expect(about.body.text).toContain(entry.where);
+    expect(about.body.text).not.toContain("Desktops & browser");
+    const places = await host.handle({ action: "places", query: "Computer sharing" }, turn);
+    expect(places.body.text).toBe(entry.where);
+    expect((await host.handle({ action: "places", query: "browser" }, turn)).body.text).toContain("Desktops & browser");
+    const guest = fixture({ owner: false, ownerRefusal: "shared", guest: true });
+    expect((await guest.set(id, true)).body.error).toContain(entry.where);
+    const personal = fixture();
+    expect((await personal.host.handle({ action: "get", id }, personal.turn)).body.text).not.toContain(entry.where);
+    const denied = await set(id, true);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toContain(entry.where);
+    expect(denied.body.error).not.toContain("Desktops & browser");
+    expect(saved).toEqual([]);
   });
 
   it("says why a turn is not the owner's own and what the person can do instead, and still changes nothing", async () => {
@@ -686,14 +741,28 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     ]);
   });
 
-  it("an approval mode change says what it allows and applies at once; Undo restores the earlier mode", async () => {
+  it("an approval mode change lowers at once; Undo restores the earlier mode", async () => {
     const fx = fixture();
     const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.approvalModes" }, fx.turn)).body.text));
     expect(got).toMatchObject({ tier: "safe", value: "Kiwi: Full access; Clive: Ask for approval" });
-    expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "full" }))).status).toBe(200);
-    expect(fx.cards()[0]!.card.subtitle).toBe("Let Clive act without asking (Full access)");
+    expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "kiwi", mode: "ask" }))).status).toBe(200);
+    expect(fx.cards()[0]!.card.subtitle).toBe("Make Kiwi ask you before each command or file change (Ask for approval)");
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
-    expect(fx.botPatches).toEqual([{ botId: "clive", body: { approvalMode: "full", applyToAllThreads: true } }, { botId: "clive", body: { approvalMode: "ask", applyToAllThreads: true } }]);
+    expect(fx.botPatches).toEqual([{ botId: "kiwi", body: { approvalMode: "ask", applyToAllThreads: true } }, { botId: "kiwi", body: { approvalMode: "full", applyToAllThreads: true } }]);
+  });
+
+  it("refuses a bot raising its own or another bot's approval mode, single or bulk", async () => {
+    const fx = fixture();
+    const raised = await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "full" }));
+    expect(raised.status).toBe(409);
+    expect(String(raised.body.error)).toContain("Raising Clive's approval mode is changed only by the person");
+    const widened = await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "edits" }));
+    expect(widened.status).toBe(409);
+    expect(String(widened.body.error)).toContain("Raising Clive's approval mode is changed only by the person");
+    const bulk = await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "auto" }));
+    expect(bulk.status).toBe(200);
+    expect(fx.botPatches).toEqual([{ botId: "kiwi", body: { approvalMode: "auto", applyToAllThreads: true } }]);
+    expect(fx.cards()).toHaveLength(1);
   });
 
   it("refuses an unknown bot, an invalid mode, Custom, and Approve for me on this computer's own desktop", async () => {
@@ -724,6 +793,9 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect((await set("ai.routing", JSON.stringify({ provider: "custom", customModel: "m-1", customApi: "decisions" }))).status).toBe(200);
     expect(saved).toEqual([{ decider: { provider: "custom", customModel: "m-1", customApi: "decisions" } }]);
     expect((await set("ai.routing", JSON.stringify({ customBaseUrl: "https://elsewhere.example.com" }))).status).toBe(400);
+    for (const field of ["baseUrl", "openrouterBaseUrl", "workersAiBaseUrl"]) {
+      expect((await set("ai.routing", JSON.stringify({ [field]: "https://elsewhere.example.com" }))).status, field).toBe(400);
+    }
     expect(saved).toHaveLength(1);
   });
 
@@ -868,7 +940,7 @@ describe("bulk bot settings (botIds)", () => {
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.bots.slice(0, 2).map((bot) => bot.color)).toEqual(["green", "blue"]);
 
-    expect((await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "edits" }))).status).toBe(200);
+    expect((await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "ask" }))).status).toBe(200);
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.bots.slice(0, 2).map((bot) => bot.approvalMode)).toEqual(["full", "ask"]);
 

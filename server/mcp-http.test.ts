@@ -143,6 +143,15 @@ describe("the protocol version the server answers with", () => {
     await client.request("tools/list", {}, AbortSignal.timeout(5_000));
     for (const headers of fake.seenHeaders.slice(1)) expect(headers["mcp-protocol-version"]).toBe(wire);
   });
+
+  it("is on every message after initialize over SSE too", async () => {
+    fake = await startFakeHttpMcp({ transport: "sse" });
+    client = new RemoteMcpClient({ type: "sse", url: fake.url, headers: {} });
+    await client.initialize("fixture", AbortSignal.timeout(5_000));
+    await client.request("tools/list", {}, AbortSignal.timeout(5_000));
+    // the stream's GET, initialize, notifications/initialized, tools/list
+    expect(fake.seenHeaders.map((headers) => headers["mcp-protocol-version"])).toEqual([undefined, undefined, "2025-06-18", "2025-06-18"]);
+  });
 });
 
 describe("HTTP error response details", () => {
