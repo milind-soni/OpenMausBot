@@ -84,6 +84,7 @@ describe("files that come one by one", () => {
     ["429", refused(429), "download failed (429)"],
     ["a redirect", () => { throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") }); }, "fetch failed"],
     ["a connection that times out", broken("UND_ERR_CONNECT_TIMEOUT"), "fetch failed"],
+    ["a timeout of the operating system", broken("ETIMEDOUT"), "fetch failed"],
     ["a file past its limit", () => new Response(new Uint8Array(3 * 1_048_576)), "size limit"],
     ["a file that isn't the commit's", () => new Response("else"), "does not match commit"],
   ])("are asked for once after %s", async (_name, fail, message) => {

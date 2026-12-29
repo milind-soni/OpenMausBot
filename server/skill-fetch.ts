@@ -448,7 +448,7 @@ function mayPassNextTime(error: unknown): boolean {
   if (error instanceof DownloadError) return error.status >= 500;
   const cause = error instanceof TypeError ? error.cause : undefined;
   const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
-  return typeof code === "string" && !code.includes("TIMEOUT");
+  return typeof code === "string" && !/TIMEOUT|TIMEDOUT/.test(code);
 }
 
 async function fetchBytes(url: string, fetcher: typeof fetch): Promise<Buffer> {
