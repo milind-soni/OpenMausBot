@@ -83,7 +83,7 @@ which phones get it. Two limits hold for an urgent suggestion:
 | What a bot watches: an answer to its email is told once on a real server, and nothing while off or in a team | `server/app-watch/app-watch.e2e.test.ts` |
 | What a bot watches: switched on, offered, started by a press, told once and stopped on a real server | `server/app-watch/app-watch.e2e.test.ts` |
 | What a bot watches: who may be offered, and what the press checks | `server/app-watch/offer.test.ts`, `server/routes/app-watch.test.ts` |
-| What a bot watches: an email is told by the watch or the inbox check, never both | `server/host/routine-checks.test.ts` |
+| What a bot watches: an email is told by the watch or the inbox check, never both and never neither | `server/app-watch/handover.test.ts`, `server/host/routine-checks.test.ts` |
 | What a bot watches: one press of Send sends one email to the right people, and what stops it | `server/app-watch/press.test.ts`, `server/host/app-watch-host.test.ts`, `server/app-watch/app-watch.e2e.test.ts` |
 
 ## Manual release pass

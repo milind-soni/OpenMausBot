@@ -125,7 +125,8 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
 - **Rules.** The person tells the bot what to tell them and what not. `watch_app` keeps up to 20 rules for each watch and
   lists them, with the examples from **Not useful**, when asked what it watches.
 - **The inbox check.** The routine that sorts the inbox leaves out what a bot watches and still reads the calendar. An
-  email is told by one of the two, also when a watch starts, stops or pauses.
+  email is told by one of the two, also when a watch starts, stops or pauses. The same holds for an answer to an email a
+  bot sent: the bot tells it, unless the routine showed it first.
 - **When access is lost.** The bot says once that the account or its right to read it is gone and what to do, and goes on
   by itself when it is back.
 

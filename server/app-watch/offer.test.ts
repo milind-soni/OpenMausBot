@@ -139,6 +139,20 @@ describe("the offer", () => {
     expect(on()).toHaveLength(1);
   });
 
+  it("that can't be redrawn stops neither a start nor a stop", async () => {
+    await w.turn("mailer");
+    const patch = w.store.patchMessage;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await press("Start watching");
+    w.store.patchMessage = () => { throw new Error("disk full"); };
+    const { changes } = w;
+    expect(w.engine.stop(w.engine.state.get().watches[0]!.id)).toBe(true);
+    expect([on(), w.changes]).toEqual([[], changes + 1]);
+    expect(await w.engine.start({ botId: "mailer", app: "gmail", accountId: "ca_1" })).toBeNull();
+    expect(on()).toHaveLength(1);
+    w.store.patchMessage = patch;
+  });
+
   it("no longer says it watches either where the person left the other account alone", async () => {
     w.connected.gmail = [{ id: "ca_1" }, { id: "ca_2" }];
     w.addresses.set("ca_2", "shop@x.com");
@@ -348,7 +362,7 @@ describe("the hand-over with the inbox check", () => {
     w.time("10:05");
     w.watcher("mailer");
     const theirs = w.mail("Theirs");
-    w.elsewhere.add(theirs.id);
+    w.elsewhere = (id) => (id === theirs.id ? "settled" : undefined);
     w.event(before);
     w.event(theirs);
     await w.until("12:00");

@@ -48,8 +48,8 @@ export interface AppWatchDeps {
   connected(app: string): Promise<{ accounts: { id: string; name?: string }[]; whole: boolean }>;
   /** The bot's main chat. */
   mainThread(bot: BotRecord): string | undefined;
-  /** Whether the inbox check has this item: it was told there, or was not worth it. */
-  toldElsewhere(happening: Happening): boolean;
+  /** What the inbox check did with this item: "settled", told there or not worth it, or "held" by a run that may still give it back. */
+  toldElsewhere(happening: Happening): "settled" | "held" | undefined;
   memory(botId: string): string;
   /** `title` is all a banner or a lock screen may show. */
   notify(bot: BotRecord, threadId: string, title: string, urgent: boolean): void;
@@ -88,12 +88,28 @@ export function createContext(deps: AppWatchDeps) {
   const today = () => localDate(now(), zone());
   const botOf = (botId: string) => store.bots.find((bot) => bot.id === botId);
   const accountOf = (botId: string) => botOf(botId)?.modelSelection.instanceId;
+  /** Nobody was told of these: the inbox check may, or a bot that still listens there, whose check goes back for them. */
+  const giveBack = (data: WatchData, items: readonly Item[]): WatchData => {
+    const keys = items.map(keyOf);
+    return {
+      ...data, seen: data.seen.filter((key) => !keys.includes(key)),
+      checks: data.checks.map((check) => {
+        const left = Math.min(check.left ?? Infinity, ...items.filter(({ happening }) => sameAccount(happening, check) && now() - happening.at <= FOLLOW_MS).map(({ happening }) => happening.at));
+        return left === Infinity ? check : { ...check, left };
+      }),
+    };
+  };
   const change = (next: (data: WatchData) => WatchData) => { state.set(next(state.get())); };
 
   const there = ({ botId, threadId }: Chat) => botOf(botId) !== undefined && store.taskByThread(botId, threadId) !== undefined;
   const able = (row: Place) => deps.on() && there(row) && !deps.paused(row.botId) && deps.mayFollow(row.botId, row.threadId) && deps.mayUse(row.botId, row.app, row.accountId);
   /** The state without what a deleted bot or chat left behind. */
   const live = (): WatchData => ({ ...state.get(), watches: state.get().watches.filter(there), followed: state.get().followed.filter(there) });
+  /** Who hears of news now. A bot that may not use the account hears nothing of a conversation there: the bot that watches it does. */
+  const hears = (): WatchData => {
+    const data = live();
+    return { ...data, followed: data.followed.filter((one) => deps.mayUse(one.botId, one.app, one.accountId)) };
+  };
   const open = (one: Followed) => !one.closed && now() - one.startedAt <= FOLLOW_MS;
   const readsOf = (row: Place) => deps.reads(row.botId, row.app, row.accountId);
   /** The person's own addresses in this account, read once; those this bot could read only in part are read again after an hour. */
@@ -142,7 +158,7 @@ export function createContext(deps: AppWatchDeps) {
       const listener = listenerFor(rows, happening);
       return answeredBy(happening, listener && "followed" in listener ? listener.followed : undefined);
     }) });
-    if (untold) change((data) => ({ ...data, seen: data.seen.filter((key) => !items.some((item) => keyOf(item) === key)) }));
+    if (untold) change((data) => giveBack(data, items));
   }
 
   function tellPerson(bot: BotRecord, threadId: string, title: string, urgent: boolean): void {
@@ -154,7 +170,7 @@ export function createContext(deps: AppWatchDeps) {
   }
 
   return {
-    deps, state, now, zone, today, botOf, accountOf, change, there, able, live, open, settle, drop, recover, answeredBy, tellPerson, own, conversation,
+    deps, state, now, zone, today, botOf, accountOf, change, giveBack, there, able, live, hears, open, settle, drop, recover, answeredBy, tellPerson, own, conversation,
     reads: readsOf,
     nowText: () => nowText(now(), zone()),
     /** Why a bot that may not use this app cannot: only its own Access is the person's to change. */
@@ -175,7 +191,7 @@ export function createContext(deps: AppWatchDeps) {
       return said.some(({ happening, mine }) => mine && happening.at > at && !state.get().botSent.some((one) => one.key === seenKey(happening)));
     },
     stillHears: (happening: Happening, row: Row): boolean => {
-      const listener = listenerFor(live(), happening);
+      const listener = listenerFor(hears(), happening);
       return listener !== null && rowOf(listener).id === row.id && able(row);
     },
 

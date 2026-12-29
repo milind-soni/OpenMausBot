@@ -102,7 +102,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
       return { status: 200, transportSessionId: "s", bytes: new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: text ? { content: [{ type: "text", text }] } : {} })) };
     },
     pressDraft: async () => ({ status: 200, body: { ok: true } }), ...more,
-  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => false, timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
+  }, { dataDir: dir, stopped: given.stopped ?? (() => false), confines: given.confines ?? (() => false), mainThread: (id) => store.bot(id)?.threadId, toldElsewhere: () => undefined, timeZone: () => "UTC", language: () => undefined, schedule: (_ms, run) => { w.timers.push(run); } });
   return w;
 }
 

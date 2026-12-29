@@ -68,8 +68,8 @@ export function world(options: { start?: string; zone?: string } = {}) {
     onList: (): void | Promise<void> => {},
     /** The addresses of accounts that are not `ME`. */
     addresses: new Map<string, string>(),
-    /** Emails the inbox check has, by id. */
-    elsewhere: new Set<string>(),
+    /** What the inbox check did with an email, by its id. */
+    elsewhere: (_itemId: string): "settled" | "held" | undefined => undefined,
     /** Reads that fail now, by name. */
     down: new Set<string>(),
     reads: [] as string[],
@@ -326,7 +326,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
       return { accounts: w.connected[app] ?? [], whole: w.whole };
     },
     mainThread: (bot) => bot.tasks?.[0]?.threadId,
-    toldElsewhere: ({ itemId }) => w.elsewhere.has(itemId),
+    toldElsewhere: ({ itemId }) => w.elsewhere(itemId),
     reads: (_botId, _app, accountId) => readsOf(accountId),
     async send(botId, _app, accountId, { slug, arguments: args }, dispatch) {
       await w.beforeSend();

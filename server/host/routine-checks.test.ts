@@ -46,10 +46,10 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
         const found = inbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at);
         return { emails: found.slice(0, limit), more: found.length > limit };
       },
-      async outlookEmails(since, limit) {
+      async outlookEmails(since, limit, until = Infinity) {
         calls.push("outlookEmails");
         if (failing.outlook) throw new SourceError("outlook", failing.outlook, several.has("outlook"));
-        return outlookInbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at).slice(0, limit);
+        return outlookInbox.filter((email) => email.at >= since && email.at <= until).sort((a, b) => b.at - a.at).slice(0, limit);
       },
       async message() { return null; },
       async thread() { return []; },
@@ -651,6 +651,24 @@ describe("an inbox a bot watches itself", () => {
     expect(await s.next()).toEqual(["missed"]);
   });
 
+  it("is read back to one a bot let go of, however many came since, in Outlook too", async () => {
+    const s = watched({ outlook: true });
+    await s.next();
+    const kept = s.outlookMail("kept", 0);
+    s.taken.add("kept");
+    s.watched.o1 = { since: Infinity, done: kept.at };
+    for (let i = 0; i < 12; i += 1) {
+      for (let one = 0; one < 20; one += 1) s.outlookMail(`new ${i} ${one}`, one / 10 - 5);
+      expect(await s.next()).toHaveLength(20);
+      expect([s.reports.at(-1)!.waiting, s.calls]).toEqual([undefined, ["outlookEmails"]]);
+    }
+    s.taken.clear();
+    delete s.watched.o1;
+    expect(await s.next()).toEqual(["kept"]);
+    expect(await s.next()).toEqual([]);
+    expect([s.calls, JSON.parse(readFileSync(s.file, "utf8")).routines.watch.handed ?? {}]).toEqual([["outlookEmails"], {}]);
+  });
+
   it("is still read by a routine the person made for their mail", async () => {
     const s = watched();
     s.watched.g1 = { since: at(0), done: at(0) };
@@ -665,6 +683,6 @@ describe("an inbox a bot watches itself", () => {
     s.mail("given", -1);
     s.advance(15 * MINUTE);
     await s.checks.check(s.routine(), { manual: false });
-    expect(["sorted", "given", "new"].map((id) => s.checks.has("watch", id))).toEqual([true, true, false]);
+    expect(["sorted", "given", "new"].map((id) => s.checks.has("watch", id))).toEqual(["settled", "held", undefined]);
   });
 });

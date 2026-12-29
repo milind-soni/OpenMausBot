@@ -515,15 +515,15 @@ export interface ConnectedReadDeps {
 /** The reads one check makes, over one connected-apps session. */
 export interface ReadSession {
   events(fromMs: number, toMs: number): Promise<CalendarEvent[]>;
-  /** Inbox mail since `sinceMs`, newest first, at most `limit`; `more` when there was more than that. */
-  emails(sinceMs: number, limit: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
+  /** Inbox mail since `sinceMs`, and nothing after `untilMs`, newest first, at most `limit`; `more` when there was more than that. */
+  emails(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Gmail says the message is gone. */
   message(messageId: string): Promise<EmailHeader | null>;
   thread(threadId: string): Promise<ThreadMessage[]>;
   /** The connected Gmail account's own address. */
   address(): Promise<string>;
-  /** Outlook's inbox since `sinceMs`, newest first, at most `limit`, without bodies. */
-  outlookEmails?(sinceMs: number, limit: number): Promise<EmailHeader[]>;
+  /** Outlook's inbox since `sinceMs`, and nothing after `untilMs`, newest first, at most `limit`, without bodies. */
+  outlookEmails?(sinceMs: number, limit: number, untilMs?: number): Promise<EmailHeader[]>;
   /** Null only when Outlook says the message is gone. */
   outlookMessage?(messageId: string): Promise<EmailHeader | null>;
 }
@@ -532,8 +532,8 @@ export interface ReadSession {
 export interface MailBodySession extends ReadSession {
   /** Null only when Gmail says the message is gone. */
   messageBody(messageId: string): Promise<string | null>;
-  /** Outlook's inbox since `sinceMs`, newest first, at most `limit`, without bodies. */
-  outlookEmails(sinceMs: number, limit: number): Promise<EmailHeader[]>;
+  /** Outlook's inbox since `sinceMs`, and nothing after `untilMs`, newest first, at most `limit`, without bodies. */
+  outlookEmails(sinceMs: number, limit: number, untilMs?: number): Promise<EmailHeader[]>;
   /** Null only when Outlook says the message is gone. */
   outlookMessage(messageId: string): Promise<EmailHeader | null>;
   outlookBody(messageId: string): Promise<string>;
@@ -543,8 +543,6 @@ export interface MailBodySession extends ReadSession {
 export interface MailWatchSession extends MailBodySession {
   /** Every address this Gmail account sends from. */
   sendAs(): Promise<string[]>;
-  /** As `ReadSession.emails`, but nothing after `untilMs`. */
-  emails(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Gmail says the message is gone. */
   gmailMail(messageId: string): Promise<WholeMail | null>;
   /** Null only when Gmail says the message is gone. */
@@ -830,7 +828,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         if (!list) throw new SourceError("gmail", "the Gmail answer had no list of addresses");
         return list.map((one) => flat(record(one)?.sendAsEmail)).filter(Boolean);
       },
-      outlookEmails: async (sinceMs, limit) => (await outlookFolder("inbox", sinceMs, limit)).emails,
+      outlookEmails: async (sinceMs, limit, untilMs) => (await outlookFolder("inbox", sinceMs, limit, untilMs)).emails,
       outlookFolder,
       async outlookMail(id) {
         const data = await call(OUTLOOK_MESSAGE_TOOL, { user_id: "me", message_id: id, select: ["id", "body", "internetMessageHeaders"] }, { gone: messageGone });

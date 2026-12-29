@@ -91,9 +91,11 @@ export function createOffers(ctx: Context, begin: () => void) {
     if (!updated.ok) console.warn("app watch: an offer was refused");
     deps.wrote(bot, offer.threadId);
   }
-  /** Who watches this account changed: every offer that names it says so. */
+  /** Who watches this account changed: every offer that names it says so. That is done, so one that can't be redrawn stops nothing. */
   function showAgain(account: Omit<Account, "name">): void {
-    for (const offer of state.get().offers) if (offer.accounts.some((one) => sameAccount(one, account))) show(offer);
+    for (const offer of state.get().offers.filter(({ accounts }) => accounts.some((one) => sameAccount(one, account)))) {
+      try { show(offer); } catch (error) { console.warn(`app watch: an offer was not redrawn: ${errorName(error)}`); }
+    }
   }
   function update(id: string, next: (offer: Offer) => Offer): void {
     ctx.change((data) => ({ ...data, offers: data.offers.map((one) => (one.id === id ? next(one) : one)) }));

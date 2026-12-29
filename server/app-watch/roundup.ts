@@ -13,7 +13,7 @@ type Listed = { item: Item; row: Row };
 
 export async function tellRoundups(ctx: Context): Promise<void> {
   if (!awake(ctx.now(), ctx.zone())) return;
-  const live = ctx.live(), chats = new Map<string, Listed[]>();
+  const live = ctx.hears(), chats = new Map<string, Listed[]>();
   for (const item of live.items.filter((one) => one.stage === "roundup")) {
     const listener = listenerFor(live, item.happening), row = listener && rowOf(listener);
     if (!row || !ctx.able(row)) continue;

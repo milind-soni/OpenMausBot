@@ -19,7 +19,7 @@ const CHECKED_MS = 2 * 60 * 60_000;
 /** The conversations a follow-up can still be offered for, and from when, longest quiet first. */
 function waiting(ctx: Context): { one: Followed; at: number }[] {
   const live = ctx.live();
-  const news = new Set(live.items.map((item) => listenerFor(live, item.happening)).map((listener) => listener && rowOf(listener).id));
+  const hears = ctx.hears(), news = new Set(live.items.map((item) => listenerFor(hears, item.happening)).map((listener) => listener && rowOf(listener).id));
   const same = (one: Followed, other: Followed) => one.id === other.id || (one.subjectId !== undefined && one.subjectId === other.subjectId && sameAccount(one, other));
   return live.followed
     .filter((one) => ctx.open(one) && one.answeredAt === undefined && !news.has(one.id) && ctx.able(one) && Object.values(named(ctx, one)).some(Boolean)

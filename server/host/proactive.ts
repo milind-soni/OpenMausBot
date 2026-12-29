@@ -187,6 +187,10 @@ export function createProactive(deps: ProactiveDeps) {
     addressOf: (key) => checks.addressOf(key),
     failRun: (runId, why) => deps.routines()?.rejectResult(runId, why),
     keep: (key) => checks.commit(key),
+    told: (email) => {
+      const app = email.app ?? "gmail", account = checks.readAs(briefRoutine()?.id ?? "", app);
+      if (account) appWatch?.told(app, account, email);
+    },
     items: (key) => checks.items(key),
     prepped: () => deps.counted?.("prepped", 1),
     ...(deps.morning ? { morning: deps.morning } : {}),
@@ -244,7 +248,10 @@ export function createProactive(deps: ProactiveDeps) {
   const appWatch = deps.appWatch && !deps.team ? createAppWatchHost({
     ...deps.appWatch, store, relay: (payload, session, signal, beforeSend) => composio.relayMcp(cfg, payload as never, session, beforeSend, signal),
   }, { dataDir: deps.dataDir, timeZone: brief.timeZone, language: brief.language, confines: fence.confines, mainThread: (botId) => deps.mainThread(botId),
-    toldElsewhere: ({ itemId }) => (deps.routines()?.listRoutines() ?? []).some((routine) => isWatch(routine) && checks.has(routine.id, itemId)), // With its bots unreadable every watch would look like a deleted bot's.
+    toldElsewhere({ itemId }) {
+      const found = (deps.routines()?.listRoutines() ?? []).filter(isWatch).map((routine) => checks.has(routine.id, itemId));
+      return found.find((one) => one === "settled") ?? found.find(Boolean);
+    }, // With its bots unreadable every watch would look like a deleted bot's.
     stopped: () => Boolean(deps.frozen?.() || deps.maintenance?.() || store.botsUnreadable) }) : null;
   store.onChange((change) => {
     if (change.type === "bot.deleted") for (const one of [suggestions, appWatch]) one?.forgetBot(change.botId);

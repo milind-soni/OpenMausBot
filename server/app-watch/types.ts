@@ -38,8 +38,8 @@ export type Listener = { watch: Watch } | { followed: Followed };
 export interface Item { happening: Happening; stage: "waiting" | "held" | "roundup"; since: number; due?: number; tries?: number; failedAt?: number; busy?: true }
 /** How far the hourly check of one account got. `began`: nothing older is read. `good`: when the last whole check started, or 0 while the
  *  setting was off: it then starts afresh.
- *  `page`: a check with more than one read takes, and where its next read ends. `left`: the oldest news passed over for a bot that watches but may
- *  not work: once it may, the check goes on from there. */
+ *  `page`: a check with more than one read takes, and where its next read ends. `left`: the oldest news that nobody took, since the bot that watches
+ *  may not work or the inbox check still holds it, or that was given back: the check goes on from there, once that bot may work. */
 export interface Check { app: string; accountId: string; began: number; good: number; left?: number; page?: { until: number; startedAt: number } }
 /** What a message settles once it is in the chat: items by `seenKey`, conversations by id. */
 export interface Settles { items: string[]; answered: string[]; offered: string[] }

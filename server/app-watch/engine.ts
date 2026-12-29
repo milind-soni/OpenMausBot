@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { AppEventWatch, AppEventWatches } from "../app-trigger-watches.ts";
+import type { EmailHeader } from "../connected-reads.ts";
 import { clip } from "../host/text-clip.ts";
 import { serverLine } from "../server-lines.ts";
 import type { Message } from "../store.ts";
@@ -16,7 +17,7 @@ import { listenerFor } from "./sift.ts";
 import { createPresses, type Presses } from "./press.ts";
 import { errorName, seenKey, type WatchData, type WatchState } from "./state.ts";
 import { goesOut, tellBatch, type Heard } from "./tell.ts";
-import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Listener, type Pending, type SentMail } from "./types.ts";
+import { FOLLOW_MS, type Check, type Followed, type Happening, type Item, type Listener, type MailApp, type Pending, type SentMail } from "./types.ts";
 
 export type { AppWatchDeps } from "./context.ts";
 
@@ -38,6 +39,8 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   tick(): Promise<void>;
   /** Since when a bot tells this account's news itself (Infinity: none can now), and up to when no news waits to be told: null when neither is so. */
   watched(app: string, accountId: string): { since: number; done: number } | null;
+  /** The inbox check told the person this email. */
+  told(app: MailApp, accountId: string, email: EmailHeader): void;
   /** The person wants this watch no more; false when there is none. */
   stop(id: string): boolean;
   /** The bot's own tool. */
@@ -99,7 +102,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   /** The one way in, for events and for the hourly check: throws, with nothing stored, when it cannot be saved. */
   function take(found: readonly Happening[], checked?: Check): void {
-    const live = ctx.live(), keys: string[] = [], items: Item[] = [];
+    const live = ctx.hears(), keys: string[] = [], items: Item[] = [];
     let left = checked?.left;
     for (const raw of found) {
       const happening = { ...raw, at: raw.at || now(), from: clip(raw.from, WORDS_MAX), title: clip(raw.title, WORDS_MAX) };
@@ -107,14 +110,16 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       if (!listener || state.seen(happening) || keys.includes(key)) continue;
       const row = rowOf(listener);
       if (happening.at < floor(listener)) continue;
+      const elsewhere = "watch" in listener ? deps.toldElsewhere(happening) : undefined;
       // A bot that may not work now is left to the hourly check, which goes on from here once it may. Another bot's check
-      // takes nothing for its watch either: the inbox check has that mail meanwhile.
-      if ((!checked || "watch" in listener) && !ctx.able(row)) {
+      // takes nothing for its watch either: the inbox check has that mail meanwhile. Nor is what a run of that check still
+      // holds taken: it may give it back.
+      if (((!checked || "watch" in listener) && !ctx.able(row)) || elsewhere === "held") {
         left = Math.min(left ?? Infinity, happening.at);
         continue;
       }
       keys.push(key);
-      if ("watch" in listener && deps.toldElsewhere(happening)) continue;
+      if (elsewhere) continue;
       if (!appOf(row).neverNews(happening, ctx.knownOwn(row), "followed" in listener)) items.push({ happening, stage: "waiting", since: now() });
     }
     if (!keys.length && !checked) return;
@@ -130,7 +135,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   /** What is to be handled now, by watch or by the chat whose conversations it belongs to. */
   function groups(skip: (item: Item, group: string) => boolean = () => false): Map<string, Heard[]> {
-    const live = ctx.live(), all = new Map<string, Heard[]>();
+    const live = ctx.hears(), all = new Map<string, Heard[]>();
     for (const item of live.items) {
       if (item.stage === "roundup" || (item.stage === "held" && !goesOut(ctx, item.due))) continue;
       const listener = listenerFor(live, item.happening);
@@ -180,8 +185,8 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     if (live.watches.length !== data.watches.length || live.followed.length !== data.followed.length || !data.cards.every(ctx.there)) {
       ctx.change((current) => ({ ...current, watches: live.watches, followed: live.followed, cards: current.cards.filter(ctx.there) }));
     }
-    const over = live.items.filter((item) => {
-      const listener = listenerFor(live, item.happening), row = listener && rowOf(listener);
+    const hears = ctx.hears(), over = live.items.filter((item) => {
+      const listener = listenerFor(hears, item.happening), row = listener && rowOf(listener);
       return !row || now() - item.since > FOLLOW_MS || !deps.mayUse(row.botId, row.app, row.accountId);
     });
     if (over.length) ctx.drop(over, true);
@@ -355,9 +360,21 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     }
   };
 
+  /** So no bot tells it again, also one that begins to follow its conversation later. */
+  function told(app: MailApp, accountId: string, { id: itemId, threadId: subjectId, from, subject: title, at }: EmailHeader): void {
+    if (!deps.on()) return;
+    const happening: Happening = { eventId: "", app, accountId, itemId, subjectId, from, title, preview: "", at }, listener = listenerFor(ctx.live(), happening);
+    try {
+      ctx.change((data) => ({ ...data, seen: [...data.seen, seenKey(happening)] }));
+      if (listener && "followed" in listener && !appOf(listener.followed).neverNews(happening, ctx.knownOwn(listener.followed), true)) ctx.settle({ items: [], answered: ctx.answeredBy(happening, listener.followed) });
+    } catch (error) {
+      warn("an email the inbox check told is not noted", error);
+    }
+  }
+
   const switchedOn = (id: string) => state.get().watches.find((one) => one.id === id && one.state === "on");
 
-  /** What waited for it is not told by it; the inbox check may. */
+  /** What waited for it is not told by it; the inbox check may, or another bot that watches the account. */
   function switchOff(id: string): void {
     const watch = switchedOn(id);
     const waits = unsaved.findIndex((one) => one.id === id);
@@ -371,9 +388,9 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
       const followed = data.followed.map((one) => (one.id === id ? { ...one, closed: true as const } : one));
       const on = [...watches.filter((one) => one.state === "on"), ...followed.filter((one) => !one.closed)];
       const { sending, ...rest } = data;
-      const untold = data.items.filter((item) => !items.includes(item)).map(keyOf).filter((key) => !sending?.items.includes(key));
+      const untold = data.items.filter((item) => !items.includes(item) && !sending?.items.includes(keyOf(item)));
       const goesOn = sending && (items.some((item) => sending.items.includes(keyOf(item))) || on.some((one) => sending.offered.includes(one.id)));
-      return { ...rest, ...(goesOn ? { sending } : {}), watches, followed, items, seen: data.seen.filter((key) => !untold.includes(key)), sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
+      return { ...ctx.giveBack(rest, untold), ...(goesOn ? { sending } : {}), watches, followed, items, sent: data.sent.filter((one) => one.id !== id), lost: data.lost.filter((accountId) => on.some((one) => one.accountId === accountId)) };
     });
     changed();
     if (watch) offers.showAgain(watch);
@@ -414,7 +431,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     },
     lost: lose,
 
-    sent,
+    sent, told,
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),
@@ -429,7 +446,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     working: () => presses.working() || deps.on() && (running !== undefined || lanes.size > 0 || unsaved.some((one) => now() - one.at < UNSAVED_AWAKE_MS) || groups().size > 0),
     nextWakeAt() {
       if (!deps.on()) return null;
-      const live = ctx.live();
+      const live = ctx.hears();
       const waits = live.items.some((item) => {
         const listener = item.stage === "waiting" ? null : listenerFor(live, item.happening);
         return listener !== null && ctx.able(rowOf(listener));
