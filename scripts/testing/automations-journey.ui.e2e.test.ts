@@ -107,8 +107,11 @@ type App = Awaited<ReturnType<typeof openApp>>;
     await api("PATCH", `/api/bots/${bot.id}`, { welcomed: true });
     writeFileSync(server.planPath, JSON.stringify({ [bot.id]: { script: [{ key: "news", match: ["Collect the morning news."], repeat: true, steps: [], reply: "**Three stories today**\n\n- Zebra crossings get new lights" }] } }));
     const { routine } = await api("POST", "/api/routines", { name: "Morning news", prompt: "Collect the morning news.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 } });
-    const { run } = await api("POST", `/api/routines/${routine.id}/run`);
-    await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((candidate: { id: string }) => candidate.id === run.id)?.status, { timeout: 30_000 }).toBe("completed");
+    const { routine: watch } = await api("POST", "/api/routines", { name: "Release watch", prompt: "Tell me about a new release.", botId: bot.id, schedule: { type: "interval", everyMinutes: 1440, anchorAt: Date.now() + 86_400_000 }, script: { code: "return {}" } });
+    for (const { id } of [routine, watch]) {
+      const { run } = await api("POST", `/api/routines/${id}/run`);
+      await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((candidate: { id: string }) => candidate.id === run.id)?.status, { timeout: 30_000 }).toBe("completed");
+    }
 
     app = await openApp(server, { shots: join(SHOTS, "canvas"), bots: { [bot.name]: bot.id } });
     const { evaluate, screenshot, openAutomations, openRow, rowText, panel, browser, noOverflow } = app;
@@ -153,6 +156,14 @@ type App = Awaited<ReturnType<typeof openApp>>;
     await browser("set", "viewport", "1280", "800");
     await evaluate("__ombApplySkin('daylight'); true");
     await screenshot("search-daylight");
+
+    const switchTo = (id: string) => evaluate(`(() => { const list = document.querySelector("[data-canvas-switcher]"); list.value = ${JSON.stringify(id)}; list.dispatchEvent(new Event("change", { bubbles: true })); return list.value; })()`);
+    expect(await switchTo(watch.id)).toBe(watch.id);
+    await expect.poll(steps).toEqual({ trigger: "done", bot: null, result: null });
+    expect(await evaluate('document.querySelector("[data-canvas-step=trigger]")?.innerText')).toContain("Nothing new");
+    await screenshot("check-found-nothing");
+    await switchTo(routine.id);
+    await expect.poll(steps).toEqual({ trigger: "done", bot: "done", result: "done" });
 
     await browser("set", "viewport", "390", "800");
     await expect.poll(() => evaluate('document.querySelector("[data-automation-canvas]")?.dataset.automationCanvas')).toBe("stack");
