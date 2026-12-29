@@ -75,6 +75,12 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     expect(short.contentHeight).toBeGreaterThanOrEqual(100);
     expect(short.contentHeight).toBeLessThan(PAGE_IN_REPLY_START_HEIGHT);
     expect(pictured(short.png)).toBe(short.contentHeight);
+    // What it loads takes the loading screen's place at the check's own question, so while the page is being measured.
+    const loading = await check(page("<style>body{margin:0}#load{position:fixed;inset:0;background:teal}</style><div id=load>Loading</div><div id=text></div>"
+      + "<script>addEventListener('message',(event)=>{if(event.data==='omb-check')setTimeout(()=>{document.getElementById('load')?.remove();"
+      + "document.getElementById('text').style.height='100px'})})</script>"));
+    expect(loading.contentHeight).toBe(100);
+    expect(pictured(loading.png)).toBe(100);
   }, 120_000);
 
   it("hears a script error and a height that follows the frame", async () => {

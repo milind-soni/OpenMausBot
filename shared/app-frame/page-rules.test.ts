@@ -12,6 +12,9 @@ describe("a length that follows the frame's height", () => {
     ["a rule after a string that holds a comment's start", "<style>p::before{content:\"/*\"} div{height:calc(100vh + 40px)}</style>", "100vh"],
     ["a rule after a url that holds one", "<style>p{background:url(img/*.png)} div{height:100dvh}</style>", "100dvh"],
     ["a rule after a string that ends with its line", "<style>p::before{content:\"open\n} div{height:100vh}</style>", "100vh"],
+    ["a rule after a string continued on a line ended as on Windows", "<style>p::before{content:\"a\\\r\nok\"} div{height:100vh}</style>", "100vh"],
+    ["a rule after a string whose numbered character ends its line", "<style>p::before{content:\"\\41\nok\"} div{height:100vh}</style>", "100vh"],
+    ["a rule after a url with an escaped parenthesis", "<style>p{background:url(x\\).png)} div{height:100vh}</style>", "100vh"],
     ["an element after a text field", "<textarea><div style=\"x\"></textarea><p style=\"height:90vh\">Map</p>", "90vh"],
   ])("is found in %s", (_, html, found) => {
     expect(viewportHeightUnit(html)).toBe(found);
@@ -24,6 +27,8 @@ describe("a length that follows the frame's height", () => {
     ["a text field", "<textarea><div style=\"height:100vh\"></textarea>"],
     ["a comment", "<!-- <div style=\"height:100vh\"> --><p>Map</p>"],
     ["a style sheet's comments, strings and urls", "<style>/* don't: 100vh */p::after{content:'it\\'s 100vh'}i{background:url(\"100vh).png\") url(100vh.png)}</style>"],
+    ["a string continued on the next line", "<style>p::after{content:\"a\\\r\n100vh\"} p::before{content:'\\41\r\n100vh'}</style>"],
+    ["a url with an escaped parenthesis", "<style>p{background:url(x\\)100vh.png)}</style>"],
     ["a width", "<div style=\"width:100vw\">Map</div>"],
   ])("is not taken from %s", (_, html) => {
     expect(viewportHeightUnit(html)).toBeUndefined();

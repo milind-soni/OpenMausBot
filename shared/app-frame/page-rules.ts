@@ -67,14 +67,19 @@ function* stylesOf(html: string): Generator<string> {
   }
 }
 
+/** A line's end, as CSS reads it: always one character. */
+const LINE_END = /\r\n?|\f/g;
+/** An escaped character; one written as a number takes the space or line end after it along. */
+const ESCAPE = String.raw`\\(?:[\da-f]{1,6}\s?|[\s\S])`;
 /** What holds no length in CSS: comments, quoted strings (`content: "100vh"`; one never closed ends with its line) and
  * unquoted urls. Found in one pass, so a comment's marks inside a string or a url hide nothing after it. */
-const NO_LENGTH = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n\r\f])*"?|'(?:\\[\s\S]|[^'\\\n\r\f])*'?|url\((?!\s*["'])[^)]*\)?/gi;
+const NO_LENGTH = new RegExp(
+  String.raw`/\*[\s\S]*?(?:\*/|$)|"(?:[^"\\\n]+|${ESCAPE})*"?|'(?:[^'\\\n]+|${ESCAPE})*'?|url\((?!\s*["'])(?:[^)\\]+|${ESCAPE})*\)?`, "gi");
 
 /** The first length in the page's CSS that follows the frame's height, or undefined when it has none. */
 export function viewportHeightUnit(html: string): string | undefined {
   for (const css of stylesOf(html)) {
-    const found = FOLLOWS_FRAME.exec(css.replace(NO_LENGTH, " "))?.[0];
+    const found = FOLLOWS_FRAME.exec(css.replace(LINE_END, "\n").replace(NO_LENGTH, " "))?.[0];
     if (found !== undefined) return found;
   }
   return undefined;

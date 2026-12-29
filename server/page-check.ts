@@ -152,10 +152,10 @@ function answerPage(page: DrawPage, input: { doc: AppDocument; width: number; th
 
 /** The height the page's content flows to with its frame as tall as it, and never under `least`, as the reply makes it.
  * A page that is still loading grows once more and is done; one that follows its frame grows each time the frame does. */
-async function settleHeight(page: DrawPage, width: number, first: number, least: number): Promise<{ height: number; loops: boolean }> {
+async function settleHeight(page: DrawPage, width: number, first: number, least: () => number): Promise<{ height: number; loops: boolean }> {
   let height = first;
   for (let grown = 0; ; grown++) {
-    const frame = Math.max(least, Math.min(height, PAGE_IN_REPLY_MAX_HEIGHT));
+    const frame = Math.max(least(), Math.min(height, PAGE_IN_REPLY_MAX_HEIGHT));
     await metricsAt(page, width, Math.max(PICTURE_HEIGHT.min, Math.min(frame, PICTURE_HEIGHT.max)));
     await evaluate(page, `void (document.getElementById("f").style.height = "${frame}px")`);
     await pause(SETTLE_MS / 2);
@@ -196,10 +196,11 @@ export async function checkPage(input: {
         return { width, contentHeight: 0, loops: false, png: await picture(page, width, PICTURE_HEIGHT.min), cut: false,
           console: [{ level: "error", text: `It tried to leave its own document for ${first.left}; a page in the reply stays on its own document (open links in a new tab with target=_blank)` }] };
       }
-      // A page drawn to its window asks to stay at the height it loaded at, however little its content flows to.
-      const stays = host.height() === startHeight;
-      const { height: flows, loops } = await settleHeight(page, width, first.height, stays ? startHeight : APP_FRAME_LIMITS.minHeight);
-      const height = stays ? Math.max(flows, startHeight) : flows;
+      // A page drawn to its window asks to stay at the height it loaded at, however little its content flows to, and one
+      // whose loading screen covered it asks for less once that is gone.
+      const stays = () => host.height() === startHeight;
+      const { height: flows, loops } = await settleHeight(page, width, first.height, () => (stays() ? startHeight : APP_FRAME_LIMITS.minHeight));
+      const height = stays() ? Math.max(flows, startHeight) : flows;
       const png = await picture(page, width, Math.max(PICTURE_HEIGHT.min, Math.min(height, PICTURE_HEIGHT.max)));
       const lines = (await ask(page)).lines.map(({ level, text, line }): PageConsoleLine => {
         const own = sourceLine(checked, input.source, line);

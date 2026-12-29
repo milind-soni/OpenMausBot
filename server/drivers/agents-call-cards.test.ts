@@ -324,6 +324,9 @@ describe("a page checked before it is shown", () => {
     expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, html: "<p>chart</p>" }));
     expect(text).toContain("and its title, and leave the page out.");
     expect((await checked({ ...PAGE, title: null })).text).toContain("and its title, and leave the page out.");
+    const titled = await checked();
+    await callTool("show_html", { check_id: titled.id, html: "", title: " " }, titled.context);
+    expect(titled.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE }));
   });
 
   it("that is not ready is an error to the model and to the log, with what to change and no id", async () => {
