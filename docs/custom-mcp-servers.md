@@ -479,8 +479,8 @@ memory for 30 minutes (the last 20 changes), so a restart, a removal or an edit 
 server, or any later change to its bots, ends it, and it needs the same permissions as
 saving. A save that finishes an unfinished selection has no Undo.
 
-A Chief that changes a bot's servers with `set_up_team` can name a selected-only one,
-on the card you approve or, at Full access, right away with **Undo** on its message.
+A Chief that changes a bot's servers with `propose_team_setup` can name a selected-only
+one, on the card you approve or, at Full access, right away with **Undo** on its message.
 That Undo gives the bot its earlier servers back, except a selected-only one that was
 removed since, or whose bots were chosen again; the message says which.
 
