@@ -105,8 +105,9 @@ const OFFER = { recommended: "pro", plans: [{ tier: "pro", amount: 2900 }, { tie
 it("with no My Cloud, the card offers one with the live starting price, and leads to its setup", async () => {
   selling({ offer: OFFER });
   await panel();
-  expect(q("[data-approval-title]")!.textContent).toBe("Move Rover to My Cloud?");
-  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off", "Plans from $15 a month"]);
+  expect(q("[data-approval-title]")!.textContent).toBe("Keep your bots working with MausBot Cloud");
+  expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep", "Plans from $15 a month"]);
+  expect(q("[data-move-ask-note]"), "nothing goes there yet").toBeNull();
   expect(q("[data-move-ask-action=move]")).toBeNull();
   expect(q("[data-move-ask-action=setup]")!.textContent).toBe("Get MausBot Cloud");
   await click("[data-move-ask-action=setup]");
@@ -117,7 +118,7 @@ it("no price is shown when it can't be read, and Not now lets the Cloud popup re
   localStorage.clear();
   selling();
   await panel();
-  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off"]);
+  expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep"]);
   await click("[data-move-ask-action=deny]");
   expect(localStorage.getItem("openmausbot.cloudPopup.v1")).toContain('"shown"');
 });
@@ -125,7 +126,7 @@ it("no price is shown when it can't be read, and Not now lets the Cloud popup re
 it("a card raised as an offer never ends up with nothing to press: no price where the account isn't one to sell to, and none with promotional messages off", async () => {
   selling({ offer: OFFER, account: { status: "connected", checkout: { plan: "pro" } } });
   await panel({ offer: true });
-  expect(texts("[data-move-ask-line]")).toEqual(["Works when this computer is off"]);
+  expect(texts("[data-move-ask-line]")).toEqual(["Your bots keep running when this computer is off or asleep"]);
   expect(q("[data-move-ask-action=setup]")).toBeTruthy();
   promotions = false;
   await panel({ offer: true });
@@ -141,6 +142,8 @@ it("the same card becomes Move once My Cloud is there", async () => {
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   await act(async () => {});
   expect(q("[data-move-ask-action=setup]")).toBeNull();
+  expect(q("[data-approval-title]")!.textContent).toBe("Move Rover to My Cloud?");
+  expect(q("[data-move-ask-note]")!.textContent).toContain("Goes on there with:");
   await click("[data-move-ask-action=move]");
   expect(page.ask).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cloud");
 });
@@ -240,6 +243,8 @@ it("says how it ended otherwise, and holds no composer once answered", async () 
   expect(q("[data-move-ask-row]")!.textContent).toBe("Move cancelled.");
   await row({ state: "declined", place: { key: "cloud", kind: "my-cloud", name: "My Cloud" } });
   expect(q("[data-move-ask-row]")!.textContent).toBe("Move Rover to My Cloud? Not now");
+  await row({ state: "declined", offer: true });
+  expect(q("[data-move-ask-row]")!.textContent).toBe("Keep your bots working with MausBot Cloud · Not now");
   expect(pendingApprovals([card({ state: "waiting" })])).toEqual([]);
   expect(pendingApprovals([card()])).toHaveLength(1);
 });

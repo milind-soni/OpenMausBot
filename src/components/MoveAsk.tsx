@@ -68,13 +68,15 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const place = places.find((candidate) => candidate.key === picked) ?? firstPlace(ask.to, places);
   const price = cloudOfferView(useCloudOffer(place?.state === "setup" && offered, plan?.account?.offer), plan?.account ?? null).price;
   const name = bot?.name ?? t("approval.someone");
+  // No My Cloud yet: the card offers one, and moves nothing until it is there.
+  const setup = place?.state === "setup";
   const facts = useFacts(at.id, at.from, place, name);
   const listed = places.length > 0 && (open || !place);
   const why = error ?? ask.error ?? null;
   const deny = () => {
     setBusy(true);
     // Not now to the offer: the Cloud popup rests as well.
-    if (place?.state === "setup") rememberCloudPopupHere(Date.now());
+    if (setup) rememberCloudPopupHere(Date.now());
     dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: (reason) => { setBusy(false); setError(reason); } });
   };
   const move = () => {
@@ -87,12 +89,12 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   };
   // Elsewhere there is nothing to choose: the app on the person's computer has the places.
   const only = !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
-  const lines = only ? [only] : [...facts, ...(place?.state === "setup" ? [t("livesOn.cloud"), ...(price ? [price] : [])] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
+  const lines = only ? [only] : [...facts, ...(setup ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
   return (
     <div role="region" aria-label={t("approval.aria.pending")} data-ask-card="move" data-look="approval-card" data-shell="kicker" data-move-ask={place?.key ?? ""} className="px-4 pb-4 pt-3.5">
       <div className="flex min-w-0 items-start gap-2">
         <span aria-hidden="true" className="flex h-[22px] shrink-0 items-center text-ink-secondary">{place ? <PlaceIcon place={place} /> : <ArrowRightLeft size={16} />}</span>
-        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{moveAskTitle(name, onComputer ? place : ask.place)}</h3>
+        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{setup ? t("cloudOffer.title") : moveAskTitle(name, onComputer ? place : ask.place)}</h3>
         {place && places.length > 1 && !open && <button type="button" data-move-ask-change="" disabled={busy} onClick={() => setOpen(true)} className={cn(ASK_QUIET_BUTTON, "my-0 -me-2")}>{t("livesOn.change")}</button>}
       </div>
       {listed && <div role="menu" aria-label={t("placeMove.moveTo")} data-move-ask-places="" className="mt-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
@@ -100,12 +102,12 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
           checked={candidate.key === place?.key} disabled={busy || (candidate.state !== "ready" && candidate.state !== "setup")} data={{ "data-move-ask-place": candidate.key, "data-place-move-state": candidate.state }}
           onClick={() => { setPicked(candidate.key); setOpen(false); setError(null); }} />)}
       </div>}
-      <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>
+      {!setup && <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>}
       {lines.map((line) => <p key={line} dir="auto" data-move-ask-line="" className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{line}</p>)}
       {why && <AskError className="mt-2">{why}</AskError>}
       <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">
         <button type="button" data-move-ask-action="deny" disabled={busy} onClick={deny} className={ASK_SECONDARY_BUTTON}>{t("computerAsk.action.notNow")}</button>
-        {!only && known.on && places.length > 0 && (place?.state === "setup"
+        {!only && known.on && places.length > 0 && (setup
           ? <button type="button" data-move-ask-action="setup" disabled={busy} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })} className={ASK_DARK_PRIMARY}>{t("cloudOffer.buy")}</button>
           : <button type="button" data-move-ask-action="move" disabled={busy || !place} aria-busy={busy || undefined} onClick={move} className={ASK_DARK_PRIMARY}>{t("cloudSend.botMove.confirm")}</button>)}
       </div>
@@ -143,7 +145,7 @@ export function MoveAskRow({ message, name, threadId }: { message: Message; name
     <div role="status" data-approval-row="settled" data-move-ask-row={ask.state} className="flex w-full max-w-[840px] flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-5 text-ink-tertiary">
       {going && !failed ? <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin self-center motion-reduce:animate-none" />
         : ask.state === "moved" ? <Check size={14} aria-hidden="true" className="shrink-0 self-center text-success" /> : <X size={14} aria-hidden="true" className="shrink-0 self-center" />}
-      <span dir="auto" data-move-ask-text="" className={cn("min-w-0 break-words", (going || ask.state === "moved") && "text-ink-secondary")}>{ask.state === "declined" ? `${moveAskTitle(name, ask.place)} ` : ""}{line?.text ?? moveAskLine(ask, name)}</span>
+      <span dir="auto" data-move-ask-text="" className={cn("min-w-0 break-words", (going || ask.state === "moved") && "text-ink-secondary")}>{ask.state !== "declined" ? "" : ask.offer && !ask.place ? `${t("cloudOffer.title")} · ` : `${moveAskTitle(name, ask.place)} `}{line?.text ?? moveAskLine(ask, name)}</span>
       {more}
       {error && <span role="alert" className="text-danger">{error}</span>}
       {run?.state === "failed" && <button type="button" data-move-ask-retry="" className={link} onClick={() => then(run.to.key === MY_CLOUD && !run.from && !run.cancel ? window.ogb?.cloudSendPage?.botMoveRetry?.() : page?.retry())}>{t("cloudSend.strip.retry")}</button>}

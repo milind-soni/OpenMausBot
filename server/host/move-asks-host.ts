@@ -198,7 +198,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       if (offer) return { status: 200, body: { text: OFFERED } };
     }
     deps.tellApp();
-    return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that the card is waiting, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
+    return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that they can confirm it on the card, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
   }
 
   /** Nobody but the person at the app confirms one: a phone paired with this computer may, once the app named the place. */

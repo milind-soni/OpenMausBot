@@ -245,6 +245,7 @@ export const VITEST_SUBSETS = {
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
       "server/ask-to-move.e2e.test.ts",
+      "server/cloud-team-ask-to-move.e2e.test.ts",
       "server/place-move.e2e.test.ts",
       "server/place-move-back.e2e.test.ts",
       "server/place-move-home-computer.e2e.test.ts",

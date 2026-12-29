@@ -1,7 +1,7 @@
 // Dev-only gallery of the card a bot puts up when its person asks it to move, served at /move-ask-preview.html; not in
 // the packaged app. It mounts the real chat over a fixed store with no server behind it, and the desktop app's own
 // answers over fixed places.
-// ?state=cloud|server|home|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|overtaken|cancelled|declined&skin=midnight|daylight
+// ?state=cloud|server|home|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|overtaken|cancelled|declined|offer-declined&skin=midnight|daylight
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { MoveAskCard } from "../shared/move-ask";
@@ -34,7 +34,7 @@ const SCENES: Record<string, Scene> = {
   home: { ask: { to: "the Mac mini" }, said: "Move to the Mac mini." },
   back: { ask: { to: "this computer" }, said: "Come back to this computer.", far: true },
   pick: { ask: { to: "my server" }, said: "Move to my server.", places: [VPS, OLD, { ...VPS, key: "s3d4e5f6a", name: "Berlin", state: "offline" }, MINI] },
-  setup: { ask: { offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: "The first three chapters are saved. I work only while this computer is on, so the card below shows a way to go on without it." },
+  setup: { ask: { offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: "The first three chapters are saved. I work only while this computer is on, and the card shows a way to go on without it." },
   error: { ask: { to: "studio server", error: "Studio server has 1 GB free and Rover needs 3 GB. Free some space on Studio server, then try again." }, said: "Move to my studio server." },
   browser: { ask: {}, said: "Move to my cloud.", browser: true },
   waiting: { ask: { state: "waiting", place: CLOUD }, said: "Move to my cloud." },
@@ -46,6 +46,7 @@ const SCENES: Record<string, Scene> = {
   overtaken: { ask: { state: "overtaken", place: CLOUD }, said: "Move to my cloud.", after: "Sure, I'll stay here and add the chart first." },
   cancelled: { ask: { state: "cancelled", place: CLOUD }, said: "Move to my cloud." },
   declined: { ask: { state: "declined", place: CLOUD }, said: "Move to my cloud." },
+  "offer-declined": { ask: { state: "declined", offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: "The first three chapters are saved. I work only while this computer is on, and the card shows a way to go on without it." },
 };
 const scene = SCENES[shown] ?? SCENES.cloud!;
 const ask = { state: "asking", note: NOTE, ...scene.ask } as MoveAskCard;
@@ -55,7 +56,7 @@ const message = (id: string, minutes: number, fields: Partial<Message>): Message
 const messages = [
   message("ask", 0, { role: "user", text: scene.said }),
   message("card", 1, { kind: "options", card: { title: moveAskTitle("Rover", ask.place), subtitle: "", options: ["Move", "Cancel"], requestId: "ask-1", tool: "move_bot", ...(settled ? { dismissed: true } : {}), moveAsk: ask } }),
-  message("reply", 2, { text: scene.reply ?? "The first three chapters are saved. The card below waits for your yes." }),
+  message("reply", 2, { text: scene.reply ?? "The first three chapters are saved. You can confirm the move on the card." }),
   ...(scene.after ? [message("after", 4, { text: scene.after })] : []),
 ];
 const bot: Bot = {
