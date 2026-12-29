@@ -343,6 +343,12 @@ export class Runtime {
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
+      if (n.status === "resume" && n.restart !== "rerun" && !this.resumeReason(n)) {
+        n.status = "waiting";
+        this.store.update(n, { kind: "waiting", at: now, detail: "waiting: nothing left to resume for" });
+        this.touch(n);
+        continue;
+      }
       if ((n.status === "queued" || n.status === "resume") && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
       } else if (n.status === "needs_input" && n.decide && !requesterDecides(n) && now - n.lastActivityAt > this.limits.decideWaitMs) {
