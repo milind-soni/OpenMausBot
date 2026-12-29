@@ -255,6 +255,27 @@ ${readFileSync(helper, "utf8").replace('if (frame.method === "initialize") {', `
     expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=", "/control?takes=0"]);
   }, 30_000);
 
+  it("says the helper stopped once a restart that outlasted a call has failed", async () => {
+    const { helper, entry } = bridgeHome(CRASHES);
+    const gate = await startGate([{}, { takeSequence: 0 }]);
+    writeFileSync(entry, `${readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`)}
+const later = setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
+`);
+    const { bridge, call, reply, initialize } = startBridge(entry);
+    let said = "";
+    bridge.stderr.on("data", (chunk) => { said += chunk; });
+    await initialize(1);
+    call(2, "crash");
+    await reply(2);
+    writeFileSync(helper, "process.exit(1);\n");
+    call(3, "press");
+    expect((await reply(3)).result.content[0].text).toBe(CONTROL_RESTARTING);
+    await vi.waitFor(() => expect(said).toContain("did not come back"), 10_000);
+    call(4, "press");
+    expect((await reply(4)).result.content[0].text).toBe(STOPPED);
+  }, 30_000);
+
   it("ends with its agent when that leaves during a restart no call waits for", async () => {
     const { log, letGo, call, reply, bridge } = await slowRestart();
     call(3, "press");

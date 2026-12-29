@@ -397,6 +397,7 @@ export function runMcpBridge(options: BridgeOptions): void {
   let childGone = Boolean(discovery);
   let stopping = false;
   let revival: Promise<boolean> | null = null;
+  let revivalFailed = false;
   let initializeParams: unknown;
   const waitingOnChild = new Map<string, { id: unknown; method: unknown; meta: unknown }>();
 
@@ -482,8 +483,13 @@ export function runMcpBridge(options: BridgeOptions): void {
   const reviveChild = async () => {
     for (const wait of RESPAWN_WAITS_MS) {
       await new Promise((settle) => setTimeout(settle, wait));
-      if (await startChild()) return true;
+      if (await startChild()) {
+        revivalFailed = false;
+        return true;
+      }
     }
+    revivalFailed = true;
+    process.stderr.write(`${options.label}: its helper did not come back\n`);
     return false;
   };
   /** Waits for a dead child to come back, joining a revival that an earlier call stopped waiting for. */
@@ -528,9 +534,9 @@ export function runMcpBridge(options: BridgeOptions): void {
       return { held: true, helpOpen: false, blockedReason: CONTROL_UNCONFIRMED };
     }
     const up = await (discovery ? startChild() : within(childAlive(), msLeft(state)));
-    if (up === null) return { held: true, helpOpen: false, blockedReason: CONTROL_RESTARTING };
     if (!up) {
-      return { held: true, helpOpen: false, blockedReason: respawn?.stopped ?? CONTROL_UNCONFIRMED };
+      const mayStillCome = up === null && !revivalFailed;
+      return { held: true, helpOpen: false, blockedReason: mayStillCome ? CONTROL_RESTARTING : respawn?.stopped ?? CONTROL_UNCONFIRMED };
     }
     // The gate refuses when a person took this computer after that count, and says the count it went by.
     const current = await client.state(true, { takes: String(state.takeSequence) });
