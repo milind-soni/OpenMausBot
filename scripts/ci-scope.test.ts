@@ -540,6 +540,7 @@ describe("CI outputs", () => {
       "server/one-home-keep.e2e.test.ts",
       "server/one-home-outdated.e2e.test.ts",
       "server/one-home-repair.e2e.test.ts",
+      "server/move-files-there-and-back.e2e.test.ts",
       "server/one-home-retry.e2e.test.ts",
       "server/one-home-session.e2e.test.ts",
       "server/one-home-trial-key.e2e.test.ts",

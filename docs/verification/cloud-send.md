@@ -58,6 +58,10 @@ models reach the bot; a conversation's project, model, approval and snooze and a
 room conversation's time limit reach it too. A reply over 1 MB arrives whole,
 imported, Claude Code and library skills arrive, and a model on the home network
 stays here. `check()` is ok, and a move run again changes nothing.
+`server/move-files-there-and-back.e2e.test.ts` sends one bot to My Cloud and back
+twice: a file changed here meanwhile keeps its name, also with an old date, with
+My Cloud's beside it; one only My Cloud changed takes its place; a bot that left
+with an older version keeps both of each; and the second trip changes nothing.
 `server/cloud-send-rooms.e2e.test.ts` runs the move over every shape of room: one
 with history arrives; one nobody wrote in yet (as a team setup or a package
 makes it, with a bot that lives only there) arrives as its thread with no rows;

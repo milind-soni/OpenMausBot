@@ -2937,6 +2937,13 @@ done line. Once this computer's bots are home again, such a bot is shown here,
 looked at once per app version. The bot's project code isn't carried by **Move
 everything**, so a bot that had a checkout of its own on My Cloud works in that
 one again, as it was left.
+The files of a bot that comes back, to this computer or to My Cloud, take the
+place of what it kept there only when that is known to be older: each server
+writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,
+`server/move-files-came.ts`), and a file's date is never asked. The older one is
+set aside in `move-back-kept/`. A file changed in the place the bot was away
+from, or one from before this was written down, keeps its name, and the one that
+arrives lies beside it as "notes (My Cloud).md".
 
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
