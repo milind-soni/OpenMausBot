@@ -18,7 +18,7 @@ const collection = (skills: number, files: number, content: (i: number, j: numbe
 
 beforeEach(() => provideGithubSignIn(null));
 
-async function imported(repo: Repo, { source = "a/b", answer = () => undefined, cancel, truncated }: { source?: string; answer?: Answer; cancel?: AbortSignal; truncated?: boolean } = {}) {
+async function imported(repo: Repo, { source = "a/b", answer = () => undefined, idle = () => {}, cancel, truncated }: { source?: string; answer?: Answer; idle?: () => void; cancel?: AbortSignal; truncated?: boolean } = {}) {
   const github = fakeGitHub({ "a/b": repo }, { truncated });
   const asked = new Map<string, number>();
   let now = 0, most = 0, downloads = 0;
@@ -35,7 +35,7 @@ async function imported(repo: Repo, { source = "a/b", answer = () => undefined, 
         init!.signal!.addEventListener("abort", () => { clearTimeout(timer); reject(init!.signal!.reason as Error); }, { once: true });
       });
       return answer(path, nth) ?? await github.fetch(input, init);
-    } finally { now--; }
+    } finally { if (--now === 0) idle(); }
   }) as typeof fetch;
   const result = await fetchSkillFromSource(source, fetcher, cancel, async () => ({ token: null }));
   const atEnd = downloads;
@@ -95,17 +95,15 @@ describe("files that come one by one", () => {
   });
 
   it("are not asked for any more once one isn't the commit's, while an earlier one is still coming in", async () => {
-    const first = "skills/skill-00/SKILL.md", later = "skills/skill-01/ref-00.md";
+    const repo = { ...collection(12, 20), ...BESIDE }, first = "skills/skill-00/SKILL.md", later = "skills/skill-01/ref-00.md";
     let finish = () => {};
     const held = new Promise<void>((resolve) => { finish = resolve; });
-    const slow = () => new Response(new ReadableStream({ async pull(body) { await held; body.close(); } }));
-    const { result, downloads } = await imported({ ...collection(12, 20), ...BESIDE }, { answer: (path) => {
-      if (path === first) return slow();
-      if (path !== later) return undefined;
-      setTimeout(finish, 50);
-      return new Response("else");
-    } });
-    expect(result).toEqual({ error: expect.stringContaining("does not match commit") });
+    const slow = () => new Response(new ReadableStream({ async pull(body) { await held; body.enqueue(Buffer.from(String(repo[first]))); body.close(); } }));
+    const { result, downloads } = await imported(repo, {
+      answer: (path) => path === first ? slow() : path === later ? new Response("else") : undefined,
+      idle: () => finish(),
+    });
+    expect(result).toEqual({ error: expect.stringMatching(/^ref-00\.md does not match commit/) });
     expect(downloads).toBeLessThan(80);
   });
 
