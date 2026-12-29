@@ -47,20 +47,30 @@ export function useSlashSkills(botIds: readonly string[], threadId: string, acti
     if (!key || !active) return;
     let cancelled = false;
     const ids = key.split(",");
-    const epoch = sessionCommandsEpoch(threadId, instanceId);
     const query = `threadId=${encodeURIComponent(threadId)}${ids.length === 1 && instanceId ? `&instanceId=${encodeURIComponent(instanceId)}` : ""}`;
-    Promise.all(ids.map((botId) =>
-      api(`/api/bots/${botId}/skills?${query}`)
-        .then((body) => {
-          const parsed = body as SkillsResponse;
-          if (!cancelled && ids.length === 1 && instanceId && parsed?.sessionCommandsInstanceId === instanceId) {
-            const sessionCommands = responseSessionCommands(parsed);
-            if (sessionCommands !== null) hydrateSessionCommands(threadId, instanceId, sessionCommands, epoch);
-          }
-          return enabledSlashSkills(parsed);
-        })
-        .catch(() => [])))
-      .then((lists) => { if (!cancelled) setSkills({ key, list: sharedSlashSkills(lists) }); });
+    const load = (allowEvictionRetry: boolean) => {
+      const epoch = sessionCommandsEpoch(threadId, instanceId);
+      let evicted = false;
+      Promise.all(ids.map((botId) =>
+        api(`/api/bots/${botId}/skills?${query}`)
+          .then((body) => {
+            const parsed = body as SkillsResponse;
+            if (!cancelled && ids.length === 1 && instanceId && parsed?.sessionCommandsInstanceId === instanceId) {
+              const sessionCommands = responseSessionCommands(parsed);
+              if (sessionCommands !== null && hydrateSessionCommands(threadId, instanceId, sessionCommands, epoch) === "evicted") {
+                evicted = true;
+              }
+            }
+            return enabledSlashSkills(parsed);
+          })
+          .catch(() => [])))
+        .then((lists) => {
+          if (cancelled) return;
+          setSkills({ key, list: sharedSlashSkills(lists) });
+          if (evicted && allowEvictionRetry) load(false);
+        });
+    };
+    load(true);
     return () => {
       cancelled = true;
       setSkills(null);

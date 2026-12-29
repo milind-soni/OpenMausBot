@@ -201,4 +201,79 @@ describe("useSlashSkills session command hydration races", () => {
 
     expect(sessionCommandsFor("t-1", "ag-1")).toEqual(afterGap);
   });
+
+  it("retries once after unrelated 500-scope LRU epoch eviction while still rejecting stale evicted scopes", async () => {
+    const unrelatedCmds: SessionSlashCommand[] = [{ name: "boost", description: "Unrelated commands" }];
+    const staleCmds: SessionSlashCommand[] = [{ name: "stale", description: "Before exit" }];
+
+    const firstFetch = deferred<{ skills: []; sessionCommands: SessionSlashCommand[]; sessionCommandsInstanceId: string }>();
+    const retryFetch = deferred<{ skills: []; sessionCommands: SessionSlashCommand[]; sessionCommandsInstanceId: string }>();
+    apiMock.mockReturnValueOnce(firstFetch.promise).mockReturnValueOnce(retryFetch.promise);
+
+    flushSync(() => {
+      root.render(createElement(Harness, { botIds: ["bot-1"], threadId: "t-unrelated", active: true, instanceId: "ag-1" }));
+    });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 505; i++) {
+      noteSessionCommandsEvent({
+        eventId: `e-churn-${i}`,
+        provider: "antigravity",
+        providerInstanceId: "ag-1",
+        threadId: `t-churn-${i}`,
+        createdAt: "2026-12-19T22:00:00.000Z",
+        type: "session.commands",
+        commands: [{ name: `cmd-${i}`, description: `Command ${i}` }],
+      } as RuntimeEvent);
+    }
+
+    const flushPromises = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    firstFetch.resolve({ skills: [], sessionCommands: unrelatedCmds, sessionCommandsInstanceId: "ag-1" });
+    await flushPromises();
+
+    expect(apiMock).toHaveBeenCalledTimes(2);
+    expect(sessionCommandsFor("t-unrelated", "ag-1")).toEqual([]);
+
+    retryFetch.resolve({ skills: [], sessionCommands: unrelatedCmds, sessionCommandsInstanceId: "ag-1" });
+    await flushPromises();
+
+    expect(sessionCommandsFor("t-unrelated", "ag-1")).toEqual(unrelatedCmds);
+
+    const evictedFirst = deferred<{ skills: []; sessionCommands: SessionSlashCommand[]; sessionCommandsInstanceId: string }>();
+    const evictedRetry = deferred<{ skills: []; sessionCommands: SessionSlashCommand[]; sessionCommandsInstanceId: string }>();
+    apiMock.mockReturnValueOnce(evictedFirst.promise).mockReturnValueOnce(evictedRetry.promise);
+
+    flushSync(() => {
+      root.render(createElement(Harness, { botIds: ["bot-1"], threadId: "t-evicted", active: true, instanceId: "ag-1" }));
+    });
+    noteSessionCommandsEvent({
+      eventId: "e-evicted-exit",
+      provider: "antigravity",
+      providerInstanceId: "ag-1",
+      threadId: "t-evicted",
+      createdAt: "2026-12-19T22:00:01.000Z",
+      type: "session.exited",
+      reason: "idle",
+    } as RuntimeEvent);
+    for (let i = 505; i < 1015; i++) {
+      noteSessionCommandsEvent({
+        eventId: `e-churn-${i}`,
+        provider: "antigravity",
+        providerInstanceId: "ag-1",
+        threadId: `t-churn-${i}`,
+        createdAt: "2026-12-19T22:00:02.000Z",
+        type: "session.commands",
+        commands: [{ name: `cmd-${i}`, description: `Command ${i}` }],
+      } as RuntimeEvent);
+    }
+
+    evictedFirst.resolve({ skills: [], sessionCommands: staleCmds, sessionCommandsInstanceId: "ag-1" });
+    await flushPromises();
+    expect(sessionCommandsFor("t-evicted", "ag-1")).toEqual([]);
+
+    evictedRetry.resolve({ skills: [], sessionCommands: [], sessionCommandsInstanceId: "ag-1" });
+    await flushPromises();
+    expect(sessionCommandsFor("t-evicted", "ag-1")).toEqual([]);
+  });
 });

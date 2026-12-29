@@ -211,12 +211,40 @@ describe("session-commands external store", () => {
     expect(postEvictEpoch).toBeGreaterThanOrEqual(bumpedEpoch);
 
     // Stale pre-bump hydration must still be rejected after eviction.
-    hydrateSessionCommands("t-evicted", "ag-1", stale, preBumpEpoch);
+    expect(hydrateSessionCommands("t-evicted", "ag-1", stale, preBumpEpoch)).toBe("evicted");
     expect(sessionCommandsFor("t-evicted", "ag-1")).toEqual([]);
 
     // Fresh hydration captured at the post-eviction epoch succeeds cleanly.
-    hydrateSessionCommands("t-evicted", "ag-1", fresh, postEvictEpoch);
+    expect(hydrateSessionCommands("t-evicted", "ag-1", fresh, postEvictEpoch)).toBe("applied");
     expect(sessionCommandsFor("t-evicted", "ag-1")).toBe(fresh);
+  });
+
+  it("distinguishes LRU epoch eviction from local invalidation and global missed-frame forget", () => {
+    const fresh: SessionSlashCommand[] = [{ name: "boost", description: "Fresh commands" }];
+    const unrelatedEpoch = sessionCommandsEpoch("t-unrelated", "ag-1");
+
+    for (let i = 0; i < 505; i++) {
+      noteSessionCommandsEvent({
+        ...eventBase(`t-churn-${i}`, "ag-1"),
+        type: "session.commands",
+        commands: [{ name: `cmd-${i}`, description: `Command ${i}` }],
+      } as RuntimeEvent);
+    }
+
+    expect(hydrateSessionCommands("t-unrelated", "ag-1", fresh, unrelatedEpoch)).toBe("evicted");
+    expect(sessionCommandsFor("t-unrelated", "ag-1")).toEqual([]);
+
+    const retryEpoch = sessionCommandsEpoch("t-unrelated", "ag-1");
+    expect(hydrateSessionCommands("t-unrelated", "ag-1", fresh, retryEpoch)).toBe("applied");
+    expect(sessionCommandsFor("t-unrelated", "ag-1")).toBe(fresh);
+
+    const beforeExit = sessionCommandsEpoch("t-unrelated", "ag-1");
+    noteSessionCommandsEvent({ ...eventBase("t-unrelated", "ag-1"), type: "session.exited", reason: "idle" } as RuntimeEvent);
+    expect(hydrateSessionCommands("t-unrelated", "ag-1", fresh, beforeExit)).toBe("stale");
+
+    const beforeForget = sessionCommandsEpoch("t-unrelated", "ag-1");
+    forgetSessionCommands();
+    expect(hydrateSessionCommands("t-unrelated", "ag-1", fresh, beforeForget)).toBe("stale");
   });
 
   it("maintains snapshot reference stability when identical commands arrive", () => {

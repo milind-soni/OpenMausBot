@@ -806,4 +806,77 @@ describe("the / menu in the composer", () => {
     press(input, "Enter");
     expect(input.value).toBe("/job ");
   });
+
+  it("keeps manual selection attached to the picked command when async skills insert rows above it", () => {
+    mockedSlashSkills.current = [];
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-order-1",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:05.000Z",
+        type: "session.commands",
+        commands: [
+          { name: "boost", description: "Deep reasoning" },
+          { name: "usage", description: "Show usage" },
+        ],
+      });
+      root.render(createElement(Composer, { bot }));
+    });
+
+    const input = fill("/");
+    expect(labels().slice(-2)).toEqual(["/boost", "/usage"]);
+
+    press(input, "ArrowUp");
+    const selectedBefore = options().find((option) => option.getAttribute("aria-selected") === "true");
+    expect(selectedBefore?.textContent).toContain("/usage");
+
+    mockedSlashSkills.current = [{ name: "standup", description: "Writes the weekly standup note." }];
+    flushSync(() => root.render(createElement(Composer, { bot })));
+    expect(labels().slice(-3)).toEqual(["/standup", "/boost", "/usage"]);
+    const selectedAfter = options().find((option) => option.getAttribute("aria-selected") === "true");
+    expect(selectedAfter?.textContent).toContain("/usage");
+
+    press(input, "Enter");
+    expect(input.value).toBe("/usage ");
+  });
+
+  it("falls back to the default row and steps cleanly when a manually selected command disappears", () => {
+    mockedSlashSkills.current = [{ name: "standup", description: "Writes the weekly standup note." }];
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-disappear-1",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:05.000Z",
+        type: "session.commands",
+        commands: [
+          { name: "boost", description: "Deep reasoning" },
+          { name: "usage", description: "Show usage" },
+        ],
+      });
+      root.render(createElement(Composer, { bot }));
+    });
+
+    const input = fill("/");
+    press(input, "ArrowUp");
+    expect(options().find((option) => option.getAttribute("aria-selected") === "true")?.textContent).toContain("/usage");
+
+    flushSync(() => {
+      noteSessionCommandsEvent({
+        eventId: "e-disappear-exit",
+        provider: "antigravity",
+        providerInstanceId: ENGINE,
+        threadId: bot.threadId,
+        createdAt: "2026-12-19T21:00:06.000Z",
+        type: "session.exited",
+        reason: "idle",
+      });
+    });
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+    press(input, "ArrowDown");
+    expect(options()[1]?.getAttribute("aria-selected")).toBe("true");
+  });
 });

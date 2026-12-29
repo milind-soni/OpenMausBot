@@ -148,6 +148,27 @@ describe("receiveAvailableCommands", () => {
     expect(emitted).toEqual([[{ name: "steer", description: "Steer turn" }], []]);
     expect(session.commands?.size).toBe(0);
   });
+
+  it("preserves all advertised steering command names beyond the 256-entry menu cap", () => {
+    const emitted: SessionSlashCommand[][] = [];
+    const session: { sessionId: string | null; commands?: ReadonlySet<string>; availableCommands?: readonly SessionSlashCommand[] } = {
+      sessionId: "s-1",
+    };
+    const availableCommands = [
+      ...Array.from({ length: 259 }, (_, i) => ({ name: `cmd-${i}`, description: `Command ${i}` })),
+      { name: "steer", description: "Steer running turn" },
+    ];
+    expect(receiveAvailableCommands(
+      session,
+      "s-1",
+      { sessionUpdate: "available_commands_update", availableCommands },
+      (cmds) => emitted.push(cmds),
+    )).toBe(true);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toHaveLength(256);
+    expect(session.commands?.size).toBe(260);
+    expect(session.commands?.has("steer")).toBe(true);
+  });
 });
 
 describe("ACP driver session.commands over fake-acp-cli", () => {
@@ -369,5 +390,79 @@ describe("ACP driver session.commands over fake-acp-cli", () => {
       threadId: "t-idle-cmds",
       commands: [{ name: "boost", description: "Deep reasoning" }],
     });
+  }, 30_000);
+
+  it("clears stale commands when the child exits unexpectedly between turns and the replacement advertises none", async () => {
+    const countFile = join(scratch, "launches-exit");
+    const rpcAppendFile = join(scratch, "rpc-exit.jsonl");
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_RPC_APPEND_FILE", rpcAppendFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning" },
+    ]));
+    await create();
+
+    const first = await instance.adapter.sendTurn({ threadId: "t-exit-cmds", text: "one" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+    expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(1);
+
+    const firstPid = (JSON.parse(readFileSync(rpcAppendFile, "utf8").trim().split("\n")[0]!) as { pid: number }).pid;
+    process.kill(firstPid, "SIGKILL");
+    await recorder.until((e) => e.type === "session.commands" && e.threadId === "t-exit-cmds" && e.commands.length === 0);
+
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", undefined);
+    const second = await instance.adapter.sendTurn({ threadId: "t-exit-cmds", text: "two" });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(2);
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toHaveLength(2);
+    expect(cmdEvents[1]).toMatchObject({ type: "session.commands", threadId: "t-exit-cmds", commands: [] });
+  }, 30_000);
+
+  it("clears stale commands after idle close when session/resume is refused and falls back to a silent session/new", async () => {
+    const countFile = join(scratch, "launches-refused-resume");
+    const rpcFile = join(scratch, "rpc-refused-resume.json");
+    setEnv("OMB_ACP_SESSION_IDLE_MIN_MS", "10000");
+    setEnv("OMB_ACP_SESSION_IDLE_MS", "10000");
+    setEnv("FAKE_ACP_LAUNCH_COUNT_FILE", countFile);
+    setEnv("FAKE_ACP_RPC_DUMP", rpcFile);
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", JSON.stringify([
+      { name: "boost", description: "Deep reasoning" },
+    ]));
+
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await create(ResumeTestDriver);
+      const first = await instance.adapter.sendTurn({ threadId: "t-refused-resume", text: "one" });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === first.turnId);
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(1);
+    expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(1);
+
+    setEnv("FAKE_ACP_AVAILABLE_COMMANDS", undefined);
+    setEnv("FAKE_ACP_LOAD_ERROR", JSON.stringify({
+      code: -32602,
+      message: 'Invalid params: Session "fake-acp-session" not found',
+    }));
+    const second = await instance.adapter.sendTurn({
+      threadId: "t-refused-resume",
+      text: "two",
+      resumeCursor: "fake-acp-session",
+      recoveryText: "User: one\nAssistant: ok",
+    });
+    await recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
+
+    expect(Number(readFileSync(countFile, "utf8").trim())).toBe(2);
+    const rpcs = JSON.parse(readFileSync(rpcFile, "utf8")) as string[];
+    expect(rpcs).toContain("session/resume");
+    expect(rpcs).toContain("session/new");
+    const cmdEvents = recorder.events.filter((e) => e.type === "session.commands");
+    expect(cmdEvents).toHaveLength(2);
+    expect(cmdEvents[1]).toMatchObject({ type: "session.commands", threadId: "t-refused-resume", commands: [] });
   }, 30_000);
 });

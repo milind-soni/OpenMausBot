@@ -16,6 +16,7 @@ const listeners = new Map<string, Set<() => void>>();
 const resetListeners = new Set<() => void>();
 let nextEpoch = 0;
 let forgetFloor = 0;
+let evictionFloor = 0;
 let resetGeneration = 0;
 
 function scopeKey(threadId: string, instanceId: string): string {
@@ -52,7 +53,7 @@ function bumpInMap(map: Map<string, number>, key: string): number {
     const oldest = map.entries().next().value;
     if (!oldest) break;
     map.delete(oldest[0]);
-    forgetFloor = Math.max(forgetFloor, oldest[1]);
+    evictionFloor = Math.max(evictionFloor, oldest[1]);
   }
   return nextEpoch;
 }
@@ -69,8 +70,9 @@ function deleteThreadEntries(threadId: string): boolean {
 }
 
 export function sessionCommandsEpoch(threadId: string, instanceId: string | undefined): number {
-  if (!threadId) return forgetFloor;
-  const threadFloor = Math.max(forgetFloor, threadEpochs.get(threadId) ?? 0);
+  const floor = Math.max(forgetFloor, evictionFloor);
+  if (!threadId) return floor;
+  const threadFloor = Math.max(floor, threadEpochs.get(threadId) ?? 0);
   if (!instanceId) return threadFloor;
   return Math.max(threadFloor, epochs.get(scopeKey(threadId, instanceId)) ?? 0);
 }
@@ -128,23 +130,29 @@ export function noteSessionCommandsEvent(event: RuntimeEvent): void {
   }
 }
 
+export type SessionCommandsHydrationResult = "applied" | "stale" | "evicted";
+
 export function hydrateSessionCommands(
   threadId: string,
   instanceId: string | undefined,
   commands: readonly SessionSlashCommand[],
   expectedEpoch: number,
-): void {
-  if (!threadId || !instanceId) return;
-  if (expectedEpoch !== sessionCommandsEpoch(threadId, instanceId)) return;
+): SessionCommandsHydrationResult {
+  if (!threadId || !instanceId) return "stale";
   const key = scopeKey(threadId, instanceId);
+  const currentEpoch = sessionCommandsEpoch(threadId, instanceId);
+  if (expectedEpoch !== currentEpoch) {
+    const localFloor = Math.max(forgetFloor, threadEpochs.get(threadId) ?? 0, epochs.get(key) ?? 0);
+    return expectedEpoch >= localFloor && expectedEpoch < evictionFloor ? "evicted" : "stale";
+  }
   const current = entries.get(key);
   const nextCommands = commands.length ? commands : EMPTY;
   if (nextCommands.length === 0) {
     if (entries.delete(key)) notify(threadId);
-    return;
+    return "applied";
   }
   if (current && sameCommands(current.commands, nextCommands)) {
-    return;
+    return "applied";
   }
   setEntry({
     threadId,
@@ -152,11 +160,13 @@ export function hydrateSessionCommands(
     commands: nextCommands,
   });
   notify(threadId);
+  return "applied";
 }
 
 export function forgetSessionCommands(): void {
   nextEpoch += 1;
   forgetFloor = nextEpoch;
+  evictionFloor = 0;
   resetGeneration += 1;
   epochs.clear();
   threadEpochs.clear();
@@ -223,5 +233,6 @@ export function resetSessionCommands(): void {
   resetListeners.clear();
   nextEpoch = 0;
   forgetFloor = 0;
+  evictionFloor = 0;
   resetGeneration = 0;
 }

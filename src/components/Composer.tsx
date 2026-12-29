@@ -255,7 +255,7 @@ export function Composer({
   const shellRef = useRef<HTMLDivElement>(null); const composerFocus = useComposerFocusHandlers(threadId);
   const tall = useTallPill(shellRef, simpleDock);
   const multiline = simpleDock && (tall || text.includes("\n"));
-  const [manualHighlight, setManualHighlight] = useState<{ token: string; index: number } | null>(null);
+  const [manualHighlight, setManualHighlight] = useState<{ token: string; key: string } | null>(null);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [dismissedSlashAt, setDismissedSlashAt] = useState<number | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -359,11 +359,21 @@ export function Composer({
   const mentionMotion = useMenuMotion(mentionPickerOpen || unmatched !== null);
 
   const pickerToken = commandPickerOpen ? `slash:${slash?.start ?? -1}:${slash?.query ?? ""}` : mentionPickerOpen ? `mention:${mention?.start ?? -1}:${mention?.query ?? ""}` : "";
+  const activeKeys = commandPickerOpen ? commandCandidates.map((command) => `${command.kind}:${command.id}`) : candidates.map((choice) => choice.id);
   const defaultHighlight = commandPickerOpen ? initialSlashCommandIndex(commandCandidates, slash?.query ?? "") : 0;
-  const activeCount = commandPickerOpen ? commandCandidates.length : candidates.length;
-  const highlight = activeCount > 0 ? Math.min(manualHighlight?.token === pickerToken ? manualHighlight.index : defaultHighlight, activeCount - 1) : 0;
-  const moveHighlight = (index: number) => setManualHighlight({ token: pickerToken, index });
-  const stepHighlight = (delta: number, count: number) => setManualHighlight((current) => ({ token: pickerToken, index: ((current?.token === pickerToken ? Math.min(current.index, count - 1) : defaultHighlight) + delta + count) % count }));
+  const manualIndex = manualHighlight?.token === pickerToken ? activeKeys.indexOf(manualHighlight.key) : -1;
+  const highlight = activeKeys.length > 0 ? (manualIndex >= 0 ? manualIndex : Math.min(defaultHighlight, activeKeys.length - 1)) : 0;
+  const moveHighlight = (index: number) => {
+    const key = activeKeys[index];
+    if (key !== undefined) setManualHighlight({ token: pickerToken, key });
+  };
+  const stepHighlight = (delta: number, count: number) => setManualHighlight((current) => {
+    if (count <= 0) return null;
+    const currentIndex = current?.token === pickerToken ? activeKeys.indexOf(current.key) : -1;
+    const base = currentIndex >= 0 ? currentIndex : Math.min(defaultHighlight, count - 1);
+    const key = activeKeys[(base + delta + count) % count];
+    return key !== undefined ? { token: pickerToken, key } : null;
+  });
   useEffect(() => setManualHighlight(null), [pickerToken]);
 
   useEffect(() => {

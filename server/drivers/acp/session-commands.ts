@@ -1,4 +1,5 @@
 import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
+import { advertisedCommands } from "./steer.ts";
 
 const MAX_COMMANDS = 256;
 const MAX_NAME_LEN = 128;
@@ -101,14 +102,46 @@ export function receiveAvailableCommands(
   update: unknown,
   emit: (commands: SessionSlashCommand[]) => void,
 ): boolean {
-  const parsed = parseAvailableCommandsUpdate(update);
-  if (parsed === null) return false;
+  const advertised = advertisedCommands(update);
+  const parsed = advertised === null ? null : parseAvailableCommandsUpdate(update);
+  if (advertised === null || parsed === null) return false;
   if (typeof updateSessionId === "string" && updateSessionId && session.sessionId && updateSessionId !== session.sessionId) {
     return false;
   }
-  session.commands = new Set(parsed.map((command) => command.name));
+  session.commands = advertised;
   if (sameSessionCommands(session.availableCommands, parsed)) return true;
   session.availableCommands = parsed;
   emit(parsed);
   return true;
+}
+
+export interface AcpSessionCommandsTracker {
+  receive(
+    threadId: string,
+    session: AcpCommandSessionState,
+    updateSessionId: unknown,
+    update: unknown,
+    turnId?: string,
+  ): boolean;
+  clear(threadId: string, turnId?: string, force?: boolean): void;
+}
+
+export function createAcpSessionCommandsTracker(
+  emit: (threadId: string, commands: SessionSlashCommand[], turnId?: string) => void,
+): AcpSessionCommandsTracker {
+  const advertisedThreads = new Set<string>();
+  return {
+    receive(threadId, session, updateSessionId, update, turnId) {
+      return receiveAvailableCommands(session, updateSessionId, update, (commands) => {
+        if (commands.length > 0) advertisedThreads.add(threadId);
+        else advertisedThreads.delete(threadId);
+        emit(threadId, commands, turnId);
+      });
+    },
+    clear(threadId, turnId, force = false) {
+      if (!force && !advertisedThreads.has(threadId)) return;
+      advertisedThreads.delete(threadId);
+      emit(threadId, [], turnId);
+    },
+  };
 }
