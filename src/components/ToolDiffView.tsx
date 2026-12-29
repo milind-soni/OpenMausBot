@@ -3,7 +3,7 @@ import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { parseUnifiedDiff, type DiffLineKind } from "@/lib/unified-diff";
-import type { WireToolDiff } from "../../shared/wire-tool";
+import type { WireToolDiff } from "../../shared/wire";
 import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 
 const LINE_TONES: Record<DiffLineKind, string> = {

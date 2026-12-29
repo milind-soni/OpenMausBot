@@ -1,4 +1,4 @@
-import type { WireToolDiff } from "../../../shared/wire-tool.ts";
+import type { WireToolDiff } from "../../../shared/wire.ts";
 import { mask } from "../../redact.ts";
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;

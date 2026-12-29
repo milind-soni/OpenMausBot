@@ -4,7 +4,7 @@
 // Copyright 2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { WireToolDiff } from "../../../shared/wire-tool.ts";
+import type { WireToolDiff } from "../../../shared/wire.ts";
 import { redactSecretsInText } from "../../redact.ts";
 import { inPemBeforeLine, maskHunkPemLines, pemBodyLineFlags, redactDiffPatch, snippetHitsPemBody } from "./edit-diff-redact.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";

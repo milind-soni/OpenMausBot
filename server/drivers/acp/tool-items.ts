@@ -1,4 +1,4 @@
-import type { WireToolDiff } from "../../../shared/wire-tool.ts";
+import type { WireToolDiff } from "../../../shared/wire.ts";
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import { commandSummary, toolDetailPreview, toolTitleSummary } from "../../tool-summary.ts";
 import { captureAcpEditDiff } from "./edit-diff.ts";

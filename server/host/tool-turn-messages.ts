@@ -1,6 +1,5 @@
 import type { LiveStep } from "../../shared/turn-progress.ts";
-import type { WireToolDiff } from "../../shared/wire-tool.ts";
-import type { WireMessage } from "../../shared/wire.ts";
+import type { WireMessage, WireToolDiff } from "../../shared/wire.ts";
 import { redactWireToolDiff } from "../drivers/acp/edit-diff-redact.ts";
 import { redactSecretsInText } from "../redact.ts";
 
