@@ -42,7 +42,7 @@ const staleEntries = (served: ReadonlySet<string>): string[] =>
 
 describe("what a confined turn reaches of OpenMausBot's own routes", () => {
   it("refuses what runs or starts something with no person deciding", () => {
-    for (const path of ["vm-exec", "fill-login", "create-room", "computer/select", "phone/claim", "device/mcp", "pages/publish", "pages/unpublish", "request-credential", "request-sign-in", "threads/abc/close"]) {
+    for (const path of ["vm-exec", "fill-login", "create-room", "computer/select", "phone/claim", "device/mcp", "pages/publish", "pages/unpublish", "request-credential", "request-sign-in", "threads/abc/close", "handoffs/as_1/stop", "handoffs/as_1/continue"]) {
       expect(outsideRouteRefused("POST", `/api/internal/${path}`), path).toBe(true);
     }
   });

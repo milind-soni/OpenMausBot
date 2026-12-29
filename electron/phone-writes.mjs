@@ -28,14 +28,14 @@ const botDefaults = (value) => isRecord(value) && Object.keys(value).every((part
 
 /** The settings a paired phone may write with `PUT /api/config`, as `section: { field: check }`, or `section: { value:
  * check }` for a setting that is one value. One body stays inside one `set`; a field outside its section's list refuses
- * the whole body. */
+ * the whole body. Security: `secret` marks a section that holds a key, which crosses Wi-Fi only encrypted. */
 export const PHONE_CONFIG = Object.freeze({
   profile: { set: "profile", fields: { avatarUrl: text, aboutMe: text, name: text, email: text } },
   privacy: { set: "switches", fields: { offTheGrid: bool, usageData: bool, dailyCheckin: bool } },
   features: {
     set: "switches",
     fields: {
-      skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool,
+      skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, automationCanvas: bool, skillsLibrary: bool, promotions: bool,
       // Learned skills and memory, as Settings › Memory and Skills set them.
       skillAuthoring: bool, skillReview: bool, skillReviewSteps: any, shareLearnedSkills: oneOf("off", "ask", "auto"), roomMemoryCapture: bool,
       continueAfterLimit: bool,
@@ -76,7 +76,7 @@ export const PHONE_CONFIG = Object.freeze({
   } },
   // A key OpenCode reads by its env name: the desktop saves these through this same config write, and
   // mergeOpenCodeProviderKeys refuses a name it keeps for itself.
-  opencodeGo: { set: "opencodeKeys", fields: { providerKeys: onePair } },
+  opencodeGo: { set: "opencodeKeys", secret: true, fields: { providerKeys: onePair } },
   computerName: { set: "computer", value: (value) => text(value) && value.trim().length <= 63 },
 });
 
@@ -206,6 +206,13 @@ export function isPhoneSettingsPatch(body) {
   const sections = Object.entries(body);
   return sections.length > 0 && sections.every(([section, value]) => settingsPass(section, value))
     && new Set(sections.map(([section]) => PHONE_CONFIG[section].set)).size === 1;
+}
+
+/** Security: true when `body` may cross Wi-Fi in the clear: nothing but listed settings, none of them a key. The computer
+ * already answers a phone's reads with these values on the same connection (`GET /api/config`, `/api/bot-defaults` and
+ * `/api/attachment-storage`). Who may write them is the paired phone's token, as for chats and approvals there. */
+export function isPlainPhoneSettings(body) {
+  return isPhoneSettingsPatch(body) && !Object.keys(body).some((section) => PHONE_CONFIG[section].secret);
 }
 
 /** Where the desktop's companion sends a phone's config body. To the harness, whose guard has the last word, when every

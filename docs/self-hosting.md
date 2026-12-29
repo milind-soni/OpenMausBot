@@ -240,6 +240,16 @@ its npx cache. The service log never shows a code. Get one with:
 npx openmausbot pair
 ```
 
+On Linux, newly generated units set `OOMPolicy=continue` (systemd 243 or
+later). If Linux kills a child process to free memory, systemd leaves the
+rest of the service running. This does not limit memory use or prevent a
+host restart. If the server itself dies, its restart policy still applies.
+
+For an existing service, compare the generated unit with your installed
+unit before replacing it. Keep your original serve options and any local
+changes. After installing the unit and reloading systemd, check the policy
+with `systemctl show openmausbot.service -p OOMPolicy`.
+
 ### Podman (rootless, as a service)
 
 > **Warning: this install isolates less than the Docker install.** The
@@ -1103,6 +1113,13 @@ On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
   configuration directory, confirmed with `claude auth status`, so a different
   person can sign in with their own subscription. Stop running Claude tasks
   before switching accounts: signing out does not cancel them.
+- **Devin**: on Linux, "Sign in to Devin" opens Devin's own sign-in page in
+  your browser. Paste the code it shows back into Settings. The server hands
+  it to the `devin` CLI once and never stores it; the CLI keeps the login for
+  the account that runs your bots. The sign-in needs util-linux's `script`
+  on the server, which Debian and Ubuntu always have. On a Mac or Windows
+  server, run `devin auth login` there. `WINDSURF_API_KEY` on the server
+  works instead of a sign-in.
 - **Mistral Vibe**: the built-in provider opens the browser on the computer
   running OpenMausBot, not on a paired phone or remote computer. If the
   server has no browser, ask the workspace owner about configuring a

@@ -326,6 +326,25 @@ describe("an answer from before a list", () => {
     expectSame(page, "named by a frame");
   });
 
+  it("is not taken for older than frames that waited for the first list, when the server started again before that list was read", () => {
+    const server = new Server();
+    server.describe("Between");
+    server.changeAll({ approvalMode: "ask" });
+    const waited = server.frames.splice(0);
+    server.restart();
+    const page = new Page(server);
+    page.hear(waited);
+    // The new server's stream sends the page back to it for a list.
+    page.take(server.list());
+    expectSame(page, "after the list");
+    server.describe("After");
+    server.add(task("t4"));
+    page.take({ type: "botPatched", bot: server.answer() });
+    expectSame(page, "after an answer that is ahead of its frames");
+    page.hear();
+    expectSame(page, "after them");
+  });
+
   it("from the server before it restarted is older than all the new one says, though its number is higher", () => {
     const server = new Server(), page = new Page(server), late = server.answer();
     server.restart();
