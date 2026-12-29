@@ -8,6 +8,7 @@
 // run used the computer is woken for. Which routines those are is remembered across restarts where `remember` is given.
 import { RUN_COMPUTER_LINES, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
 import { cloudLimitFromBody, cloudLimitSentence } from "../../shared/place-view.ts";
+import { READY } from "../boat-constants.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
 import type { WakeResult } from "./cloud-computer-lifecycle.ts";
@@ -31,6 +32,8 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   find(owner: string): Promise<Machine | null>;
   /** Wakes the owner's sleeping computer, never creates one, or says why it did not wake (cloud-computer-lifecycle.ts). */
   wake(owner: string, machine: Machine, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
+  /** It was found up: its waits that did not wake it are over (cloud-computer-lifecycle.ts). */
+  up?(boxId: string): void;
   /** Replaces a computer that keeps not waking, within every guard (boat-wake-heal.ts), unless `signal` aborted before it
    * began; `next`: look the owner's computer up again. Absent, none is replaced. */
   replaceIfStuck?(owner: string, boxId: string, signal?: AbortSignal): Promise<{ next: boolean; why: string }>;
@@ -100,6 +103,7 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
     if (typeof found === "string") return { line: found, detail: "the provider did not answer the computer's lookup, on a try after one that did not wake" };
     let machine = found;
     if (!machine || signal?.aborted) return null;
+    if (READY.has(machine.state)) deps.up?.(machine.id);
     let woke = false;
     // The computer as it is now, after a replacement: null when there is none (the run's turn makes one).
     const lookAgain = async (why: string) => {

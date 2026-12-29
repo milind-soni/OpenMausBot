@@ -115,6 +115,29 @@ describe("the one owner of a cloud computer's wakes and lifetime", () => {
     expect(renewed).toEqual([BOX]);
   });
 
+  it("replaces, end to end, a computer whose provider answers every resume that one is in progress and leaves it archiving", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { waitForReady } = await import("../boat-wake.ts");
+      const { shouldReplace } = await import("../boat-wake-heal.ts");
+      const relay = { fence: () => {}, refusal: (status: number) => new Error(`refused ${status}`),
+        read: async (path: string) => path.endsWith("/resume")
+          ? { ok: false, status: 409, body: { ok: false, code: "resume_in_progress", wake: { reason: "waking", retry: "soon", newComputerHelps: false } } }
+          : { ok: true, status: 200, body: { ok: true, sandbox: { id: BOX, state: "archiving" } } } };
+      const lifecycle = make({ now: () => Date.now(), ready: async () => {
+        const waiting = waitForReady(relay, BOX, 10_000);
+        for (let step = 0; step < 6; step++) await vi.advanceTimersByTimeAsync(2_500);
+        return waiting;
+      } });
+      for (const gap of [0, 30, 40]) {
+        vi.setSystemTime(Date.now() + gap * 60_000);
+        await lifecycle.wake("bot-a", { id: BOX, state: "archiving" }, 10_000);
+      }
+      expect(lifecycle.misses(BOX).map((miss) => miss.reason)).toEqual(["still_stopping", "still_stopping", "still_stopping"]);
+      expect(shouldReplace(lifecycle.misses(BOX), [], Date.now())).toMatchObject({ replace: true });
+    } finally { vi.useRealTimers(); }
+  });
+
   it("replaces, end to end, a computer whose provider accepts every resume and leaves it archiving; never one another wake reached between waits", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {

@@ -328,6 +328,7 @@ describe("cloud computer power", () => {
             : { ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later): the provider read it archiving for 150 s", miss: null };
         },
         started: (owner, boxId) => { seen.push(`started ${owner} ${boxId}`); },
+        up: (boxId) => { seen.push(`up ${boxId}`); },
         used: async (owner) => { seen.push(`used ${owner}`); },
       },
     });
@@ -342,6 +343,10 @@ describe("cloud computer power", () => {
     expect(seen).toContain("started new bx_new");
     expect(seen.filter((line) => line.startsWith("wake"))).toEqual(["wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving"]);
     expect(seen).toContain("used stuck");
+    expect(seen.filter((line) => line.startsWith("up"))).toEqual([]);
+    fake.states.set("stuck", "ready");
+    expect(await owned.start(bot("stuck"), turn("t5"))).toMatchObject({ state: "ready" });
+    expect(seen.filter((line) => line.startsWith("up"))).toEqual(["up bx_stuck"]);
     owned.close();
   });
 
@@ -353,7 +358,7 @@ describe("cloud computer power", () => {
       broadcast: () => {}, log: line => logs.push(line),
       lifecycle: {
         wake: async () => ({ ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later): …", miss: null }),
-        started: () => {}, used: async () => {},
+        started: () => {}, up: () => {}, used: async () => {},
       },
       replaceIfStuck: async (owner, boxId, ctx) => {
         asked.push(`${owner} ${boxId} ${ctx.turn.threadId}`);
@@ -398,10 +403,11 @@ describe("cloud computer power", () => {
             seen.wakeBudgets.push(budgetMs);
             return after(budgetMs, { ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later)", miss: null });
           },
-          started: () => {}, used: async () => {},
+          started: () => {}, up: () => {}, used: async () => {},
         },
-        replaceIfStuck: async () => {
+        replaceIfStuck: async (_owner, _boxId, asker) => {
           if (over.rule === "not met" || (over.rule === "met by this wait" && !seen.wakeBudgets.length)) return { next: false, why: "not replaced: 2 of the 3" };
+          if (asker.signal?.aborted) return { next: false, why: "not replaced: the run that asked for it was stopped" };
           seen.replacements++;
           await after(SWAP, null);
           fake.states.set("stuck", "ready-new");
@@ -425,6 +431,22 @@ describe("cloud computer power", () => {
       expect(seen.replacements).toBe(1);
       expect(seen.wakeBudgets).toHaveLength(rule === "met" ? 0 : 1);
       expect(seen.waitedAsWoken).toEqual([["bx_new", true]]);
+      local.close();
+    });
+
+    it.each([
+      ["stopped", (local: ReturnType<typeof createCloudComputerPower>) => local.released(turn("t1"))],
+      ["followed by a newer one in its conversation", (local: ReturnType<typeof createCloudComputerPower>) => local.attached(turn("t1", "g2"), "stuck")],
+    ])("asks for no replacement for a turn that was %s while its computer was being woken", async (_how, end) => {
+      const { local, seen } = healing({ rule: "met by this wait" });
+      const start = local.start(bot("stuck"), turn("t1"), { budgetMs: BUDGET });
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      local.released(turn("t1", "g0"));
+      end(local);
+      await vi.advanceTimersByTimeAsync(BUDGET);
+      await start.catch(() => null);
+      expect(seen.wakeBudgets).toHaveLength(1);
+      expect(seen.replacements).toBe(0);
       local.close();
     });
 

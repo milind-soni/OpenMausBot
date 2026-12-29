@@ -17,7 +17,7 @@ describe("when a computer that keeps not waking is replaced", () => {
       .toEqual({ replace: true, why: "it stayed stuck stopping 4 times in a row over 60 minutes" });
   });
 
-  it("never counts a wait the provider was working on: resume in progress, not ready yet, or asleep with its resumes taken", () => {
+  it("never counts a wait that did not find it stopping to its end: waking, not ready yet, or asleep with its resumes taken", () => {
     for (const working of ["waking", "not_ready_yet", "still_asleep"] as const) {
       expect(shouldReplace([failed(0, working), failed(40 * MINUTE, working), failed(90 * MINUTE, working)], [], 91 * MINUTE), working).toMatchObject({ replace: false });
       // And such a wait breaks a run of stuck ones.

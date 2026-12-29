@@ -375,6 +375,20 @@ describe("a run whose cloud computer keeps not waking", () => {
     expect(stopped.waited).toEqual([]);
   });
 
+  it("forgets the waits that did not wake a computer it finds up, so they are no part of a later streak", async () => {
+    const lifecycle = createCloudComputerLifecycle({ cfg: () => ({}) as never, log: () => {}, ready: async () => null, missOf: () => ({ ...ASLEEP, state: "archiving", resumes: 1, takeBack: true }),
+      file: join(mkdtempSync(join(tmpdir(), "omb-gate-")), "cloud-computer-lifecycle.json") });
+    const machine = { id: "bx_23456789", state: "archiving" };
+    const gate = createRunComputerGate({ computerOf: () => "bot-1", find: async () => machine, wake: lifecycle.wake, up: lifecycle.up, awaitAnswer: async (): Promise<BoatAnswer> => ({ ok: true, waitedMs: 0 }),
+      verdict: () => null, recoveryState: () => null, used: () => {}, routineOf: () => "routine-1", log: () => {}, now: () => 0 });
+    gate.callSettled("bot-1", "thread-1", true);
+    await expect(gate.prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);
+    expect(lifecycle.misses(machine.id)).toHaveLength(1);
+    machine.state = "ready";
+    await expect(gate.prepare(RUN)).resolves.toBeNull();
+    expect(lifecycle.misses(machine.id)).toEqual([]);
+  });
+
   it("says why it was not replaced in the log line, and keeps the plain line for the run", async () => {
     const h = replacing();
     await expect(h.gate.prepare(RUN)).resolves.toBe(RUN_COMPUTER_LINES.noWake);

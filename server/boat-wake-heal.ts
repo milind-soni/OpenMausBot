@@ -1,7 +1,7 @@
-// What the provider does, which the rule here rests on: it may accept a resume for a computer stuck stopping (`archiving`)
-// and change nothing, so an accepted resume is no sign of life; one it still works on ("resume in progress", "not ready
-// yet", asleep with its resumes taken) is only slow. When several computers do not wake at once the trouble is the
-// provider's: a new computer would not fix it, and would use up the plan's creates.
+// What the provider does, which the rule here rests on: for a computer stuck stopping (`archiving`) it may accept a resume,
+// or answer that one is in progress, and change nothing, so no answer to a resume is a sign of life while the computer reads
+// `archiving` to a wait's end. One asleep with its resumes taken is only slow. When several computers do not wake at once the
+// trouble is the provider's: a new computer would not fix it, and would use up the plan's creates.
 import { READY, SLEEPING_BOAT_STATES } from "./boat-constants.ts";
 import type { MissRecord } from "./host/cloud-computer-lifecycle.ts";
 

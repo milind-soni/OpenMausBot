@@ -201,12 +201,12 @@ async function setAsideFor(options: { daysAgo?: number; current?: "ready" | "arc
 }
 
 /** Settings' Open and Use again on `old`, a computer set aside from `bot`, through their real routes. */
-async function asideRoutes(bot: { id: string; name: string; defaultBot?: { person: string } }, old: Box, boatRecovery: Pick<import("./boat-recovery.ts").BoatRecovery, "takeBack" | "opened" | "openedAwake">) {
+async function asideRoutes(bot: { id: string; name: string; defaultBot?: { person: string } }, old: Box, boatRecovery: Pick<import("./boat-recovery.ts").BoatRecovery, "takeBack" | "opened" | "openedAwake">, claims = { held: 0 }) {
   const { createCloudComputerAsideRoutes } = await import("./routes/cloud-computer-aside.ts");
   const route = createCloudComputerAsideRoutes({
     store: { bot: (id: string) => (id === bot.id ? bot : undefined) } as never, cfg, managedBoatOwners: () => [{ botId: bot.id, name: bot.name, inUse: false }],
     boatRecovery, computerProviderConfigTransitions: new Set(), providerTransitionMessage: () => "", botHasActiveTurn: () => false, cloudComputerOwner: (owner) => owner.id,
-    claimBotComputerLifecycle: () => () => {}, claimBoatInventoryRequest: () => () => {}, claimManagedBoatMutation: () => () => {}, cloudComputerUsed: () => {},
+    claimBotComputerLifecycle: () => () => {}, claimBoatInventoryRequest: () => () => {}, claimManagedBoatMutation: () => { claims.held++; return () => { claims.held--; }; }, cloudComputerUsed: () => {},
   });
   return async (action: "open" | "take-back", email?: string) => {
     let answer: { status: number; body: any } | null = null;
@@ -530,6 +530,21 @@ describe("a computer set aside from a bot", () => {
     expect(aside.has(current!.id)).toBe(false);
   });
 
+  it("lets go of the computer after an Open whose record could not be written, and records it awake only once it was asked to wake", async () => {
+    const { botId, old } = await setAsideFor();
+    planLimit = 3;
+    const claims = { held: 0 }, full = Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    let awake = 0;
+    const open = async (over: Partial<Parameters<typeof asideRoutes>[2]>) => (await asideRoutes({ id: botId, name: "Scout" }, old,
+      { takeBack: async () => ({ ok: true, previous: null }), opened: () => null, openedAwake: () => { awake++; }, ...over }, claims))("open");
+    await expect(open({ opened: () => { throw full; } })).rejects.toBe(full);
+    expect(requests.filter((request) => request.path.endsWith("/resume"))).toEqual([]);
+    expect({ awake, held: claims.held }).toEqual({ awake: 0, held: 0 });
+    await expect(open({ openedAwake: () => { throw full; } })).rejects.toBe(full);
+    expect(old.state).toBe("ready");
+    expect(claims.held).toBe(0);
+  });
+
   it("records an open before the wake, and refuses Open and Use again while a deletion of it waits to be confirmed", async () => {
     sweepDeletes = true;
     const { botId, old } = await setAsideFor({ daysAgo: 7 });
@@ -666,8 +681,9 @@ describe("a computer replaced for not waking, beside the person's take-back", ()
     const replace = recovery.neverWakes(botId, current!.id, { why: WHY });
     await waitFor(() => requests.some((request) => request.method === "POST" && request.path === `/boxes/${current!.id}/set-aside`));
     const sweeping = recovery.sweep();
-    await realTimeout(50);
-    expect(deletes()).toEqual([]);
+    // Asked for after the sweep: a sweep that did not wait has read the one whose time is up before this answers.
+    await boat.inspectBoatIdentity(cfg, current!.id);
+    expect(requests.filter((request) => request.path.startsWith(`/boxes/${old.id}`))).toEqual([]);
     release();
     await expect(replace).resolves.toEqual({ kind: "replaced" });
     await sweeping;
