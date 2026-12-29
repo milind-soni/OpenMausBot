@@ -66,6 +66,15 @@ function stagedMismatch(target: string, files: readonly { path: string; executab
   }
 }
 
+/** A linked skill folder presents each skill through a junction or symlink; resolve only that root so links inside a skill still fail below. */
+function skillFolderRoot(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
 /** Antigravity c57db0a9 permits GEMINI_HOME. Stage in its server-owned profile, never in a replaceable task directory,
  * in the folder the turn's runtime lets the agent read. */
 export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nativeCli: boolean): SendTurnInput {
@@ -93,7 +102,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string, nat
         files.push({ path, content, executable: (info.mode & 0o100) !== 0 });
       }
     };
-    visit(source);
+    visit(skillFolderRoot(source));
     const skillMd = files.find((entry) => entry.path === "SKILL.md");
     if (!skillMd) throw new Error("Antigravity skill has no SKILL.md.");
     skillMd.executable = false;
