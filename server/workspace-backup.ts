@@ -637,6 +637,12 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   for (const name of ["app-triggers.json", "app-triggers-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid app automations in workspace backup.");
     if (Array.isArray(value.triggers)) for (const trigger of value.triggers) if (record(trigger)) trigger.enabled = false;
+    if (name !== "app-triggers.json") return;
+    // Each home has its own events at the connected-apps service: with another's place there, some would be dropped unread.
+    let own: unknown;
+    try { own = privateJson(join(dataDir, name)); } catch { /* None here, or unreadable: from the start. */ }
+    const { pollerId = randomBytes(16).toString("base64url"), cursor = 0, watched } = record(own) ? own : {};
+    Object.assign(value, { pollerId, cursor, watched });
   });
   changeJson("app-watch.json", (value) => {
     if (!record(value)) throw new Error("Invalid app watches in workspace backup.");

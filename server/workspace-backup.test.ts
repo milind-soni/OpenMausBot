@@ -171,6 +171,26 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(result.safetyCopyPath!, "data", "waits.json"), "utf8")).toBe(here);
   });
 
+  it("a restore keeps this computer's own place at the connected-apps service: with another's, events are skipped or not read", async () => {
+    const source = directory();
+    json(join(source, "app-triggers.json"), { version: 1, pollerId: "poller-source-0001", cursor: 40, triggers: [{ id: "trigger", botId: "bot", enabled: true }], attempts: [], deleted: [], watched: { triggers: { "gmail:a": "ti_source" }, lost: [] } });
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const restored = async (own?: object) => {
+      const target = directory();
+      if (own) json(join(target, "app-triggers.json"), { version: 1, triggers: [], attempts: [], deleted: [], ...own });
+      commitPendingWorkspaceRestore(target, (await stageWorkspaceBackup(target, exported.path, { password: PASSWORD })).id);
+      expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+      return readJson(join(target, "app-triggers.json"));
+    };
+    const own = { pollerId: "poller-target-0001", cursor: 7, watched: { triggers: { "gmail:a": "ti_target" }, lost: ["b"] } };
+    expect(await restored(own)).toMatchObject({ ...own, triggers: [{ id: "trigger", enabled: false }] });
+    const fresh = await restored();
+    expect(fresh).toMatchObject({ cursor: 0, triggers: [{ id: "trigger", enabled: false }] });
+    expect(fresh.pollerId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(fresh.pollerId).not.toBe("poller-source-0001");
+    expect(fresh).not.toHaveProperty("watched");
+  });
+
   it("stops the export's worker when its signal does, leaving no backup behind", async () => {
     const source = directory();
     writeFileSync(join(source, "notes.md"), "kept");
