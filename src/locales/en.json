@@ -9029,7 +9029,7 @@
   "botAccess.browser.disabledInSettings": "The built-in browser is switched off under Settings → Desktops & browser.",
   "botAccess.browser.modelUnsupported": "This bot's current model cannot use the built-in browser.",
   "botAccess.browser.off": "Works on is set to Off, so this bot has no browser. Choose another place in the Screen panel to give it one.",
-  "botAccess.browser.enabled": "This bot has its own browser with its own logins.",
+  "botAccess.browser.enabled": "This bot has its own browser with its own logins. This bot can reopen the browser after you close it. Turn off this switch to prevent that.",
   "botAccess.browser.disabled": "Keep the built-in browser unavailable to this bot.",
   "botAccess.browser.allow": "Give this bot a built-in browser",
   "botAccess.browser.offShort": "Works on is set to Off, so this bot has no browser",

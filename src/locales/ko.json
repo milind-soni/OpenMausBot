@@ -6437,7 +6437,7 @@
   "botAccess.browser.windowsUnavailable": "이 Windows 머신에서는 아직 쓸 수 없어요: `openmausbot browser install`로 브라우저를 설치하세요.",
   "botAccess.browser.modelUnsupported": "이 봇의 현재 모델은 내장 브라우저를 쓸 수 없어요.",
   "botAccess.browser.off": "작업 위치가 꺼짐으로 설정되어 있어서 이 봇에는 브라우저가 없어요. 브라우저를 주려면 화면 패널에서 다른 곳을 고르세요.",
-  "botAccess.browser.enabled": "이 봇에는 자체 로그인을 가진 자체 브라우저가 있어요.",
+  "botAccess.browser.enabled": "이 봇에는 자체 로그인을 가진 자체 브라우저가 있어요. 브라우저를 닫아도 봇이 다시 열 수 있어요. 다시 열지 못하게 하려면 이 스위치를 끄세요.",
   "botAccess.browser.disabled": "내장 브라우저를 이 봇이 쓸 수 없게 해요.",
   "botAccess.browser.allow": "이 봇에 내장 브라우저 주기",
   "botAccess.browser.offShort": "작업 위치가 꺼짐으로 설정되어 있어서 이 봇에는 브라우저가 없어요",

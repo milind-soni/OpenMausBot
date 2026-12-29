@@ -7997,7 +7997,7 @@
   "botAccess.browser.disabledInSettings": "内置浏览器已在「设置 → 桌面与浏览器」中关闭。",
   "botAccess.browser.modelUnsupported": "这个机器人当前的模型无法使用内置浏览器。",
   "botAccess.browser.off": "「运行位置」已设为关闭，因此这个机器人没有浏览器。请在「屏幕」面板中选择其他位置，让它拥有浏览器。",
-  "botAccess.browser.enabled": "这个机器人有自己的浏览器，登录信息也相互独立。",
+  "botAccess.browser.enabled": "这个机器人有自己的浏览器，登录信息也相互独立。关闭浏览器后，机器人仍可重新打开它。要阻止机器人再次打开浏览器，请关闭此开关。",
   "botAccess.browser.disabled": "让这个机器人无法使用内置浏览器。",
   "botAccess.browser.allow": "给这个机器人一个内置浏览器",
   "botAccess.browser.offShort": "工作位置已设为关闭，因此这个机器人没有浏览器",

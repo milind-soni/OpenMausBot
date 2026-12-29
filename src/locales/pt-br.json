@@ -8215,7 +8215,7 @@
   "botAccess.browser.disabledInSettings": "O navegador integrado está desativado em Configurações → Desktops e navegador.",
   "botAccess.browser.modelUnsupported": "O modelo atual deste bot não pode usar o navegador integrado.",
   "botAccess.browser.off": "“Trabalha em” está como “Desligado”, então este bot não tem navegador. Escolha outro local no painel Tela para dar um a ele.",
-  "botAccess.browser.enabled": "Este bot tem navegador e logins próprios.",
+  "botAccess.browser.enabled": "Este bot tem navegador e logins próprios. O bot pode reabrir o navegador depois que você o fechar. Desative esta opção para impedir isso.",
   "botAccess.browser.disabled": "Mantenha este bot sem acesso ao navegador integrado.",
   "botAccess.browser.allow": "Dar um navegador integrado a este bot",
   "botAccess.browser.offShort": "“Trabalha em” está como “Desligado”, então este bot não tem navegador",
