@@ -13,6 +13,16 @@ import { isSecretName } from "./redact.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { LONG_ARGS_SIZE, LONG_PROGRAM_SIZE, listedTools, longArgsTool, longProgramTool, refusedArgumentTool } from "./testing/long-args-tool.ts";
 
+/** How many of the next renames are refused, as Windows does while a virus scanner holds the file. */
+const refusals = vi.hoisted(() => ({ left: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, renameSync: (from: string, to: string) => {
+    if (refusals.left > 0) { refusals.left -= 1; throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" }); }
+    fs.renameSync(from, to);
+  } };
+});
+
 const GATE = join(dirname(fileURLToPath(import.meta.url)), "mcp-gate.ts");
 const name = (digit: string, kind = "GATE") => `OMB_${kind}_CONFIG_${digit.repeat(64)}`;
 const waiter = () => spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
@@ -111,6 +121,15 @@ describe("configurations in files", () => {
     const { stdout, stderr } = spawnSync("/bin/sh", ["-c", 'ulimit -S -f 8 && exec "$0" "$@"', process.execPath, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], { encoding: "utf8" });
     expect(stderr).toBe("");
     expect(JSON.parse(stdout)).toEqual({ launches: ["EFBIG", "EFBIG"], left: [] });
+  });
+
+  it("starts the process when the file's rename is refused for a moment", () => {
+    const env = { [name("a")]: long }, moved = movePrivateConfigs(env), file = moved.files[0]!;
+    refusals.left = 1;
+    start(moved.heldBy(waiter));
+    expect(refusals.left).toBe(0);
+    expect(readPrivateConfig(env[name("a")])).toEqual(JSON.parse(long));
+    expect(readdirSync(dirname(file)).filter((entry) => !entry.endsWith(".json"))).toEqual([]);
   });
 
   it("works on after a cleaner took the folder", () => {

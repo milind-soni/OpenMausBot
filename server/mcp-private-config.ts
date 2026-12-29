@@ -3,9 +3,11 @@
 // than about 2 MB, so a tool with a long program in its arguments would keep its engine, or its gate, from starting.
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { writeFileAtomic } from "./atomic.ts";
 
 /** The longest value left in one variable. */
 export const PRIVATE_VALUE_MAX = 30_000;
@@ -75,18 +77,6 @@ function ownFolder(): string {
   return folder;
 }
 
-/** Whole or not at all: a half file under its own name would be taken for the configuration by the next launch. */
-function writeWhole(file: string, value: string): void {
-  const partial = `${file}.part`;
-  try {
-    writeFileSync(partial, value, { mode: 0o600 });
-    renameSync(partial, file);
-  } catch (error) {
-    try { rmSync(partial, { force: true }); } catch {}
-    throw error;
-  }
-}
-
 export interface PrivateConfigFiles {
   /** What the engine's box must show it, read-only. */
   files: string[];
@@ -125,7 +115,8 @@ export function movePrivateConfigs(env: Record<string, string | undefined>): Pri
       };
       try {
         for (const [file, value] of contents) {
-          if (!existsSync(file)) writeWhole(file, value);
+          // Whole or not at all: the next launch would take a half file for the configuration.
+          if (!existsSync(file)) writeFileAtomic(file, value, { mode: 0o600, durable: false });
           held.set(file, (held.get(file) ?? 0) + 1);
           mine.push(file);
         }

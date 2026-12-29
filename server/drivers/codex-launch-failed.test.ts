@@ -1,12 +1,13 @@
 // A Codex turn whose process never starts: it ends with the reason, and the conversation's next turn runs.
 import { ChildProcess, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
 import * as procs from "../procs.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { longArgsTool, longProgramTool, refusedArgumentTool } from "../testing/long-args-tool.ts";
+import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts";
 import { codexLaunchesStarting } from "./codex-process.ts";
 import * as retry from "./retry.ts";
@@ -68,15 +69,34 @@ describe("a Codex launch that throws", () => {
     expect(done).toMatchObject({ ok: false, stopReason: "spawn_error" });
   });
 
-  it("ends the turn, once, when starting it again throws before the launch", async () => {
-    await fx.create({ mode: "happy", environment: { FAKE_CODEX_LAUNCH_CRASHES: "1", FAKE_CODEX_STATE: join(fx.scratch, "state.json") } });
+  it.each<{ path: string; reason: string; env: Record<string, string>; create?: Parameters<typeof fx.create>[0]; input?: Partial<SendTurnInput> }>([
+    { path: "crash", reason: "connection_reset", env: { FAKE_CODEX_LAUNCH_CRASHES: "1" } },
+    { path: "sign-in", reason: "auth", env: { FAKE_CODEX_MISSING_BEARER: "1" } },
+    { path: "refused web search", reason: "web_search_unsupported", env: { FAKE_CODEX_REFUSE_WEB_SEARCH: "1" }, create: { endpoint: true }, input: { model: "gateway-model" } },
+    { path: "unsupported input", reason: "unsupported_input", env: {}, create: { mode: "plan-unsupported-input", authMode: "chatgpt-plan" },
+      input: { model: "gpt-6.1-sol", resumeCursor: "audio-thread", recoveryText: "User: hi" } },
+  ])("ends the turn, once, when an error comes before the relaunch after: $path", async ({ reason, env, create, input }) => {
+    vi.spyOn(ChatGptPlanAuthController.prototype, "accessToken").mockResolvedValue("synthetic-plan-token");
+    vi.spyOn(ChatGptPlanAuthController.prototype, "models").mockResolvedValue({ default: "gpt-6.1-sol", options: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }] });
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    const codexHome = join(fx.scratch, ".codex");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ tokens: { refresh_token: "fixture" } }));
+    await fx.create({ mode: "happy", ...create, environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, CODEX_HOME: codexHome, FAKE_CODEX_STATE: join(fx.scratch, "launches"), ...env } });
+    const spawned = vi.spyOn(procs, "spawnCli");
     vi.spyOn(retry, "interruptibleDelay").mockImplementationOnce(() => { throw new Error("no timer"); });
-    const { done } = await run();
+
+    const { done } = await run(input);
     expect(done).toMatchObject({ ok: false, stopReason: "spawn_error" });
-    expect((await run()).done).toMatchObject({ ok: true });
+    const bots = spawned.mock.results.filter((_, index) => spawned.mock.calls[index]![3] === "bot").map(({ value }) => value as ChildProcess);
+    expect(bots).toHaveLength(1);
+    expect(bots.filter((child) => child.exitCode === null && child.signalCode === null)).toEqual([]);
+
+    expect((await run(input)).done).toMatchObject({ ok: true });
     const first = fx.recorder.events.filter((event) => event.turnId === done.turnId);
-    expect(types(first)).toEqual(["turn.started", "session.started", "turn.retrying", "runtime.error", "turn.completed"]);
-    expect(first[3]).toMatchObject({ message: "Codex could not start: no timer" });
+    expect(types(first).filter((type) => type !== "session.started")).toEqual(["turn.started", "turn.retrying", "runtime.error", "turn.completed"]);
+    expect(first.find((event) => event.type === "turn.retrying")).toMatchObject({ reason });
+    expect(first.find((event) => event.type === "runtime.error")).toMatchObject({ message: "Codex could not start: no timer" });
   });
 
   it("starts a bot with a tool selection and a tool with 200,000 characters of arguments", async () => {
