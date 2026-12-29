@@ -94,6 +94,21 @@ describe("files that come one by one", () => {
     expect(after).toEqual({ running: 0, started: 0 });
   });
 
+  it("are not asked for any more once one isn't the commit's, while an earlier one is still coming in", async () => {
+    const first = "skills/skill-00/SKILL.md", later = "skills/skill-01/ref-00.md";
+    let finish = () => {};
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const slow = () => new Response(new ReadableStream({ async pull(body) { await held; body.close(); } }));
+    const { result, downloads } = await imported({ ...collection(12, 20), ...BESIDE }, { answer: (path) => {
+      if (path === first) return slow();
+      if (path !== later) return undefined;
+      setTimeout(finish, 50);
+      return new Response("else");
+    } });
+    expect(result).toEqual({ error: expect.stringContaining("does not match commit") });
+    expect(downloads).toBeLessThan(80);
+  });
+
   it.each<[string, () => Response]>([["answers 503", refused(503)], ["breaks every connection", broken("ECONNRESET")]])("are asked for once when GitHub %s", async (_name, fail) => {
     const { result, asked, downloads } = await imported({ ...collection(12, 10), ...BESIDE }, { answer: fail });
     expect(result).toHaveProperty("error");

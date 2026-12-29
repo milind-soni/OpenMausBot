@@ -405,7 +405,7 @@ interface Snapshot {
   whole?: WholeListing;
   /** What `folderTree` gave for a folder. */
   below: Map<string, TreeEntry[]>;
-  /** Files that are here, or on their way, before their skill is put together, by repository path. */
+  /** Files that are here, or on their way, before their skill is put together, by repository path. Only ones with the hash the listing names. */
   ready: Map<string, Buffer | Promise<Buffer>>;
 }
 
@@ -559,7 +559,16 @@ async function readFolderTree(snapshot: Snapshot, dir: string, fetcher: typeof f
   return treeEntries(listing.data);
 }
 
-type WantedFiles = Map<string, { sha: string; size: number }>;
+type WantedFile = Pick<TreeEntry, "path" | "sha" | "size">;
+/** By repository path; a file's own path is the one in its skill's folder. */
+type WantedFiles = Map<string, WantedFile>;
+
+/** Security: every file is the one the commit's tree names, so the recorded commit is what came in. */
+async function fetchListed(snapshot: Snapshot, path: string, file: WantedFile, fetcher: typeof fetch): Promise<Buffer> {
+  const content = await fetchBytes(rawUrl(snapshot, path), fetcher);
+  if (gitBlobSha(content) !== file.sha) throw new Error(`${file.path} does not match commit ${snapshot.commit.slice(0, 7)} — try the import again`);
+  return content;
+}
 
 /** Has the files of `dirs` come in before the skills are put together from them. The sign-in is never sent to either host. */
 async function readAhead(snapshot: Snapshot, dirs: string[], fetcher: ImportFetch): Promise<void> {
@@ -599,22 +608,22 @@ function startDownloads(snapshot: Snapshot, wanted: WantedFiles, fetcher: Import
   // While nothing has come in GitHub may be down, and a second try would only delay saying so.
   let someCame = false;
   let failed: { error: unknown } | undefined;
-  const download = async (url: string): Promise<Buffer> => {
+  const download = async (path: string, wantedFile: WantedFile): Promise<Buffer> => {
     try {
-      return await fetchBytes(url, fetcher.ahead);
+      return await fetchListed(snapshot, path, wantedFile, fetcher.ahead);
     } catch (error) {
       if (!someCame || !mayPassNextTime(error)) throw error;
-      return fetchBytes(url, fetcher.ahead);
+      return fetchListed(snapshot, path, wantedFile, fetcher.ahead);
     }
   };
   const jobs: Array<() => Promise<void>> = [];
-  for (const path of wanted.keys()) {
+  for (const [path, wantedFile] of wanted) {
     if (snapshot.ready.has(path)) continue;
     const file = new Promise<Buffer>((resolve, reject) => {
       jobs.push(async () => {
         try {
           if (failed) throw failed.error;
-          resolve(await download(rawUrl(snapshot, path)));
+          resolve(await download(path, wantedFile));
           someCame = true;
         } catch (error) {
           failed ??= { error };
@@ -652,9 +661,7 @@ async function fetchSkillFolder(target: Target, snapshot: Snapshot, dir: string,
       const path = inRepository(dir, entry.path);
       const ready = await snapshot.ready.get(path);
       if (ready) fetcher.countReady(ready.length);
-      const content = ready ?? await fetchBytes(rawUrl(snapshot, path), fetcher);
-      // Security: every file is the one the commit's tree names, so the recorded commit is what came in.
-      if (gitBlobSha(content) !== entry.sha) throw new Error(`${entry.path} does not match commit ${snapshot.commit.slice(0, 7)} — try the import again`);
+      const content = ready ?? await fetchListed(snapshot, path, entry, fetcher);
       return { path: entry.path, content, executable: Boolean(entry.executable) };
     }));
     for (const file of batch) {
