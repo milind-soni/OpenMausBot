@@ -21,7 +21,7 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const GATHER = 11_000;
 const WAIT = { timeout: 30_000 };
 // Midday when the suite starts, so nothing is held for the morning.
-const MIDDAY_ZONE = (() => { const offset = 12 - new Date().getUTCHours(); return `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
+const MIDDAY_ZONE = (() => { const offset = 12 - new Date().getUTCHours(); return offset === 0 ? "UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
 const WRITING = "You are a person's bot. Something happened in an app you watch for them";
 const DECIDING = "You watch a connected app for a person and decide what they hear about";
 const FOLLOWING = "I'll tell you when they answer.";

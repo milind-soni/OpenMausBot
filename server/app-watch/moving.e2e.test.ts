@@ -14,7 +14,7 @@ import { hostTimeout } from "../testing/host-timeout.ts";
 import type { WatchData } from "./state.ts";
 
 // Midday, so nothing is held for the morning.
-const TZ = (() => { const offset = 12 - new Date().getUTCHours(); return `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
+const TZ = (() => { const offset = 12 - new Date().getUTCHours(); return offset === 0 ? "UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; })();
 const SEND = "GMAIL_SEND_EMAIL", TOLD = { title: "Dana accepts", text: "Dana says yes.", reply: "Thank you, Dana." };
 const WAIT = { timeout: hostTimeout(60_000), interval: 250 };
 /** News is gathered for ten seconds before it is told; this long without a second message, and none comes. */
