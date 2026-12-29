@@ -20,11 +20,11 @@ export async function checkAccounts(ctx: Context, take: (found: readonly Happeni
       const { happenings, more } = await appOf(row).since(ctx.reads(row), check.app, check.accountId, Math.max(check.began, Math.min(good, now) - OVERLAP_MS), AT_ONCE, page?.until);
       // Switched off, or nobody listens there any more.
       if (!ctx.deps.on() || !ctx.state.get().checks.some((one) => isDeepStrictEqual(one, check))) return;
-      const { page: _page, ...rest } = check, startedAt = page?.startedAt ?? now;
+      const { page: _page, came: _came, ...rest } = check, startedAt = page?.startedAt ?? now;
       const oldest = Math.min(...happenings.map((one) => one.at));
       take(happenings, more && happenings.length
         // At least a second further back each time, however many came in that second.
-        ? { ...rest, page: { until: Math.min(oldest, (page?.until ?? Infinity) - 1_000), startedAt } }
+        ? { ...check, page: { until: Math.min(oldest, (page?.until ?? Infinity) - 1_000), startedAt } }
         : { ...rest, good: startedAt });
     } catch (error) {
       console.warn(`app watch: checking ${check.app} failed: ${errorName(error)}`);
@@ -64,8 +64,13 @@ export function refreshChecks(ctx: Context): Row[] {
   return rows;
 }
 
-/** While the setting is off: what comes now is never read, also later. */
+/** While the setting is off: what comes now is never read, also later. Only a move goes on from where the check was: one
+ *  that came with it, once the setting is on here, and any other in the bot's next home. */
 export function pauseChecks(ctx: Context): void {
   const { checks } = ctx.state.get();
-  saveChecks(ctx, listening(ctx).accounts.map(({ app, accountId }) => checks.find((one) => sameAccount(one, { app, accountId }) && !one.good) ?? { app, accountId, began: 0, good: 0 }));
+  saveChecks(ctx, listening(ctx).accounts.map(({ app, accountId }) => {
+    const check = checks.find((one) => sameAccount(one, { app, accountId }));
+    if (check && (check.came || !check.good)) return check;
+    return { app, accountId, began: 0, good: 0, ...(check ? { was: { began: check.began, good: Math.min(check.good, check.left ?? Infinity) } } : {}) };
+  }));
 }

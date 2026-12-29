@@ -178,8 +178,10 @@ prepared. Nothing goes out until the person presses **Send**.
   move fails or is cancelled, they go on where they were. A prepared answer can only be sent in the home it was prepared
   in. An account that is not connected in the new home is not watched there, and the bot says so once. An account that
   another bot in the new home watches already stays with that bot. A new home that is too old to take them leaves them
-  off. They never go along to a team or in a copy to My Cloud. The setting is each home's own: while it
-  is off in the new one, nothing is followed there, and what was waiting to be told is dropped.
+  off, and a bot that comes back from there, or from a My Cloud that ended, goes on where it stopped. They never go along to
+  a team or in a copy to My Cloud. Where the person never chose the setting, a move switches it on when it was on in the old
+  home. Where they switched it off it stays off: nothing is followed there and what was waiting to be told is dropped, but
+  what comes meanwhile is told once when they switch it on or the bot moves home.
 - **A restored backup.** In a restored copy following ends as other automations do and what waited to be told is
   dropped, so two computers never follow the same email. You can start a watch there again.
 

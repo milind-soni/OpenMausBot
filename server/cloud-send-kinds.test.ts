@@ -183,6 +183,20 @@ describe("My Cloud takes what a bot watches and follows", () => {
     } finally { end(); }
   });
 
+  it("where a bot watches nothing any more, that is what it brings, in place of what it left behind there", async () => {
+    const { here, there, end } = two();
+    try {
+      there.watcher("b1");
+      there.engine.switchOff("b1");
+      const got = await ask(place(here.engine), "GET", `?key=${key}`);
+      expect(got.body.record).toMatchObject({ enabled: false, watches: [], followed: [] });
+      expect((await take(place(there.engine), key, got.body.record)).status).toBe(200);
+      there.engine.arrive("b1");
+      expect(there.engine.switches()).toEqual([]);
+      expect((await ask(deps(HERE), "GET", `?key=${key}`)).status, "a place where no bot watches").toBe(404);
+    } finally { end(); }
+  });
+
   it("counts a bot that watches as in use", () => {
     const { here, there, end } = two();
     try {

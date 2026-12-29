@@ -531,6 +531,20 @@ test("what a bot watches goes in the final pass alone, each time as it is then, 
   assert.deepEqual(send.switches(), {}, "nothing is on there that is over here");
 });
 
+test("a bot that watches nothing any more says so where it left something behind; an older home says nothing", async () => {
+  for (const says of [true, false]) {
+    const { put, here, deps } = watcher({ there: [bot("ember", { soul: "s" }), watching("ember", "left"), watching("other", "left")] });
+    here.splice(1, 1);
+    const { local } = deps;
+    deps.local = async (route, init) => {
+      const answer = await local(route, init);
+      return says && route.startsWith("/api/cloud-send?") ? new Response(JSON.stringify({ ...await answer.json(), appWatch: 1 })) : answer;
+    };
+    assert.deepEqual((await createCloudSend(deps).send({ reason: "move", final: true })).result.failed, []);
+    assert.deepEqual(put, says ? ["app-watch:ember"] : []);
+  }
+});
+
 test("a My Cloud from before bots watched apps is sent nothing of it, and the move goes as before", async () => {
   const { send, put } = watcher({ takesWatches: false });
   const final = await send.send({ reason: "move", final: true });

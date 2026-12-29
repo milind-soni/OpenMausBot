@@ -19,7 +19,7 @@ import {
 } from "../shared/app-triggers.ts";
 import { appLabel } from "./app-event-catalog.ts";
 import { eventBlock, eventPreview, eventPrompt, matchesFilter, mergeEventBlock } from "./app-events.ts";
-import { BrokerError, type AppTriggerBroker, type BrokerEvent, type BrokerInventory, type BrokerTriggerType } from "./app-trigger-broker.ts";
+import { BrokerError, servicePlace, type AppTriggerBroker, type BrokerEvent, type BrokerInventory, type BrokerTriggerType } from "./app-trigger-broker.ts";
 import { WatchTriggers, type AppEventWatches } from "./app-trigger-watches.ts";
 import { readTriggerFile, writeTriggerFile } from "./trigger-storage.ts";
 import type { EventRouter } from "./routine-events.ts";
@@ -140,12 +140,10 @@ const attemptSchema = z.object({
 });
 const fileSchema = z.object({
   version: z.literal(1),
-  pollerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
-  cursor: z.number().int().nonnegative(),
+  ...servicePlace,
   triggers: z.array(storedSchema),
   attempts: z.array(attemptSchema).default([]),
   deleted: z.array(z.object({ at: z.number(), trigger: storedSchema })).default([]),
-  watched: z.object({ triggers: z.record(z.string(), z.string()), lost: z.array(z.string()) }).optional().catch(undefined),
 });
 
 export interface AppTriggerInput {

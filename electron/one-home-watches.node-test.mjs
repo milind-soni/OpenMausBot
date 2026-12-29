@@ -28,7 +28,7 @@ function world({ sent = { [KEY]: true }, there = { [KEY]: true } } = {}) {
       async unfreeze(options) { w.thaws.push(options ?? null); w.events.push("here opens"); w.frozen = false; },
       frozen: async () => w.frozen,
       json: async (route) => (route === "/api/cloud-send/manifest" ? { items: [], conversations: [], automations: [{ key: "routine:r1", on: true }, { key: KEY, on: true }] } : { bots: [] }),
-      async call(method, route, body) { if (method === "PATCH") w.events.push(`here ${method} ${route} ${JSON.stringify(body)}`); return w.hereSays(route) ?? reply(200); },
+      async call(method, route, body) { if (method === "PATCH") w.events.push(`here ${method} ${route} ${JSON.stringify(body)}`); return w.hereSays(route, body) ?? reply(200); },
     },
     session, keepHome: { stage: async () => ({ staged: true, switches: { "routine:theirs": true, "app-watch:theirs": true, ...there } }), bring: async () => ({ restored: "restore-1", switches: {} }) },
     again: { bring: async () => w.brings() },
@@ -82,13 +82,13 @@ test("a read that fails on the way home is tried again before this computer open
   assert.deepEqual(w.patched("here"), [`here PATCH ${ROUTE} {"enabled":true}`]);
 });
 
-test("a record this computer cannot read leaves the watch off, and the way home goes on", async () => {
+test("in place of a record this computer cannot read, what My Cloud's backup brought goes on", async () => {
   const w = world();
   await w.moved();
   await w.home.keep(true);
-  w.hereSays = (route) => (route === ROUTE ? reply(400) : null);
+  w.hereSays = (route, body) => (route === ROUTE && body.record ? reply(400) : null);
   await w.reopened();
-  assert.deepEqual([w.journal.switchBack, w.journal.notOn], [undefined, [KEY]]);
+  assert.deepEqual([w.patched("here").at(-1), w.journal.switchBack, w.journal.notOn], [`here PATCH ${ROUTE} {"enabled":true}`, undefined, undefined]);
 });
 
 test("when My Cloud ends, nothing is heard here until what was told there is here too", async () => {

@@ -77,7 +77,7 @@ function setup(more: Partial<AppWatchHostDeps> = {}, given: { stopped?: () => bo
   w.host = createAppWatchHost({
     store, features: () => w.features, personal: false, memoryBots: () => store.bots, workingBots: () => w.working(), confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
     provenOwner: (person) => person === ME.id, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
-    sideJobs: { text: () => writer }, notify: w.notify, wrote: () => {}, appAllowed: () => true, watchesChanged: w.changed,
+    turnedOn: () => { w.features = { appWatch: "on" }; }, sideJobs: { text: () => writer }, notify: w.notify, wrote: () => {}, appAllowed: () => true, watchesChanged: w.changed,
     held: () => Object.fromEntries(Object.entries(w.accounts).map(([app, accounts]) => [app, { accounts }])),
     connected: async () => {
       w.looks += 1;
@@ -694,5 +694,40 @@ describe("which address an email goes from", () => {
     w.host.draftSent(scout.id, thread, { ...card, from: { account: "ca_2", name: "me@home.com", others: [] } }, {});
     expect(store.taskByThread(scout.id, thread)?.sendFrom).toMatchObject({ accountId: "ca_2" });
     expect(await sends(w)).toContain('"ca_2"');
+  });
+});
+
+describe("a bot that comes from another home", () => {
+  it("switches the setting on where nobody chose it, and leaves the person's own choice", async () => {
+    const from = setup();
+    await from.relayed();
+    const record = from.host.moves(scout.id)!;
+    for (const [features, after] of [[{}, "on"], [{ appWatch: "off" }, "off"]] as const) {
+      const w = setup();
+      w.features = { ...features };
+      expect(w.host.arrive(scout.id, JSON.parse(JSON.stringify(record)))).toBe(true);
+      expect(w.features.appWatch).toBe(after);
+    }
+  });
+
+  it("is off in the home it left also while that cannot be saved, and is saved later", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const w = setup();
+    await w.relayed();
+    expect(w.host.wanted()).toHaveLength(1);
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementation(() => { throw new Error("disk full"); });
+    expect(() => w.host.switchOff(scout.id)).toThrow("disk full");
+    expect(w.host.wanted()).toEqual([]);
+    const asked = w.asked;
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    await w.host.tick();
+    await settle();
+    expect([w.asked, w.host.switches()]).toEqual([asked, [scout.id]]);
+    write.mockRestore();
+    await w.host.tick();
+    expect(w.host.switches()).toEqual([]);
+    expect(w.saved()).toMatchObject({ followed: [{ closed: true }], arriving: [{ botId: scout.id }] });
+    w.host.arrive(scout.id);
+    expect(w.host.wanted()).toHaveLength(1);
   });
 });

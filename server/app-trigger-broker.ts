@@ -1,6 +1,13 @@
 // The connected-apps service's app-event routes (cloudflare/composio-broker), called with this installation's token.
 import { z } from "zod";
 
+/** Where a home stands at the service, as app-triggers.json keeps it: its own, never one from a backup (workspace-backup.ts). */
+export const servicePlace = {
+  pollerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  cursor: z.number().int().nonnegative(),
+  watched: z.object({ triggers: z.record(z.string(), z.string()), lost: z.array(z.string()) }).optional().catch(undefined),
+};
+
 export interface BrokerAccess {
   url: string;
   token: string;

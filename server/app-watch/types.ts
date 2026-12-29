@@ -39,8 +39,9 @@ export interface Item { happening: Happening; stage: "waiting" | "held" | "round
 /** How far the hourly check of one account got. `began`: nothing older is read. `good`: when the last whole check started, or 0 while the
  *  setting was off: it then starts afresh.
  *  `page`: a check with more than one read takes, and where its next read ends. `left`: the oldest news that nobody took, since the bot that watches
- *  may not work or the inbox check still holds it, or that was given back: the check goes on from there, once that bot may work. */
-export interface Check { app: string; accountId: string; began: number; good: number; left?: number; page?: { until: number; startedAt: number } }
+ *  may not work or the inbox check still holds it, or that was given back: the check goes on from there, once that bot may work.
+ *  `was`: where it was when the setting went off, for the bot's next home. `came`: it came with a move, and has not been here yet. */
+export interface Check { app: string; accountId: string; began: number; good: number; left?: number; page?: { until: number; startedAt: number }; was?: Pick<Check, "began" | "good">; came?: true }
 /** What a message settles once it is in the chat: items by `seenKey`, conversations by id. */
 export interface Settles { items: string[]; answered: string[]; offered: string[] }
 /** A message on its way to a chat, and the alert after it. `id` is also on the message, so after a stop in between it is not posted twice. */

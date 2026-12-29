@@ -181,7 +181,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     const removed: string[] = [], watch: string[] = [];
     const says = (what: string) => (botId: string) => { watch.push(`${what} ${botId}${(bots.get(botId)?.movedTo as { state?: string } | undefined)?.state ? "" : ", live"}`); return true; };
     const deps = {
-      appWatch: () => ({ leave: says("leave"), arrive: says("arrive"), unpark: says("unpark") }),
+      appWatch: () => ({ switchOff: says("switchOff"), leave: says("leave"), arrive: says("arrive"), unpark: says("unpark"), passedOn: says("passedOn") }),
       store: { bot: (id: string) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id: string, patch: object) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord,
         get bots() { return [...bots.values()] as unknown as BotRecord[]; } },
       routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never,
@@ -254,18 +254,17 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     await there.moves.hold("scout", LAPTOP);
     await here.moves.hold("scout", MY_CLOUD, { back: true });
     await here.moves.hold("scout", MY_CLOUD, { back: true });
-    expect([there.watch, here.watch], "what an earlier try left goes, before this one brings anything").toEqual([[], ["unpark scout"]]);
     await there.moves.release("scout");
     await here.moves.release("scout");
-    expect([there.watch, here.watch]).toEqual([[], ["unpark scout"]]);
+    expect([there.watch, here.watch], "what waits here is dropped only when the other place brings its own").toEqual([[], []]);
     await there.moves.hold("scout", LAPTOP);
     await here.moves.hold("scout", MY_CLOUD, { back: true });
     there.moves.moved("scout", LAPTOP);
     await here.moves.arrived("scout", MY_CLOUD, []);
-    expect([there.watch, here.watch.slice(2)]).toEqual([["leave scout"], ["arrive scout"]]);
+    expect([there.watch, here.watch]).toEqual([["unpark scout", "switchOff scout"], ["arrive scout"]]);
     // The app asks again when an answer was lost, also after a stop between the line and what it switches off.
     there.moves.moved("scout", LAPTOP);
-    expect(there.watch).toEqual(["leave scout", "leave scout"]);
+    expect(there.watch).toEqual(["unpark scout", "switchOff scout", "switchOff scout"]);
   });
 
   it("finishes an arrival a crash cut short, from what it kept first", async () => {

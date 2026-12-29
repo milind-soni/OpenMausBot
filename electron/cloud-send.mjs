@@ -410,7 +410,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);
       if (job.final && job.files) {
         for (const item of mine.items) if (item.kind === "bot") delete entry(origin).on[`app-watch:${item.id}`];
-        if (theirs.appWatch) rows.push(...mine.watches ?? []);
+        // One that watches nothing any more says so where it left something behind; an older place cannot.
+        if (theirs.appWatch) rows.push(...mine.watches ?? [], ...mine.appWatch ? (theirs.watches ?? []).filter(({ id, key }) => mine.items.some((item) => item.kind === "bot" && item.id === id) && !mine.watches?.some((one) => one.key === key)) : []);
       }
       const total = rows.length;
       progress = total ? { done: 0, total } : null;

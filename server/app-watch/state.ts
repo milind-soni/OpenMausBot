@@ -33,8 +33,8 @@ export interface WatchData {
   counts: Record<string, { day: string; decide: number; write: number }>;
 }
 
-/** All one bot watches and follows, as it goes along when the bot moves. `enabled`: some of it is on. */
-export interface Moving extends Pick<WatchData, "watches" | "followed" | "items" | "checks" | "offers" | "sent" | "botSent" | "seen"> { enabled: boolean }
+/** All one bot watches and follows, as it goes along when the bot moves. `enabled`: some of it is on. `settingOn`: the person's setting is on where it comes from. */
+export interface Moving extends Pick<WatchData, "watches" | "followed" | "items" | "checks" | "offers" | "sent" | "botSent" | "seen"> { enabled: boolean; settingOn?: true }
 
 type SeenItem = Pick<Happening, "app" | "accountId" | "itemId">;
 export const seenKey = ({ app, accountId, itemId }: SeenItem): string => JSON.stringify([app, accountId, itemId]);
@@ -72,7 +72,7 @@ const travels = {
     }),
     stage: z.enum(["waiting", "held", "roundup"]), since: z.number(), due: z.number().optional(), tries: z.number().optional(), failedAt: z.number().optional(), busy: z.literal(true).optional(),
   })),
-  checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), left: z.number().optional(), page: z.object({ until: z.number(), startedAt: z.number() }).optional() })),
+  checks: z.array(z.object({ app: z.string(), accountId: z.string(), began: z.number(), good: z.number(), left: z.number().optional(), page: z.object({ until: z.number(), startedAt: z.number() }).optional(), was: z.object({ began: z.number(), good: z.number() }).optional(), came: z.literal(true).optional() })),
   offers: z.array(z.object({
     id: z.string(), botId: z.string(), threadId: z.string(), closed: z.literal(true).optional(),
     accounts: z.array(z.object({ app: z.string(), accountId: z.string(), name: z.string(), note: note.optional() })),
@@ -84,7 +84,7 @@ const travels = {
   botSent: z.array(z.object({ key: z.string(), at: z.number() })),
   seen: keys,
 };
-export const movingSchema: z.ZodType<Moving, unknown> = z.object({ enabled: z.boolean(), ...travels });
+export const movingSchema: z.ZodType<Moving, unknown> = z.object({ enabled: z.boolean(), settingOn: z.literal(true).optional(), ...travels });
 export const stateSchema: z.ZodType<WatchData, unknown> = z.object({
   ...travels,
   version: z.literal(1),
@@ -160,7 +160,7 @@ export function createWatchState(file: string, now: () => number = Date.now): Wa
   }
 
   function save(next: WatchData): void {
-    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), cards: next.cards.filter((one) => now() - one.postedAt <= FOLLOW_MS).slice(-MAX_CARDS), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN), gone: keepNewest(next.gone, MAX_SEEN), arriving: next.arriving.filter((one) => now() - one.at <= FOLLOW_MS) });
+    const saved = stateSchema.parse({ ...next, followed: tidy(next.followed, now()), cards: next.cards.filter((one) => now() - one.postedAt <= FOLLOW_MS).slice(-MAX_CARDS), sent: next.sent.slice(-MAX_BOT_SENT), botSent: next.botSent.filter((one) => now() - one.at <= FOLLOW_MS).slice(-MAX_BOT_SENT), seen: keepNewest(next.seen, MAX_SEEN), gone: keepNewest(next.gone, MAX_SEEN) });
     if (!disk) throw new Error(`app watch: ${file} could not be read, so nothing is saved over it`);
     disk.write(textOf(saved));
     state = saved;

@@ -59,7 +59,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
   const task = (botId: string, threadId: string) => bots.find((one) => one.id === botId)?.tasks?.find((one) => one.threadId === threadId);
 
   const w = {
-    dir, bots, zone: options.zone ?? "Europe/Berlin", on: true,
+    dir, bots, zone: options.zone ?? "Europe/Berlin", on: true, /** The person chose the setting here, whatever it is. */ chose: true,
     paused: new Set<string>(), forbidden: new Set<string>(), noAccess: new Set<string>(), /** Apps the place's rules forbid. */ ruledOut: new Set<string>(), mute: new Set<string>(),
     /** The account behind a name a bot used; null: that cannot be looked up now. */
     accounts: new Map<string, string | null>(),
@@ -319,6 +319,7 @@ export function world(options: { start?: string; zone?: string } = {}) {
     } as unknown as AppWatchDeps["store"],
     dataDir: dir,
     on: () => w.on,
+    turnOn: () => { if (!w.chose) w.on = true; },
     paused: (botId) => w.paused.has(botId),
     mayFollow: (_botId, threadId) => !w.forbidden.has(threadId),
     mayUse: (botId, _app, _accountId, tool) => !w.noAccess.has(botId) && !(tool !== undefined && w.lacks.get(botId) === tool),

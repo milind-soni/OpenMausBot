@@ -184,6 +184,13 @@ describe("encrypted full workspace backups", () => {
     };
     const own = { pollerId: "poller-target-0001", cursor: 7, watched: { triggers: { "gmail:a": "ti_target" }, lost: ["b"] } };
     expect(await restored(own)).toMatchObject({ ...own, triggers: [{ id: "trigger", enabled: false }] });
+    // A damaged one here never makes the restored one unreadable.
+    for (const damaged of [{ ...own, pollerId: 7 }, { ...own, cursor: "7" }, { ...own, cursor: -1 }]) {
+      const after = await restored(damaged);
+      expect(after).toMatchObject({ cursor: 0, pollerId: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) });
+      expect(after).not.toHaveProperty("watched");
+    }
+    expect(await restored({ ...own, watched: { triggers: ["ti_target"] } })).toMatchObject({ pollerId: own.pollerId, cursor: 7 });
     const fresh = await restored();
     expect(fresh).toMatchObject({ cursor: 0, triggers: [{ id: "trigger", enabled: false }] });
     expect(fresh.pollerId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);

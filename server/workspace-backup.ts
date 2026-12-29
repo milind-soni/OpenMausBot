@@ -9,6 +9,8 @@ import { dirname, join, posix, resolve, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
+import { z } from "zod";
+import { servicePlace } from "./app-trigger-broker.ts";
 import { readBackupBytes } from "./workspace-backup-io.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
@@ -641,8 +643,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
     // Each home has its own events at the connected-apps service: with another's place there, some would be dropped unread.
     let own: unknown;
     try { own = privateJson(join(dataDir, name)); } catch { /* None here, or unreadable: from the start. */ }
-    const { pollerId = randomBytes(16).toString("base64url"), cursor = 0, watched } = record(own) ? own : {};
-    Object.assign(value, { pollerId, cursor, watched });
+    Object.assign(value, { watched: undefined }, z.object(servicePlace).safeParse(own).data ?? { pollerId: randomBytes(16).toString("base64url"), cursor: 0 });
   });
   changeJson("app-watch.json", (value) => {
     if (!record(value)) throw new Error("Invalid app watches in workspace backup.");

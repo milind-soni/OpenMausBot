@@ -27,6 +27,8 @@ export interface AppWatchDeps {
   dataDir: string;
   /** The person's setting. */
   on(): boolean;
+  /** It was on in the home a bot comes from: on here too, unless the person chose here. Throws when that cannot be saved. */
+  turnOn(): void;
   paused(botId: string): boolean;
   /** The owner's own chat with this bot: not a room, a guest's or the team's. */
   mayFollow(botId: string, threadId: string): boolean;

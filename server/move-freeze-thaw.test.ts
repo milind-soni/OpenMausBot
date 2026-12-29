@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { CalendarCallManager } from "./calendar-calls.ts";
 import { createMoveFreeze, ENDED_REFUSAL, switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
@@ -109,4 +109,16 @@ it("lifted when My Cloud ended, only what bots watched there is off first", asyn
     expect((await copy.lift({ watches: "off" })).status).toBe(200);
     expect([copy.appWatch.switched, copy.appEvents.switched, copy.freeze.frozen()]).toEqual([["b1", "b2"], [], false]);
   } finally { copy.close(); }
+});
+
+it("a bot whose watching can't be switched off is no reason to stay frozen, and holds up no other", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const body of [{ watches: "off" }, { automations: "off" }]) {
+    const copy = frozenCopy();
+    try {
+      copy.appWatch.switchOff = (id) => { if (id === "b1") throw new Error("disk full"); copy.appWatch.switched.push(id); };
+      expect(await copy.lift(body)).toEqual({ status: 200, body: { frozen: false } });
+      expect(copy.appWatch.switched).toEqual(["b2"]);
+    } finally { copy.close(); }
+  }
 });

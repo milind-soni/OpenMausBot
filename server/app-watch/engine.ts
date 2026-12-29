@@ -9,7 +9,7 @@ import { watchedApp } from "./apps/index.ts";
 import { listed } from "./apps/mail.ts";
 import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
 import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
-import { recordOf, readRecord, switchedOff, withArrived, withParked } from "./moving.ts";
+import { recordOf, readRecord, switchedOff, withArrived, withParked, withPassedOn } from "./moving.ts";
 import { checkAccounts, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createOffers, type Offers } from "./offer.ts";
@@ -59,8 +59,10 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   moves(botId: string, leaving: boolean): Moving | null;
   /** Another place does this bot's work now: it stops here. What was on waits, for the bot's way back. */
   switchOff(botId: string): void;
-  /** The bot lives in another place now, which has what it took along. */
+  /** The bot is no longer this person's: all it had ends. */
   leave(botId: string): void;
+  /** The place the bot moved to sent it on to a third one, and may have told until now what waits here for its way back. */
+  passedOn(botId: string): void;
   /** The bot comes here: its record waits until `arrive`. False: it is none. */
   park(botId: string, record: unknown): boolean;
   /** What an earlier move brought for this bot is old. */
@@ -422,14 +424,15 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   const leaves = (botId: string): Moving | null => {
     const data = state.get(), { sending } = data;
-    return recordOf({ ...data, sent: [...data.sent, ...unsaved] }, botId, now(), sending && deps.store.messagesFor(sending.threadId).find((message) => message.watchCard === sending.id)?.at);
+    const record = recordOf({ ...data, sent: [...data.sent, ...unsaved] }, botId, now(), sending && deps.store.messagesFor(sending.threadId).find((message) => message.watchCard === sending.id)?.at);
+    return record && deps.on() ? { ...record, settingOn: true } : record;
   };
   const waiting = (botId: string) => state.get().arriving.find((one) => one.botId === botId)?.record;
   function off(botId: string, keep: boolean): void {
     const record = leaves(botId);
     if (!record?.enabled) return;
-    unsaved.splice(0, unsaved.length, ...unsaved.filter((one) => one.botId !== botId));
     ctx.change((data) => switchedOff(keep ? withParked(data, botId, record, now()) : data, botId, record.items));
+    unsaved.splice(0, unsaved.length, ...unsaved.filter((one) => one.botId !== botId));
     changed();
     for (const one of record.watches) if (one.state === "on") offers.showAgain(one);
   }
@@ -439,6 +442,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   function arrive(botId: string, raw?: unknown): boolean {
     const record = raw === undefined ? waiting(botId) : readRecord(botId, raw);
     if (!record) return raw === undefined;
+    if (record.enabled && record.settingOn) deps.turnOn();
     ctx.change((data) => withArrived(data, botId, record));
     changed();
     for (const one of record.watches) offers.showAgain(one);
@@ -503,6 +507,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     moves: (botId, leaving) => (leaving ? null : waiting(botId)) ?? leaves(botId),
     switchOff: (botId) => off(botId, true),
     leave(botId) { off(botId, false); unpark(botId); },
+    passedOn(botId) { if (waiting(botId)) ctx.change((data) => withPassedOn(data, botId, now())); },
     park(botId, raw) {
       const record = readRecord(botId, raw);
       if (record) ctx.change((data) => withParked(data, botId, record, now()));

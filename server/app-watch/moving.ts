@@ -9,6 +9,9 @@ import { FOLLOW_MS, type Check, type Item, type Watch } from "./types.ts";
 
 type OfBot = { botId: string };
 
+/** As a bot takes along that has nothing. */
+export const NOTHING: Moving = { enabled: false, watches: [], followed: [], items: [], checks: [], offers: [], sent: [], botSent: [], seen: [] };
+
 /** Null: this bot watches and follows nothing, and never did. `told`: when its unfinished message came in the chat. */
 export function recordOf(data: WatchData, botId: string, now: number, told: number | undefined): Moving | null {
   const mine = (one: OfBot) => one.botId === botId, { sending } = data, done = told !== undefined && sending && mine(sending) ? sending : null;
@@ -27,7 +30,7 @@ export function recordOf(data: WatchData, botId: string, now: number, told: numb
       return listener !== null && mine(rowOf(listener)) && !done?.items.includes(keyOf(item));
     }),
     // Together with what was handled since, the last good check is where the new home goes on: nothing is lost or told twice.
-    checks: data.checks.filter((check) => rows.some((one) => sameAccount(one, check))).map(({ page: _page, ...check }) => check),
+    checks: data.checks.filter((check) => rows.some((one) => sameAccount(one, check))).map(({ page: _page, came: _came, was, ...check }) => ({ ...check, ...was })),
     seen: data.seen.filter(ofAccount), botSent: data.botSent.filter((one) => ofAccount(one.key)),
   };
 }
@@ -67,6 +70,11 @@ export function withParked(data: WatchData, botId: string, record: Moving, now: 
   return { ...data, arriving: [...parked(data, botId), { botId, at: now, record }], offers: offersWith(data, record), watches: [...without(data.watches, arriving), ...arriving] };
 }
 
+/** What waits here for this bot goes on from now on, without the news that waited. */
+export function withPassedOn(data: WatchData, botId: string, now: number): WatchData {
+  return { ...data, arriving: data.arriving.map((one) => (one.botId === botId ? { ...one, record: { ...one.record, items: [], checks: one.record.checks.map(({ left: _left, ...check }) => ({ ...check, began: now, good: now })) } } : one)) };
+}
+
 /** On here, from where the other place stopped. */
 export function withArrived(data: WatchData, botId: string, record: Moving): WatchData {
   // An account a bot here watches already stays that bot's.
@@ -77,13 +85,13 @@ export function withArrived(data: WatchData, botId: string, record: Moving): Wat
   const goesOn = (check: Check): Check => {
     const from = record.checks.find((one) => sameAccount(one, check));
     if (!from?.good) return check;
-    if (!check.good) return from;
+    if (!check.good) return { ...from, came: true };
     return { ...check, began: Math.min(check.began, from.began), left: Math.min(check.left ?? Infinity, from.left ?? Infinity, from.good) };
   };
   return {
     ...data, arriving: parked(data, botId), offers: offersWith(data, record), watches: [...without(data.watches, watches), ...watches],
     followed: [...data.followed.filter((one) => !record.followed.some(({ id }) => id === one.id)), ...record.followed], sent: [...data.sent.filter((one) => !record.sent.some(({ id }) => id === one.id)), ...record.sent],
-    checks: [...data.checks.map(goesOn), ...record.checks.filter((one) => !data.checks.some((check) => sameAccount(check, one)))],
+    checks: [...data.checks.map(goesOn), ...record.checks.filter((one) => !data.checks.some((check) => sameAccount(check, one))).map((one) => ({ ...one, came: true as const }))],
     items: [...data.items, ...fresh], gone: data.gone.filter((key) => !back.has(key)),
     seen: [...data.seen, ...record.seen.filter((key) => !data.seen.includes(key))], botSent: [...data.botSent, ...record.botSent.filter(({ key }) => !data.botSent.some((one) => one.key === key))],
   };

@@ -648,9 +648,11 @@ export function createOneHome(deps) {
       const change = on ? switchOn(key) : null;
       if (change) {
         const read = journal.watched?.[key];
-        const answer = await deps.local.call(change.method, change.route, read ? { ...change.body, record: read } : change.body).catch(() => null);
-        // 400: read on a newer My Cloud, and not to be read here.
-        if (!answer || (!answer.ok && answer.status !== 404 && !(read && answer.status === 400))) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
+        const call = (body) => deps.local.call(change.method, change.route, body).catch(() => null);
+        let answer = await call(read ? { ...change.body, record: read } : change.body);
+        // Read on a newer My Cloud, and not to be read here: what its backup brought goes on instead.
+        if (read && answer?.status === 400) answer = await call(change.body);
+        if (!answer || (!answer.ok && answer.status !== 404)) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
         if (!answer.ok && !notOn.includes(key)) { notOn.push(key); log(`one home: ${key} is not on this computer, so it was not switched on here`); }
       }
       delete pending[key];

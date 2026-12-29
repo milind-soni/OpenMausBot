@@ -60,7 +60,9 @@ export function createMoveFreezeRoutes({ freeze, busy, automationsOff, watches, 
           await automationsOff();
         }
         const watching = body.data.watches === "off" ? watches?.() : null;
-        for (const botId of watching?.switches() ?? []) watching!.switchOff(botId);
+        for (const botId of watching?.switches() ?? []) {
+          try { watching!.switchOff(botId); } catch (error) { console.warn(`move freeze: could not switch app-watch ${botId} off (${(error as Error).message})`); }
+        }
         return freeze.unfreeze() ? json(res, 200, { frozen: false }) : json(res, 409, { error: freeze.refusal() });
       }
       return json(res, 405, { error: "method not allowed" });

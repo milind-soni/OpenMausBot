@@ -45,6 +45,8 @@ export interface AppWatchHostDeps extends SuggestionsHostDeps {
   /** Runs a press on a draft card here. */
   pressDraft: EmailDraftPresses;
   watchesChanged(): void;
+  /** Saves the setting as on, as a change of the person's own. */
+  turnedOn(): void;
 }
 
 /** What only the proactive part knows. */
@@ -71,6 +73,9 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
   let looking = 0;
   /** While accounts stay unknown they are asked for again ever later. */
   let lookedAt = 0, pause = 0;
+  /** Bots another home works for now, whose watching here is off though that is not saved yet.
+   *  shortcut: only until this server stops; a file that still cannot be written then needs the person anyway. */
+  const halted = new Set<string>();
   /** What the service was last told to listen to. */
   let told = "[]";
 
@@ -110,7 +115,8 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
 
   const engine = createAppWatch({
     store, dataDir: place.dataDir, on, timeZone: place.timeZone, language: place.language, mayUse, appAllowed: deps.appAllowed,
-    paused: (botId) => stopped() || moved(botId) || !deps.workingBots().some((bot) => bot.id === botId),
+    turnOn() { if (deps.features()?.appWatch === undefined) deps.turnedOn(); },
+    paused: (botId) => stopped() || halted.has(botId) || moved(botId) || !deps.workingBots().some((bot) => bot.id === botId),
     mayFollow: (botId, threadId) => !place.confines(threadId) && ownChat(botId, threadId),
     accountId(_botId, app, named) {
       // The answer is on its way, and the one before it may be out of date.
@@ -175,7 +181,7 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
 
   const host = {
     ...engine,
-    wanted: () => engine.wanted().filter(({ botId, app, accountId }) => !moved(botId) && mayUse(botId, app, accountId)),
+    wanted: () => engine.wanted().filter(({ botId, app, accountId }) => !halted.has(botId) && !moved(botId) && mayUse(botId, app, accountId)),
     /** A turn is over. Only after one the owner's own words began, in a chat nobody else wrote in, may a bot offer to watch. */
     turnDone(threadId: string, request: TurnRequest | undefined): void {
       if (!on() || request?.kind !== "person" || !request.personLine || request.stopped) return;
@@ -184,6 +190,16 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     },
     /** What it takes along, as it is here; at a place it comes to, what was brought and waits. */
     moves: (botId: string) => engine.moves(botId, place.stopped() || (moved(botId) && !movedTo(botId)!.back)),
+    switchOff(botId: string): void {
+      halted.add(botId);
+      engine.switchOff(botId);
+      halted.delete(botId);
+    },
+    arrive(botId: string, record?: unknown): boolean {
+      const read = engine.arrive(botId, record);
+      if (read) halted.delete(botId);
+      return read;
+    },
     known: () => !store.botsUnreadable,
     /** A bot's call to a connected app that ran, and its answer. Never throws. */
     relayed(botId: string, threadId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown): void {
@@ -204,6 +220,9 @@ export function createAppWatchHost(deps: AppWatchHostDeps, place: AppWatchPlace)
     },
     async tick(): Promise<void> {
       if (stopped()) return;
+      for (const botId of halted) {
+        try { host.switchOff(botId); } catch (error) { console.warn(`app watch: ${botId} is off here, and that is not saved yet: ${errorName(error)}`); }
+      }
       // Whatever changed it: the setting, a bot's Access, a move, or time.
       const now = JSON.stringify(host.wanted());
       if (now !== told) deps.watchesChanged();

@@ -83,11 +83,10 @@ afterAll(async () => {
 
 it("an email followed here is told of on My Cloud once, and one followed there is told of here once, after the way home", async () => {
   const { local, onCloud } = fx;
-  for (const side of [local, onCloud]) {
-    await ok(side, "PUT", "/api/config", { features: { appWatch: "on" } });
-    // As the app says it when the person opens it: a Cloud home does not know their hours by itself.
-    await ok(side, "POST", "/api/presence/active", { source: "desktop", timeZone: TZ });
-  }
+  // On My Cloud nobody ever chose: what was on here is on there.
+  await ok(local, "PUT", "/api/config", { features: { appWatch: "on" } });
+  // As the app says it when the person opens it: a Cloud home does not know their hours by itself.
+  for (const side of [local, onCloud]) await ok(side, "POST", "/api/presence/active", { source: "desktop", timeZone: TZ });
   // The built-in routines read the inbox too.
   for (const { id } of (await ok(local, "GET", "/api/routines")).routines) await ok(local, "PATCH", `/api/routines/${id}`, { enabled: false });
   const { bot } = await ok(local, "POST", "/api/bots", { name: "Scout", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
@@ -99,6 +98,7 @@ it("an email followed here is told of on My Cloud once, and one followed there i
   fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   await until("done");
   expect(follows("cloud"), "on there").toEqual(["The quote"]);
+  expect((await ok(onCloud, "GET", "/api/config")).features?.appWatch).toBe("on");
   const quote = answered("The quote");
   await deliver(quote);
   await expect.poll(() => told(onCloud, scout), WAIT).toBe(1);
