@@ -193,7 +193,7 @@ prepared. Nothing goes out until the person presses **Send**.
   30 days, and the address of each account it listens to. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
 - **A move.** What a bot watches, with its rules, and the emails it follows go along when it moves to My Cloud, to another
   computer of yours, and back, whether it moves alone or with everything. They stop in the old home first and go on in the
-  new one from there: what comes in between is told once, and so is news that was still waiting for the morning. When a
+  new one from there: what comes in between is told once, as soon as the new home gets the new-email events itself, and so is news that was still waiting for the morning. When a
   move fails or is cancelled, they go on where they were. A prepared answer can only be sent in the home it was prepared
   in. An account that is not connected in the new home is not watched there, and the bot says so once; one with the same
   address that is goes on. An account that

@@ -117,6 +117,26 @@ it("follows a conversation added later, and tells the service once", async () =>
   expect(bots.subjects("support")).toEqual(["Third"]);
 });
 
+it("says that the service tells of what a watch wants only once it does", async () => {
+  const bots = watching(watch(["t1"])), heard: Array<string[] | null> = [];
+  bots.watches.listens = (one) => { heard.push(one.conversations); };
+  const triggers = manager(bots.watches);
+  vi.mocked(client.create).mockRejectedValueOnce(new BrokerError("down", 503));
+  await triggers.reconcile();
+  expect(heard).toEqual([]);
+  await triggers.reconcile();
+  expect(heard).toEqual([["t1"]]);
+  // Wanted while the service is still asked for less.
+  const { follow } = client;
+  bots.wanted[0] = watch(["t1", "t2"]);
+  client.follow = async (...args) => { bots.wanted[0] = watch(["t1", "t2", "t3"]); return follow(...args); };
+  await triggers.reconcile();
+  expect(heard).toHaveLength(1);
+  client.follow = follow;
+  await triggers.reconcile();
+  expect(heard[1]).toEqual(["t1", "t2", "t3"]);
+});
+
 it("polls while only a watch exists", async () => {
   const bots = watching(watch(null));
   const triggers = manager(bots.watches);

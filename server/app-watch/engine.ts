@@ -10,7 +10,7 @@ import { listed } from "./apps/mail.ts";
 import { appOf, createContext, keyOf, onlyMine, rowOf, sameAccount, type AppWatchDeps, type Row } from "./context.ts";
 import { createAsk, type WatchAnswer, type WatchAsk, type WatchAsker } from "./ask.ts";
 import { recordOf, readRecord, switchedOff, withArrived, withParked, withPassedOn } from "./moving.ts";
-import { createChecks, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
+import { accountKey, createChecks, OVERLAP_MS, pauseChecks, refreshChecks } from "./hourly.ts";
 import { awake, nextMorning } from "./hours.ts";
 import { createOffers, type Offers } from "./offer.ts";
 import { goOnWith, keepAddresses } from "./reconnect.ts";
@@ -53,6 +53,7 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   /** The bot's own tool. */
   tool(asker: WatchAsker, ask: WatchAsk): Promise<WatchAnswer>;
   watchInstead: NonNullable<AppEventWatches["watchInstead"]>;
+  listens: NonNullable<AppEventWatches["listens"]>;
   /** Something is on its way to the person: a Cloud must stay awake. */
   working(): boolean;
   /** When a sleeping Cloud is needed again. */
@@ -86,7 +87,11 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
   const presses = createPresses(ctx, { sent, unfollow });
   const followUps = createFollowUps(ctx, take, presses.offer);
   const offers = createOffers(ctx, () => { changed(); void pass(); }, goOn);
-  const checkAccounts = createChecks(ctx, take, lose, goOn);
+  /** Accounts that came here with a bot. Until the service tells of them here, their news reaches only the home the bot
+   *  left, so they are checked right after that and not up to an hour later.
+   *  shortcut: only until this server stops; after a restart in between, the hourly check finds that news. */
+  const arrived = new Set<string>(), due = new Map<string, number>();
+  const checkAccounts = createChecks(ctx, take, lose, goOn, due);
   /** The bots at work now. */
   const lanes = new Set<string>();
   /** Emails that could not be saved yet. */
@@ -110,7 +115,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
 
   /** One that fails leaves all as it was, for the next. */
   function goOn(): Promise<void> {
-    return goOnWith(ctx, (account) => { changed(); offers.showAgain(account); }).catch((error: unknown) => warn("an account that is connected again waits", error));
+    return goOnWith(ctx, (account) => { arrived.add(accountKey(account)); changed(); offers.showAgain(account); }).catch((error: unknown) => warn("an account that is connected again waits", error));
   }
 
   function arm(): void {
@@ -470,6 +475,7 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     if (!coming.length) return raw === undefined;
     if (coming.some(({ record }) => record.enabled && record.settingOn)) deps.turnOn();
     ctx.change((data) => coming.reduce((all, { record, own }: { record: Moving; own?: true }) => withArrived(all, botId, record, now(), own), data));
+    for (const { record } of coming) for (const one of [...record.watches, ...record.followed]) arrived.add(accountKey(one));
     changed();
     for (const { record } of coming) for (const one of record.watches) offers.showAgain(one);
     if (deps.on()) void pass();
@@ -502,6 +508,12 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     receive(watch, event) {
       const happening = watchedApp(watch.app)?.happening(event, watch.app, watch.accountId);
       if (happening) take([happening]);
+    },
+    listens(watch) {
+      const key = accountKey(watch);
+      if (!arrived.delete(key)) return;
+      due.set(key, now());
+      void pass();
     },
     lost: lose,
 

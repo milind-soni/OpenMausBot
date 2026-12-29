@@ -20,6 +20,8 @@ export interface AppEventWatches {
   known?(): boolean;
   /** Offers the same event id again when this throws, or when the server stopped before saving that it was handled. */
   receive(watch: AppEventWatch, event: { id: string; receivedAt: number; data: Record<string, unknown> }): void;
+  /** Said again and again: from before now on the service tells of all that this watch wants. */
+  listens?(watch: AppEventWatch): void;
   /** The account needs the person; said once until it has worked again. */
   lost(accountId: string): void;
   /** What the bot does in place of an automation that would only tell the person of each `event`; null: make it. Changes nothing.
@@ -165,6 +167,15 @@ export class WatchTriggers {
     // What the service cannot do now only the hourly check covers.
     for (const [key, watches] of groupBy(working, sourceKey)) if (!this.ids.has(key)) await this.open(key, watches, bindings);
     for (const [triggerId, watches] of groupBy(working, (watch) => this.ids.get(sourceKey(watch)))) await this.match(triggerId, watches);
+  }
+
+  /** Last in a pass, once the triggers are on. */
+  tellListening(): void {
+    for (const [triggerId, watches] of groupBy(this.live(), (watch) => this.ids.get(sourceKey(watch)))) {
+      const passesOn = this.filters.get(triggerId);
+      if (passesOn !== JSON.stringify(null) && passesOn !== JSON.stringify(conversationsFor(watches))) continue;
+      for (const watch of watches) this.quietly(() => this.options.watches.listens?.(watch));
+    }
   }
 
   /** The watches' half of an event. Every watch is offered it before one's failure is thrown. */

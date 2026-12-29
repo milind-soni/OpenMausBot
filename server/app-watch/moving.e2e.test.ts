@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture } from "../../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "../testing/broker-fake.ts";
@@ -54,6 +54,16 @@ function answered(subject: string) {
   return { message_id: mail.messageId, thread_id: mail.threadId, sender: mail.sender, subject: mail.subject, message_text: mail.messageText, message_timestamp: mail.messageTimestamp };
 }
 const triggers = () => [...broker.harness.composio.instances.values()].filter((one) => one.trigger_name === "GMAIL_NEW_GMAIL_MESSAGE" && !one.disabled_at).map(({ id }) => id);
+/** My Cloud's next trigger is made only after `first`. */
+function beforeItListens(first: () => Promise<void>): void {
+  const { harness } = broker, serve = harness.fetch;
+  harness.fetch = async (path, init) => {
+    if (path !== "/v1/triggers" || init?.method !== "POST") return serve.call(harness, path, init);
+    harness.fetch = serve;
+    await first();
+    return serve.call(harness, path, init);
+  };
+}
 /** Gmail tells every trigger there is of it, whichever home it was made for. */
 async function deliver(mail: ReturnType<typeof answered>): Promise<void> {
   await expect.poll(() => triggers().length, WAIT).toBeGreaterThan(0);
@@ -65,7 +75,8 @@ async function until(phase: string): Promise<void> {
   expect(at(), readFileSync(fx.journalFile, "utf8")).toBe(phase);
 }
 
-beforeAll(async () => {
+// Each try begins with homes of its own.
+beforeEach(async () => {
   writeFileSync(routes, JSON.stringify({ "You are a person's bot. Something happened in an app you watch for them": JSON.stringify(TOLD) }));
   apps = await startFakeConnectedApps();
   apps.answers[SEND] = (args) => ({ id: `sent-${randomBytes(4).toString("hex")}`, threadId: `conversation of ${(args as { subject: string }).subject}`, labelIds: ["SENT"] });
@@ -74,12 +85,12 @@ beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-watch-${randomBytes(8).toString("hex")}`, broker, env: { TZ, FAKE_CLAUDE_TEXT_ROUTES: routes, FAKE_CLAUDE_TOOL_CALLS_FILE: toolCalls } });
   broker.account(fx.desktopInstallation!.userId, "gmail");
 }, hostTimeout(120_000));
-afterAll(async () => {
+afterEach(async () => {
   await fx?.close();
   await broker?.close();
   await apps?.close();
-  await removeTempDir(scratch);
 });
+afterAll(() => removeTempDir(scratch));
 
 it("an email followed here is told of on My Cloud once, and one followed there is told of here once, after the way home", async () => {
   const { local, onCloud } = fx;
@@ -95,13 +106,17 @@ it("an email followed here is told of on My Cloud once, and one followed there i
   await sends(local, scout, "The quote");
   await expect.poll(() => follows("desktop"), WAIT).toEqual(["The quote"]);
 
+  // The answer comes while the bot changes homes: the service tells only the one it leaves of it.
+  const quote = answered("The quote");
+  let early = false;
+  await expect.poll(() => triggers().length, WAIT).toBe(1);
+  beforeItListens(async () => { await deliver(quote); early = true; });
   fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   await until("done");
   expect(follows("cloud"), "on there").toEqual(["The quote"]);
   expect((await ok(onCloud, "GET", "/api/config")).features?.appWatch).toBe("on");
-  const quote = answered("The quote");
-  await deliver(quote);
   await expect.poll(() => told(onCloud, scout), WAIT).toBe(1);
+  expect(early).toBe(true);
   await sends(onCloud, scout, "The boat");
   await expect.poll(() => follows("cloud"), WAIT).toEqual(expect.arrayContaining(["The boat"]));
   await sleep(QUIET_MS);

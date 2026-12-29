@@ -110,6 +110,29 @@ describe("a bot moves with what it watches", () => {
     expect(titles(cloud, "offer")).toEqual(["About Re: Offer"]);
   });
 
+  it("an answer that came before the service told the new home of its emails is told as soon as it does, once, and no other look is made for it", async () => {
+    await home.send("scout", "offer", "t1");
+    move(home, cloud);
+    await cloud.settle();
+    // The trigger there was still the old home's alone.
+    const answer = mail("Re: Offer", { threadId: "t1" });
+    await minutes(cloud, 2);
+    expect(titles(cloud, "offer")).toEqual([]);
+    const [watch] = cloud.engine.wanted(), looks = () => cloud.reads.filter((read) => read.includes(" list since ")).length;
+    cloud.down.add("list");
+    cloud.engine.listens(watch!);
+    await cloud.settle();
+    expect(looks()).toBe(1);
+    // A look that failed is made again.
+    cloud.down.clear();
+    await minutes(cloud, 16);
+    expect(titles(cloud, "offer")).toEqual(["About Re: Offer"]);
+    cloud.event(answer);
+    cloud.engine.listens(watch!);
+    await minutes(cloud, 2);
+    expect([titles(cloud, "offer"), looks()]).toEqual([["About Re: Offer"], 2]);
+  });
+
   it("news that went along untold and comes back untold is told at home", async () => {
     home.time("22:30");
     home.watcher("scout");

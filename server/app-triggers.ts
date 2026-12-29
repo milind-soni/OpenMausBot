@@ -747,6 +747,7 @@ export class AppTriggerManager {
         await this.options.broker.setEnabled(triggerId, desired).catch((error) => this.log(`could not switch ${triggerId}: ${String(error)}`));
       }
     }
+    this.watches?.tellListening();
     const orphans = [...inventory.triggers.map((binding) => binding.triggerId), ...(inventory.unbound ?? []).map((instance) => instance.triggerId)]
       .filter((triggerId) => !wanted.has(triggerId));
     const removed = new Set(orphans);
