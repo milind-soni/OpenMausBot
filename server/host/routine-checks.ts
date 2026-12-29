@@ -504,10 +504,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
         }
         if (outlookPart) {
           try {
-            const outlook = await readBack("outlook", outlookPart.since, async (until) => {
-              const emails = await session.outlookEmails!(outlookPart.since, MAIL_READ_LIMIT, until);
-              return { emails, more: emails.length >= MAIL_READ_LIMIT };
-            });
+            const outlook = await readBack("outlook", outlookPart.since, (until) => session.outlookEmails!(outlookPart.since, MAIL_READ_LIMIT, until));
             succeeded(entry, "outlook");
             used("outlook");
             found.push(...outlook.emails.filter((email) => email.at < outlookPart.until));

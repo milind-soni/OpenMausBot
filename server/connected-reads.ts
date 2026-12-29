@@ -522,8 +522,8 @@ export interface ReadSession {
   thread(threadId: string): Promise<ThreadMessage[]>;
   /** The connected Gmail account's own address. */
   address(): Promise<string>;
-  /** Outlook's inbox since `sinceMs`, and nothing after `untilMs`, newest first, at most `limit`, without bodies. */
-  outlookEmails?(sinceMs: number, limit: number, untilMs?: number): Promise<EmailHeader[]>;
+  /** The same of Outlook's inbox, without bodies. */
+  outlookEmails?(sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }>;
   /** Null only when Outlook says the message is gone. */
   outlookMessage?(messageId: string): Promise<EmailHeader | null>;
 }
@@ -532,8 +532,7 @@ export interface ReadSession {
 export interface MailBodySession extends ReadSession {
   /** Null only when Gmail says the message is gone. */
   messageBody(messageId: string): Promise<string | null>;
-  /** Outlook's inbox since `sinceMs`, and nothing after `untilMs`, newest first, at most `limit`, without bodies. */
-  outlookEmails(sinceMs: number, limit: number, untilMs?: number): Promise<EmailHeader[]>;
+  outlookEmails: NonNullable<ReadSession["outlookEmails"]>;
   /** Null only when Outlook says the message is gone. */
   outlookMessage(messageId: string): Promise<EmailHeader | null>;
   outlookBody(messageId: string): Promise<string>;
@@ -738,22 +737,26 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
       return { messages: messages.filter((message) => message !== null), whole };
     }
 
+    /** Reads on when a page had to be made smaller: what did not fit in it is older, and no later read goes back for it. */
     async function outlookFolder(folder: "inbox" | "sentitems", sinceMs: number, limit: number, untilMs?: number): Promise<{ emails: EmailHeader[]; more: boolean }> {
       requireFinite("outlook", sinceMs, untilMs ?? 0);
-      let size = limit;
+      const found = new Map<string, EmailHeader>();
+      let size = limit, until = untilMs;
       const pin: AccountPin = {};
       for (;;) {
         const data = await call(OUTLOOK_LIST_TOOL, {
           user_id: "me", folder, top: size, received_date_time_ge: new Date(sinceMs).toISOString(),
-          ...(untilMs === undefined ? {} : { received_date_time_le: new Date(untilMs).toISOString() }),
+          ...(until === undefined ? {} : { received_date_time_le: new Date(until).toISOString() }),
           select: ["id", "subject", "from", "receivedDateTime", "bodyPreview", "conversationId", "webLink", "isRead"],
         }, { shortened: size > GMAIL_PAGE_MIN, pin });
         if (data === SHORTENED) {
           size = Math.max(GMAIL_PAGE_MIN, Math.floor(size / 2));
           continue;
         }
-        const emails = parsed("outlook", () => outlookMessagesFromData(data));
-        return { emails, more: emails.length >= size };
+        const emails = parsed("outlook", () => outlookMessagesFromData(data)), before = found.size, more = emails.length >= size;
+        for (const email of emails) found.set(email.id, email);
+        if (!more || found.size >= limit || found.size === before) return { emails: [...found.values()].slice(0, limit), more: more || found.size > limit };
+        until = Math.min(...emails.map((email) => email.at));
       }
     }
 
@@ -828,7 +831,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): { session(botId?:
         if (!list) throw new SourceError("gmail", "the Gmail answer had no list of addresses");
         return list.map((one) => flat(record(one)?.sendAsEmail)).filter(Boolean);
       },
-      outlookEmails: async (sinceMs, limit, untilMs) => (await outlookFolder("inbox", sinceMs, limit, untilMs)).emails,
+      outlookEmails: (sinceMs, limit, untilMs) => outlookFolder("inbox", sinceMs, limit, untilMs),
       outlookFolder,
       async outlookMail(id) {
         const data = await call(OUTLOOK_MESSAGE_TOOL, { user_id: "me", message_id: id, select: ["id", "body", "internetMessageHeaders"] }, { gone: messageGone });

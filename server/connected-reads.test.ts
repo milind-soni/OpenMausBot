@@ -293,8 +293,8 @@ describe("a check's reads", () => {
         : { successful: true, data: messages[0] }),
     });
     const session = createConnectedReads(deps).session();
-    const list = await session.outlookEmails(Date.parse("2026-10-22T00:00:00Z"), 20);
-    expect(list.map((m) => m.id)).toEqual(["o2", "o1"]);
+    const { emails: list, more } = await session.outlookEmails(Date.parse("2026-10-22T00:00:00Z"), 20);
+    expect([list.map((m) => m.id), more]).toEqual([["o2", "o1"], false]);
     expect(frames.filter((one) => one.slug === "OUTLOOK_LIST_MESSAGES").map((one) => Number(one.args!.top))).toEqual([20, 10]);
     expect(await session.outlookMessage("o1")).toMatchObject({ id: "o1", app: "outlook" });
     expect(await session.outlookMessage("gone")).toBeNull();
@@ -364,6 +364,22 @@ describe("a check's reads", () => {
   it("does not take a thread with a message it cannot read for whole", async () => {
     const { deps } = relay({ GMAIL_FETCH_MESSAGE_BY_THREAD_ID: () => ({ successful: true, data: { messages: [{ messageId: "a", messageTimestamp: "2026-10-22T08:00:00Z" }, { subject: "no id" }] } }) });
     expect((await createConnectedReads(deps).session().gmailThread("t1", 0)).whole).toBe(false);
+  });
+
+  it("reads on in Outlook when only a smaller page fits, up to what was asked for", async () => {
+    const all = Array.from({ length: 30 }, (_, i) => ({ id: `o${i}`, receivedDateTime: new Date(Date.UTC(2026, 9, 22, 8, 0, -i)).toISOString() }));
+    const { deps, frames } = relay({
+      OUTLOOK_LIST_MESSAGES: ({ top, received_date_time_le: until = "9" }) => (Number(top) > 10 ? { successful: true, data_preview: { value: ["...too many"] } }
+        : { successful: true, data: { value: all.filter((one) => one.receivedDateTime <= String(until)).slice(0, Number(top)) } }),
+    });
+    const session = createConnectedReads(deps).session();
+    const some = await session.outlookEmails(0, 25);
+    expect([some.emails.map(({ id }) => id), some.more]).toEqual([all.slice(0, 25).map(({ id }) => id), true]);
+    expect(frames.filter((one) => one.slug === "OUTLOOK_LIST_MESSAGES").map((one) => one.args!.top)).toEqual([25, 12, 6, 6, 6, 6, 6]);
+    const cut = await session.outlookEmails(0, 28);
+    expect([cut.emails.length, cut.more]).toEqual([28, true]);
+    const whole = await session.outlookEmails(0, 40);
+    expect([whole.emails.length, whole.more]).toEqual([30, false]);
   });
 
   it("reads mail up to a time, and Outlook's sent folder, saying when more may wait", async () => {

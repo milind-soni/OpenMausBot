@@ -11,7 +11,7 @@ const MINUTE = 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean;
+function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean; /** How many Outlook emails one answer holds, when that is less than was asked for. */ outlookFits?: number;
   /** The accounts each app has here; without them the reads name none. */
   here?: { apps: Partial<Record<ReadApp, AccountsHere>> };
   /** What bots watch themselves, by account, and the emails they took. */
@@ -49,7 +49,8 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
       async outlookEmails(since, limit, until = Infinity) {
         calls.push("outlookEmails");
         if (failing.outlook) throw new SourceError("outlook", failing.outlook, several.has("outlook"));
-        return outlookInbox.filter((email) => email.at >= since && email.at <= until).sort((a, b) => b.at - a.at).slice(0, limit);
+        const found = outlookInbox.filter((email) => email.at >= since && email.at <= until).sort((a, b) => b.at - a.at), size = Math.min(limit, options.outlookFits ?? limit);
+        return { emails: found.slice(0, size), more: found.length > size };
       },
       async message() { return null; },
       async thread() { return []; },
@@ -319,6 +320,15 @@ describe("a routine's checks", () => {
     s.checks.commit(result.run!.key);
     s.advance(15 * MINUTE);
     expect((await s.checks.check(s.routine(), { manual: true })).run).toBeUndefined();
+  });
+
+  it("does not go past Outlook mail that did not fit in the answer", async () => {
+    const s = setup({ connected: { outlook: true }, outlookFits: 10 });
+    for (let i = 1; i <= 15; i += 1) s.outlookMail(`o${i}`, i);
+    const oldest = s.outlookInbox.at(-1)!.at;
+    const { run: first } = await s.checks.check(s.routine({ checks: ["mail"] }), { manual: false });
+    s.checks.commit(first!.key);
+    expect([s.reports.at(-1)!.waiting, JSON.parse(readFileSync(s.file, "utf8")).routines.watch.mailCursor < oldest]).toEqual([true, true]);
   });
 
   it("reads both Gmail and Outlook when both are connected, and keeps the cursor back if one fails", async () => {

@@ -35,7 +35,7 @@ function load(alone = false): void {
     const found = inbox.filter((one) => one.at >= since && one.at <= until).sort((a, b) => b.at - a.at).map((one): EmailHeader => ({ id: one.id, threadId: one.threadId, at: one.at, from: one.from, subject: one.subject, preview: "", ...(app === "outlook" ? { app } : {}) }));
     return { emails: found.slice(0, limit), more: found.length > limit };
   }
-  const reads = { session: () => ({ address: async () => ME, emails, outlookEmails: async (...range: [number, number, number?]) => (await emails(...range)).emails }) } as unknown as ConnectedReads;
+  const reads = { session: () => ({ address: async () => ME, emails, outlookEmails: emails }) } as unknown as ConnectedReads;
   checks = createRoutineChecks({
     dataDir: w.dir, reads, mayRead: () => true, fenced: () => true, timeZone: () => w.zone, runs: () => [], dismissedFrom: () => [],
     look: async () => ({ apps: { [app]: true }, accounts: () => ({ [app]: { active: ["ca_1"], listed: ["ca_1"] } }) }),
