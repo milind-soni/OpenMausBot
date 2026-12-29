@@ -86,15 +86,15 @@ export const APP_ON_CHAT_VARIABLES: ReadonlyArray<readonly [string, string]> = [
 /** Midnight and Daylight, the skins a dark and a light system get, as the renderer's styles.css defines them. */
 export const STOCK_SKIN_TOKENS = {
   dark: {
-    "--color-app": "#121212", "--color-composer": "#1f1f1f", "--color-inset": "#1b1b1b",
+    "--color-app": "#171717", "--color-composer": "#1f1f1f", "--color-inset": "#1b1b1b",
     "--color-ink": "#f5f5f5", "--color-ink-secondary": "#f5f5f5a8", "--color-ink-tertiary": "#f5f5f591",
     "--color-accent": "#1084fe", "--color-accent-border": "#459ffe", "--color-accent-text": "#7fc0ff", "--color-focus": "#459ffe",
     "--color-success": "#38d591", "--color-danger": "#ff5667", "--color-warning": "#ff9800",
     "--font-sans": "\"Geist Variable\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif",
   },
   light: {
-    "--color-app": "#fcfcfc", "--color-composer": "#ffffff", "--color-inset": "#e9e9e9",
-    "--color-ink": "#1c1c1c", "--color-ink-secondary": "#1c1c1cad", "--color-ink-tertiary": "#1c1c1ca6",
+    "--color-app": "#ffffff", "--color-composer": "#ffffff", "--color-inset": "#e6e5e1",
+    "--color-ink": "#0b0b0c", "--color-ink-secondary": "#0b0b0ca3", "--color-ink-tertiary": "#0b0b0c99",
     "--color-accent": "#126fd4", "--color-accent-border": "#1680f3", "--color-accent-text": "#0b69cc", "--color-focus": "#0b6dd3",
     "--color-success": "#007a44", "--color-danger": "#cd2834", "--color-warning": "#9c5b00",
     "--font-sans": "\"Geist Variable\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif",

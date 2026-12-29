@@ -37,8 +37,14 @@ it("costs no more per turn with the switch on than off, for every profile", () =
   for (const profile of PROFILES) expect(bytes({ ...profile, inlinePages: true }), JSON.stringify(profile)).toBeLessThanOrEqual(bytes(profile));
 });
 
-it("reads the switch from the harness and holds every call to the schema that has check and frameless", () => {
+it("reads the switch from the harness, and holds a call to the schema its bot was shown", () => {
   expect(catalogProfileFromEnv({ OMB_INLINE_PAGES: "1" }).inlinePages).toBe(true);
   expect(catalogProfileFromEnv({}).inlinePages).toBe(false);
-  expect(Object.keys((fullInputSchema("show_html") as { properties: object }).properties)).toEqual(expect.arrayContaining(["check", "width", "check_id", "html", "frameless"]));
+  for (const inlinePages of [true, false]) {
+    expect(fullInputSchema("show_html", inlinePages)).toEqual(showHtml({ inlinePages }).inputSchema);
+  }
+});
+
+it("tells a bot the size each kind of page may have", () => {
+  for (const inlinePages of [true, false]) expect(showHtml({ inlinePages }).description).toContain("html or jsx at most 256 KB, a folder's index.html 2 MB.");
 });

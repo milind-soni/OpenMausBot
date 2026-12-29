@@ -1,16 +1,11 @@
-// The headless Chrome a bot's page is checked in (show_html `check: true`), and nothing else: pages in the reply are
-// measured by the reader's own frame, never here. A bot's page is untrusted, so the check draws it the way the reply
-// does and no wider:
+// The headless Chrome a bot's page is checked in. Security: a bot's page is untrusted, so the check draws it the way the
+// reply does and no wider:
 // - every connection goes through an egress gate of its own that reaches public addresses on 80 and 443 only, never
 //   this computer, its network, link-local or a cloud metadata service;
 // - the page sits in a sandboxed frame (`allow-scripts`, an opaque origin, no top navigation), and every document load
 //   but data: is refused, so it cannot open a page of this computer's or a file;
 // - each check gets a browser context of its own, gone after it;
-// - Chrome is found off the request path, started under the bots' memory group where there is one, registered with the
-//   bots' browsers' process registry (so a crash's leftover is swept), and closed at shutdown. A check's deadline runs
-//   from when it is asked for, its wait in the queue included; at the deadline Chrome is closed. The queue is short.
-// Chrome stays warm for PAGE_CHROME_IDLE_MS between checks, except on a computer with 2 GB or less, where it closes after
-// each.
+// - Chrome runs in the bots' memory group where there is one, and is closed at a check's deadline.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -192,6 +187,12 @@ export function createPageChrome(options: PageChromeOptions): PageChrome {
   const launch = options.launch ?? launchChrome;
   const gateFor = options.gate ?? openCheckGate;
   const registry = new ProcessRegistry(browserRoot(options.dataDir));
+  /** Chromes on their way out; close() waits for each to be gone, with its gate and its profile. */
+  const leaving = new Set<Promise<void>>();
+  const awaited = (gone: Promise<void>): Promise<void> => {
+    leaving.add(gone);
+    return gone.finally(() => leaving.delete(gone));
+  };
   /** The Chrome found, kept until `until`: for good once found, NOT_FOUND_TTL_MS when none was. */
   let executable: { until: number; path: Promise<string | null> } | null = null;
   const queue: Job[] = [];
@@ -256,7 +257,7 @@ export function createPageChrome(options: PageChromeOptions): PageChrome {
           release();
         })();
         // A Chrome that dies on its own is started again by the next draw.
-        connection.onClose(() => { if (running === started) running = null; void close(); });
+        connection.onClose(() => { if (running === started) running = null; void awaited(close()); });
         failures = 0;
         return Object.assign(box, { connection, close });
       } catch (error) {
@@ -279,7 +280,7 @@ export function createPageChrome(options: PageChromeOptions): PageChrome {
     running = null;
     if (idle) clearTimeout(idle);
     idle = undefined;
-    if (was) await was.then((chrome) => chrome.close(), () => {});
+    if (was) await awaited(was.then((chrome) => chrome.close(), () => {}));
   };
 
   const armIdle = () => {
@@ -392,6 +393,7 @@ export function createPageChrome(options: PageChromeOptions): PageChrome {
       closed = true;
       for (const job of queue.splice(0)) job.drop(new Error("page checks have stopped"));
       await stop();
+      await Promise.all(leaving);
     },
   };
 }

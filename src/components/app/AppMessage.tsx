@@ -20,14 +20,13 @@ import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useSaveAsApp } from "./SaveAsApp";
+import { PAGE_IN_REPLY_MAX_HEIGHT } from "../../../shared/app-frame/page-rules";
 import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
 
 const WIDTH = "max-w-[760px]";
 const CARD_WIDTH = "max-w-[560px]";
 const CARD_TITLE = "truncate px-5 pt-5 text-[17px] font-semibold leading-6 text-ink";
 const CARD_TITLE_HEIGHT = 44;
-/** A page in the reply grows to its own height; this only stops one that grows with its frame. */
-const FIT_MAX_HEIGHT = 20_000;
 /** The height a page in the reply loads at, unseen, when the bot gave none: it is shown once its frame says its own. */
 const FIT_START_HEIGHT = 160;
 /** How long a loaded page that has not said its size is waited for before it goes in at FIT_START_HEIGHT. */
@@ -361,7 +360,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       {...(compact ? { onHeading } : {})}
       onProblem={setProblem}
       onTeardownRequested={onTeardownRequested}
-      {...(page ? { maxHeight: fit ? FIT_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
+      {...(page ? { maxHeight: fit ? PAGE_IN_REPLY_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
       {...(fit ? { fit: true } : {})}
       {...(canCite ? { onSelection: setSelection } : {})}
       {...onDraft}

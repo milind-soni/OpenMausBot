@@ -1,3 +1,6 @@
+/** The tallest a page's frame grows in the reply; a taller page scrolls inside it. */
+export const PAGE_IN_REPLY_MAX_HEIGHT = 20_000;
+
 // What a page in the reply may not do. Its frame grows to the page's height, so a height that follows the frame
 // (100vh, 50dvh, 1vmax) makes it grow again and again; the page is refused instead of shown.
 

@@ -6,7 +6,7 @@ import { FILE_MAX_BYTES, limitMegabytes } from "../../shared/upload-limits.ts";
 import { agentToolAnnotations } from "../agent-tool-policy.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { CHAT_CARD_TOOL_DEFINITIONS } from "./agents-chat-card-tools.ts";
-import { inlinePageTool, SHOW_HTML_FULL_SCHEMA } from "./agents-app-tools.ts";
+import { inlinePageTool } from "./agents-app-tools.ts";
 import { DEVS_TOOL_DEFINITIONS } from "./agents-devs-tools.ts";
 import { HELPER_TOOL_DEFINITIONS } from "./agents-helper-tools.ts";
 import { WHAT_CHANGED_TOOL_DEFINITION } from "./agents-what-changed-tool.ts";
@@ -943,11 +943,13 @@ export function availableTools(profile: CatalogProfile) {
   return placed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
 }
 
-const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...MAUSBOT_TOOL_DEFINITIONS, { name: "show_html", inputSchema: SHOW_HTML_FULL_SCHEMA }].map((tool) => [tool.name, tool.inputSchema]));
+const FULL_TOOLS = new Map([...TOOL_DEFINITIONS, ...MAUSBOT_TOOL_DEFINITIONS].map((tool) => [tool.name, tool]));
 
-/** A tool's input schema as the catalog writes it, before tools/list leaves anything out: what every call is held to. */
-export function fullInputSchema(name: string): unknown {
-  return FULL_INPUT_SCHEMAS.get(name);
+/** A tool's input schema as the catalog writes it, before tools/list leaves anything out: what every call is held to.
+ * `inlinePages`: the profile's, which gives show_html another input. */
+export function fullInputSchema(name: string, inlinePages = false): unknown {
+  const tool = FULL_TOOLS.get(name);
+  return tool && (inlinePages ? inlinePageTool(tool) : tool).inputSchema;
 }
 
 function catalogTools(profile: CatalogProfile) {

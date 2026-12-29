@@ -6,13 +6,13 @@
 // a different entry. Kept in memory and in this browser's storage (per viewer, best effort: storage may be missing or
 // refuse, and then only memory holds them). Cleared with the rest of the rows' memory at sign-out.
 import { readColorScheme } from "@/lib/color-scheme";
+import { PAGE_IN_REPLY_MAX_HEIGHT } from "../../../shared/app-frame/page-rules";
 
 const STORAGE_KEY = "omb.fitHeights.v1";
 /** Entries kept, the least recently used dropped first. */
 export const FIT_HEIGHTS_KEPT = 400;
 /** Writes to storage wait this long after the last change, so a page that reports often costs one write. */
 const SAVE_DELAY_MS = 500;
-const MAX_HEIGHT = 20_000;
 
 export interface FitLook {
   /** The skin and light or dark, e.g. "stock:dark". */
@@ -58,7 +58,7 @@ export function createFitHeights(options: { storage?: () => Store | null; kept?:
       const parsed = raw ? JSON.parse(raw) as unknown : null;
       if (Array.isArray(parsed)) {
         for (const pair of parsed.slice(-kept)) {
-          if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "number" && pair[1] > 0 && pair[1] <= MAX_HEIGHT) entries.set(pair[0], pair[1]);
+          if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "number" && pair[1] > 0 && pair[1] <= PAGE_IN_REPLY_MAX_HEIGHT) entries.set(pair[0], pair[1]);
         }
       }
     } catch {}
@@ -80,7 +80,7 @@ export function createFitHeights(options: { storage?: () => Store | null; kept?:
       return height;
     },
     set(key, height) {
-      if (!(height > 0) || height > MAX_HEIGHT) return;
+      if (!(height > 0) || height > PAGE_IN_REPLY_MAX_HEIGHT) return;
       const map = load();
       if (map.get(key) === height) return;
       map.delete(key);

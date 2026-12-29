@@ -20,8 +20,8 @@ export interface AgentsConversation {
   /** Only bots or automation drive it (`botDrivenConversation`): no turn in it is a person's own message to pick a computer for. */
   botDriven?: boolean;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
-   * the plan's included app hosting reaches this server; `teammateSkills`: the server's setting, "off" leaving the
-   * Chief's teammates action out. */
+   * the plan's included app hosting reaches this server; `inlinePages`: a new page sits in this conversation's reply;
+   * `teammateSkills`: the server's setting, "off" leaving the Chief's teammates action out. */
   host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; videoGeneration?: boolean; hindsight?: boolean; callPhone?: boolean; meetings?: boolean; appHosting?: boolean; inlinePages?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode };
 }
 
