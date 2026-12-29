@@ -81,7 +81,7 @@ function withBearer(input: Parameters<typeof fetch>[0], init: RequestInit | unde
   return headers;
 }
 
-async function whole(chunks: AsyncIterable<Uint8Array>): Promise<Buffer> {
+async function whole(chunks: AsyncIterable<Uint8Array>): Promise<Buffer<ArrayBuffer>> {
   const all: Uint8Array[] = [];
   for await (const chunk of chunks) all.push(chunk);
   return Buffer.concat(all);
