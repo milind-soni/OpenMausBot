@@ -18,7 +18,7 @@ import type { WebhookRequestCardData } from "./webhook-request.ts"; import type 
 import type { AppEventAttempt, AppTrigger, AppTriggerRequestCardData, AppTriggerService } from "./app-triggers.ts";
 import type { ProfileRequestCardData } from "./profile-request.ts";
 import type { ServerTextLine, ServerTextParams } from "./server-text.ts";
-import type { WireTool } from "./wire-tool.ts";
+import type { WireTool } from "./wire-tool.ts"; import type { ModelSwitchFields } from "./model-switch.ts";
 import type { ModelRequestCardData } from "./model-request.ts";
 import type { ConnectorCardData } from "./connector-card.ts"; import type { McpChangeRequest } from "./mcp-request.ts"; import type { AppSettingCardField, WindowPrefFrame } from "./app-settings.ts"; import type { EmailDraftField } from "./email-draft.ts"; import type { DraftBlockField } from "./draft-block.ts"; import type { MeetingBlockersField } from "./meeting-blockers.ts";
 import type { SkillRequestCardData } from "./skill-request.ts"; import type { OutsideWriteCardField } from "./outside-write.ts";
@@ -55,9 +55,10 @@ export function isEffortLevel(value: unknown): value is EffortLevel {
   return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-/** An engine and one of its models. `instanceId` is the routing key. */
-export interface RanOn { instanceId: string; model: string }
-export interface ModelSelection extends RanOn {
+/** instanceId is the routing key. */
+export interface ModelSelection {
+  instanceId: string;
+  model: string;
   /** Optional: no effort means no flag, and the CLI keeps its own default. */
   effort?: EffortLevel;
   /** Explicit model-specific variant. Omitted leaves the native session alone. */
@@ -449,7 +450,7 @@ export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological orde
 export type MessageOrigin = "client" | "bot" | "routine" | "integration" | "api" | "unknown";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField, ModelSwitchFields {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -503,10 +504,6 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   goalRun?: GroupGoalRunCardData;
   /** call rows (kind "call"): the finished Live call this row records. */
   call?: LiveCallRecord;
-  /** A bot's reply in its own thread: what the finished turn ran on. Absent on a quick reply (`quickModel`). */
-  ranOn?: RanOn;
-  /** On a reply whose model is not the previous reply's: both of them. The change starts at the message this reply answers. */
-  modelSwitch?: { from: RanOn; to: RanOn };
   /** activity messages: tool name + outcome. */
   tool?: WireTool & {
     clipped?: boolean;
