@@ -239,7 +239,7 @@ function openChild(botId: string, target: VpsTarget): Child {
     });
   const end = () => {
     stop();
-    proc.stdin.end();
+    proc.stdin?.end();
     setTimeout(() => proc.kill("SIGKILL"), CHILD_END_MS).unref();
   };
   const self: Child = { proc, ready, rpc, end, sshAlias: target.sshAlias, container: target.container };

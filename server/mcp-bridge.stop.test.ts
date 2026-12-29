@@ -95,7 +95,7 @@ async function connected(options: { stopsCalls?: boolean; queues?: boolean; resp
 import { existsSync } from "node:fs";
 const start = globalThis.setTimeout, clock = Date.now;
 Date.now = () => clock() + (existsSync(${JSON.stringify(later)}) ? ${CONTROL_ACT_WITHIN_MS + 1} : 0);
-globalThis.setTimeout = (run, ms, ...rest) => start(run, ms === ${WATCH_EVERY_MS} ? 20 : ms, ...rest);
+globalThis.setTimeout = (run, ms, ...rest) => start(run, ms === ${WATCH_EVERY_MS} && run.name === "look" ? 20 : ms, ...rest);
 const { runMcpBridge } = await import(${JSON.stringify(pathToFileURL(resolve("server/mcp-bridge.ts")).href)});
 const pair = { url: ${JSON.stringify(url)}, token: "fixture" };
 runMcpBridge({ command: process.execPath, args: ${JSON.stringify([driver, log, free, ...(queues ? ["queues"] : [])])}, label: "fake", gate: pair, journal: pair, ${stopsCalls ? "stopsCalls: true," : ""} ${respawn} });

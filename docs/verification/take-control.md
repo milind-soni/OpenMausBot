@@ -66,11 +66,13 @@ the Local VM, create its VM from the panel and send it a message so it works.
    handed this computer back” and its next call goes through.
 4. Take control again and close the panel, then again and close the page: the
    bot's next call goes through within a second each time.
-
-5. Ask the bot to type a long text with a pause after each letter into an editor
-   in the VM. While it types, press **Take control**: within about a second no
-   more letters come. Hand back, ask again and press **Stop** while it types: the
-   same, and nothing of it goes on after the next message.
+5. Open a text editor in the VM. Point `FAKE_CLAUDE_TOOL_CALLS_FILE` in the fake
+   engine's `environment` at a file with one long typing call:
+   `[{"server":"computer","name":"type_text","input":{"text":"aaaa…","delay_ms":100,"delivery_mode":"foreground"}}]`
+   with 300 letters in `text`. Send the bot a message. While it types, press
+   **Take control**: within about a second no more letters come. Hand back, send
+   another message and press **Stop** while it types: the same, and nothing of it
+   goes on after the next message.
 
 Remove the bot's VM container afterwards. This does not drive the packaged
 Electron window or a provider-hosted cloud desktop.
