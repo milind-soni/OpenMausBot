@@ -90,6 +90,31 @@ describe("a collection of skills in one listing and one download", () => {
     expect(pack).toEqual([]);
   });
 
+  it("leaves the long way every request it is allowed", async () => {
+    const full = (folder: string) => Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`${folder}/${String(i).padStart(3, "0")}/x.md`, "x"]));
+    const { result, api } = await imported("a/b", { ...full("a"), ...full("b"), ...full("c"), ...full("d"), "d/012/SKILL.md": SKILL("last") }, { truncated: true });
+    expect(result).toMatchObject({ skills: [{ source: "github.com/a/b/d/012" }] });
+    expect(api).toHaveLength(321);
+  });
+
+  it.each([
+    ["the pack", "codeload.github.com"],
+    ["a file the pack left out", "raw.githubusercontent.com"],
+  ])("brings nothing in when it is cancelled as %s ends", async (_name, host) => {
+    const cancel = new AbortController();
+    const github = fakeGitHub({ "a/b": collection(12, 3) }, { pack: (entries) => new Response(packed(entries.filter(({ path }) => !path.endsWith("skill-1/ref-0.md")))) });
+    const fetcher = (async (input, init) => {
+      const response = await github.fetch(input, init);
+      if (new URL(String(input)).hostname !== host) return response;
+      const body = new Uint8Array(await response.arrayBuffer());
+      return new Response(new ReadableStream({
+        start: (controller) => controller.enqueue(body),
+        pull: (controller) => { cancel.abort(new Error("cancelled")); controller.close(); },
+      }, { highWaterMark: 0 }));
+    }) as typeof fetch;
+    expect(await fetchSkillFromSource("a/b", fetcher, cancel.signal, async () => ({ token: null }))).toEqual({ error: "cancelled" });
+  });
+
   it.each([
     ["few files", collection(5, 2)],
     ["much else in the repository", { ...collection(10, 3), "media/film.mp4": Buffer.alloc(3 * 1_048_576) }],

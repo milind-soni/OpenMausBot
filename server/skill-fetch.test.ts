@@ -423,7 +423,9 @@ describe("skill import budget", () => {
     }) as typeof fetch;
     const result = await fetchSkillFromSource("a/b", fetcher);
     expect(result).toEqual({ error: expect.stringContaining("request limit") });
-    expect(fetcher).toHaveBeenCalledTimes(320);
+    const wholeListings = vi.mocked(fetcher).mock.calls.filter(([input]) => String(input).includes("/git/trees/"));
+    expect(wholeListings).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(320 + wholeListings.length);
   });
 
   it("stops reading an oversized file before buffering the whole download", async () => {

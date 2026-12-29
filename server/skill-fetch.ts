@@ -15,7 +15,8 @@ const LISTING_MAX_BYTES = 1_048_576;
 // A full collection takes a listing and a tree per skill, with room left to walk one full folder of other files first.
 const IMPORT_LIMITS = { apiRequests: 320, downloads: 1_000, bytes: 64 * 1_048_576, ms: 120_000 };
 const PARALLEL_DOWNLOADS = 4;
-/** One request in place of many. One that fails, is too big or takes too long is left, and the many are made as if it never was. */
+/** One request in place of many. One that fails, is too big or takes too long is left, and the many are made as if it never was,
+ * so it takes nothing from their limit. */
 interface Shortcut {
   bytes: number;
   /** For an answer to begin: a blocked host costs no more than this. */
@@ -123,9 +124,9 @@ function boundedImportFetch(
     bytes += more;
     if (bytes > IMPORT_LIMITS.bytes) throw new ImportBudgetError(TOO_MANY_BYTES);
   };
-  const send = async (input: Parameters<typeof fetch>[0], init: RequestInit | undefined, until: AbortSignal): Promise<Response> => {
+  const send = async (input: Parameters<typeof fetch>[0], init: RequestInit | undefined, until: AbortSignal, counted = true): Promise<Response> => {
     const api = isGitHubApiRequest(input);
-    if (api && ++apiRequests > IMPORT_LIMITS.apiRequests) throw new ImportBudgetError(TOO_MANY_REQUESTS);
+    if (api && counted && ++apiRequests > IMPORT_LIMITS.apiRequests) throw new ImportBudgetError(TOO_MANY_REQUESTS);
     until.throwIfAborted();
     const sent: RequestInit = { ...init, signal: until };
     let carried: SkillImportSignIn["refused"];
@@ -188,10 +189,12 @@ function boundedImportFetch(
     const silent = new AbortController();
     const waiting = setTimeout(() => silent.abort(), limit.answerMs);
     try {
-      const response = await send(url, init, AbortSignal.any([signal, silent.signal, AbortSignal.timeout(limit.ms)]));
+      const response = await send(url, init, AbortSignal.any([signal, silent.signal, AbortSignal.timeout(limit.ms)]), false);
       clearTimeout(waiting);
       if (!response.ok || !response.body) return null;
-      return await use(chunksOf(response.body, (_chunk, size) => { if (size > limit.bytes) throw new ImportLimitError(TOO_MANY_BYTES); }));
+      const made = await use(chunksOf(response.body, (_chunk, size) => { if (size > limit.bytes) throw new ImportLimitError(TOO_MANY_BYTES); }));
+      signal.throwIfAborted();
+      return made;
     } catch {
       signal.throwIfAborted();
       return null;
@@ -200,6 +203,7 @@ function boundedImportFetch(
     }
   };
   const countPacked = (size: number) => {
+    signal.throwIfAborted();
     countDownload();
     countBytes(size);
   };
