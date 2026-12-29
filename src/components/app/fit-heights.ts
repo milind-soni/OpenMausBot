@@ -2,8 +2,8 @@
 // drawn again: after a reload, when the pool lends its frame back, on scrolling back to it. Nothing is measured anywhere
 // else: a page nobody has seen here yet loads unseen and goes in once its frame says its size.
 //
-// A height holds for one page document at one width, in one skin and theme, at one text size; any of those changing is
-// a different entry. Kept in memory and in this browser's storage (per viewer, best effort: storage may be missing or
+// A height holds for one page document at one width, in one skin, theme and font, at one text size; any of those changing
+// is a different entry. Kept in memory and in this browser's storage (per viewer, best effort: storage may be missing or
 // refuse, and then only memory holds them). Cleared with the rest of the rows' memory at sign-out.
 import { readColorScheme } from "@/lib/color-scheme";
 import { PAGE_IN_REPLY_MAX_HEIGHT } from "../../../shared/app-frame/page-rules";
@@ -15,7 +15,7 @@ export const FIT_HEIGHTS_KEPT = 400;
 const SAVE_DELAY_MS = 500;
 
 export interface FitLook {
-  /** The skin and light or dark, e.g. "stock:dark". */
+  /** The skin, light or dark, the theme worn over the skin and the font a page is given, e.g. "stock:dark::Inter". */
   theme: string;
   /** The root font size in px. */
   fontPx: number;
@@ -28,11 +28,13 @@ export function fitHeightKey(doc: string, width: number, look: FitLook): string 
 /** The look the reply is drawn in now, read off the document root. */
 export function currentFitLook(root: HTMLElement | null = typeof document === "undefined" ? null : document.documentElement): FitLook {
   if (!root) return { theme: "", fontPx: 16 };
-  const skin = root.getAttribute("data-skin") ?? "";
-  const theme = readColorScheme(root);
-  let fontPx = 16;
-  try { fontPx = parseFloat(getComputedStyle(root).fontSize) || 16; } catch {}
-  return { theme: `${skin}:${theme}`, fontPx };
+  let fontPx = 16, font = "";
+  try {
+    const style = getComputedStyle(root);
+    fontPx = parseFloat(style.fontSize) || 16;
+    font = style.getPropertyValue("--font-sans").split(",")[0]!.trim();
+  } catch {}
+  return { theme: [root.getAttribute("data-skin") ?? "", readColorScheme(root), root.getAttribute("data-theme") ?? "", font].join(":"), fontPx };
 }
 
 type Store = Pick<Storage, "getItem" | "setItem">;

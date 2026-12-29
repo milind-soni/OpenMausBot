@@ -180,8 +180,13 @@ export function useAppPoolSlot(args: {
       wasNear = visible;
     }, scroller ? { root: scroller, rootMargin: `${margin}px 0px` } : { rootMargin: `${APP_POOL_LIMITS.marginPx}px 0px` });
     near.observe(element);
-    // A row drawn ahead but not yet in view is the first the pool gives up, before any the person can see.
-    const view = scroller ? new IntersectionObserver((entries) => seen(entries.some((entry) => entry.isIntersecting)), { root: scroller }) : null;
+    // A row drawn ahead but not yet in view is the first the pool gives up, before any the person can see; one it gave up
+    // asks again on its way into view, since it never left the margin.
+    const view = scroller ? new IntersectionObserver((entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      seen(visible);
+      if (visible && auto) open();
+    }, { root: scroller }) : null;
     view?.observe(element);
     return () => { near.disconnect(); view?.disconnect(); };
   }, [pool, key, target, auto, open, margin]);

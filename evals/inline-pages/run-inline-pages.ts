@@ -4,33 +4,18 @@
 //     node --experimental-strip-types evals/inline-pages/run-inline-pages.ts [--only funnel-diagram,lookup] [--off]
 //
 // Each case is one real model turn on your account: never in CI, closed unless OMB_EVAL_LIVE=1. --off runs the same cases
-// with features.inlinePages off, to compare. Everything else is a temporary data folder.
+// with features.inlinePages off, to compare. A turn still running at its deadline fails, and the run stops there so the
+// next case never shares the bot with it. Everything else is a temporary data folder.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadLiveInstance } from "../live/run-live.ts";
 import { spawnLiveServer } from "../live/live-server.ts";
+import { scorePage, type PageCase, type PageScore, type ToolStep } from "./score.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-interface PageCase { id: string; page: boolean; text: string; why: string; /** A widget node the answer must hold instead, such as "Chart". */ widget?: string }
-interface Row { id: string; page: boolean; shown: boolean; fit: boolean; checked: boolean; pass: boolean; calls: string[] }
-
-/** Whether a widget tree holds a node of this type anywhere. */
-function holds(node: unknown, type: string): boolean {
-  if (Array.isArray(node)) return node.some((child) => holds(child, type));
-  if (!node || typeof node !== "object") return false;
-  return (node as { type?: unknown }).type === type || Object.values(node).some((value) => holds(value, type));
-}
-
-/** A use passes when the bot checked its page and then showed it in the reply; a near miss passes with no page, and
- * with the widget it names when it names one (a chart case passes on a chart, never on a table or words). */
-export function scorePage(item: PageCase, calls: string[], inputs: string[], appRows: Array<{ fit?: boolean }>, widgets: unknown[] = []): Omit<Row, "id" | "page" | "calls"> {
-  const shown = appRows.length > 0;
-  const fit = appRows.some((app) => app.fit === true);
-  const checked = inputs.some((input) => /"?check"?\s*[:=]\s*true/.test(input)) || calls.filter((name) => name === "show_html").length > appRows.length;
-  return { shown, fit, checked, pass: item.page ? shown && checked : !shown && (!item.widget || holds(widgets, item.widget)) };
-}
+interface Row { id: string; page: boolean; score: PageScore; calls: string[] }
 
 async function main(): Promise<void> {
   if (process.env.OMB_EVAL_LIVE !== "1") {
@@ -60,16 +45,18 @@ async function main(): Promise<void> {
       let messages: any[] = [], done = false;
       while (Date.now() < deadline && !done) {
         await new Promise((resolve) => setTimeout(resolve, 1_500));
-        messages = (await call("GET", `/api/threads/${task.threadId}/messages`)).messages ?? [];
         const state = (await call("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id);
+        messages = (await call("GET", `/api/threads/${task.threadId}/messages`)).messages ?? [];
         done = !state?.busy && messages.some((message) => message.role === "bot" && message.kind !== "activity" && message.kind !== "user");
       }
-      const activity = messages.filter((message) => message.kind === "activity" && message.tool?.name);
-      const calls = activity.map((message) => String(message.tool.name));
-      const inputs = activity.map((message) => String(message.tool.input ?? ""));
-      const apps = messages.filter((message) => message.kind === "app" && message.app?.source === "html").map((message) => message.app);
+      const steps: ToolStep[] = messages.filter((message) => message.kind === "activity" && message.tool?.name).map((message) => message.tool);
+      const pages = messages.filter((message) => message.kind === "app" && message.app?.source === "html").map((message) => message.app);
       const widgets = messages.filter((message) => message.kind === "widget").map((message) => message.widget?.root);
-      rows.push({ id: item.id, page: item.page, calls, ...scorePage(item, calls, inputs, apps, widgets) });
+      rows.push({ id: item.id, page: item.page, calls: steps.map((step) => step.name), score: scorePage(item, { finished: done, steps, pages, widgets }) });
+      if (!done) {
+        console.log(`${item.id}: still running after 4 minutes; the cases after it did not run.`);
+        break;
+      }
     }
   } finally {
     await session.close();
@@ -78,9 +65,10 @@ async function main(): Promise<void> {
   console.log("| case | should show a page | shown | in the reply | checked first | pass | tools |");
   console.log("|---|---|---|---|---|---|---|");
   for (const row of rows) {
-    console.log(`| ${row.id} | ${row.page ? "yes" : "no"} | ${row.shown ? "yes" : "no"} | ${row.fit ? "yes" : "no"} | ${row.checked ? "yes" : "no"} | ${row.pass ? "PASS" : "FAIL"} | ${row.calls.join(", ")} |`);
+    const { shown, fit, checked, pass } = row.score;
+    console.log(`| ${row.id} | ${row.page ? "yes" : "no"} | ${shown ? "yes" : "no"} | ${fit ? "yes" : "no"} | ${checked ? "yes" : "no"} | ${pass ? "PASS" : "FAIL"} | ${row.calls.join(", ")} |`);
   }
-  console.log(`${rows.filter((row) => row.pass).length}/${rows.length} passed`);
+  console.log(`${rows.filter((row) => row.score.pass).length}/${rows.length} passed`);
 }
 
 await main();

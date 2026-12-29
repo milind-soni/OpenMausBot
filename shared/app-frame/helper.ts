@@ -251,19 +251,23 @@ const helperSource = (room: boolean) => `(function () {
     document.addEventListener("DOMContentLoaded", report);
     report();
   };
-  // Escape and a click on the page itself, for the host: it cannot hear keys or clicks inside the frame.
+  // Escape and a click on the page itself, for the host: it cannot hear keys or clicks inside the frame. Said once every
+  // handler of the page's has had the event, also one added after this: what the page takes for itself is not the host's.
   var watchKeysAndClicks = function () {
+    var notifyUnlessTaken = function (event, method) {
+      setTimeout(function () { if (!event.defaultPrevented) notify(method, {}); }, 0);
+    };
     window.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && !event.defaultPrevented) notify("${APP_ESCAPE_METHOD}", {});
+      if (event.key === "Escape") notifyUnlessTaken(event, "${APP_ESCAPE_METHOD}");
     });
     window.addEventListener("click", function (event) {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       var target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
       if (!target || (target.closest && target.closest(${JSON.stringify(PAGE_CONTROLS)}))) return;
-      if (getComputedStyle(target).cursor === "pointer") return;
+      if (window.getComputedStyle(target).cursor === "pointer") return;
       var selection = document.getSelection && document.getSelection();
       if (selection && !selection.isCollapsed) return;
-      notify("${APP_OPEN_METHOD}", {});
+      notifyUnlessTaken(event, "${APP_OPEN_METHOD}");
     });
   };
   // Whether the page opens with a heading, looked at again whenever the page changes: a page that draws itself from a

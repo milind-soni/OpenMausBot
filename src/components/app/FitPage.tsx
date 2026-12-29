@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "@/lib/cn";
+import { rowGrown } from "@/lib/row-growth";
 
 /** The row's width, read before the first paint and followed after, so a page this browser has seen opens at its height. */
 export function useRowWidth(row: RefObject<HTMLElement | null>, on: boolean): number | null {
@@ -16,9 +17,6 @@ export function useRowWidth(row: RefObject<HTMLElement | null>, on: boolean): nu
   return width;
 }
 
-/** The transcript's scroller around a row. */
-const scrollerOf = (el: HTMLElement | null): HTMLElement | null => el?.closest<HTMLElement>(".glass-scroller") ?? null;
-
 /** Room beside the reply column for the open button, so it never covers the page. */
 const GUTTER_PX = 52;
 
@@ -26,7 +24,7 @@ const GUTTER_PX = 52;
 export function useFitGutter(row: RefObject<HTMLElement | null>, on: boolean): boolean {
   const [room, setRoom] = useState(false);
   useLayoutEffect(() => {
-    const el = row.current, scroller = scrollerOf(el);
+    const el = row.current, scroller = el?.closest<HTMLElement>(".glass-scroller");
     if (!on || !el || !scroller) return;
     const check = () => {
       const box = el.getBoundingClientRect(), outer = scroller.getBoundingClientRect();
@@ -42,24 +40,15 @@ export function useFitGutter(row: RefObject<HTMLElement | null>, on: boolean): b
   return room;
 }
 
-/** A row whose height changes while it sits wholly above what the person is reading moves the transcript by as much, so
- * the reading place stays put (the scroller turns the browser's own anchoring off). A following transcript is left to
- * bottom-follow. `height` is null until the row's size is settled (its width read), and nothing is held until then. */
+/** Tells the transcript each time the row's height changes, so a row above the reader does not move what they read.
+ * `height` is null until the row's size is settled (its width read): its first size is not a change. */
 export function useHoldReadingPlace(row: RefObject<HTMLElement | null>, height: number | null): void {
   const last = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (height === null) return;
     const was = last.current;
     last.current = height;
-    const el = row.current, scroller = scrollerOf(el);
-    if (was === null || was === height || !el || !scroller) return;
-    const box = el.getBoundingClientRect(), outer = scroller.getBoundingClientRect();
-    const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2 + Math.max(0, height - was);
-    // Where the row ended before it changed: only a row that was wholly above the view moves what is read. (Read after
-    // the change, a row that grew into the view would look like one the person is reading.)
-    const endedAt = box.bottom - (height - was);
-    if (atEnd || endedAt > outer.top + 1) return;
-    scroller.scrollTop += height - was;
+    if (row.current && was !== null && was !== height) rowGrown(row.current, height - was);
   }, [row, height]);
 }
 
@@ -87,12 +76,11 @@ export function FitSkeleton() {
 /** The page's frame fades in as it goes in, once; opacity only, so the fade costs no layout. */
 export const FIT_FRAME = "transition-opacity duration-75 ease-out motion-reduce:transition-none";
 
-/** The open button: in the gutter beside the page when there is room; else over its corner, shown to the keyboard, and
- * always on a touch screen (a tap on a chart that is all canvas is the chart's, so the page cannot be the way in). 36 px
- * to touch. */
+/** The open button: in the gutter beside the page when there is room, else over its corner. A click on a chart that is
+ * all canvas is the chart's own, so the page itself cannot be the only way in. */
 export function fitOpenClass(gutter: boolean): string {
   return cn(
-    "absolute top-0 inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-secondary transition-opacity duration-150 hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
-    gutter ? "-end-11 opacity-0 group-hover/fit:opacity-100 pointer-coarse:opacity-100" : "end-1 top-1 bg-composer/90 opacity-0 pointer-events-none focus-visible:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto",
+    "absolute top-0 inline-flex size-9 touch:size-11 items-center justify-center rounded-lg text-ink-secondary opacity-0 transition-opacity duration-150 group-hover/fit:opacity-100 touch:opacity-100 hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
+    gutter ? "-end-11" : "end-1 top-1 bg-composer/90 hover:bg-composer",
   );
 }
