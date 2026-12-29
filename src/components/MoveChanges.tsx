@@ -70,7 +70,7 @@ export function useMoveChanges(ids: readonly string[], bot: string | null): { vi
   const lending: MoveLending | null = known?.value ? { ...known.value.lending, together } : null;
   const fresh = known?.key === key;
   // Without a folder, or with nothing read at all, there is no code to wait for.
-  const reading = Boolean(key && bridge()?.moveCode && code?.key !== key && (!fresh || (known.value && known.value.facts.folders > 0)));
+  const reading = Boolean(key && bridge()?.moveCode && (!fresh || (code?.key !== key && known.value && known.value.facts.folders > 0)));
   const goes = code?.key === key ? code.value ?? undefined : undefined;
   const value = known?.value ? { facts: { ...known.value.facts, ...(reading ? { code: "reading" as const } : goes ? { code: goes } : {}) } } : null;
   if (!value || !lending) return { view: null, reading, choice: key ? { ...(mine.folder === false ? { folder: false } : {}), commands: mine.commands === true, together: mine.together === true } : null };

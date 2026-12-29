@@ -168,6 +168,19 @@ it("what else changes shows at once, and Move waits until it is known whether th
   expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: true, commands: false, together: false });
 });
 
+it("code that is read before the rest is not left behind unsaid: Move waits for both", async () => {
+  let known = (): void => {};
+  window.ogb = { cloudSendPage: { ...page, moveCode: async () => ({ goes: 1, lines: ["The code goes."] }), moveChanges: async () => { await new Promise<void>((resolve) => { known = resolve; }); return plainFacts(); } } } as never;
+  await menu({ id: "ada", name: "Ada" });
+  await click(q("[data-item]"));
+  await act(async () => {});
+  expect(moveButton().disabled).toBe(true);
+  await act(async () => known());
+  expect(q("[data-move-change=code]")!.textContent).toBe("The code goes.");
+  await click(moveButton());
+  expect(page.moveBots).toHaveBeenCalledWith(["ada"], { folder: false, commands: false, together: false, code: true });
+});
+
 it("code that could not be read is not promised, and holds nothing up; nor does a bot that works in no folder", async () => {
   window.ogb = { cloudSendPage: { ...page, moveChanges: plainFacts, moveCode: async () => { throw new Error("gone"); } } } as never;
   await menu({ id: "ada", name: "Ada" });

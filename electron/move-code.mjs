@@ -140,7 +140,12 @@ export const stuckCode = (project) => (Number(project?.failures) >= TRIES || Num
 export function createCodeCarrier({ botId, id, source, target, refuse, kept, sleep = nap, log = () => {} }) {
   const route = `/api/bot-moves/${botId}/code`;
   const refused = (look) => Object.assign(refuse(look), { refused: true });
-  const thereOf = (to) => codeThere(botId, to).catch((error) => { throw error?.stays ? refused(error.stays) : error; });
+  const thereOf = (to) => codeThere(botId, to).catch((error) => {
+    if (!error?.stays) throw error;
+    // It says nothing of itself that a later step could go by, only that it takes no code.
+    kept.write({ failures: TRIES, ...error.stays });
+    throw refused(error.stays);
+  });
   const stays = (look) => Object.assign(refuse(look), { own: true, look });
   /** One step, with each end it needs asked first whether it is there at all. A failure of its own is written down, and so
    * is an answer that did not come from an end that was there a moment before: it may be what is asked of it that breaks it.

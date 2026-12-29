@@ -234,8 +234,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
   const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && !move.teamDone,
     ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
-  /** What the last move this bot was in keeps of its code. */
-  const projectOf = (botId) => moves().filter((move) => list(move.bots).some((bot) => bot.id === botId)).at(-1)?.projects?.[botId];
+  /** What the last move this bot was in keeps of its code; a later choice without the bot keeps it on (`known`). */
+  const projectOf = (botId) => {
+    const move = moves().findLast((entry) => entry.known?.[botId] || list(entry.bots).some((bot) => bot.id === botId));
+    return move?.known?.[botId] ?? move?.projects?.[botId];
+  };
 
   return {
     kick: () => engine.kick().finally(lendWaiting),
@@ -247,16 +250,16 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const moving = new Set(moves().filter((move) => move.phase !== "done" && !move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id)));
       const fresh = bots.filter((bot) => !moving.has(bot.id));
       if (!fresh.length) return null;
-      // An earlier choice that stopped lets go of the bots that start again.
+      // This choice takes the place of an earlier one that stopped with one of these bots in it: its line goes, and what it
+      // found of the code of the bots left out now is kept on.
       const going = new Set(fresh.map((bot) => bot.id)), kept = parseTeamMoves(journal.read());
-      journal.write({ ...kept, moves: kept.moves.flatMap((move) => {
-        if (!move.stopped) return [move];
-        const left = list(move.bots).filter((bot) => !going.has(bot.id));
-        return left.length === list(move.bots).length ? [move] : left.length ? [{ ...move, bots: left }] : [];
-      }) });
+      const before = kept.moves.filter((move) => move.stopped && list(move.bots).some((bot) => going.has(bot.id)));
+      const known = Object.fromEntries(before.flatMap((move) => Object.entries({ ...move.known, ...move.projects })).filter(([botId, project]) => !going.has(botId) && (project?.there || stuckCode(project))));
+      if (before.length) journal.write({ ...kept, moves: kept.moves.filter((move) => !before.includes(move)) });
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
         ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
+        ...(Object.keys(known).length ? { known } : {}),
         ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(lendWaiting).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
     },

@@ -307,7 +307,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       if (!takesCode(here.body)) return said({ goes: false, why: "update" }, names.from);
       const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target), until: lookUntil() });
       const stuck = look?.goes ? moves.codeStuck(bot.id, going.place.key) : null;
-      return look && said(stuck ? { goes: false, ...stuck } : look);
+      // One that needed an update has just answered as one that has it.
+      return look && said(stuck && stuck.why !== "update" ? { goes: false, ...stuck } : look);
     } catch (error) {
       log(`place move: ${bot.name}'s code was not read (${error?.message ?? error})`);
       return said({ goes: false, why: "unread" });

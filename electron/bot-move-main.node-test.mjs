@@ -659,12 +659,27 @@ test("a choice of several stops with all that can't go known, not one a try, and
   assert.ok(w.move.view().codeError.includes(AHEAD), w.move.view().codeError);
   assert.deepEqual(["b0", "b1", "b2", "b3"].map((id) => w.move.codeThere(id)), [there, null, there, null]);
   assert.equal(w.passes.length, 0, "nothing was copied");
-  // Without one of them, the choice that stopped keeps the rest.
+  // A new choice without one of them takes the place of the one that stopped, and what is known of that bot's code stays.
   w.move.start(bots(4).filter((bot) => bot.id !== "b2"), null, { code: { b1: "~/code/b" } });
   await settle(w);
-  assert.deepEqual(w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]), [["copy", true, ["b2"]], ["done", false, ["b0", "b1", "b3"]]]);
+  assert.deepEqual(w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]), [["done", false, ["b0", "b1", "b3"]]]);
+  assert.deepEqual(w.move.view(), { bot: { id: w.journal.moves[0].bot.id, name: "Bot 0" }, team: { id: "my-cloud", name: "My Cloud" }, phase: "done", bots: 3 }, "no line of the choice that stopped is left");
   assert.deepEqual(steps.filter((step) => step.endsWith("/place")), ["POST b1/code/place"]);
-  assert.deepEqual(w.move.codeThere("b2"), there);
+  assert.deepEqual([w.move.codeThere("b2"), w.move.codeThere("b0")], [there, null]);
+  w.move.start(bots(4).slice(2, 3));
+  await settle(w);
+  assert.equal(w.move.codeThere("b2"), null, "it went");
+});
+
+test("a My Cloud from before code went along, not known as one when the step asked: the next step says so, and the bot goes without it", async () => {
+  const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(404) : null));
+  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  await settle(w);
+  assert.match(w.move.view().codeError, /My Cloud needs an update first/u);
+  assert.deepEqual(w.move.codeStuck("b0"), { why: "update", params: {} });
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(w.journal.moves.at(-1).phase, "done");
 });
 
 test("a choice whose code brings My Cloud down each time stops after five tries, and can be chosen again without it", async () => {
