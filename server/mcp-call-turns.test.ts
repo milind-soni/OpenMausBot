@@ -34,6 +34,17 @@ describe("createCallTurns", () => {
     expect(written).toEqual([call(1), call(2)]);
   });
 
+  it("knows a call by its method however that is written", () => {
+    const { written, turns } = connection();
+    const escaped = call(2).replace("tools/call", "tools\\/call");
+    expect(JSON.parse(escaped)).toEqual(JSON.parse(call(2)));
+    turns.send(call(1));
+    turns.send(escaped);
+    expect(written).toEqual([call(1)]);
+    turns.answered(key(1));
+    expect(written).toEqual([call(1), escaped]);
+  });
+
   it("lets every other frame pass a running call", () => {
     const { written, turns } = connection();
     turns.send(call(1));

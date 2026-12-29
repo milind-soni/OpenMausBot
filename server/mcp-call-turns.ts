@@ -5,7 +5,6 @@ export function frameKey(frame: unknown): string | undefined {
 }
 
 function callKey(line: string): string | undefined {
-  if (!line.includes('"tools/call"')) return undefined;
   try {
     const frame = JSON.parse(line);
     return frame?.method === "tools/call" ? frameKey(frame) : undefined;

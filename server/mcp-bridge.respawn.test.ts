@@ -458,6 +458,7 @@ describe("a helper that takes one call at a time", () => {
     call(3, "b");
     bridge.stdin.end();
     await waitForExit(bridge);
+    expect(bridge.signalCode).toBeNull();
     expect(acted(log)).toContain("begin b");
   }, 30_000);
 
@@ -472,6 +473,7 @@ ${readFileSync(entry, "utf8")}`);
     call(3, "b");
     bridge.stdin.end();
     await waitForExit(bridge);
+    expect(bridge.signalCode).toBeNull();
     expect(acted(log)).toEqual(["begin hang"]);
   }, 30_000);
 
