@@ -268,6 +268,17 @@ describe("Grok Build engine", () => {
     expect(textOf(turnId)).toContain("[Also the summary.]");
   });
 
+  it("compacts a kept session with the SDK's summarize and reports an automatic summary", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_AUTO_SUMMARY: "1" });
+    expect(instance!.adapter.capabilities.nativeCompaction).toBe(true);
+    const { turnId } = await turn("keep this");
+    expect(recorder!.events.filter((event) => event.turnId === turnId && event.type === "context.compacted")).toHaveLength(1);
+    const started = recorder!.events.find((event) => event.turnId === turnId && event.type === "session.started");
+    const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+    await expect(instance!.adapter.compactSession!("thread-1", { session })).resolves.toMatchObject({ ok: true });
+    expect(log().some((entry) => entry.call === "summarize")).toBe(true);
+  });
+
   it("lists the account's models with the key the engine uses", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await instance!.refreshModels?.();

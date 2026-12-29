@@ -968,6 +968,16 @@ function advertiseHermesCommands(sessionId: string) {
     availableCommands: (process.env.FAKE_ACP_HERMES_COMMANDS ?? "help,steer,queue").split(",").map((name) => ({ name, description: name })) } } });
 }
 
+function advertiseCompact(sessionId: string) {
+  if (process.env.FAKE_ACP_COMPACT !== "1") return;
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "compact", description: "compact" }] } } });
+}
+
+function compactPromptText(msg: { params?: { prompt?: Array<{ text?: string }> } }): string {
+  return (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block) => block?.text ?? "").join("");
+}
+
 let gatedTurn: { run: string; steers: string[]; pending: unknown[]; lateSteers: unknown[] } | null = null;
 let gatedRuns = 0;
 let lateReply: (() => void) | undefined;
@@ -1215,6 +1225,14 @@ function handle(msg: any) {
       }
       result(msg.id, {});
       break;
+    case "_x.ai/compact_conversation":
+    case "x.ai/compact_conversation":
+      if (process.env.FAKE_ACP_COMPACT !== "1") {
+        out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+        break;
+      }
+      result(msg.id, {});
+      break;
     case "_x.ai/mcp/list":
       // Like Grok: the servers this session accepted, then any native ones from its own config.
       result(msg.id, { result: { servers: [...sessionMcp.map((entry) => entry.name), ...(process.env.FAKE_ACP_GROK_NATIVE_MCP ?? "").split(",").filter(Boolean)]
@@ -1257,6 +1275,7 @@ function handle(msg: any) {
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
       if (mode === "hermes-steer") advertiseHermesCommands(liveSession);
+      advertiseCompact(liveSession);
       // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
       const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
       if (lateModels.length) {
@@ -1349,6 +1368,7 @@ function handle(msg: any) {
       const sm = sessionModesPayload();
       resultAndConfigUpdates(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}), ...(sm ? { modes: sm } : {}) }, "session/load", msg.params.sessionId);
       if (mode === "hermes-steer") advertiseHermesCommands(msg.params.sessionId);
+      advertiseCompact(String(msg.params?.sessionId ?? liveSession));
       break;
     }
     case "session/resume": {
@@ -1537,6 +1557,14 @@ function handle(msg: any) {
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
       }
       if (failRpc(msg)) return;
+      if (process.env.FAKE_ACP_COMPACT === "1" && compactPromptText(msg).trim() === "/compact") {
+        result(msg.id, { stopReason: "end_turn" });
+        return;
+      }
+      if (process.env.FAKE_ACP_AUTO_COMPACT === "1") {
+        out({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: msg.params?.sessionId,
+          update: { sessionUpdate: "auto_compact_completed", tokens_after: 12_000 } } });
+      }
       if (mode === "kimi-log") return kimiLogPrompt(msg);
       if (mode === "dsh-log") return dshLogPrompt(msg);
       if (mode === "hermes-steer") {

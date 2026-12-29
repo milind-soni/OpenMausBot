@@ -135,6 +135,8 @@ export function interactionUpdates(update: InteractionUpdate): AcpUpdate[] {
       return update.content ? [{ sessionUpdate: "tool_call_update", toolCallId: update.callId, status: "in_progress", content: [{ type: "content", content: { type: "text", text: update.content } }] }] : [];
     case "model-call-completed":
       return [{ sessionUpdate: "usage_update", used: contextUsed(update.usage) }];
+    case "summary-completed":
+      return update.failed ? [] : [{ sessionUpdate: "compaction" }];
     default:
       return [];
   }
@@ -155,6 +157,8 @@ export function streamMessageUpdates(message: SDKMessage): AcpUpdate[] {
       if (message.status === "error") updates[0] = { ...updates[0]!, status: "failed" };
       return updates;
     }
+    case "summary":
+      return message.status === "completed" ? [{ sessionUpdate: "compaction" }] : [];
     default:
       return [];
   }

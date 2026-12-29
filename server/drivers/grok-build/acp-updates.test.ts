@@ -42,6 +42,15 @@ describe("Grok Build updates as ACP", () => {
     expect(promptUsage(undefined)).toBeUndefined();
   });
 
+  it("forwards a finished summary as a compaction", () => {
+    expect(interactionUpdates({ type: "summary-started" })).toEqual([]);
+    expect(interactionUpdates({ type: "summary-completed" })).toEqual([{ sessionUpdate: "compaction" }]);
+    expect(interactionUpdates({ type: "summary-completed", failed: true })).toEqual([]);
+    expect(streamMessageUpdates({ type: "summary", agent_id: "a", run_id: "r", status: "completed" }))
+      .toEqual([{ sessionUpdate: "compaction" }]);
+    expect(streamMessageUpdates({ type: "summary", agent_id: "a", run_id: "r", status: "error" })).toEqual([]);
+  });
+
   it("reads a queued run's stream the same way", () => {
     expect(streamMessageUpdates({ type: "assistant", agent_id: "a", run_id: "r", message: { role: "assistant", content: [{ type: "text", text: "Hi" }] } }))
       .toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } }]);

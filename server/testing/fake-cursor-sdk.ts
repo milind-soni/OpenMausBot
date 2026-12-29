@@ -8,6 +8,7 @@
 //   FAKE_GROK_BUILD_AUTH_FAIL  "1": Agent.create throws the SDK's AuthenticationError
 //   FAKE_GROK_BUILD_GATE       the run waits until this file exists before it finishes
 //   FAKE_GROK_BUILD_STEER      "complete_delivered" | "revert_to_followup": what run.steer answers
+//   FAKE_GROK_BUILD_AUTO_SUMMARY  "1": a send streams summary-started then summary-completed
 //   FAKE_GROK_BUILD_LOGIN_MS   how long the login waits before it mints its key (default 50)
 //   FAKE_GROK_BUILD_LOGIN_FAIL the login throws this message
 import { appendFileSync, existsSync } from "node:fs";
@@ -70,7 +71,15 @@ class FakeRun {
   private async play(text: string, onDelta: ((args: { update: Delta }) => void) | undefined): Promise<Record<string, unknown>> {
     const emit = (update: Delta) => onDelta?.({ update });
     await delay(5);
+    if (text === "" && onDelta === undefined) {
+      this.status = "finished";
+      return { id: this.id, status: "finished", result: "summary" };
+    }
     emit({ type: "thinking-delta", text: "Thinking it over. " });
+    if (process.env.FAKE_GROK_BUILD_AUTO_SUMMARY === "1") {
+      emit({ type: "summary-started" });
+      emit({ type: "summary-completed" });
+    }
     const tool = process.env.FAKE_GROK_BUILD_TOOL;
     if (tool === "shell") {
       const call = { type: "shell", args: { command: "echo hi" } };
@@ -143,6 +152,18 @@ class FakeAgent {
     log({ call: "send", agentId: this.agentId, text, images, model: options.model?.id, mode: options.mode, mcpServers: Object.keys(options.mcpServers ?? {}) });
     if (options.model) this.model = options.model;
     return new FakeRun(this.agentId, text, options.onDelta);
+  }
+
+  async summarize() {
+    log({ call: "summarize", agentId: this.agentId });
+    const run = new FakeRun(this.agentId, "", undefined);
+    const agentId = this.agentId;
+    return Object.assign(run, {
+      async *stream() {
+        yield { type: "summary", agent_id: agentId, run_id: run.id, status: "running" };
+        yield { type: "summary", agent_id: agentId, run_id: run.id, status: "completed" };
+      },
+    });
   }
 
   close() { log({ call: "close", agentId: this.agentId }); }

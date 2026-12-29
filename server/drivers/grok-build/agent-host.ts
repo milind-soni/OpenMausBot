@@ -210,6 +210,7 @@ export class AgentHost {
     let agent: SDKAgent;
     try { agent = await this.options.sdk.Agent.create(await this.agentOptions(cwd, mcpServers, model, store, selection)); } catch (error) { throw asBridgeError(error); }
     this.sessions.set(agent.agentId, { agent, cwd, mcpServers, selection, model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
+    this.advertiseCompact(agent.agentId);
     return agent.agentId;
   }
 
@@ -234,6 +235,11 @@ export class AgentHost {
     }
     const resumedModel = agent.model ? await this.pickedModelId(agent.model) : model;
     this.sessions.set(sessionId, { agent, cwd, mcpServers, selection, model: resumedModel, mode: "agent", active: null, starting: null, line: Promise.resolve() });
+    this.advertiseCompact(sessionId);
+  }
+
+  private advertiseCompact(sessionId: string): void {
+    this.options.notify(sessionId, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Summarize the conversation" }] });
   }
 
   private session(sessionId: unknown): Session {
@@ -262,10 +268,31 @@ export class AgentHost {
     await session?.active?.run.cancel().catch(() => {});
   }
 
+  async summarize(sessionId: unknown): Promise<Record<string, unknown>> {
+    const session = this.session(sessionId);
+    if (session.active || session.starting) throw new BridgeError(-32000, "Grok Build is busy.", { grokBuild: "busy" });
+    if (typeof session.agent.summarize !== "function") throw new BridgeError(-32601, "Grok Build cannot summarize this session");
+    return this.inLine(session, async () => {
+      let run: Run;
+      try {
+        run = await session.agent.summarize();
+      } catch (error) {
+        throw asBridgeError(error);
+      }
+      const streamed = (async () => {
+        for await (const message of run.stream()) for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId as string, acp);
+      })();
+      const reply = await this.finish(sessionId as string, session, run);
+      await streamed.catch(() => {});
+      return reply;
+    });
+  }
+
   /** A prompt while a run is going is a steer: the run takes it, or it waits and runs as the next prompt. */
   async prompt(sessionId: unknown, blocks: unknown): Promise<Record<string, unknown>> {
     const session = this.session(sessionId);
     const message = promptMessage(blocks);
+    if (message.text.trim() === "/compact" && !message.images?.length) return this.summarize(sessionId);
     const active = session.active;
     if (active && !message.images?.length && typeof active.run.steer === "function") {
       let outcome: Awaited<ReturnType<NonNullable<Run["steer"]>>>;
