@@ -12,10 +12,10 @@ import {
 import {
   createFilePemIndex,
   type FilePemIndex,
-  maskHunkPemLines,
-  pemBodyLineFlags,
+  maskHunkSourceLines,
   redactDiffPatch,
   redactSingleLinePath,
+  scrubSourceTextLines,
 } from "./edit-diff-redact.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
@@ -638,11 +638,11 @@ function finalizeDiff(input: {
 }
 
 function maskHunksWithText(hunks: readonly DiffHunk[], oldText: string, newText: string, initialInPem = false): DiffHunk[] {
-  const oldPemFlags = pemBodyLineFlags(oldText, initialInPem);
-  const newPemFlags = pemBodyLineFlags(newText, initialInPem);
+  const oldScrubbed = scrubSourceTextLines(oldText, redactSecretsInText, initialInPem);
+  const newScrubbed = scrubSourceTextLines(newText, redactSecretsInText, initialInPem);
   return hunks.map((hunk) => ({
     ...hunk,
-    lines: maskHunkPemLines(hunk, oldPemFlags, newPemFlags),
+    lines: maskHunkSourceLines(hunk, oldScrubbed, newScrubbed),
   }));
 }
 
@@ -673,7 +673,14 @@ function synthesizeFromChunks(input: {
   let fileRead = false;
   let displayPath = normalizeDisplayPath(input.path, input.cwd);
 
-  const placed: Array<{ start: number; end: number; hunks: DiffHunk[] }> = [];
+  const placed: Array<{
+    start: number;
+    end: number;
+    offset: number;
+    oldLen: number;
+    normNew: string;
+    hunks: DiffHunk[];
+  }> = [];
   const snippets: DiffHunk[] = [];
 
   for (const chunk of input.chunks) {
@@ -729,24 +736,40 @@ function synthesizeFromChunks(input: {
       if (snippets.length > 0) return OMITTED;
       const end = match.line + chunkLineCount(normOld) - 1;
       if (placed.some((item) => match.line <= item.end && item.start <= end)) return OMITTED;
-      const startsInPem = pemIndex?.inPemAtOffset(match.offset) ?? false;
-      placed.push({ start: match.line, end, hunks: maskHunksWithText(rawHunks, normOld, normNew, startsInPem) });
+      placed.push({
+        start: match.line,
+        end,
+        offset: match.offset,
+        oldLen: normOld.length,
+        normNew,
+        hunks: rawHunks,
+      });
     }
   }
 
-  if (placed.length > 0) {
+  if (placed.length > 0 && fileText !== undefined) {
     const sorted = [...placed].sort((left, right) => left.start - right.start);
     let shift = 0;
-    const placedHunks = sorted.flatMap(({ start, hunks }) => {
-      const shifted = hunks.map((hunk) => ({
-        ...hunk,
-        oldStart: hunk.oldStart + start - 1,
-        newStart: hunk.newStart + start - 1 + shift,
-      }));
-      for (const hunk of hunks) shift += hunk.newLines - hunk.oldLines;
-      return shifted;
-    });
-    return finalizeDiff({ path: displayPath, rawPatch: formatFilePatch(placedHunks) });
+    let cursor = 0;
+    const rebuiltParts: string[] = [];
+    const placedHunks: DiffHunk[] = [];
+    for (const item of sorted) {
+      if (item.offset < cursor) return OMITTED;
+      rebuiltParts.push(fileText.slice(cursor, item.offset), item.normNew);
+      cursor = item.offset + item.oldLen;
+      for (const hunk of item.hunks) {
+        placedHunks.push({
+          ...hunk,
+          oldStart: hunk.oldStart + item.start - 1,
+          newStart: hunk.newStart + item.start - 1 + shift,
+        });
+        shift += hunk.newLines - hunk.oldLines;
+      }
+    }
+    rebuiltParts.push(fileText.slice(cursor));
+    const fullNewText = rebuiltParts.join("");
+    const maskedHunks = maskHunksWithText(placedHunks, fileText, fullNewText, false);
+    return finalizeDiff({ path: displayPath, rawPatch: formatFilePatch(maskedHunks) });
   }
 
   return finalizeDiff({

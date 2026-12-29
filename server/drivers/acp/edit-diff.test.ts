@@ -1198,9 +1198,12 @@ describe("captureAcpEditDiff", () => {
         let actualOld = 0;
         let actualNew = 0;
         idx++;
-        while (idx < lines.length && (actualOld < expectedOld || actualNew < expectedNew)) {
+        while (idx < lines.length) {
           const line = lines[idx]!;
-          if (line.startsWith("\\")) {
+          if (headerRe.test(line) || line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+            break;
+          }
+          if (line === "\\ No newline at end of file") {
             idx++;
             continue;
           }
@@ -1210,7 +1213,7 @@ describe("captureAcpEditDiff", () => {
             actualOld++;
             actualNew++;
           } else {
-            break;
+            throw new Error(`Unexpected hunk body line: ${JSON.stringify(line)}`);
           }
           idx++;
         }
@@ -1219,6 +1222,10 @@ describe("captureAcpEditDiff", () => {
       }
       expect(hunksSeen).toBeGreaterThan(0);
     };
+
+    expect(() =>
+      assertValidHunkLineCounts(`@@ -1,2 +1,2 @@\n ${HELD_SECRET_MASK}\n-${HELD_SECRET_MASK}\n+${HELD_SECRET_MASK}\n+extra`),
+    ).toThrow(/expected 3 to be 2/i);
 
     const root = makeTempDir();
     const remove = addHeldSecretScrubber((text) =>
@@ -1509,6 +1516,138 @@ describe("captureAcpEditDiff", () => {
       expect(redactSingleLinePath(scrubbedPrefix, redactSecretsInText)).toBe(scrubbedPrefix);
     } finally {
       removeMultilineOverlap();
+    }
+
+    const removeSpanningPrefixAndBody = addHeldSecretScrubber((text) =>
+      text
+        .replaceAll("token-prefix\n-----BEGIN PRIVATE KEY-----\nbody", HELD_SECRET_MASK)
+        .replaceAll("token-prefix\n-----BEGIN PRIVATE KEY-----\nSECRET_KEY", HELD_SECRET_MASK)
+        .replaceAll("fixture\nvalue", HELD_SECRET_MASK),
+    );
+    try {
+      const fullSpan = redactSingleLinePath(
+        "token-prefix\n-----BEGIN PRIVATE KEY-----\nbody",
+        redactSecretsInText,
+      );
+      expect(fullSpan).not.toContain("token-prefix");
+      expect(fullSpan).not.toContain("body");
+      expect(fullSpan).not.toContain("\n");
+      expect(redactSingleLinePath(fullSpan, redactSecretsInText)).toBe(fullSpan);
+
+      const partialBodySpan = redactSingleLinePath(
+        "dir/token-prefix\n-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY_LINE",
+        redactSecretsInText,
+      );
+      expect(partialBodySpan).not.toContain("token-prefix");
+      expect(partialBodySpan).not.toContain("SECRET_KEY");
+      expect(partialBodySpan).not.toContain("_BODY_LINE");
+      expect(partialBodySpan).toContain("dir/");
+      expect(redactSingleLinePath(partialBodySpan, redactSecretsInText)).toBe(partialBodySpan);
+
+      expect(redactSingleLinePath("dir/fixture\nvalue.txt", redactSecretsInText)).toBe(`dir/${HELD_SECRET_MASK}.txt`);
+    } finally {
+      removeSpanningPrefixAndBody();
+    }
+  });
+
+  it("masks multiline credentials spanning outside visible hunk context and preserves idempotence when a held value removes a PEM END marker", () => {
+    const root = makeTempDir();
+    const fiveLineSecret = ["cred-line-1", "cred-line-2", "cred-line-3", "cred-line-4", "cred-line-5"].join("\n");
+    const endTailSecret = "-----END PRIVATE KEY-----\nsecret-tail";
+    const remove = addHeldSecretScrubber((text) =>
+      text
+        .replaceAll(fiveLineSecret, HELD_SECRET_MASK)
+        .replaceAll(endTailSecret, HELD_SECRET_MASK),
+    );
+    try {
+      const acpDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "outside-context.ts"),
+              oldText: `${fiveLineSecret}\nold-after\nkeep-end\n`,
+              newText: `${fiveLineSecret}\nnew-after\nkeep-end\n`,
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(acpDiff).toBeDefined();
+      for (const fragment of ["cred-line-1", "cred-line-2", "cred-line-3", "cred-line-4", "cred-line-5"]) {
+        expect(acpDiff!.patch).not.toContain(fragment);
+      }
+      expect(acpDiff!.patch).toContain("-old-after");
+      expect(acpDiff!.patch).toContain("+new-after");
+      expect(redactWireToolDiff(acpDiff!, redactSecretsInText)).toEqual(acpDiff);
+
+      // Placed chunk edit against a disk file where the 5-line credential starts above the replaced chunk.
+      const diskPath = join(root, "disk-secret.ts");
+      writeFileSync(diskPath, `${fiveLineSecret}\nold-after\nkeep-end\n`);
+      const chunkDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          kind: "edit",
+          rawInput: {
+            file_path: diskPath,
+            old_string: "cred-line-4\ncred-line-5\nold-after\n",
+            new_string: "cred-line-4\ncred-line-5\nnew-after\n",
+          },
+        },
+        { cwd: root, allowDiskRead: true, status: "pending" },
+      );
+      expect(chunkDiff).toBeDefined();
+      for (const fragment of ["cred-line-1", "cred-line-2", "cred-line-3", "cred-line-4", "cred-line-5"]) {
+        expect(chunkDiff!.patch).not.toContain(fragment);
+      }
+      expect(chunkDiff!.patch).toContain("-old-after");
+      expect(chunkDiff!.patch).toContain("+new-after");
+      expect(redactWireToolDiff(chunkDiff!, redactSecretsInText)).toEqual(chunkDiff);
+
+      // Held value spanning PEM END marker + trailing line must also mask BEGIN so host re-redaction stays idempotent.
+      const pemEndDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "pem-end-overlap.ts"),
+              oldText: "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\nsecret-tail\npublic-before\n",
+              newText: "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\nsecret-tail\npublic-change\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(pemEndDiff).toBeDefined();
+      expect(pemEndDiff!.patch).not.toContain("secret-tail");
+      expect(pemEndDiff!.patch).not.toContain("-----BEGIN PRIVATE KEY-----");
+      expect(pemEndDiff!.patch).toContain("+public-change");
+      const secondPass = redactWireToolDiff(pemEndDiff!, redactSecretsInText);
+      expect(secondPass).toEqual(pemEndDiff);
+      expect(secondPass.patch).toContain("+public-change");
+
+      // Direct redactDiffPatch pass with BEGIN, body, END, secret-tail, and +public-change all inside one hunk.
+      const rawPemEndPatch = [
+        "@@ -1,5 +1,5 @@",
+        " -----BEGIN PRIVATE KEY-----",
+        " PEM_BODY_SECRET",
+        " -----END PRIVATE KEY-----",
+        " secret-tail",
+        "-public-before",
+        "+public-change",
+      ].join("\n");
+      const once = redactDiffPatch(rawPemEndPatch, redactSecretsInText);
+      expect(once).not.toContain("PEM_BODY_SECRET");
+      expect(once).not.toContain("secret-tail");
+      expect(once).not.toContain("-----BEGIN PRIVATE KEY-----");
+      expect(once).toContain("+public-change");
+      const twice = redactDiffPatch(once, redactSecretsInText);
+      expect(twice).toBe(once);
+      expect(twice).toContain("+public-change");
+    } finally {
+      remove();
     }
   });
 });

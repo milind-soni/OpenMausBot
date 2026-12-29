@@ -2,6 +2,7 @@ import type { WireToolDiff } from "../../../shared/wire.ts";
 import { HELD_SECRET_MASK, mask } from "../../redact.ts";
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const PEM_BEGIN_GLOBAL_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_MARKER_RE = /-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
 const INLINE_PEM_BLOCK_RE =
   /(-----BEGIN [A-Z ]*PRIVATE KEY-----)\n(«redacted \d+ chars»)\n(-----END [A-Z ]*PRIVATE KEY-----)/g;
@@ -423,7 +424,43 @@ function scrubChunkLines(origLines: readonly string[], scrub: (text: string) => 
   return alignScrubbedLines(origLines, scrubbedText.split("\n"));
 }
 
-function scrubSideSlots(slots: readonly SideSlot[], scrub: (text: string) => string): string[] {
+function closeDanglingPemBegins(
+  slots: readonly SideSlot[],
+  out: string[],
+  initialInPem = false,
+): void {
+  let scrubbedInPem = initialInPem;
+  const openBeginLines: number[] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const line = out[i]!;
+    if (line.includes("PRIVATE KEY-----")) {
+      PEM_MARKER_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = PEM_MARKER_RE.exec(line)) !== null) {
+        if (match[0].startsWith("-----BEGIN ")) {
+          scrubbedInPem = true;
+          if (openBeginLines[openBeginLines.length - 1] !== i) openBeginLines.push(i);
+        } else {
+          scrubbedInPem = false;
+          openBeginLines.length = 0;
+        }
+      }
+    }
+    if (!slots[i]!.inPemAfter && scrubbedInPem) {
+      for (const beginIdx of openBeginLines) {
+        out[beginIdx] = out[beginIdx]!.replace(PEM_BEGIN_GLOBAL_RE, HELD_SECRET_MASK);
+      }
+      openBeginLines.length = 0;
+      scrubbedInPem = false;
+    }
+  }
+}
+
+function scrubSideSlots(
+  slots: readonly SideSlot[],
+  scrub: (text: string) => string,
+  initialInPem = false,
+): string[] {
   const out = slots.map((slot) => slot.text);
   const chunkIndices: number[] = [];
   const chunkLines: string[] = [];
@@ -450,7 +487,74 @@ function scrubSideSlots(slots: readonly SideSlot[], scrub: (text: string) => str
     if (slot.inPemAfter) flushChunk();
   }
   flushChunk();
+  closeDanglingPemBegins(slots, out, initialInPem);
   return out;
+}
+
+/** Scrubs a complete source text into 1-based redacted lines so multiline credentials spanning outside hunks stay masked. */
+export function scrubSourceTextLines(
+  text: string,
+  scrub: (text: string) => string,
+  initialInPem = false,
+): readonly string[] {
+  if (text === "") return [""];
+  const rawLines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+  const slots: SideSlot[] = [];
+  let inPem = initialInPem;
+  for (const line of rawLines) {
+    const masked = maskPemLine(line, inPem);
+    inPem = masked.inPem;
+    slots.push({
+      text: masked.text,
+      maskedFullLine: masked.maskedFullLine,
+      inPemAfter: inPem,
+    });
+  }
+  const out = scrubSideSlots(slots, scrub, initialInPem);
+  return ["", ...out];
+}
+
+/** Applies full-source redacted 1-based lines onto a diff hunk while preserving diff prefixes and exact hunk counts. */
+export function maskHunkSourceLines(
+  hunk: { oldStart: number; newStart: number; lines: readonly string[] },
+  oldScrubbedLines: readonly string[],
+  newScrubbedLines: readonly string[],
+): string[] {
+  let oldLine = hunk.oldStart;
+  let newLine = hunk.newStart;
+  return hunk.lines.map((line) => {
+    if (line.startsWith("\\")) return line;
+    const prefix = line[0];
+    const body = line.slice(1);
+    if (prefix === "-") {
+      const text = oldScrubbedLines[oldLine] ?? maskPemLine(body, false).text;
+      oldLine++;
+      return `-${text}`;
+    }
+    if (prefix === "+") {
+      const text = newScrubbedLines[newLine] ?? maskPemLine(body, false).text;
+      newLine++;
+      return `+${text}`;
+    }
+    if (prefix === " ") {
+      const oldText = oldScrubbedLines[oldLine] ?? maskPemLine(body, false).text;
+      const newText = newScrubbedLines[newLine] ?? maskPemLine(body, false).text;
+      oldLine++;
+      newLine++;
+      let merged: string;
+      if (oldText === newText) {
+        merged = oldText;
+      } else if (oldText === body) {
+        merged = newText;
+      } else if (newText === body) {
+        merged = oldText;
+      } else {
+        merged = HELD_SECRET_MASK;
+      }
+      return ` ${merged}`;
+    }
+    return line;
+  });
 }
 
 function flushHunk(entries: readonly HunkEntry[], scrub: (text: string) => string, out: string[]): void {
@@ -637,9 +741,67 @@ export function sanitizeSingleLinePath(path: string): string {
   return path.replace(/[\r\n]+/gu, " ");
 }
 
-/** Masks PEM bodies on the raw path before scrubbing held values and flattening line breaks. */
+function trimIncompleteRedactedMarker(prefix: string, suffix: string): readonly [string, string] {
+  let p = prefix;
+  const openIdx = p.lastIndexOf("«");
+  if (openIdx !== -1 && p.indexOf("»", openIdx) === -1) {
+    p = p.slice(0, openIdx);
+  }
+  let s = suffix;
+  const closeIdx = s.indexOf("»");
+  if (closeIdx !== -1 && (s.indexOf("«") === -1 || closeIdx < s.indexOf("«"))) {
+    s = s.slice(closeIdx + 1);
+  }
+  return [p, s];
+}
+
+function dropDanglingPemBegin(prefix: string): string {
+  if (!prefix.includes("PRIVATE KEY-----")) return prefix;
+  PEM_MARKER_RE.lastIndex = 0;
+  let inPem = false;
+  let firstOpenBegin = -1;
+  let match: RegExpExecArray | null;
+  while ((match = PEM_MARKER_RE.exec(prefix)) !== null) {
+    if (match[0].startsWith("-----BEGIN ")) {
+      if (!inPem) firstOpenBegin = match.index;
+      inPem = true;
+    } else {
+      inPem = false;
+      firstOpenBegin = -1;
+    }
+  }
+  return inPem && firstOpenBegin !== -1 ? prefix.slice(0, firstOpenBegin) : prefix;
+}
+
+/** Masks both PEM bodies and held values (including overlaps across PEM markers and bodies) before flattening line breaks. */
 export function redactSingleLinePath(path: string, scrub: (text: string) => string): string {
-  return sanitizeSingleLinePath(scrub(maskPemLine(path, false).text));
+  const scrubRaw = scrub(path);
+  if (!path.includes("PRIVATE KEY-----")) {
+    return sanitizeSingleLinePath(scrubRaw);
+  }
+  const pemFirst = scrub(maskPemLine(path, false).text);
+  const scrubFirst = maskPemLine(scrubRaw, false).text;
+  if (pemFirst === scrubFirst) {
+    return sanitizeSingleLinePath(pemFirst);
+  }
+  let prefixLen = 0;
+  const minLen = Math.min(pemFirst.length, scrubFirst.length);
+  while (prefixLen < minLen && pemFirst.charCodeAt(prefixLen) === scrubFirst.charCodeAt(prefixLen)) {
+    prefixLen++;
+  }
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    pemFirst.charCodeAt(pemFirst.length - 1 - suffixLen) === scrubFirst.charCodeAt(scrubFirst.length - 1 - suffixLen)
+  ) {
+    suffixLen++;
+  }
+  const [cleanPrefix, cleanSuffix] = trimIncompleteRedactedMarker(
+    pemFirst.slice(0, prefixLen),
+    suffixLen > 0 ? pemFirst.slice(pemFirst.length - suffixLen) : "",
+  );
+  const safePrefix = dropDanglingPemBegin(cleanPrefix);
+  return sanitizeSingleLinePath(`${safePrefix}${HELD_SECRET_MASK}${cleanSuffix}`);
 }
 
 /** Redacts both path and unified patch of a `WireToolDiff` while keeping diff structure idempotent. */
