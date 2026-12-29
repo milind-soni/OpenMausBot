@@ -14205,7 +14205,7 @@
   "settings.features.appWatchName": "{bot} memantau {account}",
   "settings.features.appWatchMore": "Pantau akun lain",
   "settings.features.appWatchFirst": "Pantau sebuah akun",
-  "settings.features.appWatchEmpty": "Hubungkan aplikasi seperti Gmail, lalu minta bot memantaunya untuk Anda.",
+  "settings.features.appWatchEmpty": "Minta bot memantau aplikasi yang terhubung, seperti Gmail, untuk Anda.",
   "settings.externalMemory.group": "Memori eksternal",
   "settings.externalMemory.hindsight.line": "Memori jangka panjang untuk setiap bot. Bot melihatnya sebelum membalas dan menambahkan setiap percakapan ke dalamnya.",
   "settings.externalMemory.hindsight.switch": "Gunakan memori Hindsight",

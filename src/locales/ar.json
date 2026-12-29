@@ -13815,7 +13815,7 @@
   "settings.features.appWatchName": "{bot} يتابع {account}",
   "settings.features.appWatchMore": "متابعة حساب آخر",
   "settings.features.appWatchFirst": "متابعة حساب",
-  "settings.features.appWatchEmpty": "وصّل تطبيقًا مثل Gmail، ثم اطلب من روبوت أن يتابعه لك.",
+  "settings.features.appWatchEmpty": "اطلب من روبوت أن يتابع لك تطبيقًا متصلًا، مثل Gmail.",
   "settings.features.skillsLibrary": "مكتبة المهارات",
   "settings.features.skillsLibraryLine": "عرض قسم المهارات في الإعدادات، حيث يمكنك تصفح المهارات واستيرادها وتعيينها للبوتات",
   "composer.placeholder.quietThread": "ابدأ محادثة · @ لإشراك بوت",

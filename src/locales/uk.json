@@ -5419,7 +5419,7 @@
   "settings.features.appWatchName": "{bot} стежить за {account}",
   "settings.features.appWatchMore": "Стежити за іншим акаунтом",
   "settings.features.appWatchFirst": "Стежити за акаунтом",
-  "settings.features.appWatchEmpty": "Підключіть застосунок, наприклад Gmail, і попросіть бота стежити за ним.",
+  "settings.features.appWatchEmpty": "Попросіть бота стежити за підключеним застосунком, наприклад Gmail.",
   "settings.externalMemory.group": "Зовнішня пам'ять",
   "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю й додають до неї кожну розмову.",
   "settings.externalMemory.hindsight.switch": "Використовувати пам'ять Hindsight",

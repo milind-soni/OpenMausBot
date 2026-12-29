@@ -8323,7 +8323,7 @@
   "settings.features.appWatchName": "{bot} следит за {account}",
   "settings.features.appWatchMore": "Следить за другим аккаунтом",
   "settings.features.appWatchFirst": "Следить за аккаунтом",
-  "settings.features.appWatchEmpty": "Подключите приложение, например Gmail, и попросите бота следить за ним.",
+  "settings.features.appWatchEmpty": "Попросите бота следить за подключённым приложением, например Gmail.",
   "settings.externalMemory.group": "Внешняя память",
   "settings.externalMemory.hindsight.line": "Долговременная память для каждого бота. Боты заглядывают в неё перед ответом и добавляют в неё каждый разговор.",
   "settings.externalMemory.hindsight.switch": "Использовать память Hindsight",

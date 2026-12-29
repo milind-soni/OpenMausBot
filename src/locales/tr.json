@@ -12449,7 +12449,7 @@
   "settings.features.appWatchName": "{bot}, {account} hesabını takip ediyor",
   "settings.features.appWatchMore": "Başka bir hesabı takip et",
   "settings.features.appWatchFirst": "Bir hesabı takip et",
-  "settings.features.appWatchEmpty": "Gmail gibi bir uygulama bağlayın, sonra bir bottan onu sizin için takip etmesini isteyin.",
+  "settings.features.appWatchEmpty": "Bir bottan, Gmail gibi bağlı bir uygulamayı sizin için takip etmesini isteyin.",
   "settings.externalMemory.group": "Harici bellek",
   "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar ve her konuşmayı ona ekler.",
   "settings.externalMemory.hindsight.switch": "Hindsight belleğini kullan",

@@ -8273,7 +8273,7 @@
   "settings.features.appWatchName": "{bot} śledzi {account}",
   "settings.features.appWatchMore": "Śledź inne konto",
   "settings.features.appWatchFirst": "Śledź konto",
-  "settings.features.appWatchEmpty": "Połącz aplikację, na przykład Gmail, a potem poproś bota, żeby ją dla Ciebie śledził.",
+  "settings.features.appWatchEmpty": "Poproś bota, żeby śledził dla Ciebie połączoną aplikację, na przykład Gmail.",
   "settings.externalMemory.group": "Pamięć zewnętrzna",
   "settings.externalMemory.hindsight.line": "Pamięć długotrwała dla każdego bota. Boty zaglądają do niej przed odpowiedzią i dodają do niej każdą rozmowę.",
   "settings.externalMemory.hindsight.switch": "Używaj pamięci Hindsight",

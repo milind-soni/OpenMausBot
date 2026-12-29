@@ -13880,7 +13880,7 @@
   "settings.features.appWatchName": "{bot} volgt {account}",
   "settings.features.appWatchMore": "Nog een account volgen",
   "settings.features.appWatchFirst": "Een account volgen",
-  "settings.features.appWatchEmpty": "Verbind een app zoals Gmail en vraag dan een bot om die voor je te volgen.",
+  "settings.features.appWatchEmpty": "Vraag een bot om een verbonden app, zoals Gmail, voor je te volgen.",
   "skillBurger.pill.cooking": "Bezig met bereiden… {count}",
   "skillBurger.pill.add": "Bewaar als skill",
   "skillBurger.pill.running": "Bezig… {count}",

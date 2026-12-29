@@ -13953,7 +13953,7 @@
   "settings.features.appWatchName": "{bot} acompanha {account}",
   "settings.features.appWatchMore": "Acompanhar outra conta",
   "settings.features.appWatchFirst": "Acompanhar uma conta",
-  "settings.features.appWatchEmpty": "Conecte um app como o Gmail e peça a um bot para acompanhar para você.",
+  "settings.features.appWatchEmpty": "Peça a um bot para acompanhar para você um app conectado, como o Gmail.",
   "settings.externalMemory.group": "Memória externa",
   "settings.externalMemory.hindsight.line": "Memória de longo prazo para cada bot. Os bots consultam antes de responder e adicionam cada conversa a ela.",
   "settings.externalMemory.hindsight.switch": "Usar a memória do Hindsight",

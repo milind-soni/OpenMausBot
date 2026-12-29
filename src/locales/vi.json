@@ -7106,7 +7106,7 @@
   "settings.features.appWatchName": "{bot} theo dõi {account}",
   "settings.features.appWatchMore": "Theo dõi tài khoản khác",
   "settings.features.appWatchFirst": "Theo dõi một tài khoản",
-  "settings.features.appWatchEmpty": "Hãy kết nối một ứng dụng như Gmail, rồi nhờ bot theo dõi giúp bạn.",
+  "settings.features.appWatchEmpty": "Hãy nhờ bot theo dõi giúp bạn một ứng dụng đã kết nối, như Gmail.",
   "settings.externalMemory.group": "Bộ nhớ ngoài",
   "settings.externalMemory.hindsight.line": "Bộ nhớ dài hạn cho mọi bot. Bot xem trong đó trước khi trả lời và thêm từng cuộc trò chuyện vào.",
   "settings.externalMemory.hindsight.switch": "Dùng bộ nhớ Hindsight",

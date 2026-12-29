@@ -5026,7 +5026,7 @@
   "settings.features.appWatchName": "{bot} {account} पर नज़र रखता है",
   "settings.features.appWatchMore": "किसी और खाते पर नज़र रखें",
   "settings.features.appWatchFirst": "किसी खाते पर नज़र रखें",
-  "settings.features.appWatchEmpty": "Gmail जैसा कोई ऐप जोड़ें, फिर किसी बॉट से उस पर नज़र रखने को कहें।",
+  "settings.features.appWatchEmpty": "किसी बॉट से कहें कि वह Gmail जैसे किसी जुड़े हुए ऐप पर आपके लिए नज़र रखे।",
   "settings.externalMemory.group": "बाहरी मेमोरी",
   "settings.externalMemory.hindsight.line": "हर बॉट के लिए लंबे समय की मेमोरी। बॉट जवाब देने से पहले इसमें देखते हैं और हर बातचीत इसमें जोड़ते हैं।",
   "settings.externalMemory.hindsight.switch": "Hindsight मेमोरी इस्तेमाल करें",

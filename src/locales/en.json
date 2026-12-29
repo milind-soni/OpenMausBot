@@ -14431,7 +14431,7 @@
   "settings.features.appWatchName": "{bot} watches {account}",
   "settings.features.appWatchMore": "Watch another account",
   "settings.features.appWatchFirst": "Watch an account",
-  "settings.features.appWatchEmpty": "Connect an app such as Gmail, then ask a bot to watch it for you.",
+  "settings.features.appWatchEmpty": "Ask a bot to watch a connected app, such as Gmail, for you.",
   "settings.features.skillsLibrary": "Skills library",
   "settings.features.skillsLibraryLine": "Show the Skills section in Settings, where you can browse, import and assign skills to bots",
   "composer.placeholder.quietThread": "Start a thread · @ to bring a bot in",

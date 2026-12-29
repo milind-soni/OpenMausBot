@@ -13443,7 +13443,7 @@
   "settings.features.appWatchName": "{bot} が {account} を見守る",
   "settings.features.appWatchMore": "別のアカウントを見守る",
   "settings.features.appWatchFirst": "アカウントを見守る",
-  "settings.features.appWatchEmpty": "Gmail などのアプリを接続し、ボットに見守りを頼んでください。",
+  "settings.features.appWatchEmpty": "Gmail など、接続済みのアプリの見守りをボットに頼んでください。",
   "settings.externalMemory.group": "外部メモリ",
   "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認し、会話ごとに内容を追加します。",
   "settings.externalMemory.hindsight.switch": "Hindsight メモリを使う",

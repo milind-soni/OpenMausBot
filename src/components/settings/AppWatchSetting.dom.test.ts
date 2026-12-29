@@ -85,7 +85,7 @@ it("lists who watches what first, then who could, each with one switch", async (
     { path: "/api/app-watch", method: "POST", body: { botId: "b2", app: "gmail", accountId: "ca_2" } },
     { path: "/api/app-watch/w1/stop", method: "POST", body: undefined },
   ]);
-  expect(container.textContent).toContain("Connect an app such as Gmail, then ask a bot to watch it for you.");
+  expect(container.textContent).toContain("Ask a bot to watch a connected app, such as Gmail, for you.");
 });
 
 it("puts more than three that could be watched behind one row, and a watch that goes off stays in sight", async () => {
@@ -132,7 +132,7 @@ it("a list that could not be read can be asked for again", async () => {
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("The server did not answer.");
   await act(async () => { again()!.click(); });
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Your apps could not be checked.");
-  expect(container.textContent).not.toContain("Connect an app such as Gmail");
+  expect(container.textContent).not.toContain("Ask a bot to watch");
   await act(async () => { again()!.click(); });
   expect([container.querySelector('[role="alert"]'), container.textContent!.includes("Watches me@x.com")]).toEqual([null, true]);
 });

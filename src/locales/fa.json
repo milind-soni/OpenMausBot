@@ -2722,7 +2722,7 @@
   "settings.features.appWatchName": "{bot} {account} را دنبال می‌کند",
   "settings.features.appWatchMore": "دنبال کردن حسابی دیگر",
   "settings.features.appWatchFirst": "دنبال کردن یک حساب",
-  "settings.features.appWatchEmpty": "برنامه‌ای مانند Gmail را وصل کنید و از یک ربات بخواهید آن را برای شما دنبال کند.",
+  "settings.features.appWatchEmpty": "از یک ربات بخواهید یک برنامهٔ متصل مانند Gmail را برای شما دنبال کند.",
   "devices.reach.sameWifi": "در همان Wi-Fi",
   "settings.nav.phoneConnected": "یک تلفن متصل است",
   "settings.nav.phoneNeedsYou": "یک تلفن به شما نیاز دارد",

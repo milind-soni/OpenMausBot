@@ -13867,7 +13867,7 @@
   "settings.features.appWatchName": "{bot} 關注 {account}",
   "settings.features.appWatchMore": "關注另一個帳號",
   "settings.features.appWatchFirst": "關注帳號",
-  "settings.features.appWatchEmpty": "連接 Gmail 這類應用程式，然後請機器人幫你關注。",
+  "settings.features.appWatchEmpty": "請機器人幫你關注已連接的應用程式，例如 Gmail。",
   "boatSignIn.button": "使用 Boat 登入",
   "boatSignIn.orPaste": "或貼上 API 金鑰",
   "boatSignIn.waiting": "請在瀏覽器中完成登入…",

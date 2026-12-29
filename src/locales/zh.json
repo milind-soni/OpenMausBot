@@ -13096,7 +13096,7 @@
   "settings.features.appWatchName": "{bot} 关注 {account}",
   "settings.features.appWatchMore": "关注另一个账号",
   "settings.features.appWatchFirst": "关注账号",
-  "settings.features.appWatchEmpty": "连接 Gmail 这类应用，然后请机器人帮你关注。",
+  "settings.features.appWatchEmpty": "请机器人帮你关注已连接的应用，例如 Gmail。",
   "settings.externalMemory.group": "外部记忆",
   "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它，并把每次对话加进去。",
   "settings.externalMemory.hindsight.switch": "使用 Hindsight 记忆",

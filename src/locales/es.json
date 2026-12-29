@@ -7604,7 +7604,7 @@
   "settings.features.appWatchName": "{bot} está pendiente de {account}",
   "settings.features.appWatchMore": "Vigilar otra cuenta",
   "settings.features.appWatchFirst": "Vigilar una cuenta",
-  "settings.features.appWatchEmpty": "Conecta una app como Gmail y pide a un bot que esté pendiente de ella por ti.",
+  "settings.features.appWatchEmpty": "Pide a un bot que esté pendiente por ti de una app conectada, como Gmail.",
   "composer.placeholder.approvalFirst": "Responde primero a la aprobación",
   "room.feed.replyOne": "1 respuesta",
   "room.feed.replyMany": "{count} respuestas",

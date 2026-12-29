@@ -5166,7 +5166,7 @@
   "settings.features.appWatchName": "{bot} surveille {account}",
   "settings.features.appWatchMore": "Surveiller un autre compte",
   "settings.features.appWatchFirst": "Surveiller un compte",
-  "settings.features.appWatchEmpty": "Connectez une app comme Gmail, puis demandez à un bot de la surveiller pour vous.",
+  "settings.features.appWatchEmpty": "Demandez à un bot de surveiller pour vous une app connectée, comme Gmail.",
   "settings.externalMemory.group": "Mémoire externe",
   "settings.externalMemory.hindsight.line": "Une mémoire à long terme pour chaque bot. Les bots la consultent avant de répondre et y ajoutent chaque conversation.",
   "settings.externalMemory.hindsight.switch": "Utiliser la mémoire Hindsight",

@@ -13880,7 +13880,7 @@
   "settings.features.appWatchName": "{bot}: {account} 지켜보기",
   "settings.features.appWatchMore": "다른 계정 지켜보기",
   "settings.features.appWatchFirst": "계정 지켜보기",
-  "settings.features.appWatchEmpty": "Gmail 같은 앱을 연결한 다음 봇에게 지켜봐 달라고 하세요.",
+  "settings.features.appWatchEmpty": "봇에게 Gmail 같은 연결된 앱을 지켜봐 달라고 하세요.",
   "composer.placeholder.quietThread": "스레드 시작 · @로 봇 부르기",
   "composer.placeholder.newThread": "{name}에서 스레드 시작",
   "composer.placeholder.approvalFirst": "먼저 승인 요청에 답하세요",

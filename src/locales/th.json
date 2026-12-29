@@ -13121,7 +13121,7 @@
   "settings.features.appWatchName": "{bot} ติดตาม {account}",
   "settings.features.appWatchMore": "ติดตามบัญชีอื่น",
   "settings.features.appWatchFirst": "ติดตามบัญชี",
-  "settings.features.appWatchEmpty": "เชื่อมต่อแอป เช่น Gmail แล้วขอให้บอตติดตามให้คุณ",
+  "settings.features.appWatchEmpty": "ขอให้บอตติดตามแอปที่เชื่อมต่อแล้ว เช่น Gmail ให้คุณ",
   "settings.externalMemory.group": "หน่วยความจำภายนอก",
   "settings.externalMemory.hindsight.line": "หน่วยความจำระยะยาวสำหรับบอททุกตัว บอทจะดูก่อนตอบ และเพิ่มทุกบทสนทนาเข้าไป",
   "settings.externalMemory.hindsight.switch": "ใช้หน่วยความจำ Hindsight",

@@ -5360,7 +5360,7 @@
   "settings.features.appWatchName": "{bot} behält {account} im Blick",
   "settings.features.appWatchMore": "Weiteres Konto im Blick behalten",
   "settings.features.appWatchFirst": "Ein Konto im Blick behalten",
-  "settings.features.appWatchEmpty": "Verbinde eine App wie Gmail und bitte dann einen Bot, sie für dich im Blick zu behalten.",
+  "settings.features.appWatchEmpty": "Bitte einen Bot, eine verbundene App wie Gmail für dich im Blick zu behalten.",
   "composer.placeholder.newThread": "Einen Thread in {name} beginnen",
   "composer.placeholder.approvalFirst": "Erst die Freigabe beantworten",
   "room.feed.aria": "Threads in {name}",
