@@ -4074,6 +4074,7 @@
   "model.providerSwitch.confirm": "Trocar com “Pedir”",
   "model.useBotModel": "Usar o modelo de {name}",
   "model.resetScope": "Redefinir o modelo e o esforço de raciocínio para esta conversa e as novas.",
+  "model.resetThreadScope": "Redefinir o modelo e o esforço de raciocínio para esta conversa.",
   "model.botModelTag": "(modelo do bot)",
   "model.followsBot": "Usa o modelo de {name}",
   "model.ownModel": "Modelo próprio desta conversa",

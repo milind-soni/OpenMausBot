@@ -3151,6 +3151,7 @@
   "model.providerSwitch.confirm": "以「詢問」權限切換",
   "model.useBotModel": "使用 {name} 的模型",
   "model.resetScope": "重設目前對話和新對話的模型及推理強度。",
+  "model.resetThreadScope": "重設目前對話的模型及推理強度。",
   "model.botModelTag": "（機器人的模型）",
   "model.followsBot": "使用 {name} 的模型",
   "model.ownModel": "此對話自己的模型",

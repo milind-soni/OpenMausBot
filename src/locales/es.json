@@ -2566,6 +2566,7 @@
   "model.providerSwitch.confirm": "Cambiar con «Preguntar»",
   "model.useBotModel": "Usar el modelo de {name}",
   "model.resetScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo y los nuevos.",
+  "model.resetThreadScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo.",
   "model.botModelTag": "(modelo del bot)",
   "model.followsBot": "Usa el modelo de {name}",
   "model.ownModel": "Modelo propio de este hilo",

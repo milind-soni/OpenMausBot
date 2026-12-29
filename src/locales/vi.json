@@ -2226,6 +2226,7 @@
   "model.providerSwitch.confirm": "Chuyển đổi với quyền Hỏi",
   "model.useBotModel": "Sử dụng mô hình của {name}",
   "model.resetScope": "Đặt lại mô hình và mức suy luận cho cuộc trò chuyện này và các cuộc trò chuyện mới.",
+  "model.resetThreadScope": "Đặt lại mô hình và mức suy luận cho cuộc trò chuyện này.",
   "model.botModelTag": "(mô hình của bot)",
   "model.followsBot": "Sử dụng mô hình của {name}",
   "model.ownModel": "Mô hình riêng của luồng này",

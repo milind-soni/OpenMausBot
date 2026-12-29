@@ -2828,6 +2828,7 @@
   "model.providerSwitch.confirm": "확인 요청으로 바꾸기",
   "model.useBotModel": "{name}의 모델 사용",
   "model.resetScope": "이 스레드와 새 스레드의 모델과 추론 수준을 초기화합니다.",
+  "model.resetThreadScope": "이 스레드의 모델과 추론 수준을 초기화합니다.",
   "model.botModelTag": "(봇의 모델)",
   "model.followsBot": "{name}의 모델 사용 중",
   "model.ownModel": "이 스레드의 자체 모델",

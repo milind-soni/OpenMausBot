@@ -4064,6 +4064,7 @@
   "model.providerSwitch.confirm": "بدّل مع «اسأل»",
   "model.useBotModel": "استخدم نموذج {name}",
   "model.resetScope": "أعد ضبط النموذج ومستوى التفكير لهذه المحادثة والمحادثات الجديدة.",
+  "model.resetThreadScope": "أعد ضبط النموذج ومستوى التفكير لهذه المحادثة.",
   "model.botModelTag": "(نموذج البوت)",
   "model.followsBot": "يستخدم نموذج {name}",
   "model.ownModel": "النموذج الخاص بهذه السلسلة",

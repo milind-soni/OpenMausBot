@@ -3709,6 +3709,7 @@
   "model.providerSwitch.confirm": "「承認を求める」で切り替える",
   "model.useBotModel": "{name} のモデルを使う",
   "model.resetScope": "このスレッドと新しいスレッドのモデルと推論レベルをリセットします。",
+  "model.resetThreadScope": "このスレッドのモデルと推論レベルをリセットします。",
   "model.botModelTag": "（ボットのモデル）",
   "model.followsBot": "{name} のモデルを使用",
   "model.ownModel": "このスレッド独自のモデル",

@@ -3313,6 +3313,7 @@
   "model.providerSwitch.confirm": "Onay iste ile değiştir",
   "model.useBotModel": "{name} adlı botun modelini kullan",
   "model.resetScope": "Bu sohbet ve yeni sohbetler için modeli ve akıl yürütme düzeyini sıfırla.",
+  "model.resetThreadScope": "Bu sohbet için modeli ve akıl yürütme düzeyini sıfırla.",
   "model.botModelTag": "(botun modeli)",
   "model.followsBot": "{name} adlı botun modelini kullanır",
   "model.ownModel": "Bu konunun kendi modeli",

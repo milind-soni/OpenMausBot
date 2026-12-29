@@ -2776,6 +2776,7 @@
   "model.providerSwitch.confirm": "Переключить со «Спрашивать»",
   "model.useBotModel": "Использовать модель {name}",
   "model.resetScope": "Сбросить модель и уровень рассуждений для этой и новых бесед.",
+  "model.resetThreadScope": "Сбросить модель и уровень рассуждений для этой беседы.",
   "model.botModelTag": "(модель бота)",
   "model.followsBot": "Использует модель {name}",
   "model.ownModel": "Собственная модель этого треда",

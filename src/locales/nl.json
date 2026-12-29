@@ -4067,6 +4067,7 @@
   "model.providerSwitch.confirm": "Wijzigen met Vragen",
   "model.useBotModel": "Gebruik het model van {name}",
   "model.resetScope": "Stel het model en de denkinspanning voor deze en nieuwe gesprekken opnieuw in.",
+  "model.resetThreadScope": "Stel het model en de denkinspanning voor dit gesprek opnieuw in.",
   "model.botModelTag": "(model van bot)",
   "model.followsBot": "Gebruikt het model van {name}",
   "model.ownModel": "Eigen model van dit gesprek",

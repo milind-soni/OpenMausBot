@@ -2740,6 +2740,7 @@
   "model.providerSwitch.confirm": "Przełącz z Pytaj",
   "model.useBotModel": "Użyj modelu: {name}",
   "model.resetScope": "Przywróć domyślny model i poziom rozumowania dla tego i nowych wątków.",
+  "model.resetThreadScope": "Przywróć domyślny model i poziom rozumowania dla tego wątku.",
   "model.botModelTag": "(model bota)",
   "model.followsBot": "Używa modelu: {name}",
   "model.ownModel": "Własny model tego wątku",

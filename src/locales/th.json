@@ -3647,6 +3647,7 @@
   "model.providerSwitch.confirm": "สลับโดยถามก่อน",
   "model.useBotModel": "ใช้โมเดลของ {name}",
   "model.resetScope": "รีเซ็ตโมเดลและระดับการใช้เหตุผลสำหรับเธรดนี้และเธรดใหม่",
+  "model.resetThreadScope": "รีเซ็ตโมเดลและระดับการใช้เหตุผลสำหรับเธรดนี้",
   "model.botModelTag": "(โมเดลของบอท)",
   "model.followsBot": "ใช้โมเดลของ {name}",
   "model.ownModel": "โมเดลเฉพาะของเธรดนี้",

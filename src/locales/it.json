@@ -3612,6 +3612,7 @@
   "model.providerSwitch.confirm": "Passa con Chiedi",
   "model.useBotModel": "Usa il modello di {name}",
   "model.resetScope": "Reimposta il modello e lo sforzo di ragionamento per questa conversazione e quelle nuove.",
+  "model.resetThreadScope": "Reimposta il modello e lo sforzo di ragionamento per questa conversazione.",
   "model.botModelTag": "(modello del bot)",
   "model.followsBot": "Usa il modello di {name}",
   "model.ownModel": "Modello proprio di questa conversazione",

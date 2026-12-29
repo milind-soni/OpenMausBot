@@ -4017,6 +4017,7 @@
   "model.providerSwitch.confirm": "Ganti dengan “Tanya”",
   "model.useBotModel": "Gunakan model {name}",
   "model.resetScope": "Atur ulang model dan tingkat penalaran untuk utas ini dan utas baru.",
+  "model.resetThreadScope": "Atur ulang model dan tingkat penalaran untuk utas ini.",
   "model.botModelTag": "(model bot)",
   "model.followsBot": "Menggunakan model {name}",
   "model.ownModel": "Model khusus percakapan ini",

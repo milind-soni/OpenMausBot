@@ -4381,6 +4381,7 @@
   "model.providerSwitch.confirm": "Switch with Ask",
   "model.useBotModel": "Use {name}'s model",
   "model.resetScope": "Reset the model and effort for this thread and new threads.",
+  "model.resetThreadScope": "Reset the model and effort for this thread.",
   "model.botModelTag": "(bot's model)",
   "model.followsBot": "Uses {name}'s model",
   "model.ownModel": "This thread's own model",

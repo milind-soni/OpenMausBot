@@ -1566,6 +1566,7 @@
   "task.deleteAria": "Thread löschen",
   "task.deleteTitle": "Diesen Thread und sein Gespräch löschen",
   "model.resetScope": "Modell und Denkaufwand für diesen und neue Threads zurücksetzen.",
+  "model.resetThreadScope": "Modell und Denkaufwand für diesen Thread zurücksetzen.",
   "model.effort.max": "Maximal",
   "model.simple.model": "Modell",
   "model.simple.reasoning": "Denkaufwand",
