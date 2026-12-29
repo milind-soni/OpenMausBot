@@ -119,6 +119,13 @@ export function parseJournal(value) {
   return value;
 }
 
+/** A move's journal that holds this computer, so nothing is copied from it: any but one the Admin paused before the
+ * move ever froze this computer (run: `phase: "copy", paused: true`; never with `frozenAt`, which the freeze writes and
+ * a pause keeps). A move that froze has run its final pass: it let go of this computer's sign-ins and app events, so it
+ * holds even when paused and thawed. Turned on again, the move clears `paused` and holds. Whether a paused move sent
+ * anything at all is not in the journal: one-home-main.mjs asks the send for that. */
+export const moveHolds = (journal) => journal != null && !(journal.phase === "copy" && journal.paused === true && !journal.thaw && journal.frozenAt == null);
+
 /** Home is My Cloud by this journal: its switch happened, and its bots are not on their way back here. */
 export const awayIn = (journal) => AWAY.has(journal?.phase ?? "");
 

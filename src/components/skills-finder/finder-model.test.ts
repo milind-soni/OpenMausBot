@@ -85,6 +85,58 @@ describe("Skills Finder model", () => {
     expect(skillsForLocation({ kind: "bot", botId: "b-sales" }, SNAPSHOT, BOTS).map((s) => s.name)).toEqual(["code-review", "sales-pitch"]);
   });
 
+  it("includes library-assigned skills under matching bots, departments, and all-bots", () => {
+    const withLibrary: WorkspaceSkillsSnapshot = {
+      ...SNAPSHOT,
+      skills: [
+        ...SAMPLE_SKILLS,
+        {
+          id: "library:release-notes",
+          name: "release-notes",
+          description: "Draft release notes",
+          origin: "library",
+          source: "library import",
+          sourceKind: "local",
+          enabled: true,
+          scope: { allBots: false, departments: [], bots: ["b-eng"] },
+          botOff: [],
+          editable: false,
+          readOnly: true,
+          warnings: [],
+          files: ["SKILL.md"],
+          importedAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          id: "library:org-policy",
+          name: "org-policy",
+          description: "Org policy",
+          origin: "library",
+          source: "library import",
+          sourceKind: "local",
+          enabled: true,
+          scope: { allBots: true, departments: [], bots: [] },
+          botOff: [],
+          editable: false,
+          readOnly: true,
+          warnings: [],
+          files: ["SKILL.md"],
+          importedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    };
+    expect(skillsForLocation({ kind: "all-bots" }, withLibrary, BOTS).map((s) => s.name)).toEqual(["code-review", "org-policy"]);
+    expect(skillsForLocation({ kind: "bot", botId: "b-eng" }, withLibrary, BOTS).map((s) => s.name)).toEqual([
+      "code-review",
+      "release-notes",
+      "org-policy",
+    ]);
+    expect(skillsForLocation({ kind: "bot", botId: "b-sales" }, withLibrary, BOTS).map((s) => s.name)).toEqual([
+      "code-review",
+      "sales-pitch",
+      "org-policy",
+    ]);
+  });
+
   it("updates scopes cleanly on copy vs cut transfers", () => {
     const copied = nextScopeForTransfer(
       { allBots: false, departments: ["Sales"], bots: [] },

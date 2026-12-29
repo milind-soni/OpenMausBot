@@ -49,10 +49,8 @@ describe("people table", () => {
     expect(html).toContain("$3.50");
     expect(html).toContain("Never");
     expect(html).toContain("everyone at acme.test");
-    expect(html).toContain(">Make user<");
-    expect(html).toContain(">Make admin<");
-    expect(html).toContain(">Remove<");
-    expect(html).toContain('aria-label="Invite link"');
+    expect(html).toContain('aria-label="More · ada@example.test"');
+    expect(html).toContain('aria-label="More · everyone at acme.test"');
   });
 
   it("says so when nobody is on the list", () => {
@@ -92,12 +90,13 @@ describe("people on a workspace the organisation's Admin manages", () => {
     const people: Person[] = [{ entry: "bob@acme.test", role: "member", isDomain: false, lastSeenAt: null, devices: 1, turns: 3, costUsd: 1.25 }];
     const html = renderToStaticMarkup(createElement(PortalPeople, { peopleUrl: url, people }));
     expect(html).toContain("data-people-portal");
+    expect(html).not.toContain('aria-haspopup="menu"');
     expect(html).toContain("People are managed in your organization&#x27;s Admin");
     expect(html).toContain(`href="${url}"`);
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain("Manage people in Admin");
-    expect(html).toContain("bob@acme.test");
+    expect(html).toContain('aria-label="bob@acme.test"');
     expect(html).toContain("$1.25");
     expect(html).not.toMatch(/Make admin|Make user|>Remove<|Invite link|<input|<form|pairing code|ends their account sessions/);
     expect(renderToStaticMarkup(createElement(PortalPeople, { peopleUrl: null, people: [] }))).toContain("Nobody has signed in here yet.");

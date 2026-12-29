@@ -50,7 +50,7 @@ describe("MausBot's identity is its mark, never its name", () => {
 });
 
 describe("what MausBot offers to set up", () => {
-  const fresh = { aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false };
+  const fresh = { aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false, promotions: true };
 
   it("in Advanced mode, as on a new install before: an AI, bots, apps, the phone and the Cloud", () => {
     expect(setupSteps(fresh)).toEqual(["ai", "bots", "apps", "phone", "cloud"]);
@@ -75,6 +75,12 @@ describe("what MausBot offers to set up", () => {
     expect(introChips({ ...fresh, aiReady: true })).not.toContain("notify");
     expect(introChips({ ...fresh, aiReady: true, ownBots: 2, notificationsOff: true })).toEqual([]);
     expect(introChips({ ...fresh, team: true, notificationsOff: true })).toEqual([]);
+  });
+
+  it("offers the Cloud only while Promotional messages are on; nothing else changes", () => {
+    expect(setupSteps({ ...fresh, promotions: false })).toEqual(["ai", "bots", "apps", "phone"]);
+    expect(introChips({ ...fresh, promotions: false })).toEqual(["ai", "apps", "phone"]);
+    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true, notificationsOff: true, promotions: false })).toEqual(["notify"]);
   });
 
   it("never offers a bot (the sidebar's + adds one), nor nags a person who is set up or a Team Cloud member", () => {

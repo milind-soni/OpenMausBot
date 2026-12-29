@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ModelCatalog, ProviderDriver } from "../contracts.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "./openai-chat-fetch.ts";
 
 // Chat Completions: https://greenference.com/docs/chat-completions
 const DEFAULT_URL = "https://llm.eu.greenference.com/v1";
@@ -87,7 +88,7 @@ export const GreenferenceDriver: ProviderDriver<GreenferenceConfig> = {
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
-        const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
+        const rows = z.object({ data: z.array(z.unknown()) }).parse(await readBoundedJson(response, JSON_BODY_LIMIT_BYTES)).data;
         const options: ModelCatalog["options"] = [];
         const images = new Set<string>();
         for (const row of rows) {

@@ -5,7 +5,7 @@ const access = { url: "https://cloud.openmausbot.com/api/cloud/services/x", toke
 const paid = (deviceId = "device-1") => ({ status: "connected", deviceId, entitlement: { plan: "pro", status: "active", tier: "pro" } });
 
 /** Over a fake clock: `pass(ms)` moves it on and runs the retry wait if it came due. */
-function sync(fetchAccess = vi.fn(async () => access)) {
+function sync(fetchAccess = vi.fn(async () => access), options = {}) {
   const sent = [], notes = [], waits = [];
   let clock = 1_800_000_000_000;
   const timers = { set: (work, ms) => { const timer = { work, at: clock + ms, ms }; waits.push(timer); return timer; }, clear: (timer) => { const at = waits.indexOf(timer); if (at >= 0) waits.splice(at, 1); } };
@@ -14,7 +14,7 @@ function sync(fetchAccess = vi.fn(async () => access)) {
     for (const timer of waits.filter((entry) => entry.at <= clock)) { waits.splice(waits.indexOf(timer), 1); timer.work(); }
     for (let i = 0; i < 10; i++) await Promise.resolve();
   };
-  return { sent, notes, fetchAccess, waits, pass, x: createIncludedXSync({ fetchAccess, send: (value, note) => { sent.push(value); notes.push(note ?? null); }, now: () => clock, random: () => 0.5, timers }) };
+  return { sent, notes, fetchAccess, waits, pass, x: createIncludedXSync({ fetchAccess, send: (value, note) => { sent.push(value); notes.push(note ?? null); }, now: () => clock, random: () => 0.5, timers, ...options }) };
 }
 
 describe("included X research access on the desktop", () => {
@@ -44,12 +44,17 @@ describe("included X research access on the desktop", () => {
     }
   });
 
-  it("fetches a new token for a new sign-in on this computer", async () => {
+  it("fetches a new token for a new sign-in on this computer, and clears the one before while it asks", async () => {
     const { x, sent, fetchAccess } = sync();
     await x.onState(paid("device-1"));
-    await x.onState(paid("device-2"));
+    let answer;
+    fetchAccess.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const switched = x.onState(paid("device-2"));
+    expect(sent).toEqual([access, null]);
+    answer(access);
+    await switched;
     expect(fetchAccess).toHaveBeenCalledTimes(2);
-    expect(sent).toEqual([access, access]);
+    expect(sent).toEqual([access, null, access]);
   });
 
   it("a change of account with the Admin down: the account before's token doesn't stay with the server", async () => {
@@ -220,5 +225,29 @@ describe("main.mjs's wiring of included X research access", () => {
     proc = { postMessage: () => { throw new Error("port closed"); } };
     x.serverStarted();
     expect(logged).toEqual(["X research access sync failed: port closed"]);
+  });
+
+  it("asks again an hour after a no to meeting access, and keeps a grant", async () => {
+    const fetchAccess = vi.fn(async () => access).mockResolvedValueOnce(null);
+    const { x, sent, pass } = sync(fetchAccess, { refusalMs: 60 * 60_000 });
+    await x.onState(paid());
+    await pass(59 * 60_000);
+    await x.onState(paid());
+    expect(fetchAccess).toHaveBeenCalledTimes(1);
+    for (const wait of [60_000, 24 * 60 * 60_000]) {
+      await pass(wait);
+      await x.onState(paid());
+      expect(fetchAccess).toHaveBeenCalledTimes(2);
+    }
+    expect(sent).toEqual([null, access]);
+  });
+
+  it("asks for meeting routing with its own grant and message", async () => {
+    const posted = [];
+    const account = { xResearchAccess: vi.fn(async () => access) };
+    const x = createDesktopIncludedX({ account: () => account, server: () => ({ postMessage: (message) => posted.push(message) }), log: () => {}, meeting: true });
+    await x.onState(paid());
+    expect(account.xResearchAccess).toHaveBeenCalledWith(true);
+    expect(posted).toEqual([{ type: "openmausbot:included-meeting", access }]);
   });
 });

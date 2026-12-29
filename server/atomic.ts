@@ -54,6 +54,9 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, options
   timeBlocking("saves", () => writeWhole(path, data, options));
 }
 
+/** writeWhole's temp file, `<file>.<pid>.<uuid>.tmp`, exactly; nothing else is ever taken for one. */
+export const ATOMIC_TEMP = /^(.+)\.([1-9]\d{0,9})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+
 function writeWhole(path: string, data: string | Uint8Array, options: AtomicWriteOptions): void {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   let fd: number | null = null;

@@ -24,7 +24,7 @@ export function partitionCustomModels<T extends { id: string; loaded?: boolean }
   return { pinned, rest };
 }
 
-export function suggestedModels<T extends { id: string }>(
+export function suggestedModels<T extends { id: string; older?: true }>(
   options: readonly T[],
   defaultId: string,
   currentId: string | undefined,
@@ -39,6 +39,6 @@ export function suggestedModels<T extends { id: string }>(
   };
   add(currentId ? options.find((option) => option.id === currentId) : undefined);
   add(options.find((option) => option.id === defaultId));
-  for (const option of options) add(option);
+  for (const option of options) if (!option.older) add(option);
   return picked;
 }

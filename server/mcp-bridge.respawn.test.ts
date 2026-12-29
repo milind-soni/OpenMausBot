@@ -115,7 +115,19 @@ describe("the bridge survives a helper that dies", () => {
   }, 30_000);
 
   it("says the helper stopped when it does not come back, and stays up for the next call", async () => {
-    const { helper, entry } = bridgeHome(CRASHES);
+    const { home, helper, entry } = bridgeHome(CRASHES);
+    // This bridge skips its waits between new starts and writes down how long each was to last.
+    const waits = join(home, "waits");
+    writeFileSync(waits, "");
+    writeFileSync(entry, `${readFileSync(entry, "utf8")}
+import { appendFileSync } from "node:fs";
+const later = setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => {
+  if (![500, 1_500, 3_000].includes(ms)) return later(run, ms, ...rest);
+  appendFileSync(${JSON.stringify(waits)}, ms + "\\n");
+  return later(run, 0, ...rest);
+};
+`);
     const { bridge, call, reply, initialize } = startBridge(entry);
     await initialize(1);
     call(2, "echo");
@@ -128,7 +140,8 @@ describe("the bridge survives a helper that dies", () => {
     const answer = await reply(4, 20_000);
     expect(answer.result.isError).toBe(true);
     expect(JSON.stringify(answer)).toContain(STOPPED);
-    expect(Date.now() - asked).toBeLessThan(15_000);
+    const skipped = readFileSync(waits, "utf8").split("\n").reduce((sum, ms) => sum + Number(ms), 0);
+    expect(Date.now() - asked + skipped).toBeLessThan(15_000);
     expect(bridge.exitCode).toBeNull();
     bridge.stdin.end();
     await new Promise((settle) => bridge.once("close", settle));

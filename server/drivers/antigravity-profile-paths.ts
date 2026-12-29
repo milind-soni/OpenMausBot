@@ -10,31 +10,26 @@ export function antigravitySessionOutputDirectory(profile: string, sessionId: st
   return join(realpathSync.native(profile), ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId, ".system_generated");
 }
 
-// Google's native CLI blocks read_file inside --app-data-dir (antigravity-acp), while the legacy packaged harness
-// only allows reading under antigravity-acp, config/skills, and antigravity-cli/skills.
-export function antigravitySkillsDirectory(profile: string, nativeCli = true): string {
+/** Where staged skills go, by runtime. agy_acp_server's pre-tool hook lets the agent read only the turn's folder,
+ * antigravity-acp and its own skill folders. Google's native CLI refuses every read under its app-data folder ("Matches
+ * hardcoded system protection boundary rule") but reads the rest of the profile. Neither discovers skills in either. */
+function antigravitySkillsDirectory(profile: string, nativeCli: boolean): string {
   return nativeCli ? join(profile, "omb-skills") : join(profile, ANTIGRAVITY_APP_DATA_DIR, "omb-skills");
 }
 
-export function antigravityProfileBox(profile: string, nativeCli = true): { rw?: string[]; ro: string[] } {
-  const skills = antigravitySkillsDirectory(profile, nativeCli);
-  if (nativeCli) return { ro: [skills] };
+export function antigravityProfileBox(profile: string): { rw: string[]; ro: string[] } {
   // On Linux a nested mount doesn't prevent renaming its parent. Bind the parent while allowing token replacement inside it.
-  return { rw: [dirname(skills)], ro: [skills] };
+  return { rw: [join(profile, ANTIGRAVITY_APP_DATA_DIR)], ro: [antigravitySkillsDirectory(profile, false), antigravitySkillsDirectory(profile, true)] };
 }
 
-export function ensureRealProfileDirectory(path: string): void {
-  try { mkdirSync(path, { mode: 0o700 }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  if (!lstatSync(path).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
-}
-
-export function ensureAntigravitySkillsDirectory(profile: string, nativeCli = true): string {
+export function ensureAntigravitySkillsDirectory(profile: string, nativeCli: boolean): string {
   const skills = antigravitySkillsDirectory(profile, nativeCli);
   for (const path of nativeCli ? [skills] : [dirname(skills), skills]) {
-    ensureRealProfileDirectory(path);
+    try { mkdirSync(path, { mode: 0o700 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (!lstatSync(path).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
   }
   return skills;
 }

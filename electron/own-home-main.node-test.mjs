@@ -265,3 +265,156 @@ test("once home is on a server that was then removed from the list, this compute
   assert.deepEqual(asked.filter((line) => line.startsWith("server ")), [], "nothing is asked of a server this app signed out of");
   own.close();
 });
+
+test("from the offline screen, Use this computer instead opens this computer's own copy with every automation off and lets the server go", async () => {
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const run = ({ phase = "done", status = 200 } = {}) => {
+    const choice = memory(kept), journal = memory({ v: 1, phase, cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+    const asked = [], changes = [];
+    const localRequest = async (route, init) => {
+      asked.push(`${init?.method ?? "GET"} ${route} ${init?.body ?? ""}`.trim());
+      return route === "/api/move/freeze" && init?.method === "DELETE" ? new Response(status === 200 ? "{}" : "", { status }) : Response.json({ frozen: true });
+    };
+    const own = installOwnHome({
+      localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage, family], handoff: async () => ({}), journal, choice,
+      sendState: memory(), cloudJournal: () => null, onChange: () => changes.push(1), now: () => 5_000,
+    });
+    return { own, asked, changes, journal, choice };
+  };
+
+  const done = run();
+  assert.equal(await done.own.useHere(), true);
+  assert.deepEqual(done.asked, ['DELETE /api/move/freeze {"automations":"off"}'], "the copy here opens with its automations off");
+  assert.equal(done.journal.read(), null);
+  assert.equal(done.choice.read(), null);
+  assert.equal(done.own.origin(), null, "This computer is a place of its own again");
+  assert.ok(done.changes.length > 0, "the rail and window hear of it");
+  done.own.close();
+
+  const failed = run({ status: 409 });
+  await assert.rejects(failed.own.useHere());
+  assert.equal(failed.own.origin(), garage.origin, "nothing is let go when the copy can't open");
+  assert.deepEqual(failed.choice.read(), kept);
+  failed.own.close();
+
+  const unsaved = run();
+  unsaved.choice.write = () => { throw new Error("disk full"); };
+  await assert.rejects(unsaved.own.useHere());
+  assert.notEqual(unsaved.journal.read(), null, "a choice that can't be let go keeps the move's journal, so no new move starts");
+  unsaved.own.close();
+
+  const moving = run({ phase: "final" });
+  assert.equal(await moving.own.useHere(), false, "not while the move is under way");
+  assert.deepEqual(moving.asked, []);
+  moving.own.close();
+});
+
+test("a move's journal left without its server, with this computer's own copy open, is let go of; a frozen copy keeps it", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const moved = () => ({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const make = ({ frozen = false, choice = memory() } = {}) => {
+    const journal = memory(moved());
+    const localRequest = async (route, init) => (route === "/api/move/freeze" && (init?.method ?? "GET") === "GET" ? Response.json({ frozen }) : Response.json({}));
+    const own = installOwnHome({
+      localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage], handoff: async () => ({}), journal, choice,
+      sendState: memory(), cloudJournal: () => null, now: () => 5_000,
+    });
+    return { own, journal };
+  };
+
+  const restarted = make();
+  await restarted.own.kick();
+  assert.equal(restarted.journal.read(), null, "a journal write that failed after the choice was let go of is finished at the next start");
+  restarted.own.close();
+
+  const frozen = make({ frozen: true });
+  await frozen.own.kick();
+  assert.deepEqual(frozen.journal.read(), moved(), "a frozen copy keeps its move's journal");
+  frozen.own.close();
+
+  const late = make({ choice: memory(kept) });
+  const write = late.journal.write;
+  let wroteBack = false;
+  late.journal.write = (value) => {
+    write(value);
+    if (value === null && !wroteBack) { wroteBack = true; queueMicrotask(() => write(moved())); }
+  };
+  assert.equal(await late.own.useHere(), true);
+  for (let i = 0; i < 100 && (!wroteBack || late.journal.read() !== null); i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(wroteBack);
+  assert.equal(late.journal.read(), null, "a run in flight that writes the journal back after Use this computer instead is let go of too");
+  late.own.close();
+});
+
+test("a run that started while Use this computer instead was opening the copy can't write the move's journal back, even when the copy then can't say it is open", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const journal = memory({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const gate = () => { let open; const shut = new Promise((resolve) => { open = resolve; }); return { shut, open }; };
+  const opening = gate(), sending = gate();
+  let sendAsked = false;
+  const localRequest = async (route, init) => {
+    const method = init?.method ?? "GET";
+    if (route === "/api/move/freeze" && method === "DELETE") { await opening.shut; return Response.json({}); }
+    if (route === "/api/move/freeze") return new Response("", { status: 503 });
+    sendAsked = true;
+    await sending.shut;
+    return new Response("", { status: 503 });
+  };
+  const own = installOwnHome({
+    localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage], handoff: async () => ({}), journal, choice: memory(kept),
+    sendState: memory(), cloudJournal: () => null, version: "0.1.152", now: () => 5_000,
+  });
+  const usingHere = own.useHere();
+  const worker = own.kick();
+  for (let i = 0; i < 100 && !sendAsked; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sendAsked, "the run is in flight");
+  opening.open();
+  assert.equal(await usingHere, true);
+  assert.equal(journal.read(), null);
+  sending.open();
+  await worker;
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(journal.read(), null, "the run's late write is let go of, so Make my home is offered again");
+  own.close();
+});
+
+test("a server chosen while a run from before Use this computer instead is still in flight waits for that run, so its journal is never written for the new server", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const writes = [];
+  const journal = memory({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const recorded = { read: () => journal.read(), write: (value) => { writes.push(value); journal.write(value); } };
+  const gate = () => { let open; const shut = new Promise((resolve) => { open = resolve; }); return { shut, open }; };
+  const opening = gate(), sending = gate();
+  let sendAsked = false;
+  const localRequest = async (route, init) => {
+    const method = init?.method ?? "GET";
+    if (route === "/api/move/freeze" && method === "DELETE") { await opening.shut; return Response.json({}); }
+    if (route === "/api/move/freeze") return new Response("", { status: 503 });
+    sendAsked = true;
+    await sending.shut;
+    return new Response("", { status: 503 });
+  };
+  const own = installOwnHome({
+    localRequest, fetch: servers({ [family.origin]: { own: true } }).fetch, environments: () => [garage, family], handoff: async () => ({}),
+    journal: recorded, choice: memory(kept), sendState: memory(), cloudJournal: () => null, version: "0.1.152", now: () => 5_000,
+  });
+  const usingHere = own.useHere();
+  const worker = own.kick();
+  for (let i = 0; i < 100 && !sendAsked; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sendAsked, "the run is in flight");
+  opening.open();
+  assert.equal(await usingHere, true);
+  const starting = own.start("f");
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  sending.open();
+  assert.deepEqual(await starting, { started: true });
+  await worker;
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(own.chosen()?.id, "f");
+  assert.deepEqual(writes.filter((value) => value?.cloud?.origin === garage.origin), [], "the old run's journal never comes back once the new server is chosen");
+  own.close();
+});

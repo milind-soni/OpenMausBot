@@ -9,9 +9,13 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { createControlClient } from "./control-client.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
+import { onOwnServer, sharedServer, type ServerTurn } from "./testing/shared-server.ts";
+import { openSse } from "./testing/sse.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { withAnswer } from "./testing/your-computer.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -24,8 +28,6 @@ const SETTLED = "Your downstream room requests have settled.";
 const GOAL_RUN_ENDED = "The goal run this step belonged to ended with the restart.";
 const INTERRUPTED_LINE = "turn interrupted — OpenMausBot restarted";
 
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 type Row = Record<string, any>;
 interface RuntimeDb {
@@ -52,9 +54,17 @@ const chipText = (message: any): string => [message.tool?.name, message.tool?.ou
 
 type Responder = { kind: "member"; botId: string } | { kind: "mentions" } | { kind: "everyone" };
 
-async function scenario(test: (f: any) => Promise<void>, options: { fake?: Record<string, string>; scripted?: boolean } = {}) {
+const launch = (parentEnv: NodeJS.ProcessEnv, scripted = true) => launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted });
+const onSharedServer = sharedServer(() => launch(process.env));
+const scenario = (test: (f: any) => Promise<void>) => onSharedServer((turn) => play(turn, test, process.env));
+
+/** For a test that restarts its server, saves a key on it or needs another fake engine. */
+const scenarioOnOwnServer = (test: (f: any) => Promise<void>, options: { fake?: Record<string, string>; scripted?: boolean } = {}) => {
   const parentEnv: NodeJS.ProcessEnv = { ...process.env, ...options.fake };
-  const session = await launchVerificationServer(parentEnv, undefined, undefined, undefined, undefined, { scripted: options.scripted !== false });
+  return onOwnServer(() => launch(parentEnv, options.scripted !== false), (turn) => play(turn, test, parentEnv));
+};
+
+async function play({ session, dir, own: ofThisTest }: ServerTurn, test: (f: any) => Promise<void>, parentEnv: NodeJS.ProcessEnv) {
   const url = session.info.url;
   const dataDir = session.info.dataDir;
   let server: ChildProcess = session.child;
@@ -91,6 +101,7 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
       writeFileSync(planPath, JSON.stringify(plan));
     };
     writeFileSync(planPath, JSON.stringify(plan));
+    rmSync(`${planPath}.evidence.jsonl`, { force: true });
 
     const room = async (name: string, memberIds: string[], defaultResponder: Responder) => {
       const created = await api("POST", "/api/groups", { name, memberIds, setup: { bulletin: "", defaultResponder } });
@@ -105,11 +116,14 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
     };
     const roomView = async (groupId: string) => ((await api("GET", "/api/bots?messages=0")).body.groups as any[]).find((group) => group.id === groupId);
     const bots = async () => (await api("GET", "/api/bots?messages=0")).body.bots as any[];
-    const db = () => readRuntimeDb(dataDir);
+    const db = () => {
+      const { assignments, events } = readRuntimeDb(dataDir);
+      return { assignments: assignments.filter((row) => ofThisTest(row.assignee)), events };
+    };
     const roots = () => db().assignments.filter((row) => !row.parentId);
     const roomRoots = (threadId: string) => roots().filter((row) => row.assignee?.destination?.threadId === threadId);
     const eventsOf = (id: string) => db().events.filter((event) => event.assignmentId === id).map((event) => event.kind);
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => ofThisTest(turn) && (!botId || turn.botId === botId));
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const messages = async (threadId: string): Promise<any[]> => (await api("GET", `/api/threads/${threadId}/messages?limit=300`)).body.messages ?? [];
@@ -122,12 +136,12 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
       const root = ended();
       expect(await said(threadId, text), root ? `root ${root.status} (${root.outcome}): ${root.result}` : "").toBe(1);
     };
-    const gate = (name: string) => join(dataDir, `${name}.gate`);
+    const gate = (name: string) => join(dir, `${name}.gate`);
     const open = (name: string) => writeFileSync(gate(name), "open");
-    const ready = (name: string) => join(dataDir, `${name}.ready`);
+    const ready = (name: string) => join(dir, `${name}.ready`);
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     try {
-      await test({ api, cli, bot, clive, dataDir, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, messages, chips, said, final,
+      await test({ api, cli, bot, clive, dataDir, url, script, room, post, roomView, bots, db, roots, roomRoots, eventsOf, turns, turn, own, ofThisTest, messages, chips, said, final,
         gate, open, ready, settle, restart });
     } catch (error) {
       const summary = {
@@ -143,7 +157,6 @@ async function scenario(test: (f: any) => Promise<void>, options: { fake?: Recor
     expect(turns().filter((record) => record.unplanned).map((record) => own(record).slice(0, 300))).toEqual([]);
   } finally {
     if (restarted) await waitForExit(server, { signal: "SIGTERM" });
-    await session.close();
   }
 }
 
@@ -176,7 +189,7 @@ it("R1 runs each responder of a person's room message as a root in the room thre
   expect(f.turns().map((record: any) => record.planKey).sort()).toEqual(["C0", "M0"]);
 }), hostTimeout(60_000));
 
-it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full reaches the teammate's row and turn", () => scenario(async (f) => {
+it("R2 a member's coordinate_bots reuses its turn's root, and a Chief's Full reaches the teammate's row and turn", () => scenarioOnOwnServer(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   expect((await f.api("PATCH", `/api/bots/${f.clive.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true })).status).toBe(200);
   // Full on the Chief is the operator's grant, seeded on the stored record while the server is down.
@@ -229,7 +242,7 @@ const parkOnCredential = async (f: any, room: { id: string; threadId: string }, 
   return { card, parked };
 };
 
-it("R3 parks a member's root on its credential card, keeps the room taking messages, and resumes the member with the provided line", () => scenario(async (f) => {
+it("R3 parks a member's root on its credential card, keeps the room taking messages, and resumes the member with the provided line", () => scenarioOnOwnServer(async (f) => {
   const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
   const { card, parked } = await parkOnCredential(f, room, "R3-JOB");
   f.script(f.clive.id, { key: "C-TYPED", match: ["R3-TYPED"], reply: "R3-TYPED-DONE: hello back." }, { key: "C1", match: [SECRET_PROVIDED], reply: "R3-DONE: the model is set up." });
@@ -257,7 +270,7 @@ it("R3 parks a member's root on its credential card, keeps the room taking messa
   expect((await f.roomView(room.id)).working).toBe(false);
 }), hostTimeout(90_000));
 
-it("R4 Stop in the room cancels the parked root and stops the card; providing afterwards saves but starts nothing", () => scenario(async (f) => {
+it("R4 Stop in the room cancels the parked root and stops the card; providing afterwards saves but starts nothing", () => scenarioOnOwnServer(async (f) => {
   const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
   const { card, parked } = await parkOnCredential(f, room, "R4-JOB");
   expect((await f.api("POST", `/api/groups/${room.id}/interrupt`, { threadId: room.threadId })).status).toBe(200);
@@ -428,7 +441,7 @@ itHost("R5 queues a member's root on the computer seat at the wait ceiling, FIFO
   }
 }, hostTimeout(120_000));
 
-it("R6 reruns a member's cut turn once after a restart, in place, with the restart note and the member's resuming chip", () => scenario(async (f) => {
+it("R6 reruns a member's cut turn once after a restart, in place, with the restart note and the member's resuming chip", () => scenarioOnOwnServer(async (f) => {
   const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C-RERUN", match: ["R6-JOB", RERUN_NOTE], reply: "R6-FINAL: migrated once." },
@@ -461,7 +474,7 @@ it("R6 reruns a member's cut turn once after a restart, in place, with the resta
 it("R6 does not rerun a member's cut turn that already pushed: the root ends with what it did, said once in the room", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-room-roots-outward-"));
   try {
-    await scenario(async (f) => {
+    await scenarioOnOwnServer(async (f) => {
       const room = await f.room("Engineering", [f.clive.id], { kind: "member", botId: f.clive.id });
       await f.post(room, "R6B-JOB: push the release branch.");
       await expect.poll(async () => (await f.messages(room.threadId)).some((message: any) => message.kind === "activity" && message.tool?.name === "Bash" && message.tool.ok === true), { timeout: 30_000 }).toBe(true);
@@ -496,7 +509,7 @@ it("R6 does not rerun a member's cut turn that already pushed: the root ends wit
   }
 }, hostTimeout(90_000));
 
-it("R7 does not rerun a cut goal step after a restart: its run ended with the restart, the step ends with that reason, silently", () => scenario(async (f) => {
+it("R7 does not rerun a cut goal step after a restart: its run ended with the restart, the step ends with that reason, silently", () => scenarioOnOwnServer(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id, { key: "C-STEP", match: ["R7-GOAL"], readyFile: f.ready("step"), gateFile: f.gate("step"), reply: "never" });
@@ -524,7 +537,7 @@ it("R7 does not rerun a cut goal step after a restart: its run ended with the re
   expect(nothingLive(f)).toEqual([]);
 }), hostTimeout(90_000));
 
-it("R7 a goal step the watchdog stops after it posted a credential card fails as stalled and stops the card", () => scenario(async (f) => {
+it("R7 a goal step the watchdog stops after it posted a credential card fails as stalled and stops the card", () => scenarioOnOwnServer(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
@@ -565,28 +578,56 @@ it("R8 runs a chained @mention as a root of its own, with the hop recorded", () 
   expect(mentioned.parentId).toBeUndefined();
   expect(f.db().assignments).toHaveLength(2);
   expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1"]);
+  const booked = () => jsonLines(join(f.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`)).filter((row) => row.turnId && f.ofThisTest(row));
+  await expect.poll(() => booked().length, { timeout: 15_000 }).toBe(2);
+  expect(booked().map((row) => [row.botId, row.parent])).toEqual([[f.clive.id, undefined], [mira.id, { threadId: room.threadId, turnId: booked()[0].turnId }]]);
   expect(nothingLive(f)).toEqual([]);
   expect((await f.roomView(room.id))).toMatchObject({ working: false, busyBotId: null });
 }), hostTimeout(60_000));
 
-it("R8 answers a direct bot @mention again for a bot that already spoke, up to three hops", () => scenario(async (f) => {
+it("R8 answers a direct bot @mention again for a bot that already spoke, up to six hops", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
   const room = await f.room("Engineering", [f.clive.id, mira.id], { kind: "member", botId: f.clive.id });
   f.script(f.clive.id,
     { key: "C0", match: ["R8B-JOB"], reply: "R8B-C0: @Mira please check the total." },
     { key: "C2", match: ["R8B-M1"], reply: "R8B-C2: @Mira and the tax line?" },
+    { key: "C4", match: ["R8B-M3"], reply: "R8B-C4: @Mira and shipping?" },
+    { key: "C6", match: ["R8B-M5"], reply: "R8B-C6: @Mira one more?" },
     { key: "C-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   f.script(mira.id,
     { key: "M1", match: ["R8B-C0"], reply: "R8B-M1: 42. @Clive anything else?" },
-    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive done." },
+    { key: "M3", match: ["R8B-C2"], reply: "R8B-M3: tax is 4. @Clive next?" },
+    { key: "M5", match: ["R8B-C4"], reply: "R8B-M5: shipping is 2. @Clive next?" },
     { key: "M-EXTRA", repeat: true, match: ["R8B"], reply: "R8B-EXTRA" });
   await f.post(room, "R8B-JOB: what is the week's total?");
-  await f.final(room.threadId, "R8B-M3");
-  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(["completed", "completed", "completed", "completed"]);
-  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)"]);
-  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3"]);
+  await f.final(room.threadId, "R8B-C6");
+  await expect.poll(() => f.roomRoots(room.threadId).map((row: any) => row.status), { timeout: 15_000 }).toEqual(Array(7).fill("completed"));
+  expect(f.roomRoots(room.threadId).map((row: any) => row.brief.split(":")[0])).toEqual(["R8B-JOB", "Mentioned by Clive (hop 1)", "Mentioned by Mira (hop 2)", "Mentioned by Clive (hop 3)", "Mentioned by Mira (hop 4)", "Mentioned by Clive (hop 5)", "Mentioned by Mira (hop 6)"]);
+  expect(f.turns().map((record: any) => record.planKey)).toEqual(["C0", "M1", "C2", "M3", "C4", "M5", "C6"]);
   expect(nothingLive(f)).toEqual([]);
-}), hostTimeout(90_000));
+}), hostTimeout(120_000));
+
+it("R8 shares twelve automatic replies across branches of one message", () => scenario(async (f) => {
+  const members = [f.clive.id];
+  for (const [left, right] of [["Mira", "Bee"], ["Scout", "Aster"], ["Otto", "Quinn"]] as const) {
+    for (const [name, peer] of [[left, right], [right, left]]) {
+      const bot = await f.bot(name, "Engineering");
+      members.push(bot.id);
+      f.script(bot.id, { key: name, match: ["R8E"], repeat: true, reply: `R8E: @${peer} please check.` });
+    }
+  }
+  const room = await f.room("Engineering", members, { kind: "member", botId: f.clive.id });
+  f.script(f.clive.id, { key: "lead", match: ["R8E"], repeat: true, reply: "R8E: @Mira @Scout @Otto please review." });
+  await f.post(room, "R8E: check the totals.");
+  await f.final(room.threadId, "R8E: @Mira");
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 90_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(13);
+  await f.post(room, "R8E: check the next totals.");
+  await expect.poll(() => f.turns().length, { timeout: 60_000 }).toBeGreaterThan(13);
+  await expect.poll(async () => (await f.roomView(room.id)).working, { timeout: 60_000 }).toBe(false);
+  expect(f.turns()).toHaveLength(26);
+  expect(nothingLive(f)).toEqual([]);
+}), hostTimeout(150_000));
 
 it("R8 does not run a bot twice for one reply when a nested mention already woke it", () => scenario(async (f) => {
   const mira = await f.bot("Mira", "Engineering");
@@ -649,7 +690,84 @@ it("R9 a one-on-one goal step hands work to a teammate from its own root, and th
   expect(f.turns().map((record: any) => record.planKey)).toEqual(["C-STEP", "M0", "C1"]);
 }), hostTimeout(120_000));
 
-it("R9 does not rerun a one-on-one goal step after a restart: its goal run ended with the restart", () => scenario(async (f) => {
+const goalNext = (next: string, instruction: string) => `<openmaus-goal>${JSON.stringify({ status: "continue", next, instruction })}</openmaus-goal>`;
+
+it.each(["direct", "routine", "stop", "held credential"])("a %s one-on-one goal never dispatches the stale instruction after delegation", (mode) => scenario(async (f) => {
+  const mira = await f.bot("Mira", "Leadership");
+  const lead = (await f.bots()).find((bot: Row) => bot.id === f.clive.id);
+  const prompt = "Check the export with Mira.";
+  const password = "synthetic-room-roots-password";
+  const report = mode === "held credential" ? `Formal report: ${password}.` : "Formal report: 42.";
+  const visibleReport = report.replace(password, HELD_SECRET_MASK);
+  if (mode === "held credential") {
+    expect((await f.api("POST", "/api/logins", {
+      site: "https://fixture.example", username: "fixture", password, bots: [lead.id],
+    })).status).toBe(201);
+  }
+  f.script(lead.id,
+    { key: "delegate", match: [prompt], steps: [{ arguments: { bot_ids: [mira.id], message: "Verify the numbers." } }],
+      reply: `Delegated.\n${goalNext(lead.id, "Compile the old report")}` },
+    { key: "resume", match: ["Verified 42"], reply: `${report}\n${goalDone("Verified and delivered.")}` },
+    { key: "stale", match: ["Compile the old report"], reply: `NOTHING NEW\n${goalDone("Stale decision.")}` });
+  f.script(mira.id, { key: "verify", match: ["Verify the numbers."], readyFile: f.ready("worker"), gateFile: f.gate("worker"), reply: "Verified 42." });
+  let threadId = lead.threadId;
+  let runId: string | undefined;
+  const run = async () => (await f.api("GET", "/api/routines")).body.runs.find((r: Row) => r.id === runId);
+  const card = async () => (await f.messages(threadId)).find((m: Row) => m.goalRun)?.goalRun;
+  const stream = await openSse(`${f.url}/api/events`, { origin: f.url });
+  try {
+    if (mode === "routine") {
+      const created = await f.api("POST", "/api/routines", { name: "Review", prompt, target: "room-goal", botId: lead.id,
+        runOn: "maus", schedule: { type: "once", at: Date.now() + 60_000 }, durationMinutes: 30 });
+      const started = await f.api("POST", `/api/routines/${created.body.routine.id}/run`);
+      runId = started.body.run.id;
+      await expect.poll(async () => (await run()).threadId).toBeTruthy();
+      threadId = (await run()).threadId;
+    } else expect((await sendGoal(f, lead, prompt)).status).toBe(202);
+    await expect.poll(async () => existsSync(f.ready("worker")) && await card(), { timeout: 30_000 })
+      .toMatchObject({ status: "working", turnCount: 1, detailCode: "chat.notice.goalWaiting" });
+    if (mode === "stop") expect((await f.api("POST", `/api/bots/${lead.id}/interrupt`, { threadId })).status).toBe(200);
+    f.open("worker");
+    await expect.poll(async () => (await card()).status !== "working" && nothingLive(f).length === 0, { timeout: 30_000 }).toBe(true);
+    if (mode === "stop") {
+      expect(await card()).toMatchObject({ status: "stopped", turnCount: 1 });
+      expect(f.turns(lead.id).map((turn: Row) => turn.planKey)).toEqual(["delegate"]);
+      return;
+    }
+    await stream.until(frame => frame.kind === "runtime" && frame.event.threadId === threadId && frame.event.text === visibleReport);
+    const events = stream.frames.filter(frame => frame.kind === "runtime" && frame.event.threadId === threadId);
+    expect.soft(JSON.stringify(events)).not.toContain("openmaus-goal");
+    expect.soft(JSON.stringify(await f.messages(threadId))).not.toContain("openmaus-goal");
+    expect.soft(f.turns().map((turn: Row) => turn.planKey)).toEqual(["delegate", "verify", "resume"]);
+    expect.soft(await card()).toMatchObject({ status: "completed", turnCount: 1, detail: "Verified and delivered." });
+    if (runId) expect.soft(await run()).toMatchObject({ status: "completed", output: "Verified and delivered." });
+    expect(f.roots()).toMatchObject([{ status: "completed", executions: 2, result: visibleReport }]);
+  } finally {
+    stream.close();
+  }
+}), hostTimeout(90_000));
+
+it("a resumed continue replaces the pending instruction and the next delegation owns its own resume", () => scenario(async (f) => {
+  const mira = await f.bot("Mira", "Leadership");
+  const lead = (await f.bots()).find((bot: Row) => bot.id === f.clive.id);
+  const delegate = (message: string) => [{ arguments: { bot_ids: [mira.id], message } }];
+  f.script(lead.id,
+    { key: "first", match: ["Review the export"], steps: delegate("Check totals"), reply: goalNext(lead.id, "Old task") },
+    { key: "review", match: ["Totals verified"], reply: goalNext(lead.id, "Check the date instead") },
+    { key: "second", match: ["Your next step: Check the date instead"], steps: delegate("Confirm date"), reply: goalNext(lead.id, "Old task") },
+    { key: "finish", match: ["Date verified"], reply: `Both checks passed.\n${goalDone("Both verified.")}` },
+    { key: "stale", match: ["Your next step: Old task"], reply: goalDone("Stale.") });
+  f.script(mira.id, { key: "totals", match: ["Check totals"], reply: "Totals verified." },
+    { key: "date", match: ["Confirm date"], reply: "Date verified." });
+  expect((await sendGoal(f, lead, "Review the export")).status).toBe(202);
+  const card = async () => (await f.messages(lead.threadId)).find((m: Row) => m.goalRun).goalRun;
+  await expect.poll(async () => (await card()).status, { timeout: 30_000 }).toBe("completed");
+  expect(f.turns().map((turn: Row) => turn.planKey)).toEqual(["first", "totals", "review", "second", "date", "finish"]);
+  expect(await card()).toMatchObject({ turnCount: 2, detail: "Both verified." });
+  expect(f.roots().map((root: Row) => root.executions)).toEqual([2, 2]);
+}), hostTimeout(90_000));
+
+it("R9 does not rerun a one-on-one goal step after a restart: its goal run ended with the restart", () => scenarioOnOwnServer(async (f) => {
   const clive = (await f.bots()).find((bot: any) => bot.id === f.clive.id);
   f.script(f.clive.id, { key: "C-STEP", match: ["R9R-GOAL"], readyFile: f.ready("step"), gateFile: f.gate("step"), reply: "never" });
   expect((await sendGoal(f, clive, "R9R-GOAL: publish the export page.")).status).toBe(202);

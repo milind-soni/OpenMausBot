@@ -129,7 +129,7 @@ export function acpFileEditWithin(toolCall: { kind?: unknown; rawInput?: unknown
   return toolCall.locations.every((location) => locationWithinRoot((location as { path?: unknown } | null)?.path, root, realRoot, false));
 }
 
-const READ_PATH_KEYS = [
+const READ_PATH_KEYS: ReadonlySet<string> = new Set([
   "path",
   "Path",
   "filePath",
@@ -143,21 +143,23 @@ const READ_PATH_KEYS = [
   "target_file",
   "notebook_path",
   "notebookPath",
-] as const;
-const READ_PATH_LIST_KEYS = ["paths", "Paths", "filePaths", "FilePaths", "file_paths"] as const;
+]);
+const READ_PATH_LIST_KEYS: ReadonlySet<string> = new Set(["paths", "Paths", "filePaths", "FilePaths", "file_paths"]);
+const WORKING_FOLDER_KEYS: ReadonlySet<string> = new Set(["cwd", "Cwd"]);
 
+/** Every place a read's input names: what its path keys hold, and any other absolute path or file URL in it but its
+ * working folder. Null when that cannot be told. */
 function acpReadInputPaths(rawInput: unknown): unknown[] | null {
   if (rawInput === undefined || rawInput === null) return [];
   if (typeof rawInput !== "object" || Array.isArray(rawInput)) return null;
-  const input = rawInput as Record<string, unknown>;
   const paths: unknown[] = [];
-  for (const key of READ_PATH_KEYS) {
-    if (input[key] !== undefined) paths.push(input[key]);
-  }
-  for (const key of READ_PATH_LIST_KEYS) {
-    if (input[key] === undefined) continue;
-    if (!Array.isArray(input[key])) return null;
-    paths.push(...input[key]);
+  for (const [key, value] of Object.entries(rawInput)) {
+    if (value === undefined || WORKING_FOLDER_KEYS.has(key)) continue;
+    if (READ_PATH_KEYS.has(key)) paths.push(value);
+    else if (READ_PATH_LIST_KEYS.has(key)) {
+      if (!Array.isArray(value)) return null;
+      paths.push(...value);
+    } else if (typeof value === "string" && (isAbsolute(value) || /^file:/i.test(value))) paths.push(value);
   }
   return paths;
 }

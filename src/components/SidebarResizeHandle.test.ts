@@ -65,6 +65,23 @@ describe("a drag of the sidebar's edge", () => {
     expect(nextEdgeDrag(opened, 320, 320)).toEqual({ avatars: false, following: true });
   });
 
+  it("widens a right-hand sidebar by dragging left or pressing ArrowLeft", async () => {
+    localStorage.setItem(SIDEBAR_WIDTH_KEY, "320");
+    const previous = document.documentElement.dir;
+    document.documentElement.dir = "rtl";
+    try {
+      await mount();
+      await pointer("pointerdown", 0);
+      await pointer("pointermove", -20);
+      await pointer("pointerup", -20);
+      expect(width()).toBe("340px");
+      await key("ArrowLeft");
+      expect(width()).toBe("356px");
+      await key("ArrowRight");
+      expect(width()).toBe("340px");
+    } finally { document.documentElement.dir = previous; }
+  });
+
   it("narrower than the threshold, becomes the column of avatars, and the sidebar keeps the width it had for when it opens", async () => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, "320");
     await mount();
@@ -138,4 +155,16 @@ describe("the sidebar's edge from the keyboard", () => {
     expect(seen).toEqual([true, false]);
     expect(width()).toBe("240px");
   });
+});
+
+it("collapses with Home, expands to the limit with End and resets on double-click", async () => {
+  await mount();
+  await key("Home");
+  expect(seen).toEqual([true]);
+  await key("End");
+  expect(seen).toEqual([true, false]);
+  expect(width()).toBe(`${edge().getAttribute("aria-valuemax")}px`);
+  await act(async () => { edge().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(width()).toBe("280px");
+  expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("280");
 });

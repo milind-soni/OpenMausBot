@@ -7,6 +7,7 @@ import type { ModelCatalog } from "../../contracts.ts";
 import { qualifiedModelLabel } from "../../contracts.ts";
 import { harnessHome } from "../../env-path.ts";
 import { parseQwenLogLine } from "./quiet-status.ts";
+import { guardQwenStdio } from "./stdio-write-guard.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 
@@ -238,6 +239,7 @@ const support: AcpSupport = {
   // Qwen says nothing over ACP while it retries or compresses, but its debug log does.
   transformEnv: (env) => {
     if (env.QWEN_DEBUG_LOG_FILE === undefined) env.QWEN_DEBUG_LOG_FILE = "1";
+    guardQwenStdio(env);
   },
   statusLog: { path: qwenDebugLogPath, parse: parseQwenLogLine },
 };

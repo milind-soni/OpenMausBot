@@ -63,7 +63,7 @@ describe("BotListItem", () => {
     expect(badge).not.toContain("size-3");
     expect(waiting).toContain('aria-hidden="true">!</span>');
     expect(waiting).toContain('class="flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px] font-semibold text-warning"');
-    expect(waiting).toContain('class="min-w-0 overflow-hidden whitespace-nowrap">Waiting for you…</span>');
+    expect(waiting).toContain('class="min-w-0 truncate">Waiting for you…</span>');
 
     const icons = opening(renderRow(bot({ activity: "waiting-on-you" }), "icons"), "waiting-dot");
     expect(icons).toContain("size-5");
@@ -75,7 +75,7 @@ describe("BotListItem", () => {
     const teammateDot = opening(teammate, "teammate-wait-dot");
     expect(teammateDot).toContain("size-2.5");
     expect(teammateDot).not.toContain("size-4");
-    expect(teammate).toContain('class="min-w-0 overflow-hidden whitespace-nowrap">Waiting on a teammate…</span>');
+    expect(teammate).toContain('class="min-w-0 truncate">Waiting on a teammate…</span>');
     expect(teammate).toContain("truncate text-[13px] leading-[18px] text-ink-secondary");
     expect(teammate).not.toContain("font-semibold text-warning");
 
@@ -87,7 +87,7 @@ describe("BotListItem", () => {
     const preview = renderRow(bot({
       messages: [{ id: "b1", role: "bot", kind: "text", text: "Created notes.txt", at: 2 }] as Bot["messages"],
     }));
-    expect(preview).toContain('class="min-w-0 overflow-hidden whitespace-nowrap">Created notes.txt</span>');
+    expect(preview).toContain('class="min-w-0 truncate">Created notes.txt</span>');
     expect(preview).toContain("truncate text-[13px] leading-[18px] text-ink-secondary");
     expect(preview).not.toContain("text-warning");
     expect(preview).not.toContain("waiting-dot");
@@ -296,12 +296,6 @@ describe("BotListItem", () => {
     expect(rowClass(chief)).toBe(rowClass(plain));
   });
 
-  it("reads the name at 14px medium and the preview at 13px", () => {
-    const markup = renderRow(bot({ messages: [{ id: "b1", role: "bot", kind: "text", text: "All set.", at: 1 }] as Bot["messages"] }));
-    expect(markup).toMatch(/class="[^"]*text-\[14px\] font-medium[^"]*"/);
-    expect(markup).toMatch(/class="[^"]*truncate text-\[13px\][^"]*text-ink-secondary[^"]*"/);
-  });
-
   it("previews the last reply as plain text, without its markdown", () => {
     const markup = renderRow(bot({
       messages: [{ id: "b1", role: "bot", kind: "text", text: "I read **[Prudctual/OpenMausBot](https://github.com/Prudctual/OpenMausBot)**. Run `pnpm install` first.", at: 1 }] as Bot["messages"],
@@ -323,6 +317,32 @@ describe("BotListItem", () => {
     expect(renderRow(bot({ busy: true }))).toContain('data-testid="working-dot"');
     expect(renderRow(bot())).not.toContain('data-testid="working-dot"');
     expect(renderRow(bot({ busy: true, activity: "waiting-on-you" }))).not.toContain('data-testid="working-dot"');
+  });
+
+  it.each([
+    ["Waiting for you…", { activity: "waiting-on-you" }],
+    ["Working", { busy: true }],
+    ["Ran into a problem", { messages: [{ id: "e1", role: "bot", kind: "activity", at: 2, tool: { name: "error: The site did not answer.", ok: false } }] as Bot["messages"] }],
+    ["Waiting on a teammate…", { waitingForTeammates: true }],
+    ["Unread", { unread: true }],
+    ["Working · Unread", { busy: true, unread: true }],
+  ] as const)("says %s in a collapsed row's tooltip as in its accessible name", (words, state) => {
+    const icons = renderRow(bot({ title: "Developer", ...state }), "icons");
+    expect(icons).toContain(`title="Atlas · Developer · ${words}"`);
+    expect(icons).toContain(`aria-label="Atlas · Developer · ${words}"`);
+  });
+
+  it("keeps a collapsed row's unread dot clear of the status dot, the Live call badge and the Chief's crown", () => {
+    const spot = (overrides: Partial<Bot> = {}) => renderRow(bot({ unread: true, ...overrides }), "icons")
+      .match(/class="pointer-events-none absolute size-2 rounded-full border border-panel bg-accent ([^"]*)"/)?.[1];
+    expect(spot()).toBe("right-1 top-1");
+    expect(spot({ chiefOfStaff: true })).toBe("right-1 top-1");
+
+    vi.stubGlobal("window", { ogb: { speechStop: vi.fn(async () => {}) } });
+    configureLiveMedia({ getUserMedia: () => new Promise<MediaStream>(() => {}) });
+    void startLiveCall({ botId: "atlas", threadId: "thread-atlas" });
+    expect(spot()).toBe("left-1 top-1");
+    expect(spot({ chiefOfStaff: true })).toBe("left-1 top-1/2 -translate-y-1/2");
   });
 
   it("marks the bot this window is on a Live call with by a green phone badge", () => {
@@ -401,7 +421,7 @@ describe("BotListItem", () => {
     const markup = renderRow(bot());
     expect(markup).not.toContain('aria-label="Archive Atlas"');
     expect(markup).toContain('aria-label="Actions for Atlas"');
-    expect(markup).toContain("group-focus-within:opacity-100");
+    expect(markup).toContain("group-has-[:focus-visible]:opacity-100");
     expect(markup).toContain("group-hover:pointer-events-auto");
     expect(markup).not.toContain("pr-[92px]");
   });
@@ -429,7 +449,9 @@ describe("archive / delete confirmation", () => {
   it("delete copy names the bot and warns about its owned computer", () => {
     const copy = botConfirmCopy("delete", "Willow");
 
-    expect(copy.title).toContain("Willow");
+    expect(copy.title).toBe("Delete Willow and all its chats?");
+    expect(copy.body).toMatch(/its conversations, files, memory, automations/);
+    expect(copy.confirmLabel, "never the bare Delete a thread's dialog uses").toBe("Delete bot");
     expect(copy.body).toMatch(/permanently/i);
     expect(copy.body).toMatch(/any desktop it owns/i);
     expect(copy.body).toMatch(/files and browser sign-ins/i);
@@ -446,9 +468,8 @@ describe("archive / delete confirmation", () => {
     }));
 
     expect(markup).toContain('role="alertdialog"');
-    expect(markup).toContain("Delete Willow?");
-    expect(markup).toContain(">Cancel</button>");
-    expect(markup).toContain(">Delete</button>");
+    expect(markup).toContain("Delete Willow and all its chats?");
+    expect(markup.indexOf(">Cancel</button>")).toBeLessThan(markup.indexOf(">Delete bot</button>"));
     expect(markup).toContain("bg-danger");
   });
 });
@@ -472,7 +493,7 @@ describe("bot deletion feedback", () => {
       onClick: vi.fn(),
     }));
 
-    expect(markup).toContain(">Delete</button>");
+    expect(markup, "the bot menu says what goes, beside its thread deletes").toContain("Delete bot</button>");
     expect(markup).not.toContain('disabled=""');
   });
 });

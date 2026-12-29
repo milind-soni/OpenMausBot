@@ -8,6 +8,7 @@ import { useState, type KeyboardEvent } from "react";
 import { composedFor, dependents, type DraftStepView, type DraftView } from "../../../shared/skill-burger/draft-view";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { actionText, computerText } from "./computer-line";
 import { LayerIcon } from "./SkillBurger";
 
@@ -46,7 +47,10 @@ export function DraftInputs({ inputs, choices, onChange, disabled }: {
           const name = chosen.name ?? input.name;
           const value = chosen.value ?? input.value;
           if (open === input.name && !disabled) {
-            const keys = (event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); setOpen(null); } };
+            const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+              if (imeComposing(event.nativeEvent)) return;
+              if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); setOpen(null); }
+            };
             return (
               <li key={input.name} className="flex w-full min-w-0 flex-col gap-1">
                 <input dir="ltr" aria-label={t("skillBurger.draft.inputName")} value={name} maxLength={40} className={cn(FIELD, "font-mono")}

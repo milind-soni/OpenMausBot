@@ -24,10 +24,17 @@ openmausbot://bot/<bot-id>
   on this computer the same way a pasted in-app reference does), but **Copy
   link** always writes it, and the app checks it strictly: if the thread is not
   that bot's, nothing opens.
+- **`&server=<host>`** — when this server has a public address, **Copy link**
+  adds it (`openmausbot://thread/<thread-id>?bot=<bot-id>&server=chat.example.com`,
+  with `:port` when it isn't the default). The phone app uses it to open the
+  chat on the right saved server; the desktop app accepts it and opens the chat
+  here as before.
 - **`openmausbot://bot/<bot-id>`** — the bot's current conversation, exactly
   as clicking the bot in the sidebar opens it: with threads hidden, its main
-  thread, the one the person chose or else its oldest open conversation. Handy for a team map
-  whose Chat button only knows the bot's id. A room's id works here too.
+  thread. If that chat was archived or deleted, the bot picks the open chat the
+  person last wrote in. If nobody has written in an open chat, it uses the selected
+  open chat or, failing that, the oldest open chat. A team map can link to a bot
+  using just its id. A room's id works here too.
 
 ## What opening one does
 

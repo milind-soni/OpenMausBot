@@ -3,6 +3,7 @@ import { useLanguageChoice } from "@/lib/language-preference";
 import { composerKey, duePing, dueTyping, openTarget, presenceBody, shownLanguage } from "@/lib/presence-client";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { existingThreadTarget } from "@/lib/thread-target";
+import { onceLoaded } from "@/state/left-out-runs";
 import { openThread } from "@/state/thread-navigation";
 import { api, type Action, type AppState } from "@/state/store";
 
@@ -52,10 +53,13 @@ export function usePresence(source: PresenceSource, dispatch: (action: Action) =
       if (typing && chat) lastTyping.current = { threadId: chat, at: now };
       const body = presenceBody(Intl.DateTimeFormat().resolvedOptions().timeZone, sentLanguage.current, chat, typing);
       void api("/api/presence/active", { method: "POST", body: JSON.stringify(body) }).then((answer) => {
-        const live = latest.current;
-        const liveState = readState(live.source);
-        const target = existingThreadTarget(openTarget(answer), liveState);
-        if (target && !liveState.newChat && selection(liveState) === sentFrom) openThread(live.dispatch, target, liveState, live.showThreads);
+        const wanted = openTarget(answer);
+        onceLoaded(latest.current.dispatch, readState(latest.current.source), wanted ?? undefined, () => {
+          const live = latest.current;
+          const liveState = readState(live.source);
+          const target = existingThreadTarget(wanted, liveState);
+          if (target && !liveState.newChat && selection(liveState) === sentFrom) openThread(live.dispatch, target, liveState, live.showThreads);
+        });
       }, () => {});
     };
     const onActivity = (event: Event) => {

@@ -41,6 +41,11 @@ final class WireTests: XCTestCase {
         let held = try decoded(.capture(spot))
         XCTAssertEqual(held["what"] as? String, "spot")
         XCTAssertNil(held["path"])
+        XCTAssertNil(held["area"])
+        spot.area = CGRect(x: 100.4, y: 200, width: 320, height: 180)
+        let boxed = try decoded(.capture(spot))
+        XCTAssertEqual(boxed["what"] as? String, "area")
+        XCTAssertEqual(boxed["area"] as? [String: Int], ["x": 100, "y": 200, "width": 320, "height": 180])
     }
 
     func testPictures() throws {
@@ -77,8 +82,21 @@ final class WireTests: XCTestCase {
         XCTAssertNil(PointerCommand.parse(#"{"type":"exclude","windows":[-1]}"#))
         XCTAssertNil(PointerCommand.parse(#"{"type":"exclude","windows":[1.5]}"#))
         XCTAssertEqual(PointerCommand.parse(#"{"type":"ask-screen-access"}"#), .askScreenAccess)
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"point-at"}"#), .pointAt)
         XCTAssertEqual(PointerCommand.parse(#"{"type":"dev-hold","phase":"move","x":3,"y":4.5}"#), .devHold(.move, CGPoint(x: 3, y: 4.5)))
         XCTAssertNil(PointerCommand.parse(#"{"type":"dev-hold","phase":"drag","x":3,"y":4}"#))
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"dev-area","x":10,"y":20,"width":300,"height":200}"#), .devArea(CGRect(x: 10, y: 20, width: 300, height: 200)))
+        XCTAssertNil(PointerCommand.parse(#"{"type":"dev-area","x":10,"y":20,"width":0,"height":200}"#))
+        XCTAssertNil(PointerCommand.parse(#"{"type":"dev-area","x":10,"y":20}"#))
+    }
+
+    func testADraggedBoxIsKeptOnItsDisplayAndAClickIsNoBox() {
+        let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        XCTAssertEqual(PointGeometry.area(from: CGPoint(x: 300, y: 400), to: CGPoint(x: 100, y: 250), in: display), CGRect(x: 100, y: 250, width: 200, height: 150))
+        XCTAssertEqual(PointGeometry.area(from: CGPoint(x: 900, y: 700), to: CGPoint(x: 1300, y: 950), in: display), CGRect(x: 900, y: 700, width: 100, height: 100))
+        XCTAssertNil(PointGeometry.area(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 15, y: 300), in: display), "too narrow")
+        XCTAssertNil(PointGeometry.area(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 10, y: 10), in: display), "a click")
+        XCTAssertNil(PointGeometry.area(from: CGPoint(x: 995, y: 10), to: CGPoint(x: 1400, y: 300), in: display), "almost all off its display")
     }
 
     func testGeometry() {

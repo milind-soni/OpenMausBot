@@ -5,7 +5,9 @@ import { createConnection, type AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DATA_DIR } from "../config.ts";
+import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { directStart } from "../mcp-inline-start.ts";
+import { flushNativeLog } from "./native.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 import { publishedMessages, replyProblems } from "../harness/text-items.testkit.ts";
 import { caseTokens, LIVE_REPLY_CASES, liveReplyScripts } from "../testing/live-reply-cases.ts";
@@ -391,12 +393,32 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.bundled.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toContain("ELECTRON_RUN_AS_NODE");
-    // The shared environment keeps the harness's value, and the agent's shell
-    // never inherits it.
-    expect(seen.env.ELECTRON_RUN_AS_NODE).toBe("1");
-    const thread = seen.calls.find((call: { method: string }) => call.method === "thread/start");
-    expect(thread.params.config["shell_environment_policy.exclude"]).toContain("ELECTRON_RUN_AS_NODE");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_ELECTRON_RUN_AS_NODE$/)]);
+    expect(seen.env[envVars[0]]).toBe("1");
+    expect(seen.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+
+  it("hands Codex a server with a long inline program as one started from a file, and keeps the program out of its log", async () => {
+    await fx.create();
+    const dump = join(fx.scratch, "custom-inline.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const server = { command: "python3", args: ["-c", "INLINE-PROGRAM", "x".repeat(20_000)], env: { SHOP_REGION: "eu" } };
+    mkdirSync(NATIVE_DIR, { recursive: true });
+    await fx.instance.adapter.sendTurn({ threadId: "t-custom-inline", text: "go", integrations: { custom: { shop: server } } });
+    await fx.recorder.until((event) => event.type === "turn.completed");
+
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const config = seen.calls.find((call: { method: string }) => call.method === "thread/start").params.config;
+    const started = directStart(server);
+    expect(config["mcp_servers.shop.args"].slice(-2)).toEqual([started.command, ...started.args]);
+    const own = Object.fromEntries(config["mcp_servers.shop.env_vars"].map((name: string) => [name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, ""), seen.env[name]]));
+    expect(own).toEqual({ SHOP_REGION: "eu", ELECTRON_RUN_AS_NODE: "1" });
+    expect({ ...config["mcp_servers.shop.env"], ...own }).toEqual(started.env);
+    expect(JSON.stringify([seen.argv, seen.env])).not.toContain("INLINE-PROGRAM");
+    await flushNativeLog("t-custom-inline");
+    const log = readFileSync(join(NATIVE_DIR, "t-custom-inline.ndjson"), "utf8");
+    expect(log).toContain("mcp_servers.shop.command");
+    expect(log).not.toContain("INLINE-PROGRAM");
   });
 
   it("runs a turn for a restarted custom server, leaving the host's restart count out of its environment", async () => {
@@ -417,8 +439,8 @@ describe("CodexDriver turns (fake app-server)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     const envVars = JSON.parse(launchSettings(seen).find((arg: string) => arg.startsWith("mcp_servers.health.env_vars="))!.split("=").slice(1).join("="));
-    expect(envVars).toEqual(["HEALTH_REGION"]);
-    expect(seen.env.HEALTH_REGION).toBe("eu");
+    expect(envVars).toEqual([expect.stringMatching(/^OMB_SERVER_ENV_[a-f0-9]{32}_HEALTH_REGION$/)]);
+    expect([seen.env[envVars[0]], seen.env.HEALTH_REGION]).toEqual(["eu", "inherited"]);
   });
 
   it.each([["ask", "0"], ["auto", "0"], ["ask", "1"], ["auto", "1"]] as const)("pre-allows peer-agent comms without exposing its token in %s mode (OMB_OWN_MCP_HTTP=%s)", async (approvalMode, http) => {
@@ -519,6 +541,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.argv).toContain("features.browser_use_external=false");
     expect(seen.argv).toContain("features.computer_use=false");
     expect(seen.argv).toContain("features.plugins=false");
+    expect(seen.argv).toContain("features.apps=false");
     expect(seen.argv.some((arg: string) => arg.startsWith("web_search="))).toBe(false);
     expect(seen.argv).toContain('plugins={ "browser@openai-bundled" = { enabled = false }, "computer-use@openai-bundled" = { enabled = false }, "unified-computer-use@openai-bundled" = { enabled = false } }');
     expect(seen.argv).toContain('mcp_servers.browser.default_tools_approval_mode="auto"');
@@ -915,5 +938,55 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(pids.size).toBe(selections.length);
     expect(token).toHaveBeenCalledTimes("authMode" in opts ? selections.length : 0);
     expect(catalog).toHaveBeenCalledTimes("authMode" in opts ? 1 : 0);
+  });
+
+  it("marks a resumed session invalid after invalid_encrypted_content without replaying the turn", async () => {
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const dump = join(fx.scratch, "invalid-encrypted-async.json");
+    vi.stubEnv("FAKE_CODEX_DUMP", dump);
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-enc-async",
+      text: "continue",
+      resumeCursor: "stale-thread",
+      recoveryText: "History\nUser: continue",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({
+      ok: false,
+      stopReason: "invalid_encrypted_content",
+      invalidatedSessionId: "stale-thread",
+    });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.filter((call: { method: string }) => call.method === "thread/resume")).toHaveLength(1);
+    expect(calls.filter((call: { method: string }) => call.method === "turn/start")).toHaveLength(1);
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
+
+  it("marks a resumed session invalid when turn/start rejects with invalid_encrypted_content on a warm process", async () => {
+    vi.stubEnv("FAKE_CODEX_INVALID_ENCRYPTED", "reuse-rpc");
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const first = await fx.instance.adapter.sendTurn({ threadId: "t-enc-warm", text: "first" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    const started = fx.recorder.events.find((event) => event.type === "session.started" && event.turnId === first.turnId) as { sessionId: string };
+    const second = await fx.instance.adapter.sendTurn({
+      threadId: "t-enc-warm",
+      text: "second",
+      resumeCursor: started.sessionId,
+      recoveryText: "History\nUser: second",
+    });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === second.turnId)).resolves.toMatchObject({
+      ok: false,
+      stopReason: "invalid_encrypted_content",
+      invalidatedSessionId: started.sessionId,
+    });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying" && event.turnId === second.turnId)).toBe(false);
+  });
+
+  it("leaves invalidatedSessionId off when a fresh thread fails with invalid_encrypted_content", async () => {
+    vi.stubEnv("FAKE_CODEX_INVALID_ENCRYPTED", "always");
+    await fx.create({ mode: "invalid-encrypted-content" });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-enc-fresh", text: "hello" });
+    const completed = await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(completed).toMatchObject({ ok: false, stopReason: "invalid_encrypted_content" });
+    expect(completed).not.toHaveProperty("invalidatedSessionId");
   });
 });

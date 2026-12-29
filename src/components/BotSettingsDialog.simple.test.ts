@@ -7,6 +7,7 @@ import type { MemoryDoc } from "@/lib/memory";
 import type { Bot, BotSettingsSection, InstanceInfo } from "@/state/store";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN } from "../../shared/bot-avatar";
 import { EVERYDAY_BODY_IDS } from "../../shared/bot-body";
+import { winkfoldPackBodies } from "../../shared/winkfold-bodies";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { McpServerSummary } from "@/lib/mcp-servers";
 import type { BotApps } from "./bot-settings/useBotApps";
@@ -261,8 +262,8 @@ const ofType = (rendered: { nodes: Node[] }, type: unknown) => rendered.nodes.fi
 const click = (node: Node) => (node.props.onClick as () => void)();
 const change = (node: Node, value: string) => (node.props.onChange as (event: unknown) => void)({ target: { value } });
 const submit = (node: Node) => (node.props.onSubmit as (event: unknown) => void)({ preventDefault: () => {} });
-const key = (node: Node, name: string) => {
-  const event = { key: name, nativeEvent: { isComposing: false, keyCode: 0 }, defaultPrevented: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+const key = (node: Node, name: string, nativeEvent = { isComposing: false, keyCode: 0 }) => {
+  const event = { key: name, nativeEvent, currentTarget: { blur: vi.fn() }, defaultPrevented: false, target: null, preventDefault: vi.fn(), stopPropagation: vi.fn() };
   (node.props.onKeyDown as (event: unknown) => void)(event);
   return event;
 };
@@ -599,6 +600,8 @@ describe("the avatar editor", () => {
     expect(rendered.html.match(/aria-label="Use \w+ mascot color"/g)).toHaveLength(12);
     expect(rendered.html).not.toContain(">Halloween<");
     expect(rendered.html).not.toContain(">Diwali<");
+    expect(rendered.html).not.toContain(">Christmas<");
+    expect(rendered.html).not.toContain(">Winkfold<");
     expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
     expect(find(rendered, "aria-label", "Use the Cursor body").props["aria-pressed"]).toBe(true);
     click(find(rendered, "aria-label", "Use the Blob body"));
@@ -618,9 +621,15 @@ describe("the avatar editor", () => {
     click(more);
     const open = editor(bot);
     expect(find(open, "data-avatar-more").props["aria-expanded"]).toBe(true);
-    expect(open.html.match(/aria-label="Use the [\w ]+ body"/g)).toHaveLength(EVERYDAY_BODY_IDS.length + 20);
+    expect(open.html.match(/aria-label="Use the [^"]+ body"/g)).toHaveLength(
+      EVERYDAY_BODY_IDS.length + 30 + winkfoldPackBodies("doodles").length,
+    );
+    expect(open.html).toContain(">Winkfold<");
+    expect(open.html).toMatch(/aria-pressed="true"[^>]*data-winkfold-pack="doodles"|data-winkfold-pack="doodles"[^>]*aria-pressed="true"/);
+    expect(open.html).toContain('aria-label="Use the Side-Eye body"');
     expect(open.html).toContain(">Halloween<");
     expect(open.html).toContain(">Diwali<");
+    expect(open.html).toContain(">Christmas<");
     click(find(open, "aria-label", "Use the Pumpkin body"));
     expect(patch).toHaveBeenLastCalledWith({ mascotBody: "pumpkin" });
     click(find(open, "aria-label", "Use the Kaju katli body"));
@@ -639,6 +648,18 @@ describe("the avatar editor", () => {
     expect(find(editor(makeBot({ mascotExpression: "proud" })), "data-avatar-more").props["aria-expanded"]).toBe(true);
     fresh();
     expect(find(editor(makeBot()), "data-avatar-more").props["aria-expanded"]).toBe(false);
+  });
+
+  it("hides the face picker for a Winkfold avatar, which has no faces", () => {
+    const bot = makeBot({ mascotBody: "wf-bauhaus-dizzy" });
+    let rendered = editor(bot);
+    if (find(rendered, "data-avatar-more").props["aria-expanded"] !== true) {
+      click(find(rendered, "data-avatar-more"));
+      rendered = editor(bot);
+    }
+    expect(find(rendered, "data-avatar-more").props["aria-expanded"]).toBe(true);
+    expect(rendered.html).toContain('aria-label="Use the Dizzy body"');
+    expect(has(rendered, "data-avatar-face", "idle")).toBe(false);
   });
 
   it("switches back to the mascot when a body is picked over a picture", () => {
@@ -1160,7 +1181,7 @@ describe("the Bot settings page", () => {
     click(find(rendered, "data-panel-row", "delete"));
     const confirming = settingsPage(makeBot()).nodes.find((node) => node.props.kind === "delete")!;
     const dialog = ofType(draw(confirming), ConfirmDialog)!.props as { open: boolean; title: string; onConfirm: () => void };
-    expect(dialog).toMatchObject({ open: true, title: "Delete Scout?" });
+    expect(dialog).toMatchObject({ open: true, title: "Delete Scout and all its chats?", confirmLabel: "Delete bot" });
     dialog.onConfirm();
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "deleteBot", botId: "scout" });
     expect(has(settingsPage(makeBot({ defaultBot: {} })), "data-panel-row", "archive")).toBe(false);
@@ -1200,12 +1221,17 @@ describe("the Bot settings page", () => {
     },
   );
 
-  it("shows legacy Antigravity Auto as Ask without a third pill or a change to the saved mode", () => {
+  it("shows Antigravity Auto as Approve for me in a third selected pill without changing the saved mode", () => {
     fixture.derived.engine = engine({ driverKind: "antigravityAgent" });
     fixture.derived.approvalMode = "auto";
     const rendered = opened(makeBot({ approvalMode: "auto" }), "access");
-    expect(segment(rendered, "data-approval-choice").options).toHaveLength(2);
-    expect(pressed(rendered.html, "data-approval-choice")).toEqual(["ask"]);
+    const acts = segment(rendered, "data-approval-choice");
+    expect(acts.options.map((option) => [option.value, option.label, Boolean(option.disabled)])).toEqual([
+      ["ask", "Ask for approval", false],
+      ["full", "Full access", false],
+      ["auto", "Approve for me", true],
+    ]);
+    expect(pressed(rendered.html, "data-approval-choice")).toEqual(["auto"]);
     expect(patch).not.toHaveBeenCalled();
   });
 
@@ -1269,6 +1295,7 @@ describe("the Bot settings page", () => {
     expect(job().props).toMatchObject({ value: "Researcher", placeholder: "What it does", "aria-label": "Job" });
     change(job(), "  Writer ");
     expect(job().props.value).toBe("  Writer ");
+    expect(key(job(), "Enter").currentTarget.blur).toHaveBeenCalledOnce();
     (job().props.onBlur as () => void)();
     expect(patch).toHaveBeenLastCalledWith({ title: "Writer" });
     expect(job().props.value).toBe("Researcher");
@@ -1280,6 +1307,22 @@ describe("the Bot settings page", () => {
     expect(job().props.value).toBe("Researcher");
     (job().props.onBlur as () => void)();
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the job draft and focus when Enter or Escape belongs to the input method", () => {
+    const bot = makeBot();
+    openPopup = "instructions";
+    const job = () => find(settingsPage(bot), "data-panel-job");
+    change(job(), "Writer");
+    for (const nativeEvent of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
+      for (const name of ["Enter", "Escape"]) {
+        const event = key(job(), name, nativeEvent);
+        expect(event.currentTarget.blur).not.toHaveBeenCalled();
+        expect(event.preventDefault).not.toHaveBeenCalled();
+        expect(event.stopPropagation).toHaveBeenCalled();
+      }
+    }
+    expect(job().props.value).toBe("Writer");
   });
 
   it("keeps a typed job when the Instructions pop-up closes before the field blurs, as a click outside does", () => {
@@ -1869,11 +1912,6 @@ describe("the panel's switches", () => {
 
 describe("the hero while an input method is composing", () => {
   const hero = (bot: Bot) => capture(() => PanelHero({ bot, activeState: "idle", patch, editorOpen: false, onToggleEditor: vi.fn() }));
-  const composingKey = (node: Node, name: string, nativeEvent: { isComposing: boolean; keyCode: number }) => {
-    const event = { key: name, nativeEvent, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-    (node.props.onKeyDown as (event: unknown) => void)(event);
-    return event;
-  };
 
   for (const [field, open, input] of [
     ["name", "data-panel-rename", "data-panel-rename-input"],
@@ -1885,7 +1923,7 @@ describe("the hero while an input method is composing", () => {
       change(find(hero(bot), input), "Ni");
       for (const nativeEvent of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
         for (const name of ["Enter", "Escape"]) {
-          const event = composingKey(find(hero(bot), input), name, nativeEvent);
+          const event = key(find(hero(bot), input), name, nativeEvent);
           expect(event.preventDefault).not.toHaveBeenCalled();
           // The panel goes back a page on an Escape that reaches it.
           expect(event.stopPropagation).toHaveBeenCalled();

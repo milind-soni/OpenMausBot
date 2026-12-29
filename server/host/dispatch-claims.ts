@@ -1,3 +1,22 @@
+export type DirectTurnDispatchClaim = {
+  id: string;
+  botId: string;
+  threadId: string;
+  phase: "setup" | "dispatching";
+  /** The engine this turn selected, recorded at claim time so setup counts as using it before dispatch. */
+  instanceId?: string;
+};
+export class DirectTurnSetupCancelled extends Error {}
+export class ComputerWaitParked extends Error {
+  readonly resource: string;
+  readonly generation: string;
+  constructor(message: string, resource: string, generation: string) {
+    super(message);
+    this.resource = resource;
+    this.generation = generation;
+  }
+}
+
 /** The direct turns being set up or sent to their engine, by thread. A thread holding a claim reads busy. */
 export type DispatchClaims<Claim extends { id: string }> = Map<string, Claim> & {
   released(threadId: string): Promise<void>;

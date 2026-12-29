@@ -5,7 +5,7 @@ import { safeFileName } from "./downloads.ts";
 import { parseNetError, staleRefError } from "./errors.ts";
 import { humanChecksIn, reportableUrl } from "./health.ts";
 import { headedUserAgent, identityDifferences, identityFromProbe } from "./identity.ts";
-import { editingCommands, Keyboard, keyDescription, parseChord } from "./keyboard.ts";
+import { editingCommands, Keyboard, keyDescription, parseChord, viewerEditingCommands } from "./keyboard.ts";
 import { parseRef, RefCounter, RefTable } from "./refs.ts";
 import { pictureScale } from "./screencast.ts";
 import { parseSelector } from "./selectors.ts";
@@ -45,6 +45,17 @@ describe("keyboard", () => {
     expect(editingCommands("x", 4, true)).toEqual(["cut"]);
     expect(editingCommands("z", 4 | 8, true)).toEqual(["redo"]);
     expect(editingCommands("a", 4, false)).toEqual([]);
+  });
+
+  it("accepts only Command+A and Command+C as extra viewer shortcuts on non-Mac hosts", () => {
+    expect(viewerEditingCommands("a", 4, false)).toEqual(["selectAll"]);
+    expect(viewerEditingCommands("C", 4, false)).toEqual(["copy"]);
+    expect(viewerEditingCommands("c", 2, false)).toEqual(["copy"]);
+    expect(viewerEditingCommands("c", 4 | 8, false)).toEqual([]);
+    expect(viewerEditingCommands("a", 4 | 2, false)).toEqual([]);
+    expect(viewerEditingCommands("v", 4, false)).toEqual([]);
+    expect(viewerEditingCommands("x", 4, false)).toEqual([]);
+    expect(viewerEditingCommands("x", 4, true)).toEqual(["cut"]);
   });
 
   it("types shifted characters with Shift held, and characters the layout lacks as text", async () => {

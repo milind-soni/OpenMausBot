@@ -7,7 +7,8 @@ import type { ScreenPick } from "../../../shared/screen-pick";
 import { setLocale } from "@/lib/i18n";
 
 const calls = vi.hoisted(() => ({ list: [] as Array<{ path: string; init?: { method?: string; body?: unknown } }>, answer: null as null | ((path: string, init?: { method?: string }) => Promise<unknown>) }));
-vi.mock("@/state/api", () => ({
+vi.mock("@/state/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/api")>(),
   api: (path: string, init?: { method?: string; body?: unknown }) => {
     calls.list.push({ path, init });
     return calls.answer!(path, init);
@@ -42,7 +43,7 @@ function deferred<T>() {
 
 const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const say = async (message: PointCardMessage) => { await act(async () => { hear!(message); }); await settle(); };
-const capture = (id: number) => say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } });
+const capture = async (id: number) => { await say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } }); await say({ kind: "picture", value: { id, error: "no-access" } }); };
 const posts = (path: string) => calls.list.filter((call) => call.init?.method === "POST" && call.path.includes(path));
 
 async function type(words: string) {
@@ -114,8 +115,8 @@ describe("the Show and tell input", () => {
     await send();
     expect(JSON.parse(String(posts("/tasks")[0]!.init!.body))).toMatchObject({ select: false, quiet: true, title: "Show and tell" });
     expect(FakeEvents.made).toHaveLength(1);
-    expect(host.textContent).toContain("Couldn't send. Try again.");
-    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(0);
+    expect(host.textContent).toContain("Could not confirm delivery. Retry safely with the same message.");
+    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
     fail = false;
     await send();
     expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
@@ -136,6 +137,37 @@ describe("the Show and tell input", () => {
     await send();
     const body = JSON.parse(String(posts("/messages")[0]!.init!.body)) as { pointed: Array<{ said?: unknown }> };
     expect(body.pointed[0]!.said).toEqual({ text: "make this bigger", words: [["make", 0, 100, null]] });
+  });
+
+  it("shows an area as one, previews its picture whole with nothing to choose, and sends the picture as it came", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:area");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-area" } });
+      if (path.startsWith("/api/attachments")) return Promise.resolve({ path: "/uploads/area.jpg", mime: "image/jpeg", bytes: 3 });
+      return Promise.resolve({});
+    };
+    await settle();
+    const area = { x: 200, y: 100, width: 300, height: 150 };
+    const pick: ScreenPick = { ...PICK, what: "area", point: { x: 350, y: 175 }, area, pictureRect: area,
+      element: { role: "AXButton", title: "Save", rect: { x: 300, y: 160, width: 80, height: 24 } } };
+    await say({ kind: "capture", value: { id: 5, pick, app: "Notes", icon: null } });
+    await say({ kind: "picture", value: { id: 5, bytes: new Uint8Array([7, 7, 7]), width: 600, height: 300 } });
+    const chip = host.querySelector('[data-point-chip="5"]')!;
+    expect(chip.textContent).toContain("An area");
+    expect(chip.textContent).not.toContain("Save");
+    expect(chip.textContent).not.toContain("Whole screen");
+    await act(async () => { chip.querySelector<HTMLButtonElement>("[data-point-thumb]")!.click(); });
+    const preview = host.querySelector("[data-point-preview]")!;
+    expect(preview.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 300 150");
+    expect(preview.querySelectorAll("[aria-pressed]")).toHaveLength(0);
+    await act(async () => { preview.querySelector<HTMLButtonElement>("button")!.click(); });
+    await type("what is in here?");
+    await send();
+    expect([...(posts("/api/attachments")[0]!.init!.body as Uint8Array)]).toEqual([7, 7, 7]);
+    const body = JSON.parse(String(posts("/messages")[0]!.init!.body)) as { pointed: Array<Record<string, unknown>> };
+    expect(body.pointed[0]).toMatchObject({ what: "area", area, pictureRect: area });
   });
 
   it("drops words heard after their capture was taken off", async () => {
@@ -167,8 +199,8 @@ describe("the Show and tell input", () => {
     await capture(1);
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
     expect(dictate).toHaveBeenLastCalledWith(true);
-    await say({ kind: "voice-ready", value: { percent: 34 } });
-    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toBe("Getting voice ready… 34%");
+    await say({ kind: "voice-ready", value: { percent: 34, megabytes: 147 } });
+    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toContain("Downloading voice model (147 MB)… 34%");
     await say({ kind: "reset", value: undefined });
     expect(dictate).toHaveBeenLastCalledWith(false);
     await say({ kind: "voice-ready", value: { percent: null } });
@@ -178,7 +210,46 @@ describe("the Show and tell input", () => {
   it("says in one line when this server has no bot to ask", async () => {
     calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve({ bots: [] }) : Promise.resolve({}));
     await settle();
+    await say({ kind: "reset", value: undefined });
     await capture(1);
     expect(host.querySelector("[data-point-no-bot]")?.textContent).toBe("There is no bot here to ask yet.");
+  });
+});
+
+describe("a recording in the Show and tell input", () => {
+  it("shows as one chip, opens to its steps, and sends with no words: its frames attached and the timeline naming only those", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:x");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-rec" } });
+      if (path.startsWith("/api/attachments")) return Promise.resolve({ path: "/uploads/frame.jpg", mime: "image/jpeg", bytes: 1 });
+      return Promise.resolve({});
+    };
+    await settle();
+    await say({ kind: "recording", value: {
+      id: 4, app: "Mail", video: new Uint8Array([1]),
+      frames: [{ name: "recording-4-a-1.jpg", bytes: new Uint8Array([1]) }, { name: "recording-4-a-2.jpg", bytes: new Uint8Array([2]) }],
+      pick: { kind: "demonstration", duration: 5_000, display: { width: 1440, height: 900 }, steps: [
+        { kind: "click", at: 100, text: "Inbox", picture: "recording-4-a-1.jpg" },
+        { kind: "type", at: 900, text: "hello" },
+        { kind: "point", at: 2_000, text: "Archive", picture: "recording-4-a-2.jpg" },
+      ] },
+    } });
+    expect(host.querySelector("[data-point-recording]")?.textContent).toContain("Recording 0:05");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-recording] button[aria-expanded]")!.click(); });
+    expect(host.querySelectorAll("[data-recording-step]")).toHaveLength(3);
+    expect(host.querySelector("video")?.getAttribute("src")).toBe("blob:x");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-recording-step="point"] button')!.click(); });
+    expect(host.querySelectorAll("[data-recording-step]")).toHaveLength(2);
+    await send();
+    expect(posts("/api/attachments")).toHaveLength(1);
+    const message = JSON.parse(String(posts("/messages")[0]!.init!.body));
+    expect(message.pointed).toEqual([{ kind: "demonstration", duration: 5_000, display: { width: 1440, height: 900 }, steps: [
+      { kind: "click", at: 100, text: "Inbox", picture: "recording-4-a-1.jpg" },
+      { kind: "type", at: 900, text: "hello" },
+    ] }]);
+    expect(message.text).toContain('name="recording-4-a-1.jpg"');
+    expect(host.querySelector("[data-point-recording]")).toBeNull();
   });
 });

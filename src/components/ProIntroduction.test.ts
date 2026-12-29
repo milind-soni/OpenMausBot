@@ -73,6 +73,17 @@ it("without a trial it says Add a Cloud; signed in, no sign-in link; without the
   expect(unknown).toContain(">Add a Cloud<"); expect(unknown).not.toContain("plans from");
 });
 
+it("signed in with no plan, a trial only Team has is not offered as theirs: Add a Cloud, no free trial; their own plan's trial still is", async () => {
+  const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+  offer = { plans: [...PLANS.map(({ trialDays: _days, ...rest }) => rest), team], recommended: "pro" };
+  const html = await card(plan());
+  expect(html).toContain(">Add a Cloud<"); expect(html).not.toContain("Start free trial"); expect(html).not.toMatch(/free for/i);
+  expect(html).toContain('data-cloud-offer="plans"');
+  offer = { plans: [...PLANS, team], recommended: "pro" };
+  const trial = await card(plan());
+  expect(trial).toMatch(/class="ui-button ui-button-primary"[^>]*>Start free trial</);
+});
+
 it("someone with a plan sees that plan and the way to it, never an offer, and Cloud is never asked", async () => {
   for (const [state, text] of [
     [plan({ entitlement: paid("max") }), "Max active · verified by MausBot Cloud"],

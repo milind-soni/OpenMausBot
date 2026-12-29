@@ -7,7 +7,8 @@ import { z } from "zod";
 
 import { EMAIL_DRAFT_LIMITS, EMAIL_DRAFT_PATH, type EmailDraftCardData, type EmailDraftEdit } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
-import { ToolAnswerError, toolData } from "./connected-reads.ts";
+import { RelayResponseTooLarge } from "./composio-relay-body.ts";
+import { ShortenedAnswerError, ToolAnswerError, toolData } from "./connected-reads.ts";
 import { parseMcpResponse } from "./connector-tools-list.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
@@ -286,6 +287,11 @@ export function draftCall(card: EmailDraftCardData, draft: EmailDraftEdit): Conn
 
 const unreachable = (status: number) => userErrorThrown("serverError.emailDraft.unreachable", { status });
 
+function draftTooLarge(error: unknown): boolean {
+  return error instanceof RelayResponseTooLarge || error instanceof ShortenedAnswerError ||
+    (error instanceof ToolAnswerError && /\b(?:message|response|payload)[ _-]+(?:is[ _-]+)?too[ _-]+large\b/i.test(error.message));
+}
+
 type RunCall = (call: ConnectorCall, dispatch: () => void) => Promise<unknown>;
 
 /** Opens one MCP session for the card's calls, each with its own id and time limit. Each call's `dispatch` runs right
@@ -364,7 +370,10 @@ export function createEmailDraftRoutes(deps: EmailDraftRouteDeps): RouteHandler 
           const run = await openSession(connection);
           // Gmail first: another card, the bot or Gmail itself may have changed the draft since the card showed it, and
           // saving or sending every field would undo that change. Then the card shows what Gmail holds, and nothing goes out.
-          const held = gmailDraftOf(await run(read, stillHere));
+          const held = gmailDraftOf(await run(read, stillHere).catch((error: unknown) => {
+            if (asked.action === "send" && draftTooLarge(error)) throw userErrorThrown("serverError.emailDraft.sendTooLarge");
+            throw error;
+          }));
           if (!held || (held.body === undefined && !skipBody)) return json(res, 502, userError(copy.unreadable));
           // A plain card whose draft Gmail now holds as HTML can't be checked or sent from here: it shows as HTML instead.
           const turnedHtml = held.html && !now.html;

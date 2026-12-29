@@ -14,7 +14,8 @@ import { createDialogGate } from "./browser-pane-under-dialog.mjs";
 import { captureUndrawn, windowDraws } from "./browser-pane-capture.mjs";
 import { fromPageOf, pageOf, pageSize, pageToWindow } from "./place-page.mjs";
 
-const { normalizeDesktopWorkspaceBounds } = desktopWorkspace;
+const { normalizeDesktopWorkspaceBounds, panelBoundsInWindow } = desktopWorkspace;
+export { panelBoundsInWindow };
 const PERSON_INPUT = new Set(["mouseDown", "keyDown", "rawKeyDown", "char", "mouseWheel", "gestureScrollBegin", "touchStart"]);
 const PING_MS = 250;
 const RESOLVE_MS = 5_000;
@@ -637,6 +638,11 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       if (proc !== server) return true;
       const message = paneMessageToMain(raw);
       if (!message) {
+        // A refused tab creation still owes its requester an answer: without one the server waits out its
+        // request timeout for a reply that was never going to come.
+        if (raw.op === "create" && Number.isSafeInteger(raw.req) && raw.req > 0 && typeof raw.browser === "string") {
+          post({ op: "answer", browser: raw.browser, req: raw.req, error: { message: "The browser pane refused that tab URL." } });
+        }
         log("browser pane: refused a malformed message from the server");
         return true;
       }
@@ -644,7 +650,10 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       return true;
     },
 
-    /** The Browser panel of `botId` (in `threadId`, on browser profile `profile`) is at `bounds`, shown or not. */
+    /**
+     * The Browser panel of `botId` (in `threadId`, on browser profile `profile`) is at `bounds`, shown or not. A zoom
+     * change resizes the panel's page, so the panel sends its box again and the pane follows.
+     */
     async show(input) {
       if (!isObject(input) || typeof input.botId !== "string" || !BOT.test(input.botId)) throw new Error("Browser pane input is invalid");
       const threadId = typeof input.threadId === "string" && BOT.test(input.threadId) ? input.threadId : null;
@@ -652,7 +661,8 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       const win = owner();
       if (win && !win.isDestroyed()) watchRenderer(win);
       const wanted = input.visible === true && Boolean(win) && !win.isDestroyed();
-      const bounds = wanted ? normalizeDesktopWorkspaceBounds(input.bounds, pageSize(win)) : panel.bounds;
+      const zoom = wanted ? Number(pageOf(win)?.getZoomFactor?.()) : 1;
+      const bounds = wanted ? normalizeDesktopWorkspaceBounds(panelBoundsInWindow(input.bounds, zoom), pageSize(win)) : panel.bounds;
       const next = { botId: input.botId, threadId, profile };
       panel = samePanel(next, panel) ? { ...panel, wanted, bounds } : { ...next, wanted, bounds, browser: null };
       layout();

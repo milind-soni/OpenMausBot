@@ -362,19 +362,17 @@ describe("the server's say", () => {
     await fresh.initAnalytics();
     fresh.track("too_soon");
     expect(ph.loads).toBe(0);
-    expect(fresh.remoteIconsAllowed()).toBe(false);
     fresh.serverPrivacyArrived({ usageData: true, dailyCheckin: true });
     await vi.waitFor(() => expect(ph.calls).toEqual([...OPENED, "capture too_soon"]));
-    expect(fresh.remoteIconsAllowed()).toBe(true);
   });
 
-  it("forced off by the server's environment, the page reads off, says why, never loads, and fetches no icons", async () => {
+  it("forced off by the server's environment, the page reads off, says why and never loads", async () => {
     const fresh = await freshAnalytics({ ready: false });
     fresh.analyticsOnboardingPassed();
     fresh.serverPrivacyArrived(FORCED);
     await fresh.initAnalytics();
     fresh.track("onboarding_step");
-    expect([fresh.analyticsEnabled(), fresh.usageDataForcedBy(), fresh.remoteIconsAllowed()]).toEqual([false, "DO_NOT_TRACK", false]);
+    expect([fresh.analyticsEnabled(), fresh.usageDataForcedBy()]).toEqual([false, "DO_NOT_TRACK"]);
     expect(ph.loads).toBe(0);
     fresh.setAnalyticsEnabled(true);
     expect(fresh.analyticsEnabled()).toBe(false);
@@ -397,17 +395,16 @@ describe("Off the grid", () => {
   const ON = { offTheGrid: true, usageDataChoice: true, dailyCheckinChoice: true, usageData: false, dailyCheckin: false };
   const OFF = { offTheGrid: false, usageDataChoice: true, dailyCheckinChoice: true, usageData: true, dailyCheckin: true };
 
-  it("on, the page loads nothing, sends nothing and fetches no icons; off again, its kept choice is back and it sends", async () => {
+  it("on, the page loads nothing and sends nothing; off again, its kept choice is back and it sends", async () => {
     const fresh = await freshAnalytics({ ready: false });
     fresh.analyticsOnboardingPassed();
     fresh.serverPrivacyArrived(ON);
     await fresh.initAnalytics();
     fresh.track("onboarding_step");
-    expect([ph.loads, fresh.analyticsEnabled(), fresh.remoteIconsAllowed()]).toEqual([0, false, false]);
+    expect([ph.loads, fresh.analyticsEnabled()]).toEqual([0, false]);
     expect(store.get("omb-analytics-opt-out")).toBeUndefined();
     fresh.serverPrivacyArrived(OFF);
     await vi.waitFor(() => expect(ph.calls).toEqual(OPENED));
-    expect(fresh.remoteIconsAllowed()).toBe(true);
   });
 
   it("stops a running client at once", async () => {

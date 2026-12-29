@@ -13,4 +13,10 @@ describe("simpleApprovalName", () => {
   it("keeps Custom short, without the config file Advanced mode names", () => {
     expect(simpleApprovalName("custom", "codex")).toBe("Custom");
   });
+
+  it("offers Antigravity standard Approve for me and Full access labels", () => {
+    expect(approvalModeOptionsFor("antigravityAgent").map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
+    expect(simpleApprovalName("auto", "antigravityAgent")).toBe("Approve for me");
+    expect(simpleApprovalName("full", "antigravityAgent")).toBe("Full access");
+  });
 });

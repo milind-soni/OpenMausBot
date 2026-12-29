@@ -267,10 +267,12 @@ describe("Handoffs", () => {
   const setup = (order: string[], record?: HandedState) => {
     const records = new Map<string, HandedState>(record ? [["claude", record]] : []);
     const replies = new Map<string, string[]>();
+    const invalidated: Array<{ botId: string; threadId: string; instanceId: string; session: string }> = [];
     const handoffs = new Handoffs({
       order: () => order,
       read: (_bot, _thread, instance) => records.get(instance),
       write: (_bot, _thread, instance, state) => { records.set(instance, state); },
+      invalidate: (botId, threadId, instanceId, session) => { invalidated.push({ botId, threadId, instanceId, session }); },
       replies: (_thread, turnId) => replies.get(turnId) ?? [],
     });
     let n = 0;
@@ -285,7 +287,7 @@ describe("Handoffs", () => {
       handoffs.dispatching("t", "claim");
       handoffs.bindTurn("t", "claim", "turn");
     };
-    return { records, replies, handoffs, event, start };
+    return { records, replies, invalidated, handoffs, event, start };
   };
   const output = { type: "content.delta", streamKind: "assistant_text", delta: "hi" };
 
@@ -464,6 +466,43 @@ describe("Handoffs", () => {
     f.event(output);
     f.event({ type: "turn.completed", ok: true });
     expect(f.records.get("claude")).toEqual({ session: "s", config: "c", effort: "high", through: "m2", ids: [] });
+  });
+
+  it("remembers the model a session ran on across starts and resumes", () => {
+    const f = setup(ids(4));
+    f.start({ model: "refused", carried: ["m0"], started: { sent: ["m0"] } });
+    f.event({ type: "session.started", sessionId: "s", selectedModel: "gpt-5.5" });
+    f.event(output);
+    f.event({ type: "turn.completed", ok: true });
+    expect(f.records.get("claude")).toEqual({ session: "s", config: "c", model: "gpt-5.5", through: "m0", ids: [] });
+
+    f.start({ resumeCursor: "s", model: "gpt-5.5+priority", carried: ["m1"] });
+    f.event(output);
+    f.event({ type: "turn.completed", ok: true });
+    expect(f.records.get("claude")).toEqual({ session: "s", config: "c", model: "gpt-5.5+priority", through: "m1", ids: [] });
+
+    const legacy = setup(ids(3), { session: "legacy", config: "c", through: "m0", ids: [] });
+    legacy.start({ resumeCursor: "legacy", model: "gw::model-a", carried: ["m1"] });
+    legacy.event(output);
+    legacy.event({ type: "turn.completed", ok: true });
+    expect(legacy.records.get("claude")).toEqual({ session: "legacy", config: "c", model: "gw::model-a", through: "m1", ids: [] });
+  });
+
+  it("clears a session only when its own failed turn invalidates it", () => {
+    const f = setup(ids(4), { session: "s", model: "gw::model-a", through: "m1", ids: [] });
+    f.start({ resumeCursor: "s", carried: ["m2"], own: ["m2"] });
+    f.event({ type: "turn.completed", ok: false, invalidatedSessionId: "different-session" });
+    expect(f.invalidated).toEqual([]);
+
+    f.start({ resumeCursor: "s", carried: ["m2"], own: ["m2"] });
+    f.event({ type: "turn.completed", ok: true, invalidatedSessionId: "s" });
+    expect(f.invalidated).toEqual([]);
+
+    f.start({ resumeCursor: "s", carried: ["m3"], own: ["m3"] });
+    f.event({ type: "session.started", sessionId: "s" });
+    f.event({ type: "turn.completed", ok: false, stopReason: "invalid_encrypted_content", invalidatedSessionId: "s" });
+    expect(f.invalidated).toEqual([{ botId: "b", threadId: "t", instanceId: "claude", session: "s" }]);
+    expect(f.records.get("claude")).toEqual({ ids: [] });
   });
 
   it("does not credit a steer written before a replacement session to that session", () => {

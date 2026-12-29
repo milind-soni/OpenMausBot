@@ -96,6 +96,16 @@ describe("Review this now", () => {
     expect(state.prompts).toHaveLength(0);
   });
 
+  it("is refused in a room fewer people can see than the bot, even when asked there", async () => {
+    const { review, state } = harness({
+      transcript: () => ({ messages: [say("user", "private room note"), say("bot", "ok", "t1")], room: true }),
+      roomFeeds: () => false,
+    });
+    expect(await review.reviewNow(BOT.id, "thread-room", "remember this")).toMatchObject({ state: "skipped", note: "the room is narrower than the bot's audience" });
+    expect(state.prompts).toHaveLength(0);
+    expect(state.applied).toHaveLength(0);
+  });
+
   it("asked in the chat, starts once the turn settles even below the step count", async () => {
     const { review, state } = harness();
     review.noteTurn(BOT.id, "thread-a", 1, "asked", "keep the legend");

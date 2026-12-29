@@ -514,6 +514,7 @@ export const GROK_SUPPORT: AcpSupport = {
   displayName: "Grok (SuperGrok)",
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
+  allowReplayImageFallback: true,
   get models() { return currentEngineCatalog("grok"); },
   resolveModels: (env) => mergeLocalInject(readGrokModelCatalog(env), env),
   // Grok's levels vary by model and the CLI validates lazily (a rejected level only logs); grok-4.5 rejects xhigh.
@@ -582,7 +583,7 @@ export const GROK_SUPPORT: AcpSupport = {
       const available = new Set([
         ...(turn.integrations?.agents ? ["agents"] : []), ...(turn.integrations?.composio ? ["composio"] : []), ...(turn.integrations?.composioOwn ? [OWN_APPS_SERVER] : []),
         ...(turn.integrations?.browser ? ["browser"] : []), ...(turn.integrations?.localComputer ? ["computer"] : []),
-        ...(turn.integrations?.data ? ["data"] : []), ...(turn.integrations?.email ? ["email"] : []), ...(turn.integrations?.device ? ["device"] : []),
+        ...(turn.integrations?.data ? ["data"] : []), ...(turn.integrations?.email ? ["email"] : []), ...(turn.integrations?.icloudcalendar ? ["icloudcalendar"] : []), ...(turn.integrations?.device ? ["device"] : []),
         ...Object.keys(turn.integrations?.custom ?? {}),
       ].filter((name) => canUseMcpServer(turn.toolScope, name)));
       // Grok bounds a server that never comes up with its own startup_timeout_sec; this only bounds the confirmation, no

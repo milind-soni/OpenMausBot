@@ -26,7 +26,7 @@ function computer({ connections, answers = {}, release = () => ({ released: true
 }
 
 /** My Cloud's own routes over the owner session, each call recorded; `reply` answers anything not set up here. */
-function cloud({ connections = [], engines = [], commands = ["npx", "node"], reply = () => ({ status: 200, body: {} }), readyAfter = 0, vaultKeys = false } = {}) {
+function cloud({ connections = [], engines = [], commands = ["npx", "node"], reply = () => ({ status: 200, body: {} }), readyAfter = 0, vaultKeys = false, heldKeys } = {}) {
   const calls = [];
   let reads = 0;
   return {
@@ -35,7 +35,7 @@ function cloud({ connections = [], engines = [], commands = ["npx", "node"], rep
       calls.push([method, route, body]);
       if (method === "GET" && route === "/api/cloud-connections") {
         reads++;
-        return { ok: true, status: 200, body: { computer: { environmentId: "env-cloud", label: "omb-u-1" }, connections, engines: reads > readyAfter ? engines : [], commands, ...(vaultKeys ? { vaultKeys } : {}) } };
+        return { ok: true, status: 200, body: { computer: { environmentId: "env-cloud", label: "omb-u-1" }, connections, engines: reads > readyAfter ? engines : [], commands, ...(vaultKeys ? { vaultKeys } : {}), ...(heldKeys ? { heldKeys } : {}) } };
       }
       const answer = reply(method, route, body) ?? { status: 200, body: {} };
       return { ok: answer.status >= 200 && answer.status < 300, ...answer };
@@ -265,6 +265,28 @@ test("a server's list keeps only connections of the known shape", () => {
   assert.deepEqual(parsed, { computer: COMPUTER, engines: ["openrouter"], commands: ["npx"], connections: [
     { id: "mcp:dodo", kind: "mcp", label: "dodo", runsHere: true, launcher: "npx" },
     { id: "composio", kind: "composio", label: "Connected apps", mode: "managed", account: "managed:a" },
-  ] });
+  ], unsaidKeys: true }, "a key it could not read means its list rules no key out");
   assert.equal(parseConnections({ computer: { environmentId: "../x", label: "Mac" }, connections: [] }), null);
+  // "None" and "cannot say" are told apart.
+  assert.deepEqual(parseConnections({ computer: COMPUTER, connections: [], heldKeys: [] }).heldKeys, []);
+  assert.equal(parseConnections({ computer: COMPUTER, connections: [] }).heldKeys, undefined);
+});
+
+test("a copy writes no key over one My Cloud holds and does not list (its model address stays there), nor to a Cloud that cannot say, and names it", async () => {
+  const local = computer({ connections: [{ id: "key:openai", kind: "key", label: "OpenAI", for: ["openai"] }],
+    answers: { "key:openai": { connection: { config: { openai: { key: "sk-here" } } } } } });
+  const holding = cloud({ heldKeys: ["key:openai"] });
+  const none = cloud({ heldKeys: [] });
+  await sendConnections(await collectConnections(local), none, { local, keepTheirs: true, waitMs: 0 });
+  assert.ok(writes(none).includes("PATCH /api/config"), "a Cloud that holds none takes it");
+  const kept = await sendConnections(await collectConnections(local), holding, { local, keepTheirs: true, waitMs: 0 });
+  assert.deepEqual(writes(holding), []);
+  assert.deepEqual(kept.failed, []);
+  const older = cloud();
+  const refused = await sendConnections(await collectConnections(local), older, { local, keepTheirs: true, waitMs: 0 });
+  assert.deepEqual(writes(older), [], "an older Cloud that cannot say is sent no key");
+  assert.deepEqual(refused.failed.map(({ id, message }) => [id, message]), [["key:openai", "My Cloud needs an update before it can take this computer's apps and keys. It updates by itself."]]);
+  const moving = cloud({ heldKeys: ["key:openai"] });
+  await sendConnections(await collectConnections(local), moving, { local, waitMs: 0 });
+  assert.ok(writes(moving).includes("PATCH /api/config"), "a move carries it as before");
 });

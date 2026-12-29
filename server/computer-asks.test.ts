@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ComputerAsks, type DesktopState, type OnlineComputer } from "./computer-asks.ts";
 import type { LentPlatform } from "./lent-computers.ts";
-import type { Message } from "./store.ts";
+import { botsWorking } from "./bots-working.ts";
+import { Store, type Message } from "./store.ts";
 
 const bot = { id: "scout", name: "Scout", color: "blue" } as unknown as Parameters<ComputerAsks["ask"]>[0]["bot"];
 const PC = { name: "HOME-PC", platform: "win32" } as const;
@@ -18,7 +19,7 @@ function fixture({ known = [{ platform: "win32" }] }: { known?: Array<{ platform
     appendMessage: (threadId: string, message: Partial<Message>) => { const added = { id: `m${++next}`, at: Date.now(), ...message } as Message; list(threadId).push(added); return added; },
     patchMessage: (threadId: string, id: string, patch: Partial<Message>) => { const found = list(threadId).find((message) => message.id === id); if (found) Object.assign(found, patch); return found ?? null; },
     messagesFor: (threadId: string) => list(threadId),
-    projectBotForTask: () => ({ id: "scout", name: "Scout", busy: true, activity }),
+    taskByThread: () => ({ threadId: "t1", busy: true, activity }),
     setTaskActivity: (_id: string, _threadId: string, value: string) => { activity = value; },
     groupByThread: () => null,
   };
@@ -211,5 +212,31 @@ describe("a bot on the person's own Cloud asks to turn on what it needs from the
     for (const state of ["declined", "failed", "unavailable"] as const) {
       expect(ComputerAsks.say({ state, device: "PC", reason: "unsupported" }, "Scout")).toContain("Don't switch to your own cloud computer");
     }
+  });
+});
+
+describe.each(["conversation", "room"] as const)("a turn in a %s that asks for the person's computer", (where) => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(Date.UTC(2026, 9, 30, 12)); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(["turned on", "refused", "not answered in time", "closed"] as const)("waits on them until it is %s, then works again", async (end) => {
+    const store = new Store(() => ({ instanceId: "claude", model: "m" }));
+    const scout = store.createBot({ name: "Scout" });
+    const threadId = where === "room" ? store.createGroup("Launch", [scout.id]).threadId : scout.threadId;
+    if (where === "room") store.setActivity(scout.id, "working", threadId);
+    else store.setTaskActivity(scout.id, threadId, "working");
+    const online: OnlineComputer[] = [];
+    const asks = new ComputerAsks({ store, online: () => online, known: () => [{ platform: "win32" }], carryOn: () => true });
+    await asks.present(desktop({ paused: true }), [], { kind: "session", name: "Owner", person: "p_owner" }, -1, undefined, 10);
+    const call = asks.ask({ threadId, bot: scout, need: "screen" }, 2_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(botsWorking(store)).toBe(false);
+    if (end === "turned on") { online.push(lends()); await asks.present(desktop(), [], { kind: "session", name: "Owner", person: "p_owner" }, -1, undefined, 10); }
+    else if (end === "refused") asks.answer(store.messagesFor(threadId).at(-1)!.card!.requestId!, "deny");
+    else if (end === "closed") asks.cancel(threadId);
+    else await vi.advanceTimersByTimeAsync(2_000);
+    expect((await call).state).toBe(end === "turned on" ? "ready" : end === "not answered in time" ? "waiting" : "declined");
+    expect((store.taskByThread(scout.id, threadId) ?? store.roomActivities.of(scout.id, threadId)).activity).toBe("working");
+    expect(botsWorking(store)).toBe(true);
   });
 });

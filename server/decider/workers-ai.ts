@@ -4,6 +4,7 @@
 // answer as { result, success, errors, messages }. Clef takes and returns Jev's System One shape with `model` set to
 // "clef" or "clef-flash". Error bodies are never read into a message: they can echo the request.
 import { isLoopback } from "../provider-key-check.ts";
+import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
 import type { BackendRequest, BackendResult, DeciderBackend } from "./types.ts";
 
@@ -59,7 +60,7 @@ export async function callWorkersAi(input: { fetch: typeof fetch; url: URL; toke
     return refusal(response.status) as Exclude<WorkersAiCall, { ok: true }>;
   }
   try {
-    const result = workersAiResult(await response.json());
+    const result = workersAiResult(await readBoundedJson(response, JSON_BODY_LIMIT_BYTES));
     return result === undefined ? { ok: false, reason: "malformed" } : { ok: true, result };
   } catch {
     return { ok: false, reason: "malformed" };

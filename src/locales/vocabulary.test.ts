@@ -61,6 +61,7 @@ const ALLOWED: ReadonlyArray<{ file: string; snippet?: string; why: string }> = 
   { file: "server/boat-call.ts", snippet: "Sign in to Boat again", why: "Sign in with Boat: the person's own Boat account, named as the key is" },
   { file: "server/boat-sign-in.ts", why: "Sign in with Boat: the person's own Boat account, named as the key is" },
   { file: "server/workspace-backup.ts", snippet: "OMB-WORKSPACE-1", why: "a backup file's format marker" },
+  { file: "server/workspace-backup-v2-format.ts", snippet: "OMB-WORKSPACE-2", why: "a backup file's format marker" },
   { file: "electron/company-backups.mjs", snippet: "OMB-WORKSPACE-1", why: "a backup file's format marker" },
 ];
 
@@ -73,15 +74,18 @@ function* sources(dir: string): Generator<string> {
   }
 }
 
+// Taken off `ts` once: Vitest hands the module over behind a proxy, and these are asked for at every node.
+const { createSourceFile, forEachChild, isJsxText, isStringLiteralLike, isTemplateHead, isTemplateMiddle, isTemplateTail, ScriptKind, ScriptTarget } = ts;
+
 function literals(path: string): Array<{ line: number; text: string }> {
-  const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : /\.(?:mjs|cjs|js)$/.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-  const file = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, false, kind);
+  const kind = path.endsWith(".tsx") ? ScriptKind.TSX : /\.(?:mjs|cjs|js)$/.test(path) ? ScriptKind.JS : ScriptKind.TS;
+  const file = createSourceFile(path, readFileSync(path, "utf8"), ScriptTarget.Latest, false, kind);
   const found: Array<{ line: number; text: string }> = [];
   const visit = (node: ts.Node) => {
-    if (ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+    if (isStringLiteralLike(node) || isJsxText(node) || isTemplateHead(node) || isTemplateMiddle(node) || isTemplateTail(node)) {
       found.push({ line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1, text: node.text });
     }
-    ts.forEachChild(node, visit);
+    forEachChild(node, visit);
   };
   visit(file);
   return found;

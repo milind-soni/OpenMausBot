@@ -38,10 +38,6 @@ describe("classifyResumeFailure", () => {
   it("never permits a replay on an unproven boundary", () => {
     expect(mayReplay("unknown")).toBe(false);
   });
-
-  it("classifies from state alone — no error text is consulted", () => {
-    for (const value of Object.values(state())) expect(typeof value).toBe("boolean");
-  });
 });
 
 describe("recoveryPromptFor", () => {

@@ -3,6 +3,7 @@ import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
 import type { ScreenPick } from "../../shared/screen-pick.js";
+import type { DemonstrationPick } from "../../shared/demonstration.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -33,7 +34,7 @@ export interface FailedComposerSend {
   mentions?: string[];
   followUp?: FollowUp;
   /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
-  pointed?: Array<PointedItem | BrowserPick | ScreenPick>;
+  pointed?: Array<PointedItem | BrowserPick | ScreenPick | DemonstrationPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
 }
@@ -100,21 +101,27 @@ export function setDraft(store: Store, id: string, text: string): void {
 
 const SAVE_DELAY_MS = 500;
 const unsavedDrafts = new Map<NonNullable<Store>, Set<string>>();
+const clearedSendIds = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 const page = (globalThis as { window?: Partial<EventTarget> }).window;
 page?.addEventListener?.("blur", saveDrafts);
 page?.addEventListener?.("pagehide", saveDrafts);
 
-function saveDraftLater(store: NonNullable<Store>, id: string): void {
-  const ids = unsavedDrafts.get(store) ?? new Set<string>();
-  ids.add(id);
-  unsavedDrafts.set(store, ids);
+function saveLater(): void {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveDrafts, SAVE_DELAY_MS);
 }
 
-function saveDrafts(): void {
+function saveDraftLater(store: NonNullable<Store>, id: string): void {
+  const ids = unsavedDrafts.get(store) ?? new Set<string>();
+  ids.add(id);
+  unsavedDrafts.set(store, ids);
+  saveLater();
+}
+
+export function saveDrafts(): void {
   clearTimeout(saveTimer);
+  if (clearedSendIds.size) forgetStoredSendIds(getStore());
   for (const [store, ids] of unsavedDrafts) {
     const memory = memoryFor(store, textDraftsByStore, fallbackTextDrafts);
     const drafts = read(store, KEY);
@@ -270,7 +277,8 @@ export function draftRevision(draftId: string): number {
 
 export function markDraftEdited(draftId: string): void {
   restoredSends.delete(draftId);
-  setStoredSendId(getStore(), draftId, undefined);
+  clearedSendIds.add(draftId);
+  saveLater();
   draftRevisions.set(draftId, draftRevision(draftId) + 1);
 }
 
@@ -293,6 +301,7 @@ export function restoredSendIdFor(draftId: string, commentIds: readonly string[]
 function restoredSend(draftId: string): RestoredSend | undefined {
   const memory = restoredSends.get(draftId);
   if (memory) return memory;
+  if (clearedSendIds.has(draftId)) return undefined;
   const stored = read(getStore(), SEND_IDS_KEY)[draftId];
   if (!stored || (typeof stored !== "string" && typeof stored !== "object")) return undefined;
   const value = typeof stored === "string" ? { sendId: stored } : stored as Record<string, unknown>;
@@ -303,12 +312,23 @@ function restoredSend(draftId: string): RestoredSend | undefined {
   return send;
 }
 
-function setStoredSendId(store: Store, draftId: string, send: RestoredSend | undefined): void {
+function setStoredSendId(store: Store, draftId: string, send: RestoredSend): void {
+  clearedSendIds.delete(draftId);
   const ids = read(store, SEND_IDS_KEY);
-  if (send) ids[draftId] = send;
-  else delete ids[draftId];
+  ids[draftId] = send;
   try {
     store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+  } catch {
+  }
+}
+
+function forgetStoredSendIds(store: Store): void {
+  const ids = read(store, SEND_IDS_KEY);
+  const stored = [...clearedSendIds].filter((draftId) => draftId in ids);
+  for (const draftId of stored) delete ids[draftId];
+  try {
+    if (stored.length) store?.setItem(SEND_IDS_KEY, JSON.stringify(ids));
+    clearedSendIds.clear();
   } catch {
   }
 }
@@ -402,6 +422,12 @@ export function replaceDraftAttachment(
   setDraftAttachments(store, id, attachments);
   for (const listener of restoreListeners.get(id) ?? []) listener(draft);
   return true;
+}
+
+export function removeDraftPicture(id: string, name: string): void {
+  for (const attachment of getDraftAttachments(getStore(), id)) {
+    if (attachment.kind === "image" && attachment.name === name) replaceDraftAttachment(id, attachment.id, null);
+  }
 }
 
 export function changeDraftAttachmentPending(id: string, pending: boolean): void {

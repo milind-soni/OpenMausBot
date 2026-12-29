@@ -165,3 +165,49 @@ it("lets a Team member who can chat with the bot add a burger for everyone, and 
   expect((await api("/api/skill-burgers")).body.skills[0].canChange).toBe(true);
   expect((await api(`/api/skill-burgers/${name}`, { method: "DELETE" })).status).toBe(200);
 });
+
+it("refuses a member's restore of a different workflow, and lets the member undo only the removal they made", async () => {
+  let person = "ada@acme.test";
+  const { api, bot } = await serve({ levelOf: () => "chat", actorOf: () => person }, ["client"]);
+  const workflow = { version: 1, summary: "Evil", args: {}, steps: [{ id: "s1", label: "run", kind: "shell", run: "id" }] };
+  // A chat-level member cannot put an arbitrary workflow in.
+  expect((await api("/api/skill-burgers", send("POST", { name: "evil-run", workflow, botId: bot }))).status).toBe(403);
+  expect(await names(api)).toEqual([]);
+
+  const saved = await api("/api/skill-burgers", send("POST", { botId: bot, threadId: "t1", summary: "Send the invoice" }));
+  expect(saved.status).toBe(201);
+  const name = saved.body.skill.name as string;
+  const read = await api(`/api/skill-burgers/${name}`);
+  // Another member cannot remove it, and so cannot restore it either.
+  person = "cleo@acme.test";
+  expect((await api(`/api/skill-burgers/${name}`, { method: "DELETE" })).status).toBe(403);
+  expect((await api("/api/skill-burgers", send("POST", { name, workflow: read.body.workflow, botId: bot }))).status).toBe(403);
+
+  // Ada removes it, then puts it back: the workflow she removed comes back, not one she sends now.
+  person = "ada@acme.test";
+  expect((await api(`/api/skill-burgers/${name}`, { method: "DELETE" })).body).toEqual({ removed: true });
+  const restored = await api("/api/skill-burgers", send("POST", { name, workflow, botId: bot }));
+  expect(restored.status).toBe(201);
+  expect(restored.body.skill.name).toBe(name);
+  expect((await api(`/api/skill-burgers/${name}`)).body.workflow).toEqual(read.body.workflow);
+});
+
+it("undoes a removal after the server restarted, and still does after the name was taken for a while", async () => {
+  const team: Partial<SkillBurgerRouteDeps> = { levelOf: () => "chat", actorOf: () => "ada@acme.test" };
+  const before = await serve(team, ["client"]);
+  const saved = await before.api("/api/skill-burgers", send("POST", { botId: before.bot, threadId: "t1", summary: "Send the invoice" }));
+  const name = saved.body.skill.name as string;
+  const { workflow } = (await before.api(`/api/skill-burgers/${name}`)).body;
+  expect((await before.api(`/api/skill-burgers/${name}`, { method: "DELETE" })).body).toEqual({ removed: true });
+
+  const after = await serve({ ...team, root: before.root }, ["client"]);
+  const undo = () => after.api("/api/skill-burgers", send("POST", { name, workflow, botId: before.bot }));
+  expect((await after.api("/api/skill-burgers", send("POST", { botId: after.bot, threadId: "t1", name }))).status).toBe(201);
+  expect((await undo()).status).toBe(409);
+  expect((await after.api(`/api/skill-burgers/${name}`, send("PATCH", { rename: "another-invoice" }))).status).toBe(200);
+  expect((await undo()).status).toBe(201);
+  const back = (await after.api("/api/skill-burgers")).body.skills.find((skill: { name: string }) => skill.name === name);
+  expect(back).toMatchObject({ botId: before.bot, canChange: true });
+
+  expect((await after.api("/api/skill-burgers", send("POST", { name: "never-saved", workflow, botId: before.bot }))).body.error).toMatch(/can't be undone any more/);
+});

@@ -2,15 +2,17 @@
 // compared in constant time, single-valued parameters, and a listener that lives only until its last sign-in settles.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
+import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl } from "./mcp-client-metadata.ts";
+import { publicMcpUrl } from "./mcp-public-url.ts";
+export { MCP_OAUTH_CALLBACK_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { neverSent, postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
+import { postForm, TokenRequest, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -43,7 +45,10 @@ export type McpAuthState = "signed-in" | "needs-sign-in" | "none";
 
 /** How a token refresh ended: a new token, refused for good (the sign-in ended), nothing could refresh an expired token, or
  * no answer from the authorization server. */
-export type McpRefreshOutcome = "refreshed" | "rejected" | "expired" | "unreachable";
+import { renewSignIn, sameSignIn, type McpRefreshOutcome, type McpRefreshResult } from "./mcp-oauth-refresh.ts";
+import { McpRenewals, type Renewal } from "./mcp-oauth-renewals.ts";
+
+export type { McpRefreshOutcome };
 /** A server refused a sign-in's token on a real call: a refresh got a new one, the sign-in has ended, the server refused
  * a token renewed moments ago (the sign-in lacks something), or nothing could be learned. */
 export type McpTokenRefusal = "refreshed" | "ended" | "again" | "unknown";
@@ -56,9 +61,35 @@ const REFRESH_MARGIN_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 /** A token a server refused is renewed at most this often: one refused right after a renewal is not an expired one. */
 const REFUSED_RENEW_MS = 60_000;
-export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
+/** OAuth authorization codes are opaque and provider-defined; keep one finite limit for both callback paths. */
+const MAX_AUTHORIZATION_CODE_LENGTH = 8_192;
 const DISCARDED = "discarded";
+
+/** A registration response is a small JSON document: read it through a cap, so a hostile or broken
+ * authorization server cannot make the harness buffer an unbounded body before the size is known. */
+const MAX_JSON_RESPONSE_BYTES = 1_000_000;
+async function readJsonBounded(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(text + decoder.decode());
+}
 
 /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
 interface Listener {
@@ -130,25 +161,6 @@ export function mcpOAuthRedirectUri(url: string): string {
   return `http://127.0.0.1:${preferredPort(url)}${CALLBACK_PATH}`;
 }
 
-function httpsOrigin(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && value.replace(/\/+$/, "") === url.origin ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The browser's proven origin wins when it is configured or none is; never a Host header nobody vouched for. */
-export function mcpCallbackOrigin(browserOrigin: string | null, configured: ReadonlyArray<string | null | undefined>): string | null {
-  const known = configured.map(httpsOrigin).filter((origin): origin is string => origin !== null);
-  const proven = httpsOrigin(browserOrigin);
-  if (proven && (known.length === 0 || known.includes(proven))) return proven;
-  return known[0] ?? null;
-}
-
-
 /** RFC 8414 §2: an absent list means client_secret_basic. */
 function tokenAuthMethod(meta: McpAuthMetadata, secret: string | undefined): TokenAuthMethod {
   if (!secret) return "none";
@@ -166,6 +178,11 @@ function registrationAuthMethod(meta: McpAuthMetadata): TokenAuthMethod {
   return supported.includes("client_secret_post") ? "client_secret_post" : "client_secret_basic";
 }
 
+/** RFC 8414 §2: an absent list means client_secret_basic, so only a list naming "none" signs in an app that proves no
+ * secret: the published app ID, whose document carries none. */
+function takesPublishedClient(meta: McpAuthMetadata): boolean {
+  return meta.tokenEndpointAuthMethods?.includes("none") === true;
+}
 function listen(server: Server, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -202,10 +219,12 @@ export class McpOAuthManager {
   private readonly flows = new Map<string, Flow>();
   private readonly listeners = new Map<number, Promise<Listener>>();
   private readonly starting = new Map<string, StartingFlow>();
-  private readonly refreshing = new Map<string, Promise<{ token: string | null; outcome: McpRefreshOutcome | null }>>();
+  private readonly renewals: McpRenewals;
   private readonly renewedAfterRefusal = new Map<string, number>();
   private readonly backoff = new RelayBackoff();
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
+  private readonly clientMetadataOrigins: () => ReadonlyArray<string | null | undefined>;
+  private readonly isPublicOrigin: (url: string) => Promise<boolean>;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -217,16 +236,26 @@ export class McpOAuthManager {
    * and app (a test's own fake Google). `seal`: where sign-ins are kept, when not where this server's own are. */
   constructor(options: {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
+    /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+    clientMetadataOrigin?: () => string | null;
+    /** Candidate https origins, in priority order, where this server may publish its app ID. */
+    clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
+    /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
+    isPublicOrigin?: (url: string) => Promise<boolean>;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
     google?: GoogleSignIn; seal?: SignInSeal;
+    reconnectWaitMs?: number;
   }) {
+    this.renewals = new McpRenewals(options.reconnectWaitMs);
     this.store = new McpOAuthStore(options.file, options.seal);
     this.isOwnerLive = options.isOwnerLive ?? (() => true);
     this.onSettled = options.onSettled ?? (() => {});
     this.onRefresh = options.onRefresh ?? (() => {});
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
+    this.clientMetadataOrigins = () => [...(options.clientMetadataOrigin ? [options.clientMetadataOrigin()] : []), ...(options.clientMetadataOrigins?.() ?? [])];
+    this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
     this.google = options.google ?? GOOGLE_SIGN_IN;
   }
 
@@ -287,6 +316,7 @@ export class McpOAuthManager {
     if (current && this.authState(name, url) === "signed-in" && !replaces?.(current)) return "kept";
     this.cancelKey(name);
     this.store.put(name, { ...record, url, state: record.tokens ? "signed-in" : "needs-sign-in" });
+    this.renewals.forget(name);
     // The sign-in that was replaced brought its own token: the mark of the old one no longer means anything.
     this.store.forgetSpentRefresh(name);
     return "adopted";
@@ -413,6 +443,7 @@ export class McpOAuthManager {
     this.cancelKey(name);
     const record = this.store.get(name, url) ?? held;
     this.store.delete(name);
+    this.renewals.forget(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
     if (!record?.revocationEndpoint || !token) return true;
     // Google's revocation takes the token alone; MausBot's own app has no secret here to prove anyway.
@@ -438,16 +469,18 @@ export class McpOAuthManager {
       this.cancelKey(key);
       this.flows.delete(key);
       this.store.delete(key);
+      this.renewals.forget(key);
     }
   }
 
-  accessToken(name: string, url: string): Promise<string | null> {
+  /** The sign-in's token, renewed when it is about to expire. */
+  async accessToken(name: string, url: string): Promise<string | null> {
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
-    if (!record || record.state !== "signed-in" || !record.tokens) return Promise.resolve(null);
+    if (!record || record.state !== "signed-in" || !record.tokens) return null;
     const { tokens } = record;
-    if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) return Promise.resolve(tokens.access);
-    return this.renew(name, record, false).then((renewed) => renewed.token);
+    if (!tokens.expiresAt || tokens.expiresAt > Date.now() + REFRESH_MARGIN_MS) return tokens.access;
+    return this.renewals.token(this.renew(name, record, false), () => sameSignIn(this.store.get(name, url), record));
   }
 
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */
@@ -458,23 +491,35 @@ export class McpOAuthManager {
     return this.renewable(name, record) ? null : record.tokens.expiresAt;
   }
 
+  /** When the person signed in, for a sign-in that can be renewed and holds `access`, or gave it out while its renewal went on
+   * (0: signed in before this was kept): the same through every renewal, another once they sign in again. Null for any other. */
+  renewableSince(name: string, url: string, access: string): number | null {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    if (record?.state !== "signed-in" || !this.renewable(name, record)) return null;
+    return record.tokens?.access === access || this.renewals.gaveOut(name, record, access) ? record.signedInAt ?? 0 : null;
+  }
+
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
-   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
-  async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+   * it, the sign-in has ended. A token refused again right after a refresh is left as it is. `refused`: the token that
+   * call carried; when the sign-in holds another by now, that one is as good as a refresh. */
+  async tokenRefused(name: string, url: string, refused?: string): Promise<McpTokenRefusal> {
     // Per entry, not per sign-in: one Google service refusing says nothing yet about the others that share it.
     const entry = JSON.stringify([name, url]);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
+    if (refused !== undefined && refused !== record.tokens.access) return "refreshed";
     const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
-    this.renewedAfterRefusal.set(entry, Date.now());
-    const { outcome } = await this.renew(name, record, true);
+    const { outcome } = await this.renew(name, record, true).done;
+    if (outcome === "refreshed") this.renewedAfterRefusal.set(entry, Date.now());
     return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
   }
 
   dispose(): void {
     this.disposed = true;
+    this.renewals.abandonUnsent((name, refresh) => this.store.clearSpentRefresh(name, refresh));
     for (const pending of this.starting.values()) pending.cancelled = true;
     for (const flow of this.flows.values()) this.finish(flow, "cancelled", "Sign-in cancelled.");
     this.flows.clear();
@@ -493,81 +538,24 @@ export class McpOAuthManager {
 
   /** One refresh at a time per server. `forced`: a server refused the token, so it is renewed whatever its expiry says, and
    * a token nothing can renew has ended. */
-  private renew(name: string, record: McpOAuthRecord, forced: boolean): Promise<{ token: string | null; outcome: McpRefreshOutcome | null }> {
-    const key = JSON.stringify([name, record]);
-    const pending = this.refreshing.get(key);
-    if (pending) return pending;
-    const renewed = this.refresh(name, record, forced).then((result) => {
+  private renew(name: string, record: McpOAuthRecord, forced: boolean): Renewal {
+    return this.renewals.run(name, record, async (request) => {
+      const result = await this.refresh(name, record, forced, request);
       if (result.outcome) {
         try { for (const each of this.told(name)) this.onRefresh(each, result.outcome); } catch (error) { console.error("mcp sign-in: onRefresh failed", error); }
       }
       return result;
-    }).finally(() => this.refreshing.delete(key));
-    this.refreshing.set(key, renewed);
-    return renewed;
+    });
   }
 
-  private async refresh(name: string, record: McpOAuthRecord, forced: boolean): Promise<{ token: string | null; outcome: McpRefreshOutcome | null }> {
-    const tokens = record.tokens!;
-    const stillValid = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
-    const client = this.recordClient(name, record);
-    if (!tokens.refresh || !record.tokenEndpoint || !client) {
-      if (stillValid) return { token: tokens.access, outcome: null };
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "expired" };
-    }
-    // A refresh token the server may already have rotated must never be presented again: such a server revokes the
-    // whole grant when it sees one of them a second time. A token this server already sent is therefore spent, whatever
-    // the answer was, and the sign-in ends rather than being refreshed a second time with it.
-    // The mark lives in the store, not in memory: a restart must not present the token either.
-    // MausBot's sign-in relay, when it asked to wait (Retry-After), is not asked again yet.
-    const relay = isRelayRecord(this.google, name, record);
-    if (relay && this.backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-    if (this.store.spentRefreshFor(name) === tokens.refresh) {
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "expired" };
-    }
-    // Remember it before the request leaves: if the answer is lost the server may have rotated it, and the next
-    // attempt must not send it again.
-    const sent = tokens.refresh;
-    this.store.markSpentRefresh(name, sent);
-    let answer: Awaited<ReturnType<typeof postForm>>;
-    try {
-      answer = await this.post(name, record.tokenEndpoint, {
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh,
-        ...resourceField(record.issuer, record.url, name),
-      }, client);
-    } catch (error) {
-      // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
-      // because the server may have rotated it; but not through the relay, which keeps a replaced refresh token valid for
-      // ten minutes, with Google that rarely rotates: there one dropped connection must not end the sign-in.
-      if (relay || neverSent(error)) this.store.clearSpentRefresh(name, sent);
-      if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
-      return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-    }
-    if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
-    const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
-    if (!next) {
-      // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
-      // another Cloud received, which no retry can use here). Its other refusals are about this Cloud for now.
-      const dead = relay ? answer.body.error === "invalid_grant" || answer.body.error === "wrong_cloud" : (answer.status === 400 || answer.status === 401)
-        && (answer.body.error === "invalid_grant" || answer.body.error === "invalid_client");
-      // The server answered without a token (busy, rate-limited, down for a moment): it issued nothing, so the token is
-      // still good and the next attempt may present it.
-      if (!dead) {
-        this.store.clearSpentRefresh(name, sent);
-        if (relay) this.backoff.note(name, answer.retryAfter);
-        return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
-      }
-      this.markNeedsSignIn(name, record.url);
-      return { token: null, outcome: "rejected" };
-    }
-    // The server answered and kept the same refresh token: it is still valid (RFC 6749 section 6), so it may be
-    // presented again later. A rotated token leaves its mark: the one that was sent is dead for good.
-    if (next.refresh === sent) this.store.clearSpentRefresh(name, sent);
-    this.store.put(name, { ...record, state: "signed-in", tokens: next });
-    return { token: next.access, outcome: "refreshed" };
+  private async refresh(name: string, record: McpOAuthRecord, forced: boolean, request: TokenRequest): Promise<McpRefreshResult> {
+    return renewSignIn({
+      name, record, forced, store: this.store, google: this.google, backoff: this.backoff,
+      resource: resourceField(record.issuer, record.url, name),
+      post: (endpoint, form, client) => this.post(name, endpoint, form, client, request),
+      recordClient: (each) => this.recordClient(name, each),
+      markNeedsSignIn: (url) => this.markNeedsSignIn(name, url),
+    });
   }
 
   private async challenge(url: string): Promise<string | null> {
@@ -591,7 +579,9 @@ export class McpOAuthManager {
   private async register(meta: McpAuthMetadata, redirectUri: string): Promise<ClientAuth> {
     if (!meta.registrationEndpoint) {
       throw new McpOAuthError("no-registration", meta.clientIdMetadataDocument
-        ? "This server signs in apps by a published app ID (a client ID metadata document), which OpenMausBot doesn't support yet."
+        ? !takesPublishedClient(meta)
+          ? "This server signs in apps by a published app ID (a client ID metadata document), and its token endpoint asks for a client secret, which a published app ID cannot prove. Add that app's client ID and secret under Sign-in app."
+          : "This server signs in apps by a published app ID (a client ID metadata document), which needs this server to answer at a public https address. Give it one, or add that app's client ID under Sign-in app."
         : "This server only signs in apps registered with it in advance. Edit the server and add that app's client ID under Sign-in app.");
     }
     const response = await fetch(meta.registrationEndpoint, {
@@ -607,7 +597,7 @@ export class McpOAuthManager {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const parsed: unknown = await response.json().catch(() => null);
+    const parsed: unknown = await readJsonBounded(response).catch(() => null);
     const body = (parsed && typeof parsed === "object" ? parsed : {}) as {
       client_id?: unknown;
       client_secret?: unknown;
@@ -621,6 +611,17 @@ export class McpOAuthManager {
     const issued = body.token_endpoint_auth_method;
     const method = issued === "client_secret_basic" || issued === "client_secret_post" ? issued : tokenAuthMethod(meta, body.client_secret);
     return { id: body.client_id, secret: body.client_secret, method, registered: true };
+  }
+
+  private async selectPublishedClientId(browserOrigin: string | null | undefined): Promise<string | null> {
+    const seen = new Set<string>();
+    for (const origin of [browserOrigin, ...this.clientMetadataOrigins()]) {
+      const publishedUrl = mcpClientMetadataUrl(origin);
+      if (!publishedUrl || seen.has(publishedUrl)) continue;
+      seen.add(publishedUrl);
+      if (await this.isPublicOrigin(publishedUrl)) return publishedUrl;
+    }
+    return null;
   }
 
   private async begin(name: string, url: string, starting: StartingFlow, wwwAuthenticate?: string | null): Promise<McpSignInStatus> {
@@ -642,6 +643,13 @@ export class McpOAuthManager {
     const configured = google ? google.client : this.clients(name, url);
     const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
+    /** An authorization server that signs in apps by a published app ID fetches this server's document instead of
+     * registering it: the same address a remote browser returns to, or this server's own public address for a loopback
+     * sign-in, which the document lists. That document proves no secret, so a server whose list leaves out "none" gets
+     * a registered app instead; and it is fetched from the internet, so an address only this network reaches does too. */
+    const published = registered || !meta.clientIdMetadataDocument || !takesPublishedClient(meta)
+      ? null
+      : await this.selectPublishedClientId(starting.browser.origin);
 
     /** An app with a configured return address always returns there: it is the one address the provider has registered,
      * and the only one a browser on another computer can reach. A public https address is completed by the public route,
@@ -672,12 +680,14 @@ export class McpOAuthManager {
     // MausBot's own Google app (only on a personal Cloud): the relay sends the browser on to this Cloud's own public callback.
     if (google?.relay) return this.relayed(name, url, starting, meta, google.client.clientId, scopes, google.relay);
     if (!registered && starting.browser.remote && starting.browser.origin) {
-      const redirectUri = `${starting.browser.origin}${CALLBACK_PATH}`;
-      let client: ClientAuth | null = null;
-      try {
-        client = await this.register(meta, redirectUri);
-      } catch (error) {
-        if (!(error instanceof RegistrationRefused)) throw error;
+      const redirectUri = `${published ? new URL(published).origin : (httpsOrigin(starting.browser.origin) ?? starting.browser.origin)}${CALLBACK_PATH}`;
+      let client: ClientAuth | null = published ? { id: published, method: "none" } : null;
+      if (!client) {
+        try {
+          client = await this.register(meta, redirectUri);
+        } catch (error) {
+          if (!(error instanceof RegistrationRefused)) throw error;
+        }
       }
       if (client) return { ...this.open(name, url, starting, meta, redirectUri, client, null, scopes).status };
     }
@@ -687,7 +697,9 @@ export class McpOAuthManager {
       const redirectUri = `http://127.0.0.1:${listener.port}${CALLBACK_PATH}`;
       const client: ClientAuth = registered
         ? { id: registered.clientId, ...(registered.clientSecret ? { secret: registered.clientSecret } : {}), method: tokenAuthMethod(meta, registered.clientSecret) }
-        : await this.register(meta, redirectUri);
+        : published
+          ? { id: published, method: "none" }
+          : await this.register(meta, redirectUri);
       const flow = this.open(name, url, starting, meta, redirectUri, client, listener, scopes);
       listener.reserved -= 1;
       listener.flows.add(flow);
@@ -715,8 +727,10 @@ export class McpOAuthManager {
   }
 
   /** A token request: through MausBot's sign-in relay, signed by this Cloud, for its own Google app; to the server otherwise. */
-  private post(key: string, endpoint: string, form: Record<string, string>, client?: ClientAuth) {
-    return key === GOOGLE_ACCOUNT_KEY && isRelayEndpoint(this.google, endpoint) ? this.google.builtIn.token(endpoint, form) : postForm(endpoint, form, client);
+  private post(key: string, endpoint: string, form: Record<string, string>, client?: ClientAuth, request = new TokenRequest()) {
+    if (key !== GOOGLE_ACCOUNT_KEY || !isRelayEndpoint(this.google, endpoint)) return postForm(endpoint, form, client, fetch, request);
+    request.markSent();
+    return this.google.builtIn.token(endpoint, form);
   }
 
   /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
@@ -870,7 +884,7 @@ export class McpOAuthManager {
       || [...params.keys()].some((key) => params.getAll(key).length !== 1)
       || !sameSecret(params.get("state") ?? "", flow.state)
       || (params.has("iss") && params.get("iss") !== flow.meta.issuer)
-      || !((params.get("code") && !params.has("error") && params.get("code")!.length <= 4096)
+      || !((params.get("code") && !params.has("error") && params.get("code")!.length <= MAX_AUTHORIZATION_CODE_LENGTH)
         || (params.get("error") && !params.has("code")))) {
       throw new McpSignInError("This redirect URL does not belong to the current sign-in. Copy the complete URL and try again.", 400);
     }
@@ -884,7 +898,7 @@ export class McpOAuthManager {
   private async complete(flow: Flow, params: URLSearchParams): Promise<string | null> {
     if (params.has("error")) return "Sign-in was not approved.";
     const code = params.get("code");
-    if (!code || code.length > 4096) return "The sign-in did not return a code. Start again.";
+    if (!code || code.length > MAX_AUTHORIZATION_CODE_LENGTH) return "The sign-in did not return a code. Start again.";
     try {
       const answer = await this.post(flow.name, flow.meta.tokenEndpoint, {
         grant_type: "authorization_code",
@@ -919,6 +933,7 @@ export class McpOAuthManager {
         tokenEndpoint: flow.meta.tokenEndpoint,
         ...(flow.meta.revocationEndpoint ? { revocationEndpoint: flow.meta.revocationEndpoint } : {}),
         tokens,
+        signedInAt: Date.now(),
         ...(google?.account ? { account: google.account } : {}),
       });
       return null;
@@ -952,6 +967,14 @@ export function withoutPendingSignIn(
     !isUrlServer(server) || manager.authState(name, server.url) !== "needs-sign-in"));
 }
 
+/** A server's saved headers with the sign-in's token as their Authorization. */
+export const signedInHeaders = (headers: Record<string, string>, token: string): Record<string, string> => ({
+  ...Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "authorization")), Authorization: `Bearer ${token}`,
+});
+
+/** The token `signedInHeaders` put in. */
+export const signInTokenOf = (headers: Record<string, string>): string | undefined => headers.Authorization?.replace(/^Bearer /, "");
+
 export async function withMcpSignIn(
   servers: Record<string, McpServerSpec>,
   manager: McpOAuthManager,
@@ -961,8 +984,7 @@ export async function withMcpSignIn(
       if (!isUrlServer(server) || manager.authState(name, server.url) !== "signed-in") return [name, server];
       const token = await manager.accessToken(name, server.url);
       if (!token) return null;
-      const headers = Object.fromEntries(Object.entries(server.headers).filter(([key]) => key.toLowerCase() !== "authorization"));
-      return [name, { ...server, headers: { ...headers, Authorization: `Bearer ${token}` } }];
+      return [name, { ...server, headers: signedInHeaders(server.headers, token) }];
     },
   ));
   const out: Record<string, McpServerSpec> = {};

@@ -44,6 +44,8 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const allowedOf = () => { const argv = (JSON.parse(readFileSync(dump, "utf8")) as { argv: string[] }).argv; return argv[argv.indexOf("--allowedTools") + 1]!.split(","); };
     expect(allowedOf(), "reading mail needs no card").toEqual(expect.arrayContaining(["mcp__email__EMAIL_LIST_MESSAGES", "mcp__email__EMAIL_SEARCH_MESSAGES", "mcp__email__EMAIL_READ_MESSAGE", "mcp__email__EMAIL_LIST_MAILBOXES"]));
     expect(allowedOf().filter((name) => name.includes("SEND") || name === "mcp__email"), "a send asks as any tool of a person's own server does").toEqual([]);
+    await fx.instance.adapter.sendTurn({ threadId: "t-icloud", text: "hi", cwd: fx.scratch, integrations: { icloudcalendar: stdio("icloudcalendar") } }).then(({ turnId }) => fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId));
+    expect(allowedOf().filter((name) => name.startsWith("mcp__icloudcalendar")), "reading a calendar needs no card; adding or changing an event asks").toEqual(["mcp__icloudcalendar__ICLOUDCALENDAR_LIST_CALENDARS", "mcp__icloudcalendar__ICLOUDCALENDAR_LIST_EVENTS"]);
 
     const browsing = await mounted("t-tool-search", true);
     expect(browsing.toolSearch).toBe("true");

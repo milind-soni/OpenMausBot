@@ -43,6 +43,8 @@ export interface Notification {
   threadId: string;
   title: string;
   body: string;
+  /** Original live permission card. A rerouted banner must only open its destination. */
+  denial?: { threadId: string; requestId: string; messageId: string };
   /** The bot's stored profile image, when it has one; clients show it as
    * the OS notification's icon so every banner carries its bot's face. */
   avatarUrl?: string;

@@ -55,6 +55,58 @@ describe("the job of a conversation", () => {
     expect(job.nodes[0]).toMatchObject({ result: "Launch report: [report](report.md)", finishedAt: 8_000 });
   });
 
+  it("says whether the delegated work arrived, apart from how the lead's own turn ended", () => {
+    const lead = root({ status: "completed", outcome: "done" });
+    const failed = view([lead, child("a1", "priya", { status: "failed" }), child("a2", "marcus", { status: "completed" })]);
+    expect(failed).toMatchObject({ state: "completed", delegatedWork: { outcome: "failed", failed: ["a1"] } });
+    expect(view([lead, child("a1", "priya", { status: "completed" })]).delegatedWork).toEqual({ outcome: "satisfied", failed: [] });
+    expect(view([root({ status: "waiting" }), child("a1", "priya", { status: "running" })]).delegatedWork).toEqual({ outcome: "pending", failed: [] });
+    expect(view([lead])).not.toHaveProperty("delegatedWork");
+  });
+
+  it("does not require a consultation or a one-way notice, nor what they hand on", () => {
+    const job = view([root({ status: "completed" }),
+      child("c1", "priya", { status: "failed", mode: "consult" }), child("n1", "marcus", { status: "completed", mode: "notify", reply: "none" }),
+      child("n2", "kenji", { status: "failed", parentId: "n1", depth: 2 })]);
+    expect(job).not.toHaveProperty("delegatedWork");
+  });
+
+  it("does not count a failure that a later rework of the same request fixed", () => {
+    const rows = [root({ status: "completed" }), child("a1", "priya", { status: "failed", brief: "Build CSV" }),
+      child("a1-sub", "kenji", { status: "failed", parentId: "a1", depth: 2 }),
+      child("a2", "priya", { status: "completed", brief: "Build CSV", rework: true, createdAt: 3_000 })];
+    const job = view(rows);
+    expect(job).toMatchObject({ reason: "Room Lead finished", delegatedWork: { outcome: "satisfied", failed: [] } });
+    expect(job.counts.failed).toBe(2);
+  });
+
+  it("keeps a failure when the later success is a different request or worker", () => {
+    const failure = child("a1", "priya", { status: "failed", brief: "Build CSV" });
+    for (const later of [child("b1", "priya", { status: "completed", brief: "Write the summary", rework: true }),
+      child("b1", "marcus", { status: "completed", brief: "Build CSV", rework: true })]) {
+      expect(view([root({ status: "completed" }), failure, later]).delegatedWork).toEqual({ outcome: "failed", failed: ["a1"] });
+    }
+  });
+
+  it("tells a bot's requests to its own threads apart, and follows a teammate's rework into another thread", () => {
+    const sent = (id: string, botId: string, threadId: string, patch: Partial<Assignment> = {}) =>
+      child(id, botId, { brief: "Build CSV", assignee: { botId, destination: { kind: "work_thread", threadId } }, ...patch });
+    const own = [root({ status: "completed" }), sent("a1", "lead", "lead-a", { status: "failed" }),
+      sent("b1", "lead", "lead-b", { status: "failed" }), sent("a2", "lead", "lead-a", { status: "completed", rework: true })];
+    expect(view(own).delegatedWork).toEqual({ outcome: "failed", failed: ["b1"] });
+    const moved = [root({ status: "completed" }), sent("a1", "priya", "priya-work", { status: "failed" }),
+      sent("a2", "priya", "priya-new", { status: "completed", rework: true })];
+    expect(view(moved).delegatedWork).toEqual({ outcome: "satisfied", failed: [] });
+  });
+
+  it("goes by the latest rework when it failed too, and leaves a hidden one out of the list", () => {
+    const rows = [root({ status: "completed" }), child("a1", "priya", { status: "failed", brief: "Build CSV" }),
+      child("a2", "priya", { status: "failed", brief: "Build CSV", rework: true, createdAt: 3_000 })];
+    expect(view(rows)).toMatchObject({ reason: "Room Lead finished; 1 teammate task did not complete (Priya)",
+      delegatedWork: { outcome: "failed", failed: ["a2"] } });
+    expect(view(rows, { visible: (threadId) => threadId !== "priya-work" }).delegatedWork).toEqual({ outcome: "failed", failed: [] });
+  });
+
   it("needs the person when a teammate it waits on is parked on a question, and says which", () => {
     const rows = [root({ status: "waiting" }), child("a1", "priya", { status: "needs_input", question: "Which pricing tier should I test?" }),
       child("a2", "marcus", { status: "running" })];
@@ -137,4 +189,15 @@ describe("the job of a conversation", () => {
     const failed = view([root({ status: "completed" }), child("a1", "priya", { status: "failed" })], hidden);
     expect(failed.reason).toBe("Room Lead finished; 1 teammate task did not complete (a teammate)");
   });
+});
+
+it("exposes a person root's anchor only for the requested direct chat and changes version when the worker names it", () => {
+  const rows = [root({ sourceMessageId: "original" }), child("worker", "priya", { sourceMessageId: "not-an-anchor" })];
+  const titled = view(rows, { titleOf: (row) => row.id === "worker" ? "Check invoices" : undefined });
+  expect(titled.version).not.toBe(view(rows).version);
+  expect(titled.nodes[0]).toMatchObject({ personRoot: true, sourceMessageId: "original" });
+  expect(titled.nodes[1]).toMatchObject({ threadTitle: "Check invoices" });
+  expect(titled.nodes[1]).not.toHaveProperty("sourceMessageId");
+  expect(view(rows, { threadId: "another-chat" }).nodes[0]).not.toHaveProperty("personRoot");
+  expect(view(rows, { visible: (id) => id !== "lead-chat" }).nodes[0]).not.toHaveProperty("sourceMessageId");
 });

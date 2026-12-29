@@ -37,6 +37,8 @@ import { oneLine } from "./text-clip.ts";
  * restart on another engine and a queued line's start each leave the conversation idle for a moment. */
 export const TEAM_SLACK_SETTLE_MS = 8_000;
 const RETRY_MS = [5_000, 15_000, 60_000, 5 * 60_000], RETRY_FOR_MS = 6 * 3_600_000;
+/** While the Admin can't be reached, one report at a time asks whether it can: often in the first quarter of an hour, then seldom. */
+const LINK_RETRY_MS = 2_000, LINK_RETRY_LONGEST_MS = 30_000, LINK_FRESH_MS = 15 * 60_000, LINK_SELDOM_MS = 5 * 60_000;
 
 interface Timer { unref?(): unknown }
 
@@ -54,8 +56,7 @@ export interface TeamSlackHostDeps {
   actor(auth: RequestAuth): Actor;
   audienceOf(threadId: string): Audience;
   starters: { set(threadId: string, person: string): void };
-  /** Shares a conversation its person just opened with the team, as one from Slack. */
-  shareFromSlack(threadId: string, person: string): void;
+  shareFromChat(threadId: string, person: string, app: "slack" | "msteams"): void;
   /** The app's own deletion of a conversation. */
   discard(botId: string, threadId: string): void;
   /** The composer's own send (index.ts acceptDirectSend). */
@@ -161,13 +162,46 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
     });
   };
 
+  /** Reports the link lost, or that the Admin asked to send later, oldest try first. */
+  const held = new Set<string>();
+  let releasing = false, linkTries = 0, linkDownSince = 0, quietUntil = 0;
+
+  function hold(id: string): void {
+    held.delete(id);
+    held.add(id);
+    if (!releasing) releaseLater();
+  }
+  function releaseLater(): void {
+    releasing = true;
+    if (linkTries === 0) linkDownSince = now();
+    const wait = now() - linkDownSince < LINK_FRESH_MS ? Math.min(LINK_RETRY_LONGEST_MS, LINK_RETRY_MS * 2 ** Math.min(linkTries, 4)) : LINK_SELDOM_MS;
+    linkTries += 1;
+    later(() => void release(), Math.max(wait, quietUntil - now()));
+  }
+  /** One after another, up to the first that still does not get through. The tries count on until none is left, so a link
+   * that carries some reports and loses others is asked ever less. */
+  async function release(): Promise<void> {
+    try {
+      for (const id of held) {
+        await flush(id);
+        if (held.has(id)) break;
+      }
+    } finally {
+      releasing = false;
+      if (held.size) releaseLater();
+      else linkTries = 0;
+    }
+  }
+
   async function flush(id: string): Promise<void> {
     if (sending.has(id)) return;
     sending.add(id);
+    held.delete(id);
     try {
       for (;;) {
         const record = messages.get(id);
         if (!record || teamSlackOver(record) || record.told === teamSlackKey(record)) return;
+        if (now() < quietUntil) { hold(id); return; }
         const key = teamSlackKey(record), final = TEAM_SLACK_FINAL.has(record.state);
         const phase = record.state === "completed" && !replies.has(id) ? phaseOf(record) : null;
         const text = replies.get(id) ?? (phase && phase !== "unsettled" ? phase.text : undefined);
@@ -178,6 +212,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
           ...(record.state === "completed" && text ? { text: text.slice(0, TEAM_SLACK_ANSWER_MAX) } : {}),
         };
         const outcome = await report(body);
+        if (typeof outcome === "object") quietUntil = Math.max(quietUntil, now() + outcome.retryAfterMs);
         const current = messages.get(id);
         if (!current) return;
         if (outcome === "over") { replies.delete(id); messages.patch(id, { closed: true }); return; }
@@ -187,8 +222,9 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
         if (outcome === "refused" || (!final && current.state === "running")) { if (final) { replies.delete(id); messages.patch(id, { closed: true }); } return; }
         const tried = retries.get(id) ?? { tries: 0, since: now() };
         if (now() - tried.since > RETRY_FOR_MS) { retries.delete(id); replies.delete(id); messages.patch(id, { closed: true }); return; }
-        retries.set(id, { tries: tried.tries + 1, since: tried.since });
-        later(() => void flush(id), RETRY_MS[Math.min(tried.tries, RETRY_MS.length - 1)]!);
+        retries.set(id, tried);
+        if (outcome === "later") later(() => void flush(id), RETRY_MS[Math.min(tried.tries++, RETRY_MS.length - 1)]!);
+        else hold(id);
         return;
       }
     } finally {
@@ -230,7 +266,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
   const beat = () => {
     for (const record of open()) {
       if (record.state === "running" && record.told === "running") messages.patch(record.id, { told: undefined });
-      void flush(record.id);
+      if (!held.has(record.id)) void flush(record.id);
     }
     later(beat, TEAM_SLACK_RUNNING_EVERY_MS);
   };
@@ -240,9 +276,14 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
   function title(input: TeamSlackMessage, person: string): string {
     const text = oneLine(input.text, 40);
-    if (input.audience === "member") return serverLine(deps.language(person), "server.teamSlack.direct", { text });
+    const language = deps.language(input.audience === "member" || personal ? person : undefined);
+    if (input.v === 2 && input.platform === "msteams") {
+      if (input.audience === "member") return serverLine(language, "server.teamMsTeams.direct", { text });
+      const { teamName: team, channelName: channel } = input.msteams;
+      return team && channel ? serverLine(language, "server.teamMsTeams.channel", { team, channel, text }) : serverLine(language, "server.teamMsTeams.channelUnnamed", { text });
+    }
+    if (input.audience === "member") return serverLine(language, "server.teamSlack.direct", { text });
     const channel = input.slack?.channelName?.replace(/^#/, "");
-    const language = deps.language(personal ? person : undefined);
     return channel ? serverLine(language, "server.teamSlack.channel", { channel, text }) : serverLine(language, "server.teamSlack.channelUnnamed", { text });
   }
 
@@ -276,15 +317,27 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
     const created = threadId === undefined;
     if (threadId === undefined) {
-      const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
-        deps.starters.set(made.threadId, person);
-        if (input.audience === "team") { if (personal) messages.channel(made.threadId, true); else deps.shareFromSlack(made.threadId, person); }
-      });
-      if (!task) return refusal(503, "unavailable", "The conversation could not be opened.");
-      threadId = task.threadId;
+      const unavailable = refusal(503, "unavailable", "The conversation could not be opened.");
+      let committed: string | undefined;
+      try {
+        const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
+          committed = made.threadId;
+          deps.starters.set(made.threadId, person);
+          if (input.audience !== "team") return;
+          if (personal) messages.channel(made.threadId, true);
+          else deps.shareFromChat(made.threadId, person, input.v === 2 ? input.platform : "slack");
+        });
+        if (!task) return unavailable;
+        threadId = task.threadId;
+      } catch (error) {
+        if (!committed) throw error;
+        deps.discard(bot.id, committed);
+        if (personal) messages.channel(committed, false);
+        return unavailable;
+      }
       if (!personal && deps.audienceOf(threadId) !== wanted) {
         deps.discard(bot.id, threadId);
-        return refusal(503, "unavailable", "The conversation could not be opened.");
+        return unavailable;
       }
     }
     let receipt: DirectSendReceipt;
@@ -315,6 +368,8 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
     message(auth: RequestAuth, input: TeamSlackMessage): Promise<TeamSlackAnswer> {
       const who = member(auth);
       if (!who) return Promise.resolve(refusal(404, "not_a_member", "Not found."));
+      if (personal && input.v === 2 && input.platform === "msteams" && input.audience !== "member")
+        return Promise.resolve(refusal(400, "invalid_message", "Send a message as docs/team-slack.md says."));
       const notYours = refusal(403, "not_yours", "That message is someone else's.");
       const known = messages.get(input.id);
       if (known) return Promise.resolve(known.person === who.person ? { status: 202, body: { ...accepted(known) } } : notYours);

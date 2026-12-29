@@ -4,10 +4,10 @@ import { themeCssProblem, THEME_LIMITS, type ThemeExport, type ThemeFile, type T
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { relativeTime } from "@/lib/memory";
-import { SKINS } from "@/lib/skins";
 import { chooseTheme, loadTheme, resetLook, safeLook, subscribeTheme, wornTheme } from "@/lib/theme/runtime";
 import { api } from "@/state/api";
 import { SETTINGS_INPUT, SettingRow, SettingsEmptyRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
+import { skinName } from "./ThemeRow";
 
 const put = (body: unknown) => ({ method: "PUT", body: JSON.stringify(body) });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -93,7 +93,7 @@ function changeText(item: ThemeHistoryItem): string {
     case "edited": return t("settings.customThemes.historyEdited", { name });
     case "deleted": return t("settings.customThemes.historyDeleted", { name });
     case "wore": return t("settings.customThemes.historyWore", { name });
-    case "skin": return t("settings.customThemes.historySkin", { name: SKINS.find((skin) => skin.id === name)?.name ?? name });
+    case "skin": return t("settings.customThemes.historySkin", { name: skinName(name) });
     case "default": return t("settings.customThemes.historyDefault");
     case "undid": return t("settings.customThemes.historyUndid");
   }

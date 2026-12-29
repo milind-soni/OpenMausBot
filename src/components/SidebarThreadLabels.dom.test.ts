@@ -47,6 +47,32 @@ describe("a bot's threads unfolded under its row in Simple mode", () => {
     render(research());
     expect(marked()).toEqual([]);
   });
+
+  it("offers Rename and Hide on right-click and skips view-only bots", () => {
+    const typeValue = (input: HTMLInputElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      flushSync(() => { input.dispatchEvent(new Event("input", { bubbles: true })); });
+    };
+    const dispatch = vi.fn();
+    flushSync(() => root.render(createElement(SidebarThreadLabels, { bot: research({ mainThreadId: "home" }), selected: true, rowThreadId: "pricing", pendingQueued: {}, dispatch })));
+    const row = host.querySelector<HTMLElement>('[data-thread-label="deck"]')!;
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 80 });
+    flushSync(() => { row.dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Rename", "Hide"]);
+    flushSync(() => { items[0]!.click(); });
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    typeValue(input, "Q4 deck");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "deck", title: "Q4 deck" });
+
+    flushSync(() => root.render(createElement(SidebarThreadLabels, { bot: research({ yourAccess: "view" }), selected: true, rowThreadId: "pricing", pendingQueued: {}, dispatch })));
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    flushSync(() => { host.querySelector<HTMLElement>('[data-thread-label="deck"]')!.dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
 });
 
 describe("threads in the sidebar, turned on while the app is on Simple", () => {

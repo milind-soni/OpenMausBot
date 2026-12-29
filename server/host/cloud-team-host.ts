@@ -3,7 +3,7 @@
 // and what that session is told. On any server that is not a Team Cloud every answer here is the plain one (the bot's own
 // memory, the server's profile), so a My Cloud and a desktop behave exactly as before.
 import type { ThreadAudiences } from "../bot-visibility.ts";
-import { type Audience, baseBotId, layerAudience, layerId, mayRead, memberAudience, audienceMember, threadAudienceFrom } from "../audience.ts";
+import { type Audience, baseBotId, layerAudience, layerId, mayRead, memberAudience, audienceMember, roomAudience, threadAudienceFrom } from "../audience.ts";
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
 import { ABOUT_ME_MAX, createPeopleAbout, type PeopleAbout, type PersonProfilePatch, type SeedField } from "../people-about.ts";
 import { personKey } from "../person-key.ts";
@@ -342,6 +342,12 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     browserAudience(threadId: string): Audience {
       return team ? audienceOf(threadId) : "team";
     },
+    /** A room preview requires an isolated browser. Off a team the bot reuses its browser across conversations. */
+    roomBrowserAudience(groupId: string, threadId: string, sees: (id: string) => boolean): `room:${string}` | null {
+      if (!team || !groupId || deps.store.groupByThread(threadId)?.id !== groupId || !sees(threadId)) return null;
+      const audience = audienceOf(threadId);
+      return audience === roomAudience(groupId) ? `room:${groupId}` : null;
+    },
     /** Whose browser a person's live view of a bot shows: the conversation's when they name one they see, their own
      * when they name none, and null when they name one hidden from them. The bot's own off a team. */
     viewerBrowserAudience(input: { threadId: string | null; sees(threadId: string): boolean; person: string | null }): Audience | null {
@@ -368,5 +374,3 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     memberAudience,
   };
 }
-
-export type CloudTeamHost = ReturnType<typeof createCloudTeamHost>;

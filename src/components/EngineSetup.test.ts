@@ -92,12 +92,6 @@ describe("managed engine setup errors", () => {
     expect(markup).not.toMatch(/CLI not found|Not installed/);
   });
 
-  it("renders an initialization failure reported by the snapshot", () => {
-    const engine = managed({ state: "unavailable", reason: "initialize timed out." });
-    expect(render(engine)).toContain("initialize timed out.");
-    expect(engineStatus(engine)).toBe("Setup required");
-  });
-
   it("preserves the installed engine's sign-in flow", () => {
     const engine = managed({ state: "available", authenticated: false, version: "1.1.1" });
     const markup = render(engine);

@@ -4,6 +4,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { sshServerAnchor } from "../devices/device-words";
 import { SettingsShellContext } from "../settings/settings-shell";
 import { KEY_FIELD } from "./KeyRow";
@@ -54,7 +55,7 @@ function AddDefault({ onNotice }: { onNotice: (notice: string | null) => void })
           data-key-input
           value={alias}
           onChange={(e) => { setError(null); setAlias(e.target.value); }}
-          onKeyDown={(e) => e.key === "Enter" && add()}
+          onKeyDown={(e) => { if (!imeComposing(e.nativeEvent) && e.key === "Enter") add(); }}
           placeholder="my-vps"
           aria-label={t("keys.vps.field.sshSettingsName")}
           autoComplete="off"
@@ -125,11 +126,11 @@ function VpsServers() {
       <div data-vps-add="" role="group" aria-label={t("keys.vps.servers.add")} className="flex flex-col gap-3 @container/vps">
         <div className="grid grid-cols-1 gap-3 @min-[22rem]/vps:grid-cols-2">
           <Field id={ids.name} label={t("keys.vps.field.name")}>
-            <input id={ids.name} type="text" value={name} onChange={(e) => { setError(null); setName(e.target.value); }} onKeyDown={(e) => e.key === "Enter" && add()}
+            <input id={ids.name} type="text" value={name} onChange={(e) => { setError(null); setName(e.target.value); }} onKeyDown={(e) => { if (!imeComposing(e.nativeEvent) && e.key === "Enter") add(); }}
               disabled={saving !== null} placeholder={t("keys.vps.servers.namePlaceholder")} autoComplete="off" className={KEY_FIELD} />
           </Field>
           <Field id={ids.alias} label={t("keys.vps.field.sshSettingsName")}>
-            <input id={ids.alias} type="text" value={alias} onChange={(e) => { setError(null); setAlias(e.target.value); }} onKeyDown={(e) => e.key === "Enter" && add()}
+            <input id={ids.alias} type="text" value={alias} onChange={(e) => { setError(null); setAlias(e.target.value); }} onKeyDown={(e) => { if (!imeComposing(e.nativeEvent) && e.key === "Enter") add(); }}
               disabled={saving !== null} placeholder="home-lab" autoComplete="off" spellCheck={false} className={cn(KEY_FIELD, "font-mono")} />
           </Field>
           <Field id={ids.memory} label={t("keys.vps.field.memory")}>

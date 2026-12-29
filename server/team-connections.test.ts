@@ -3,10 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { ConnectionScopes } from "./team-connections.ts";
+import { appLabel, ConnectionScopes } from "./team-connections.ts";
 
 const scopesFile = () => join(mkdtempSync(join(tmpdir(), "omb-connection-scopes-")), "team-connection-scopes.json");
 const saved = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+
+it("names an app as people write it, and never by a name its slug doesn't say", () => {
+  expect(["googlecalendar", "github", "google_search_console", "twitter", "somethingnew"].map(appLabel)).toEqual(["Google Calendar", "GitHub", "Google Search Console", "Twitter", "Somethingnew"]);
+});
 
 describe("ConnectionScopes", () => {
   it("reads a file that lists only what is each person's", () => {

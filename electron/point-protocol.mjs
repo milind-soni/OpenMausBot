@@ -48,14 +48,19 @@ function path(value) {
   return points.every(Boolean) ? points : null;
 }
 
+const WHATS = new Set(["spot", "trail", "area"]);
+
 function capture(value) {
   const at = point(value.point), display = rect(value.display);
-  if (!Number.isInteger(value.id) || !at || !display || (value.what !== "spot" && value.what !== "trail")) return null;
+  if (!Number.isInteger(value.id) || !at || !display || !WHATS.has(value.what)) return null;
   const trail = value.what === "trail" ? path(value.path) : null;
   if (value.what === "trail" && !trail) return null;
+  const area = value.what === "area" ? rect(value.area) : null;
+  if (value.what === "area" && !(area?.width > 0 && area.height > 0)) return null;
   return {
     type: "capture", id: value.id, what: value.what, point: at, display,
     ...(trail ? { path: trail } : {}),
+    ...(area ? { area } : {}),
     ...(app(value.app) ? { app: app(value.app) } : {}),
     ...(element(value.element) ? { element: element(value.element) } : {}),
     ...(element(value.startElement) ? { startElement: element(value.startElement) } : {}),
@@ -103,6 +108,12 @@ export function parsePointerLine(line) {
       return { type: value.type };
     case "log":
       return text(value.message) ? { type: "log", message: text(value.message) } : null;
+    case "recording":
+      if (value.state === "started") return finite(value.at) ? { type: "recording", state: "started", at: value.at } : null;
+      if (value.state === "failed") return { type: "recording", state: "failed", reason: value.reason === "no-access" ? "no-access" : "failed" };
+      return value.state === "stop-asked" ? { type: "recording", state: "stop-asked" } : null;
+    case "recorded":
+      return typeof value.directory === "string" && isAbsolute(value.directory) ? { type: "recorded", directory: value.directory, ok: value.ok === true } : null;
     case "voice":
     case "trail":
     case "voice-model":
@@ -122,7 +133,7 @@ const local = (rect, display) => ({ ...rect, x: rect.x - display.x, y: rect.y - 
 const localElement = (found, display) => (found ? { ...found, rect: local(found.rect, display) } : undefined);
 
 /** A capture as the `screen` pointed item a send carries (shared/screen-pick.ts): places counted from the top left of
- * its display. The picture's name is added once it is attached. */
+ * its display. The picture's name is added once it is attached; an area's picture is the area alone. */
 export function screenPick(event) {
   const { display } = event;
   return {
@@ -132,6 +143,7 @@ export function screenPick(event) {
     display: { width: display.width, height: display.height },
     point: { x: event.point.x - display.x, y: event.point.y - display.y },
     ...(event.path ? { path: event.path.map(([x, y, ms]) => [x - display.x, y - display.y, ms]) } : {}),
+    ...(event.area ? { area: local(event.area, display), pictureRect: local(event.area, display) } : {}),
     ...(event.element ? { element: localElement(event.element, display) } : {}),
     ...(event.startElement ? { startElement: localElement(event.startElement, display) } : {}),
   };

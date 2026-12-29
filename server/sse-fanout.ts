@@ -1,8 +1,8 @@
 import type { LiveCodexProgressFrame } from "../shared/wire.ts";
+import { type ByteStream, writeBytes } from "./write-bytes.ts";
 
 export interface SseFanoutClient {
-  res: {
-    write(chunk: string): boolean;
+  res: ByteStream & {
     writableLength: number;
     once(event: "drain", listener: () => void): unknown;
   };
@@ -26,7 +26,7 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
   }
   if (client.backpressured && kind === "screen") return "dropped";
   try {
-    const writable = client.res.write(frame);
+    const writable = writeBytes(client.res, frame);
     if (client.res.writableLength > SSE_MAX_BUFFERED_BYTES) {
       client.abort();
       return "disconnected";
@@ -47,11 +47,12 @@ export function deliverSseFrame(client: SseFanoutClient, kind: string, frame: st
 
 type LiveProgressClient = { send(kind: string, json: string): boolean; admin: boolean; appWindow: boolean; sessionId?: string; pushKey?: string };
 
-/** Only the local app streams receive this frame. Status is ephemeral and has no replay cursor. */
-export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame): void {
+/** Only the caller's own admin app window receives this frame: the local app for a local caller, or the signed-in browser
+ * session that started the call (`callerSession`). Status is ephemeral and has no replay cursor. */
+export function deliverLiveCodexProgress(clients: Iterable<LiveProgressClient>, progress: LiveCodexProgressFrame, callerSession?: string): void {
   const json = JSON.stringify(progress);
   for (const client of clients) {
-    if (!client.admin || !client.appWindow || client.sessionId || client.pushKey) continue;
+    if (!client.admin || !client.appWindow || client.pushKey || client.sessionId !== callerSession) continue;
     client.send(progress.kind, json);
   }
 }

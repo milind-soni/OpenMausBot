@@ -21,12 +21,12 @@ import {
 import { readRecordedToolList, recordToolList, TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "../tool-list-share.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfile } from "../tool-schema-profile.ts";
 import { agentsToolList } from "./agents-mcp.ts";
-import { antigravityCliTakesHttpMcp, antigravityCliToolBudget } from "./antigravity-acp.ts";
+import { antigravityCliTakesHttpMcp, antigravityCliToolBudget, antigravityLazyMcpServers } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
 import { withSessionToolShares } from "./own-mcp-session-budget.ts";
 // The browser's list as its endpoint serves it: the engine's tools and the script tool the router adds.
 import { BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
-import { SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
+import { LAZY_NAMES_RESERVE, SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
 import type { SendTurnInput } from "../contracts.ts";
 
@@ -85,8 +85,46 @@ function plan(servers: AcpMcpServer[], recordsDir: string, env: NodeJS.ProcessEn
   return { planned: withSessionToolBudget(servers, ANTIGRAVITY_CLI_TOOL_BUDGET, { env, recordsDir, log: (line) => logged.push(line) }), logged };
 }
 
+
+/** The relay gets what the own servers leave at their shortest: all its tools but at most three, in order. wait_until's
+ * thread fields (thread_idle, then the other threads it can wait on), automation_event and the room fields list_threads
+ * and post_to_room gained took the room its last ones had. */
+function expectRelayKeepsAllButThree(lists: Record<string, readonly ListedTool[]>): void {
+  const relayed = lists.composio!.map((tool) => tool.name);
+  expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
+  expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(3);
+}
 describe("the session's tool budget over every server", () => {
   const session = [agents, harness("browser"), harness("data"), composio];
+
+  it("keeps custom-only relay estimates separate by turn owner, selection and effective count limit", () => {
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const docs = Array.from({ length: 10 }, (_, n) => ({ name: `lookup_${n}` }));
+    const planFor = (botId: string, limit?: number, selection?: string) => {
+      const servers = ["docs", "notes"].map((name) => ({ ...workspace, name,
+        env: limit === undefined ? [] : pairs({ OMB_TOOL_LIMIT: String(limit) }) }));
+      return withSessionToolBudget(servers, ANTIGRAVITY_CLI_TOOL_BUDGET, { recordsDir, botId, selection, env: {} }).map(envOf);
+    };
+    const fresh = planFor("b")[0]!;
+    const check = () => {
+      const current = planFor("b")[0]!;
+      expect(current[TOOL_LIST_SHARE_ENV]).toBe(fresh[TOOL_LIST_SHARE_ENV]);
+      expect(toolsForSessionShare(docs, { [TOOL_LIST_SHARE_ENV]: current[TOOL_LIST_SHARE_ENV] })).toHaveLength(10);
+    };
+    check();
+    const other = planFor("a");
+    recordToolList(other[0]![TOOL_LIST_RECORD_ENV]!, [{ name: "lookup" }]);
+    check();
+    recordToolList(other[1]![TOOL_LIST_RECORD_ENV]!, Array.from({ length: 100 }, (_, n) => ({ name: `notes_${n}` })));
+    check();
+    for (const restricted of [planFor("b", 0), planFor("b", 1), planFor("b", undefined, "docs-only")]) {
+      recordToolList(restricted[0]![TOOL_LIST_RECORD_ENV]!, []);
+      check();
+    }
+    recordToolList(fresh[TOOL_LIST_RECORD_ENV]!, docs);
+    expect(planFor("b")[0]![TOOL_LIST_RECORD_ENV]).toBe(fresh[TOOL_LIST_RECORD_ENV]);
+    expect(planFor("b")[0]![TOOL_LIST_SHARE_ENV]).not.toBe(fresh[TOOL_LIST_SHARE_ENV]);
+  });
 
   it("a Chief with 74 connected-app tools: without it the CLI leaves out a whole size class, Drive, Docs and Photos with own tools", () => {
     const ownOnly = withSessionToolShares(session, ANTIGRAVITY_CLI_TOOL_BUDGET, () => {});
@@ -96,7 +134,7 @@ describe("the session's tool budget over every server", () => {
     expect(dropped.some((name) => name.startsWith("composio/GMAIL_"))).toBe(false);
   });
 
-  it("first session, nothing recorded: the relay is set aside what the own servers leave at their shortest, and nothing is dropped", () => {
+  it("first session, nothing recorded: the relay is set aside what the own servers leave at their shortest, and the CLI drops nothing", () => {
     const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
     const { planned } = plan(session, recordsDir);
     const ownFloor = Object.values(OWN).reduce((sum, tools) => sum + toolListFloorBytes(tools), 0);
@@ -104,20 +142,22 @@ describe("the session's tool budget over every server", () => {
     expect(share).toBeGreaterThanOrEqual(ANTIGRAVITY_CLI_TOOL_BUDGET - ownFloor - 2);
     expect(share).toBeGreaterThanOrEqual(UNKNOWN_LIST_RESERVE);
     const lists = shown(planned);
-    expect(Object.fromEntries(Object.entries(lists).map(([server, tools]) => [server, tools.map((tool) => tool.name)])))
-      .toEqual({ ...Object.fromEntries(Object.entries(OWN).map(([server, tools]) => [server, tools.map((tool) => tool.name)])), composio: LISTS.composio!.map((tool) => tool.name) });
+    for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+    expectRelayKeepsAllButThree(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
   });
 
-  it("next session: the relay's record sizes every share at one cut, and still nothing is dropped", () => {
+  it("next session: the relay's record sizes every share at one cut, and the CLI still drops nothing", () => {
     const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
     shown(plan(session, recordsDir).planned);
     const { planned } = plan(session, recordsDir);
     const lists = shown(planned);
-    expect(flat(lists)).toHaveLength(Object.values(OWN).flat().length + LISTS.composio!.length);
+    for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
+    expectRelayKeepsAllButThree(lists);
     expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
     for (const [server, tools] of Object.entries(lists)) {
-      const before = server in OWN ? OWN[server]! : LISTS[server]!;
+      const relayed = new Set(tools.map((tool) => tool.name));
+      const before = server in OWN ? OWN[server]! : LISTS[server]!.filter((tool) => relayed.has(tool.name));
       tools.forEach((tool, index) => {
         expect(tool.name).toBe(before[index]!.name);
         expect((tool.inputSchema as { required?: unknown }).required).toEqual((before[index]!.inputSchema as { required?: unknown }).required);
@@ -135,11 +175,12 @@ describe("the session's tool budget over every server", () => {
       const lists = shown(planned);
       expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-      // The relay gets what the own servers leave. That is all its tools but at most two: the browser's script tool
-      // (about 330 bytes even at its shortest) and propose_profile's picture took the room the last ones had.
+      // The relay gets what the own servers leave. That is all its tools but at most four: the browser's script tool
+      // (about 330 bytes even at its shortest), propose_profile's picture, the home-screen widget tools and the automation
+      // event tool took the room the last ones had.
       const relayed = lists.composio!.map((tool) => tool.name);
       expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
-      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(2);
+      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(4);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
       expect(logged[0]).toBe("[mcp] this session's MCP tools are over the 55000-byte tool budget, so workspace is served through a tool search");
     } finally {
@@ -213,7 +254,7 @@ describe("the session's tool budget over every server", () => {
       expect(lists.agents!.map((tool) => tool.name)).toEqual(OWN.agents!.map((tool) => tool.name));
       expect(lists.rea!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
-      expect(readRecordedToolList(toolListRecordPath(recordsDir, "b1", "rea"))).toHaveLength(255);
+      expect(readRecordedToolList(toolListRecordPath(recordsDir, "b1", JSON.stringify(["rea", null, null, "gemini"])))).toHaveLength(255);
     } finally {
       for (const name of mine) delete LISTS[name];
       LISTS.composio = apps;
@@ -230,7 +271,7 @@ describe("the session's tool budget over every server", () => {
     try {
       shown(plan([...session, notes, odd], recordsDir).planned);
       const { planned } = plan([...session, notes, odd], recordsDir);
-      expect(JSON.parse(envOf(planned[4]!).OMB_REMOTE_MCP_DIRECTORY!)).toEqual({ toolScope: scope, name: "notes", always: true, record: toolListRecordPath(recordsDir, "b1", "notes") });
+      expect(JSON.parse(envOf(planned[4]!).OMB_REMOTE_MCP_DIRECTORY!)).toEqual({ toolScope: scope, name: "notes", always: true, record: toolListRecordPath(recordsDir, "b1", JSON.stringify(["notes", null, null, "gemini"])) });
       expect(envOf(planned[4]!)[TOOL_LIST_RECORD_ENV]).toBeUndefined();
       expect(envOf(planned[5]!).OMB_REMOTE_MCP_DIRECTORY).toBeUndefined();
       expect(envOf(planned[3]!).OMB_GATE_SEARCH).toBeUndefined();
@@ -351,5 +392,46 @@ describe("the session's tool budget over every server", () => {
     for (const server of Object.keys(OWN)) expect(lists[server]!.map((tool) => tool.name), server).toEqual(OWN[server]!.map((tool) => tool.name));
     expect(lists.composio!.length).toBeLessThan(apps.length);
     expect(lists.agents!.map((tool) => tool.name)).toContain("coordinate_bots");
+  });
+});
+
+describe("servers the engine lazy-loads", () => {
+  const native = (version: string) => ({ agentInfo: { name: "Antigravity ACP Server", version } });
+
+  it("shares the budget among the eager servers only, on native CLI 1.5.26 and newer", () => {
+    const servers = [agents, composio];
+    const recordsDir = mkdtempSync(join(tmpdir(), "omb-lazy-"));
+    const planned = withSessionToolBudget(servers, 55_000, { botId: "b1", recordsDir, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+    expect(planned[1]).toEqual({ ...composio, env: [...composio.env, { name: TOOL_LIST_RECORD_ENV, value: expect.stringContaining(recordsDir) }] });
+    expect(planned[0]).not.toBe(servers[0]);
+    expect(planned[0]).toEqual(withSessionToolBudget([servers[0]!], 55_000 - LAZY_NAMES_RESERVE, { botId: "b1", log: () => {} })[0]);
+  });
+
+  it("makes room for the names of a server's hundreds of lazy tools by shortening the agents list, never by leaving a tool out", () => {
+    for (const count of [400, 3_000]) {
+      const tools: ListedTool[] = Array.from({ length: count }, (_, index) => ({ name: `workspace_lookup_${index}` }));
+      const recordsDir = mkdtempSync(join(tmpdir(), "omb-lazy-"));
+      const session = () => withSessionToolBudget([agents, workspace], ANTIGRAVITY_CLI_TOOL_BUDGET, { botId: "b1", recordsDir, env: {}, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+      const agentsShown = (planned: AcpMcpServer[]) => toolsForShareProfile(OWN.agents!, envOf(planned[0]!)[TOOL_SCHEMA_PROFILE_ENV]);
+      const first = session();
+      expect(toolsForSessionShare(tools, envOf(first[1]!)), `${count}`).toEqual(tools);
+      const next = agentsShown(session());
+      expect(definitionListBytes(next), `${count}`).toBeLessThan(definitionListBytes(agentsShown(first)));
+      expect(next.map((tool) => tool.name), `${count}`).toEqual(OWN.agents!.map((tool) => tool.name));
+      const names = tools.reduce((sum, tool) => sum + Buffer.byteLength(`mcp_workspace_${tool.name}`), 0);
+      if (count === 400) expect(definitionListBytes(next) + names).toBeLessThanOrEqual(CLI_DROP_FLOOR);
+    }
+  });
+
+  it("leaves a lazy relay as it is with OMB_SESSION_TOOL_BUDGET=0", () => {
+    const planned = withSessionToolBudget([agents, composio], ANTIGRAVITY_CLI_TOOL_BUDGET, { env: { [SESSION_TOOL_BUDGET_ENV]: "0" }, lazy: antigravityLazyMcpServers(native("1.6.4")), log: () => {} });
+    expect(planned[1]).toBe(composio);
+  });
+
+  it("shares it among every server on an engine that loads them all up front", () => {
+    expect(antigravityLazyMcpServers(native("1.5.18"))).toBeUndefined();
+    expect(antigravityLazyMcpServers({ agentInfo: { name: "antigravity-acp", version: "1.6.4" } })).toBeUndefined();
+    expect(antigravityLazyMcpServers(native("1.5.26"))?.("computer")).toBe(true);
+    expect(antigravityLazyMcpServers(native("1.5.26"))?.("agents")).toBe(false);
   });
 });

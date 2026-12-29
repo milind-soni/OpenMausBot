@@ -288,14 +288,14 @@ describe("openai-compat Local VM tools", () => {
     const system = requests[0]!.messages.map(message => text(message.content)).join("\n");
     expect(toolNames(requests[0])).toContain("agents_select_computer");
     expect(system).toContain("A file or folder on the person's own computer");
-    expect(system).toContain("This bot works on its Private desktop, not on this computer. To use files on this computer, switch it to This computer: say so in one line, call select_computer with surface \"local\"");
+    expect(system).toContain("This bot works on its Private desktop, not on this computer. For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. To use this computer's OpenMausBot desktop or file tools, switch it to This computer: say so in one line, call select_computer with surface \"local\"");
     expect(system).not.toContain("Settings → Computers");
     const answer = JSON.parse(text(requests[1]!.messages.find(message => message.role === "tool")?.content)) as { ok: boolean; result: string };
     expect(answer.ok).toBe(false);
     const result = answer.result;
     expect(result).toContain("exit code 1");
     expect(result).toContain("mkdir: cannot create directory");
-    expect(result).toContain("--- note ---\nThat path is on this computer, and vm_exec runs only inside this bot's Private desktop. This bot works on its Private desktop, not on this computer. To use files on this computer, switch it to This computer: say so in one line, call select_computer with surface \"local\", then end your turn");
+    expect(result).toContain("--- note ---\nThat path is on this computer, and vm_exec runs only inside this bot's Private desktop. This bot works on its Private desktop, not on this computer. For ordinary code and file tasks, use your own shell and file tools when they can already access the requested files within their existing sandbox and permissions; a local path alone does not require switching computers. To use this computer's OpenMausBot desktop or file tools, switch it to This computer: say so in one line, call select_computer with surface \"local\", then end your turn");
     expect(result).toContain(`When the person asks you to keep using this computer, also keep it there: app_settings set, id "bots.settings", value {"botId":"${bot.id}","computer":"local"}`);
     expect(result).toContain("open Bot's screen in this chat and choose This computer under “Where Ada works”");
     vmState({ containers: [] });

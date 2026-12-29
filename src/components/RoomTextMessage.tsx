@@ -1,5 +1,5 @@
 import { departmentChoices } from "@/lib/mentions";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, use, useEffect, useMemo, useState } from "react";
 import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/formatted-reply";
 import { intlLocale, t } from "@/lib/i18n";
 import { useSpeakerViewer } from "@/lib/cloud-guest";
@@ -24,8 +24,9 @@ import { MessageBoundary } from "./ChatView";
 import { BOT_BUBBLE_FINISH, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_BUBBLE_TEXT, SIMPLE_USER_BUBBLE } from "./chat-bubble";
 import { ReplyBlocks } from "./ReplyBlocks";
 import { CopyButton, MESSAGE_ROW, MessageActions, messageActionClass, ReplyAction } from "./MessageActions";
+import { SendStatus } from "./SendStatus";
 import { ReactAction, ReactionChips } from "./Reactions";
-import { replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu } from "./message-menu";
+import { QuickActionsInMenuContext, useShareWork, replyAndCopy, roomPin, useBotMessageMenu, userMessageMenu } from "./message-menu";
 import { forkMessageItem, ForkLinks } from "./ForkMessage";
 import { RawMarkdownView, RawToggleAction } from "./RawMarkdownToggle";
 import { SpeakButton, speakReady } from "./SpeakButton";
@@ -58,6 +59,7 @@ interface RoomTextMessageProps {
   /** Drawn again in a new language. */
   locale: string;
   localVoice: boolean;
+  timestampBelow: boolean;
 }
 
 /** Members are drawn by name and look, and spoken in their voice. */
@@ -85,6 +87,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   canReact,
   phone,
   localVoice,
+  timestampBelow,
 }: RoomTextMessageProps) {
   const m = useLiveRow(threadId, row);
   const dispatch = useStoreDispatch(), store = useStoreRef();
@@ -111,7 +114,8 @@ export const RoomTextMessage = memo(function RoomTextMessage({
   const simple = !useAdvancedMode();
   const speakerBot = members.find((member) => member.id === m.from?.botId);
   const botText = rawText; const teammates = useTeammates(); const peers = useMemo(() => [...members, ...(dm ? [] : departmentChoices(members)), ...teammates.peers], [members, dm, teammates]);
-  const pin = roomPin({ id: groupId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
+  const shareWork = useShareWork(m.kind === "text" ? (user ? display : botText) : "", dm ? undefined : groupId);
+  const pin = roomPin({ id: groupId, threadId, pinnedMessageId: pinned ? m.id : undefined }, m, dispatch);
   const forkAction = !phone && !dm && m.kind === "text" && !m.id.startsWith("optimistic-")
     ? [forkMessageItem({ kind: "group", ownerId: groupId, threadId, messageId: m.id }, dispatch, working)] : [];
   const botMenu = useBotMessageMenu({
@@ -126,28 +130,39 @@ export const RoomTextMessage = memo(function RoomTextMessage({
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     pin,
+    reply: user ? undefined : { author: m.from?.name || speakerBot?.name || "Assistant", at: m.at },
   });
   const replyGroup = useMemo(() => !user && !isLiveReply(m) && botText.trim() ? replyAttachmentGroup(botText, m.attachments) : null, [user, m, botText]);
   const blocks = useMemo(() => simple && !user && !viewRaw && botText.trim() ? splitReplyBlocks(botText, isLiveReply(m)) : null, [simple, user, viewRaw, botText, m.id]);
   const gallery = replyGroup && replyGroup.images.length + replyGroup.files.length > 0 && <AttachmentGallery images={replyGroup.images} files={replyGroup.files} originals={replyGroup.originals} message={{ threadId, messageId: m.id }} eager={eager} beneath className={blocks ? "mt-0 w-full" : undefined} />;
   const tabled = Boolean(blocks && (gallery || blocks.some((block) => block.kind !== "prose")));
+  const quickInMenu = use(QuickActionsInMenuContext);
+  const quick = replyAndCopy(() => onReply(m), user ? display : botText);
   const botActions = !user && (
-    <MessageActions side="bot" forceOpen={viewRaw || speaking} menu={[...botMenu, ...forkAction]} contextItems={replyAndCopy(() => onReply(m), botText)}>
-      <ReplyAction onReply={() => onReply(m)} />
+    <MessageActions side="bot" forceOpen={viewRaw || speaking} menu={[...(quickInMenu ? quick : []), ...botMenu, ...shareWork, ...forkAction]} contextItems={quickInMenu ? undefined : quick}>
+      {!quickInMenu && <ReplyAction onReply={() => onReply(m)} />}
       {canReact && m.from && <ReactAction threadId={threadId} message={m} />}
-      {botText && <CopyButton text={botText} className={messageActionClass} />}
+      {!quickInMenu && botText && <CopyButton text={botText} className={messageActionClass} />}
       {botText && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
       {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} playbackRate={speakerBot?.voicePlaybackRate ?? tts?.playbackRate ?? 1} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
+  );
+  const timestamp = (
+    <span data-room-message-time
+      className={cn("select-none text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden",
+        timestampBelow ? "mt-0.5 px-1" : "self-end pb-1")}
+    >
+      {formatTime(m.at)}
+    </span>
   );
   return (
     <div {...{ [MESSAGE_ROW]: "" }} data-look={user ? "message-user" : "message-bot"} className={cn("group flex w-full flex-col has-[[data-shown=true]]:relative has-[[data-shown=true]]:z-20", user ? "items-end" : "items-start")}>
       {speaker && <div className="mb-0.5 px-1 text-right text-[13px] [overflow-wrap:anywhere] font-semibold text-ink-secondary">{speaker}</div>}
       <div className={cn("relative flex w-full items-end gap-1.5 has-[[data-force-open]]:max-md:pb-9 has-[[data-force-open]]:touch:pb-9", user ? "justify-end" : "justify-start")}>
         {user && (
-          <MessageActions side="user" menu={[...userMessageMenu({ messageId: m.id, pin }), ...forkAction]} contextItems={replyAndCopy(() => onReply(m), display)}>
-            <ReplyAction onReply={() => onReply(m)} />
-            {Boolean(display.trim()) && <CopyButton text={display} className={messageActionClass} />}
+          <MessageActions side="user" menu={[...(quickInMenu ? quick : []), ...userMessageMenu({ messageId: m.id, pin }), ...shareWork, ...forkAction]} contextItems={quickInMenu ? undefined : quick}>
+            {!quickInMenu && <ReplyAction onReply={() => onReply(m)} />}
+            {!quickInMenu && Boolean(display.trim()) && <CopyButton text={display} className={messageActionClass} />}
           </MessageActions>
         )}
         <div
@@ -227,7 +242,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
                 <div data-citation-source={m.id} data-citation-owner-type="group" data-citation-owner={groupId} data-citation-thread={threadId}><RawMarkdownView text={botText} /></div>
               ) : tabled && blocks ? (
                 <ReplyBlocks blocks={blocks} tray={botActions} after={gallery} citation={{ messageId: m.id, ownerType: "group", ownerId: groupId, threadId }}
-                  render={(block) => <ChatMarkdown text={block} mentionPeers={peers} everyone={!dm} mentionPerson={mentionPerson} message={{ threadId, messageId: m.id }} delivered={replyGroup?.delivered} originals={replyGroup?.originals} />} />
+                  render={(block, start) => <ChatMarkdown text={block} sourceStart={start} mentionPeers={peers} everyone={!dm} mentionPerson={mentionPerson} message={{ threadId, messageId: m.id }} delivered={replyGroup?.delivered} originals={replyGroup?.originals} />} />
               ) : botText ? (
                 <div data-citation-source={m.id} data-citation-owner-type="group" data-citation-owner={groupId} data-citation-thread={threadId}><ChatMarkdown text={botText} mentionPeers={peers} everyone={!dm} mentionPerson={mentionPerson} message={{ threadId, messageId: m.id }} delivered={replyGroup?.delivered} originals={replyGroup?.originals} /></div>
               ) : null}
@@ -236,10 +251,10 @@ export const RoomTextMessage = memo(function RoomTextMessage({
           )}
         </div>
         {!tabled && botActions}
-        <span className="self-end pb-1 text-[12px] font-medium leading-4 tabular-nums whitespace-nowrap text-ink-tertiary opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 touch:hidden">
-          {formatTime(m.at)}
-        </span>
+        {!timestampBelow && timestamp}
       </div>
+      {timestampBelow && timestamp}
+      {user && m.id.startsWith("optimistic-") && <SendStatus message={m} />}
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}

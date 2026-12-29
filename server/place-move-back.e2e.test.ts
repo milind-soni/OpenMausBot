@@ -10,6 +10,7 @@ import { installationOf } from "../electron/one-home-main.mjs";
 import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = OwnHomeFixture["local"];
@@ -35,6 +36,7 @@ async function turn(side: Side, bot: Bot, text: string) {
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routinesOf = async (side: Side, botId: string) => ((await side("GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
 const hooksOf = async (side: Side, botId: string) => ((await side("GET", "/api/webhooks")).body.webhooks as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);

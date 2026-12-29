@@ -3,6 +3,7 @@ import { FolderOpen } from "lucide-react";
 
 import { REVEALABLE_PATH, revealBridge, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
 import { t } from "@/lib/i18n";
+import type { useLocalFileSave } from "./AttachmentPreview";
 
 export function OutsideWorkspaceFile({
   filePath,
@@ -60,6 +61,21 @@ export function OutsideWorkspaceFile({
       </button>
       {problem && <span role="alert" className="text-danger">{problem}</span>}
     </>
+  );
+}
+
+/** Beside a desktop link that shows the folder, the server's explicit one-file action for a file with no preview. */
+export function OutsideFileSaveButton({ save }: { save: ReturnType<typeof useLocalFileSave> }) {
+  if (save.state === "failed" && save.outsideWorkspace && save.canOpenOutside) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => void save.save({ allowOutsideWorkspace: true })}
+      disabled={save.state === "saving"}
+      className="inline-flex max-w-full min-w-0 items-center gap-1 text-[12px] text-accent underline decoration-accent/40 hover:decoration-accent disabled:cursor-wait"
+    >
+      {t("attach.saveOutsideFile")}
+    </button>
   );
 }
 

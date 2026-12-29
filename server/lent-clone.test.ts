@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createLentClones, runGit } from "./lent-clone.ts";
+import { cleanupLentCloneDir, createLentClones, runGit } from "./lent-clone.ts";
 
 // Clones run only on a Cloud home, which is Linux; Windows holds a just-written .git a moment too long to move it.
 describe.skipIf(process.platform === "win32")("cloning a lent GitHub repository", () => {
@@ -124,5 +124,28 @@ describe.skipIf(process.platform === "win32")("cloning a lent GitHub repository"
 
   it("git never asks for a sign-in: one it hasn't got fails at once", async () => {
     await expect(runGit(["ls-remote", "https://127.0.0.1:9/nobody/nothing.git"], 20_000)).rejects.toThrow();
+  });
+});
+
+describe("lent clone temp directory cleanup", () => {
+  it("removes clone temp dirs with async retries and swallows removal failures", async () => {
+    const calls: Array<{ dir: string; options: unknown }> = [];
+    await cleanupLentCloneDir("/tmp/omb-clone-1", (async (path, options) => {
+      calls.push({ dir: String(path), options });
+    }) as typeof import("node:fs/promises").rm);
+    expect(calls).toEqual([{
+      dir: "/tmp/omb-clone-1",
+      options: { recursive: true, force: true, maxRetries: 5, retryDelay: 100 },
+    }]);
+
+    const warnings: Array<{ message: string; error: unknown }> = [];
+    await expect(cleanupLentCloneDir(
+      "/tmp/omb-clone-2",
+      (async () => { throw new Error("EBUSY"); }) as typeof import("node:fs/promises").rm,
+      (message, error) => warnings.push({ message, error }),
+    )).resolves.toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]!.message).toContain("/tmp/omb-clone-2");
+    expect((warnings[0]!.error as Error).message).toBe("EBUSY");
   });
 });

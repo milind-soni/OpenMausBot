@@ -1,8 +1,8 @@
 // The connected apps' sandbox: Composio's code tools. Code run there works on Composio's servers, reaches every
 // connected app, and can put a file in Composio's storage and get back a link anyone can open. The managed connection
 // service (cloudflare/composio-broker) never offers it: its Sessions are made without it, and it refuses these tools
-// by name. With the person's own Composio key the app's server offers it at Full access, and each run waits on the
-// person's approval. Both read a request with the function below, so neither depends on the other being up to date.
+// by name. With the person's own Composio key the app's server offers it at Full access, where it runs as any call
+// does at Full access (server/outbound-hold.ts). Both read a request with the function below, so neither depends on the other being up to date.
 
 export const APP_SANDBOX_TOOLS: readonly string[] = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
 

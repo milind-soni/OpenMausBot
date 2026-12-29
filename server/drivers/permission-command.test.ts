@@ -173,6 +173,9 @@ describe("the never-list on an ACP request", () => {
     expect(acpFileReadWithin({ kind: "read", rawInput: { Path: skillFile, StartLine: 1, EndLine: 20, ByteOffset: 0 }, locations: [{ path: skillFile }] }, [root])).toBe(true);
     expect(acpFileReadWithin({ kind: "read", rawInput: { path: refFile, line: 1, limit: 10 }, locations: [{ path: refFile }] }, [root])).toBe(true);
     expect(acpFileReadWithin({ kind: "read", rawInput: { Path: skillFile, cwd: outside }, locations: [{ path: skillFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { File: skillFile, toolSummary: "Read the skill" }, locations: [{ path: skillFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { File: outsideFile }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Uri: "file:///etc/hosts" }, locations: [{ path: skillFile }] }, [root])).toBe(false);
     for (const key of ["Path", "path", "filePath", "file_path", "AbsolutePath", "TargetFile"] as const) {
       expect(acpFileReadWithin({ kind: "read", rawInput: { [key]: outsideFile }, locations: [{ path: skillFile }] }, [root]), key).toBe(false);
     }

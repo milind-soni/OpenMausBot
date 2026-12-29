@@ -72,7 +72,7 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((resolve) => adminServer.listen(0, "127.0.0.1", resolve));
-  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-team-push", team: { id: "team-acme-push", name: "Acme", engine: ENGINE, env: {
+  fx = await launchCloudSendFixture({ onePasswordToken: "ops_fake-team-push", team: { id: "team-acme-push", name: "Acme", alone: true, engine: ENGINE, env: {
     OMB_BOT_BOX: "0", FIXTURE_ADMIN_STAND_IN: `http://127.0.0.1:${(adminServer.address() as AddressInfo).port}`,
   } } });
   team = fx.team!;

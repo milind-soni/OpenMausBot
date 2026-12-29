@@ -1,113 +1,17 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createPointAndAsk, pointerDevArgs, pointerSupported, sweepPictureFolders, takePicture } from "./point-main.mjs";
+import { createPointAndAsk, pointerSupported, sweepPictureFolders } from "./point-main.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
-import { captureAnchor, cardBounds, displayFor, POINT_CARD } from "./point-panels.mjs";
-import { parsePointerLine, pointerCommand, screenPick } from "./point-protocol.mjs";
+import { cardBounds, POINT_CARD } from "./point-panels.mjs";
+import { CAPTURE, MAIN, LEFT } from "./fixtures/point-capture.mjs";
+import { screenPick } from "./point-protocol.mjs";
 import { isTalkPanel } from "./talk-panel.mjs";
 
 const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)); };
-const line = value => JSON.stringify(value);
-const MAIN = { bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } };
-const LEFT = { bounds: { x: -1920, y: -180, width: 1920, height: 1080 }, workArea: { x: -1920, y: -180, width: 1920, height: 1080 } };
-
-const CAPTURE = {
-  type: "capture", id: 1, what: "trail", point: { x: 140, y: 212 }, display: { x: 0, y: 0, width: 1440, height: 900 },
-  path: [[100, 200, 0], [120, 190, 80], [140, 212, 200]],
-  app: { name: "Notes", bundleId: "com.apple.Notes", pid: 7 }, windowTitle: "Groceries",
-  element: { role: "AXButton", title: "Save", rect: { x: 120, y: 200, width: 80, height: 24 } },
-};
-
-test("the helper's lines become events; anything else is dropped", () => {
-  assert.deepEqual(parsePointerLine(line({ type: "ready", protocol: 3, accessibility: true, screenRecording: false })), { type: "ready", accessibility: true, screenRecording: false });
-  assert.equal(parsePointerLine(line({ type: "ready", protocol: 1, accessibility: true })), null, "a helper from before captures is not spoken to");
-  assert.deepEqual(parsePointerLine(line({ type: "triple-tap" })), { type: "triple-tap" });
-  assert.deepEqual(parsePointerLine(line({ type: "cancel", reason: "key" })), { type: "cancel", reason: "key" });
-  assert.equal(parsePointerLine(line({ type: "cancel", reason: "bored" })), null);
-  assert.deepEqual(parsePointerLine(line({ type: "needs-access", point: { x: 3, y: 4 } })), { type: "needs-access", point: { x: 3, y: 4 } });
-  assert.deepEqual(parsePointerLine(line({ type: "screen-access", screenRecording: true })), { type: "screen-access", screenRecording: true });
-  const capture = parsePointerLine(line({ ...CAPTURE, windowTitle: "x".repeat(500), icon: "data:image/png;base64,iVBORw0KGgo=", element: { ...CAPTURE.element, value: 3 } }));
-  assert.deepEqual(capture.app, { name: "Notes", bundleId: "com.apple.Notes", pid: 7 });
-  assert.deepEqual(capture.element, CAPTURE.element);
-  assert.deepEqual(capture.path, CAPTURE.path);
-  assert.equal(capture.windowTitle.length, 200);
-  assert.equal(capture.icon, "data:image/png;base64,iVBORw0KGgo=");
-  assert.equal(parsePointerLine(line({ ...CAPTURE, icon: "javascript:alert(1)" })).icon, undefined);
-  assert.equal(parsePointerLine(line({ ...CAPTURE, what: "spot", path: undefined })).path, undefined);
-  for (const bad of ["", "nope", "[]", line({ ...CAPTURE, path: undefined }), line({ ...CAPTURE, path: [[1, 2, 0]] }), line({ ...CAPTURE, what: "box" }),
-    line({ ...CAPTURE, display: { x: 0, y: 0, width: -1, height: 2 } }), line({ ...CAPTURE, id: "1" }), line({ type: "click" }), "x".repeat(70_000)]) {
-    assert.equal(parsePointerLine(bad), null, bad.slice(0, 40));
-  }
-  assert.deepEqual(parsePointerLine(line({ type: "picture", id: 1, file: "/tmp/p/screen-1-2.jpg", width: 1600, height: 1000 })), { type: "picture", id: 1, file: "/tmp/p/screen-1-2.jpg", width: 1600, height: 1000 });
-  assert.deepEqual(parsePointerLine(line({ type: "picture", id: 1, error: "no-access" })), { type: "picture", id: 1, error: "no-access" });
-  assert.equal(parsePointerLine(line({ type: "picture", id: 1, file: "relative.jpg", width: 1, height: 1 })), null);
-  // Security: what was typed, or a password, never comes through, whatever the helper sends.
-  for (const typed of [{ role: "AXTextField", subrole: "AXSecureTextField" }, { role: "AXTextArea" }, { role: "AXTextField", subrole: "AXSearchField" }]) {
-    const sent = parsePointerLine(line({ ...CAPTURE, element: { ...typed, value: "hunter2", rect: { x: 0, y: 0, width: 9, height: 9 } }, startElement: { ...typed, value: "draft", rect: { x: 0, y: 0, width: 9, height: 9 } } }));
-    assert.equal(sent.element.value, undefined);
-    assert.equal(sent.startElement.value, undefined);
-  }
-  assert.equal(pointerCommand("clear"), '{"type":"clear"}\n');
-  assert.deepEqual(JSON.parse(pointerCommand("strings", { type: "quit", allow: "Allow" })), { type: "strings", allow: "Allow" });
-  assert.equal(pointerCommand("cancel"), '{"type":"cancel"}\n');
-});
-
-test("a capture becomes the screen pick a send carries, counted from its display's top left", () => {
-  const onLeft = { ...CAPTURE, point: { x: -1800, y: 40 }, display: { x: -1920, y: -180, width: 1920, height: 1080 }, path: [[-1900, 0, 0], [-1800, 40, 90]],
-    element: { role: "AXButton", title: "Save", rect: { x: -1820, y: 30, width: 40, height: 20 } } };
-  assert.deepEqual(screenPick(onLeft), {
-    kind: "screen", what: "trail", app: { name: "Notes", bundleId: "com.apple.Notes" }, windowTitle: "Groceries",
-    display: { width: 1920, height: 1080 }, point: { x: 120, y: 220 }, path: [[20, 180, 0], [120, 220, 90]],
-    element: { role: "AXButton", title: "Save", rect: { x: 100, y: 210, width: 40, height: 20 } },
-  });
-  assert.deepEqual(Object.keys(screenPick({ ...CAPTURE, what: "spot", path: undefined, app: undefined, windowTitle: undefined, element: undefined })).sort(), ["display", "kind", "point", "what"]);
-});
-
-test("the input opens under what was pointed at, its left edge on it, else above; inside the work area", () => {
-  const { inset, gap } = POINT_CARD;
-  const size = { width: 300, height: 76 };
-  assert.deepEqual(cardBounds({ x: 100, y: 200, width: 80, height: 24 }, [MAIN], size), { side: "below", bounds: { x: 100 - inset, y: 224 + gap - inset, width: 300, height: 76 } });
-  const low = cardBounds({ x: 100, y: 820, width: 80, height: 24 }, [MAIN], size);
-  assert.equal(low.side, "above");
-  assert.equal(low.bounds.y, 820 - gap + inset - 76);
-  const right = cardBounds({ x: 1400, y: 200, width: 30, height: 20 }, [MAIN], size);
-  assert.equal(right.bounds.x + right.bounds.width, 1440 - POINT_CARD.margin + inset);
-  assert.equal(cardBounds({ x: 100, y: 820, width: 80, height: 24 }, [MAIN], { width: 400, height: 500 }, "below").side, "below", "a side once chosen is kept as the page grows");
-  assert.equal(displayFor({ x: -500, y: 100, width: 40, height: 20 }, [MAIN, LEFT]), LEFT);
-  assert.equal(displayFor({ x: 5000, y: 100, width: 40, height: 20 }, [LEFT, MAIN]), MAIN);
-  const edge = cardBounds({ x: -60, y: -170, width: 50, height: 20 }, [MAIN, LEFT], size);
-  assert.ok(edge.bounds.x + edge.bounds.width <= -8 + inset && edge.bounds.y >= -180, JSON.stringify(edge.bounds));
-});
-
-test("the input sits under a small element let go over, else under the trail, else under the pointer", () => {
-  assert.deepEqual(captureAnchor(CAPTURE), CAPTURE.element.rect);
-  assert.deepEqual(captureAnchor({ ...CAPTURE, element: { rect: { x: 0, y: 0, width: 1400, height: 800 } } }), { x: 100, y: 190, width: 40, height: 22 });
-  assert.deepEqual(captureAnchor({ ...CAPTURE, path: undefined, element: undefined }), { x: 136, y: 208, width: 8, height: 34 });
-});
-
-test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, true), []);
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, false), ["--dev-simulated"]);
-  assert.deepEqual(pointerDevArgs({}, false), []);
-  const dir = mkdtempSync(path.join(os.tmpdir(), "omb-point-test-"));
-  const other = mkdtempSync(path.join(os.tmpdir(), "omb-point-other-"));
-  writeFileSync(path.join(dir, "screen-1-5.jpg"), "jpeg");
-  writeFileSync(path.join(other, "screen-1-5.jpg"), "jpeg");
-  writeFileSync(path.join(dir, "notes.txt"), "secret");
-  mkdirSync(path.join(dir, "sub"));
-  writeFileSync(path.join(dir, "sub", "screen-1-5.jpg"), "jpeg");
-  assert.equal(takePicture(path.join(other, "screen-1-5.jpg"), dir), null);
-  assert.equal(takePicture(path.join(dir, "notes.txt"), dir), null);
-  assert.equal(takePicture(path.join(dir, "sub", "screen-1-5.jpg"), dir), null);
-  assert.equal(takePicture(path.join(dir, "..", path.basename(other), "screen-1-5.jpg"), dir), null);
-  assert.equal(String(takePicture(path.join(dir, "screen-1-5.jpg"), dir)), "jpeg");
-  assert.equal(existsSync(path.join(dir, "screen-1-5.jpg")), false, "read once, then gone");
-});
-
 function fakeSpawn() {
   const spawned = [];
   const spawn = (path, args, options) => {
@@ -218,8 +122,8 @@ test("a helper that cannot be found or built is asked for again later", async ()
   assert.equal(spawned[0].path, "/dev/pointer-helper");
 });
 
-function harness({ flag = true, available = true, trusted = false, localVoice = null } = {}) {
-  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
+function harness({ paired = null, cloudPage = null, flag = true, available = true, trusted = false, localVoice = null, speech = null } = {}) {
+  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, menus: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
   h.spawned = spawned;
@@ -230,6 +134,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
       Object.assign(this, { options, destroyed: false, visible: false, bounds: null, focused: 0, protectedContent: false, shown: 0 });
       this.events = new EventEmitter();
       this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; }, reloads: 0, reload: () => { this.webContents.reloads += 1; } });
+      this.webContents.ipc = { handle: (name, handler) => { (this.handlers ??= {})[name] = handler; if (name === "point-card:send") this.invoke = handler; } };
       h.windows.push(this);
     }
     on(...args) { this.events.on(...args); }
@@ -258,7 +163,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
       if (h.down) throw new Error("server still starting");
       return new Response(JSON.stringify({ features: { pointAndAsk: h.flag } }), { status: 200 });
     },
-    origin: () => "http://127.0.0.1:8799",
+    paired, cloudPage, origin: () => cloudPage ? "https://mine.example.test" : "http://127.0.0.1:8799",
     available: () => h.available,
     helperPath: () => "/app/pointer-helper",
     isTrusted: () => h.trusted,
@@ -269,8 +174,8 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
     openLink: link => h.links.push(link),
     openExternal: link => h.external.push(link),
     openScreenRecording: () => { h.screenPane += 1; },
-    tmpdir: h.tmp, env: {}, packaged: true,
-    ...(localVoice ? { localVoice, speech: { start() {}, stop() {}, finish() {}, busy: () => false } } : {}),
+    tmpdir: h.tmp, env: {}, packaged: true, changed: () => { h.menus += 1; },
+    ...(localVoice ? { localVoice, speech: speech ?? { start() {}, stop() {}, finish() {}, busy: () => false } } : {}),
   });
   h.helper = () => spawned.at(-1)?.proc;
   h.card = () => h.windows.at(-1);
@@ -314,6 +219,28 @@ test("the flag is read again while this computer's server is starting, then only
   assert.equal(h.requests.length, 10);
   assert.equal(h.spawned.length, 1);
   assert.equal(h.clock.timers.length, 0);
+  h.point.close();
+});
+
+test("the app's menu offers Point at something only while Show and tell runs, and it shows the crosshair without the keys", async () => {
+  const h = harness({ flag: false });
+  h.point.start();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 0, "the menu is not built again for nothing");
+  h.point.pointAt();
+  assert.equal(h.spawned.length, 0);
+  await h.point.set(true);
+  await settle();
+  assert.equal(h.point.running(), true);
+  assert.equal(h.menus, 1);
+  h.point.pointAt();
+  assert.deepEqual(JSON.parse(h.helper().written.at(-1)), { type: "point-at" });
+  h.available = false;
+  h.point.refresh();
+  await settle();
+  assert.equal(h.point.running(), false);
+  assert.equal(h.menus, 2, "going away takes it off the menu");
   h.point.close();
 });
 
@@ -654,4 +581,417 @@ test("the input's mic stops when the input closes", async () => {
   h.helper().say({ type: "escape" });
   assert.equal(card.visible, false);
   assert.deepEqual(calls.at(-1), ["stop", card]);
+});
+
+test("a picture delivered at fallback does not lose the decision needed to drop a late main-window capture", async () => {
+  const h = harness();
+  h.point.start(); await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  const sent = [];
+  h.front = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1:8799/", send: (...message) => sent.push(message) }) };
+  h.helper().say(CAPTURE);
+  h.helper().say({ type: "picture", id: 1, error: "no-access" });
+  h.clock.timers.find(timer => timer.ms === 400).run();
+  h.front.webContents.emit("ipc-message", {}, "point:taken", 1, true);
+  assert.deepEqual(sent.at(-1), ["point:main", "drop", { id: 1 }]);
+  h.point.close();
+});
+
+test("the popup releases consumed screenshots from its reload buffer", async () => {
+  const h = harness();
+  h.point.start(); await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  h.helper().say(CAPTURE);
+  h.helper().say({ type: "picture", id: 1, error: "no-access" });
+  h.helper().say({ ...CAPTURE, id: 2 });
+  card.webContents.emit("ipc-message", {}, "point-card:retain", { ids: [2], through: 2 });
+  card.webContents.sent.length = 0;
+  card.webContents.emit("did-start-loading");
+  card.webContents.emit("did-finish-load");
+  assert.deepEqual(card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id), [2]);
+  assert.equal(card.webContents.sent.some(([channel]) => channel === "point-card:picture"), false);
+  h.point.close();
+});
+
+test("a renderer acknowledgement never releases a newer capture still in transit", async () => {
+  const h = harness(); h.point.start(); await settle();
+  const card = h.card(); card.webContents.emit("did-finish-load");
+  h.helper().say(CAPTURE); h.helper().say({ ...CAPTURE, id: 2 });
+  card.webContents.emit("ipc-message", {}, "point-card:retain", { ids: [], through: 1 });
+  card.webContents.sent.length = 0;
+  h.helper().say({ type: "picture", id: 2, error: "no-access" });
+  assert.equal(card.webContents.sent.some(([channel, value]) => channel === "point-card:picture" && value.id === 2), true);
+  card.webContents.emit("did-start-loading"); card.webContents.emit("did-finish-load");
+  assert.deepEqual(card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id), [2]);
+  h.point.close();
+});
+
+test("the reload buffer keeps only the newest 32 captures the popup has not released", async () => {
+  const h = harness(); h.point.start(); await settle();
+  const card = h.card(); card.webContents.emit("did-finish-load");
+  for (let id = 1; id <= 40; id += 1) h.helper().say({ ...CAPTURE, id });
+  card.webContents.sent.length = 0;
+  card.webContents.emit("did-start-loading"); card.webContents.emit("did-finish-load");
+  const replayed = card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id);
+  assert.deepEqual(replayed, Array.from({ length: 32 }, (_, index) => index + 9));
+  h.point.close();
+});
+
+/** A local voice for Show and tell's trails: a model in use, or `model` downloading as the first use's. */
+function trailVoice({ model = null } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "omb-point-voice-"));
+  let files = 0;
+  return {
+    start() {}, finish() {}, stop() {}, warm() {}, hear: async () => null,
+    available: () => true, ref: () => (model ? null : { id: "whisper-base" }), newFile: () => path.join(dir, `${++files}.pcm`),
+    models: { inUse: () => null, chosen: () => !model, install: () => new Promise(() => {}), state: () => ({ models: model ? [model] : [] }) },
+  };
+}
+const micSays = mic => ({ start() {}, stop() {}, finish() {}, busy: () => false, micStatus: async () => mic });
+const TRAIL = { type: "trail", at: 1, startedAt: 0.9 };
+/** The voice alerts the input's page was told since it was last reset. */
+const alertsSinceReset = card => {
+  const sent = card.webContents.sent;
+  return sent.slice(sent.findLastIndex(([channel]) => channel === "point-card:reset") + 1).filter(([channel]) => channel === "point-card:voice-error").map(([, value]) => value.reason);
+};
+
+test("a refused mic's alert said before the input's page loaded reaches the input with the next capture", async () => {
+  for (const loadsFirst of [false, true]) {
+    const h = harness({ localVoice: trailVoice(), speech: micSays("denied") });
+    h.point.start(); await settle();
+    h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+    const card = h.card();
+    h.helper().say(TRAIL); await settle();
+    assert.deepEqual(card.webContents.sent, [], "a page still loading is told nothing yet");
+    if (loadsFirst) card.webContents.emit("did-finish-load");
+    h.helper().say(CAPTURE);
+    if (!loadsFirst) card.webContents.emit("did-finish-load");
+    card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+    assert.equal(card.visible, true);
+    assert.deepEqual(alertsSinceReset(card).slice(-1), ["permission"]);
+    h.point.close();
+  }
+});
+
+test("a refused mic's alert cleared by a reset before the input was seen is said again; once seen it stays quiet", async () => {
+  const h = harness({ localVoice: trailVoice(), speech: micSays("denied") });
+  h.point.start(); await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  h.helper().say(TRAIL); await settle();
+  assert.deepEqual(alertsSinceReset(card), ["permission"]);
+  h.helper().say({ type: "escape" });
+  assert.equal(card.webContents.sent.at(-1)[0], "point-card:reset", "the hidden input is reset, and the alert with it");
+  assert.equal(card.visible, false);
+  h.helper().say(CAPTURE);
+  assert.equal(card.visible, true);
+  assert.deepEqual(alertsSinceReset(card).slice(-1), ["permission"], "the input opens with the alert");
+
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+  h.helper().say(TRAIL); await settle();
+  h.helper().say({ ...CAPTURE, id: 2 });
+  assert.equal(card.visible, true);
+  card.webContents.emit("did-start-loading");
+  card.webContents.emit("did-finish-load");
+  assert.deepEqual(alertsSinceReset(card), [], "seen once, it is not said again, nor told to a page that loads again");
+  h.point.close();
+});
+
+test("the first use's download says how far it is and how large the model is", async () => {
+  const model = { id: "whisper-base", bytes: 147_000_000, installing: { done: 50, total: 200 } };
+  const h = harness({ localVoice: trailVoice({ model }), speech: micSays("authorized") });
+  h.point.start(); await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  h.helper().say(TRAIL); await settle();
+  const ready = () => card.webContents.sent.filter(([channel]) => channel === "point-card:voice-ready").map(([, value]) => value);
+  assert.deepEqual(ready().at(-1), { percent: 25, megabytes: 147 });
+  delete model.bytes;
+  model.installing = { done: 3_000_000, total: 12_400_000 };
+  h.clock.timers.find(timer => timer.ms === 500).run();
+  assert.deepEqual(ready().at(-1), { percent: 24, megabytes: 12 }, "without the model's size, the download's own");
+  h.point.close();
+});
+
+test("a refused mic's alert said while the input is open is seen there, and not said again", async () => {
+  const h = harness({ localVoice: trailVoice(), speech: micSays("denied") });
+  h.point.start(); await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  h.helper().say({ ...CAPTURE, what: "spot", path: undefined });
+  assert.equal(card.visible, true);
+  h.helper().say(TRAIL); await settle();
+  assert.deepEqual(alertsSinceReset(card), ["permission"]);
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+  h.helper().say({ ...CAPTURE, id: 2 });
+  assert.equal(card.visible, true);
+  assert.deepEqual(alertsSinceReset(card), []);
+});
+
+test("a triple tap records into a private folder; the finished recording lands in the input as one chip and its folder is gone", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  const helper = h.helper();
+  h.card().webContents.emit("did-finish-load");
+  h.card().webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  helper.say({ type: "triple-tap" });
+  const start = JSON.parse(helper.written.at(-1));
+  assert.equal(start.type, "record-start");
+  assert.equal(start.stop, "t:native.point.stopRecording");
+  assert.equal(path.dirname(start.directory), h.tmp);
+  assert.match(path.basename(start.directory), /^omb-point-9-rec-/);
+  helper.say({ type: "recording", state: "started", at: 5 });
+  helper.say({ type: "triple-tap" });
+  assert.equal(helper.written.at(-1), '{"type":"record-stop"}\n');
+  writeFileSync(path.join(start.directory, "recording.mp4"), "video");
+  writeFileSync(path.join(start.directory, "frame-1.jpg"), "frame");
+  writeFileSync(path.join(start.directory, "timeline.json"), JSON.stringify({ video: "recording.mp4", durationMs: 4_000, display: { width: 1512, height: 982 }, steps: [{ kind: "click", at: 100, app: "Notes", frame: "frame-1.jpg" }] }));
+  helper.say({ type: "recorded", directory: start.directory, ok: true });
+  await settle();
+  const [, view] = h.card().webContents.sent.find(([name]) => name === "point-card:recording") ?? [];
+  assert.ok(view, "the input has the recording");
+  assert.equal(view.pick.kind, "demonstration");
+  assert.equal(view.pick.steps[0].picture, view.frames[0].name);
+  assert.equal(String(view.video), "video");
+  assert.equal(h.card().visible, true);
+  assert.equal(existsSync(start.directory), false);
+  h.point.close();
+});
+
+test("a Cloud card refuses a redirect, a subframe and replay on another page", async () => {
+  const h = harness({ cloudPage: {} });
+  h.point.start();
+  await settle();
+  const card = h.card(), page = card.webContents;
+  page.mainFrame = { url: card.url };
+  page.getURL = () => page.mainFrame.url;
+  assert.equal(card.url, "https://mine.example.test/point");
+  let blocked = false;
+  page.emit("will-redirect", { preventDefault() { blocked = true; } }, "https://other.example.test/");
+  assert.ok(blocked);
+  page.emit("did-finish-load");
+  page.emit("ipc-message", { senderFrame: {} }, "point-card:open-in-app", { botId: "a", threadId: "b" });
+  assert.deepEqual(h.links, []);
+  h.helper().say(CAPTURE);
+  assert.ok(page.sent.some(([name]) => name === "point-card:capture"));
+  page.sent.length = 0;
+  page.emit("did-start-loading");
+  page.mainFrame.url = "https://mine.example.test/login";
+  page.emit("did-finish-load");
+  assert.deepEqual(page.sent, []);
+  assert.ok(card.destroyed);
+  h.point.close();
+});
+
+test("only the chosen Cloud window receives a capture and switching away drops queued pictures", async () => {
+  const sent = [];
+  const page = Object.assign(new EventEmitter(), { getURL: () => "https://mine.example.test/", send: (...args) => sent.push(args) });
+  page.mainFrame = { url: page.getURL(), send: page.send };
+  const h = harness({ cloudPage: page });
+  h.point.start();
+  await settle();
+  h.front = { webContents: page };
+  h.helper().say(CAPTURE);
+  assert.equal(sent[0][1], "capture");
+  page.emit("ipc-message", { senderFrame: page.mainFrame }, "point:taken", 1, true);
+  h.available = false;
+  h.helper().say({ type: "picture", id: 1, error: "failed" });
+  assert.equal(sent.length, 1);
+  h.point.close();
+  assert.equal(page.listenerCount("ipc-message"), 0);
+  assert.equal(page.listenerCount("destroyed"), 0);
+});
+
+test("a Cloud capture panel only opens links while its destination is active", async () => {
+  const h = harness({ cloudPage: {} });
+  h.point.start();
+  await settle();
+  const card = h.card(), page = card.webContents;
+  page.mainFrame = { url: card.url };
+  page.getURL = () => page.mainFrame.url;
+  page.emit("did-finish-load");
+  const link = "https://example.test/reply";
+  const open = () => {
+    assert.equal(page.windowOpen({ url: link }).action, "deny");
+    let blocked = false;
+    page.emit("will-navigate", { preventDefault() { blocked = true; } }, link);
+    assert.ok(blocked);
+  };
+  open();
+  assert.deepEqual(h.external, [link, link]);
+  h.available = false;
+  open();
+  assert.deepEqual(h.external, [link, link]);
+  h.point.close();
+});
+
+test("only the live paired input main frame can request a capture send", async () => {
+  const calls = [];
+  const paired = { send: async draft => { calls.push(draft); return true; }, stop: () => calls.push("stop") };
+  const h = harness({ paired });
+  h.point.start(true);
+  assert.equal(h.point.running(), false);
+  await h.point.set(true);
+  assert.deepEqual(h.requests, []);
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  assert.ok(card.options.webPreferences.additionalArguments?.includes("--paired-point"));
+  const frame = { url: card.url };
+  const page = card.webContents;
+  page.mainFrame = frame;
+  page.getURL = () => card.url;
+  const event = { senderFrame: frame };
+  page.emit("ipc-message", event, "point-card:size", { width: 300, height: 76 });
+  page.emit("did-finish-load");
+  assert.equal(await card.invoke(event, "hidden"), false);
+  h.helper().say(CAPTURE);
+  assert.equal(card.isVisible(), true);
+  assert.equal(await card.invoke({ senderFrame: { url: card.url } }, "child"), false);
+  const detached = { get senderFrame() { throw new Error("frame disposed"); } };
+  assert.equal(await card.invoke(detached, "detached"), false);
+  page.emit("ipc-message", detached, "point-card:cancel-send");
+  page.mainFrame = { url: card.url };
+  assert.equal(await card.invoke({ senderFrame: page.mainFrame }, "replacement"), false);
+  const raised = card.raised;
+  const delivered = page.sent.length;
+  h.helper().say(CAPTURE);
+  assert.equal(card.raised, raised);
+  assert.equal(page.sent.length, delivered);
+  page.emit("ipc-message", { senderFrame: page.mainFrame }, "point-card:cancel-send");
+  assert.deepEqual(calls, []);
+  page.mainFrame = frame;
+  card.hide();
+  assert.equal(await card.invoke(event, "hidden after paint"), false);
+  card.showInactive();
+  assert.equal(await card.invoke(event, "draft"), true);
+  assert.deepEqual(calls, ["draft"]);
+  page.emit("ipc-message", event, "point-card:cancel-send");
+  assert.deepEqual(calls, ["draft", "stop"]);
+  page.emit("did-start-loading");
+  assert.deepEqual(calls, ["draft", "stop", "stop"]);
+  page.emit("ipc-message", event, "point-card:cancel-send");
+  assert.deepEqual(calls, ["draft", "stop", "stop"]);
+  card.hide();
+  page.emit("ipc-message", event, "point-card:size", { width: 310, height: 80 });
+  const reloaded = { senderFrame: { url: card.url } };
+  page.mainFrame = reloaded.senderFrame;
+  page.emit("did-finish-load");
+  assert.equal(card.isVisible(), false);
+  assert.equal(await card.invoke(reloaded, "before paint"), false);
+  page.emit("ipc-message", reloaded, "point-card:size", { width: 320, height: 88 });
+  assert.equal(card.isVisible(), true);
+  assert.equal(await card.invoke(event, "old frame"), false);
+  assert.equal(await card.invoke(reloaded, "new draft"), true);
+  assert.equal(calls.at(-1), "new draft");
+  h.available = false;
+  assert.equal(await card.invoke(reloaded, "stale"), false);
+  h.point.close();
+  assert.equal(calls.at(-1), "stop");
+});
+
+test("closing the paired window during a send cancels it and discards its captures", async () => {
+  let pending = false;
+  const paired = { send: () => { pending = true; }, stop: () => { pending = false; } };
+  const h = harness({ paired });
+  h.point.start(false);
+  await h.point.set(true);
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  function capture() {
+    h.helper().say(CAPTURE);
+    const card = h.card();
+    const page = card.webContents;
+    page.mainFrame = { url: card.url };
+    page.getURL = () => card.url;
+    page.emit("did-finish-load");
+    page.emit("ipc-message", { senderFrame: page.mainFrame }, "point-card:size", { width: 300, height: 76 });
+    return card;
+  }
+  const first = capture();
+  first.invoke({ senderFrame: first.webContents.mainFrame }, "draft");
+  assert.equal(pending, true);
+  first.destroy();
+  first.events.emit("closed");
+  assert.equal(pending, false);
+  const next = capture();
+  assert.notEqual(next, first);
+  assert.equal(next.webContents.sent.filter(([name]) => name === "point-card:capture").length, 1);
+  h.point.close();
+});
+
+test("signed-in choices and delivery belong to the visible measured input frame", async () => {
+  const calls = [];
+  const picker = {
+    canOpen(value, signal) { return value.threadId === "active" && signal === calls[2]; },
+    replies(signal) { return signal === calls[2] ? ["answer"] : false; },
+    list(signal) { calls.push(signal); return ["one"]; },
+    create(bot, id, signal) { calls.push(signal); return [bot, id]; },
+    send(_draft, signal) { calls.push(signal); return true; },
+  };
+  const h = harness({ paired: { picker, stop() {} } });
+  h.point.start(true);
+  await h.point.set(true);
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  const page = card.webContents;
+  const frame = { url: card.url };
+  page.mainFrame = frame;
+  page.getURL = () => frame.url;
+  const event = { senderFrame: frame };
+  const list = card.handlers["point-card:list"];
+  const create = card.handlers["point-card:create"];
+  page.emit("did-finish-load");
+  assert.equal(await list(event), false);
+  h.helper().say(CAPTURE);
+  assert.equal(await list(event), false);
+  page.emit("ipc-message", event, "point-card:size", { width: 300, height: 76 });
+  assert.equal(page.sent.filter(([name]) => name === "point-card:visible").length, 1);
+  assert.equal(await create({ senderFrame: { ...frame } }, "one", "id"), false);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await list(event), ["one"]);
+  assert.deepEqual(await create(event, "one", "id"), ["one", "id"]);
+  assert.equal(await card.invoke(event, "draft"), true);
+  const replies = card.handlers["point-card:replies"];
+  assert.equal(await replies({ senderFrame: { ...frame } }), false);
+  assert.deepEqual(await replies(event), ["answer"]);
+  assert.equal(calls[2].aborted, false);
+  const open = threadId => page.emit("ipc-message", event, "point-card:open-in-app", { botId: "one", threadId });
+  open("wrong");
+  open("active");
+  assert.deepEqual(h.links, ["openmausbot://thread/active?bot=one"]);
+  const oldReply = Promise.withResolvers();
+  let previousSignal;
+  picker.replies = signal => { previousSignal = signal; return oldReply.promise; };
+  const previous = replies(event);
+  assert.equal(previousSignal, calls[2]);
+  picker.replies = signal => signal === calls[3] ? ["new answer"] : false;
+  page.emit("ipc-message", event, "point-card:cancel-send");
+  assert.equal(calls[2].aborted, true);
+  open("active");
+  assert.equal(h.links.length, 1);
+  await card.invoke(event, "again");
+  assert.equal(calls[3].aborted, false);
+  assert.deepEqual(await replies(event), ["new answer"]);
+  oldReply.resolve(["old answer"]);
+  assert.equal(await previous, false);
+  let finish;
+  picker.list = () => new Promise(resolve => { finish = resolve; });
+  const pending = list(event);
+  page.emit("did-start-loading");
+  finish(["stale"]);
+  assert.equal(await pending, false);
+  assert.equal(calls[3].aborted, true);
+  assert.equal(await list(event), false);
+  h.point.close();
 });

@@ -1,4 +1,5 @@
 /** Pausing or deleting a routine ends its runs that have not started, and those waiting for the person, whose turns end too. */
+import { clearScriptArgs } from "./routine-run-args.ts";
 import type { RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 /** Cancels this routine's queued and waiting runs; returns them all, and the waiting ones apart. */
@@ -14,7 +15,7 @@ export function cancelUnfinishedRuns(runs: readonly RoutineRun[], routineId: str
     } else if (change === "paused") run.error = "The routine was paused before this run started";
     run.status = "cancelled";
     run.attention = undefined;
-    run.finishedAt = now;
+    run.finishedAt = now; clearScriptArgs(run);
     cancelled.push(run);
   }
   return { cancelled, waited };

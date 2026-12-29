@@ -1,5 +1,5 @@
 import { FileText, FolderOpen, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import {
@@ -53,8 +53,9 @@ interface Editing {
   path: string;
   text: string;
   hash: string;
+  base: string;
+  unanswered?: string[];
   dirty: boolean;
-  readOnly: boolean;
 }
 
 interface Conflict {
@@ -64,6 +65,25 @@ interface Conflict {
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const fromDoc = ({ path, text, hash }: { path: string; text: string; hash: string }): Editing =>
+  ({ path, text, hash, base: text, dirty: false });
+
+const isLog = (path: string) => path.startsWith("memory/log/");
+
+const addsLinesTo = (current: string, earlier: string) => current.startsWith(earlier)
+  && (earlier === "" || earlier.endsWith("\n") || current.length === earlier.length || current[earlier.length] === "\n");
+
+function keepAppended(edited: string, { base, unanswered }: Pick<Editing, "base" | "unanswered">, current: string): string | null {
+  const known = [base, ...(unanswered ?? [])]
+    .filter((text) => addsLinesTo(current, text))
+    .sort((a, b) => b.length - a.length)[0];
+  if (known === undefined) return null;
+  const suffix = current.slice(known.length);
+  const added = known && !known.endsWith("\n") ? suffix.replace(/^\n/, "") : suffix;
+  if (!added) return edited;
+  return edited && !edited.endsWith("\n") ? `${edited}\n${added}` : edited + added;
+}
 
 function localizedTidySummary(report: Parameters<typeof tidySummary>[0]): string {
   const parts: string[] = [];
@@ -126,6 +146,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState<string | null>(null);
+  const [undoRefused, setUndoRefused] = useState<{ id: string; message: string } | null>(null);
   const [newTopic, setNewTopic] = useState("");
   const upkeep = useMemoryUpkeepStatus(bot, active && bot.memoryEnabled !== false && bot.memoryUpkeep !== false);
   const [tidying, setTidying] = useState(false);
@@ -139,7 +160,19 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [roomsSaving, setRoomsSaving] = useState(false);
   const [roomsError, setRoomsError] = useState("");
 
+  const reads = useRef(0);
+  const opening = useRef(0);
+  const dropPendingReads = () => {
+    reads.current += 1;
+  };
+  const startRead = () => {
+    dropPendingReads();
+    const mine = reads.current;
+    return () => mine === reads.current;
+  };
+
   const refresh = async (openPath?: string) => {
+    const latest = openPath && !opening.current ? startRead() : () => false;
     const [nextOverview, nextJournal] = await Promise.all([
       fetchMemoryOverview(bot.id),
       fetchMemoryJournal(bot.id),
@@ -149,7 +182,8 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     setJournal(nextJournal);
     if (openPath) {
       const doc = await fetchMemoryDoc(bot.id, openPath);
-      setEditing({ path: doc.path, text: doc.text, hash: doc.hash, dirty: false, readOnly: openPath.startsWith("memory/log/") });
+      if (!latest()) return;
+      setEditing((shown) => (shown !== editing ? shown : fromDoc(doc)));
     }
   };
 
@@ -167,32 +201,59 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   }, [active, bot.id]);
 
   const open = async (path: string) => {
+    if (saving) return;
     setError(null);
     setConflict(null);
+    const latest = startRead();
+    opening.current += 1;
     try {
       const doc = await fetchMemoryDoc(bot.id, path);
-      setEditing({ path: doc.path, text: doc.text, hash: doc.hash, dirty: false, readOnly: path.startsWith("memory/log/") });
+      if (!latest()) return;
+      setEditing((shown) => (shown !== editing && shown?.dirty ? shown : fromDoc(doc)));
     } catch (e) {
       setError(errorText(e));
+      if (!editing) await fetchMemoryDoc(bot.id, MEMORY_INDEX).then((doc) => setEditing((shown) => shown ?? fromDoc(doc)), () => {});
+    } finally {
+      opening.current -= 1;
     }
   };
 
+  const showStored = (path: string, text: string, hash: string) =>
+    setEditing((shown) => (shown === editing && shown?.path === path && !shown.dirty ? fromDoc({ path, text, hash }) : shown));
+
   const save = async (expectedHash: string | undefined) => {
     if (!editing) return;
+    dropPendingReads();
     setSaving(true);
     setError(null);
+    let { text, base } = editing;
+    const showWhatIsSent = (hash: string) =>
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, text, base, hash } : shown));
     try {
-      const result = await saveMemoryDoc(bot.id, editing.path, editing.text, expectedHash);
+      let result = await saveMemoryDoc(bot.id, editing.path, text, expectedHash);
+      for (let retry = 0; !result.ok && isLog(editing.path) && retry < 3; retry++) {
+        const merged = keepAppended(text, { base, unanswered: editing.unanswered }, result.current);
+        if (merged === null) break;
+        if (merged === result.current) {
+          const doc = { path: editing.path, text: merged, hash: result.currentHash, exists: true };
+          result = { ok: true, doc, overview: await fetchMemoryOverview(bot.id) };
+          break;
+        }
+        [text, base] = [merged, result.current];
+        showWhatIsSent(result.currentHash);
+        result = await saveMemoryDoc(bot.id, editing.path, text, result.currentHash);
+      }
       if (!result.ok) {
         setConflict({ path: editing.path, current: result.current, currentHash: result.currentHash });
         return;
       }
       setConflict(null);
       setSavedDraft(null);
-      setEditing({ ...editing, text: result.doc.text, hash: result.doc.hash, dirty: false });
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, text: result.doc.text, hash: result.doc.hash, base: result.doc.text, unanswered: undefined, dirty: false } : shown));
       setOverview(result.overview);
       setJournal(await fetchMemoryJournal(bot.id));
     } catch (e) {
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, unanswered: [...(shown.unanswered ?? []), text] } : shown));
       setError(errorText(e));
     } finally {
       setSaving(false);
@@ -202,7 +263,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const reloadFromConflict = () => {
     if (!conflict || !editing) return;
     setSavedDraft(editing.text);
-    setEditing({ ...editing, text: conflict.current, hash: conflict.currentHash, dirty: false });
+    setEditing({ ...editing, text: conflict.current, hash: conflict.currentHash, base: conflict.current, unanswered: undefined, dirty: false });
     setConflict(null);
   };
 
@@ -213,13 +274,14 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       const { overview: next } = await deleteMemoryDoc(bot.id, file.path);
       setOverview(next);
       setJournal(await fetchMemoryJournal(bot.id));
-      if (editing?.path === file.path) setEditing(null);
+      setEditing((shown) => (shown?.path === file.path ? null : shown));
     } catch (e) {
       setError(errorText(e));
     }
   };
 
   const createTopic = async () => {
+    if (saving) return;
     const name = topicFileName(newTopic);
     if (!name) {
       setError(t("memory.topicNameError"));
@@ -227,22 +289,24 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     }
     setNewTopic("");
     await open(`memory/${name}`);
-    setEditing((current) => (current ? { ...current, dirty: true, text: current.text || topicTemplate(name) } : current));
+    setEditing((current) => (current?.path === `memory/${name}` ? { ...current, dirty: true, text: current.text || topicTemplate(name) } : current));
   };
 
   const revert = async (row: MemoryJournalRow) => {
     setReverting(row.id);
     setError(null);
+    setNotice(null);
+    setUndoRefused(null);
     try {
       const result = await revertMemoryChange(bot.id, row.id);
       setOverview(result.overview);
       setJournal(await fetchMemoryJournal(bot.id));
       if (editing?.path === row.path && !editing.dirty) {
-        setEditing({ ...editing, text: result.text, hash: result.hash });
+        showStored(row.path, result.text, result.hash);
       }
-      setNotice(t("memory.restored", { path: row.path }));
+      setNotice(t("memory.undone", { path: row.path }));
     } catch (e) {
-      setError(errorText(e));
+      setUndoRefused({ id: row.id, message: errorText(e) });
     } finally {
       setReverting(null);
     }
@@ -289,7 +353,10 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       setOverview(next);
       const [nextJournal] = await Promise.all([fetchMemoryJournal(bot.id), upkeep.reload()]);
       setJournal(nextJournal);
-      if (editing && !editing.dirty) await open(editing.path);
+      if (editing && !editing.dirty) {
+        const doc = await fetchMemoryDoc(bot.id, editing.path);
+        showStored(doc.path, doc.text, doc.hash);
+      }
       setNotice(`${localizedTidySummary(report)}.${report.note ? ` ${report.note}` : ""}`);
     } catch (e) {
       setError(errorText(e));
@@ -321,7 +388,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
               {placed ? overview.workspacePath : shortPath(overview.workspacePath, home)}
             </span>
             {/* A bot of another place keeps its notes on that place's own disk, which no app here opens. */}
-            {!placed && <>
+            {!placed && overview.canOpenHere === true && <>
               <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
                 {t("memory.openObsidian")}
               </button>
@@ -376,23 +443,23 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-mono text-[13px] text-ink">{editing.path}</span>
             {editing.path !== MEMORY_INDEX && (
-              <button type="button" className={quietButtonCls} onClick={() => void open(MEMORY_INDEX)}>
+              <button type="button" className={quietButtonCls} disabled={saving} onClick={() => void open(MEMORY_INDEX)}>
                 {t("memory.backToIndex")}
               </button>
             )}
           </div>
-          {conflict && (
+          {conflict?.path === editing.path && (
             <ConflictNotice
               botName={bot.name}
               busy={saving}
               onReload={reloadFromConflict}
-              onOverwrite={() => void save(conflict.currentHash)}
+              onOverwrite={isLog(editing.path) ? undefined : () => void save(conflict.currentHash)}
             />
           )}
           <textarea
             className={cn(inputCls, "mt-2 min-h-[200px] resize-y font-mono text-[13px] leading-relaxed")}
             value={editing.text}
-            readOnly={editing.readOnly}
+            readOnly={saving}
             placeholder={
               editing.path === MEMORY_INDEX
                 ? t("memory.indexPlaceholder")
@@ -401,20 +468,16 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
             aria-label={editing.path === MEMORY_INDEX ? t("memory.botMemory") : t("memory.fileLabel", { path: editing.path })}
             onChange={(e) => setEditing({ ...editing, text: e.target.value, dirty: true })}
           />
-          {editing.readOnly ? (
-            <p className="mt-2 text-[12px] text-ink-secondary">{t("memory.logsReadOnly")}</p>
-          ) : (
-            <div className="mt-2 flex items-center gap-3">
-              <button type="button" onClick={() => void save(editing.hash)} disabled={saving || !editing.dirty} className={buttonCls}>
-                {saving ? t("memory.saving") : t("memory.save")}
+          <div className="mt-2 flex items-center gap-3">
+            <button type="button" onClick={() => void save(editing.hash)} disabled={saving || !editing.dirty} className={buttonCls}>
+              {saving ? t("memory.saving") : t("memory.save")}
+            </button>
+            {editing.dirty && (
+              <button type="button" className={quietButtonCls} disabled={saving} onClick={() => void open(editing.path)}>
+                {t("memory.discard")}
               </button>
-              {editing.dirty && (
-                <button type="button" className={quietButtonCls} disabled={saving} onClick={() => void open(editing.path)}>
-                  {t("memory.discard")}
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
           {savedDraft !== null && (
             <div className="mt-3">
               <div className="mb-1 text-[12px] text-ink-secondary">{t("memory.unsavedDraft")}</div>
@@ -436,6 +499,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
             hint={t("memory.topicFilesHint")}
             files={overview.topics}
             selected={editing?.path}
+            busy={saving}
             onOpen={(file) => void open(file.path)}
             onDelete={(file) => void remove(file)}
           />
@@ -451,7 +515,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
                 if (e.key === "Enter") void createTopic();
               }}
             />
-            <button type="button" className={buttonCls} disabled={!newTopic.trim()} onClick={() => void createTopic()}>
+            <button type="button" className={buttonCls} disabled={saving || !newTopic.trim()} onClick={() => void createTopic()}>
               {t("memory.newTopic")}
             </button>
           </div>
@@ -462,6 +526,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
                 hint={t("memory.dailyLogsHint")}
                 files={overview.logs}
                 selected={editing?.path}
+                busy={saving}
                 onOpen={(file) => void open(file.path)}
                 onDelete={(file) => void remove(file)}
               />
@@ -473,10 +538,10 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       <div className="rounded-xl bg-card p-4">
         <div className="text-[15px] font-medium text-ink">{t("memory.changes")}</div>
         <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">
-          {t("memory.changesHelp")}
+          {t("memory.changesHelpOneChange")}
         </p>
         <div className="mt-3">
-          <MemoryJournalList rows={journal} botName={bot.name} reverting={reverting} onRevert={(row) => void revert(row)} />
+          <MemoryJournalList rows={journal} botName={bot.name} reverting={reverting} refused={undoRefused} onRevert={(row) => void revert(row)} />
         </div>
       </div>
 
@@ -619,21 +684,23 @@ export function ConflictNotice({
   botName: string;
   busy: boolean;
   onReload: () => void;
-  onOverwrite: () => void;
+  onOverwrite?: () => void;
 }) {
   return (
     <div className="mt-2 rounded-lg border border-warning/25 bg-warning/10 p-3 text-[13px] leading-relaxed text-ink">
       <div className="font-medium">{t("memory.conflict.title", { name: botName })}</div>
       <div className="mt-0.5 text-ink-secondary">
-        {t("memory.conflict.help", { name: botName })}
+        {t(onOverwrite ? "memory.conflict.help" : "memory.conflict.logHelp", { name: botName })}
       </div>
       <div className="mt-2 flex gap-2">
         <button type="button" className={buttonCls} disabled={busy} onClick={onReload}>
           {t("memory.reload")}
         </button>
-        <button type="button" className={buttonCls} disabled={busy} onClick={onOverwrite}>
-          {t("memory.overwrite")}
-        </button>
+        {onOverwrite && (
+          <button type="button" className={buttonCls} disabled={busy} onClick={onOverwrite}>
+            {t("memory.overwrite")}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -644,6 +711,7 @@ export function MemoryFileRows({
   hint,
   files,
   selected,
+  busy,
   onOpen,
   onDelete,
 }: {
@@ -651,6 +719,7 @@ export function MemoryFileRows({
   hint: string;
   files: MemoryFileInfo[];
   selected?: string;
+  busy?: boolean;
   onOpen: (file: MemoryFileInfo) => void;
   onDelete: (file: MemoryFileInfo) => void;
 }) {
@@ -670,7 +739,7 @@ export function MemoryFileRows({
                 selected === file.path ? "bg-control/60" : "hover:bg-control/40",
               )}
             >
-              <button type="button" onClick={() => onOpen(file)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+              <button type="button" disabled={busy} onClick={() => onOpen(file)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                 <FileText size={14} className="shrink-0 text-ink-secondary" />
                 <span className="truncate font-mono text-[13px] text-ink">{file.name}</span>
                 <span className="shrink-0 text-[12px] text-ink-secondary">
@@ -698,12 +767,14 @@ export function MemoryJournalList({
   rows,
   botName,
   reverting,
+  refused,
   onRevert,
   now = Date.now(),
 }: {
   rows: MemoryJournalRow[] | null;
   botName: string;
   reverting: string | null;
+  refused?: { id: string; message: string } | null;
   onRevert: (row: MemoryJournalRow) => void;
   now?: number;
 }) {
@@ -745,6 +816,7 @@ export function MemoryJournalList({
                 </span>
               )}
             </div>
+            {refused?.id === row.id && <p role="alert" className="mt-1 text-[13px] text-danger">{refused.message}</p>}
             {row.diff && (
               <details className="mt-1">
                 <summary className="cursor-pointer text-[12px] text-ink-secondary">

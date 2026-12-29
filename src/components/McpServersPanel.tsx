@@ -20,7 +20,7 @@ import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { updateMcpServers } from "@/lib/mcp-servers";
+import { offForKey, updateMcpServers } from "@/lib/mcp-servers";
 import { reserveConnectionPage } from "@/lib/connector-oauth";
 import { completeMcpSignIn, mcpSignInLink, runMcpSignIn, type McpSignInStatus } from "@/lib/mcp-sign-in";
 import { listenLiveFrames } from "@/lib/live-events";
@@ -35,7 +35,7 @@ import type { McpMessage } from "./McpResultBudgetField";
 import { McpServerEditor, type McpServerSubmission } from "./McpServerEditor";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
-import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 import { openBotSettings } from "./bot-panel/panel-link";
 
@@ -107,8 +107,8 @@ export interface HostedCardsProps {
   onServers?(servers: McpServerListing[]): void;
   /** Set in the Connected view: which of the person's own switched-on servers show as tiles beside the apps. */
   ownServers?: { shown(server: McpServerListing): boolean; manage(): void };
-  /** Where the partner's card shows a second time, in the Suggested section: the same card, sign-in and state. */
-  suggested?: HTMLElement | null;
+  /** Where each partner's card shows a second time, in the Suggested section: the same card, sign-in and state. */
+  suggested?: Partial<Record<HostedMcpAppId, HTMLElement | null>>;
 }
 
 /** `hostedCards`: render the one-click card of each hosted MCP app (one instance, one server load, one sign-in at a time)
@@ -560,7 +560,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
 
   /** `suggested`: the partner's second copy, in the Suggested section, which leaves `data-app-tile` to the list's. */
   function renderHostedCard(app: HostedApp, suggested = false) {
-    const server = servers?.find((listed) => hostedOf(listed) === app);
+    const server = hostedEntry(app, servers ?? [], signingIn);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
@@ -618,7 +618,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     const lockedOut = signInsLocked !== null && isRemoteMcpListing(server);
     const result = probe[server.name];
     const failure = result && !result.ok && !result.auth ? t("mcp.check.failed", { reason: failureReason(server, result) }) : null;
-    const status = lockedOut ? t("mcp.auth.lockedStatus") : needsSignIn ? t("mcp.auth.needsSignIn") : server.offFor?.length ? t("mcp.offFor", { bots: server.offFor.map(botName).join(", ") }) : isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ");
+    const status = lockedOut ? t("mcp.auth.lockedStatus") : needsSignIn ? t("mcp.auth.needsSignIn") : server.offFor?.length ? t(offForKey(server), { bots: server.offFor.map(botName).join(", ") }) : isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ");
     return <div key={server.name} data-app-tile={server.name} data-mcp-tile="" className="flex min-w-0 flex-col rounded-xl px-2 py-2 transition-colors hover:bg-raised/40">
       <div className="flex items-center gap-3">
         <div className="flex size-10 shrink-0 items-center justify-center rounded-[8px] bg-raised text-ink-secondary">{isRemoteMcpListing(server) ? <Globe size={19} /> : <ServerCog size={19} />}</div>
@@ -658,7 +658,10 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
     }
     return <>
       {HOSTED_MCP_APPS.map((app) => <div key={app.id} className={hostedCards.shown(app.id) ? "contents" : "hidden"}>{renderHostedCard(app)}</div>)}
-      {PARTNER_APP && hostedCards.suggested && createPortal(renderHostedCard(PARTNER_APP, true), hostedCards.suggested)}
+      {PARTNER_APPS.map((app) => {
+        const slot = hostedCards.suggested?.[app.id];
+        return slot ? createPortal(renderHostedCard(app, true), slot, app.id) : null;
+      })}
       {own && servers?.filter((server) => server.enabled && ownMcpServer(server) && own.shown(server)).map((server) => renderOwnServer(server, own.manage))}
     </>;
   }
@@ -753,7 +756,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                       {server.managedBy && <div className="mt-1 text-[12px] text-ink-secondary">{t("policy.mcpBlocked", { organization: server.managedBy })}</div>}
                       {server.runsOn && <div data-mcp-runs-on className="mt-1 text-[12px] text-ink-secondary">{t("mcp.runsOn", { computer: server.runsOn.label })}</div>}
                       {server.bot && <div data-mcp-own-bot className="mt-1 text-[12px] text-ink-secondary">{t("mcp.ownBot", { bot: botName(server.bot) })}</div>}
-                      {server.offFor?.length ? <div data-mcp-off-for className="mt-1 text-[12px] text-ink-secondary">{t("mcp.offFor", { bots: server.offFor.map(botName).join(", ") })}</div> : null}
+                      {server.offFor?.length ? <div data-mcp-off-for className="mt-1 text-[12px] text-ink-secondary">{t(offForKey(server), { bots: server.offFor.map(botName).join(", ") })}</div> : null}
                       {server.keyOff && <div data-mcp-key-off className="mt-1 text-[12px] text-warning">{t("mcp.keyOff")}</div>}
                       <div className="mt-1 truncate font-mono text-[12px] text-ink-secondary">{isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}</div>
                       {isRemoteMcpListing(server)

@@ -12,7 +12,22 @@ export interface SkillScope {
   devices?: string[];
 }
 
-export type SkillOriginKind = "workspace" | "bot" | "computer" | "linked";
+export type SkillOriginKind = "workspace" | "bot" | "computer" | "linked" | "library";
+
+export type SkillCollisionPolicy = "ask" | "rename" | "update" | "merge-scope";
+
+export interface SkillImportConflict {
+  name: string;
+  existingSha256: string;
+  existingFilesSha256?: string;
+  existingVersion?: string;
+  incomingSha256: string;
+  incomingFilesSha256?: string;
+  incomingVersion?: string;
+  /** True when SKILL.md and every side file match byte-for-byte. */
+  identical: boolean;
+  existingScope: SkillScope;
+}
 
 export type SkillSourceKind =
   | "claudeCode"

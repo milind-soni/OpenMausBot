@@ -31,14 +31,15 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
 }
 
 function SimpleSkillsButton() {
-  const active = useStoreSelector((state) => state.activeView === "skills");
+  const active = useStoreSelector((state) => Boolean(state.skillsFinder));
   const dispatch = useStoreDispatch();
   const label = t("sidebar.nav.skills");
   return (
     <button
       type="button"
       data-sidebar-nav="skills"
-      aria-pressed={active}
+      aria-haspopup="dialog"
+      aria-expanded={active}
       aria-label={label}
       title={label}
       onClick={() => dispatch({ type: "showSkills" })}
@@ -76,7 +77,8 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
 
 function ToolsFoldButton({ collapsed, alert, onToggle }: { collapsed: boolean; alert: boolean; onToggle?: () => void }) {
   if (!onToggle) return null;
-  const label = t(collapsed ? "sidebar.section.expand" : "sidebar.section.collapse", { name: t("sidebar.tools") });
+  const fold = t(collapsed ? "sidebar.section.expand" : "sidebar.section.collapse", { name: t("sidebar.tools") });
+  const label = alert ? `${fold} · ${t("computer.routines.needsYou")}` : fold;
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
     <button
@@ -109,7 +111,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
   const icons = density === "icons";
   const toolsOpen = !icons || !toolsCollapsed;
   return (
-    <div className={cn("pb-3 pt-2", icons ? "flex flex-col items-center gap-1 px-2" : "px-3")}>
+    <div className={cn("pb-3 pt-2", icons ? "flex flex-col items-center gap-1 px-2" : "mx-2 border-t border-edge")}>
       {icons && <ToolsFoldButton collapsed={toolsCollapsed} alert={toolsCollapsed && automationsNeedYou} onToggle={onToggleTools} />}
       {toolsOpen && <SidebarFooterNav density={density} collapsed={toolsCollapsed} onToggleCollapsed={onToggleTools} />}
       {icons ? (
@@ -125,7 +127,7 @@ export function SidebarFooter({ density, simple = false, owner = null, archived,
           <CloudRoomCard />
           <CloudUsageCard />
           <StorageNotice className="px-2" />
-          <div className="flex items-center gap-1 not-first:mt-3">
+          <div className="flex items-center gap-1 px-1 not-first:mt-2">
             <div className="min-w-0 flex-1">
               <SidebarProfileMenu />
             </div>

@@ -75,10 +75,11 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
     ...(raw.busy === true && raw.state === "unavailable" ? { busy: true as const } : {}),
     ...(text(raw.authenticationUnavailableReason) ? { authenticationUnavailableReason: raw.authenticationUnavailableReason } : {}),
     ...(raw.paidPlanRequired === "login" || raw.paidPlanRequired === "api-key" ? { paidPlanRequired: raw.paidPlanRequired } : {}),
+    ...(raw.ownModelsOnly === true ? { ownModelsOnly: true as const } : {}),
     ...(signedInAs ? { account: signedInAs } : {}),
     ...(text(raw.version) || raw.version === null ? { version: raw.version } : {}),
     ...(update ? { update: { ...update, ...(skipServerInstall ? { serverInstall: false as const } : {}) } } : {}),
-    ...(raw.billing === "metered" || raw.billing === "subscription" ? { billing: raw.billing } : {}),
+    ...(raw.billing === "metered" || raw.billing === "subscription" || raw.billing === "local" ? { billing: raw.billing } : {}),
     ...(warning ? { warning } : {}),
   };
 }

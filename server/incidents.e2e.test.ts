@@ -7,10 +7,15 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { sharedLaunch } from "./testing/shared-server.ts";
 import { openSse } from "./testing/sse.ts";
 
-async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env: NodeJS.ProcessEnv = {}) {
-  const fixture = await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, enterprise, undefined, [], boat);
+const shared = sharedLaunch(() => launchVerificationServer());
+
+async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env?: NodeJS.ProcessEnv) {
+  const fixture = boat || enterprise || env
+    ? await launchVerificationServer({ ...process.env, ...env }, undefined, undefined, undefined, enterprise, undefined, [], boat)
+    : await shared();
   const { url, dataDir } = fixture.info;
   const api = async (method: string, path: string, body?: unknown, token?: string, expectedStatus = 200) => {
     const response = await fetch(url + path, {
@@ -434,7 +439,7 @@ it("adds no push for answering reports that waited, about failures the person al
 }, 150_000);
 
 it("keeps a report that waited quiet through the work it hands on, when the person already heard of the failure", async () => {
-  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch();
+  const { api, control, file, dump, messages, useCli, incidentsThread, pushes, close } = await launch(undefined, undefined, {});
   try {
     // One thread at a time per bot: a Chief busy anywhere makes a report wait.
     await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } });
@@ -597,3 +602,33 @@ it("reports a routine that keeps failing the same way once, again when it is spa
     await close();
   }
 }, 240_000);
+
+it("lets a Chief hand work to a teammate after its own automatic retry", async () => {
+  const { api, control, dataDir, file, useCli, messages, close } = await launch();
+  try {
+    const chief = (await control(["new-bot", "--name", "Clive", "--section", "Ops"])).bot;
+    await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
+    const mate = (await control(["new-bot", "--name", "Ada", "--section", "Ops"])).bot;
+    const thread = chief.activeTaskId;
+    const fixed = join(dataDir, "chief-fixed");
+    await useCli(`thread === ${JSON.stringify(thread)} ? (existsSync(${JSON.stringify(fixed)}) ? "slow" : "exit-early") : "happy"`);
+    await control(["send", "--bot", chief.id, "--text", "Ask Ada to reconcile the invoices."]);
+    await expect.poll(async () => (await messages(thread)).some(m => /exit_before_result|error/i.test(m.tool?.name ?? "")), { timeout: 20_000 }).toBe(true);
+    writeFileSync(fixed, "");
+    let retry = "";
+    await expect.poll(() => {
+      const path = file(thread, "json");
+      if (!existsSync(path)) return false;
+      const seen = JSON.parse(readFileSync(path, "utf8"));
+      retry = seen.mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN;
+      return JSON.stringify(seen.prompt).includes("started this again by itself");
+    }, { timeout: 55_000 }).toBe(true);
+    const handed = await api("POST", "/api/internal/coordinate-bots", { fromBotId: chief.id, fromThreadId: thread,
+      botIds: [mate.id], message: "Reconcile the invoices.", thread: "new", reply: "none" }, retry);
+    expect(handed.receipts[0].threadId).toBeTruthy();
+    writeFileSync(file(thread, "gate"), "finish");
+
+  } finally {
+    await close();
+  }
+}, 100_000);

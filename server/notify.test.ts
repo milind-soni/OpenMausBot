@@ -7,6 +7,13 @@ import "./server-line-packs.ts";
 const bot = { id: "bot-1", name: "Scout", threadId: "thread-1" };
 
 describe("buildNotification", () => {
+  it("only carries a denial for an approval in the card's own thread", () => {
+    const denial = { threadId: bot.threadId, requestId: "req", messageId: "card" };
+    expect(buildNotification("approval", bot, bot.threadId, "Run a command", { denial })?.denial).toEqual(denial);
+    expect(buildNotification("approval", bot, "other", "Run a command", { denial })?.denial).toBeUndefined();
+    expect(buildNotification("question", bot, bot.threadId, "Which?", { denial })?.denial).toBeUndefined();
+  });
+
   it("words a room banner with the room's name", () => {
     expect(buildNotification("question", bot, "thread-1", "Which file?", { group: { id: "g1", name: "Launch" } })?.title)
       .toBe("Scout in Launch has a question");
@@ -144,6 +151,11 @@ describe("summarize", () => {
       .toBe("Facture reçue — consulter le document");
     expect(summarize("I added the **cover card** to the deck.")).toBe("I added the cover card to the deck.");
     expect(summarize("Run `pnpm test` and *ship* it.")).toBe("Run pnpm test and ship it.");
+  });
+
+  it("keeps the words after a long link following an empty tilde fence", () => {
+    const text = "~~~ts\n~~~\n[Report](https://example.com/" + "x".repeat(160) + ") is ready.";
+    expect(buildNotification("done", bot, bot.threadId, text)?.body).toBe("Report is ready.");
   });
 });
 

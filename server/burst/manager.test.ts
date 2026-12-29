@@ -102,7 +102,7 @@ describe("a burst", () => {
     expect(manager.propose({ botId: "bot", threadId: "parent", task: "x", instructions: "", items: ["only one"], model: { instanceId: "i", model: "m" }, modelName: "m" })).toHaveProperty("refused");
     const { burstId } = propose(items(2));
     manager.run(burstId);
-    expect(manager.run(burstId)).toEqual({ refused: "This burst has already started." });
+    expect(manager.run(burstId)).toEqual({ refused: "This swarm has already started." });
   });
 });
 

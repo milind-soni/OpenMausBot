@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { APP_EXTENSION_KEY, APP_MIME } from "../shared/app.ts";
 import {
   APP_ONLY_REFUSAL, APP_REPORT_MAX_BYTES, AppObserver, appReportBody, modelVisible, parseAppMount, toolUiResource, toolVisibility,
-  withUiExtension, withoutAppOnlyTools, type AppMount, type McpAppReport,
+  withUiExtension, type AppMount, type McpAppReport,
 } from "./mcp-app-observer.ts";
 import { gateServer, mcpStdioServer, type StdioServer } from "./mcp-gate-config.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
@@ -38,14 +38,11 @@ describe("what an app is", () => {
     expect(toolUiResource({ name: "plain" })).toBeUndefined();
   });
 
-  it("defaults visibility to model and app, and drops only tools whose visibility lacks model", () => {
+  it("defaults visibility to model and app", () => {
     expect(toolVisibility({})).toEqual(["model", "app"]);
     expect(toolVisibility({ _meta: { ui: { visibility: ["app"] } } })).toEqual(["app"]);
     expect(modelVisible({ _meta: { ui: { visibility: ["app"] } } })).toBe(false);
     expect(modelVisible({ _meta: { ui: { visibility: ["model"] } } })).toBe(true);
-    const listed = { tools: HTTP_TOOLS, nextCursor: "2" };
-    expect(withoutAppOnlyTools(listed)).toEqual({ tools: HTTP_TOOLS.slice(0, 2), nextCursor: "2" });
-    expect(withoutAppOnlyTools({ tools: HTTP_TOOLS.slice(0, 2) })).toEqual({ tools: HTTP_TOOLS.slice(0, 2) });
   });
 
   it("adds the UI extension to an initialize and keeps everything else", () => {
@@ -340,20 +337,3 @@ describe("OMB's own client and the UI extension", () => {
   });
 });
 
-// Keep the scratch helpers honest: a write the gate's fake logs is readable.
-it("the fake app server logs every frame it is sent", async () => {
-  const scratch = mkdtempSync(join(tmpdir(), "omb-app-observer-"));
-  try {
-    const log = join(scratch, "frames.jsonl");
-    writeFileSync(log, "");
-    const fake = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", FAKE_APP], { stdio: "pipe", env: { ...process.env, FAKE_APP_LOG: log } });
-    const lines = createInterface({ input: fake.stdout })[Symbol.asyncIterator]();
-    fake.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: BOARD_URI } })}\n`);
-    const read = JSON.parse((await lines.next()).value as string);
-    expect(read.result.contents[0]).toMatchObject({ uri: BOARD_URI, mimeType: APP_MIME, _meta: { ui: { prefersBorder: true } } });
-    expect(readFileSync(log, "utf8")).toContain("resources/read");
-    const closed = once(fake, "close"); fake.kill(); await closed;
-  } finally {
-    await removeTempDir(scratch);
-  }
-});

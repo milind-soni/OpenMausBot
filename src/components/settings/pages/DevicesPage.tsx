@@ -1,7 +1,7 @@
 import { OfficeNetworkSection } from "../../devices/OfficeNetworkSection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Laptop, Loader2 } from "lucide-react";
-import { deviceGroup, privateNetwork, groupByKind, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
+import { deviceGroup, privateNetwork, groupByKind, removeSources, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
 import { productName } from "@/lib/brand";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -11,7 +11,7 @@ import { phoneRemovePath } from "@/lib/phones";
 import { onServerSetupAsked, takeServerSetup } from "@/lib/server-setup-request";
 import { useDevices } from "@/lib/use-devices";
 import type { CompanionState, TailscaleProbe } from "@/lib/companion-types";
-import { api } from "@/state/api";
+import { api, ApiError } from "@/state/api";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Segmented } from "../../bot-panel/rows";
 import { AddDevicePanel, lastInputWasKeys, withinPage, type AddKind } from "../../devices/AddDevicePanel";
@@ -236,10 +236,10 @@ export function DevicesPage() {
   const updateAll = useUpdateAllOnPage({ enabled: ctx.here, devices, olderPhones });
   const updateButton = updateAll.button;
   const isAdding = adding !== null || sharing;
-  const addButton = useMemo(() => <span data-settings-block="add" className="flex scroll-mt-4 items-center gap-2">
+  const addButton = useMemo(() => ctx.teamLayout ? null : <span data-settings-block="add" className="flex scroll-mt-4 items-center gap-2">
     {updateButton}
     <button type="button" data-add-device="" onClick={() => startAdding(null, "[data-add-device]")} className="ui-button ui-button-primary ui-button-sm shrink-0">{t("devicesPage.add")}</button>
-  </span>, [startAdding, updateButton]);
+  </span>, [ctx.teamLayout, startAdding, updateButton]);
   useLayoutEffect(() => {
     if (!setHeaderAction) return;
     setHeaderAction(isAdding ? null : addButton);
@@ -265,12 +265,14 @@ export function DevicesPage() {
         case "setup-again": await window.ogb?.serverInstall?.start(action.input); startAdding("server", device.id); return;
         case "uninstall": setUninstall({ device, placeId: action.placeId, running: false }); return;
         case "remove": {
-          const sources = device.kind === "phone" ? device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : [])) : [action.source];
+          const sources = removeSources(device, action);
           for (const source of sources) {
             if (source.type === "place") await environments?.forget(source.id);
             else if (source.type === "phone" && !await c.act((bridge) => bridge.revoke(source.id))) { refresh(); return; }
             else if (source.type === "phone-app") await api(phoneRemovePath(source.id), { method: "DELETE" });
-            else if (source.type === "session") await api(`/api/auth/sessions/${encodeURIComponent(source.id)}`, { method: "DELETE" });
+            // A lent computer's Remove may already have ended this sign-in on the server: gone is removed.
+            else if (source.type === "session") await api(`/api/auth/sessions/${encodeURIComponent(source.id)}`, { method: "DELETE" }).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
+            else if (source.type === "lent") await api(`/api/shared-computers/${encodeURIComponent(source.id)}/forget`, { method: "POST", body: "{}" });
           }
           if (open === device.id) setOpen(null);
           setNotice({ text: t("devicesPage.removed", { name: device.name }), group: deviceGroup(device) });
@@ -409,7 +411,7 @@ export function DevicesPage() {
   const startPhone = (ask: PairAsk) => startAdding("phone", PHONES_ADD, ask);
   const error = failure ?? (ctx.here ? c.error ?? state?.error ?? null : null);
   const noticeLine = notice && <DevicesNotice text={notice.text} onDismiss={() => setNotice(null)} />;
-  const mapShown = deviceMapShown();
+  const mapShown = !ctx.teamLayout && deviceMapShown();
   const activeTab: DevicesTab = ctx.here ? tab : "devices";
   const showMap = mapShown && activeTab === "devices" && view === "map";
 
@@ -460,13 +462,15 @@ export function DevicesPage() {
           <DeviceMap devices={devices} mark={mark} network={network} loaded={loaded} onOpen={openRow} now={now} />
         ) : (
           <>
-            {!ctx.here && (
+            {!ctx.here && !ctx.teamLayout && (
               <HereSection device={here} mark={mark} opened={opened} onAction={onAction} now={now} titled
                 network={null} pending={false}
                 more={ctx.advanced && !ctx.cloud && access.pairingCodes === true && canPairDevices(access.session) ? <ComputerNameMore /> : null} />
             )}
             {groups.map((entry) => {
               const phones = entry.group === "phones";
+              if (ctx.teamLayout && entry.devices.length === 0 && !(ctx.admin && entry.group === "computers"))
+                return phones ? <div key={entry.group} data-settings-block="phones" className="flex scroll-mt-4 flex-col gap-6">{phoneNotes}</div> : null;
               return (
                 <GroupSection key={entry.group} group={entry.group} devices={entry.devices} opened={opened} onAction={onAction} now={now}
                   block={phones ? "phones" : undefined} notes={phones ? phoneNotes : undefined} notice={notice?.group === entry.group ? noticeLine : undefined}

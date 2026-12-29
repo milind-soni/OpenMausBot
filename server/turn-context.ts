@@ -15,6 +15,7 @@ export interface TurnContextInput {
   externallyUpdated: boolean;
   replaysNatively: boolean;
   continuingAfterFold?: boolean;
+  folded?: boolean;
   continuation?: boolean;
 }
 
@@ -85,7 +86,7 @@ export function buildTurnContext(input: TurnContextInput): {
   if (!replayed) return { turnText: current, resume, replayed };
   return {
     turnText: [
-      postFold ? FOLD_PREAMBLE : rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : FRESH_PREAMBLE,
+      postFold ? FOLD_PREAMBLE : rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : input.folded ? FOLD_PREAMBLE : FRESH_PREAMBLE,
       "",
       ...transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`),
       "",

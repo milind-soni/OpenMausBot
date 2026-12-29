@@ -98,6 +98,14 @@ describe("the composer's context button", () => {
     expect(trigger().querySelector("circle"), "no ring that reads as a spinner").toBeNull();
   });
 
+  it("draws no button when it is hidden, and still opens for /context", async () => {
+    const handle = { current: null as { open(): void } | null };
+    await render({ bot: chat({ tokens: 12_000, window: 200_000 } as never), hidden: true, handle });
+    expect(host.querySelector("[data-composer-context] > button")).toBeNull();
+    await act(async () => handle.current!.open());
+    expect(panel()).not.toBeNull();
+  });
+
   it("names the Start fresh chord on its menu row", async () => {
     const win = globalThis.window as unknown as { ogb?: { platform?: string } };
     win.ogb = { platform: "win32" };

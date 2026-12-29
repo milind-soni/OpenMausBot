@@ -5,7 +5,6 @@ import type { Bot, InstanceInfo } from "@/state/store";
 import type { ModelPicker } from "./ModelPicker";
 import { CODEX_USAGE_LIMIT_REACHED, CODEX_USAGE_URL } from "../../shared/codex-usage-limit";
 import { failedTurnTool } from "../../shared/failed-turn";
-import { PROVIDER_SAFETY_GUIDANCE } from "../../shared/provider-safety";
 import { en } from "@/locales";
 
 const fixture = vi.hoisted(() => {
@@ -54,7 +53,6 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: (props: ComponentProps<typeof Mod
 
 const { ChatView, ErrorRow, FailedTurnRow } = await import("./ChatView");
 const { claudeUpdateTarget } = await import("@/lib/failed-turn");
-const { NewConversationInstead } = await import("./NewConversationInstead");
 const { activityPreview } = await import("@/lib/failed-turn");
 afterAll(() => vi.unstubAllGlobals());
 
@@ -101,7 +99,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "publish", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -136,7 +134,7 @@ describe("the header's right side", () => {
     expect(markup).toContain('data-tour="computer"');
     expect(markup).toContain('data-testid="chat-more"');
     const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     const inspector = more.items.find((item) => item.key === "inspector")!;
     expect(inspector.disabled).toBeFalsy();
     expect(inspector.heading).toBeUndefined();
@@ -157,9 +155,9 @@ describe("the Simple header", () => {
       expect(pill).toContain("lucide-chevron-down");
       expect(pill).toMatch(/data-chathead-conversation="true"[^>]*>Selected<\/span>/);
       for (const gone of ["data-chathead-switch", "data-chathead-threads"]) expect(pill, gone).not.toContain(gone);
-      // The pill's menu lists the bot's conversations, then archiving the open side one, a new one and the bot panel.
+      // The pill's menu lists the bot's conversations, then pinning and archiving the open side one, a new one and the bot panel.
       const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Conversations")!;
-      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("archive-thread", "new-thread", "about"));
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("pin-thread", "archive-thread", "new-thread", "about"));
       expect(switcher.items[0]!.heading).toBe("Conversations");
       // The one real button beside the (mocked) menu is the face, which opens the bot panel.
       expect(identity.match(/<(button|a)[\s>]/g)).toHaveLength(1);
@@ -323,8 +321,8 @@ describe("header name", () => {
     expect(markup()).not.toContain("data-chat-welcome");
     fixture.advanced = false;
     try {
-      expect(markup()).toContain(">I can help you do anything.</h2>");
-      expect(markup()).toContain("Just say what you need. Pepper sets itself up for the job.");
+      expect(markup()).toContain(">What would you like to do?</h2>");
+      expect(markup()).toContain("Type a request or drop files here for Pepper. Review before you send.");
       expect(markup().match(/<button[^>]*data-starter=/g)).toHaveLength(4);
     } finally {
       fixture.advanced = true;
@@ -456,9 +454,6 @@ describe("thread control placement", () => {
     expect(markup).toContain("Full access controls tool approvals, not provider safety checks");
     expect(markup).not.toContain("<button");
     expect(renderToStaticMarkup(createElement(ErrorRow, { message: "Network timeout", onRetry: () => {} }))).toContain("<button");
-  });
-  it("shows the provider safety guidance from the catalog, word for word", () => {
-    expect(en["chat.providerSafety.guidance"]).toBe(PROVIDER_SAFETY_GUIDANCE);
   });
   it("draws a failure that a later message followed as a grey note with its details, and only the current one in red", () => {
     const row = (quiet: boolean) => renderToStaticMarkup(createElement(FailedTurnRow, { tool: { name: "error: process exited with code 1", ok: false }, engine: undefined, quiet }));
@@ -646,6 +641,22 @@ describe("thread control placement", () => {
     }
   });
 
+  it.each([false, true])("draws an answered skill card only with tool calls, and always one the bot applied on its own (tool calls: %s)", (showToolCalls) => {
+    fixture.showToolCalls = showToolCalls;
+    const card = (id: string, name: string, more: object = {}): Bot["messages"][number] => ({
+      id, role: "bot", kind: "options", at: 1,
+      card: { title: "Update a skill?", subtitle: name, options: ["Allow", "Deny"], requestId: id, tool: "stage_skill", answered: "allow",
+        skillRequest: { version: 1, requestId: id, botId: "bot", threadId: "selected", stagedId: id, action: "update", name, gist: "", warnings: [], createdAt: 1 }, ...more },
+    });
+    try {
+      const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, busy: false, messages: [card("a", "weekly-report"), card("b", "invoice-check", { autoApplied: true })] } }));
+      expect(markup.includes("weekly-report")).toBe(showToolCalls);
+      expect(markup).toContain("invoice-check");
+    } finally {
+      fixture.showToolCalls = false;
+    }
+  });
+
   it("offers the matching macOS Settings and relaunch actions only for a named CUA permission failure", () => {
     fixture.platform = "darwin";
     fixture.localMessage = "Screen Recording required";
@@ -790,17 +801,6 @@ describe("screen reader announcements", () => {
 });
 
 describe("a guest's composer on a Cloud home", () => {
-  it("offers a new conversation in one click, with no dialog", () => {
-    const onNew = vi.fn();
-    const markup = renderToStaticMarkup(createElement(NewConversationInstead, { onNew }));
-    expect(markup).toContain("You can only write in conversations you started on this Cloud.");
-    expect(markup).toContain(">New conversation<");
-    expect(markup).not.toContain("<textarea");
-    const tree = NewConversationInstead({ onNew }) as { props: { children: Array<{ type: string; props: { onClick?: () => void } }> } };
-    tree.props.children.find((child) => child.type === "button")!.props.onClick!();
-    expect(onNew).toHaveBeenCalledOnce();
-  });
-
   it("takes the composer's place only where the device may not write", () => {
     fixture.canWrite = false;
     const refused = renderToStaticMarkup(createElement(ChatView, { bot }));

@@ -53,6 +53,18 @@ it("a page of this app's that isn't the app keeps the frame's top bar: it tells 
   expect(bar()!.className.split(" ")).toEqual(expect.arrayContaining(["fixed", "top-0", "h-10", "bg-frame"]));
 });
 
+it("keeps tabs at the top when one framed page replaces another", async () => {
+  await mount();
+  tabs.mockClear();
+  await act(async () => root!.render(createElement(PageFrame, { key: "next", children: "Next" })));
+  expect(bar()).not.toBeNull();
+  expect(tabs).toHaveBeenCalled();
+  expect(tabs).not.toHaveBeenCalledWith(null);
+  await act(async () => root!.unmount());
+  root = null;
+  expect(tabs).toHaveBeenLastCalledWith(null);
+});
+
 it("the bar drags the window and its room for the tabs is left out of the drag, by the rule the app's bar uses", async () => {
   await mount();
   expect(bar()!.hasAttribute("data-window-drag")).toBe(true);
@@ -71,17 +83,25 @@ it("with one place there are no tabs: the room is a hairline, as in the app's ba
   expect(room.className.split(" ")).not.toContain("flex-1");
 });
 
-it("the bar comes after the page, so a page that drags the window can't cover the tabs' room again (PageFrameDrag.dom.test.ts)", async () => {
-  await mount();
-  const page = host.querySelector("[data-own-page]")!;
-  expect(page.compareDocumentPosition(bar()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
 it("Windows: no room is kept for the traffic lights", async () => {
   fixture.windowChrome = "win-caption";
   await mount();
   expect(bar()!.querySelector("[data-frame-tabs-room]")!.parentElement!.className).toContain("pl-2");
   expect(drawsFrame).toHaveBeenCalledWith(true, 40);
+});
+
+it("Windows: the page has the window's own buttons, and only there", async () => {
+  const windowControls = { state: vi.fn(async () => ({ maximized: false })), onMaximizedChanged: vi.fn(() => () => {}), minimize: vi.fn(async () => {}), toggleMaximize: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+  Object.assign(window, { ogb: { rail: { drawsFrame, tabs }, workspaces, windowControls } });
+  await mount();
+  expect(host.querySelector('[aria-label="Close"]'), "macOS has its traffic lights").toBeNull();
+  await act(async () => root?.unmount());
+  fixture.windowChrome = "win-caption";
+  await mount();
+  for (const [label, control] of [["Minimize", "minimize"], ["Maximize", "toggleMaximize"], ["Close", "close"]] as const) {
+    await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    expect(windowControls[control], label).toHaveBeenCalledOnce();
+  }
 });
 
 it("with the frame turned off there is no bar, and main hears the page draws none", async () => {

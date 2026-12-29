@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import "../server-line-packs.ts";
 import { createDepartmentWall } from "../department-wall.ts";
 import { setDepartmentWall } from "../peer-roster.ts";
-import { outsideRoomNote, refusedRow, sentRow } from "./handoff-sent.ts";
+import { outsideRoomNote, refusedRow, sentRow, teammateResultRow, WAIT_CARD_CLOSED_REASON } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
 const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
@@ -16,6 +17,15 @@ describe("sentRow", () => {
     expect(sent).not.toHaveProperty("turnId");
     expect(sentRow({ sender, recipient, threadId: "buyer-work", via: "direct" }).spawn).toEqual({});
     expect(sentRow({ sender, recipient, threadId: "sales-thread", room: sales, via: "room" })).not.toHaveProperty("spawn");
+  });
+
+  it("records the request only for a direct turn in its own conversation", () => {
+    const input = { sender, recipient, threadId: "work", via: "direct", turnId: "t", requestMessageId: "first" } as const;
+    expect(sentRow(input)).toMatchObject({ spawn: { turnId: "t" }, requestMessageId: "first" });
+    expect(sentRow(input)).not.toHaveProperty("turnId");
+    expect(sentRow({ ...input, room: sales })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, via: "lane" })).not.toHaveProperty("requestMessageId");
+    expect(sentRow({ ...input, turnId: undefined })).not.toHaveProperty("requestMessageId");
   });
 
   it("carries the files passed with the hand-off, for the line's chips", () => {
@@ -80,5 +90,16 @@ describe("a refused hand-off's row", () => {
     setDepartmentWall(createDepartmentWall({ bots: () => [atlas, finder], coordination: () => ({ enabled: false, mode: "all" }), rules: () => ({ bots: { atlas: { never: ["finder"] } } }) }));
     expect(refusedRow(undefined, atlas, finder).handoffRefused).toEqual({ botId: "finder", name: "Finder", reason: "rules" });
     setDepartmentWall(null);
+  });
+});
+
+describe("teammateResultRow", () => {
+  it("says a stopped teammate was stopped, and keeps the reason for work that ended without a Stop", () => {
+    const row = (language: string, cause: string) =>
+      teammateResultRow(language, { status: "cancelled", outcome: "stopped", outcomeDetail: cause, result: cause }, "Writer", undefined, undefined);
+    expect(row("en", "Stopped by user")).toBe("Writer — stopped");
+    expect(row("pt-br", "Stopped by user")).toBe("Writer — interrompido");
+    expect(row("en", WAIT_CARD_CLOSED_REASON)).toBe("Writer — cancelled: The card it waited on was replaced or closed");
+    expect(row("en", "Its room closed")).toBe("Writer — cancelled: Its room closed");
   });
 });

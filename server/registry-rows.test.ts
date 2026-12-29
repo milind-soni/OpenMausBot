@@ -228,6 +228,27 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
       log.mockRestore();
     }
   });
+
+  it("the verifier skips its pass while a roster file is unreadable, instead of deleting the missing owners' rows", () => {
+    let { store, rows } = open();
+    seed(store);
+    rows.startNow();
+    const before = rowsOnDisk();
+    expect(before.length).toBeGreaterThan(0);
+    writeFileSync(join(DATA_DIR, "bots.json"), "{}");
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      ({ store, rows } = open());
+      expect(store.bots).toEqual([]);
+      rows.startNow();
+      expect(rows.verifier.runPass()).toMatchObject({ passes: 0, extra: 0, repaired: 0 });
+      expect(rowsOnDisk()).toEqual(before);
+      expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toBe("{}");
+    } finally {
+      rows.verifier.stop();
+      log.mockRestore();
+    }
+  });
 });
 
 describe("the verifier and the flush never throw out of their own turn", () => {

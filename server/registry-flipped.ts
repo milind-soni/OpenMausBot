@@ -24,8 +24,7 @@ import { BOTS_FILE, BOTS_SAVE_CHECK_ENV, GROUPS_FILE, type RegistryDurability, t
 import { batchSaves, saveLater, saveSoon } from "./save-batch.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 
-export { flippedFaults, type FlippedHealthCounts } from "./registry-flipped-io.ts";
-export { RegistryLoadError } from "./registry-stop.ts";
+export { type FlippedHealthCounts } from "./registry-flipped-io.ts";
 
 const CHECKPOINT_EVERY_MS = 30_000;
 const CHECKPOINT_ABOVE = 1024 * 1024;

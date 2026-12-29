@@ -4,6 +4,7 @@ import { randomUuid } from "@/lib/random-uuid";
 
 export interface WidgetPress {
   botId: string;
+  groupId?: string;
   threadId?: string;
   messageId: string;
   ref: string;
@@ -22,7 +23,7 @@ export const newWidgetSendId = (): string => randomUuid();
 
 export async function sendWidgetAction(press: WidgetPress): Promise<WidgetSendResult> {
   try {
-    await api(`/api/bots/${press.botId}/messages`, {
+    await api(press.groupId ? `/api/groups/${press.groupId}/messages` : `/api/bots/${press.botId}/messages`, {
       method: "POST",
       body: JSON.stringify({
         threadId: press.threadId,

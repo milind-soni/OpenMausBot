@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FILE_LINK_WITHHELD, withheldFileLinks } from "./connector-file-links.ts";
+import { FILE_LINK_WITHHELD, linksIn, replacedLinks, stagedFileUrl, withheldFileLinks } from "./connector-file-links.ts";
 
 const answer = (data: unknown) => new TextEncoder().encode(JSON.stringify({
   jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] },
@@ -140,5 +140,28 @@ describe("file links in a connected-app answer", () => {
     expect(withheldFileLinks(bytes)).toBe(bytes);
     const none = answer({ subject: "no links here" });
     expect(withheldFileLinks(none)).toBe(none);
+  });
+});
+
+describe("the links the server saves in place of withholding", () => {
+  const signed = "https://temp.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/a.pdf?X-Amz-Signature=s";
+
+  it("reads a staged link as the URL it stands for, however it is escaped, and nothing else", () => {
+    expect(stagedFileUrl(signed.replace("&", "\\u0026").replaceAll("/", "\\/"))?.href).toBe(signed);
+    expect(stagedFileUrl("https://storage.composio.dev/x")?.hostname).toBe("storage.composio.dev");
+    expect(stagedFileUrl("https://example.com/a.pdf?X-Amz-Signature=s")).toBeNull();
+    expect(stagedFileUrl(`${signed}${"a".repeat(9_000)}`)).toBeNull();
+  });
+
+  it("replaces only the links it was given, and an s3url field keeps a note the server put there", () => {
+    const text = JSON.stringify({ s3url: signed, page: "https://example.com/help" });
+    const found = linksIn(text, stagedFileUrl);
+    expect([...found.keys()]).toEqual([signed]);
+    const note = "OpenMausBot saved this file at /data/f.pdf (1 KB). There is no link to it; read it from there.";
+    const replaced = replacedLinks(text, new Map([[signed, note]]));
+    expect(JSON.parse(replaced)).toEqual({ s3url: note, page: "https://example.com/help" });
+    const bytes = new TextEncoder().encode(`${replaced} s3url composio http`);
+    expect(new TextDecoder().decode(withheldFileLinks(bytes, new Set([note])))).toContain(note);
+    expect(new TextDecoder().decode(withheldFileLinks(bytes))).toContain(FILE_LINK_WITHHELD);
   });
 });

@@ -95,12 +95,24 @@ describe("cross-bot attention", () => {
     expect(crossBotAttentionThreads([hidden, runner, plain], {}).map((entry) => entry.task.threadId)).toEqual(["p0"]);
   });
 
-  it("keeps an archived thread out of the bot's rows, and offers it across bots only while it waits on the person", () => {
+  it("shows archived work in the sidebar and Inbox only while running", () => {
+    const alpha = bot("a", "Alpha", "a0", [
+      task("a0", "Idle chat", { archivedAt: 5 }),
+      task("a3", "Busy", { archivedAt: 5, busy: true }),
+      task("a5", "Working", { archivedAt: 5, activity: "working" }),
+      task("a6", "Routine", { archivedAt: 5, routineRunId: "run", busy: true }),
+    ]);
+    expect(sidebarBotActivityTasks(alpha, {}).map((row) => row.threadId)).toEqual(["a3", "a5"]);
+    expect(threadsWhenTreeHidden(alpha, {}).map((row) => row.threadId).sort()).toEqual(["a3", "a5"]);
+    expect(crossBotAttentionThreads([alpha], {}).map((entry) => entry.task.threadId).sort()).toEqual(["a3", "a5"]);
+  });
+
+  it("keeps idle archived threads hidden and offers archived approvals across bots", () => {
     const alpha = bot("a", "Alpha", "a0", [
       task("a0", "Idle chat", {}),
       task("a1", "Archived approval", { archivedAt: 5, activity: "waiting-on-you" }),
       task("a2", "Archived reply", { archivedAt: 5, unread: true }),
-      task("a3", "Archived work", { archivedAt: 5, busy: true, activity: "working" }),
+      task("a3", "Archived chat", { archivedAt: 5 }),
       task("a4", "Archived queue", { archivedAt: 0 }),
     ]);
     expect(sidebarBotActivityTasks(alpha, { a4: [{}] })).toEqual([]);
@@ -190,7 +202,7 @@ describe("group attention", () => {
     expect(attentionJumpAction(side)).toEqual({ type: "switchGroupTask", groupId: "g", threadId: "g1" });
   });
 
-  it("where the server has the room feed, shows the room and opens its thread beside the feed, its current one too; on an older server, as before", () => {
+  it("selects the room for each jump and opens threads beside the feed only when enabled", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     const room = group("g", "Crew", "g0", { messages: [{ id: "m" }], tasks: [{ threadId: "g0", title: "Crew", createdAt: 0 }, { threadId: "g1", title: "Side", createdAt: 0 }] } as never);
     const entries = crossBotAttentionThreads([], { g0: [{}], g1: [{}] }, undefined, [room]);
@@ -203,8 +215,11 @@ describe("group attention", () => {
     ]);
     sent.length = 0;
     const off = { config: { features: {} } as AppState["config"], groups: [room] };
-    for (const entry of entries) attentionJump((action) => sent.push(action), entry, off);
-    expect(sent).toEqual([{ type: "select", id: "g" }, { type: "switchGroupTask", groupId: "g", threadId: "g1" }]);
+    attentionJump((action) => sent.push(action), entries[0], off);
+    expect(sent).toEqual([{ type: "select", id: "g" }]);
+    sent.length = 0;
+    attentionJump((action) => sent.push(action), entries[1], off);
+    expect(sent).toEqual([{ type: "switchGroupTask", groupId: "g", threadId: "g1", selectOnSuccess: true }]);
     vi.unstubAllGlobals();
   });
 

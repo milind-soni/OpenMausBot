@@ -4,7 +4,7 @@ import type { LoginBots } from "../shared/logins.ts";
 import { fillLogin, type FillCandidate } from "./login-fill.ts";
 import { loginExtraFields, loginFields, ONE_PASSWORD_MALFORMED, ONE_PASSWORD_REFUSED, OnePasswordLogins, onePasswordProblem, onePasswordUnavailable, OnePasswordUnavailableError, parseOnePasswordReference, sdkOnePasswordClient, secretFields } from "./onepassword.ts";
 import { FakeLoginPage, LOGIN_FORM } from "./testing/fake-login-page.ts";
-import { fakeOnePasswordSdk } from "./testing/fake-onepassword.ts";
+import { fakeOnePasswordSdk, type FakeItem } from "./testing/fake-onepassword.ts";
 import { parseTotpKey, totpCode } from "./totp.ts";
 import { findLinkedSecret, linkedCandidates, linkedSecrets, linkedSites, readLinkedSecret } from "./vault/providers.ts";
 
@@ -244,6 +244,26 @@ describe("1Password logins", () => {
     expect(source.list()).toHaveLength(3);
     expect(source.status().vaults).toHaveLength(2);
     expect(onePasswordProblem(new Error("getaddrinfo ENOTFOUND my.1password.com"))).toBe("Could not reach 1Password. Check the internet connection and try again.");
+  });
+
+  it("re-reads once when a fill finds nothing here, so a login added to the vault is found on the next fill", async () => {
+    let now = 0;
+    const vaults = { v1: { title: "Team", items: [] as FakeItem[] } };
+    const { sdk, calls } = fakeOnePasswordSdk({ token: TOKEN, vaults });
+    const source = new OnePasswordLogins({ token: () => TOKEN, connect: (value) => sdkOnePasswordClient(sdk, value, "9.9.9"), now: () => now });
+    await source.refresh();
+    expect(linkedCandidates(source, "late.example.com", "pepper")).toEqual([]);
+    vaults.v1.items.push({ id: "w1", title: "Late", urls: ["https://late.example.com"], username: "late", password: "fake-late-pass" });
+    await source.refreshOnMiss();
+    expect(linkedCandidates(source, "late.example.com", "pepper").map((candidate) => candidate.username)).toEqual(["late"]);
+    const reads = calls.filter((call) => call === "vaults.list").length;
+    // Bounded: a service account's requests are limited by the day, so a miss does not read again within the window.
+    now += 60_000;
+    await source.refreshOnMiss();
+    expect(calls.filter((call) => call === "vaults.list")).toHaveLength(reads);
+    now += 10 * 60_000;
+    await source.refreshOnMiss();
+    expect(calls.filter((call) => call === "vaults.list")).toHaveLength(reads + 1);
   });
 
   it("reads 1Password again only once its index is stale, and forgets everything when disconnected", async () => {

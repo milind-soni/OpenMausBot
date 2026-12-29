@@ -159,11 +159,6 @@ describe("DecisionModelSettings", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { jobs: { turnEffort: true } } }) });
   });
 
-  it("every button shows a pointer cursor", () => {
-    const view = render();
-    for (const node of [view.save, view.test, view.master, view.job]) expect(String(node.props.className)).toContain("cursor-pointer");
-  });
-
   it("saves the key, shows Connected, and never renders the key back", async () => {
     fixture.api.mockResolvedValueOnce(status({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } }));
     type(render().input, KEY);

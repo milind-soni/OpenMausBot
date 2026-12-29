@@ -13,7 +13,7 @@ export function ReplyBlocks({ blocks, join, citation, tray, after, render }: {
   tray?: ReactNode;
   /** The reply's attachments, drawn under its last block. */
   after?: ReactNode;
-  render: (text: string) => ReactNode;
+  render: (text: string, start: number) => ReactNode;
 }) {
   return (
     <div
@@ -26,8 +26,8 @@ export function ReplyBlocks({ blocks, join, citation, tray, after, render }: {
     >
       <div className={cn("flex w-full min-w-0 flex-col items-start gap-2", SIMPLE_BUBBLE_MAX)}>
         {blocks.map((block, index) => block.kind === "prose"
-          ? <div key={index} data-chat-bubble="simple" data-reply-bubble className={cn("w-fit max-w-full", SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: Boolean(join?.above), below: Boolean(join?.below) }))}>{render(block.text)}</div>
-          : <div key={index} data-reply-card={block.kind} className="w-full min-w-0">{render(block.text)}</div>)}
+          ? <div key={index} data-chat-bubble="simple" data-reply-bubble className={cn("w-fit max-w-full", SIMPLE_BOT_BUBBLE, joinedCorners("start", { above: Boolean(join?.above), below: Boolean(join?.below) }))}>{render(block.text, block.start)}</div>
+          : <div key={index} data-reply-card={block.kind} className="w-full min-w-0">{render(block.text, block.start)}</div>)}
         {after}
       </div>
       {tray}

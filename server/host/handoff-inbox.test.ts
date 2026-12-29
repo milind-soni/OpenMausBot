@@ -42,6 +42,8 @@ describe("inbox names", () => {
     expect(inboxFileName("COM10.csv")).toBe("COM10.csv");
     expect(inboxSenderPart("CON", "bot-1")).toBe("bot-con");
     expect(inboxSenderPart("Nul", "bot-1")).toBe("bot-nul");
+    // A bot named Apps never lands among the files connected apps gave (server/app-file-save.ts).
+    expect(inboxSenderPart("Apps", "bot-1")).toBe("bot-apps");
     expect(inboxSenderPart("Ana Lima", "bot-1")).toBe("ana-lima");
     expect(inboxSenderPart("…", "Bot_1")).toBe("bot-1");
   });

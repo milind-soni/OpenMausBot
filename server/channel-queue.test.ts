@@ -2,18 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   _queuedChannelCount,
+  beginHeldChannelQueueSteer,
   cancelChannelMessage,
+  channelQueueRecoveryPending,
   drainChannelMessages,
   headChannelGroup,
+  heldChannelQueueItem,
   holdChannelQueue,
   queuedChannelMessage,
   queueChannelMessage,
   restoreChannelMessages,
   restoreHeldChannelQueue,
   resolveHeldReplyTarget,
+  retryHeldChannelQueueRestores,
   settleHeldChannelQueueHead,
   type ChannelQueueItem,
 } from "./channel-queue.ts";
+import * as journal from "./message-db.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 
 describe("channel queue batches", () => {
@@ -203,6 +208,137 @@ describe("channel queue", () => {
     expect(_queuedChannelCount("thread-c")).toBe(0);
   });
 
+  it("keeps one active hold per room thread and leaves a new send waiting behind it", () => {
+    const head = queueChannelMessage("group-collide", "thread-collide", "steer me first");
+    const held = holdChannelQueue("group-collide", "thread-collide", head.id)!;
+    const late = queueChannelMessage("group-collide", "thread-collide", "wait behind the hold");
+
+    expect(holdChannelQueue("group-collide", "thread-collide", late.id)).toBeNull();
+    expect(heldChannelQueueItem("group-collide", "thread-collide", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(heldChannelQueueItem("group-collide", "thread-collide", late.id)).toBeNull();
+    expect(_queuedChannelCount("thread-collide")).toBe(1);
+    const run = vi.fn();
+    drainChannelMessages(() => false, run);
+    expect(run, "the late send must not drain ahead of the unresolved hold").not.toHaveBeenCalled();
+
+    restoreHeldChannelQueue(held);
+    expect(_queuedChannelCount("thread-collide")).toBe(2);
+    cancelChannelMessage("group-collide", head.id);
+    cancelChannelMessage("group-collide", late.id);
+  });
+
+  it("keeps refused words recoverable when writing pending fails, then restores them without steering again", () => {
+    const head = queueChannelMessage("group-recover", "thread-recover", "head");
+    const tail = queueChannelMessage("group-recover", "thread-recover", "tail");
+    const held = holdChannelQueue("group-recover", "thread-recover", head.id)!;
+    beginHeldChannelQueueSteer(held, [held.items[0]!]);
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => restoreHeldChannelQueue(held, { pending: true, head: [held.items[0]!] })).toThrow("disk full");
+    } finally {
+      settle.mockRestore();
+    }
+    expect(heldChannelQueueItem("group-recover", "thread-recover", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(_queuedChannelCount("thread-recover")).toBe(0);
+    const late = queueChannelMessage("group-recover", "thread-recover", "late");
+
+    retryHeldChannelQueueRestores();
+    expect(_queuedChannelCount("thread-recover")).toBe(3);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("pending");
+    expect(heldChannelQueueItem("group-recover", "thread-recover", head.id)).toBeNull();
+    cancelChannelMessage("group-recover", head.id);
+    cancelChannelMessage("group-recover", tail.id);
+    cancelChannelMessage("group-recover", late.id);
+  });
+
+  it("keeps the unsubmitted tail recoverable and retries retiring the accepted head when it fails", () => {
+    const head = queueChannelMessage("group-settle-fail", "thread-settle-fail", "accepted head");
+    const tail = queueChannelMessage("group-settle-fail", "thread-settle-fail", "unsubmitted tail", { sender: { name: "Priya" } });
+    const held = holdChannelQueue("group-settle-fail", "thread-settle-fail", head.id)!;
+    beginHeldChannelQueueSteer(held, [held.items[0]!]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => settleHeldChannelQueueHead(held, [held.items[0]!])).not.toThrow();
+      expect(heldChannelQueueItem("group-settle-fail", "thread-settle-fail", head.id)).toBeNull();
+      expect(_queuedChannelCount("thread-settle-fail")).toBe(1);
+      expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("dispatching");
+      expect(chatFollowups("channel").find((row) => row.id === tail.id)?.status).toBe("pending");
+      const run = vi.fn();
+      drainChannelMessages((_groupId, threadId) => threadId !== "thread-settle-fail", run);
+      expect(chatFollowups("channel").find((row) => row.id === head.id)).toBeUndefined();
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({
+        items: [expect.objectContaining({ id: tail.id, text: "unsubmitted tail" })],
+      }));
+    } finally {
+      settle.mockRestore();
+      warn.mockRestore();
+      cancelChannelMessage("group-settle-fail", tail.id);
+      retryHeldChannelQueueRestores();
+      journal.settleChatFollowups([head.id, tail.id], null);
+    }
+  });
+
+  it("retries retiring a settled head when no tail waited", () => {
+    const head = queueChannelMessage("group-head-only", "thread-head-only", "only line");
+    const held = holdChannelQueue("group-head-only", "thread-head-only", head.id)!;
+    beginHeldChannelQueueSteer(held, [held.items[0]!]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => settleHeldChannelQueueHead(held, [held.items[0]!])).not.toThrow();
+      expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("dispatching");
+      retryHeldChannelQueueRestores();
+      expect(chatFollowups("channel").find((row) => row.id === head.id)).toBeUndefined();
+    } finally {
+      settle.mockRestore();
+      warn.mockRestore();
+      retryHeldChannelQueueRestores();
+      journal.settleChatFollowups([head.id], null);
+    }
+  });
+
+  it("keeps a restored tail ahead, not pending, if head retirement and tail restore both fail", () => {
+    const head = queueChannelMessage("group-double-fail", "thread-double-fail", "head");
+    const tail = queueChannelMessage("group-double-fail", "thread-double-fail", "tail", { sender: { name: "Priya" } });
+    const held = holdChannelQueue("group-double-fail", "thread-double-fail", head.id)!;
+    const foreign = queueChannelMessage("group-foreign", "thread-double-fail", "belongs elsewhere");
+    beginHeldChannelQueueSteer(held, [held.items[0]!]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => settleHeldChannelQueueHead(held, [held.items[0]!])).toThrow("queued task belongs to another channel");
+      expect(held.recovery).toEqual({ pendingIds: null });
+      expect(heldChannelQueueItem("group-double-fail", "thread-double-fail", head.id)).toBeNull();
+      expect(heldChannelQueueItem("group-double-fail", "thread-double-fail", tail.id)).toMatchObject({ head: false });
+    } finally {
+      settle.mockRestore();
+      warn.mockRestore();
+      cancelChannelMessage("group-foreign", foreign.id);
+      retryHeldChannelQueueRestores();
+      cancelChannelMessage("group-double-fail", tail.id);
+      journal.settleChatFollowups([head.id, tail.id, foreign.id], null);
+    }
+  });
+
+  it("treats every line in the submitted prefix as pending, not only the first", () => {
+    const first = queueChannelMessage("group-prefix", "thread-prefix", "first submitted");
+    const second = queueChannelMessage("group-prefix", "thread-prefix", "second submitted");
+    const tail = queueChannelMessage("group-prefix", "thread-prefix", "waiting tail", { sender: { name: "Priya" } });
+    const held = holdChannelQueue("group-prefix", "thread-prefix", first.id)!;
+    try {
+      beginHeldChannelQueueSteer(held);
+      expect(heldChannelQueueItem("group-prefix", "thread-prefix", first.id)).toMatchObject({ head: true });
+      expect(heldChannelQueueItem("group-prefix", "thread-prefix", second.id)).toMatchObject({ head: true });
+      expect(heldChannelQueueItem("group-prefix", "thread-prefix", tail.id)).toMatchObject({ head: false });
+    } finally {
+      restoreHeldChannelQueue(held, { pending: true });
+      cancelChannelMessage("group-prefix", first.id);
+      cancelChannelMessage("group-prefix", second.id);
+      cancelChannelMessage("group-prefix", tail.id);
+    }
+  });
+
   it("refuses to lift the queue when the request names a later item, not the head", () => {
     const head = queueChannelMessage("group-f", "thread-f", "the head must stay");
     const later = queueChannelMessage("group-f", "thread-f", "named by the request");
@@ -219,6 +355,23 @@ describe("channel queue", () => {
     }));
     expect(run).toHaveBeenCalledTimes(1);
     expect(_queuedChannelCount("thread-f")).toBe(0);
+  });
+
+  it("tracks an in-flight hold, marks the head dispatching before the engine takes it, and restores it pending on refusal", () => {
+    const head = queueChannelMessage("group-inflight", "thread-inflight", "head");
+    const tail = queueChannelMessage("group-inflight", "thread-inflight", "tail", { sender: { name: "Priya" } });
+    const held = holdChannelQueue("group-inflight", "thread-inflight", head.id)!;
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", head.id)).toMatchObject({ head: true, item: { id: head.id } });
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", tail.id)).toMatchObject({ head: false, item: { id: tail.id } });
+    beginHeldChannelQueueSteer(held);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("dispatching");
+    restoreHeldChannelQueue(held, { pending: true });
+    expect(heldChannelQueueItem("group-inflight", "thread-inflight", head.id)).toBeNull();
+    expect(chatFollowups("channel").find((row) => row.id === head.id)?.status).toBe("pending");
+    restoreChannelMessages();
+    expect(_queuedChannelCount("thread-inflight")).toBe(2);
+    cancelChannelMessage("group-inflight", head.id);
+    cancelChannelMessage("group-inflight", tail.id);
   });
 
   it("restores a refused steer behind words that queued while the hold was open", () => {
@@ -317,5 +470,41 @@ describe("channel queue", () => {
     expect(_queuedChannelCount("thread-idle")).toBe(0);
 
     cancelChannelMessage("group-multi", item1.id);
+  });
+});
+
+describe("channel queue recovery", () => {
+  it("reports a refused steer whose words could not return to the live queue until a retry restores them", () => {
+    const head = queueChannelMessage("g-recovery", "thread-recovery", "head");
+    const held = holdChannelQueue("g-recovery", "thread-recovery", head.id)!;
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    try {
+      expect(() => restoreHeldChannelQueue(held, { pending: true })).toThrow("disk full");
+      expect(channelQueueRecoveryPending()).toBe(true);
+    } finally {
+      settle.mockRestore();
+    }
+    retryHeldChannelQueueRestores();
+    expect(channelQueueRecoveryPending()).toBe(false);
+    expect(_queuedChannelCount("thread-recovery")).toBe(1);
+    cancelChannelMessage("g-recovery", head.id);
+  });
+
+  it("reports a settled head whose journal row could not be retired until a retry retires it", () => {
+    const head = queueChannelMessage("g-retire", "thread-retire", "head");
+    const held = holdChannelQueue("g-retire", "thread-retire", head.id)!;
+    beginHeldChannelQueueSteer(held);
+    const settle = vi.spyOn(journal, "settleChatFollowups").mockImplementationOnce(() => { throw new Error("disk full"); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      settleHeldChannelQueueHead(held);
+      expect(channelQueueRecoveryPending()).toBe(true);
+    } finally {
+      settle.mockRestore();
+      warn.mockRestore();
+    }
+    retryHeldChannelQueueRestores();
+    expect(channelQueueRecoveryPending()).toBe(false);
+    expect(chatFollowups("channel").find((row) => row.id === head.id)).toBeUndefined();
   });
 });

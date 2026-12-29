@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BoxReport } from "../bot-box/box.ts";
 import { boxSummary } from "../cloud-health.ts";
 import { CLOUD_DIAGNOSE_PATH, type CloudDiagnose } from "../cloud-diagnose.ts";
+import { parseMoveWindow } from "../perf/move-damage.ts";
 import type { CloudClockGate, CloudClockReport } from "../cloud-clock.ts";
 import { CLOUD_HEALTH_PATH, CLOUD_PAIRING_PATH, createCloudPairing, createCloudRequestVerifier, readSignedBody } from "../cloud-home.ts";
 import { teamMemberEmail, type CloudTeam } from "../cloud-team.ts";
@@ -194,7 +195,10 @@ export function createCloudSignedRoutes(deps: {
       if (method !== "GET") { json(res, 405, { error: "method_not_allowed" }); return true; }
       const verdict = diagnoseReads.verify({ ...signed, method, target: `${path}${url.search}`, body: "" });
       if (!verdict.ok) { console.warn(`cloud diagnose read refused from ${source}: ${verdict.error}`); json(res, verdict.status, refusal(verdict.error)); return true; }
-      json(res, 200, await diagnose.read());
+      // The Admin's move window (move-damage.ts): bounded and in the past, else refused, so it never makes the walk longer.
+      const moveWindow = parseMoveWindow(url.searchParams.get("moveSince"), url.searchParams.get("moveUntil"), (deps.now ?? Date.now)());
+      if (moveWindow === "invalid") { json(res, 400, { error: "invalid_move_window" }); return true; }
+      json(res, 200, await diagnose.read(moveWindow));
       return true;
     }
     if (path === CLOUD_BOX_PATH) {

@@ -276,7 +276,7 @@ export function appUpdater() {
   return {
     state: () => (updaterCoordinator ? view() : null),
     check: () => updaterCoordinator?.check(true) ?? Promise.resolve(),
-    install: () => updaterCoordinator?.install(),
+    install: (holdUntil) => updaterCoordinator?.install(holdUntil),
     onState: (listener) => {
       stateListeners.add(listener);
       return () => stateListeners.delete(listener);
@@ -297,11 +297,16 @@ export function attachUpdaterWindow(mainWindow) {
   win = mainWindow;
 }
 
+// electron-builder 26 writes app-update.yml for every installer target, never for a `--dir` build.
+function releaseBuild() {
+  return app.isPackaged && existsSync(join(process.resourcesPath, "app-update.yml"));
+}
+
 /** `signals` (quietSignals): what tells a quiet moment; without them a downloaded update installs only on Restart or quit.
  * `given`: desktop-prefs.mjs's record, which keeps the automatic-updates switch. */
 export function startUpdater(signals = null, given = null) {
   prefs = given;
-  if (!app.isPackaged) {
+  if (!releaseBuild()) {
     updaterCoordinator = null;
     setState({ status: "idle" });
     return;

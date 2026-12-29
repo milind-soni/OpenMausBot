@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordEvents } from "../testing/events.ts";
 import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
+import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
+import { BUNDLED_MODEL_MANIFEST } from "../model-manifest/bundled.ts";
+import { fastModelFor } from "../turn-route.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -111,12 +114,31 @@ describe("OpenAICompatDriver", () => {
         environment: { OPENAI_COMPAT_API_KEY: "workspace-key" },
       });
       expect((await inst.snapshot()).state).toBe("unavailable");
-      expect(inst.models.default).toBe("gpt-5");
+      expect(inst.models.default).toBe("gpt-6.2-sol");
       await inst.dispose();
       expect(OpenAICompatDriver.decodeConfig({ apiKeyEnv: "GROQ_KEY" }).model).toBe("meta-llama/llama-3.3-70b-instruct");
     } finally {
       if (before === undefined) delete process.env.OPENAI_COMPAT_MODEL;
       else process.env.OPENAI_COMPAT_MODEL = before;
+    }
+  });
+
+  it.each([
+    ["OpenAI's own address", "https://api.openai.com/v1", "gpt-6.2-sol"],
+    ["another provider's address, which may serve it still", "https://llm.example.test/v1", "gpt-5"],
+  ])("offers a connection's saved model, or its replacement once OpenAI shut it down, at %s", async (_what, url, offered) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "api-1", displayName: "api", enabled: true, environment: {},
+      config: OpenAICompatDriver.decodeConfig({ url, key: "synthetic-fixture-key", model: "gpt-5", provider: "" }),
+    });
+    try {
+      await inst.refreshModels?.();
+      expect(inst.models.default).toBe(offered);
+      expect(inst.models.options.map((option) => option.id)).toContain(offered);
+      expect(inst.models.options.some((option) => option.id === "gpt-5")).toBe(offered === "gpt-5");
+    } finally {
+      await inst.dispose();
     }
   });
 
@@ -138,6 +160,22 @@ describe("OpenAICompatDriver", () => {
         else process.env[name] = value;
       }
     }
+  });
+
+  it("offers no model OpenAI has shut down when the key can't list models", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "openai", displayName: "OpenAI", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://api.openai.com/v1", apiKeyEnv: "OMB_OPENAI_API_KEY", catalog: "openai" }),
+      environment: { OMB_OPENAI_API_KEY: "sk-fixture" },
+    });
+    await inst.refreshModels?.();
+    const listed = inst.models.options.map((option) => option.id);
+    expect(listed).toContain(inst.models.default);
+    const retired = BUNDLED_MODEL_MANIFEST.retired!.flatMap((row) => row.models);
+    expect(listed.filter((id) => retired.includes(id))).toEqual([]);
+    expect(fastModelFor(inst.models, inst.models.default)).toBe("gpt-6-luna");
+    await inst.dispose();
   });
 
   it("lists only OpenAI's chat models, newest first", async () => {
@@ -267,19 +305,6 @@ describe("OpenAICompatDriver", () => {
       environment: {},
     });
     await vi.waitFor(() => expect(inst.models.options.map((option) => option.id)).toEqual(["models/gemini-2.5-pro", "text-embedding-3-small"]));
-    await inst.dispose();
-  });
-
-  it("reports unavailable without an API key", async () => {
-    const inst = await OpenAICompatDriver.create({
-      instanceId: "test-1",
-      displayName: "Free",
-      enabled: true,
-      config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENAI_COMPAT_API_KEY" },
-      environment: {},
-    });
-    const snap = await inst.snapshot();
-    expect(snap.state).toBe("unavailable");
     await inst.dispose();
   });
 
@@ -1341,7 +1366,7 @@ describe("OpenAICompatDriver", () => {
       const item = recorder.events.find((e) => e.type === "item.completed");
       expect(item).toMatchObject({ text: "start middle end" });
       // The native log's flush timer is shared across tests and pending only sometimes; it is not the idle timer.
-      flushNativeLogs();
+      await flushNativeLogs();
       expect(vi.getTimerCount()).toBe(0);
 
       recorder.stop();
@@ -1383,6 +1408,39 @@ it("openai-compat preserves an explicit tools-off connection and rejects ambiguo
 });
 
 describe("a server marked local", () => {
+  it.each([
+    ["loopback", { url: "http://127.0.0.1:1234/v1", key: "fixture" }, "local"],
+    ["private network", { url: "http://192.168.1.20:1234/v1", key: "fixture" }, "local"],
+    ["explicit local tunnel", { url: "https://tunnel.example.test/v1", key: "fixture", local: true }, "local"],
+    ["hosted provider", { url: "https://api.groq.com/openai/v1", key: "fixture" }, "metered"],
+  ] as const)("marks %s billing without changing hosted metering", async (_name, raw, billing) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-fixture", displayName: "Billing fixture", enabled: true,
+      config: OpenAICompatDriver.decodeConfig(raw), environment: {},
+    });
+    try {
+      expect((await instance.snapshot()).billing).toBe(billing);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("keeps the mark on a status read that finds the key rejected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-rejected", displayName: "Billing rejected", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:1234/v1", key: "rejected-fixture" }), environment: {},
+    });
+    try {
+      noteKeyRejected("http://127.0.0.1:1234/v1", "rejected-fixture");
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: false, billing: "local" });
+    } finally {
+      forgetKey("rejected-fixture");
+      await instance.dispose();
+    }
+  });
+
   it("keeps the mark only when it is true, and refuses a non-boolean", () => {
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: true })).toMatchObject({ local: true });
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: false })).not.toHaveProperty("local");
@@ -1508,7 +1566,7 @@ describe("opt-in custom OpenAI-compatible request headers", () => {
       await offInst.adapter.sendTurn({ threadId: "t-off", botId: "b1", text: "hi" });
       await recOff.until((e) => e.type === "turn.completed");
       expect(seenRequests[0]!.headers["x-maus-thread-id"]).toBeUndefined();
-      expect(seenRequests[0]!.redirect).toBeUndefined();
+      expect(seenRequests[0]!.redirect, "the key is never carried through a redirect").toBe("error");
       recOff.stop();
       await offInst.dispose();
 

@@ -373,7 +373,7 @@ describe("createHandedClose", () => {
       let close: ReturnType<typeof createHandedClose> | undefined;
       const waits = new WaitManager({
         file: join(dir, "waits.json"), now: () => Date.now(), probes: { stamp: async () => (report.there ? { size: 4, mtimeMs: 1 } : null) },
-        sourceAlive: () => true, botBusy: () => false, post, followUp: () => {}, showCard: () => "card-1", settleCard: () => {},
+        sourceAlive: () => true, botBusy: () => false, watchedThreadBusy: () => undefined, post, followUp: () => {}, showCard: () => "card-1", settleCard: () => {},
         ended: (wait) => close?.look(wait.botId),
       });
       close = w.start({ waitArmed: (botId, threadId) => waits.all().some((wait) => wait.botId === botId && wait.threadId === threadId) });
@@ -595,7 +595,7 @@ describe("createHandedClose with the real Store and Needs you", () => {
 
   it("leaves a standing work thread whose card the person has not answered in the sidebar when its work is done", async () => {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [] });
+    createPersonWaits({ store, notify: () => {}, cardsSince: () => new Map() });
     const lead = store.createBot({ name: "Lee" });
     const chief = store.createBot({ name: "Clive" });
     const { threadId } = store.createTask(lead.id, undefined, false, undefined, { botId: chief.id, name: chief.name, threadId: "chief-chat", kind: "work", at: 1 })!;

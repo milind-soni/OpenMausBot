@@ -307,6 +307,7 @@ class GeminiLiveSession implements FishAgentSession {
    * can trail that start, so they then end after a short pause instead of the long one. */
   private onHeardOnly(message: ServerMessage): void {
     const content = message.serverContent;
+    const unanswered = !this.answering && !content?.interrupted;
     if (content?.interrupted || content?.turnComplete) this.answering = false;
     const heard = content?.inputTranscription?.text;
     if (heard) {
@@ -317,6 +318,8 @@ class GeminiLiveSession implements FishAgentSession {
     }
     if ((content?.modelTurn?.parts?.length || content?.outputTranscription?.text) && !this.answering) {
       this.answering = true;
+      this.finishHeard();
+    } else if (content?.turnComplete && unanswered) {
       this.finishHeard();
     }
     if (message.goAway !== undefined) this.wentAway = true;

@@ -41,12 +41,13 @@ it("puts a red exclamation by the name when memory is past its limit", () => {
   expect(pill(bot("main"), null)).not.toContain("data-memory-limit");
 });
 
-it("is two buttons in one pill: the face on its own disc opens the bot panel, the name and an always-shown chevron open the menu", () => {
+it("is two buttons in one pill: the bare face opens the bot panel, the name and an always-shown chevron open the menu", () => {
   const markup = pill(bot("own", "Quarter numbers"), null);
   const face = markup.match(/<button[^>]*data-chathead-avatar[^>]*>/)![0];
   expect(face).toContain('aria-label="Open Rooms&#x27;s profile"');
   expect(face).toContain('aria-expanded="false"');
-  expect(classesOf(face)).toEqual(expect.arrayContaining(["rounded-full", "bg-ink/[0.06]", "focus-visible:outline-2", "motion-reduce:transition-none"]));
+  expect(classesOf(face)).toEqual(expect.arrayContaining(["rounded-full", "hover:opacity-80", "focus-visible:outline-2", "motion-reduce:transition-none"]));
+  expect(face, "no circle is drawn around the face").not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
   const trigger = markup.match(/<button[^>]*aria-haspopup="menu"[^>]*>/)![0];
   expect(trigger).toContain('aria-label="Show Rooms&#x27;s conversations, Quarter numbers"');
   expect(trigger).not.toContain("data-tour");
@@ -70,11 +71,11 @@ it("gives way on a narrow header in order: working first, then the conversation,
   expect(markup.indexOf("Quarter numbers")).toBeLessThan(markup.indexOf("· Working"));
 });
 
-it("stays in place while the bot panel is open: the face says it is pressed and points at the panel", () => {
+it("stays in place while the bot panel is open: the face is marked expanded, with no circle, and points at the panel", () => {
   const face = pill(bot("main"), null, undefined, true).match(/<button[^>]*data-chathead-avatar[^>]*>/)![0];
   expect(face).toContain('aria-expanded="true"');
   expect(face).toContain('aria-controls="bot-panel"');
-  expect(classesOf(face)).toContain("aria-expanded:bg-ink/[0.13]");
+  expect(face).not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
   expect(pill(bot("main"), null, undefined, true)).not.toContain("inert");
 });
 
@@ -86,7 +87,9 @@ it("is the same look as one button with no chevron in a forked conversation's pa
   expect(markup.match(/<button/g)).toHaveLength(1);
   const button = markup.match(/<button[^>]*data-chathead-pill[^>]*>/)![0];
   expect(button).toContain('aria-label="Open Rooms&#x27;s profile, Private · only you"');
-  expect(markup).toMatch(/<span data-chathead-avatar="true" class="[^"]*bg-ink\/\[0\.06\]/);
+  expect(button).toContain("group");
+  expect(markup).toContain("group-hover:opacity-80");
+  expect(markup.match(/<span data-chathead-avatar[^>]*>/)![0]).not.toMatch(/\bring(?:-|\b)|\bbg-(?!transparent)|shadow-/);
 });
 
 it("offers a rename pencil beside the pill only when it may rename", () => {

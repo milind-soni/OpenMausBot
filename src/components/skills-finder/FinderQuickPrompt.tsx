@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 
 export type QuickPromptKind =
   | { kind: "new-skill" }
@@ -76,6 +77,7 @@ export function FinderQuickPrompt({
               placeholder={placeholder}
               aria-label={title}
               onKeyDown={(e) => {
+                if (imeComposing(e.nativeEvent)) return;
                 if (e.key === "Enter" && !e.shiftKey && !value.includes("\n")) {
                   e.preventDefault();
                   if (!busy && value.trim()) onSubmit(value.trim());
@@ -91,6 +93,9 @@ export function FinderQuickPrompt({
               onChange={(e) => setValue(prompt.kind === "new-skill" ? e.target.value.toLowerCase().replace(/\s+/g, "-") : e.target.value)}
               placeholder={placeholder}
               aria-label={title}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && imeComposing(e.nativeEvent)) e.preventDefault();
+              }}
               className="h-9 w-full rounded-lg border border-hairline bg-inset px-3 font-mono text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
             />
           )}

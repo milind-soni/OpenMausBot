@@ -23,7 +23,7 @@ const signIn = (token: { access_token: string; refresh_token: string }) => {
   writeFileSync(join(root, ".kimi-code", "credentials", "kimi-code.json"), JSON.stringify(token));
 };
 // The same check Settings uses (KIMI_DEVICE_SIGN_IN.signedIn): a refused sign-in reads signed out there too.
-const signedIn = (env: Record<string, string | undefined>) => KIMI_DEVICE_SIGN_IN.signedIn?.(env) === true;
+const signedIn = (env: Record<string, string | undefined>) => KIMI_DEVICE_SIGN_IN.signedIn?.(env, "kimi") === true;
 
 describe("a Kimi turn whose sign-in no longer works", () => {
   it("says the sign-in expired for the prompt kimi-code refuses with auth_required, never for an MCP server's", () => {

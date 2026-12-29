@@ -69,8 +69,8 @@ public struct PointTarget: Equatable, Sendable {
     }
 }
 
-/// One hold let go: where, the trail if the pointer moved, and what accessibility found where it began and ended.
-/// Points are global display points.
+/// One hold let go, or one box dragged with the area keys: where, the trail if the pointer moved, the box, and what
+/// accessibility found where it began and ended (at the box's middle). Points are global display points.
 public struct PointCapture: Equatable, Sendable {
     public var id: Int
     public var point: CGPoint
@@ -84,7 +84,9 @@ public struct PointCapture: Equatable, Sendable {
     public var startElement: PointedElement?
     /** The app's icon as a PNG data URL, small, for the chat to show beside the person's line. */
     public var icon: String?
-    public init(id: Int, point: CGPoint, display: CGRect, path: [TrailRecorder.Sample], app: PointedApp?, windowTitle: String?, element: PointedElement?, startElement: PointedElement?, icon: String? = nil) {
+    /// The box dragged with the area keys; its picture is that box alone.
+    public var area: CGRect?
+    public init(id: Int, point: CGPoint, display: CGRect, path: [TrailRecorder.Sample], app: PointedApp?, windowTitle: String?, element: PointedElement?, startElement: PointedElement?, icon: String? = nil, area: CGRect? = nil) {
         self.id = id
         self.point = point
         self.display = display
@@ -94,7 +96,10 @@ public struct PointCapture: Equatable, Sendable {
         self.element = element
         self.startElement = startElement
         self.icon = icon
+        self.area = area
     }
+
+    public var what: String { area != nil ? "area" : path.isEmpty ? "spot" : "trail" }
 }
 
 /// The picture of a capture: a JPEG file the helper wrote, or why there is none.
@@ -119,6 +124,7 @@ public enum PointerEvent: Equatable, Sendable {
     case allow
     case log(String)
     case voice(VoiceEvent)
+    case recording(RecordingEvent)
 
     public var fields: [String: Any] {
         switch self {
@@ -130,10 +136,11 @@ public enum PointerEvent: Equatable, Sendable {
             return ["type": "hold", "point": Self.point(point)]
         case .capture(let capture):
             var fields: [String: Any] = [
-                "type": "capture", "id": capture.id, "what": capture.path.isEmpty ? "spot" : "trail",
+                "type": "capture", "id": capture.id, "what": capture.what,
                 "point": Self.point(capture.point), "display": Self.rect(capture.display),
             ]
             if !capture.path.isEmpty { fields["path"] = capture.path.map { [Self.whole($0.point.x), Self.whole($0.point.y), $0.ms] } }
+            if let area = capture.area { fields["area"] = Self.rect(area) }
             if let app = capture.app {
                 var described: [String: Any] = ["name": app.name, "pid": Int(app.pid)]
                 if let bundleId = app.bundleId { described["bundleId"] = bundleId }
@@ -168,6 +175,8 @@ public enum PointerEvent: Equatable, Sendable {
         case .log(let message):
             return ["type": "log", "message": message]
         case .voice(let event):
+            return event.fields
+        case .recording(let event):
             return event.fields
         }
     }
@@ -247,7 +256,13 @@ public enum PointerCommand: Equatable, Sendable {
     case exclude(windows: [UInt32])
     /// Development builds started with `--dev-simulated` only: a hold made over stdin instead of the keys.
     case devHold(DevHoldPhase, CGPoint)
+    /// Development builds started with `--dev-simulated` only: a box dragged with the area keys, over stdin.
+    case devArea(CGRect)
+    /// The app's menu asked to point at something: the crosshair shows without the keys, until a click, a box, a key
+    /// or a while with nothing.
+    case pointAt
     case voice(VoiceCommand)
+    case record(RecordCommand)
 
     public static func parse(_ line: String) -> PointerCommand? {
         guard let data = line.data(using: .utf8),
@@ -271,6 +286,8 @@ public enum PointerCommand: Equatable, Sendable {
             return .pictures(directory: directory)
         case "ask-screen-access":
             return .askScreenAccess
+        case "point-at":
+            return .pointAt
         case "exclude":
             guard let list = object["windows"] as? [NSNumber], list.count <= 16 else { return nil }
             let windows = list.compactMap { number -> UInt32? in
@@ -283,7 +300,12 @@ public enum PointerCommand: Equatable, Sendable {
                   let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
                   x.isFinite, y.isFinite else { return nil }
             return .devHold(phase, CGPoint(x: x, y: y))
+        case "dev-area":
+            let values = ["x", "y", "width", "height"].compactMap { (object[$0] as? NSNumber)?.doubleValue }
+            guard values.count == 4, values.allSatisfy(\.isFinite), values[2] > 0, values[3] > 0 else { return nil }
+            return .devArea(CGRect(x: values[0], y: values[1], width: values[2], height: values[3]))
         default:
+            if let record = RecordCommand.parse(type, object) { return .record(record) }
             return VoiceCommand.parse(type, object).map { .voice($0) }
         }
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { browserEngineConfigSchema, browserPaneWanted, cloudDisplayWanted } from "./config.ts";
+import { botBrowser, browserEngineConfigSchema, browserPaneWanted, cloudDisplayWanted } from "./config.ts";
 
 describe("browser engine proxy configuration", () => {
   it("accepts an unauthenticated SOCKS5 endpoint", () => {
@@ -12,6 +12,16 @@ describe("browser engine proxy configuration", () => {
     for (const proxy of ["http://127.0.0.1:8080", "socks5://user:pass@proxy.example:1080", "socks5://proxy.example:0", "socks5://proxy.example:65536", "socks5://..example:1080", "socks5://[:::]:1080"]) {
       expect(browserEngineConfigSchema.safeParse({ egress: { proxy } }).success, proxy).toBe(false);
     }
+  });
+});
+
+describe("the browser bots use", () => {
+  it("is what Settings says, else what the image was built with", () => {
+    expect(botBrowser({}, {})).toBe("auto");
+    expect(botBrowser({}, { OMB_BOT_BROWSER: "brave" })).toBe("brave");
+    expect(botBrowser({}, { OMB_BOT_BROWSER: "firefox" })).toBe("auto");
+    expect(botBrowser({ browserEngine: { browser: "auto" } }, { OMB_BOT_BROWSER: "brave" })).toBe("auto");
+    expect(botBrowser({ browserEngine: { browser: "brave" } }, {})).toBe("brave");
   });
 });
 

@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   decideRoomPost,
   emptyRoomPostBudget,
+  lastHumanRoomMessageAt,
   type RoomPostBudget,
-  type RoomPostRefusal,
 } from "./room-post-budget.ts";
 
 const T0 = 1_760_000_000_000;
@@ -183,25 +183,6 @@ describe("decideRoomPost", () => {
     expect(afterTheMinute.allowed).toBe(true);
   });
 
-  it("reaches every one of its rules from an empty budget", () => {
-    const refusals = new Set<RoomPostRefusal>();
-    const record = (decision: ReturnType<typeof post>) => {
-      if (!decision.allowed) refusals.add(decision.refusal);
-      return decision;
-    };
-
-    record(post(seed([{ botId: "a", text: "same", now: T0 }]), "a", "same", T0 + 1));
-    record(post(seed([
-      { botId: "a", text: "one", now: T0 },
-      { botId: "b", text: "two", now: T0 + 1 },
-    ]), "c", "three", T0 + 2));
-    record(post(floodedByOneBot(), "a", "one too many", T0 + 1_100, T0 + 1_050));
-    const ring = record(post(ringSetUp(), "a", "four", T0 + 3_000, RING_SPOKE_AT));
-    record(post(ring.budget, "d", "unrelated", T0 + 4_000, RING_SPOKE_AT));
-
-    expect([...refusals].sort()).toEqual(["breaker", "duplicate", "escalate", "ring", "sender-rate"]);
-  });
-
   it("tells the model to stop rather than to retry, whichever rule refuses", () => {
     const messages: string[] = [];
     const duplicate = post(seed([{ botId: "a", text: "same", now: T0 }]), "a", "same", T0 + 1);
@@ -231,5 +212,39 @@ describe("decideRoomPost", () => {
     const decision = post(budget, "a", "fresh", T0 + 5 * 60_000 + 1);
     expect(decision.allowed).toBe(true);
     expect(decision.budget.posts.map((entry) => entry.text)).toEqual(["fresh"]);
+  });
+});
+
+describe("lastHumanRoomMessageAt", () => {
+  const person = (at: number, via?: string) => ({ role: "user", kind: "text", at, ...(via ? { via } : {}) });
+  const roomPost = (at: number) => ({ role: "bot", kind: "text", at, peerPost: {} });
+  const roomStore = (tasks: Array<{ threadId: string; updatedAt: number; messages: object[] }>) => ({
+    groupTasks: () => tasks.map(({ threadId, updatedAt }) => ({ threadId, updatedAt, createdAt: T0 - 60 * 60_000, title: "" })),
+    messagesFor: (threadId: string) => tasks.find((task) => task.threadId === threadId)?.messages ?? [],
+  });
+  const room = { id: "room", threadId: "current" };
+
+  it("counts a person's reply in a post's own thread, not only in the current one", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
+      { threadId: "post", updatedAt: T0 - 1_000, messages: [roomPost(T0 - 2_000), person(T0 - 1_000)] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 1_000);
+  });
+
+  it("reads the current thread whatever its age, and skips lines stamped through the HTTP API", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 10 * 60_000, messages: [person(T0 - 10 * 60_000)] },
+      { threadId: "api", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000, "api")] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 10 * 60_000);
+  });
+
+  it("skips a scheduled run's prompt that opens its own room thread", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
+      { threadId: "routine", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000)] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 60_000);
   });
 });

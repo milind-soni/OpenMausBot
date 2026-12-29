@@ -3,8 +3,7 @@ import { inboxWhy } from "./inbox-words.ts";
 // The proactive inbox on the helper models: Clairic reads each new email (sender, the ask, any deadline or amount, whether
 // it waits on a reply, what kind of mail it is), and Clef decides important, needs a reply, or skip, hearing the senders
 // the person recently dismissed. Neither model can act, so this works whatever engine the Chief uses. Email text reaches
-// them only as cleaned data. One failed decision fails the batch, which then waits for the next check: no email is
-// dropped half-sorted.
+// them only as cleaned data.
 import type { AppConfig } from "../config.ts";
 import type { EmailHeader } from "../connected-reads.ts";
 import { deciderReady, type Decider } from "../decider/index.ts";
@@ -18,6 +17,7 @@ const EXTRACT_TIMEOUT_MS = 6_000;
 const AT_ONCE = 4;
 
 export interface InboxPick { id: string; why: string; whyText?: ServerText; needsReply: boolean }
+export interface InboxSorting { picks: InboxPick[]; unsorted: string[] }
 
 export interface InboxTriageDeps {
   decider: Pick<Decider, "choose">;
@@ -47,8 +47,9 @@ export function createInboxTriage(deps: InboxTriageDeps) {
   return {
     /** Decisions are on and their inbox job too: the helper models sort the mail, not an AI turn. */
     ready: (): boolean => deciderReady(deps.config(), "inboxTriage"),
-    /** The picks among `emails`, most likely first; null when any decision failed, so the batch waits. */
-    async triage(emails: readonly EmailHeader[], dismissedFrom: readonly string[]): Promise<InboxPick[] | null> {
+    /** The picks among the emails it could sort, most likely first, and the ids of the emails whose decision failed;
+     * null when no decision succeeded. */
+    async triage(emails: readonly EmailHeader[], dismissedFrom: readonly string[]): Promise<InboxSorting | null> {
       const reads = extractorReady(deps.config());
       const judged = await inBatches(emails, AT_ONCE, async (email) => {
         const read = reads ? await deps.extractor.extract("inboxTriage", INBOX_FIELDS, { text: inboxText(email) }, { timeoutMs: EXTRACT_TIMEOUT_MS }) : null;
@@ -59,12 +60,14 @@ export function createInboxTriage(deps: InboxTriageDeps) {
         if (!decided.ok && decided.reason === "too_large") return { email, details, verdict: "skip" as const, keep: 0 };
         return decided.ok ? { email, details, verdict: decided.answers.choice, keep: 1 - (decided.answers.probabilities.skip ?? 0) } : null;
       });
-      if (judged.some((one) => one === null)) return null;
-      return judged
+      const unsorted = emails.filter((_, index) => judged[index] === null).map((email) => email.id);
+      if (unsorted.length === emails.length) return null;
+      const picks = judged
         .flatMap((one) => (one && one.verdict !== "skip" ? [one] : []))
         .sort((a, b) => b.keep - a.keep)
         .slice(0, PICKS_PER_TRIAGE)
         .map((one) => ({ id: one.email.id, ...inboxWhy(one.details), needsReply: one.verdict === "reply" }));
+      return { picks, unsorted };
     },
   };
 }

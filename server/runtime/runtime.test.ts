@@ -273,6 +273,25 @@ describe("Runtime: one tree, one lane", () => {
     expect(w.store.get(held.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
   });
 
+  it("holds a resume past both watchdogs while its place is away", async () => {
+    const w = world(undefined, { queueMs: 1_000, stallMs: 1_000 });
+    const root = w.runtime.begin(beginReq());
+    ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.end(root.id, { ok: true, text: "delegated" });
+    w.runtime.tick(); await flush();
+    w.runner.canStartAnswer = false;
+    w.runner.away = () => true;
+    w.runtime.tick();
+    w.clock.advance(2_000);
+    w.runtime.tick();
+    expect(w.store.get(root.id)?.status).toBe("resume");
+    w.clock.advance(2_000);
+    w.runner.away = () => false;
+    w.runner.canStartAnswer = true;
+    w.runtime.tick(); await flush();
+    expect(w.store.get(root.id)?.status).toBe("completed");
+  });
+
   it("expires a queue entry that never started and a question nobody answered, never as completed", async () => {
     const w = world(undefined, { queueMs: 1_000, inputWaitMs: 5_000 });
     const root = w.runtime.begin(beginReq());
@@ -475,6 +494,7 @@ describe("Runtime: one tree, one lane", () => {
     const rerun = second.runner.runs.find(r => r.a.id === solo.id)!;
     expect(rerun.input.resumed).toBe(true);
     expect(rerun.input.restartNote).toMatch(/restarted while your previous turn/);
+    expect(rerun.input.restartNote).toMatch(/A restart alone is not a blocker\. If a command of that turn may itself have caused the restart, .*don't run it the same way again\.\n$/);
     await flush();
     expect(store.get(solo.id)?.status).toBe("completed");
     expect(store.get(solo.id)?.restart).toBeUndefined();
@@ -483,6 +503,7 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const leadResume = second.runner.runs.find(r => r.a.id === lead.id)!;
     expect(leadResume.input.restartNote).toMatch(/restarted before your previous turn here finished/);
+    expect(leadResume.input.restartNote).toContain("If a command of that turn may itself have caused the restart");
     expect(leadResume.input.settled?.map(s => s.id)).toEqual([helper.id]);
     await flush();
     second.runtime.answer(asker.id, "eu");
@@ -813,6 +834,67 @@ describe("access rechecked while work runs", () => {
     invariants(w);
   });
 
+  it("records on each settled child the verdict its requester's resume received, also when a route closes after the child finished", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const kept = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    const closed = ok(w.runtime.enqueue(toBot("tester", root.id)));
+    w.runtime.tick();
+    await flush();
+    expect([w.store.get(kept.id)?.status, w.store.get(closed.id)?.status]).toEqual(["completed", "completed"]);
+    expect(w.store.get(closed.id)?.delivered).toBeUndefined();
+    w.runner.validate = a => a.id === closed.id ? "The recipient is not an allowed peer of the sender" : undefined;
+    w.runtime.end(root.id, { ok: true, text: "handed out" });
+    w.clock.advance(1_000);
+    const changesBefore = w.runner.changes.length;
+    w.runtime.tick();
+    const resume = w.runner.runs.find(r => r.a.id === root.id && r.input.resumed);
+    const verdicts = [[kept.id, { at: w.clock.t }], [closed.id, { at: w.clock.t, withheld: "The recipient is not an allowed peer of the sender" }]];
+    expect(resume?.input.settled?.map(s => [s.id, s.delivered])).toEqual(verdicts);
+    expect([kept.id, closed.id].map(id => [id, w.store.get(id)?.delivered])).toEqual(verdicts);
+    const changed = w.runner.changes.slice(changesBefore).flat();
+    expect([kept.id, closed.id].map(id => [id, changed.findLast(row => row.id === id)?.delivered])).toEqual(verdicts);
+    invariants(w);
+  });
+
+  it("records no verdict for settled children an answered turn carries, since only a resume reports them", async () => {
+    const w = world();
+    let helperId = "";
+    w.runner.script = a => {
+      if (a.assignee.botId !== "lead" || a.executions > 1) return undefined;
+      helperId = ok(w.runtime.enqueue({ ...toBot("helper", a.id), requester: { kind: "bot_turn", botId: "lead", threadId: "lead-work" } })).id;
+      return { kind: "needs_input", question: "Prod or staging?" };
+    };
+    const root = w.runtime.begin(beginReq());
+    const lead = ok(w.runtime.enqueue(toBot("lead", root.id)));
+    w.runtime.tick(); await flush();
+    w.runtime.tick(); await flush();
+    expect(w.store.get(helperId)?.status).toBe("completed");
+    expect(w.runtime.answer(lead.id, "Staging")).toBe(true);
+    w.runtime.tick();
+    const turn = w.runner.runs.find(r => r.a.id === lead.id && r.input.answer === "Staging")!;
+    expect(turn.input.turn).toBe("answered");
+    expect(turn.input.settled?.map(s => s.id)).toEqual([helperId]);
+    expect(w.store.get(helperId)?.delivered).toBeUndefined();
+    await flush();
+    invariants(w);
+  });
+
+  it("starts nothing and records no verdict when the access check throws while a resume is composed", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    await flush();
+    w.runner.validate = a => { if (a.id === child.id) throw new Error("host unavailable"); return undefined; };
+    w.runtime.end(root.id, { ok: true, text: "handed out" });
+    w.runtime.tick();
+    expect(w.runner.runs.some(r => r.a.id === root.id && r.input.resumed)).toBe(false);
+    expect(w.store.get(root.id)?.status).not.toBe("running");
+    expect(w.store.get(child.id)?.delivered).toBeUndefined();
+    expect(w.logs.some(line => line.includes("could not compose the turn"))).toBe(true);
+  });
+
   it("drops a reply that lands after the route closed, before any tick could notice", async () => {
     const w = world(() => "hold");
     const root = w.runtime.begin(beginReq());
@@ -914,6 +996,62 @@ describe("Runtime: what the host relies on for the new modes and openers", () =>
     expect(w.store.inbox({ threadId: "chief-chat" }).map(i => i.assignmentId)).toEqual([work.id]);
     expect(w.store.events(notice.id).some(e => e.kind === "woken")).toBe(false);
     invariants(w);
+  });
+
+  it.each([
+    { queueMs: 1_000, stallMs: 10_000, outcome: "expired" },
+    { queueMs: 10_000, stallMs: 1_000, outcome: "stalled" },
+  ])("a blocked notice resume is $outcome after its own window, even with a busy sibling", async ({ queueMs, stallMs, outcome }) => {
+    const w = world(() => "hold", { queueMs, stallMs });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    const sibling = ok(w.runtime.enqueue(toBot("sales", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    w.clock.advance(2_000);
+    w.runtime.progress(sibling.id);
+    await w.runner.release(child.id, { kind: "completed", text: "passed" });
+    w.runner.canStartAnswer = false;
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(999);
+    w.runtime.progress(sibling.id);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)).toMatchObject({ status: "failed", outcome });
+    if (outcome === "expired") expect(w.store.get(notice.id)?.outcomeDetail).toBe("not resumed");
+    expect(w.store.get(sibling.id)?.status).toBe("running");
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    invariants(w);
+  });
+
+  it("a notice whose teammate is still working is not stalled after its requester finished", async () => {
+    const w = world(() => "hold", { stallMs: 30_000 });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    for (let i = 0; i < 3; i++) {
+      w.clock.advance(20_000);
+      w.runtime.progress(child.id);
+      w.runtime.tick();
+    }
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    expect(w.store.get(child.id)?.status).toBe("running");
   });
 
   it("an external poll root whose only children are notices completes at end()", async () => {
@@ -1193,6 +1331,22 @@ describe("Runtime: a root's later executions (every turn a root)", () => {
 });
 
 describe("Runtime: a cut turn that already acted outward (contract §5)", () => {
+  it("blocks an interrupted assignment when prior actions cannot be verified", () => {
+    const store = openRuntimeStore(":memory:");
+    const first = world(() => "hold", {}, store);
+    const root = first.runtime.begin(beginReq());
+    const child = ok(first.runtime.enqueue(toBot("sender", root.id)));
+    first.runtime.tick();
+    first.runtime.end(root.id, { ok: true, text: "assigned" });
+    first.runtime.close();
+    const second = world(undefined, {}, store, { outward: () => { throw new Error("locked"); } });
+    expect(store.get(child.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0,
+      outcomeDetail: expect.stringContaining("could not verify") });
+    second.runtime.tick();
+    expect(store.get(child.id)?.executions).toBe(1);
+    second.runtime.close();
+  });
+
   it("open() asks the host once per cut node, ends one that acted outward failed(interrupted) with what it did, and the requester's note names it", async () => {
     const store = openRuntimeStore(":memory:");
     const first = world(() => "hold", {}, store);
@@ -1202,13 +1356,14 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
     first.runtime.tick();
     expect(first.runner.runs).toHaveLength(2);
     first.runtime.end(root.id, { ok: true, text: "handed out" });
+    store.update({ ...store.get(sender.id)!, pendingAmendments: ["Use the updated source"] });
     first.runtime.close();
 
     const asked: string[] = [];
     const second = world(undefined, {}, store, { outward: a => { asked.push(a.assignee.botId); return a.assignee.botId === "sender" ? ["GMAIL_SEND_EMAIL"] : []; } });
     expect(asked.sort()).toEqual(["quiet", "sender"]);
     expect(store.get(sender.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0, executions: 1,
-      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice.` });
+      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice. The assignment ended before it applied a saved amendment.` });
     expect(store.get(sender.id)?.restart).toBeUndefined();
     expect(store.events(sender.id).map(e => e.kind)).toEqual(["enqueued", "admitted", "started", "restart_reconciled", "settled", "reported", "woken"]);
     expect(store.events(sender.id).find(e => e.kind === "restart_reconciled")?.detail).toBe("failed: outward action done");
@@ -1533,7 +1688,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
     w.runtime.tick(); await flush();
     expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "CSV" });
-    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('No answer was received (at this level the person is not asked): go on with your default, "CSV", and say in one plain line what you chose.');
     expect(w.store.get(builder.id)).toMatchObject({ status: "completed" });
     expect(w.store.get(builder.id)?.answeredBy).toBeUndefined();
     w.runtime.tick(); await flush();
@@ -1748,6 +1903,29 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
   });
 });
 
+describe("Runtime: unapplied amendments", () => {
+  it.each(["stall", "validation refusal"] as const)("reports unsent saved amendments after %s", async failure => {
+    const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    w.store.update({ ...w.store.get(child.id)!, pendingAmendments: ["Use the updated source"] });
+    if (failure === "stall") {
+      w.clock.advance(2_000);
+      w.runtime.tick();
+    } else {
+      w.runner.validate = a => a.id === child.id ? "Route closed" : undefined;
+      await w.runner.release(child.id, { kind: "completed", text: "Previous work" });
+    }
+    const reported = w.runner.reports.find(r => r.a.id === child.id)?.a;
+    expect(reported).toMatchObject({ status: "failed", outcome: failure === "stall" ? "stalled" : "refused" });
+    expect(reported?.result).toContain("before it applied a saved amendment");
+    expect(reported?.outcomeDetail).toContain("before it applied a saved amendment");
+    expect(w.store.get(child.id)?.pendingAmendments).toBeUndefined();
+    invariants(w);
+  });
+});
+
 describe("Runtime: a settlement the store refused is retried, not lost", () => {
   it("keeps a completed result whose settle threw, settles it on the next tick, and never expires the tree meanwhile", async () => {
     const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
@@ -1796,7 +1974,7 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     expect(checkInvariants(w.store, w.runner.live())).toEqual([]);
   });
 
-  it("retries a refused end() the same way", async () => {
+  it.each([false, true])("retries a refused end() with interruption fallback %s", async (fallback) => {
     const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
     const root = w.runtime.begin(beginReq());
     w.runtime.tick();
@@ -1808,8 +1986,32 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     };
     w.runtime.end(root.id, { ok: true, text: "Handed off" });
     expect(w.store.get(root.id)?.status).toBe("running");
-    w.runtime.tick();
+    if (fallback) {
+      w.runtime.end(root.id, { ok: false, text: "The coordinated turn was interrupted" });
+      w.runtime.close();
+      const reopened = world(undefined, {}, w.store);
+      reopened.runtime.tick();
+      expect(reopened.runner.runs).toHaveLength(0);
+    } else w.runtime.tick();
     expect(w.store.get(root.id)).toMatchObject({ status: "completed", outcome: "done", result: "Handed off" });
+  });
+
+  it("keeps the original results when duplicate ends arrive during a store outage", () => {
+    const w = world(() => "hold");
+    const root = w.runtime.begin(beginReq());
+    const other = w.runtime.begin(beginReq({ assignee: { botId: "other", destination: { kind: "standing_thread", threadId: "other-chat" } } }));
+    const store = w.store as { transaction: (fn: () => unknown) => unknown };
+    const real = store.transaction.bind(store);
+    store.transaction = () => { throw new Error("disk full"); };
+    w.runtime.end(root.id, { ok: true, text: "First" });
+    w.runtime.end(other.id, { ok: true, text: "Other" });
+    for (let i = 0; i < 6; i++) w.runtime.end(root.id, { ok: false, text: "Interrupted" });
+    store.transaction = real;
+    w.runtime.end(root.id, { ok: false, text: "Interrupted" });
+    expect(w.store.get(root.id)).toMatchObject({ status: "completed", result: "First" });
+    expect(w.store.get(other.id)?.status).toBe("running");
+    w.runtime.tick();
+    expect(w.store.get(other.id)).toMatchObject({ status: "completed", result: "Other" });
   });
 
   it("gives up a settlement the store keeps refusing after a few ticks, so the tree's own expiry ends it", async () => {
@@ -1833,5 +2035,25 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     expect(w.store.events(root.id).some(e => e.kind === "stalled")).toBe(true);
     expect(w.store.get(child.id)?.status).not.toBe("running");
     expect(w.store.get(child.id)?.result).not.toBe("all done");
+  });
+});
+
+describe("Runtime: the queue window", () => {
+  it("expires a queue entry that never started after two hours", () => {
+    const w = world();
+    w.runner.canStartAnswer = false;
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+
+    w.clock.advance(2 * 60 * 60_000 - 1);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "queued" });
+
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
+    expect(w.store.get(child.id)?.executions).toBe(0);
+    invariants(w);
   });
 });

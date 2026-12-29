@@ -203,6 +203,18 @@ describe("a flipped folder that cannot safely load stops, with the reason that f
     expect(stopOf(() => registry(dir).loadBots()).reason, "a missing file never reads as no bots while their rows exist").toBe("records_unreadable");
   });
 
+  it("a record with an empty id, or a room with no memberIds, stops the start and the file is left as it is", () => {
+    for (const room of [{ id: "", name: "No id", memberIds: ["b1"] }, { id: "g", name: "No members" }, { id: "g", name: "Bad members", memberIds: "b1" }]) {
+      const dir = makeDir();
+      seedFlipped(dir, { groups: [{ id: "room", name: "Room", threadId: "r1", memberIds: ["b1"], tasks: [{ threadId: "r1", title: "Room thread" }] }] });
+      const text = JSON.stringify([JSON.parse(readFileSync(join(dir, "groups.json"), "utf8"))[0], room]);
+      writeFileSync(join(dir, "groups.json"), text);
+      expect(stopOf(() => registry(dir).loadGroups()).reason, JSON.stringify(room)).toBe("records_unreadable");
+      expect(readFileSync(join(dir, "groups.json"), "utf8"), "nothing was written over it").toBe(text);
+      for (const one of open.splice(0)) one.close();
+    }
+  });
+
   it("a record whose threadsIn is null or an empty object is not a flipped record", () => {
     for (const threadsIn of [null, {}, "yes"]) {
       const dir = makeDir();

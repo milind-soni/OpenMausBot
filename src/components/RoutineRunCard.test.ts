@@ -161,3 +161,63 @@ describe("RoutineRunCard", () => {
     expect(hasRoutineExecutionTask(undefined, "execution-thread")).toBe(false);
   });
 });
+
+const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+describe("RoutineRunCard shortened detail", () => {
+  it("keeps an emoji whole when a long summary is cut at 280 characters", () => {
+    const summary = `${"w".repeat(277)} ${"\u{1F600}"} ${"tail words ".repeat(10)}`;
+    const markup = renderToStaticMarkup(createElement(RoutineRunCard, {
+      message: message("completed", { summary }),
+    }));
+
+    expect(loneSurrogate.test(markup)).toBe(false);
+    expect(markup).toContain(`${"w".repeat(277)}…`);
+  });
+
+  it("keeps a joined emoji whole when the cut lands inside it", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const summary = `${"w".repeat(276)} ${family} ${"tail words ".repeat(10)}`;
+    const markup = renderToStaticMarkup(createElement(RoutineRunCard, {
+      message: message("completed", { summary }),
+    }));
+
+    const detail = /<p class="mt-1\.5[^"]*">([^<]*)<\/p>/.exec(markup)?.[1] ?? "";
+    expect(detail).not.toBe("");
+    expect(detail).not.toContain("\u{1F468}");
+    expect(detail).toBe(`${"w".repeat(276)}…`);
+  });
+
+  it("keeps a decomposed accent with its letter when a long error is cut", () => {
+    const error = `${"e".repeat(278)}e\u0301 ${"trace ".repeat(10)}`;
+    const markup = renderToStaticMarkup(createElement(RoutineRunCard, {
+      message: message("failed", { error }),
+    }));
+
+    expect(markup).not.toContain(`${"e".repeat(278)}e…`);
+    expect(markup).toContain(`${"e".repeat(278)}…`);
+  });
+
+  it("keeps an emoji whole in the text fallback of an incomplete payload", () => {
+    const legacy: Message = {
+      id: "legacy-run",
+      role: "bot",
+      kind: "routine.run",
+      at: 1,
+      text: `${"w".repeat(277)} ${"\u{1F600}"} ${"tail words ".repeat(10)}`,
+    };
+    const markup = renderToStaticMarkup(createElement(RoutineRunCard, { message: legacy }));
+
+    expect(loneSurrogate.test(markup)).toBe(false);
+  });
+
+  it("shortens long plain-text details exactly as before", () => {
+    const summary = `${"word ".repeat(80)}end`;
+    const markup = renderToStaticMarkup(createElement(RoutineRunCard, {
+      message: message("completed", { summary }),
+    }));
+    const clean = summary.replace(/\s+/g, " ").trim();
+
+    expect(markup).toContain(`${clean.slice(0, 279).trimEnd()}…`);
+  });
+});

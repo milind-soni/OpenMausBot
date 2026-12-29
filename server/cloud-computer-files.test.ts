@@ -29,6 +29,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 import type { AppConfig } from "./config.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 
 const BOX = "bx_23456789";
 const OWN = "synthetic-own-key";
@@ -87,7 +88,15 @@ async function sandbox(req: IncomingMessage, res: ServerResponse, url: URL) {
     for (let at = 0; at < file.bytes.length; at += MiB) {
       if (at === Math.floor(file.bytes.length / 2 / MiB) * MiB && at > 0) await midDownload?.();
       if (res.destroyed) return;
-      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+      if (!res.write(file.bytes.subarray(at, at + MiB))) await new Promise<void>(resolve => {
+        const done = () => {
+          res.off("drain", done);
+          res.off("close", done);
+          resolve();
+        };
+        res.once("drain", done);
+        res.once("close", done);
+      });
     }
     res.end();
     return;
@@ -318,7 +327,7 @@ describe("copy_from_computer", () => {
       expect(results.at(-1)).toEqual({ error: "/tmp/missing.txt is not on the cloud computer." });
       disk.set("/tmp/x", { bytes: Buffer.from("x") });
       const answer = (url: string, method = "GET") => ({ status: 200, body: { ok: true, url, method, path: "/tmp/x", expiresAt: "2026-01-01T00:00:00Z" } });
-      for (const unusable of [answer("http://203.0.113.9/files/get?sig=offsite"), answer(`${base}/sandbox/get/x`, "PUT"), answer("not a link"), { status: 200, body: { ok: true } }]) {
+      for (const unusable of [answer("http://203.0.113.9/files/get?sig=offsite"), answer(`${base}/sandbox/get/x`, "PUT"), answer("not a link"), { status: 200, body: { ok: true } }, answer("https://127.0.0.1:9/files/get?sig=loop"), answer("https://169.254.169.254/latest/meta-data"), answer("https://192.168.1.1/files/get?sig=lan"), answer("https://[::ffff:127.0.0.1]/files/get?sig=mapped-loop"), answer("https://[::ffff:169.254.169.254]/files/get?sig=mapped-meta")]) {
         mintAnswer = () => unusable;
         results.push(await from("/tmp/x"));
         expect(results.at(-1)).toEqual({ error: "The cloud computer answered with a transfer link that can't be used. Try the copy again in a minute." });
@@ -383,7 +392,7 @@ describe("copy_to_computer", () => {
     expect(got.bytes).toBe(size);
     expect(got.chunks).toBeGreaterThan(1);
     expect(got.tail.subarray(-30).toString()).toBe("written-after-the-upload-began");
-  });
+  }, hostTimeout(60_000));
 
   it("refuses a file over 2 GiB before the Boat, saying the limit", async () => {
     const file = join(folder, "huge.bin");

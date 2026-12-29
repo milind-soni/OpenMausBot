@@ -1,0 +1,33 @@
+# The Xcode project is generated from this file and committed, because CI has Xcode but not XcodeGen.
+# After a change here: `xcodegen generate` in this folder.
+name: MausWidgets
+options:
+  deploymentTarget: { macOS: "14.0" }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Built ad-hoc; scripts/after-sign-widgets.mjs signs the shipped copies with the app's own identity.
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  PinnedWidget:
+    type: app-extension
+    platform: macOS
+    sources: [Shared, Widget]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: OpenMausBot
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.openmausbot.app.widgets } }
+  widget-sync:
+    type: tool
+    platform: macOS
+    sources: [Shared/Model.swift, Sync]
+  widget-preview:
+    type: tool
+    platform: macOS
+    sources: [Shared, Preview]

@@ -25,4 +25,14 @@ describe("the places bots cite", () => {
     expect(place("this-week")?.path).toBe("Settings → Plan & billing → This week");
     expect(place("apps")?.path).toMatch(/^the Apps panel/);
   });
+
+  it("say where a team's simple layout has a place, and which it leaves to Advanced mode", () => {
+    const place = (id: string) => (SETTINGS_PLACES as readonly SettingsPlace[]).find((one) => one.id === id)!;
+    expect(place("page:app").teamPath).toBe("Settings → General");
+    expect(place("about-you").teamPath).toBe("Settings → Your account → About you");
+    expect(place("members").teamPath).toMatch(/^the Team page/);
+    expect(place("bot-access").teamPath).toBe("Share, at the top of the bot's chat");
+    expect([place("page:overview"), place("mausbot-mcp"), place("thread-tabs")].map((one) => one.teamAdvanced)).toEqual([true, true, true]);
+    expect([place("keys"), place("language"), place("theme")].map((one) => one.teamPath ?? one.teamAdvanced)).toEqual([undefined, undefined, undefined]);
+  });
 });

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ARM_MS, armEdge, closeEdges, DEFAULT_PINS, disarmEdge, dismissEdges, EDGE_PINS_KEY, edgeShown, LEAVE_MS, leaveEdge, readEdgePull, readPins, stayOnEdge, toggleEdgePin,
+  ARM_MS, armEdge, closeEdges, DEFAULT_PINS, disarmEdge, dismissEdges, EDGE_PINS_KEY, edgeShown, LEAVE_MS, leaveEdge, moveOnEdge, readEdgePull, readPins, REST_SLOP_PX, stayOnEdge, toggleEdgePin,
 } from "./edge-pull";
 
 beforeEach(() => { vi.useFakeTimers(); closeEdges(); });
@@ -20,6 +20,34 @@ describe("pulling a panel in from the window's edge", () => {
     vi.advanceTimersByTime(ARM_MS);
     expect(readEdgePull().open.left).toBe(true);
     expect(readEdgePull().arming).toBeNull();
+  });
+
+  it("only a cursor that stops on the edge pulls the panel in: sliding along it waits again, a held button never does", () => {
+    armEdge("right", { x: 990, y: 300 });
+    vi.advanceTimersByTime(ARM_MS - 10);
+    moveOnEdge("right", { x: 992, y: 300 + REST_SLOP_PX / 2 });
+    vi.advanceTimersByTime(10);
+    expect(readEdgePull().open.right, "a small drift still rests").toBe(true);
+    closeEdges();
+
+    armEdge("right", { x: 990, y: 300 });
+    vi.advanceTimersByTime(ARM_MS - 10);
+    moveOnEdge("right", { x: 990, y: 300 + REST_SLOP_PX * 4 });
+    vi.advanceTimersByTime(ARM_MS - 10);
+    expect(readEdgePull().open.right, "sliding down the edge to the scrollbar is a pass").toBe(false);
+    expect(readEdgePull().arming, "the line still shows while it waits").toBe("right");
+    vi.advanceTimersByTime(10);
+    expect(readEdgePull().open.right, "stopped there, it comes in").toBe(true);
+    closeEdges();
+
+    armEdge("left", { x: 2, y: 300 });
+    moveOnEdge("left", { x: 2, y: 301 }, 1);
+    vi.advanceTimersByTime(ARM_MS * 2);
+    expect(edgeShown(readEdgePull(), "left"), "dragging with a button held opens nothing").toBe(false);
+    expect(readEdgePull().arming).toBeNull();
+    moveOnEdge("left", { x: 2, y: 301 });
+    vi.advanceTimersByTime(ARM_MS);
+    expect(readEdgePull().open.left, "the button let go and the cursor resting, it comes in").toBe(true);
   });
 
   it("goes a moment after the cursor leaves it, and stays while the cursor comes back in time", () => {

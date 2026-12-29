@@ -20,13 +20,14 @@ function lazyPage(load: () => Promise<PageComponent>): LazyPage {
   // A failed load stays failed, as React.lazy's does, so the error reaches a boundary instead of loading forever.
   const start = () => (pending ??= load().then((component) => (resolved = component)));
   function Page({ onShown }: { onShown?: () => void }) {
-    if (!resolved) waited = true;
-    const Resolved = resolved ?? use(start());
+    // Before `use`: React (19.2) draws a page that waited again without calling `use`, and throws on any hook below it.
     useEffect(() => {
       if (!waited) return;
       waited = false;
       onShown?.();
     }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on arrival
+    if (!resolved) waited = true;
+    const Resolved = resolved ?? use(start());
     return <Resolved />;
   }
   return { Page, preload: () => start().then(() => {}) };
@@ -43,6 +44,7 @@ const LAZY_PAGES: Partial<Record<SettingsPageId, LazyPage>> = {
   storage: lazyPage(() => import("./StoragePage").then((m) => m.StoragePage)),
   data: lazyPage(() => import("./DataPages").then((m) => m.DataPage)),
   people: lazyPage(() => import("./DataPages").then((m) => m.PeoplePage)),
+  customers: lazyPage(() => import("./CustomersPage").then((m) => m.CustomersPage)),
   installations: lazyPage(() => import("./DataPages").then((m) => m.InstallationsPage)),
   account: lazyPage(() => import("./AccountPages").then((m) => m.AccountPage)),
   plan: lazyPage(() => import("./AccountPages").then((m) => m.PlanPage)),
