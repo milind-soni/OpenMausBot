@@ -22,15 +22,17 @@ type GateAnswer = Record<string, unknown>;
 /** A gate that answers each check in turn, then goes on with its last answer. */
 async function startGate(answers: (GateAnswer | Promise<GateAnswer>)[]) {
   const asked: string[] = [];
+  const arrived: number[] = [];
   const gate = createServer(async (request, response) => {
-    asked.push(request.url ?? "");
+    arrived.push(Number(new URL(request.url!, "http://gate").searchParams.get("arrived")));
+    asked.push((request.url ?? "").replace(/[?&]arrived=\d+$/, ""));
     const answer = await answers[Math.min(asked.length, answers.length) - 1];
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify({ held: false, helpOpen: false, ...answer }));
   });
   gates.push(gate);
   await new Promise<void>((settle) => gate.listen(0, "127.0.0.1", settle));
-  return { asked, url: `http://127.0.0.1:${(gate.address() as AddressInfo).port}/control` };
+  return { asked, arrived, url: `http://127.0.0.1:${(gate.address() as AddressInfo).port}/control` };
 }
 
 afterEach(async () => {
@@ -101,7 +103,7 @@ function startBridge(entry: string, env: NodeJS.ProcessEnv = {}) {
     write({ jsonrpc: "2.0", method: "notifications/initialized" });
   };
   const call = (id: number, name: string) => write({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
-  return { bridge, reply, call, initialize };
+  return { bridge, write, reply, call, initialize };
 }
 
 const CRASHES = `
@@ -330,6 +332,31 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
     expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash"]);
     call(4, "look");
     expect((await reply(4)).result.content[0].text).toBe("ok");
+  }, 30_000);
+
+  it("tells the gate when each call arrived, however long it waited behind another or for a new helper", async () => {
+    const { entry } = bridgeHome(CRASHES);
+    let answer!: (answer: GateAnswer) => void;
+    const gate = await startGate([{}, new Promise<GateAnswer>((settle) => { answer = settle; }), { takeSequence: 0 }]);
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn: {`));
+    const { write, call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "crash");
+    await reply(2);
+    call(3, "look");
+    call(4, "press");
+    write({ jsonrpc: "2.0", id: 5, method: "ping" });
+    await reply(5);
+    const bothIn = Date.now();
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(bothIn));
+    answer({ takeSequence: 0 });
+    expect((await reply(4)).result.content[0].text).toBe("ok");
+    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=0", "/control"]);
+    expect(gate.arrived[2]).toBe(gate.arrived[1]);
+    for (const at of gate.arrived) {
+      expect(at).toBeGreaterThan(bothIn - 30_000);
+      expect(at).toBeLessThanOrEqual(bothIn);
+    }
   }, 30_000);
 
   it("without respawn the bridge still ends with its helper", async () => {
