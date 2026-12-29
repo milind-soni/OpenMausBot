@@ -1,7 +1,7 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { createChatFeedbackRoute } from "./routes/chat-feedback.ts";
-import { allowTurnCapture, createFeedbackChecks, feedbackInstruction, feedbackWriteRefused, protectsFeedback, type FeedbackCheck } from "./chat-feedback.ts";
+import { feedbackInstruction, feedbackWriteRefused, protectsFeedback, type FeedbackCheck } from "./chat-feedback.ts";
 import { createComputerCallGate, fromEarlierTurn, takesAsked } from "./host/computer-call-gate.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { releaseGmailDrafts, reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
@@ -129,7 +129,7 @@ import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection, reliedOnEngines, workflowCompareModel } from "./side-jobs.ts";
-import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
+import { createTurnCapture } from "./host/turn-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
 import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
 import { canManage, canManageSetup, setupChangeCovered, canReach, departmentRefusal, hasTeamAuthority, inChargeOfEvery, livePeerRoster, livePeerRosterBlock, peerName, peerRosterPrompt, peerRosterSystemPrompt, withElsewhere, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { createLinkedRoster } from "./host/linked-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
@@ -4958,20 +4958,20 @@ const sideJobs = createSideJobs({
   log: (line) => console.log(line),
 });
 
-const feedbackCheck = createFeedbackChecks((botId, threadId) => {
-  const bot = botForThread(botId, threadId);
-  if (!bot || !builtInMemoryOn(bot, threadId)) return null;
-  return sideJobs.text("chat-feedback", botId, {
-    threadId, modelSelection: bot.modelSelection, askedBy: askedBy.conversation(threadId), ownOnly: true,
-  });
-});
-
 const aboutMeFacts = createAboutMe({ read: () => cfg.profile?.aboutMe ?? "", write: (aboutMe) => { saveConfig({ profile: { ...cfg.profile, aboutMe } }); Object.assign(cfg, loadConfig()); },
   changed: () => broadcast({ kind: "config", ...configStatus() }), today: () => memoryDate(), ...(CLOUD_TEAM || SELF_HOSTED ? { person: (layer: string, plan: Parameters<typeof teamHost.learnAbout>[1]) => teamHost.learnAbout(layer, plan) } : {}) });
 const personPreference = createPersonPreference<InternalCapability>({ team: Boolean(CLOUD_TEAM), aboutMe: aboutMeFacts, requester: actingPeople.requester, userStarted: (turn) => turnOrigin(turn).kind === "user", personName: teamHost.personName, selfHostedProfilePerson: (threadId, turn) => teamHost.profilePersonFor(threadId, turn), selfHostedName: (person) => personNames.byKey(person) ?? undefined });
 const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared: sharedMembership, languageCode: personLanguages.forPlace, engine: (bot) => registry.get(bot.modelSelection.instanceId)?.adapter.capabilities, browserOn: () => builtInBrowserEnabled(cfg),
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId, askedBy) => sideJobs.text("setup-suggestions", botId, { askedBy }), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
+const { feedbackCheck, captureTurnFor, captureRoomTurnFor, roomCaptureAllowed, canLearnFromTurn } = createTurnCapture({
+  store, roomFeedsBot, roomEnabled: () => roomMemoryCaptureEnabled(cfg) && !CLOUD_HOME,
+  writer: (botId, threadId) => {
+    const bot = botForThread(botId, threadId);
+    if (!bot || !builtInMemoryOn(bot, threadId)) return null;
+    return sideJobs.text("chat-feedback", botId, { threadId, modelSelection: bot.modelSelection, askedBy: askedBy.conversation(threadId), ownOnly: true });
+  },
+});
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id) && builtInMemoryOn(bot)); },
   bot: (id) => { const bot = store.bot(teamHost.baseBotId(id)); return bot && builtInMemoryOn(bot) ? bot : undefined; },
@@ -5015,20 +5015,6 @@ bus.subscribe((event: RuntimeEvent) => {
     console.warn(`cloud home: could not record the first finished turn (${error instanceof Error ? error.message : "unknown"})`);
   }
 });
-
-function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
-  const path = store.activePath(threadId);
-  const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
-  if (replyAt < 0) return null;
-  const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
-  if (!asked || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
-  return {
-    person: extractTurnImages(asked.text ?? "").text,
-    bot: path[replyAt]!.text ?? "",
-    owner: !asked.sender, asker: asked.sender?.id,
-    turnId,
-  };
-}
 
 // Prompt-cache keep-warm (server/cache-keepwarm.ts; design from Cache Tax,
 // MIT, Karan Bansal): an idle Claude thread with a big context gets one
@@ -5120,58 +5106,6 @@ bus.subscribe((event: RuntimeEvent) => {
     console.warn(`cache keep-warm: ${(error as Error).message}`);
   }
 });
-
-const ROOM_CAPTURE_LINES = 12;
-
-/** A bot's memory reaches every chat it has, so a room fewer people can see never feeds it. */
-function roomCaptureAllowed(room: GroupRecord, bot: BotRecord | null | undefined): bot is BotRecord {
-  if (!bot || !roomMemoryCaptureEnabled(cfg) || CLOUD_HOME || room.dm) return false;
-  return room.memberIds.includes(bot.id) && upkeepEnabled(bot) && roomFeedsBot(room, bot);
-}
-
-function captureRoomTurnFor(threadId: string, botId: string, turnId: string): CaptureTurn | null {
-  const path = store.activePath(threadId);
-  const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && message.from?.botId === botId);
-  if (replyAt < 0 || path[replyAt]?.skipMemoryCapture) return null;
-  const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.from?.botId === botId);
-  const lines: RoomLine[] = [], people = new Set<string | undefined>();
-  for (const message of path.slice(lastSpoke + 1, replyAt)) {
-    if (message.skipMemoryCapture || message.kind !== "text" || !message.text?.trim()) continue;
-    if (message.role === "user") {
-      if (message.peerAsk || message.aside) continue;
-      const text = extractTurnImages(message.text).text; people.add(message.sender?.id);
-      lines.push(message.sender ? { by: "other", name: message.sender.name, text } : { by: "person", name: "Person", text });
-    } else if (message.role === "bot" && message.from && message.from.botId !== botId && !message.webhookPost) {
-      lines.push({ by: "peer", name: message.from.name, text: message.text });
-    }
-  }
-  const read = lines.slice(-ROOM_CAPTURE_LINES);
-  if (!read.some((line) => line.by !== "peer")) return null;
-  return {
-    person: read.filter((line) => line.by === "person").map((line) => line.text).join("\n"),
-    bot: path[replyAt]!.text ?? "",
-    owner: !read.some((line) => line.by === "other"), asker: people.size === 1 ? [...people][0] : undefined,
-    turnId,
-    room: read,
-  };
-}
-
-async function canLearnFromTurn(botId: string, threadId: string, turnId: string) {
-  const messages = store.activePath(threadId);
-  const index = messages.findLastIndex(m => m.role === "bot" && m.kind === "text" && m.turnId === turnId && (!m.from || m.from.botId === botId));
-  if (index < 0) return false;
-  const reply = messages[index]!;
-  const line = messages.slice(0, index).findLast(m => m.role === "user" && m.kind === "text");
-  if (!line || line.skipMemoryCapture || reply.skipMemoryCapture) return false;
-  const check = feedbackCheck(botId, threadId, messages, line);
-  if (!check) return true;
-  // Explicit saves use the reviewed preference. A later memory sweep must not
-  // relearn the raw correction after the person dismisses or undoes it.
-  return allowTurnCapture(check, () => {
-    store.patchMessage(threadId, line.id, { skipMemoryCapture: true });
-    store.patchMessage(threadId, reply.id, { skipMemoryCapture: true });
-  });
-}
 
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
