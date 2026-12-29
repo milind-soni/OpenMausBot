@@ -86,15 +86,16 @@ async function readWithin(response: Response, room: Room): Promise<Uint8Array> {
 }
 
 async function fetchBody(url: string, room: Room, fetcher: Fetcher, binary: boolean, signal = AbortSignal.timeout(ALONE_MS)): Promise<string | Uint8Array | null> {
+  const unreachable = () => new GithubTemplateError("Couldn't reach GitHub. Check that you're online and try again.", 502);
   let response: Response;
   try {
     response = await fetcher(url, { redirect: "error", signal, headers: { accept: binary ? "image/*" : "text/plain, application/json" } });
   } catch {
-    throw new GithubTemplateError("Couldn't reach GitHub. Check that you're online and try again.", 502);
+    throw unreachable();
   }
   if (response.status === 404) return null;
   if (!response.ok) throw new GithubTemplateError(`GitHub answered with an error (${response.status}). Try again in a few minutes.`, 502);
-  const bytes = await readWithin(response, room);
+  const bytes = await readWithin(response, room).catch((error: unknown) => { throw error instanceof GithubTemplateError ? error : unreachable(); });
   return binary ? bytes : new TextDecoder().decode(bytes);
 }
 

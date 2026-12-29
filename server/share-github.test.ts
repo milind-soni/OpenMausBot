@@ -158,6 +158,11 @@ describe("GitHub template links", () => {
       expect(sent).toBeLessThanOrEqual(SHARE_FOLDER_MAX_BYTES + 16 * part.length);
     });
 
+    it("says GitHub can't be reached when the connection ends in the middle of a file", async () => {
+      const broken = () => new Response(new ReadableStream({ start: (body) => body.enqueue(new Uint8Array(10)), pull: (body) => body.error(new TypeError("terminated")) }, { highWaterMark: 2 }));
+      await expect(fetchGithubTemplate(link, answering((url) => reference(url) === 3 ? broken() : undefined))).rejects.toMatchObject({ status: 502, message: expect.stringContaining("Couldn't reach GitHub") });
+    });
+
     it("stops reading a file that never ends", async () => {
       const stopped = vi.fn();
       const endless = () => new Response(new ReadableStream({ pull: (body) => body.enqueue(new Uint8Array(1_000_000)), cancel: stopped }));
