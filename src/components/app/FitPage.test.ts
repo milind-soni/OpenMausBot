@@ -42,7 +42,7 @@ describe("the button that opens a page", () => {
   it("shows to a mouse over the page, to the keyboard and on touch screens, at a size a finger can hit, with or without a gutter", () => {
     for (const gutter of [true, false]) {
       const classes = fitOpenClass(gutter).split(" ");
-      expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover/fit:opacity-100", "focus-visible:opacity-100", "touch:opacity-100", "size-9", "touch:size-11"]));
+      expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover/fit:opacity-100", "focus-visible:opacity-100", "touch:opacity-100", "size-9", "touch:before:absolute", "touch:before:-inset-1"]));
       expect(classes.filter((name) => name.includes("pointer-events"))).toEqual([]);
     }
   });

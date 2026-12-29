@@ -80,7 +80,7 @@ export const FIT_FRAME = "transition-opacity duration-75 ease-out motion-reduce:
  * all canvas is the chart's own, so the page itself cannot be the only way in. */
 export function fitOpenClass(gutter: boolean): string {
   return cn(
-    "absolute top-0 inline-flex size-9 touch:size-11 items-center justify-center rounded-lg text-ink-secondary opacity-0 transition-opacity duration-150 group-hover/fit:opacity-100 touch:opacity-100 hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
+    "absolute top-0 inline-flex size-9 items-center justify-center rounded-lg text-ink-secondary opacity-0 transition-opacity duration-150 touch:before:absolute touch:before:-inset-1 group-hover/fit:opacity-100 touch:opacity-100 hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
     gutter ? "-end-11" : "end-1 top-1 bg-composer/90 hover:bg-composer",
   );
 }

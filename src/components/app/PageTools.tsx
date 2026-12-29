@@ -414,8 +414,8 @@ export function PageFullScreen(props: PageToolsProps & {
         <PageToolbar {...props} />
         <PageNotes version={props.version} point={point} share={props.share} save={props.save} room={props.room} />
       </div>
-      {/* The ground the page had where it came from: the chat's for a page in the reply, the card's for a card. */}
-      <div className={cn("relative min-h-0 flex-1", props.onChat ? "bg-app" : "bg-composer", point.pointing && "ring-2 ring-inset ring-accent/60")}>
+      {/* The ground the page had where it came from: the chat's, with its margins, for a page in the reply; the card's for a card. */}
+      <div className={cn("relative min-h-0 flex-1", props.onChat ? "bg-app px-4 pt-4" : "bg-composer", point.pointing && "ring-2 ring-inset ring-accent/60")}>
         <AppFrame doc={props.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
           onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill onEscape={escape} {...(props.onChat ? { onChat: true } : {})}
           {...(props.onSelection ? { onSelection: props.onSelection } : {})}

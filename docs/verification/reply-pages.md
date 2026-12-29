@@ -38,7 +38,7 @@ with the reason. The page's own requests are answered as in the reply, except th
 calls no connected app. It cannot reach this computer, its network, a file or a cloud metadata service, and a page that
 hangs or runs out of memory is closed at the deadline.
 
-A page that passed is shown by its `check_id` for half an hour, only in the conversation it was checked in:
+A page that passed can be shown by its `check_id` for up to half an hour, only in the conversation it was checked in:
 
 ```sh
 pnpm exec vitest run server/drivers/agents-call-cards.test.ts server/chat-apps.test.ts

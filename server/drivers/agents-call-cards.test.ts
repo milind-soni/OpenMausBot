@@ -255,7 +255,7 @@ describe("the chat-app tools", () => {
 
 describe("a page checked before it is shown", () => {
   const PASSED = { ok: true, status: 200, body: { check: { width: 728, contentHeight: 240, console: [], png: "iVBOR", cut: false }, refusal: null } };
-  const GONE = { text: "check_id: no page checked in this conversation in the last half hour has that id; send the page again.", isError: true };
+  const GONE = { text: "check_id: no checked page with that id is kept for this conversation (they are kept half an hour at most); send the page again.", isError: true };
   const PAGE = { html: "<p>chart</p>", title: "Signups" };
   const posted = (body: Record<string, unknown>) => ["/api/internal/options-card", { method: "POST", body: JSON.stringify(body) }] as const;
   afterEach(() => { vi.useRealTimers(); });

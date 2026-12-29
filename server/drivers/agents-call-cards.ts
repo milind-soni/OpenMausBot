@@ -41,7 +41,7 @@ function withCheckedPage(args: Json, context: ToolCallContext): Json | string {
   if (id === undefined || id === "") return args;
   if (PAGE_FIELDS.some((field) => given[field] !== undefined)) return "check_id: shows the page as it was checked, so leave html, jsx and path out. For another page, leave check_id out.";
   const kept = typeof id === "string" ? CHECKED.get(id) : undefined;
-  if (!kept || kept.owner !== ownerOf(context) || Date.now() - kept.at > CHECKED_KEEP.ms) return "check_id: no page checked in this conversation in the last half hour has that id; send the page again.";
+  if (!kept || kept.owner !== ownerOf(context) || Date.now() - kept.at > CHECKED_KEEP.ms) return "check_id: no checked page with that id is kept for this conversation (they are kept half an hour at most); send the page again.";
   return { ...kept.call, ...given };
 }
 
