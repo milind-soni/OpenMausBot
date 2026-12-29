@@ -215,7 +215,7 @@ describe("quota switch", () => {
     it("counts a queued backup without waiting for a provider to start", async () => {
       resend.mockImplementationOnce(quotaResend(async ({ threadId }) => ({ threadId, queued: true })));
       const messageId = said("please continue");
-      expect(await limited({ messageId })).toMatchObject({ id: messageId });
+      expect(await limited({ messageId })).toMatchObject({ id: messageId, queued: true });
     });
 
     it("does not report a continuation when resending on the backup fails", async () => {
@@ -227,7 +227,7 @@ describe("quota switch", () => {
     it("moves the request to the first AI that can take it, sends the same message again there, offers no card and says so once", async () => {
       const quoted = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "It will rain on Friday." }).id;
       const messageId = said("how's the weather", { dataContext: { cardId: "sales" }, replyToId: quoted });
-      expect(await limited({ messageId })).toMatchObject({ id: messageId });
+      expect(await limited({ messageId })).toMatchObject({ id: messageId, queued: false });
 
       expect(cards()).toHaveLength(0);
       expect(gate.mock.calls[0]![1]).toEqual(CODEX);

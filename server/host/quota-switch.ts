@@ -29,7 +29,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
       botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
       ...spoken, dataContext: message.dataContext, onDispatch,
     });
-    if (receipt.queued) onDispatch(true);
+    if (receipt.queued) return { queued: true };
     return { dispatched };
   };
 }

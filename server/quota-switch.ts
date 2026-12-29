@@ -52,17 +52,19 @@ export interface QuotaSwitchDeps {
   busy: (botId: string, threadId: string) => boolean;
   request: (threadId: string) => QuotaRequest | undefined;
   /** A line spoken on a Live call is resent as spoken, so its words stay out of the log. */
-  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }) => Promise<{ dispatched: Promise<boolean> }>;
+  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }) => Promise<{ queued: true } | { dispatched: Promise<boolean> }>;
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
   /** The notice telling the person to sign `instanceId` in again, as this conversation shows it. */
   signedOutNotice?: (threadId: string, instanceId: string, row: Message) => void;
 }
 
+type BackupReceipt = { id: string; queued: boolean };
+
 export interface QuotaSwitch {
-  /** Returns the resent request, or null if nothing was resent. Never rejects. Nothing moves to a backup before `settled` resolves: until the turn's conversation has settled, and
+  /** Returns the resend receipt, or null if nothing was resent. Never rejects. Nothing moves to a backup before `settled` resolves: until the turn's conversation has settled, and
    * its send to the engine has returned, it still reads busy, and a busy conversation's model cannot change. */
-  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<Message | null>;
+  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<BackupReceipt | null>;
   /** Never throws. */
   turnSucceeded(bot: BotRecord, threadId: string): void;
   /** Null when `requestId` is not an open quota card of this thread. "unavailable": refused, and the offer stays open. Never rejects. */
@@ -170,7 +172,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * there; the resend outcome once it switches, else why that AI cannot take it now. No await from the readiness check to the resend: the
    * gate, the switch and the resend see one state. */
   const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean }, resetsAt?: number,
-    scope: TakeoverScope = "engine"): Promise<Omit<SkippedBackup, "selection"> | { resent: Message | null }> => {
+    scope: TakeoverScope = "engine"): Promise<Omit<SkippedBackup, "selection"> | { resent: BackupReceipt | null }> => {
     const engines = deps.registry.instances();
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     const before = store.projectBotForTask(botId, threadId);
@@ -207,7 +209,8 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
       try {
         const receipt = await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId));
-        return { resent: await receipt.dispatched ? original : null };
+        if ("queued" in receipt) return { resent: { id: original.id, queued: true } };
+        return { resent: await receipt.dispatched ? { id: original.id, queued: false } : null };
       } catch (error) {
         if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, false, false, { key: "chat.notice.backupCouldNotContinue", params: { name, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) } });
       }
@@ -219,7 +222,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * first AI that can take it, the person hears once for this stretch what carries on meanwhile (a sign-out also in this
    * conversation, where signing in fixes it), and the AI's later turns go there too until the limit resets or it is
    * signed in again (the turn start's own check). */
-  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<Message | null> => {
+  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<BackupReceipt | null> => {
     const { threadId } = event;
     try {
       // Read before any await: the record is this turn's only now.
