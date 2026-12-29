@@ -7118,7 +7118,7 @@
   "settings.features.teamLayout": "Bố cục nhóm đơn giản",
   "settings.features.teamLayoutLine": "Bot và mọi người trong một danh sách. Tắt để mọi người ở đây quay lại bố cục trước.",
   "settings.externalMemory.group": "Bộ nhớ ngoài",
-  "settings.externalMemory.hindsight.line": "Bộ nhớ dài hạn cho mọi bot. Bot xem trong đó trước khi trả lời và thêm từng cuộc trò chuyện vào.",
+  "settings.externalMemory.hindsight.line": "Bộ nhớ dài hạn cho mọi bot. Bot xem trong đó trước khi trả lời. Mặc định, chỉ cuộc trò chuyện chính của mỗi bot được lưu tự động.",
   "settings.externalMemory.hindsight.switch": "Dùng bộ nhớ Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Thêm khóa Hindsight của bạn bên dưới để bật.",
   "settings.externalMemory.hindsight.on": "Đang bật cho mọi bot.",
@@ -8195,7 +8195,7 @@
   "sidebar.preview.waitingFor": "Đang chờ bạn: {what}",
   "native.menu.pointAt": "Chỉ vào thứ gì đó",
   "hindsightOffer.title": "Cho bot của bạn bộ nhớ dài hạn",
-  "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ mỗi cuộc trò chuyện để bot tiếp tục từ chỗ bạn dừng lại.",
+  "hindsightOffer.body": "Hindsight, đối tác của chúng tôi, ghi nhớ điều quan trọng từ cuộc trò chuyện chính của bot để bot tiếp tục từ chỗ bạn dừng lại.",
   "hindsightOffer.setUp": "Thiết lập",
   "routines.event.botsOwnRuns": "Mỗi bot trong {count} bot này tự chạy riêng.",
   "app.openBotList": "Mở danh sách bot",
@@ -8203,5 +8203,7 @@
   "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi.",
   "liveConnection.offlineBrief": "Bạn đang ngoại tuyến.",
   "liveConnection.helpBrief": "Vẫn chưa kết nối được.",
-  "botAccess.browser.enabled": "Bot này có trình duyệt và thông tin đăng nhập riêng. Bot có thể mở lại trình duyệt sau khi bạn đóng. Để ngăn việc này, hãy dừng lượt đang chạy nếu có rồi tắt tùy chọn này."
+  "botAccess.browser.enabled": "Bot này có trình duyệt và thông tin đăng nhập riêng. Bot có thể mở lại trình duyệt sau khi bạn đóng. Để ngăn việc này, hãy dừng lượt đang chạy nếu có rồi tắt tùy chọn này.",
+  "settings.externalMemory.hindsight.allChats": "Lưu từ mọi cuộc trò chuyện một-một",
+  "settings.externalMemory.hindsight.allChatsHint": "Tắt: chỉ cuộc trò chuyện chính của mỗi bot được lưu tự động. Bật: mọi cuộc trò chuyện một-một cũng được lưu, và nội dung đã lưu có thể được nhớ lại trong các cuộc trò chuyện khác."
 }

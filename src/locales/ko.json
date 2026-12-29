@@ -8779,7 +8779,7 @@
   "settings.features.automationCanvasLine": "자동화를 캔버스에서 연결된 단계로 엽니다",
   "settings.features.error": "저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
   "settings.externalMemory.group": "외부 메모리",
-  "settings.externalMemory.hindsight.line": "모든 봇을 위한 장기 메모리. 봇은 답하기 전에 여기를 살펴보고 대화마다 내용을 더합니다.",
+  "settings.externalMemory.hindsight.line": "모든 봇을 위한 장기 메모리. 봇은 답하기 전에 여기를 살펴봅니다. 기본적으로 각 봇의 메인 대화만 자동으로 저장됩니다.",
   "settings.externalMemory.hindsight.switch": "Hindsight 메모리 사용",
   "settings.externalMemory.hindsight.needsKey": "켜려면 아래에 Hindsight 키를 추가하세요.",
   "settings.externalMemory.hindsight.on": "모든 봇에 켜짐.",
@@ -9547,7 +9547,7 @@
   "handoff.captchaWarning": "사이트에서 접근을 차단하면 다시 시도하지 마세요. 이 네트워크의 다른 기기도 영향을 받을 수 있습니다.",
   "native.menu.pointAt": "무언가 가리키기",
   "hindsightOffer.title": "봇에게 장기 메모리를 주세요",
-  "hindsightOffer.body": "파트너 Hindsight가 모든 채팅에서 중요한 것을 기억해 두어, 봇이 멈춘 곳에서 바로 이어갑니다.",
+  "hindsightOffer.body": "파트너 Hindsight가 봇의 메인 채팅에서 중요한 것을 기억해 두어, 봇이 멈춘 곳에서 바로 이어갑니다.",
   "hindsightOffer.setUp": "설정",
   "routines.eventSchedule": "이벤트 발생 시",
   "serverError.secret.credentialSavingFromPhone": "이 로그인 정보는 지금 휴대폰에서 저장 중이에요",
@@ -15698,5 +15698,7 @@
   "voice.microphone.lost": "선택한 마이크의 연결이 끊겨 통화에서 내 목소리가 들리지 않습니다. 다시 연결하거나 설정에서 다른 마이크를 고른 뒤 통화를 다시 시작하세요.",
   "backup.coreOnlyHint": "봇, 대화방, 채팅, 스킬, 메모리, 루틴은 보관하고 대화 작업 폴더와 비공개 데스크톱 홈 폴더는 건너뛰어서, 파일이 많을 때 개수 제한에 걸리지 않게 해요.",
   "backup.coreOnlyLabel": "핵심 상태만(대화 작업 폴더와 비공개 데스크톱 홈 폴더 제외)",
-  "backup.coreOnlyPreviewNotice": "핵심 상태만 담은 백업: 복원해도 이 컴퓨터에 있는 대화 작업 폴더와 비공개 데스크톱 홈 폴더는 그대로 남아요."
+  "backup.coreOnlyPreviewNotice": "핵심 상태만 담은 백업: 복원해도 이 컴퓨터에 있는 대화 작업 폴더와 비공개 데스크톱 홈 폴더는 그대로 남아요.",
+  "settings.externalMemory.hindsight.allChats": "모든 1:1 채팅에서 저장",
+  "settings.externalMemory.hindsight.allChatsHint": "끔: 각 봇의 메인 대화만 자동으로 저장됩니다. 켬: 모든 1:1 채팅도 저장되며, 저장된 내용은 다른 채팅에서도 떠올릴 수 있습니다."
 }

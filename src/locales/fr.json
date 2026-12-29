@@ -5178,7 +5178,7 @@
   "settings.features.teamLayout": "Affichage d'équipe simple",
   "settings.features.teamLayoutLine": "Une seule liste de bots et de personnes. Désactivez cette option pour revenir à l'ancien affichage pour tout le monde ici.",
   "settings.externalMemory.group": "Mémoire externe",
-  "settings.externalMemory.hindsight.line": "Une mémoire à long terme pour chaque bot. Les bots la consultent avant de répondre et y ajoutent chaque conversation.",
+  "settings.externalMemory.hindsight.line": "Mémoire à long terme pour chaque bot. Les bots la consultent avant de répondre. Par défaut, seule la conversation principale de chaque bot est enregistrée automatiquement.",
   "settings.externalMemory.hindsight.switch": "Utiliser la mémoire Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Ajoutez votre clé Hindsight ci-dessous pour l'activer.",
   "settings.externalMemory.hindsight.on": "Activée pour tous les bots.",
@@ -6081,7 +6081,7 @@
   "sidebar.preview.waitingFor": "En attente de vous : {what}",
   "native.menu.pointAt": "Pointer quelque chose",
   "hindsightOffer.title": "Donnez à vos bots une mémoire à long terme",
-  "hindsightOffer.body": "Hindsight, notre partenaire, retient l'essentiel de chaque discussion pour que vos bots reprennent là où vous vous êtes arrêté.",
+  "hindsightOffer.body": "Hindsight, notre partenaire, retient l'essentiel du chat principal d'un bot pour que vos bots reprennent là où vous vous êtes arrêté.",
   "hindsightOffer.setUp": "Configurer",
   "hostedMcp.partner": "Partenaire",
   "approval.action.allowTurn": "Autoriser pour cette demande",
@@ -6098,5 +6098,7 @@
   "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel.",
   "liveConnection.offlineBrief": "Vous êtes hors ligne.",
   "liveConnection.helpBrief": "Toujours pas de connexion.",
-  "botAccess.browser.enabled": "Ce bot a son propre navigateur et ses propres identifiants. Il peut rouvrir le navigateur après sa fermeture. Pour l’éviter, arrêtez le tour du bot s’il est en cours, puis désactivez cette option."
+  "botAccess.browser.enabled": "Ce bot a son propre navigateur et ses propres identifiants. Il peut rouvrir le navigateur après sa fermeture. Pour l’éviter, arrêtez le tour du bot s’il est en cours, puis désactivez cette option.",
+  "settings.externalMemory.hindsight.allChats": "Enregistrer depuis toutes les discussions en tête-à-tête",
+  "settings.externalMemory.hindsight.allChatsHint": "Désactivé : seule la conversation principale de chaque bot est enregistrée automatiquement. Activé : chaque discussion en tête-à-tête est aussi enregistrée, et ce qui est enregistré peut être retrouvé dans les autres."
 }

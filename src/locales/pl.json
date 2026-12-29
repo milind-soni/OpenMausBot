@@ -8285,7 +8285,7 @@
   "settings.features.teamLayout": "Prosty układ zespołu",
   "settings.features.teamLayoutLine": "Jedna lista botów i osób. Po wyłączeniu wszyscy tutaj wrócą do poprzedniego układu.",
   "settings.externalMemory.group": "Pamięć zewnętrzna",
-  "settings.externalMemory.hindsight.line": "Pamięć długotrwała dla każdego bota. Boty zaglądają do niej przed odpowiedzią i dodają do niej każdą rozmowę.",
+  "settings.externalMemory.hindsight.line": "Pamięć długotrwała dla każdego bota. Boty zaglądają do niej przed odpowiedzią. Domyślnie automatycznie zapisywana jest tylko główna rozmowa każdego bota.",
   "settings.externalMemory.hindsight.switch": "Używaj pamięci Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Dodaj poniżej swój klucz Hindsight, aby ją włączyć.",
   "settings.externalMemory.hindsight.on": "Włączona dla każdego bota.",
@@ -9167,7 +9167,7 @@
   "sidebar.preview.waitingFor": "Czeka na ciebie: {what}",
   "native.menu.pointAt": "Wskaż coś",
   "hindsightOffer.title": "Daj swoim botom pamięć długotrwałą",
-  "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z każdego czatu, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
+  "hindsightOffer.body": "Hindsight, nasz partner, zapamiętuje to, co ważne z głównej rozmowy bota, więc Twoje boty zaczynają tam, gdzie skończyłeś.",
   "hindsightOffer.setUp": "Skonfiguruj",
   "routines.event.botsOwnRuns": "Każdy z tych botów ({count}) uruchamia ją osobno.",
   "app.openBotList": "Otwórz listę botów",
@@ -9178,5 +9178,7 @@
   "palette.messages": "Wiadomości",
   "voice.microphone.lost": "Wybrany mikrofon został odłączony, więc rozmowa cię nie słyszy. Podłącz go ponownie albo wybierz inny mikrofon w Ustawieniach i rozpocznij rozmowę od nowa.",
   "liveConnection.offlineBrief": "Jesteś offline.",
-  "liveConnection.helpBrief": "Nadal brak połączenia."
+  "liveConnection.helpBrief": "Nadal brak połączenia.",
+  "settings.externalMemory.hindsight.allChats": "Zapisuj ze wszystkich rozmów jeden na jeden",
+  "settings.externalMemory.hindsight.allChatsHint": "Wyłączone: automatycznie zapisywana jest tylko główna rozmowa każdego bota. Włączone: zapisywana jest też każda rozmowa jeden na jeden, a to, co zapisano, można przypomnieć w innych."
 }

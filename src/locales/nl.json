@@ -5,7 +5,7 @@
   "settings.remoteShortcut.unavailable": "Op deze Mac kun je deze sneltoets niet wijzigen via de huidige verbinding.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",
-  "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",
+  "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden. Standaard wordt alleen het hoofdgesprek van elke bot automatisch opgeslagen.",
   "settings.externalMemory.hindsight.switch": "Hindsight-geheugen gebruiken",
   "connectedWorkspaces.localTitle": "Omgevingen op deze computer",
   "connectedWorkspaces.missing": "ontbreekt",
@@ -15158,5 +15158,8 @@
   "settings.vault.masked.name.onepasswordToken": "Servicetoken van 1Password",
   "settings.vault.masked.title": "Gemaskeerde woorden",
   "skins.tagline.christmas": "Een besneeuwde dennennacht, verlicht in bessenrood. Kerstmans arrenslee optioneel.",
-  "skins.tagline.christmas-day": "Verse sneeuw onder witte toppen, in bessenrood. Kerstmans sleeafdaling optioneel."
+  "skins.tagline.christmas-day": "Verse sneeuw onder witte toppen, in bessenrood. Kerstmans sleeafdaling optioneel.",
+  "hindsightOffer.body": "Hindsight, onze partner, onthoudt wat belangrijk is uit het hoofdgesprek van een bot, zodat je bots verdergaan waar je was gebleven.",
+  "settings.externalMemory.hindsight.allChats": "Opslaan uit alle één-op-één-gesprekken",
+  "settings.externalMemory.hindsight.allChatsHint": "Uit: alleen het hoofdgesprek van elke bot wordt automatisch opgeslagen. Aan: elk één-op-één-gesprek wordt ook opgeslagen, en wat is opgeslagen kan in de andere worden opgehaald."
 }

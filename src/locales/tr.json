@@ -12462,7 +12462,7 @@
   "settings.features.teamLayout": "Basit ekip düzeni",
   "settings.features.teamLayoutLine": "Botlar ve kişiler tek listede. Kapatırsanız buradaki herkes önceki düzene döner.",
   "settings.externalMemory.group": "Harici bellek",
-  "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar ve her konuşmayı ona ekler.",
+  "settings.externalMemory.hindsight.line": "Her bot için uzun süreli bellek. Botlar yanıt vermeden önce ona bakar. Varsayılan olarak yalnızca her botun ana konuşması otomatik kaydedilir.",
   "settings.externalMemory.hindsight.switch": "Hindsight belleğini kullan",
   "settings.externalMemory.hindsight.needsKey": "Açmak için aşağıya Hindsight anahtarını ekle.",
   "settings.externalMemory.hindsight.on": "Her bot için açık.",
@@ -14698,7 +14698,9 @@
   "handoff.captchaWarning": "Site erişimi engellerse tekrar denemeyin. Bu ağdaki diğer cihazlar da etkilenebilir.",
   "native.menu.pointAt": "Bir şeyi göster",
   "hindsightOffer.title": "Botlarına uzun süreli bellek ver",
-  "hindsightOffer.body": "Ortağımız Hindsight her sohbetten önemli olanı hatırlar, böylece botların kaldığın yerden devam eder.",
+  "hindsightOffer.body": "Ortağımız Hindsight bir botun ana sohbetindeki önemli olanı hatırlar, böylece botların kaldığın yerden devam eder.",
   "hindsightOffer.setUp": "Kur",
-  "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat."
+  "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat.",
+  "settings.externalMemory.hindsight.allChats": "Tüm bire bir sohbetlerden kaydet",
+  "settings.externalMemory.hindsight.allChatsHint": "Kapalı: yalnızca her botun ana konuşması otomatik kaydedilir. Açık: her bire bir sohbet de kaydedilir ve kaydedilenler diğer sohbetlerde hatırlanabilir."
 }

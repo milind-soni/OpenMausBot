@@ -830,7 +830,7 @@
   "adplugOffer.visit": "Kunjungi AdPlug",
   "adplugOffer.setUp": "Siapkan di Aplikasi",
   "hindsightOffer.title": "Beri bot Anda memori jangka panjang",
-  "hindsightOffer.body": "Hindsight, mitra kami, mengingat hal penting dari setiap obrolan agar bot Anda melanjutkan dari tempat Anda berhenti.",
+  "hindsightOffer.body": "Hindsight, mitra kami, mengingat hal penting dari obrolan utama bot agar bot Anda melanjutkan dari tempat Anda berhenti.",
   "hindsightOffer.setUp": "Siapkan",
   "cloudIntro.badge.one": "Gratis selama 1 hari",
   "cloudIntro.badge.many": "Gratis selama {days} hari",
@@ -14247,7 +14247,7 @@
   "settings.features.teamLayout": "Tata letak tim sederhana",
   "settings.features.teamLayoutLine": "Satu daftar berisi bot dan anggota. Nonaktifkan untuk kembali ke tata letak sebelumnya bagi semua orang di sini.",
   "settings.externalMemory.group": "Memori eksternal",
-  "settings.externalMemory.hindsight.line": "Memori jangka panjang untuk setiap bot. Bot melihatnya sebelum membalas dan menambahkan setiap percakapan ke dalamnya.",
+  "settings.externalMemory.hindsight.line": "Memori jangka panjang untuk setiap bot. Bot melihatnya sebelum membalas. Secara default, hanya percakapan utama setiap bot yang disimpan otomatis.",
   "settings.externalMemory.hindsight.switch": "Gunakan memori Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Tambahkan kunci Hindsight Anda di bawah untuk menyalakannya.",
   "settings.externalMemory.hindsight.on": "Aktif untuk setiap bot.",
@@ -15308,5 +15308,7 @@
   "point.chat.add": "Tambah",
   "point.chat.addHint": "Tahan ⌃⌥ dan tunjuk sesuatu untuk menambahkannya di sini.",
   "native.menu.pointAt": "Tunjuk sesuatu",
-  "voice.microphone.lost": "Mikrofon yang kamu pilih terputus, jadi panggilan tidak bisa mendengarmu. Sambungkan lagi, atau pilih mikrofon lain di Pengaturan, lalu mulai panggilan lagi."
+  "voice.microphone.lost": "Mikrofon yang kamu pilih terputus, jadi panggilan tidak bisa mendengarmu. Sambungkan lagi, atau pilih mikrofon lain di Pengaturan, lalu mulai panggilan lagi.",
+  "settings.externalMemory.hindsight.allChats": "Simpan dari semua obrolan satu-satu",
+  "settings.externalMemory.hindsight.allChatsHint": "Mati: hanya percakapan utama setiap bot yang disimpan otomatis. Hidup: setiap obrolan satu-satu juga disimpan, dan yang disimpan dapat diingat di obrolan lain."
 }

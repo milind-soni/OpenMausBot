@@ -5427,7 +5427,7 @@
   "settings.features.teamLayout": "Einfache Teamansicht",
   "settings.features.teamLayoutLine": "Bots und Personen in einer Liste. Schalte sie aus, um für alle hier zur früheren Ansicht zurückzukehren.",
   "settings.externalMemory.group": "Externes Gedächtnis",
-  "settings.externalMemory.hindsight.line": "Langzeitgedächtnis für jeden Bot. Bots schauen vor jeder Antwort hinein und fügen jedes Gespräch hinzu.",
+  "settings.externalMemory.hindsight.line": "Langzeitgedächtnis für jeden Bot. Bots schauen vor jeder Antwort hinein. Standardmäßig wird nur das Hauptgespräch jedes Bots automatisch gespeichert.",
   "settings.externalMemory.hindsight.switch": "Hindsight-Gedächtnis verwenden",
   "settings.externalMemory.hindsight.needsKey": "Füge unten deinen Hindsight-Schlüssel hinzu, um es einzuschalten.",
   "settings.externalMemory.hindsight.on": "Für jeden Bot an.",
@@ -6293,7 +6293,7 @@
   "sidebar.preview.waitingFor": "Wartet auf dich: {what}",
   "native.menu.pointAt": "Auf etwas zeigen",
   "hindsightOffer.title": "Gib deinen Bots ein Langzeitgedächtnis",
-  "hindsightOffer.body": "Hindsight, unser Partner, merkt sich das Wichtige aus jedem Chat, damit deine Bots dort weitermachen, wo du aufgehört hast.",
+  "hindsightOffer.body": "Hindsight, unser Partner, merkt sich das Wichtige aus dem Hauptchat eines Bots, damit deine Bots dort weitermachen, wo du aufgehört hast.",
   "hindsightOffer.setUp": "Einrichten",
   "hostedMcp.partner": "Partner",
   "approval.action.allowTurn": "Für diese Anfrage erlauben",
@@ -6731,5 +6731,7 @@
   "decider.meetings.tip": "Jev kann auswählen, wer antwortet, wenn die KI des Meetings es nicht kann.",
   "liveConnection.offlineBrief": "Du bist offline.",
   "liveConnection.helpBrief": "Noch immer keine Verbindung.",
-  "botAccess.browser.enabled": "Dieser Bot hat einen eigenen Browser mit eigenen Anmeldungen. Er kann ihn nach dem Schließen wieder öffnen. Um das zu verhindern, stoppe zuerst eine laufende Antwort des Bots und schalte dann diesen Schalter aus."
+  "botAccess.browser.enabled": "Dieser Bot hat einen eigenen Browser mit eigenen Anmeldungen. Er kann ihn nach dem Schließen wieder öffnen. Um das zu verhindern, stoppe zuerst eine laufende Antwort des Bots und schalte dann diesen Schalter aus.",
+  "settings.externalMemory.hindsight.allChats": "Aus allen Einzelgesprächen speichern",
+  "settings.externalMemory.hindsight.allChatsHint": "Aus: Nur das Hauptgespräch jedes Bots wird automatisch gespeichert. An: Jedes Einzelgespräch wird ebenfalls gespeichert, und das Gespeicherte kann in den anderen abgerufen werden."
 }

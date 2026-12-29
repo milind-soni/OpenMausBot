@@ -7650,7 +7650,7 @@
   "settings.features.teamLayout": "Vista de equipo sencilla",
   "settings.features.teamLayoutLine": "Una sola lista de bots y personas. Si la desactivas, todos aquí volverán a la vista anterior.",
   "settings.externalMemory.group": "Memoria externa",
-  "settings.externalMemory.hindsight.line": "Memoria a largo plazo para cada bot. Los bots la consultan antes de responder y añaden cada conversación.",
+  "settings.externalMemory.hindsight.line": "Memoria a largo plazo para cada bot. Los bots la consultan antes de responder. De forma predeterminada, solo se guarda automáticamente la conversación principal de cada bot.",
   "settings.externalMemory.hindsight.switch": "Usar la memoria de Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Añade tu clave de Hindsight abajo para activarla.",
   "settings.externalMemory.hindsight.on": "Activada para todos los bots.",
@@ -8532,7 +8532,7 @@
   "sidebar.preview.waitingFor": "Te espera: {what}",
   "native.menu.pointAt": "Señalar algo",
   "hindsightOffer.title": "Dale a tus bots memoria a largo plazo",
-  "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante de cada chat para que tus bots sigan donde lo dejaste.",
+  "hindsightOffer.body": "Hindsight, nuestro socio, recuerda lo importante del chat principal de un bot para que tus bots sigan donde lo dejaste.",
   "hindsightOffer.setUp": "Configurar",
   "routines.event.botsOwnRuns": "Cada uno de estos {count} bots la ejecuta por su cuenta.",
   "app.openBotList": "Abrir lista de bots",
@@ -8544,5 +8544,7 @@
   "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo.",
   "liveConnection.offlineBrief": "No tienes conexión.",
   "liveConnection.helpBrief": "Todavía no hay conexión.",
-  "botAccess.browser.enabled": "Este bot tiene su propio navegador con sus propias sesiones. Puede volver a abrirlo después de que lo cierres. Para evitarlo, detén el turno en curso si lo hay y desactiva esta opción."
+  "botAccess.browser.enabled": "Este bot tiene su propio navegador con sus propias sesiones. Puede volver a abrirlo después de que lo cierres. Para evitarlo, detén el turno en curso si lo hay y desactiva esta opción.",
+  "settings.externalMemory.hindsight.allChats": "Guardar de todos los chats individuales",
+  "settings.externalMemory.hindsight.allChatsHint": "Desactivado: solo se guarda automáticamente la conversación principal de cada bot. Activado: también se guarda cada chat individual, y lo guardado se puede recuperar en los demás."
 }

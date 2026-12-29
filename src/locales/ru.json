@@ -8335,7 +8335,7 @@
   "settings.features.teamLayout": "Простой вид команды",
   "settings.features.teamLayoutLine": "Боты и люди в одном списке. Выключите, чтобы вернуть прежний вид для всех здесь.",
   "settings.externalMemory.group": "Внешняя память",
-  "settings.externalMemory.hindsight.line": "Долговременная память для каждого бота. Боты заглядывают в неё перед ответом и добавляют в неё каждый разговор.",
+  "settings.externalMemory.hindsight.line": "Долговременная память для каждого бота. Боты заглядывают в неё перед ответом. По умолчанию автоматически сохраняется только основной разговор каждого бота.",
   "settings.externalMemory.hindsight.switch": "Использовать память Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Добавьте ниже ключ Hindsight, чтобы включить её.",
   "settings.externalMemory.hindsight.on": "Включена для всех ботов.",
@@ -9217,7 +9217,7 @@
   "sidebar.preview.waitingFor": "Ожидает вас: {what}",
   "native.menu.pointAt": "Указать на что-то",
   "hindsightOffer.title": "Дайте ботам долговременную память",
-  "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из каждого чата, чтобы боты продолжали с того места, где вы остановились.",
+  "hindsightOffer.body": "Hindsight, наш партнёр, запоминает важное из основного чата бота, чтобы боты продолжали с того места, где вы остановились.",
   "hindsightOffer.setUp": "Настроить",
   "routines.event.botsOwnRuns": "Каждый из этих ботов ({count}) выполняет её отдельно.",
   "app.openBotList": "Открыть список ботов",
@@ -9228,5 +9228,7 @@
   "palette.messages": "Сообщения",
   "voice.microphone.lost": "Выбранный микрофон отключился, поэтому звонок вас не слышит. Подключите его снова или выберите другой микрофон в настройках и начните звонок заново.",
   "liveConnection.offlineBrief": "Вы не в сети.",
-  "liveConnection.helpBrief": "Всё ещё нет соединения."
+  "liveConnection.helpBrief": "Всё ещё нет соединения.",
+  "settings.externalMemory.hindsight.allChats": "Сохранять из всех личных чатов",
+  "settings.externalMemory.hindsight.allChatsHint": "Выкл.: автоматически сохраняется только основной разговор каждого бота. Вкл.: сохраняется и каждый личный чат, а сохранённое можно вспомнить в остальных."
 }

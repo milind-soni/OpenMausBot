@@ -13485,7 +13485,7 @@
   "settings.features.teamLayout": "シンプルなチーム画面",
   "settings.features.teamLayoutLine": "ボットと人を 1 つの一覧に表示します。オフにすると、ここの全員が以前の画面に戻ります。",
   "settings.externalMemory.group": "外部メモリ",
-  "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認し、会話ごとに内容を追加します。",
+  "settings.externalMemory.hindsight.line": "すべてのボットのための長期メモリ。ボットは返信の前にここを確認します。既定では、各ボットのメインの会話だけが自動的に保存されます。",
   "settings.externalMemory.hindsight.switch": "Hindsight メモリを使う",
   "settings.externalMemory.hindsight.needsKey": "オンにするには、下に Hindsight のキーを追加してください。",
   "settings.externalMemory.hindsight.on": "すべてのボットでオン。",
@@ -14316,7 +14316,9 @@
   "point.chip.area": "範囲",
   "native.menu.pointAt": "何かを指し示す",
   "hindsightOffer.title": "ボットに長期メモリを",
-  "hindsightOffer.body": "パートナーの Hindsight が各チャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
+  "hindsightOffer.body": "パートナーの Hindsight がボットのメインのチャットの大切なことを覚えておくので、ボットは前回の続きから始められます。",
   "hindsightOffer.setUp": "設定する",
-  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。"
+  "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。",
+  "settings.externalMemory.hindsight.allChats": "すべての 1 対 1 チャットから保存",
+  "settings.externalMemory.hindsight.allChatsHint": "オフ: 各ボットのメインの会話だけが自動的に保存されます。オン: すべての 1 対 1 チャットも保存され、保存された内容は他のチャットでも思い出せます。"
 }

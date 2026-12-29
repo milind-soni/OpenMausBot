@@ -13065,7 +13065,7 @@
   "room.thread.closedBy": "Chiusa da {name} · {when}",
   "settings.features.error": "Impossibile salvare. Controlla la connessione e riprova.",
   "settings.externalMemory.group": "Memoria esterna",
-  "settings.externalMemory.hindsight.line": "Memoria a lungo termine per ogni bot. I bot la consultano prima di rispondere e vi aggiungono ogni conversazione.",
+  "settings.externalMemory.hindsight.line": "Memoria a lungo termine per ogni bot. I bot la consultano prima di rispondere. Per impostazione predefinita, viene salvata automaticamente solo la conversazione principale di ogni bot.",
   "settings.externalMemory.hindsight.switch": "Usa la memoria di Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Aggiungi qui sotto la tua chiave Hindsight per attivarla.",
   "settings.externalMemory.hindsight.on": "Attiva per ogni bot.",
@@ -14492,7 +14492,9 @@
   "point.chip.area": "Un'area",
   "native.menu.pointAt": "Indica qualcosa",
   "hindsightOffer.title": "Dai ai tuoi bot una memoria a lungo termine",
-  "hindsightOffer.body": "Hindsight, nostro partner, ricorda ciò che conta di ogni chat, così i tuoi bot riprendono da dove avevi lasciato.",
+  "hindsightOffer.body": "Hindsight, nostro partner, ricorda ciò che conta della chat principale di un bot, così i tuoi bot riprendono da dove avevi lasciato.",
   "hindsightOffer.setUp": "Configura",
-  "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata."
+  "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata.",
+  "settings.externalMemory.hindsight.allChats": "Salva da tutte le chat individuali",
+  "settings.externalMemory.hindsight.allChatsHint": "Disattivato: viene salvata automaticamente solo la conversazione principale di ogni bot. Attivato: viene salvata anche ogni chat individuale e ciò che è salvato può essere richiamato nelle altre."
 }
