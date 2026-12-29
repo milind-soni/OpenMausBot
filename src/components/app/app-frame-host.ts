@@ -38,9 +38,7 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const now = () => Date.now();
   const check = () => {
-    timer = undefined;
-    if (doc.activeElement !== iframe) return;
-    if (entered) return;
+    if (doc.activeElement !== iframe || entered) return;
     entered = over || near() || now() - tabAt <= TAB_ENTRY_MS;
   };
   const near = () => {
@@ -51,7 +49,7 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   };
   // The active element settles after the event: look on the next turn.
   const soon = () => {
-    if (timer === undefined) timer = setTimeout(check, 0);
+    if (timer === undefined) timer = setTimeout(() => { timer = undefined; check(); }, 0);
   };
   const onEnter = () => { over = true; };
   const onLeave = () => { over = false; };
@@ -79,6 +77,8 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   win?.addEventListener("focus", onLeft);
   return {
     engaged: () => {
+      // The page's word on a quick tap comes right behind the focus the tap moved, before that next turn.
+      if (timer !== undefined) check();
       if (doc.activeElement !== iframe) entered = false;
       return entered && doc.activeElement === iframe && doc.hasFocus();
     },

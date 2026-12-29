@@ -418,6 +418,7 @@ describe("engagement", () => {
     iframe.dispatchEvent(new Event("pointerleave"));
     iframe.focus();
     iframe.dispatchEvent(new Event("focus"));
+    expect(engagement.engaged()).toBe(false);
     await tick();
     expect(engagement.engaged()).toBe(false);
     engagement.dispose();
@@ -425,6 +426,24 @@ describe("engagement", () => {
 });
 
 describe("the page helper's open and escape words", () => {
+  it("open the page from a quick tap, whose word comes right behind the focus it moved", () => {
+    const onOpen = vi.fn();
+    const host = mountAppFrame({ container, doc, title: "Coffee counter", height: 200, hostContext: {}, hostVersion: "1", adapter: adapter(), onOpen });
+    const say = (method: string, over: object = {}) => window.dispatchEvent(new MessageEvent("message", { data: { jsonrpc: "2.0", method, params: {}, ...over }, source: host.iframe.contentWindow! }));
+    say("ui/initialize", { id: 1 });
+    say("ui/notifications/initialized");
+    host.iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+    say("mausbot/notifications/open");
+    expect(onOpen).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    host.iframe.dispatchEvent(new Event("pointerenter"));
+    window.dispatchEvent(new Event("blur"));
+    say("mausbot/notifications/open");
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    host.destroy();
+  });
+
   it("are read only as notifications of the helper's own methods", () => {
     expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} })).toBe("open");
     expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/escape", params: {} })).toBe("escape");

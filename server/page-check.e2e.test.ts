@@ -71,6 +71,8 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     const chatty = await check(page("<script>for (let i = 0; i < 500; i++) console.log(i); draw()</script>"), 390);
     expect(chatty.console.filter((line) => line.level === "log")).toHaveLength(40);
     expect(pageCheckRefusal(chatty)).toMatch(/draw/);
+    const wordy = await check(page("<script>throw new Error('x'.repeat(2e6))</script>"), 390);
+    expect(wordy.console.map((line) => [line.level, line.text.length])).toEqual([["error", 500]]);
     // Grows its own box to the frame's height and a bit more, every time the frame grows.
     const growing = await check(page("<div id=b>grows</div><script>function f(){b.style.height=(innerHeight+40)+'px'}f();addEventListener('resize',f)</script>"));
     expect(growing.loops).toBe(true);

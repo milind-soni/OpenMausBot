@@ -1,10 +1,11 @@
 // When the pool is full, the frame seen least recently is torn down first and only then does the new one
-// mount, so the count of live frames never goes over.
+// mount, so the count of live frames never goes over. A pool that keeps what is in view goes over it only by
+// what is in view at once.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 export const APP_POOL_LIMITS = {
   live: 3,
-  /** Pages in the reply keep their own frames: enough that every one in view stays drawn (a screen holds four or five). */
+  /** Pages in the reply keep their own frames, and more than this while more are in view (a screen holds four or five). */
   liveFit: 8,
   /** A row this close to the viewport counts as visible (px). */
   marginPx: 300,
@@ -16,6 +17,12 @@ export const APP_POOL_LIMITS = {
 
 export interface AppPoolMember {
   evict(): Promise<void>;
+}
+
+interface SlotRequest {
+  key: string;
+  member: AppPoolMember;
+  resolve(granted: boolean): void;
 }
 
 interface Slot {
@@ -33,39 +40,47 @@ export interface AppPool {
   live(): string[];
 }
 
-export function createAppPool(options: { limit?: number; now?: () => number } = {}): AppPool {
+export function createAppPool(options: { limit?: number; now?: () => number; keepInView?: boolean } = {}): AppPool {
   const limit = Math.max(1, options.limit ?? APP_POOL_LIMITS.live);
   const now = options.now ?? (() => Date.now());
+  const keepInView = options.keepInView === true;
   const slots = new Map<string, Slot>();
-  const waiting: Array<{ key: string; member: AppPoolMember; resolve(granted: boolean): void }> = [];
+  const waiting: SlotRequest[] = [];
   /** Keys being torn down to make room: they still count. */
   const leaving = new Set<string>();
   const visibility = new Map<string, { visible: boolean; at: number }>();
 
   /** The slot to give up: a row out of view, the one that left it longest
-   * ago; else the visible one that came into view first. */
+   * ago; else, unless those are kept, the visible one that came into view first. */
   const victim = (except: ReadonlySet<string>): string | undefined => {
     let best: string | undefined;
     let bestScore = Infinity;
     for (const [key, slot] of slots) {
-      if (except.has(key) || leaving.has(key)) continue;
+      if (except.has(key) || leaving.has(key) || (keepInView && slot.visible)) continue;
       const score = (slot.visible ? 1e15 : 0) + slot.seenAt;
       if (score < bestScore) { best = key; bestScore = score; }
     }
     return best;
   };
 
+  const grant = (request: SlotRequest) => {
+    waiting.splice(waiting.indexOf(request), 1);
+    const seen = visibility.get(request.key);
+    slots.set(request.key, { member: request.member, visible: seen?.visible ?? true, seenAt: seen?.at ?? now() });
+    request.resolve(true);
+  };
+  /** A frame being torn down still holds its slot, against its own next request too. */
+  const ready = () => waiting.filter((request) => !leaving.has(request.key));
+
   const pump = () => {
-    // Grant while there is room. A frame being torn down still holds its slot.
-    while (waiting.length && slots.size < limit) {
-      const next = waiting.shift()!;
-      const seen = visibility.get(next.key);
-      slots.set(next.key, { member: next.member, visible: seen?.visible ?? true, seenAt: seen?.at ?? now() });
-      next.resolve(true);
+    for (const request of ready()) {
+      if (slots.size >= limit) break;
+      grant(request);
     }
-    // Make room: one teardown per waiting request not already covered by one.
+    // Make room: one teardown per frame over the limit not already covered by one.
     const asking = new Set(waiting.map((entry) => entry.key));
-    for (let needed = waiting.length - leaving.size; needed > 0; needed -= 1) {
+    let over = slots.size + waiting.length - leaving.size - limit;
+    for (; over > 0; over -= 1) {
       const key = victim(asking);
       if (!key) break;
       leaving.add(key);
@@ -74,6 +89,14 @@ export function createAppPool(options: { limit?: number; now?: () => number } = 
         slots.delete(key);
         pump();
       });
+    }
+    if (!keepInView) return;
+    // Every frame left is in view: another row in view is drawn beside them, one drawn ahead waits.
+    for (const request of ready()) {
+      if (over <= 0) break;
+      if (!visibility.get(request.key)?.visible) continue;
+      grant(request);
+      over -= 1;
     }
   };
 
@@ -95,6 +118,7 @@ export function createAppPool(options: { limit?: number; now?: () => number } = 
       visibility.set(key, { visible, at });
       const slot = slots.get(key);
       if (slot) { slot.visible = visible; slot.seenAt = at; }
+      if (keepInView && !visible) pump();
     },
     release(key) {
       const index = waiting.findIndex((entry) => entry.key === key);
@@ -108,8 +132,8 @@ export function createAppPool(options: { limit?: number; now?: () => number } = 
 }
 
 export const appPool: AppPool = createAppPool();
-/** Pages in the reply, apart from the other apps, so a page in view is never torn down for another. */
-export const fitAppPool: AppPool = createAppPool({ limit: APP_POOL_LIMITS.liveFit });
+/** Pages in the reply, apart from the other apps: one in view is never torn down for another. */
+export const fitAppPool: AppPool = createAppPool({ limit: APP_POOL_LIMITS.liveFit, keepInView: true });
 
 /** `auto` rows ask for a frame each time they come into view; the others only when the person asks (`open`). */
 export function useAppPoolSlot(args: {

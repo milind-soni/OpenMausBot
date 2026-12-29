@@ -54,6 +54,25 @@ describe("a page check", () => {
     expect(host).not.toMatch(/allow-same-origin|allow-top-navigation|allow-popups|allow-forms/);
   });
 
+  it("holds little of what a page says: an answer or a message too long is dropped, and so is what comes after a full wait", async () => {
+    const script = /<script>(.*?)<\/script>/.exec(checkHost("<p>x</p>", "dark"))![1]!;
+    const frame = { postMessage() {} };
+    const host = {} as { __ombAsk(): Promise<unknown>; __ombNext(): Promise<string[]> };
+    let hear: (event: { source: unknown; data: unknown }) => void = () => {};
+    new Function("window", "document", "addEventListener", script)(host, { getElementById: () => ({ contentWindow: frame }) }, (_type: string, listener: typeof hear) => { hear = listener; });
+    const say = (data: unknown) => hear({ source: frame, data });
+
+    const answer = host.__ombAsk();
+    say({ omb: "check", height: 5, lines: [{ level: "log", text: "x".repeat(1_000_000) }] });
+    say({ omb: "check", height: 40, lines: [] });
+    expect(await answer).toEqual({ omb: "check", height: 40, lines: [] });
+
+    for (const length of [400_000, 1_200_000, 500_000, 300_000]) say("x".repeat(length));
+    expect((await host.__ombNext()).map((message) => message.length - 2)).toEqual([400_000, 500_000]);
+    say("read, so there is room again");
+    expect(await host.__ombNext()).toEqual(["\"read, so there is room again\""]);
+  });
+
   it("refuses a page that loops or logs an error, with the reason, and passes a quiet one", () => {
     expect(pageCheckRefusal(passed)).toBeNull();
     expect(pageCheckRefusal({ ...passed, loops: true })).toMatch(/follows the frame/);

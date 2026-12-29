@@ -182,6 +182,8 @@ const helperSource = (room: boolean) => `(function () {
     var position = window.getComputedStyle(element).position;
     return position === "absolute" || position === "fixed";
   };
+  // What the page draws to its window, once drawsToWindow has found it.
+  var covers = [];
   var drawsToWindow = function () {
     var width = window.innerWidth;
     var height = window.innerHeight;
@@ -190,19 +192,25 @@ const helperSource = (room: boolean) => `(function () {
       var box = element.getBoundingClientRect();
       return element !== root && element !== document.body && box.width >= width / 2 && box.height >= height / 2;
     });
-    if (large.some(isLayer)) return true;
-    // Sized from the window with no flow of its own: a map in html, body, #map { height: 100% }.
-    return large.length > 0 && freedHeights(large).some(function (freed) { return freed < 1; });
+    covers = large.filter(isLayer);
+    if (!covers.length) {
+      // Sized from the window with no flow of its own: a map in html, body, #map { height: 100% }.
+      var heights = freedHeights(large);
+      covers = large.filter(function (element, index) { return heights[index] < 1; });
+    }
+    return covers.length > 0;
   };
   // A page drawn to its window keeps the frame's starting height until its
-  // flow needs more: its layers follow the frame, so what it reports must not.
+  // flow needs more, or until it takes away what it drew there (a loading
+  // screen): its layers follow the frame, so what it reports must not.
   var SHORT_FLOW = 120;
   var start = 0;
   var filling = false;
   var heightToReport = function () {
     var flow = Math.ceil(freedHeights([root])[0]);
     if (!start) start = Math.round(window.innerHeight) || 0;
-    if (filling && flow < Math.max(start, SHORT_FLOW)) return start;
+    var covered = filling && covers.some(function (element) { return element.getBoundingClientRect().height > 0; });
+    if (covered && flow < Math.max(start, SHORT_FLOW)) return start;
     filling = start > 0 && flow < SHORT_FLOW && drawsToWindow();
     return filling ? start : flow;
   };
@@ -262,9 +270,10 @@ const helperSource = (room: boolean) => `(function () {
     });
     window.addEventListener("click", function (event) {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      var target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
-      if (!target || (target.closest && target.closest(${JSON.stringify(PAGE_CONTROLS)}))) return;
-      if (window.getComputedStyle(target).cursor === "pointer") return;
+      // The path, not the target: a control inside an open shadow root is named by its host outside it.
+      var path = event.composedPath().filter(function (node) { return node.nodeType === 1; });
+      if (!path.length || path.some(function (element) { return element.matches(${JSON.stringify(PAGE_CONTROLS)}); })) return;
+      if (window.getComputedStyle(path[0]).cursor === "pointer") return;
       var selection = document.getSelection && document.getSelection();
       if (selection && !selection.isCollapsed) return;
       notifyUnlessTaken(event, "${APP_OPEN_METHOD}");

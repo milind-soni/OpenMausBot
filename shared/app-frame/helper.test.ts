@@ -343,14 +343,17 @@ describe("Escape and a click in a bot page", () => {
     await expect.poll(() => page.bridge.initialized).toBe(true);
     const view = page.root.ownerDocument.defaultView!;
     const element = page.root.ownerDocument.body.appendChild(page.root.ownerDocument.createElement(tag));
+    const quiet = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await page.quiet();
+    };
     return {
-      view, element,
+      view, element, quiet, gestures: () => page.seen.gestures,
       /** What the host hears of Escape and then a click on the element. */
       told: async () => {
         element.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         element.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await page.quiet();
+        await quiet();
         return page.seen.gestures;
       },
     };
@@ -360,6 +363,18 @@ describe("Escape and a click in a bot page", () => {
     expect(await (await inPage("p")).told()).toEqual([APP_ESCAPE_METHOD, APP_OPEN_METHOD]);
     expect(await (await inPage("canvas")).told()).toEqual([APP_ESCAPE_METHOD]);
     expect(await (await inPage("button")).told()).toEqual([APP_ESCAPE_METHOD]);
+  });
+
+  it("a click on a control inside an open shadow root is the control's", async () => {
+    const { view, element, quiet, gestures } = await inPage("div");
+    const inside = element.attachShadow({ mode: "open" });
+    const click = async (tag: string) => {
+      inside.appendChild(view.document.createElement(tag)).dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+      await quiet();
+      return gestures();
+    };
+    expect(await click("button")).toEqual([]);
+    expect(await click("p")).toEqual([APP_OPEN_METHOD]);
   });
 
   it("stay the page's when a handler it added after it loaded takes them", async () => {
@@ -408,6 +423,16 @@ describe("the height a bot page reports", () => {
     content = 610;
     page.reflow();
     expect(await settled(page)).toEqual([520, 610]);
+  });
+
+  it("is the content's once a loading screen over the window is gone, however short the content", async () => {
+    let loading = true;
+    const screen = { position: "fixed", width: "window", get height() { return loading ? "window" : 0; } } as const;
+    const page = boot(true, { scene: { flow: () => (loading ? 0 : 76), under: [screen] } });
+    expect(await settled(page)).toEqual([520]);
+    loading = false;
+    page.reflow();
+    expect(await settled(page)).toEqual([520, 76]);
   });
 
   it("settles when the layer covers the window only once the frame is small", async () => {

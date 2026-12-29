@@ -76,6 +76,52 @@ describe("the pool", () => {
     expect(pool.live().sort()).toEqual(["b", "c"]);
   });
 
+  it("that keeps what is in view draws another row in view beside a full screen, and one drawn ahead only once a row leaves", async () => {
+    const pool = createAppPool({ limit: 2, now, keepInView: true });
+    const log: string[] = [];
+    const rows = Object.fromEntries(["a", "b", "c", "ahead"].map((key) => [key, member(log, key)]));
+    for (const key of ["a", "b", "c"]) {
+      pool.seen(key, true);
+      expect(await pool.acquire(key, rows[key]!.member)).toBe(true);
+      clock += 5;
+    }
+    let drawn = false;
+    pool.seen("ahead", false);
+    void pool.acquire("ahead", rows.ahead!.member).then((granted) => { drawn = granted; });
+    await flush();
+    expect(log).toEqual([]);
+    expect(pool.live()).toEqual(["a", "b", "c"]);
+    // One leaves: the pool is back at its size. The next one's slot is free for the row ahead.
+    pool.seen("b", false);
+    rows.b!.finish();
+    await flush();
+    expect([pool.live(), drawn]).toEqual([["a", "c"], false]);
+    pool.seen("a", false);
+    rows.a!.finish();
+    await flush();
+    expect([pool.live(), drawn]).toEqual([["c", "ahead"], true]);
+    expect(log).toEqual(["teardown b", "gone b", "teardown a", "gone a"]);
+  });
+
+  it("gives a row that asks again while its frame is being torn down a new frame only once the old one is gone", async () => {
+    const pool = createAppPool({ limit: 2, now });
+    const log: string[] = [];
+    const [a, b, c] = ["a", "b", "c"].map((key) => member(log, key));
+    await pool.acquire("a", a!.member); clock += 5;
+    await pool.acquire("b", b!.member);
+    const withdrawn = pool.acquire("c", c!.member);
+    pool.release("c");
+    expect(await withdrawn).toBe(false);
+    pool.release("b");
+    let again = false;
+    void pool.acquire("a", a!.member).then((granted) => { again = granted; });
+    await flush();
+    expect([log, again]).toEqual([["teardown a"], false]);
+    a!.finish();
+    await flush();
+    expect([pool.live(), again]).toEqual([["a"], true]);
+  });
+
   it("frees a slot on release, and a withdrawn request resolves false", async () => {
     const pool = createAppPool({ limit: 1, now });
     const log: string[] = [];
