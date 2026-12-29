@@ -223,6 +223,16 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(scoutOf(world.bots).mcpOptIns).toBeUndefined();
   });
 
+  it("keeps a switched-off server the bot was picked for in that list, and adds none it was not picked for", async () => {
+    const world = place({ optIn: ["asleep", "never"] });
+    Object.assign(scoutOf(world.bots), { mcpServers: ["notes"], mcpOptIns: undefined });
+    await world.moves.hold("scout", MY_CLOUD, { back: true });
+    Object.assign(scoutOf(world.bots), { mcpServers: undefined, mcpOptIns: ["asleep"] });
+    expect((await world.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers).toEqual(["shell"]);
+    expect(scoutOf(world.bots).mcpServers).toEqual(["notes", "docs", "asleep"]);
+    expect(scoutOf(world.bots).mcpOptIns).toBeUndefined();
+  });
+
   it("holds the stub as returning: hidden, no turns, keeps what it had; stopped, it is the stub it was, nothing switched on", async () => {
     const { moves, bots, routines } = place();
     const held = await moves.hold("scout", MY_CLOUD, { back: true });

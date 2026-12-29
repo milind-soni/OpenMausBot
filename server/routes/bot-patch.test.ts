@@ -987,6 +987,17 @@ describe("PATCH /api/bots/:id picker actions, worked out against what is saved n
     expect((await patch(bot.id, { mcpSwitch: { name: "x" } })).status).toBe(400);
   });
 
+  it("refuses a phone's first list that an older read of the servers put a selected-only one on", async () => {
+    const { store, bot, patch } = world();
+    const phone = { headers: { "x-openmausbot-companion": "1" } };
+    expect(await patch(bot.id, { mcpServers: ["notes", "vinted"] }, phone), "docs switched off, vinted slipped in").toMatchObject({ status: 409, body: { error: expect.stringContaining("server choices changed") } });
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect((await patch(bot.id, { mcpServers: ["notes"] }, phone)).status, "docs switched off").toBe(200);
+    store.patchBot(bot.id, { mcpServers: undefined });
+    expect((await patch(bot.id, { mcpServers: ["notes", "docs", "vinted"] }, phone)).status, "vinted switched on").toBe(200);
+    expect((await patch(bot.id, { mcpServers: ["vinted", "mail"] }, phone)).status, "a bot with a list of its own").toBe(200);
+  });
+
   it("is an editor's to send and not a chatter's", async () => {
     const member = { kind: "session", scopes: ["client"], session: { id: "s", email: "m@example.test" } } as unknown as RequestAuth;
     const sessions = { isLive: () => true } as unknown as BotPatchRouteDeps["sessions"];

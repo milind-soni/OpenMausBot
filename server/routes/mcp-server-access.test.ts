@@ -37,6 +37,8 @@ interface Options {
   levels?: Record<string, "none" | "view" | "chat" | "edit">;
   template?: { mcpServers?: string[] | null };
   personal?: string[];
+  /** Servers that become each person's own as they are added. */
+  startsPersonal?: string[];
   blocked?: string[];
   sessionLive?: () => boolean;
   /** Who is asking: a loopback script by default. */
@@ -77,6 +79,7 @@ async function setup(options: Options = {}) {
       trail.push(`bot ${store.bot(id)!.name}`);
     },
     persistServers: persistMcpServers, busy: mcpBusy, policyRefusal, personal: () => teamConnections.personMcp(),
+    startsPersonal: (name) => options.startsPersonal?.includes(name) === true,
     template: () => options.template ?? {}, offFor: () => [], startsServers: () => true, changed: () => {}, now: () => Date.now(), newId: () => `undo-${trail.length}-${faults.persists}`,
   });
   const recorded: string[] = [];
@@ -208,6 +211,31 @@ describe("adding a server with a selection", () => {
     const { cfg, add } = await setup();
     expect((await add("notes", { access: { mode: "all" } })).status).toBe(201);
     expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+  });
+
+  it("puts a server added for every bot on the fixed lists too, and leaves them alone when nothing was chosen", async () => {
+    const { cfg, store, add, bot, trail } = await setup();
+    const ada = bot("Ada"), ben = bot("Ben", { mcpServers: ["drive"] });
+    expect((await add("plain")).status).toBe(201);
+    expect(store.bot(ben)!.mcpServers).toEqual(["drive"]);
+    trail.length = 0;
+    expect((await add("notes", { access: { mode: "all" } })).status).toBe(201);
+    expect(trail).toEqual(["server plain:off,notes:off:pending", "bot Ben", "server plain:off,notes:off"]);
+    expect(store.bot(ben)!.mcpServers).toEqual(["drive", "notes"]);
+    expect(store.bot(ada)!.mcpServers).toBeUndefined();
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+  });
+
+  it("refuses to choose bots for a server that becomes each person's own, before adding it", async () => {
+    const { cfg, store, add, bot, trail } = await setup({ startsPersonal: ["mine"] });
+    const ada = bot("Ada");
+    trail.length = 0;
+    for (const access of [{ mode: "selected", bots: [ada] }, { mode: "none" }, { mode: "all" }]) {
+      const refused = await add("mine", { access });
+      expect(refused, access.mode).toMatchObject({ status: 409, body: { code: "refused", error: expect.stringContaining("Each person connects this one themselves") } });
+    }
+    expect([cfg.mcpServers, trail, store.bot(ada)!.mcpOptIns]).toEqual([{}, [], undefined]);
+    expect((await add("mine")).status, "it is added for each person as before").toBe(201);
   });
 
   it("leaves a server off and selected-only when saving the bots fails, and says so", async () => {
@@ -433,6 +461,67 @@ describe("undo", () => {
     expect((await call("POST", "/api/mcp/servers/notes/bots/undo", token)).status).toBe(200);
   });
 
+  it("offers none for a save that only finished an unfinished one", async () => {
+    const { add, enable, bot, choose, faults } = await setup();
+    const ada = bot("Ada");
+    await add("notes");
+    await enable("notes");
+    faults.persist.add(faults.persists + 2);
+    expect(await choose("notes", { mode: "selected", bots: [ada] })).toMatchObject({ status: 500, body: { code: "partial" } });
+    const finished = await choose("notes", { mode: "selected", bots: [ada] });
+    expect(finished).toMatchObject({ status: 200, body: { pending: false, state: { kind: "selected", selected: 1 } } });
+    expect(finished.body.undo).toBeUndefined();
+  });
+
+  it("ends with the next save, also one that brings the same selection back", async () => {
+    const { add, enable, bot, call, choose, read } = await setup();
+    const ada = bot("Ada");
+    await add("notes");
+    await enable("notes");
+    const first = await choose("notes", { mode: "selected", bots: [ada] });
+    await choose("notes", { mode: "none" });
+    const last = await choose("notes", { mode: "selected", bots: [ada] });
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token: first.body.undo })).status).toBe(410);
+    expect((await read("notes")).body.state).toMatchObject({ kind: "selected", selected: 1 });
+    expect(await call("POST", "/api/mcp/servers/notes/bots/undo", { token: last.body.undo })).toMatchObject({ status: 200, body: { state: { kind: "none" } } });
+  });
+
+  it.each([
+    ["a bot", ({ patches }: { patches: number }) => ({ patch: patches + 1 })],
+    ["the last switch", ({ persists }: { persists: number }) => ({ persist: persists + 2 })],
+  ])("keeps the server off when saving %s stops it, and goes on with the rest when pressed again", async (_what, failing) => {
+    const { add, enable, bot, call, choose, read, store, mounted, faults } = await setup();
+    const ada = bot("Ada"), ben = bot("Ben", { mcpServers: ["other"] });
+    await add("notes");
+    await enable("notes");
+    const before = (await read("notes")).body.state;
+    const token = (await choose("notes", { mode: "all" })).body.undo;
+    expect(store.bot(ben)!.mcpServers).toEqual(["other", "notes"]);
+    const undo = () => call("POST", "/api/mcp/servers/notes/bots/undo", { token });
+    const at: { patch?: number; persist?: number } = failing(faults);
+    if (at.patch) faults.patch.add(at.patch);
+    if (at.persist) faults.persist.add(at.persist);
+    expect(await undo()).toMatchObject({ status: 500, body: { code: "partial", undo: token, view: { enabled: false, pending: true } } });
+    expect([ada, ben].map(mounted)).toEqual([[], []]);
+    expect(await undo()).toMatchObject({ status: 200, body: { enabled: true, pending: false, optIn: false, state: before } });
+    expect(store.bot(ben)!.mcpServers).toEqual(["other"]);
+    expect(mounted(ada)).toEqual(["notes"]);
+    expect((await undo()).status, "done once").toBe(410);
+  });
+
+  it("gives way to a new choice after it stopped part way", async () => {
+    const { add, enable, bot, call, choose, faults } = await setup();
+    const ada = bot("Ada");
+    bot("Ben", { mcpServers: ["other"] });
+    await add("notes");
+    await enable("notes");
+    const token = (await choose("notes", { mode: "all" })).body.undo;
+    faults.patch.add(faults.patches + 1);
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token })).status).toBe(500);
+    expect(await choose("notes", { mode: "selected", bots: [ada] })).toMatchObject({ status: 200, body: { pending: false, enabled: false } });
+    expect((await call("POST", "/api/mcp/servers/notes/bots/undo", { token })).status).toBe(410);
+  });
+
   it("puts back the legacy state: new bots inherit the server and a fixed list leaves it out", async () => {
     const { choose, store, call, read, bot, add, enable } = await setup();
     const a = bot("Ada"), b = bot("Ben", { mcpServers: ["other"] });
@@ -517,6 +606,22 @@ describe("editing and removing a server", () => {
   });
 });
 
+describe("what a phone is told about a bot's servers", () => {
+  it("counts a selected-only server as off for a bot nobody picked, so a first list made there leaves it out", async () => {
+    const { add, enable, bot, call } = await setup();
+    const picked = bot("Ada"), other = bot("Ben"), listed = bot("Cy", { mcpServers: ["notes"] });
+    await add("notes");
+    await enable("notes");
+    await add("vinted", { access: { mode: "selected", bots: [picked] } });
+    await enable("vinted");
+    const servers = async (id: string) => (await call("GET", `/api/bots/${id}/mcp-servers`, undefined, { "x-openmausbot-companion": "1" })).body.servers
+      .map((server: { name: string; enabled: boolean; on: boolean }) => [server.name, server.enabled, server.on]);
+    expect(await servers(picked)).toEqual([["notes", true, true], ["vinted", true, true]]);
+    expect(await servers(other)).toEqual([["notes", true, true], ["vinted", false, false]]);
+    expect(await servers(listed), "with a list of its own the switch shows as it is").toEqual([["notes", true, true], ["vinted", true, false]]);
+  });
+});
+
 describe("what else mounts a server agrees with the helper", () => {
   it("gives customMcpServers and the servers on another computer the same answer for a selected-only server", async () => {
     const world = await setup();
@@ -570,6 +675,15 @@ describe("saving and recovering a bot selection", () => {
     expect((plain.cfg.mcpServers as Record<string, object>).notes).toMatchObject({ args: ["notes-mcp", "--again"] });
     expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("accessPending");
     expect((plain.cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("optIn");
+  });
+
+  it("stays a server bots can be chosen for while a choice is unfinished", async () => {
+    const { choose, faults, call, a, cfg } = await world();
+    faults.patch.add(faults.patches + 1);
+    await choose("notes", { mode: "selected", bots: [a] });
+    expect(await call("PUT", "/api/mcp/servers/notes", { command: "npx", args: ["notes-mcp"], bot: a })).toMatchObject({ status: 409, body: { code: "access_pending" } });
+    expect((cfg.mcpServers as Record<string, object>).notes).not.toHaveProperty("bot");
+    expect((await choose("notes", { mode: "selected", bots: [a] })).status).toBe(200);
   });
 
   it("says the save never began, with the switch as read back, when the first write fails", async () => {
