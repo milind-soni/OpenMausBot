@@ -11,7 +11,8 @@
 // An address that takes no connection at all holds every turn's start up to the engines' own timeouts (20 s). It is left
 // out too, on the app's own patient connection try (mcp-reach.ts), never on an engine's word alone, and each message tries
 // it briefly again. Once a connection opens the server is back, however it answers after that. It is left out only for the
-// bots whose turns reach it by such a connection too: another may have a way there this process can't see.
+// bots whose turns reach it by such a connection too, or whose AI waited for it in vain itself: another may have a way there
+// this process can't see.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 

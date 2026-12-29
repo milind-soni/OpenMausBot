@@ -77,11 +77,14 @@ export function createWebhookRoutes({ webhooks, ingress, visible, maker }: Webho
         const next = { botId: cleaned(asked.botId ?? known.botId), groupId: cleaned(asked.groupId === undefined ? known.groupId : asked.groupId) };
         if (!webhookVisible(next, visible(auth))) return json(res, 404, { error: "no such webhook" });
       }
-      // Taken over as a routine is (routes/routines.ts): one that is nobody's, or whose maker lost the bot, is theirs once
-      // they write its instructions, and nobody's when they only turn it on.
-      const barred = webhooks.barred(id), person = maker?.(auth);
-      const takes = person && asked && "prompt" in asked && (barred || webhooks.work(id)?.maker === null);
-      const webhook = webhooks.update(id, patch, takes ? person : barred && asked?.enabled === true ? null : undefined);
+      // Taken over as a routine is (routes/routines.ts): one that is nobody's, or whose maker lost the bot or can't use the
+      // one it is moved to, is theirs once they write its instructions, and nobody's when they only turn it on.
+      const barred = webhooks.barred(id), nobodys = webhooks.work(id)?.maker === null, person = maker?.(auth);
+      const webhook = webhooks.update(id, patch, () => {
+        if (!nobodys && !barred && !webhooks.barred(id)) return undefined;
+        if (person && asked && "prompt" in asked) return person;
+        return !nobodys && asked?.enabled === true ? null : undefined;
+      });
       return webhook ? json(res, 200, { webhook }) : json(res, 404, { error: "no such webhook" });
     }
     if (!match[2] && method === "DELETE") {

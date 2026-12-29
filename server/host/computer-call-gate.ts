@@ -14,6 +14,12 @@ export function takesAsked(query: URLSearchParams): [since: number | undefined, 
   return [Number.isSafeInteger(since) ? since : undefined, count !== null];
 }
 
+/** Whether a call sent at `arrived`, by this machine's clock, was sent before the turn began: the bridge and its bearer outlast a
+ * turn, so a call that waited in the bridge must not act on the next turn's leave, nor be journalled as the next turn's. */
+export function fromEarlierTurn(arrived: string | null, turn: { turnStartedAt?: number }): boolean {
+  return arrived !== null && turn.turnStartedAt !== undefined && Number(arrived) <= turn.turnStartedAt;
+}
+
 export function createComputerCallGate<T extends { threadId: string; generation: string; botId: string }>(deps: {
   autoVmClaims: AutoVmClaimTable;
   sharedVm: ReturnType<typeof createSharedVmControl>;
