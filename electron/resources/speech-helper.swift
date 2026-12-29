@@ -157,9 +157,23 @@ let lifelineFile: String = {
 let lifelineFD = Darwin.open(lifelineFile, O_RDONLY | O_NONBLOCK)
 guard lifelineFD >= 0 else { fail("lifeline-unavailable") }
 
+// In selected-input mode Electron also sends 16 kHz mono signed samples through the private owner pipe.
+// Serialize delivery and finish on the main queue so no audio can follow endAudio().
+let pcmInput = CommandLine.arguments.contains("--pcm-input")
+var deliverPCM: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+let pcmFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+
 func checkOwner() {
-  var byte: UInt8 = 0
-  let count = Darwin.read(lifelineFD, &byte, 1)
+  var samples = [Int16](repeating: 0, count: 2048)
+  let count = samples.withUnsafeMutableBytes { Darwin.read(lifelineFD, $0.baseAddress, $0.count) }
+  if count > 0, let deliver = deliverPCM {
+    let frames = AVAudioFrameCount(count / 2)
+    guard count % 2 == 0, let buffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: frames),
+      let channel = buffer.floatChannelData?[0] else { fail("mic-failed") }
+    buffer.frameLength = frames
+    for i in 0..<Int(frames) { channel[i] = Float(samples[i]) / 32768 }
+    deliver(buffer, AVAudioTime(hostTime: mach_absolute_time()))
+  }
   guard count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR) else { return }
   let sessionDir = (lifelineFile as NSString).deletingLastPathComponent
   // Owner death leaves private transcripts behind. Remove only this session's known files, never a directory tree.
@@ -174,7 +188,7 @@ func checkOwner() {
 
 // LaunchServices reparents the helper. FIFO EOF binds capture to Electron's lifetime without trusting a reusable PID.
 checkOwner()
-let ownerSource = DispatchSource.makeReadSource(fileDescriptor: lifelineFD, queue: .global(qos: .userInitiated))
+let ownerSource = DispatchSource.makeReadSource(fileDescriptor: lifelineFD, queue: pcmInput ? .main : .global(qos: .userInitiated))
 ownerSource.setEventHandler { checkOwner() }
 ownerSource.resume()
 
@@ -531,7 +545,12 @@ let recorder: PcmRecorder? = {
 
 /// The mic's audio, handed on as it comes: a mono or stereo buffer as the device gives it, or, above two channels, the
 /// one channel carrying the most signal.
-func listen(_ engine: AVAudioEngine, _ deliver: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) {
+func listen(_ engine: AVAudioEngine?, _ deliver: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) {
+  guard let engine else {
+    deliverPCM = deliver
+    emit(["pcmReady": true])
+    return
+  }
   let node = engine.inputNode
   // Audio interfaces can present many input channels (a UA Apollo shows 16) with the mic on only one
   // of them. SFSpeechRecognizer fails with a generic error on such buffers, so above two channels the
@@ -564,16 +583,25 @@ func listen(_ engine: AVAudioEngine, _ deliver: @escaping (AVAudioPCMBuffer, AVA
   }
 }
 
+func stopListening(_ engine: AVAudioEngine?) {
+  if let engine {
+    engine.stop()
+    engine.inputNode.removeTap(onBus: 0)
+  } else {
+    deliverPCM = nil
+    emit(["pcmDone": true])
+  }
+}
+
 /// Recording with no recognizer: the mic is the only thing macOS asks about.
 func recordOnlyRun(_ recorder: PcmRecorder) {
-  let engine = AVAudioEngine()
+  let engine = pcmInput ? nil : AVAudioEngine()
   var finished = false
   let finish = {
     DispatchQueue.main.async {
       guard !finished else { return }
       finished = true
-      engine.stop()
-      engine.inputNode.removeTap(onBus: 0)
+      stopListening(engine)
       recorder.close()
       exit(0)
     }
@@ -582,8 +610,8 @@ func recordOnlyRun(_ recorder: PcmRecorder) {
   recorder.full = finish
   listen(engine) { buffer, when in recorder.append(buffer, at: when) }
   do {
-    engine.prepare()
-    try engine.start()
+    engine?.prepare()
+    try engine?.start()
   } catch { fail("mic-failed") }
 }
 
@@ -868,7 +896,7 @@ SFSpeechRecognizer.requestAuthorization { status in
 
   if CommandLine.arguments.contains("--talk-over") {
     let args = CommandLine.arguments
-    guard #available(macOS 14.0, *), endpointMs > 0, let index = args.firstIndex(of: "--turn-file"), index + 1 < args.count
+    guard #available(macOS 14.0, *), !pcmInput, endpointMs > 0, let index = args.firstIndex(of: "--turn-file"), index + 1 < args.count
     else { fail("no-echo-cancel") }
     DispatchQueue.main.async {
       let listener = TalkOverListener(recognizer: recognizer, turnFile: args[index + 1])
@@ -879,15 +907,13 @@ SFSpeechRecognizer.requestAuthorization { status in
   }
 
   let request = recognitionRequest(recognizer)
-  let engine = AVAudioEngine()
-  let node = engine.inputNode
+  let engine = pcmInput ? nil : AVAudioEngine()
   var audioFinished = false
   let finishAudio = {
     DispatchQueue.main.async {
       guard !audioFinished else { return }
       audioFinished = true
-      engine.stop()
-      node.removeTap(onBus: 0)
+      stopListening(engine)
       recorder?.close()
       request.endAudio()
     }
@@ -915,8 +941,8 @@ SFSpeechRecognizer.requestAuthorization { status in
     request.append(buffer)
   }
   do {
-    engine.prepare()
-    try engine.start()
+    engine?.prepare()
+    try engine?.start()
   } catch { fail("mic-failed") }
 
   recognizer.recognitionTask(with: request) { result, error in

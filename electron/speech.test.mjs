@@ -111,6 +111,19 @@ describe.skipIf(platform === "win32")("native speech file transport", () => {
   };
   const flag = (session, name) => session.args.includes(name) ? session.args[session.args.indexOf(name) + 1] : undefined;
 
+  it("keeps a selected input for meeting pauses and never opens a default input for talk-over", async () => {
+    const { heard, sink } = sinkOf();
+    const meeting = { endpointMs: 2200, meetingNames: ["Rocket"], meetingPause: "decision", input: vi.fn() };
+    startSpeech(sink, { ...meeting, talkOver: true });
+    expect(heard.ends).toEqual([{ code: 2, reason: "no-echo-cancel" }]);
+    expect(fixture.launches).toHaveLength(0);
+    expect(meeting.input).not.toHaveBeenCalled();
+    await start(sink, meeting);
+    const session = fixture.launches.at(-1);
+    expect(session.args).toContain("--pcm-input");
+    expect(flag(session, "--meeting-pause")).toBe("decision");
+  });
+
   it("only opts the native room mic into the requested pause detection", async () => {
     const meeting = { endpointMs: 2200, meetingNames: ["Rocket", "Tango"] };
     for (const mode of ["conversation", "decision"]) {
@@ -358,3 +371,51 @@ describe("Windows speech helper", () => {
   });
 });
 
+
+it("waits for Windows desktop speech before requesting PCM and never opens a mic on OneCore", async () => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const input = vi.fn();
+  await start(sink, { input });
+  const { args, proc, scriptText } = fixture.launches.at(-1);
+  expect(args).toContain("-PcmInput");
+  expect(scriptText.indexOf("error = 'microphone-choice'")).toBeGreaterThan(0);
+  expect(scriptText.indexOf("error = 'microphone-choice'")).toBeLessThan(scriptText.indexOf("& $onecore"));
+  proc.stdout.emit("data", '{"error":"microphone-choice"}\n');
+  proc.emit("close", 1);
+  expect(input).not.toHaveBeenCalled();
+  expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-choice" });
+});
+
+it("forwards audio only for the current Windows session and closes capture on stop", async () => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = vi.fn();
+  const input = vi.fn(() => close);
+  await start(sink, { input });
+  const { proc } = fixture.launches.at(-1);
+  proc.stdout.emit("data", '{"pcmReady":true}\n');
+  expect(input).toHaveBeenCalledTimes(1);
+  const [send] = input.mock.calls[0];
+  send(Buffer.from([1, 0]));
+  stopSpeech();
+  send(Buffer.from([2, 0]));
+  expect(proc.stdin.written).toEqual([Buffer.from([1, 0])]);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(sink.transcript).not.toHaveBeenCalled();
+});
+
+it.skipIf(platform === "win32")("selects PCM for Mac recordings and stops on a lost mic", async () => {
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = vi.fn();
+  const input = vi.fn(() => close);
+  await start(sink, { input, record: "/tmp/example", recordOnly: true });
+  const session = fixture.launches.at(-1);
+  expect(session.args).toContain("--pcm-input");
+  emit(session, { pcmReady: true });
+  await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1));
+  input.mock.calls[0][1]();
+  expect(close).toHaveBeenCalledOnce();
+  expect(existsSync(session.stop)).toBe(true);
+  expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-missing" });
+});

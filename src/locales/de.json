@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Wähle in den Mikrofoneinstellungen den Systemstandard oder installiere ein passendes Windows-Sprachpaket für die Spracherkennung.",
   "cloudSuggestion.result": "Soll das auch laufen, wenn dein Computer aus ist? Du kannst diesen Bot und seine Routinen in die Cloud verschieben.",
   "cloudSuggestion.phone": "Dein Handy verbindet sich mit diesem Computer. Mit der Cloud kannst du deine Bots auch nutzen, wenn dieser Computer aus ist.",
   "server.routines.personalReset": "Team Cloud erkennt nicht, wann dein persönliches Claude-Limit zurückgesetzt wird. Wähle eine Uhrzeit.",
@@ -3796,7 +3797,7 @@
   "voice.hearLanguage": "Deine Sprache",
   "voice.hearLanguage.help": "Sagt ElevenLabs, welche Sprache es erwarten soll, statt sie zu raten.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Anrufe und Diktat hören über dieses Mikrofon. Die eigene Spracherkennung der Desktop-App und das Sprech-Tastenkürzel nutzen vorerst nur das Standardmikrofon des Systems.",
+  "voice.microphone.help": "Anrufe und Diktat hören über dieses Mikrofon.",
   "voice.microphone.default": "Systemstandard",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Gewähltes Mikrofon (nicht verbunden)",

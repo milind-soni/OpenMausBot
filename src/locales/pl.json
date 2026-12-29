@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Wybierz domyślny mikrofon systemu lub zainstaluj zgodny pakiet rozpoznawania mowy systemu Windows dla swojego języka.",
   "cloudSuggestion.result": "Chcesz uruchamiać to zadanie przy wyłączonym komputerze? Możesz przenieść tego bota i jego procedury do Cloud.",
   "cloudSuggestion.phone": "Telefon łączy się z tym komputerem. Dzięki Cloud możesz korzystać z botów nawet wtedy, gdy komputer jest wyłączony.",
   "server.routines.personalReset": "Team Cloud nie wykrywa momentu odnowienia Twojego osobistego limitu Claude. Wybierz godzinę.",
@@ -792,7 +793,7 @@
   "voice.notes": "Notatki głosowe",
   "voice.notesHelp": "Pozwól temu agentowi wysyłać notatki głosowe; domyślnie włączone, chyba że wyłączysz to tutaj.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Połączenia i dyktowanie słuchają przez ten mikrofon. Własne rozpoznawanie mowy aplikacji desktopowej i skrót do mówienia na razie używają tylko domyślnego mikrofonu systemu.",
+  "voice.microphone.help": "Połączenia i dyktowanie słuchają przez ten mikrofon.",
   "voice.microphone.default": "Domyślny systemu",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Wybrany mikrofon (niepodłączony)",

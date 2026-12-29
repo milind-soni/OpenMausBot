@@ -126,3 +126,24 @@ describe.skipIf(!found || process.platform !== "win32")("Windows speech helpers 
     expect(result.stdout).toBe("");
   }, 120_000);
 });
+
+describe.skipIf(!found || process.platform !== "win32")("selected microphone PCM", () => {
+  const listen = language => spawnSync(shell, [...ARGS, "-ExecutionPolicy", "Bypass", "-File", CLASSIC, "-Language", language, "-PcmInput"],
+    { encoding: "utf8", input: Buffer.alloc(32_000), timeout: 45_000 });
+
+  it("stops before opening OneCore when no desktop language matches", () => {
+    const result = listen("qaa");
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout.trim())).toEqual({ error: "microphone-choice" });
+  }, 60_000);
+
+  it("accepts a second of silence and finishes at EOF with an installed desktop pack", ctx => {
+    const language = run("Add-Type -AssemblyName System.Speech; try { [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()[0].Culture.Name } catch {}");
+    if (!language) return ctx.skip("no desktop speech pack");
+    const result = listen(language);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const lines = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    expect(lines[0]).toEqual({ pcmReady: true });
+    expect(lines.at(-1)).toEqual({ partial: false, text: "" });
+  }, 60_000);
+});

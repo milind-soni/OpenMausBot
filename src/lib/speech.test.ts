@@ -300,3 +300,20 @@ describe("call speech-end note", () => {
     expect(callSpeechEndNote(undefined)).toBe("composer.dictation.failed");
   });
 });
+
+it("passes the exact current input only to desktops supporting selected audio", async () => {
+  const ogb = { speechInput: vi.fn(), speechStart: vi.fn(async () => 17) };
+  vi.stubGlobal("window", { ogb });
+  cacheDesktopCapabilities(withDictation(WINDOWS));
+  const bridge = speechBridge(null)!;
+  chooseMicrophone("headset");
+  try {
+    expect(await bridge.speechStart({ endpointMs: 900 })).toBe(17);
+    expect(ogb.speechStart).toHaveBeenCalledWith({ endpointMs: 900, microphoneId: "headset" });
+    chooseMicrophone("");
+    await bridge.speechStart();
+    expect(ogb.speechStart).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    chooseMicrophone("");
+  }
+});

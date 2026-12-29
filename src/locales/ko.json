@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "마이크 설정에서 시스템 기본값을 선택하거나 사용 언어에 맞는 Windows 음성 인식 팩을 설치하세요.",
   "cloudSuggestion.result": "컴퓨터가 꺼져 있을 때도 실행할까요? 이 봇과 루틴을 클라우드로 옮길 수 있어요.",
   "cloudSuggestion.phone": "휴대폰은 이 컴퓨터에 연결돼요. 클라우드를 사용하면 컴퓨터가 꺼져 있을 때도 봇을 사용할 수 있어요.",
   "server.routines.personalReset": "Team Cloud는 개인 Claude 한도가 초기화되는 시점을 감지할 수 없습니다. 시간을 선택하세요.",
@@ -792,7 +793,7 @@
   "voice.notes": "음성 메모",
   "voice.notesHelp": "이 에이전트가 음성 메모를 보낼 수 있게 해요. 여기서 끄지 않으면 켜져 있어요.",
   "voice.microphone": "마이크",
-  "voice.microphone.help": "통화와 받아쓰기는 이 마이크로 듣습니다. 데스크톱 앱 자체의 음성 인식과 말하기 단축키는 당분간 시스템 기본 마이크만 사용합니다.",
+  "voice.microphone.help": "통화와 받아쓰기는 이 마이크로 듣습니다.",
   "voice.microphone.default": "시스템 기본값",
   "voice.microphone.unnamed": "마이크 {n}",
   "voice.microphone.notConnected": "선택한 마이크(연결 안 됨)",

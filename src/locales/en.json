@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Choose System default in Microphone settings or install a compatible Windows speech pack for your language.",
   "cloudSuggestion.result": "Want this to run while your computer is off? You can move this bot and its routines to Cloud.",
   "cloudSuggestion.phone": "Your phone connects to this computer. With Cloud, you can use your bots even when this computer is off.",
   "server.routines.personalReset": "Team Cloud can’t detect when your personal Claude limit resets. Choose a time instead.",
@@ -1317,7 +1318,7 @@
   "voice.hearLanguage": "Language you speak",
   "voice.hearLanguage.help": "Tells ElevenLabs which language to expect instead of guessing it.",
   "voice.microphone": "Microphone",
-  "voice.microphone.help": "Calls and dictation listen through this microphone. The desktop app's own speech recognition and the talk shortcut use only the system default for now.",
+  "voice.microphone.help": "Calls and dictation listen through this microphone.",
   "voice.microphone.default": "System default",
   "voice.microphone.unnamed": "Microphone {n}",
   "voice.microphone.notConnected": "Chosen microphone (not connected)",

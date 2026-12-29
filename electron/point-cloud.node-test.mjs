@@ -194,8 +194,12 @@ test("Show and tell is separate from Home and never gives the Cloud local voice 
   const { bridge, invoked } = preload(CLOUD, { point: true });
   assert.equal(typeof bridge.pointCaptures, "function");
   assert.equal(bridge.pointAndAsk.voice, undefined);
+  assert.equal(bridge.speechStart, undefined);
+  assert.equal(bridge.speechStop, undefined);
   await assert.rejects(bridge.pointAndAsk.set(true));
   assert.deepEqual(invoked, []);
+  bridge.speechInput("chosen");
+  assert.deepEqual(invoked, [["speech:input", "chosen"]]);
   const clicked = preload(CLOUD, { point: true, activation: true });
   await clicked.bridge.pointAndAsk.set(true);
   assert.equal(clicked.invoked[0][0], "point-and-ask:set");
@@ -203,6 +207,7 @@ test("Show and tell is separate from Home and never gives the Cloud local voice 
     const remote = preload(CLOUD, options).bridge;
     assert.equal(remote.pointAndAsk, undefined);
     assert.equal(remote.pointCaptures, undefined);
+    assert.equal(remote.speechInput, undefined);
   }
   assert.equal(typeof preload(LOCAL).bridge.pointAndAsk.voice, "function");
 });
