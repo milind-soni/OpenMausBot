@@ -54,10 +54,10 @@ export function addRequestOf(choice: McpAccessChoice, bots: ReadonlyArray<{ fixe
   return request?.mode === "all" && !bots.some((bot) => bot.fixedList) ? null : request;
 }
 
-/** The choice that matches what is saved now. */
-export function choiceOf(view: Pick<McpAccessView, "optIn" | "bots" | "state">): McpAccessChoice {
+/** The choice that matches what is saved now, or the one that was being saved when it is unfinished. */
+export function choiceOf(view: Pick<McpAccessView, "optIn" | "pending" | "bots" | "state">): McpAccessChoice {
   const selected = new Set(view.bots.filter((bot) => bot.selected).map((bot) => bot.id));
-  if (!view.optIn) return view.bots.some((bot) => !bot.selected) ? { mode: "current", selected } : { mode: "all", selected };
+  if (!view.optIn) return !view.pending && view.bots.some((bot) => !bot.selected) ? { mode: "current", selected } : { mode: "all", selected };
   return { mode: selected.size ? "selected" : "none", selected };
 }
 
@@ -83,7 +83,7 @@ export function diffOf(view: Pick<McpAccessView, "bots">, choice: McpAccessChoic
 /** The bots a legacy server leaves out: a fixed list without it, so the server is on for some bots and not others. */
 export const leftOutOf = (view: Pick<McpAccessView, "optIn" | "bots">): McpAccessRow[] => (view.optIn ? [] : view.bots.filter((bot) => !bot.selected));
 
-export const sameChoice = (view: Pick<McpAccessView, "optIn" | "bots" | "state">, choice: McpAccessChoice): boolean => {
+export const sameChoice = (view: Pick<McpAccessView, "optIn" | "pending" | "bots" | "state">, choice: McpAccessChoice): boolean => {
   const now = choiceOf(view);
   return now.mode === choice.mode && (choice.mode !== "selected" || (now.selected.size === choice.selected.size && [...now.selected].every((id) => choice.selected.has(id))));
 };

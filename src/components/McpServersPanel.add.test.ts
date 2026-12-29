@@ -25,6 +25,7 @@ vi.mock("@/state/store", () => ({
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
 vi.mock("@/lib/mcp-servers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-servers")>()), updateMcpServers: vi.fn() }));
 
+import { emptyDraft, signsInByPerson } from "./mcp-draft";
 import { McpServersPanel, SWITCH_SETTLE_MS } from "./McpServersPanel";
 
 const ID = "id-7f3a9c2e1b.access";
@@ -311,6 +312,20 @@ describe("Adding an MCP server on a Team Cloud", () => {
     await click("Add");
     expect(calls("POST", "/api/mcp/servers")[1]?.body).toMatchObject({ name: "corp", oauth: { clientId: "corp-app" } });
     expect(calls("POST", "/api/mcp/servers")[1]?.body).not.toHaveProperty("access");
+  });
+
+  it.each([["offline_access", true], [" , ", false]])("counts a server with only the scopes %j as one each person signs in to: %s", (oauthScopes, own) => {
+    expect(signsInByPerson({ ...emptyDraft(), transport: "remote", oauthScopes })).toBe(own);
+  });
+
+  it("sends the choice of bots with the team's servers of a paste, never with one each person signs in to", async () => {
+    fixture.bots = [{ id: "ps", name: "Personal Shopper" }];
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']",
+      "claude mcp add --transport http corp https://corp.example.com/mcp --client-id corp-app\nclaude mcp add --transport http wiki https://wiki.example.com/mcp");
+    await chooseBots("No bots");
+    await click("Add");
+    expect(calls("POST", "/api/mcp/servers").map(({ body }) => [body.name, body.access])).toEqual([["corp", undefined], ["wiki", { mode: "none" }]]);
   });
 
   it.each(["Authorization", "X-Api-Key"])("keeps %s as this person's own when it's Only for me", async (header) => {

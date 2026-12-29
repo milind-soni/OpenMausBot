@@ -775,7 +775,7 @@ test("a bot with no choice of selected-only servers is sent as before, to a Clou
 
 test("a tools update clears old grants on a Cloud that supports bot selection", () => {
   assert.deepEqual(botPatch({}, ["tools"], true), { mcpOptIns: null });
-  assert.deepEqual(botPatch({ mcpOptIns: ["notes"] }, ["tools"], true), { mcpOptIns: ["notes"] });
+  assert.deepEqual(botPatch({ mcpOptIns: ["notes"] }, ["tools"], true), { mcpOptIns: ["notes"], mcpServers: null }, "a list My Cloud still has would leave the choice without effect");
   assert.deepEqual(botPatch({ mcpServers: ["linear"], mcpOptIns: ["notes"] }, ["tools"], true), { mcpServers: ["linear"], mcpOptIns: null });
   assert.deepEqual(botPatch({}, ["tools"], false), {});
 });

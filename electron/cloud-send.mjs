@@ -98,7 +98,7 @@ export function botPatch(bot, parts, keepsSelection = false) {
     if (names) Object.assign(body, pick(bot, names));
   }
   if (Array.isArray(body.mcpServers)) delete body.mcpOptIns;
-  if (keepsSelection && parts.includes("tools") && !body.mcpOptIns?.length) body.mcpOptIns = null;
+  if (keepsSelection && parts.includes("tools")) Object.assign(body, body.mcpOptIns?.length ? { mcpServers: null } : { mcpOptIns: null });
   if (body.approvalMode === "custom") delete body.approvalMode;
   if (record(body.modelSelection)) body.modelSelection = pick(body.modelSelection, ["instanceId", "model", "effort", "variant"]);
   if (parts.includes("model") && record(body.modelSelection)) body.requireAvailableModel = true;

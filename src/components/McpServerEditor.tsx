@@ -80,7 +80,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}), ...(chosen ? { access: chosen } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}), ...(chosen && !(team && signsInByPerson(each)) ? { access: chosen } : {}) });
     }
     if (choosesBots && access.mode === "selected" && access.selected.size === 0) { setError({ key: "mcpAccess.selectOne" }); return; }
     setError(null);
@@ -256,7 +256,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [
           <div className="text-[12px] font-medium text-ink">{t("mcpAccess.add.title")}</div>
           <div className="mt-2"><McpBotChoice name="mcp-add-access" bots={bots} choice={access} onChange={setAccess} disabled={busy}
             currentNote={t("mcpAccess.add.current", { bots: bots.filter((bot) => bot.fixedList).map((bot) => bot.name).join(", ") })} /></div>
-          {(access.mode === "selected" || access.mode === "none") && <p className="mt-2 text-[11px] text-ink-secondary">{t("mcpAccess.add.note")}</p>}
+          {(access.mode === "selected" || access.mode === "none") && <p className="mt-2 text-[12px] text-ink-secondary">{t("mcpAccess.add.note")}</p>}
         </div>
       )}
       {error && <p role="alert" className="mt-3 text-[12px] text-danger">{t(error.key, error.params)}</p>}

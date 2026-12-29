@@ -10,7 +10,7 @@ import {
   addServer, disconnectOwnApp, disconnectOwnServer, failureWords, ownAppSignIn, ownServerSignIn, saveOwnKey, saveServerKey, serverLabel, settleServer, signInAfter, teamAppSignIn, teamServerSignIn, testServer,
   NeedsKey, type ConnectionScope, type NewServer, type ServerAddress, type ServerStep,
 } from "@/lib/team-apps";
-import { useMcpSwitch } from "@/lib/use-mcp-switch";
+import { saveMcpSwitch } from "@/lib/use-mcp-switch";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { mcpSelectionAllows } from "../../shared/mcp-bot-access";
 import { useSignIns } from "./use-sign-ins";
@@ -33,7 +33,6 @@ export function useAppConnections(admin: boolean | null) {
   const grants = useAppGrants({ status: team?.services ?? {}, emailConnected: null, inventoryReady: team?.complete === true });
 
   const dispatch = useStoreDispatch();
-  const switching = useMcpSwitch();
   const startingBot = useStoreSelector((state) => state.bots.find((bot) => bot.id === grants.startingBot)), fromBot = useRef(startingBot);
   fromBot.current = startingBot;
   const backToBot = () => {
@@ -46,7 +45,9 @@ export function useAppConnections(admin: boolean | null) {
   const connected = (of: Connection) => {
     const bot = fromBot.current;
     if (!of.mine && of.kind === "app") grants.appConnected(of.id, of.label);
-    if (of.kind === "mcp" && bot && !mcpSelectionAllows(bot, listing(of.id) ?? { name: of.id })) switching.send(bot.id, { name: of.id, on: true });
+    if (of.kind === "mcp" && bot && !mcpSelectionAllows(bot, listing(of.id) ?? { name: of.id })) {
+      saveMcpSwitch(dispatch, bot.id, { name: of.id, on: true }).catch((error: unknown) => dispatch({ type: "error", message: failureWords(error) }));
+    }
     backToBot();
   };
 

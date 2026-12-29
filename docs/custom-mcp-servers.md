@@ -435,7 +435,8 @@ The **Add server** sheet has the same choice, so a server for selected bots is s
 that way before it is ever switched on. If some bots have a fixed list, none of the
 three choices is ticked at first: adding the server like that leaves those lists alone,
 and **All bots** adds it to them. On a Team Cloud the choice isn't shown for a server
-each person connects themselves. Saving checks the server as it will be stored, so a
+each person connects themselves; when you paste several servers at once, it counts for
+the others. Saving checks the server as it will be stored, so a
 server that runs on another computer, belongs to one bot, is each person's own or is
 blocked by policy is refused before anything is written.
 
@@ -482,7 +483,9 @@ saving. A save that finishes an unfinished selection has no Undo.
 A Chief that changes a bot's servers with `propose_team_setup` can name a selected-only
 one, on the card you approve or, at Full access, right away with **Undo** on its message.
 That Undo gives the bot its earlier servers back, except a selected-only one that was
-removed since, or whose bots were chosen again; the message says which.
+removed since, or whose bots were chosen again; the message says which. A bot the Chief
+creates doesn't get the selected-only servers the Chief was ticked for. If the Chief has
+a server list of its own, the new bot starts with a copy of that list.
 
 The row shows a reason instead of a way to choose when the server belongs to one
 bot, is each person's own on a Team Cloud, runs on another computer, or is blocked

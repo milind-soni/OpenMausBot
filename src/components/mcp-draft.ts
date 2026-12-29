@@ -210,9 +210,9 @@ export function draftBody(
   return { ok: true, body: { command, args: parseMcpArguments(draft.args), env: env.values } };
 }
 
-/** On a Team Cloud, a URL server with its own OAuth app and no key is one each person signs in to themselves. */
+/** On a Team Cloud, a URL server with its own OAuth app or scopes and no key is one each person signs in to themselves. */
 export const signsInByPerson = (draft: McpDraft): boolean =>
-  draft.transport === "remote" && draft.oauthClientId.trim() !== "" && !draft.headers.some((row) => row.name.trim());
+  draft.transport === "remote" && (draft.oauthClientId.trim() !== "" || /[^\s,]/.test(draft.oauthScopes)) && !draft.headers.some((row) => row.name.trim());
 
 /** The one key a URL server is reached with, which a Team Cloud keeps as this person's own when it's only for them. */
 export function soleKey(draft: McpDraft): string | null {

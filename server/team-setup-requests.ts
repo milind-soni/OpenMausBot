@@ -112,8 +112,8 @@ export function teamSetupRevision(bot: BotRecord, fields?: TeamSetupFields): str
 }
 
 /** What counts of a bot's MCP selection: its list, or without one the selected-only servers it was picked for. */
-const mcpSelectionOf = (bot: BotRecord) => ({ mcpServers: bot.mcpServers ?? null, ...(!bot.mcpServers && bot.mcpOptIns?.length ? { mcpOptIns: bot.mcpOptIns } : {}) });
-const mcpSelectionRevision = (bot: BotRecord): string => createHash("sha256").update(JSON.stringify(mcpSelectionOf(bot))).digest("hex");
+const mcpSelectionOf = (bot: Pick<BotRecord, "mcpServers" | "mcpOptIns">) => ({ mcpServers: bot.mcpServers ?? null, ...(!bot.mcpServers && bot.mcpOptIns?.length ? { mcpOptIns: bot.mcpOptIns } : {}) });
+const mcpSelectionRevision = (bot: Pick<BotRecord, "mcpServers" | "mcpOptIns">): string => createHash("sha256").update(JSON.stringify(mcpSelectionOf(bot))).digest("hex");
 type McpPicks = ReadonlyMap<string, readonly string[]>;
 
 interface SetupStore {
@@ -482,7 +482,7 @@ export class TeamSetupRequestService {
     const picked = (name: string) => bot.mcpOptIns?.includes(name) === true;
     const back = (name: string) => picked(name) || !this.options.selectedOnly?.(name);
     const picks = mcpOptIns?.filter(picked) ?? [];
-    if (!Array.isArray(fields.mcpServers)) return { fields, picks, lost: mcpOptIns?.filter((name) => !back(name)) ?? [] };
+    if (!Array.isArray(fields.mcpServers)) return { fields, picks: mcpOptIns === undefined ? [...bot.mcpOptIns ?? []] : picks, lost: mcpOptIns?.filter((name) => !back(name)) ?? [] };
     const kept = (name: string) => back(name) || bot.mcpServers?.includes(name) === true;
     return { fields: { ...fields, mcpServers: fields.mcpServers.filter(kept) }, picks, lost: fields.mcpServers.filter((name) => !kept(name)) };
   }
@@ -768,9 +768,15 @@ export class TeamSetupRequestService {
     if (!card.autoApplied || card.answered !== "allow" || !request.undo) return cannot("This change can't be undone here.");
     if (request.botId !== args.botId || request.threadId !== args.threadId) return cannot("This setup belongs to another conversation", 403);
     const { created, before, revisions, selections } = request.undo;
+    /** Left by an Undo that put the servers back and then could not note that it was done. */
+    const serversAreBack = (bot: BotRecord) => before.some((entry) => {
+      if (entry.botId !== bot.id || entry.fields.mcpServers === undefined) return false;
+      const { fields, picks } = this.serversBack(entry, bot);
+      return mcpSelectionRevision({ mcpServers: Array.isArray(fields.mcpServers) ? fields.mcpServers : undefined, mcpOptIns: picks }) === mcpSelectionRevision(bot);
+    });
     const changed = (ids: string[]) => ids.some((id) => {
       const bot = this.options.store.bot(id);
-      return !bot || teamSetupRevision(bot) !== revisions[id] || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id]) || (created.includes(id) &&
+      return !bot || teamSetupRevision(bot) !== revisions[id] || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id] && !serversAreBack(bot)) || (created.includes(id) &&
         ((bot.tasks?.length ?? 1) > 1 || this.options.store.messagesFor(bot.threadId).some((line) => line.role === "user")));
     });
     const ids = Object.keys(revisions);

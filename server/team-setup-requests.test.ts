@@ -754,6 +754,29 @@ describe("a bot's MCP servers in team setup", () => {
     expect(await undo(h, first)).toMatchObject({ state: "undone" });
     expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
   });
+  it("finishes an Undo that put the servers back and then could not note it", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    h.peer.mcpOptIns = ["vinted"];
+    const requestId = await setup(h, ["linear"]);
+    vi.spyOn(h.store, "patchMessage").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(undo(h, requestId)).rejects.toThrow("disk full");
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(h.messages[0].card?.undone).toBeUndefined();
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(h.messages[0].card).toMatchObject({ undone: true });
+  });
+  it("leaves the picks a bot was given since a setup saved by a version that knew none", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    const requestId = await setup(h, ["linear"]);
+    const saved = h.messages[0].card!.teamSetupRequest!.undo!;
+    delete saved.selections;
+    for (const entry of saved.before) delete entry.mcpOptIns;
+    delete h.peer.mcpServers;
+    h.peer.mcpOptIns = ["vinted"];
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+  });
   it("keeps no picks beside a list a person confirmed on the card, which has no Undo", async () => {
     const h = harness(); h.selectedOnly.add("vinted");
     h.peer.mcpOptIns = ["vinted"];
