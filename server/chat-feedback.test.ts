@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createFeedbackChecks, feedbackContext, feedbackWriteRefused, parseFeedback, protectsFeedback } from "./chat-feedback.ts";
+import { allowTurnCapture, createFeedbackChecks, feedbackContext, feedbackWriteRefused, parseFeedback, protectsFeedback } from "./chat-feedback.ts";
 
 const ask = { id: "request", role: "user", kind: "text", text: "Write a release update." } as const;
 const answer = { id: "bot", role: "bot", kind: "text", text: "The build passed. Sam owns the release." } as const;
@@ -60,4 +60,22 @@ it("refuses automatic persistence through the bot tools without blocking reads o
   expect(feedbackWriteRefused("POST", "/api/internal/session-search")).toBe(false);
   expect(feedbackWriteRefused("PUT", "/api/bots/scout/memory/mine/file")).toBe(false);
   expect(feedbackWriteRefused("PUT", "/api/bots/scout/memory/file")).toBe(false);
+});
+
+it.each(["feedback", "temporary", "uncertain", "ordinary", "save"] as const)(
+  "background memory respects the chat decision for %s", async kind => {
+    const exclude = vi.fn();
+    const allowed = await allowTurnCapture({
+      answerId: answer.id, decide: async () => ({ kind, preference: "" }),
+    }, exclude);
+    expect(allowed).toBe(kind === "ordinary" || kind === "save");
+    expect(exclude).toHaveBeenCalledTimes(allowed ? 0 : 1);
+  },
+);
+
+it("keeps unclassified feedback out of memory and permits unrelated first turns", async () => {
+  const exclude = vi.fn();
+  expect(await allowTurnCapture(undefined, exclude)).toBe(true);
+  expect(await allowTurnCapture({ answerId: answer.id, decide: async () => { throw Error("unavailable"); } }, exclude)).toBe(false);
+  expect(exclude).toHaveBeenCalledOnce();
 });

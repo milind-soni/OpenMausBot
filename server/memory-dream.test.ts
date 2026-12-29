@@ -442,3 +442,15 @@ describe("dreaming in the upkeep loop", () => {
     expect(loop.ideas(BOT.id)).toEqual({ ideas: [], conversations: 0 });
   });
 });
+
+it("omits temporary feedback and its reply from later memory consolidation", () => {
+  const conversations = dreamConversations(source({
+    thread: { askedAt: 100, path: [
+      said("Write a summary"), replied("Here is the summary"),
+      said("Only this time put the date first", { id: "correction", skipMemoryCapture: true }),
+      { ...replied("Date first"), skipMemoryCapture: true },
+      { ...replied("Follow-up on correction"), requestMessageId: "correction" },
+    ] },
+  }), "bot", 0);
+  expect(conversations[0]?.lines.map(item => item.text)).toEqual(["Write a summary", "Here is the summary"]);
+});

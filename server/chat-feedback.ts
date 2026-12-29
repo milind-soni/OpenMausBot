@@ -83,6 +83,18 @@ export interface FeedbackCheck {
   decide(): Promise<Decision>;
 }
 
+/** Hold background learning until the same decision used by the chat UI is known. */
+export async function allowTurnCapture(
+  check: FeedbackCheck | undefined,
+  exclude: () => void,
+): Promise<boolean> {
+  if (!check) return true;
+  const decision = await check.decide().catch(() => uncertain);
+  if (!protectsFeedback(decision)) return true;
+  exclude();
+  return false;
+}
+
 export function createFeedbackChecks(writer: (botId: string, threadId: string) => Pick<SideJobText, "generateText"> | null) {
   const recent = new Map<string, { until: number; result: Promise<Decision> }>();
   async function classify(botId: string, threadId: string, prompt: string) {

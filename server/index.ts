@@ -1,7 +1,7 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { createChatFeedbackRoute } from "./routes/chat-feedback.ts";
-import { createFeedbackChecks, feedbackInstruction, feedbackWriteRefused, protectsFeedback, type FeedbackCheck } from "./chat-feedback.ts";
+import { allowTurnCapture, createFeedbackChecks, feedbackInstruction, feedbackWriteRefused, protectsFeedback, type FeedbackCheck } from "./chat-feedback.ts";
 import { createComputerCallGate, fromEarlierTurn, takesAsked } from "./host/computer-call-gate.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { releaseGmailDrafts, reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
@@ -5021,7 +5021,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
   if (replyAt < 0) return null;
   const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
-  if (!asked || asked.peerAsk) return null;
+  if (!asked || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
   return {
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
@@ -5132,11 +5132,11 @@ function roomCaptureAllowed(room: GroupRecord, bot: BotRecord | null | undefined
 function captureRoomTurnFor(threadId: string, botId: string, turnId: string): CaptureTurn | null {
   const path = store.activePath(threadId);
   const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && message.from?.botId === botId);
-  if (replyAt < 0) return null;
+  if (replyAt < 0 || path[replyAt]?.skipMemoryCapture) return null;
   const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.from?.botId === botId);
   const lines: RoomLine[] = [], people = new Set<string | undefined>();
   for (const message of path.slice(lastSpoke + 1, replyAt)) {
-    if (message.kind !== "text" || !message.text?.trim()) continue;
+    if (message.skipMemoryCapture || message.kind !== "text" || !message.text?.trim()) continue;
     if (message.role === "user") {
       if (message.peerAsk || message.aside) continue;
       const text = extractTurnImages(message.text).text; people.add(message.sender?.id);
@@ -5156,31 +5156,52 @@ function captureRoomTurnFor(threadId: string, botId: string, turnId: string): Ca
   };
 }
 
+async function canLearnFromTurn(botId: string, threadId: string, turnId: string) {
+  const messages = store.activePath(threadId);
+  const index = messages.findLastIndex(m => m.role === "bot" && m.kind === "text" && m.turnId === turnId && (!m.from || m.from.botId === botId));
+  if (index < 0) return false;
+  const reply = messages[index]!;
+  const line = messages.slice(0, index).findLast(m => m.role === "user" && m.kind === "text");
+  if (!line || line.skipMemoryCapture || reply.skipMemoryCapture) return false;
+  const check = feedbackCheck(botId, threadId, messages, line);
+  if (!check) return true;
+  // Explicit saves use the reviewed preference. A later memory sweep must not
+  // relearn the raw correction after the person dismisses or undoes it.
+  return allowTurnCapture(check, () => {
+    store.patchMessage(threadId, line.id, { skipMemoryCapture: true });
+    store.patchMessage(threadId, reply.id, { skipMemoryCapture: true });
+  });
+}
+
 bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   if (event.type !== "turn.completed" || !event.turnId || !event.ok) return;
-  try {
-    const room = store.groupByThread(event.threadId);
-    if (room) {
-      if (!roomMemoryCaptureEnabled(cfg) || isInternalTurn(event.threadId) || routines?.runForThread(event.threadId)
-        || goalTurns.count(event.threadId)) return;
-      const reply = store.activePath(event.threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
-      const member = reply?.from ? store.bot(reply.from.botId) : undefined;
-      if (!roomCaptureAllowed(room, member) || isUnattended(member.id, event.threadId)) return;
-      const turn = captureRoomTurnFor(event.threadId, member.id, event.turnId);
-      if (turn) { memoryUpkeep.noteTurn(teamHost.layer(member.id, event.threadId), event.threadId, turn); void retainHindsight(hindsightUseHere(), member, turn, new Date()); }
-      return;
-    }
-    const bot = store.botByThread(event.threadId);
-    if (!bot || bot.memoryEnabled === false || isInternalTurn(event.threadId)
-      || isUnattended(bot.id, event.threadId) || routines?.runForThread(event.threadId) || threadScoped(bot.id, event.threadId)) return;
-    if (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) return;
-    const turn = captureTurnFor(event.threadId, event.turnId);
-    if (turn) { void retainHindsight(hindsightUseHere(), bot, turn, new Date()); if (upkeepEnabled(bot)) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) ? { ...turn, owner: true } : turn); }
-  } catch (error) {
+  void captureCompletedTurn(event.threadId, event.turnId).catch(error => {
     console.warn(`memory upkeep: could not queue a turn for capture: ${(error as Error).message}`);
-  }
+  });
 });
+
+async function captureCompletedTurn(threadId: string, turnId: string) {
+  const room = store.groupByThread(threadId);
+  if (room) {
+    if (!roomMemoryCaptureEnabled(cfg) || isInternalTurn(threadId) || routines?.runForThread(threadId)
+      || goalTurns.count(threadId)) return;
+    const reply = store.activePath(threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
+    const member = reply?.from ? store.bot(reply.from.botId) : undefined;
+    if (!roomCaptureAllowed(room, member) || isUnattended(member.id, threadId)) return;
+    if (!await canLearnFromTurn(member.id, threadId, turnId) || !roomCaptureAllowed(room, store.bot(member.id))) return;
+    const turn = captureRoomTurnFor(threadId, member.id, turnId);
+    if (turn) { memoryUpkeep.noteTurn(teamHost.layer(member.id, threadId), threadId, turn); void retainHindsight(hindsightUseHere(), member, turn, new Date()); }
+    return;
+  }
+  const bot = store.botByThread(threadId);
+  if (!bot || bot.memoryEnabled === false || isInternalTurn(threadId)
+    || isUnattended(bot.id, threadId) || routines?.runForThread(threadId) || threadScoped(bot.id, threadId)) return;
+  if (CLOUD_PERSONAL && !cloudOwnerOnlyThread(threadId)) return;
+  if (!await canLearnFromTurn(bot.id, threadId, turnId) || store.botByThread(threadId)?.id !== bot.id || store.bot(bot.id)?.memoryEnabled === false) return;
+  const turn = captureTurnFor(threadId, turnId);
+  if (turn) { void retainHindsight(hindsightUseHere(), bot, turn, new Date()); if (upkeepEnabled(bot)) memoryUpkeep.noteTurn(teamHost.layer(bot.id, threadId), threadId, teamHost.ownTurn(threadId) ? { ...turn, owner: true } : turn); }
+}
 
 const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "skill-review-routines.json") }); const skillReview = createSkillReview({
   enabled: () => skillReviewEnabled(cfg),
