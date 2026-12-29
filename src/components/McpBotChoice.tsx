@@ -57,16 +57,16 @@ export function McpBotChoice({ bots, choice, onChange, disabled = false, name, c
       {choice.mode === "selected" && (
         <div className="mt-3">
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("mcpAccess.search")} aria-label={t("mcpAccess.search")}
-            className="w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2 text-[13px] text-ink outline-none focus:border-accent" />
+            className="w-full rounded-lg border border-hairline/60 bg-raised px-3 py-2 text-[13px] text-ink outline-none focus:border-accent touch:min-h-10" />
           <ul className="mt-2 max-h-56 divide-y divide-hairline/40 overflow-auto rounded-lg border border-hairline/40">
             {shown.length === 0 && <li className="px-3 py-2 text-[12px] text-ink-secondary">{t("mcpAccess.noMatch")}</li>}
             {shown.map((bot) => {
               const locked = bot.editable === false;
               return (
-                <li key={bot.id} data-mcp-bot-row={bot.id} className="px-3 py-2">
-                  <label className={cn("flex items-start gap-2", locked ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
+                <li key={bot.id} data-mcp-bot-row={bot.id}>
+                  <label className={cn("flex items-start gap-2 px-3 py-2 touch:py-2.5", locked ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
                     <input type="checkbox" className="mt-1" checked={choice.selected.has(bot.id)} disabled={disabled || locked} onChange={() => toggle(bot.id)} />
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 leading-5">
                       <span className="text-[13px] text-ink">{bot.name}{bot.hidden ? <span className="ml-1.5 text-[11px] text-ink-secondary">{t("mcpAccess.hiddenBot")}</span> : null}</span>
                       {bot.status && choice.selected.has(bot.id) && <span className="block text-[12px] text-ink-secondary">{bot.status === "on" ? t("mcpAccess.status.on") : `${t("mcpAccess.status.allowed")}${bot.reason ? `: ${t(reasonKey(bot.reason))}` : ""}`}</span>}
                       {locked && <span className="block text-[12px] text-ink-secondary">{t("mcpAccess.notEditable")}</span>}
@@ -78,7 +78,7 @@ export function McpBotChoice({ bots, choice, onChange, disabled = false, name, c
             })}
           </ul>
           {hiddenCount > 0 && (
-            <label className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary">
+            <label className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary touch:min-h-10">
               <input type="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} /> {t("mcpAccess.showHidden")}
             </label>
           )}

@@ -14156,7 +14156,7 @@
   "boatSignIn.usesKey": "Os desktops na nuvem usam a chave de API do Boat abaixo: ela foi salva depois deste login.",
   "mcpAccess.title": "Bots",
   "mcpAccess.summary.all": "Todos os bots",
-  "mcpAccess.summary.most": "{selected} de {bots} bots · {fixed} têm uma lista fixa sem ele",
+  "mcpAccess.summary.most": "{selected} de {bots} bots · lista fixa sem ele: {fixed}",
   "mcpAccess.summary.selected": "Bots selecionados · {selected} de {bots}",
   "mcpAccess.summary.none": "Nenhum bot",
   "mcpAccess.summary.whenOn": "Desligado. Ao ligar: {summary}",

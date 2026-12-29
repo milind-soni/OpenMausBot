@@ -423,7 +423,7 @@ Each server's row in Plugins has a **Bots** line that says who has it, and
 
 The line reads, for example, "Selected bots · 1 of 7 · new bots don't get it".
 If some bots narrowed their own list earlier, a server that everyone else has
-reads "5 of 7 bots · Ada, Ben have a fixed list without it". Change then shows that
+reads "5 of 7 bots · fixed list without it: Ada, Ben". Change then shows that
 mixed state as it is, with none of the three choices ticked, and choosing **All bots**
 adds the server to those lists after you review who gains it. When the new-bot
 template names a server list, that list decides for new bots and the row says

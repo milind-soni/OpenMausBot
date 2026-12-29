@@ -56,7 +56,7 @@ describe("the Bots section of a server", () => {
   it("says who has it in each of the four states, and while the server is off", async () => {
     const states: Array<[McpAccessView["state"], string]> = [
       [{ kind: "all", bots: 7 }, "All bots · new bots get it"],
-      [{ kind: "most", bots: 7, selected: 5, withoutIt: ["bo", "cy"] }, "5 of 7 bots · 2 have a fixed list without it · new bots get it"],
+      [{ kind: "most", bots: 7, selected: 5, withoutIt: ["bo", "cy"] }, "5 of 7 bots · fixed list without it: 2 · new bots get it"],
       [{ kind: "selected", bots: 7, selected: 1 }, "Selected bots · 1 of 7 · new bots don't get it"],
       [{ kind: "none", bots: 7 }, "No bots · new bots don't get it"],
     ];
@@ -216,6 +216,7 @@ describe("batch 5: the editor as a person uses it", () => {
     await click("Change");
     expect([...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].some((radio) => radio.checked), "no radio claims a state that is not true").toBe(false);
     expect(host.querySelector("[data-mcp-current]")!.textContent).toContain("BEN");
+    expect(host.querySelector("[data-mcp-access-why]"), "nothing is chosen yet, so nothing is said of a choice").toBeNull();
     expect(button("Review this change")!.disabled).toBe(true);
     await mode("All bots");
     expect(button("Review this change")!.disabled).toBe(false);

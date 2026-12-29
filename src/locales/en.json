@@ -14704,7 +14704,7 @@
   "boatSignIn.usesKey": "Cloud desktops use the Boat API key below: it was saved after this sign-in.",
   "mcpAccess.title": "Bots",
   "mcpAccess.summary.all": "All bots",
-  "mcpAccess.summary.most": "{selected} of {bots} bots · {fixed} have a fixed list without it",
+  "mcpAccess.summary.most": "{selected} of {bots} bots · fixed list without it: {fixed}",
   "mcpAccess.summary.selected": "Selected bots · {selected} of {bots}",
   "mcpAccess.summary.none": "No bots",
   "mcpAccess.summary.whenOn": "Off. When on: {summary}",
