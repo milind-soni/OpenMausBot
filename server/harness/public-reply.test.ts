@@ -44,6 +44,9 @@ describe("JSON-only replies", () => {
     expect(wantsJsonOnly("Sort by ID. Return only JSON with keys id, name.")).toBe(true);
     expect(wantsJsonOnly("Please reply with JSON only.")).toBe(true);
     expect(wantsJsonOnly("Return only JSON without code fences.")).toBe(true);
+    expect(wantsJsonOnly("Return only JSON without a JSON code fence.")).toBe(true);
+    expect(wantsJsonOnly("Return only JSON. Put it in a JSON code fence.")).toBe(false);
+    expect(wantsJsonOnly("Return only JSON. Wrap it in a fenced JSON block.")).toBe(false);
     expect(wantsJsonOnly("Return only JSON with key fences.")).toBe(true);
     expect(wantsJsonOnly("Return only JSON with keys markdown, fenced and blocks.")).toBe(true);
     expect(wantsJsonOnly("Return only valid JSON without Markdown fences.")).toBe(true);
