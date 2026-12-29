@@ -1309,6 +1309,8 @@
   "task.renameTitle": "Renommer ce fil",
   "task.deleteAria": "Supprimer le fil",
   "task.deleteTitle": "Supprimer ce fil et sa conversation",
+  "model.resetScope": "Réinitialiser le modèle et l’effort de raisonnement pour ce fil et les nouveaux.",
+  "model.resetThreadScope": "Réinitialiser le modèle et l’effort de raisonnement pour ce fil.",
   "model.effort.max": "Max",
   "model.simple.model": "Modèle",
   "model.simple.reasoning": "Raisonnement",
@@ -6097,5 +6099,6 @@
   "palette.messages": "Messages",
   "voice.microphone.lost": "Le micro choisi a été déconnecté, l'appel ne vous entend donc plus. Rebranchez-le ou choisissez un autre micro dans Réglages, puis relancez l'appel.",
   "liveConnection.offlineBrief": "Vous êtes hors ligne.",
-  "liveConnection.helpBrief": "Toujours pas de connexion."
+  "liveConnection.helpBrief": "Toujours pas de connexion.",
+  "botAccess.browser.enabled": "Ce bot a son propre navigateur et ses propres identifiants. Il peut rouvrir le navigateur après sa fermeture. Pour l’éviter, arrêtez le tour du bot s’il est en cours, puis désactivez cette option."
 }

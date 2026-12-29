@@ -1565,6 +1565,8 @@
   "task.renameTitle": "Diesen Thread umbenennen",
   "task.deleteAria": "Thread löschen",
   "task.deleteTitle": "Diesen Thread und sein Gespräch löschen",
+  "model.resetScope": "Modell und Denkaufwand für diesen und neue Threads zurücksetzen.",
+  "model.resetThreadScope": "Modell und Denkaufwand für diesen Thread zurücksetzen.",
   "model.effort.max": "Maximal",
   "model.simple.model": "Modell",
   "model.simple.reasoning": "Denkaufwand",
@@ -6730,5 +6732,6 @@
   "decider.meetings.unavailable": "Dein Cloud-Tarif kann das gerade nicht bereitstellen. Du kannst deinen eigenen Jev-Schlüssel verwenden.",
   "decider.meetings.tip": "Jev kann auswählen, wer antwortet, wenn die KI des Meetings es nicht kann.",
   "liveConnection.offlineBrief": "Du bist offline.",
-  "liveConnection.helpBrief": "Noch immer keine Verbindung."
+  "liveConnection.helpBrief": "Noch immer keine Verbindung.",
+  "botAccess.browser.enabled": "Dieser Bot hat einen eigenen Browser mit eigenen Anmeldungen. Er kann ihn nach dem Schließen wieder öffnen. Um das zu verhindern, stoppe zuerst eine laufende Antwort des Bots und schalte dann diesen Schalter aus."
 }

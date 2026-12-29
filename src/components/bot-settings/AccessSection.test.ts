@@ -424,6 +424,14 @@ describe("AccessSection Record browser steps", () => {
   };
   const browserOn = () => makeDerived({ browserEnabled: true, desktopBrowser: true, canUseBrowser: true });
 
+  it("explains how to prevent reopening only when browser access is on", () => {
+    const hint = "This bot can reopen the browser after you close it. To prevent that, stop any active turn and turn off this switch.";
+    expect(render(makeBot(), browserOn())).toContain(hint);
+    expect(render(makeBot(), makeDerived({ desktopBrowser: true, canUseBrowser: true, browserAllowed: false }))).not.toContain(hint);
+    expect(render(makeBot(), { ...browserOn(), canUseBrowser: false })).not.toContain(hint);
+    expect(render(makeBot({ computer: "off" }), browserOn())).not.toContain(hint);
+  });
+
   it("asks for the browser first, then says what it saves and for how long, with no prompt", () => {
     expect(render(makeBot())).toContain("Turn on the browser first.");
     expect(render(makeBot(), browserOn())).toContain("Browser steps are not saved.");

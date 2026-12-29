@@ -2565,6 +2565,8 @@
   "model.providerSwitch.botBody": "El modelo del bot pasará a {model}, con permisos «Preguntar» y sin las aprobaciones de herramientas existentes, tanto en este hilo como en el bot. Todos los hilos que usan el modelo del bot también cambian, y vuelven a «Preguntar» donde el nuevo proveedor lo necesite. Los hilos con su propio modelo se quedan como están. Después podrás revisar el acceso del nuevo proveedor.",
   "model.providerSwitch.confirm": "Cambiar con «Preguntar»",
   "model.useBotModel": "Usar el modelo de {name}",
+  "model.resetScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo y los nuevos.",
+  "model.resetThreadScope": "Restablece el modelo y el esfuerzo de razonamiento para este hilo.",
   "model.botModelTag": "(modelo del bot)",
   "model.followsBot": "Usa el modelo de {name}",
   "model.ownModel": "Modelo propio de este hilo",
@@ -8543,5 +8545,6 @@
   "palette.messages": "Mensajes",
   "voice.microphone.lost": "El micrófono que elegiste se desconectó, así que la llamada no te oye. Vuelve a conectarlo o elige otro micrófono en Ajustes y empieza la llamada de nuevo.",
   "liveConnection.offlineBrief": "No tienes conexión.",
-  "liveConnection.helpBrief": "Todavía no hay conexión."
+  "liveConnection.helpBrief": "Todavía no hay conexión.",
+  "botAccess.browser.enabled": "Este bot tiene su propio navegador con sus propias sesiones. Puede volver a abrirlo después de que lo cierres. Para evitarlo, detén el turno en curso si lo hay y desactiva esta opción."
 }

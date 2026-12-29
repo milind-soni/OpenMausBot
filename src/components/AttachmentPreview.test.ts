@@ -99,6 +99,14 @@ describe("attachment download filenames", () => {
     expect(safeDownloadFilename(`bad\u202ename\ud800.txt`)).toBe("badname.txt");
   });
 
+  it("protects Windows device names with superscript digits without changing ordinary digits in names", () => {
+    expect(safeDownloadFilename("com¹.pdf")).toBe("_com¹.pdf");
+    expect(safeDownloadFilename("LPT²")).toBe("_LPT²");
+    expect(canonicalDownloadFilename({ contentDisposition: "attachment; filename*=UTF-8''Com%C2%B3.tar.gz" })).toBe("_Com³.tar.gz");
+    expect(safeDownloadFilename("COM⁴.txt")).toBe("COM⁴.txt");
+    expect(safeDownloadFilename("area².pdf")).toBe("area².pdf");
+  });
+
   it("uses a safe fallback when the response has no filename", () => {
     expect(canonicalDownloadFilename({
       fallback: "../reports/quarterly?.pdf",

@@ -113,7 +113,7 @@ export function safeDownloadFilename(value: string | null | undefined): string {
     .join("");
   if (!bounded) return "download";
   const stem = bounded.split(".", 1)[0]!.toUpperCase();
-  return /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${bounded}` : bounded;
+  return /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])$/.test(stem) ? `_${bounded}` : bounded;
 }
 
 /** Prefers RFC 5987's UTF-8 filename* form. */
