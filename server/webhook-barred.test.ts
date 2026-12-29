@@ -107,6 +107,29 @@ it("ends the runs it has, one waiting and the one going on included, but no othe
   expect(h.runs(dans).map((run) => run.status)).toEqual(["running"]);
 });
 
+it("takes no sample for a draft whose maker may not use the bot", () => {
+  const h = harness(), draft = h.create("Draft", EVE, { enabled: false, verificationPending: true });
+  h.lost.add(EVE);
+  expect(h.call(draft)).toBe(PAUSED);
+  expect(h.hooks.now.list()[0]).toMatchObject({ enabled: false, verificationPending: true });
+  expect(h.saved().webhooks[0]).not.toHaveProperty("verificationSample");
+  h.lost.clear();
+  expect(h.call(draft), "captured, not run").toBe("?");
+  expect(h.hooks.now.list()[0]).toMatchObject({ verificationPending: false });
+});
+
+it("has a cancelled run's turn cut also when the cancel can't be saved", async () => {
+  const h = harness(), dans = h.create("Dan's", DAN);
+  expect(h.call(dans)).toBe("taken");
+  await h.routines.tick();
+  const run = h.runs(dans)[0]!;
+  let cancelled!: Promise<unknown>;
+  h.unsaved(() => { cancelled = h.routines.cancelRun(run.id); }, h.routineFolder);
+  await expect(cancelled).rejects.toThrow();
+  expect(h.interrupted).toEqual([run.threadId]);
+  expect(h.runs(dans).map((one) => one.status)).toEqual(["cancelled"]);
+});
+
 it("is not run by hand either while its maker may not use the bot, as a paused one is once it is nobody's", () => {
   const h = harness(), eves = h.create("Eve's", EVE);
   h.lost.add(EVE);
