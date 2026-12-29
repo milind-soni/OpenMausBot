@@ -145,16 +145,21 @@ const HEADLINE: Record<number, string> = {
   [EXIT.done]: "Done", [EXIT.failed]: "Did not finish", [EXIT.needsInput]: "Needs you", [EXIT.timeout]: "Still running",
 };
 
-function finalReply(messages: readonly Rec[] | undefined): { text: string; from?: string; files: string[] } | undefined {
-  const reply = [...(messages ?? [])].reverse().find((message) => message.role === "bot" && message.kind === "text" && message.text?.trim());
+function finalReply(messages: readonly Rec[] = [], sent?: Rec): { text: string; from?: string; files: string[] } | undefined {
+  const sentIndex = sent?.messageId ? messages.findIndex((message) => message.id === sent.messageId) : -1;
+  const reply = messages.findLast((message, index) => {
+    if (message.role !== "bot" || message.kind !== "text" || !message.text?.trim()) return false;
+    if (sentIndex >= 0) return index > sentIndex;
+    return typeof sent?.at !== "number" || typeof message.at !== "number" || message.at >= sent.at;
+  });
   return reply ? { text: reply.text, ...(reply.from?.name ? { from: reply.from.name } : {}), files: messageFileTargets(reply.text) } : undefined;
 }
 
 const waitAgain = (watching: Watching): string => `openmausbot wait --thread ${watching.threadId}${watching.since !== undefined ? ` --since ${watching.since}` : ""}`;
 
-function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Speaker = { name: "Bot", colour: botColour({}) }): { result: Rec; human: string[]; answer: Answer } {
+function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Speaker = { name: "Bot", colour: botColour({}) }, sent?: Rec): { result: Rec; human: string[]; answer: Answer } {
   const { result, exitCode } = waited;
-  const reply = finalReply(result.messages);
+  const reply = sent && result.state === "idle" ? undefined : finalReply(result.messages, sent);
   const job = result.job ?? {};
   const again = waitAgain({ threadId, ...(typeof job.since === "number" ? { since: job.since } : {}) });
   const count = waited.stopped?.length ?? 0;
@@ -255,7 +260,7 @@ async function runJob(ctx: VerbContext, client: HeadlessClient, target: Target,
       exported = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
-  const { result, human, answer } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) }, watch?.speaker());
+  const { result, human, answer } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) }, watch?.speaker(), sent);
   if (exported) {
     const wrote = exported.ok === false ? `Export failed: ${exported.error}` : `Exported to ${exported.out} (${exported.files?.length ?? 0} files, ${exported.transcripts?.length ?? 0} transcripts).`;
     human.push(wrote);
