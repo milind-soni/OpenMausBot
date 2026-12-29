@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { openAppPage } from "./testing/app-page.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { seededRandom } from "./testing/registry-diff.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
@@ -133,6 +134,53 @@ it("sends each person only the conversations a change touched, and their app sho
   expect(last.bot.tasks).toEqual((await held("ada")).tasks);
   back.close();
 }, hostTimeout(120_000));
+
+it("keeps what an update brought when a member's answers read before it come in after it", async () => {
+  const at = `/api/bots/${scout}`, place = (cursor: string) => Number(cursor.split(":")[1]);
+  const first = await opened("ada", "Before"), second = await opened("ada", "Ada's second");
+  const page = await openAppPage(), plain = await openAppPage({ olderCopies: false }), pages = [page, plain];
+  const stream = await watch("ada", TODAY);
+  onTestFinished(() => stream.close());
+  const list = await as("ada", "GET", "/api/bots?messages=0");
+  for (const each of pages) each.list(list);
+  await as("olive", "PATCH", at, { description: "First" });
+  await stream.until((frame) => frame.kind === "bot" && frame.bot.description === "First", 10_000);
+
+  const answers = {
+    opened: await as("ada", "POST", `${at}/tasks/${second}?messages=5`),
+    changed: await as("ada", "PATCH", at, { unread: false }),
+    list: await as("ada", "GET", "/api/bots?messages=0"),
+  };
+  const read = [answers.opened.bot.asOf, answers.changed.bot.asOf, answers.list.cursor, answers.list.bots.find((bot: any) => bot.id === scout).asOf];
+  expect(read.map((cursor) => typeof cursor), "every answer says when it was read").toEqual(read.map(() => "string"));
+  await as("ada", "PATCH", `${at}/tasks/${first}`, { title: "After" });
+  const third = await opened("ada", "Ada's third");
+  await as("olive", "PATCH", at, { description: "Last" });
+  await stream.until((frame) => frame.kind === "bot" && frame.bot.description === "Last", 10_000);
+  const frames = ofScout(stream), late = frames.filter((frame) => place(frame.asOf) > Math.max(...read.map(place)));
+  expect(late.map((frame) => frame.tasksPartial), "a new name, a new chat and a new description, as conversations alone").toEqual(late.map(() => true));
+  expect(late.flatMap((frame) => frame.bot.tasks.map((task: any) => task.threadId))).toEqual(expect.arrayContaining([first, third]));
+
+  const now = await held("ada"), shown = { description: "Last", tasks: now.tasks };
+  const nameOfFirst = (each: typeof page) => each.bot(scout).tasks.find((task: any) => task.threadId === first).title;
+  for (const each of pages) for (const frame of frames) each.frame(frame);
+  for (const each of pages) expect(each.bot(scout)).toMatchObject(shown);
+  for (const how of ["opened", "changed"] as const) {
+    page[how](answers[how]);
+    expect(page.bot(scout), how).toMatchObject(shown);
+    plain[how](answers[how]);
+    expect(nameOfFirst(plain), `${how}: the answer does hold the old name`).toBe("Before");
+  }
+  // The app holds the frames that come in while it reads a list, and applies them after it.
+  page.list(answers.list);
+  expect(nameOfFirst(page)).toBe("Before");
+  for (const frame of late) page.frame(frame);
+  expect(page.bot(scout), "list").toMatchObject(shown);
+  for (const how of ["opened", "changed"] as const) {
+    page[how](answers[how]);
+    expect(page.bot(scout), `${how}, after the list`).toMatchObject(shown);
+  }
+}, hostTimeout(60_000));
 
 it("shows everyone the bot the server gives them after each of many random changes", async () => {
   const at = `/api/bots/${scout}`, rng = seededRandom(20_261_229);
