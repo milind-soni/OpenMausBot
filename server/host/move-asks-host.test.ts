@@ -88,7 +88,7 @@ describe("someone with no My Cloud yet", () => {
 
   it("the card offers one; with nowhere to go and no offer to make, the bot answers in words", () => {
     const f = fixture();
-    f.raiseWith([SETUP]);
+    expect(f.raiseWith([SETUP]).body.text, "no move is promised").toContain("Nothing moves yet");
     expect(f.ask()).toEqual({ state: "asking", note: "Finish the report", offer: true });
     expect(f.card()[0]!.card, "a phone is not offered it").toMatchObject({ title: "Where should Scout move?", options: ["Cancel"] });
     for (const [places, promotions] of [[[], true], [[SETUP], false]] as const) {

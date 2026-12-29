@@ -59,6 +59,7 @@ export interface MoveAskView { id: string; botId: string; threadId: string; bot:
 const NOTE_MAX = 500, TO_MAX = 80;
 /** How long the tool waits for the app to say which places there are; without its word the card asks as it is. */
 const PLACES_MS = 5_000;
+const OFFERED = "They have no other place that can take you now, so a card in this chat offers them a My Cloud. Nothing moves yet: don't promise it. Say in one short sentence that you work only while this computer is on and that the card shows a way to go on without it, and end your turn.";
 /** A My Cloud offer answered Not now isn't put up again for as long as the Cloud popup rests (src/lib/cloud-popup.ts). */
 const OFFER_REST_MS = 14 * 24 * 60 * 60_000;
 const STAY = "Say in one short sentence that you work only while this computer is on and awake, and go on here.";
@@ -194,6 +195,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       const ask: MoveAskCard = { state: "asking", ...(to ? { to } : {}), note, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}), ...(offer ? { offer: true } : {}) };
       const message = store.appendMessage(turn.threadId, { role: "bot", kind: "options", requestMessageId: asked.id, card: { ...words(ask, bot.name), requestId: newId(), tool: MOVE_ASK_TOOL, moveAsk: ask } });
       track(turn.threadId, message.id, "asking");
+      if (offer) return { status: 200, body: { text: OFFERED } };
     }
     deps.tellApp();
     return { status: 200, body: { text: "A card in this chat now asks them to confirm. Nothing has moved, and only they can say yes. Finish at a safe point now: save your work, start nothing new, say in one short sentence that the card is waiting, and end your turn. Once they confirm and you have arrived, you carry on in this chat by yourself with your note." } };
