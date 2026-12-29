@@ -15,7 +15,7 @@ AI account.
 
 The second only while **Settings → Features → Watch apps for me** is on, which is
 off by default: a bot follows up on the emails it sent, and watches an account
-once the person has pressed **Start watching**. It only reads and prepares, and
+once the person has pressed **Start watching** or that bot's switch there. It only reads and prepares, and
 nothing is sent until the person presses **Send**.
 [Bot memory](memory.md#watching-an-app) says how a watch starts and stops.
 

@@ -117,9 +117,9 @@ nothing is offered, read or asked of a model, and bots have no tool for it. Turn
 
 - **How a watch starts.** Only when the person presses **Start watching**: on the card a bot shows once, after a
   finished turn in its own chat, when its name, title, description or Access says it is there for that app; on the card
-  it shows when asked; or in the list under the switch. No bot, email or web page can start one. The press checks again
+  it shows when asked; or with the bot's own switch in the list under the setting. No bot, email or web page can start one. The press checks again
   that the account is connected, that the bot may read it, and that no other bot watches it: one account has one watcher.
-- **How it stops.** **Stop** in that list, or asking the bot, which has the tool `watch_app` for it. What it had not told
+- **How it stops.** The same switch, or asking the bot, which has the tool `watch_app` for it. What it had not told
   yet is dropped, and the inbox check may tell it. When the chat it tells in is deleted, it goes on in the
   bot's main chat. Emails the bot sent are still followed. Turning the setting off stops
   everything at once and keeps the watches and their rules; what came meanwhile is not told later.
