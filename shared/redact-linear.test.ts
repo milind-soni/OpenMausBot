@@ -47,6 +47,13 @@ describe("redactSecretsInText on large text", () => {
     expect(out.startsWith(blob)).toBe(true);
     expect(out.endsWith(blob)).toBe(true);
   });
+
+  it("masks a multi-megabyte quoted value without overflowing the stack", () => {
+    const value = "a".repeat(6 * MB);
+    const out = redactSecretsInText(`password="${value}"`);
+    expect(out).toBe(`password="«redacted ${value.length} chars»"`);
+    expect(redactSecretsInText(`X_KEY='${value}'`)).toBe(`X_KEY='«redacted ${value.length} chars»'`);
+  });
 });
 
 describe("redactSecretsInText: names, schemes, JWTs and key blocks of any length", () => {
@@ -147,6 +154,12 @@ describe("redactSecretsInPrefix: a secret the cut left unterminated", () => {
     // No closing quote to match: the whole-text pattern finds nothing, the prefix one keeps the value masked.
     expect(redactSecretsInText(`api_key="${value}`)).toBe(`api_key="${value}`);
     expect(redactSecretsInPrefix(`api_key="${value}`)).toBe(`api_key="«redacted ${value.length} chars»`);
+  });
+
+  it("masks a quoted value holding & or * whose closing quote is past the cut", () => {
+    expect(redactSecretsInPrefix('password="abc@defgh&')).toBe('password="«redacted 10 chars»');
+    expect(redactSecretsInPrefix('password="abc*defgh12')).toBe('password="«redacted 11 chars»');
+    expect(redactSecretsInPrefix('--password "abc&defgh*12')).toBe('--password "«redacted 12 chars»');
   });
 
   it("masks a URL password before a JWT-shaped run inside it can hide the opening", () => {

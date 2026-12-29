@@ -11,6 +11,11 @@ const REDACTION_MARKER = /^«redacted \d+ chars»$/;
 
 export const mask = (value: string) => (REDACTION_MARKER.test(value) ? value : `«redacted ${value.length} chars»`);
 
+/** A value an earlier pass already masked by name (`[hidden]`, `[REDACTED]`, `***`, `…`) or one of our own markers:
+ * masking it again would turn the placeholder into a length marker. `***` alone and stars alone are placeholders; a value
+ * that merely holds stars (`abc***def`) is still masked. */
+const PLACEHOLDER_VALUE = /^(?:«redacted \d+ chars»|\[(?:hidden|redacted)\]|\*{2,}|…)$/i;
+
 // High precision on purpose: a generic "long hex/base64" heuristic would
 // rewrite real code in the transcript, so only shapes that are unmistakably
 // credentials match.
@@ -91,13 +96,14 @@ const sameLinesKeyBlock: KeyBlock = (begin, body, end) => {
  * value is the match's last stretch of value characters (at most a quote or
  * an `@` follows it), so finding it from the end cannot land on the lead.
  * An unclosed value that runs past the end of a known key or JWT only by dots
- * (`--token sk-ant-….`) ends with the key: the dots end the sentence. */
-function maskEdits(text: string, re: RegExp, group: number, keyEnds?: ReadonlySet<number>): Edit[] {
+ * (`--token sk-ant-….`) ends with the key: the dots end the sentence. A value
+ * shorter than `minLength` is prose, not a credential. */
+function maskEdits(text: string, re: RegExp, group: number, keyEnds?: ReadonlySet<number>, minLength = 1): Edit[] {
   const edits: Edit[] = [];
   re.lastIndex = 0;
   for (let m: RegExpExecArray | null; (m = re.exec(text)); ) {
     const value = m[group] ?? "";
-    if (value) {
+    if (value.length >= minLength && !PLACEHOLDER_VALUE.test(value)) {
       const start = m.index + m[0].lastIndexOf(value);
       let end = start + value.length, bare = end;
       while (bare > start && text[bare - 1] === ".") bare -= 1;
@@ -140,15 +146,15 @@ function applyEdits(text: string, edits: Edit[]): string {
   // many complete blocks and many disjoint matches.
   const blockStarts = pem.map((p) => p.start);
   const blockEnds = pem.map((p) => p.end);
-  const firstBlockAt = (end: number): number => {
+  const firstBlockAt = (from: number): number => {
     let lo = 0, hi = blockStarts.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (blockEnds[mid] <= end) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (blockEnds[mid] <= from) lo = mid + 1; else hi = mid; }
     return lo;
   };
   const cut = ([start, end]: [number, number]): Array<[number, number]> => {
     const parts: Array<[number, number]> = [];
     let at = start;
-    for (let i = firstBlockAt(end); i < blockStarts.length && blockStarts[i] < end; i++) {
+    for (let i = firstBlockAt(start); i < blockStarts.length && blockStarts[i] < end; i++) {
       const bs = blockStarts[i], be = blockEnds[i];
       if (be <= at || bs >= end) continue;
       if (bs > at) parts.push([at, Math.min(bs, end)]);
@@ -182,9 +188,9 @@ function redact(text: string, openEnd: boolean, block = shortKeyBlock): string {
   for (const [start, end] of jwtSpans(text)) { edits.push({ start, end }); keyEnds.add(end); }
   for (const e of maskEdits(text, BEARER, 2, keyEnds)) edits.push(e);
   for (const e of maskEdits(text, BASIC_AUTH, 2, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, KEY_VALUE, 4, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, SECRET_FLAG, 3, keyEnds)) edits.push(e);
+  for (const re of [KEY_VALUE, KEY_VALUE_QUOTED, KEY_VALUE_QUOTED_SINGLE]) for (const e of maskEdits(text, re, 4, keyEnds, 8)) edits.push(e);
+  for (const re of [KEY_SUFFIX_ASSIGNMENT, KEY_SUFFIX_ASSIGNMENT_QUOTED, KEY_SUFFIX_ASSIGNMENT_QUOTED_SINGLE]) for (const e of maskEdits(text, re, 4, keyEnds)) edits.push(e);
+  for (const re of [SECRET_FLAG, SECRET_FLAG_QUOTED, SECRET_FLAG_QUOTED_SINGLE]) for (const e of maskEdits(text, re, 3, keyEnds)) edits.push(e);
   for (const e of maskEdits(text, URL_USERINFO, 2, keyEnds)) edits.push(e);
   return applyEdits(text, edits);
 }
@@ -201,7 +207,7 @@ const JWT_TAIL = /\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}$/;
 const URL_USERINFO_TAIL = /(:\/\/(?<=[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
 /** A quoted value whose closing quote is past the cut. `KEY_VALUE`, `KEY_SUFFIX_ASSIGNMENT` and `SECRET_FLAG` all
  * need that quote, so each has an open-ended form here: `api_key="…`, `SERVICE_KEY="…`, `--token "…`. */
-const QUOTED_VALUE = /(["'])([A-Za-z0-9._~+/=-]{8,})$/;
+const QUOTED_VALUE = /(["'])([^"'\r\n]{8,})$/;
 const KEY_VALUE_TAIL = /(?<![A-Za-z0-9])(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?(\s*[=:]\s*)$/i;
 const KEY_SUFFIX_TAIL = /(?:[_-]key)s?\s*=$/i;
 const SECRET_FLAG_TAIL = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+)$/i;
@@ -216,23 +222,35 @@ const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g;
  * Authorization header, so prose like "Basic configuration" stays. */
 const BASIC_AUTH = /(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9._~+/=-])/gi;
 /** key=value / key: value / key="value" where the key is secret-shaped.
- * The value must be a single token of some length; prose after a colon
- * ("password: leave blank…") has spaces and does not match.
+ * The value must be a single token of some length (checked by `maskEdits`); prose after a colon
+ * ("password: leave blank…") has spaces and does not match. The quantifier is unbounded (`+`) rather than `{8,}`: a
+ * bounded repeat over a multi-megabyte value pushed V8's regexp backtrack stack over the limit.
  *
  * The name before the secret word is not part of the match, only that no letter or digit comes right before the word
  * (`MY_SERVICE_API_KEY`, `x-token`): a match that began at the name read every word boundary in a long run of name
  * characters (a base64url blob, `a-b-c-…`) to the run's end and back, and one 400 KB tool output held the server's only
  * thread about ten seconds, a few MB for minutes. The output is the same: the name is left as it was. */
 const KEY_VALUE =
-  /(?<![A-Za-z0-9])((?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)(["']?\s*[=:]\s*)(["']?)([A-Za-z0-9._~+/=-]{8,})\3/gi;
+  /(?<![A-Za-z0-9])((?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?)(["']?\s*[=:]\s*)(["']?)([A-Za-z0-9._~+/=@!#$%^:?|-]+)\3/gi;
+/** A quoted value may hold spaces and the punctuation an unquoted one stops at. `Authorization` stays out: its scheme
+ * word is kept by BASIC_AUTH and BEARER. Double- and single-quoted values have their own patterns with a literal class
+ * per quote kind (no backreference lookahead, which overflowed the stack on a multi-megabyte value). */
+const KEY_VALUE_QUOTED =
+  /(?<![A-Za-z0-9])((?:api[_-]?key|apikey|secret|token|password|passwd|auth[_-]?token|access[_-]?key|private[_-]?key)s?)(["']?\s*[=:]\s*)(")([^"\r\n]+)"/gi;
+const KEY_VALUE_QUOTED_SINGLE =
+  /(?<![A-Za-z0-9])((?:api[_-]?key|apikey|secret|token|password|passwd|auth[_-]?token|access[_-]?key|private[_-]?key)s?)(["']?\s*[=:]\s*)(')([^'\r\n]+)'/gi;
 /** `X_KEY=value`, `xai-key=value`: an assignment to a name that ENDS in key
  * is a credential whatever the value looks like, so no length floor. The
  * separator before `key` is what keeps `hotkey=` and `keyboard=` out. Only the `_key`/`-key` end is matched, after any
  * name character, for the reason KEY_VALUE's name is not. */
-const KEY_SUFFIX_ASSIGNMENT = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(["']?)([A-Za-z0-9._~+/=-]+)\3/gi;
+const KEY_SUFFIX_ASSIGNMENT = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(["']?)([A-Za-z0-9._~+/=@!#$%^:?|-]+)\3/gi;
+const KEY_SUFFIX_ASSIGNMENT_QUOTED = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(")([^"\r\n]+)"/gi;
+const KEY_SUFFIX_ASSIGNMENT_QUOTED_SINGLE = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(')([^'\r\n]+)'/gi;
 /** `--token abc`, `--password=abc`: the flag names a secret; the value is
  * whatever single token follows, never another flag. */
-const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
+const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=@!#$%^:?|-]+)\2/gi;
+const SECRET_FLAG_QUOTED = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(")([^"\r\n]+)"/gi;
+const SECRET_FLAG_QUOTED_SINGLE = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(')([^'\r\n]+)'/gi;
 /** `scheme://user:secret@host` — the password in a URL's userinfo. The pattern starts at `://` and looks back for a
  * scheme letter within 32 characters: V8 (Node 26) skips straight to a literal, while a pattern that starts at the
  * scheme tries up to 32 characters from every letter of the text. */

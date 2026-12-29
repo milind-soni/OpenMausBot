@@ -301,6 +301,34 @@ describe("redactSecretsInText", () => {
     expect(redactSecretsInText("export xai-key='abc.def'")).toBe("export xai-key='«redacted 7 chars»'");
   });
 
+  it("masks a password whose value holds punctuation, quoted or not, and stops at a delimiter", () => {
+    expect(redactSecretsInText('password="P@ssw0rd!123"')).toBe('password="«redacted 12 chars»"');
+    expect(redactSecretsInText("password='P@ssw0rd!123'")).toBe("password='«redacted 12 chars»'");
+    expect(redactSecretsInText("password=P@ssw0rd!123")).toBe("password=«redacted 12 chars»");
+    expect(redactSecretsInText("password: hunter2!hunter2")).toBe("password: «redacted 15 chars»");
+    expect(redactSecretsInText("PASSWORD=Abcd!2345xyz")).toBe("PASSWORD=«redacted 12 chars»");
+    expect(redactSecretsInText('api_key="abc@defgh1234"')).toBe('api_key="«redacted 13 chars»"');
+    expect(redactSecretsInText('password="P@ss w0rd!123"')).toBe('password="«redacted 13 chars»"');
+    expect(redactSecretsInText('password="abc&defgh123"')).toBe('password="«redacted 12 chars»"');
+    expect(redactSecretsInText("export API_KEY=abc$def123456")).toBe("export API_KEY=«redacted 13 chars»");
+    expect(redactSecretsInText("tool --password=P@ssw0rd!123 --token abc")).toBe("tool --password=«redacted 12 chars» --token «redacted 3 chars»");
+    expect(redactSecretsInText("--password s3cr3t$value1")).toBe("--password «redacted 13 chars»");
+    expect(redactSecretsInText("password=hunter2hunter2.")).toBe("password=«redacted 15 chars»");
+    expect(redactSecretsInText("https://mcp.linear.app/mcp?api_key=abc&team=x")).toBe("https://mcp.linear.app/mcp?api_key=«redacted 3 chars»&team=x");
+    expect(redactSecretsInText("(password=hunter2hunter2)")).toBe("(password=«redacted 14 chars»)");
+    expect(redactSecretsInText("password=abcdefgh;mode=debug")).toBe("password=«redacted 8 chars»;mode=debug");
+    expect(redactSecretsInText("password=abcdefgh|secret123")).toBe("password=«redacted 18 chars»");
+    expect(redactSecretsInText('password=abcdefgh,token="***REDACTED_SECRET_ASSIGNMENT***"')).toBe('password=«redacted 8 chars»,token="«redacted 32 chars»"');
+  });
+  it("leaves a mask or a placeholder an earlier pass wrote as it is", () => {
+    for (const s of [
+      "OPENAI_API_KEY=…", "--token=[hidden]", "--api-key ***", 'password="«redacted 12 chars»"', "OPENAI_API_KEY=«redacted 38 chars»",
+      '--token "[hidden]"', '--token "***"', 'X_KEY="…"', '--token "[REDACTED]"', 'password="[REDACTED]"',
+    ]) {
+      expect(redactSecretsInText(s), s).toBe(s);
+    }
+    expect(redactSecretsInText('password="abc***def"')).toBe('password="«redacted 9 chars»"');
+  });
   it("masks the password in a URL's userinfo, keeping the user and the host", () => {
     expect(redactSecretsInText("psql postgres://maus:s3cret@db.internal:5432/app")).toBe("psql postgres://maus:«redacted 6 chars»@db.internal:5432/app");
     expect(redactSecretsInText("curl https://user:p%40ss@host/path")).toBe("curl https://user:«redacted 6 chars»@host/path");
