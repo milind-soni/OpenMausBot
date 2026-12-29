@@ -181,7 +181,7 @@ it("reads a list of a bot's conversations for one person with one save and one f
     store: () => ({ activePath: () => thread, messagesFor: () => thread, branchEnd: () => branch(thread), botByThread: () => ({ id: "scout" }), ...noRoom }),
     shared: (threadId) => threadId !== "mine",
     wireBot: (id) => ({ id }),
-    newestMessageId: () => "m2",
+    newestMessageId: () => thread.at(-1)!.id,
     publicGroupState: (room) => room as never,
     broadcast: (_payload, options) => frames.push(options),
   });
@@ -206,7 +206,9 @@ it("reads a list of a bot's conversations for one person with one save and one f
   renameSync(file, join(dir, "saved"));
   mkdirSync(file);
   thread.push({ id: "m3", role: "bot" });
+  saves.mockClear();
   expect(rooms.personReadThreads(ada, ["a", "mine"]), "a save that fails never leaves a shared one to the mark everyone reads").toEqual(["mine"]);
+  expect(saves.mock.results.map((result) => result.type), "it was tried, and failed").toEqual(["throw"]);
 });
 
 it("forgets a person's other marks of their own with their read lines", () => {
