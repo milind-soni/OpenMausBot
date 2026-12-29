@@ -21,6 +21,17 @@ describe("files under a reply", () => {
     expect(group.files.map((file) => file.name)).toEqual(["report.pdf"]);
   });
 
+  it("matches the linked filename before adding a Windows download prefix", () => {
+    const text = "[report](/work/com¹.pdf)";
+    const group = replyAttachmentGroup(text, [deliver("_com¹.pdf"), deliver("com¹.pdf")]);
+    expect(group.delivered).toEqual({ "com¹.pdf": "/store/com¹.pdf" });
+    expect(group.files.map((file) => file.name)).toEqual(["_com¹.pdf"]);
+
+    const otherOnly = replyAttachmentGroup(text, [deliver("_com¹.pdf")]);
+    expect(otherOnly.delivered).toEqual({});
+    expect(otherOnly.files.map((file) => file.name)).toEqual(["_com¹.pdf"]);
+  });
+
   it("carries where each attached copy came from, for Show in Finder", () => {
     const group = replyAttachmentGroup("Done.", [{ ...deliver("report.pdf"), source: "/Users/me/Reports/report.pdf" }, deliver("plain.md")]);
     expect(group.originals).toEqual({ "/store/report.pdf": "/Users/me/Reports/report.pdf" });
