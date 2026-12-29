@@ -4,6 +4,7 @@ import type { RequestOutcome, SendTurnInput } from "../../contracts.ts";
 import type { spawnCli } from "../../procs.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
+import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
 import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
@@ -91,6 +92,8 @@ export interface AcpSession {
   settledAt?: number;
   /** The slash commands the agent last advertised for this session. */
   commands?: ReadonlySet<string>;
+  /** The normalized slash commands the agent last advertised for this session. */
+  availableCommands?: readonly SessionSlashCommand[];
   fallbackNotice?: string;
   launchModel?: string;
   /** The effort the session runs: its process's launch argv's, or the last one configureSession applied. */

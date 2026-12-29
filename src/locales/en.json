@@ -4067,6 +4067,8 @@
   "composer.failed.dismissAria": "Dismiss failed message",
   "composer.commands.aria": "Composer commands",
   "composer.commands.title": "Commands",
+  "composer.commands.skills": "Skills",
+  "composer.commands.ai": "AI commands",
   "composer.chatContext.title": "Chats",
   "composer.chatContext.aria": "Chats to add as context",
   "composer.chatContext.none": "No chats match",
