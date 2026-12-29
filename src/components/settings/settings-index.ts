@@ -39,6 +39,8 @@ export interface SettingsContext {
   storage?: boolean;
   /** this place's server can repeat a computer task's saved steps (a Mac) */
   savedSteps?: boolean;
+  /** this place's server has the switch for an automation's canvas */
+  automationCanvas?: boolean;
   /** an engine here takes the person's own sign-in (a Team Cloud member's own Claude), which the AI page offers them */
   ownSignIn?: boolean;
   /** this Mac can hear speech with a local model (Apple Silicon, this computer's own app) */
@@ -196,7 +198,7 @@ export function resolveSettingsTarget(requested: AppSettingsSection, ctx: Settin
 /** A context with every page showing (Advanced mode), for tests and previews to narrow down. */
 export const fullContext = (over: Partial<SettingsContext> = {}): SettingsContext => ({
   desktop: true, here: true, home: true, cloud: false, team: false, client: false, admin: true, places: false, plan: true,
-  organization: false, environments: true, installations: false, skills: false, advanced: true, savedSteps: true, ...over,
+  organization: false, environments: true, installations: false, skills: false, advanced: true, savedSteps: true, automationCanvas: true, ...over,
 });
 
 /** One row, section or page search can open. `label` beats `labelKey` where the name is not a string of the app's. */
@@ -326,6 +328,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "team-layout", page: "features", anchor: "features", labelKey: "settings.features.teamLayout", when: (ctx) => ctx.team, synonyms: ["team layout", "sidebar", "earlier layout"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
   { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", when: (ctx) => !ctx.teamLayout, synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
+  { id: "automation-canvas", page: "features", anchor: "features", labelKey: "settings.features.automationCanvas", when: (ctx) => !ctx.teamLayout && ctx.automationCanvas === true, synonyms: ["canvas", "workflow", "workflows", "automations", "nodes"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },
   { id: "bot-settings", page: "overview", labelKey: "settings.search.bot", jump: "bot", synonyms: ["approvals", "safety", "routines", "memory", "bot's notifications"] },
   { id: "shortcuts", page: "app", labelKey: "sidebar.menu.shortcuts", jump: "shortcuts", synonyms: ["keyboard shortcuts", "hotkeys", "cheat sheet"] },

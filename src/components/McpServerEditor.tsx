@@ -6,17 +6,21 @@ import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { readMcpPaste, type McpPasteError } from "@/lib/mcp-paste";
+import { addChoiceOf, addRequestOf, type McpAccessChoice, type McpAccessRequestBody } from "@/lib/mcp-server-access";
 
+import { McpBotChoice, type McpChoiceBot } from "./McpBotChoice";
 import { McpResultBudgetField, withResultBudget, type McpMessage } from "./McpResultBudgetField";
 import { McpSecretRows } from "./McpSecretRows";
 import { Select } from "./Select";
-import { draftBody, draftFor, draftFromPaste, emptyDraft, isRemoteMcpListing, soleKey, type McpDraft, type McpServerListing } from "./mcp-draft";
+import { draftBody, draftFor, draftFromPaste, emptyDraft, isRemoteMcpListing, signsInByPerson, soleKey, type McpDraft, type McpServerListing } from "./mcp-draft";
 
 export interface McpServerSubmission {
   name: string;
   body: Record<string, unknown>;
   /** On a Team Cloud, "Only for me": the key kept as this person's own. */
   ownKey?: string;
+  /** Which bots may use it, when that was chosen: saved with the entry, so it is never on for anyone it was not chosen for. */
+  access?: McpAccessRequestBody;
   /** On a Team Cloud, "Only for me" was offered and turned off: the admin chose the whole team. */
   forTeam?: true;
 }
@@ -31,11 +35,13 @@ function where(draft: McpDraft): string {
 
 /** Add: one box for a link, a setup command or a config block, and the form only for what it couldn't fill. Edit: the
  * form, or with `fixKeys` only the header values, typed again. */
-export function McpServerEditor({ server, fixKeys = false, taken, team, busy, onCancel, onSubmit }: {
+export function McpServerEditor({ server, fixKeys = false, taken, team, bots = [], busy, onCancel, onSubmit }: {
   server?: McpServerListing;
   fixKeys?: boolean;
   taken: readonly string[];
   team: boolean;
+  /** The bots Add can choose among. */
+  bots?: readonly McpChoiceBot[];
   busy: boolean;
   onCancel: () => void;
   onSubmit: (items: McpServerSubmission[]) => void;
@@ -47,6 +53,7 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const keysOnly = fixKeys && server !== undefined && isRemoteMcpListing(server);
   const [details, setDetails] = useState(!adding && !keysOnly);
   const [onlyMe, setOnlyMe] = useState(true);
+  const [access, setAccess] = useState<McpAccessChoice>(() => addChoiceOf(bots));
   const [error, setError] = useState<McpMessage | null>(null);
   const draft = drafts.length === 1 ? drafts[0]! : null;
   const setDraft = (update: (current: McpDraft) => McpDraft) => setDrafts((current) => current.length === 1 ? [update(current[0]!)] : current);
@@ -55,6 +62,8 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
   const advanced = useAdvancedMode();
   const secretKept = Boolean(savedOAuth?.clientSecretConfigured && !draft?.oauthForgetSecret);
   const canKeepOwn = team && adding && draft !== null && soleKey(draft) !== null;
+  const eachPersons = (canKeepOwn && onlyMe) || (team && drafts.every(signsInByPerson));
+  const choosesBots = adding && drafts.length > 0 && bots.length > 0 && !eachPersons;
 
   const paste = (value: string) => {
     setText(value);
@@ -66,12 +75,14 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
 
   const submit = () => {
     const items: McpServerSubmission[] = [];
+    const chosen = choosesBots ? addRequestOf(access, bots) : null;
     for (const each of drafts) {
       const prepared = withResultBudget(each.resultBudget, () => draftBody(each, server));
       if (!prepared.ok) { setError(prepared.error); return; }
       const ownKey = canKeepOwn && onlyMe ? soleKey(each) : null;
-      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}) });
+      items.push({ name: each.name.trim(), body: prepared.body, ...(ownKey ? { ownKey } : canKeepOwn && !onlyMe ? { forTeam: true as const } : {}), ...(chosen && !(team && signsInByPerson(each)) ? { access: chosen } : {}) });
     }
+    if (choosesBots && access.mode === "selected" && access.selected.size === 0) { setError({ key: "mcpAccess.selectOne" }); return; }
     setError(null);
     onSubmit(items);
   };
@@ -238,6 +249,14 @@ export function McpServerEditor({ server, fixKeys = false, taken, team, busy, on
               <input type="checkbox" checked={onlyMe} onChange={(event) => setOnlyMe(event.target.checked)} /> {t("mcp.team.onlyMe")}
             </label>
           )}
+        </div>
+      )}
+      {choosesBots && (
+        <div data-mcp-add-access className="mt-4">
+          <div className="text-[12px] font-medium text-ink">{t("mcpAccess.add.title")}</div>
+          <div className="mt-2"><McpBotChoice name="mcp-add-access" bots={bots} choice={access} onChange={setAccess} disabled={busy}
+            currentNote={t("mcpAccess.add.current", { bots: bots.filter((bot) => bot.fixedList).map((bot) => bot.name).join(", ") })} /></div>
+          {(access.mode === "selected" || access.mode === "none") && <p className="mt-2 text-[12px] text-ink-secondary">{t("mcpAccess.add.note")}</p>}
         </div>
       )}
       {error && <p role="alert" className="mt-3 text-[12px] text-danger">{t(error.key, error.params)}</p>}

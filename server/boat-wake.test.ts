@@ -52,6 +52,12 @@ describe("waiting for a cloud computer to wake, and what a wait that did not wak
     expect(wakeMissOf(BOX)).toBeNull();
   });
 
+  it("records that the provider accepted a resume, when the computer still did not come up", async () => {
+    const { deps } = provider(["archived"], () => ({ ok: true, status: 202, body: { ok: true } }));
+    expect((await waited(waitForReady(deps, BOX, 10_000))).value).toBeNull();
+    expect(wakeMissOf(BOX)).toMatchObject({ state: "archived", accepted: true, resume: { status: 202 } });
+  });
+
   it("never ends the wait on the take-back's own refusal", async () => {
     const { deps } = provider(["archiving"], () => ({ ok: false, status: 400, body: { ok: false, code: "invalid_state" } }));
     const { value, error } = await waited(waitForReady(deps, BOX, 90_000));

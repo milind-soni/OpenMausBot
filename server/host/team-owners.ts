@@ -47,6 +47,8 @@ export function createTeamOwners(deps: TeamOwnersDeps) {
     people,
     routing,
     viewer,
+    /** The person a session is, on a team. */
+    personOf: (auth: RequestAuth): string | undefined => (team && auth.kind === "session" ? personKey(auth.session) : undefined),
     /** Whether a stream frame reaches this person: a notification of an ask only the person it is for. */
     reaches: (ask: AskViewer, payload: Record<string, unknown>): boolean =>
       payload.kind !== "notify" || routing.notificationReaches(ask, (payload.notification ?? {}) as Record<string, unknown>),

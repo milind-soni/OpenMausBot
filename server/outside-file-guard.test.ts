@@ -46,6 +46,9 @@ describe("files a self-hosted owner may open from outside the workspace", () => 
     "C:\\Users\\Ada\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data",
     "C:\\Users\\Ada\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cookies",
     "c:\\users\\ada\\appdata\\roaming\\microsoft\\credentials\\abc",
+    "C:\\Users\\Ada\\AppData\\Roaming\\discord\\Local State", "C:\\Users\\Ada\\AppData\\Roaming\\Slack\\Cookies",
+    "C:\\Users\\Ada\\AppData\\Roaming\\Signal\\config.json", "C:\\Users\\Ada\\AppData\\Roaming\\1Password\\data.db",
+    "C:\\Users\\Ada\\AppData\\Local\\Packages\\Microsoft.Auth\\token", "C:\\Users\\Ada\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt",
   ])("refuses a Windows secret store: %s", (path) => {
     expect(outsideFileRefused(path, windows)).toBe(true);
   });
@@ -53,5 +56,6 @@ describe("files a self-hosted owner may open from outside the workspace", () => 
   it("does not refuse another folder that merely shares a store's prefix", () => {
     expect(outsideFileRefused("/Users/ada/Library/KeychainsNotes/plan.md", mac)).toBe(false);
     expect(outsideFileRefused("/Users/ada/Library/Application Support/Notes/plan.md", mac)).toBe(false);
+    expect(outsideFileRefused("C:\\Users\\Ada\\AppData\\Roaming\\SlackNotes\\plan.md", windows)).toBe(false);
   });
 });

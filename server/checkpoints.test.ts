@@ -495,6 +495,16 @@ describe("prime", () => {
     await release(bot, cwd, "dispatch-Q");
   });
 
+  it("neither waits for another bot at work in the same folder nor holds that bot's turn up", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    let finish!: () => void;
+    const other = serializeWorktree(cwd, undefined, () => new Promise<void>((resolve) => { finish = resolve; }));
+    expect(await prime(bot, cwd)).toBe(true);
+    finish();
+    await other;
+  });
+
   it("stopped before it ends, or refused, changes nothing for the turns after it", async () => {
     const { bot, cwd } = workspace();
     const shadow = shadowOf(bot, cwd);

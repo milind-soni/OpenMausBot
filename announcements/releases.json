@@ -1,8 +1,177 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-27T19:23:58Z",
+  "updatedAt": "2026-12-29T13:22:53Z",
   "releases": [
+    {
+      "version": "0.1.226",
+      "date": "2026-12-29T13:22:31Z",
+      "sections": [
+        {
+          "title": "Bots and chats",
+          "items": [
+            "**A page a bot makes sits in its reply,** as tall as its content and in the chat's own colours. Click it to open it large. To get cards again, set `\"features\": {\"inlinePages\": false}` in `config.json`.",
+            "**MausBot finishes its turn before it reads your next message,** because it leads your other bots. The work it handed out goes on meanwhile. Press ⌘ Enter (Ctrl Enter on Windows and Linux) or **Steer now** to add a message at once.",
+            "**MausBot reviews each background job as it finishes** and tells you then, not when all of them are done.",
+            "**Tell a bot to stop a teammate's work, and it stops.** Later, tell it to carry on where it stopped. Only the person who asked for the work, or an admin, can have it stopped.",
+            "**See where a chat changed its AI model.** A line such as \"Sonnet 5.5 → Opus 5.6\" shows it, also when a backup AI took over.",
+            "Bots see each model's variants and can pick one for a new thread.",
+            "When MausBot's own run fails on an error that may pass, it tries once more before it tells you.",
+            "Antigravity reads a bot's skills without asking each time."
+          ]
+        },
+        {
+          "title": "Tools and automations",
+          "items": [
+            "**Choose which bots may use an MCP server, right at the server.** In Apps → MCP servers, each server has a Bots line: all bots, selected bots or no bots. You see what changes before you save, and you can undo it.",
+            "**See an automation on a canvas.** Turn on Settings → Features → Automation canvas to open an automation as connected steps, with what each run did. The canvas is for looking, not for editing.",
+            "An automation that posted its result into another chat says so. It used to say \"Nothing new\"."
+          ]
+        },
+        {
+          "title": "Faster",
+          "items": [
+            "**A tool server that can't be reached no longer holds up every message.** The bot tells you once, goes on without it, and uses it again when it is back. This is for bots on Codex, pi and API keys.",
+            "**The first message in a project folder without git starts much sooner.** The folder is read when you choose it.",
+            "A check-back starts as soon as its chat is free. It used to wait up to 15 seconds.",
+            "After a lost connection, answers in Slack and Microsoft Teams go out within half a minute. It could take five.",
+            "\"Mark all as read\" is done at once, also when your server is far away.",
+            "Skill collections install in seconds, and large teams from the template library open sooner.",
+            "Large tables filter several times faster.",
+            "The daily company backup pauses the app for less time, and a Mac is back much sooner after a restore.",
+            "Deleting a bot or a room with many chats no longer freezes the server for seconds."
+          ]
+        },
+        {
+          "title": "My Cloud and Team Clouds",
+          "items": [
+            "**A cloud computer that keeps not waking is replaced by itself,** and the bot goes on on the new one. The old one is kept for 7 days in Settings → Desktops & browser, where **Use again** brings it back. To switch this off, set `\"features\": {\"cloudComputerAutoReplace\": false}` in `config.json`.",
+            "**A Team Cloud sends each person far less data,** so answers show sooner on a slow connection.",
+            "On a Team Cloud, two people can change a department or a bot's sharing at the same time, and both changes stay.",
+            "When someone leaves a team, the webhooks they made are switched off. Whoever may edit the bot can turn them on again. Webhooks made before this version don't say who made them, so they stay on: check them yourself when someone leaves. Automations they wrote for a shared chat go on.",
+            "If a Team Cloud loses its record of who opened a chat, it works it out again at the next start. A chat it can't place is closed, not deleted, and Admin activity says how many there are."
+          ]
+        },
+        {
+          "title": "Desktop app",
+          "items": [
+            "**A small chat bubble stays on top of other apps** and brings MausBot back with one click. It is off until you turn it on with Window → Chat Bubble, or from the tray menu on Windows and Linux.",
+            "**One zoom for the whole window,** from the View menu or with ⌘ or Ctrl and plus, minus or zero. MausBot remembers it.",
+            "A picture that can't finish uploading says so. It used to wait forever.",
+            "Without a Cloud plan, MausBot may suggest one after an automation's result or after you pair a phone, each at most once. Settings → Features → Promotional messages turns this off."
+          ]
+        },
+        {
+          "title": "Your own server",
+          "items": [
+            "When another program uses port 8799, `openmausbot` starts on another port and says which. A port you chose yourself is never changed."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "A bot can't raise its own approval level.",
+            "In a shared workspace, only people who can edit a bot can change its look, and a chat's notes open only for people who can see that chat.",
+            "On Windows, bots' links can't open the files where more apps keep their sign-ins.",
+            "An AI program's sign-in link opens only when it is a web address.",
+            "Settings no longer shows a Telegram delivery problem that is over.",
+            "If the disk is full, Codex no longer starts with half of a tool's configuration."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.225",
+      "date": "2026-12-29T00:46:02Z",
+      "sections": [
+        {
+          "title": "Bots with long tools start again",
+          "items": [
+            "**A bot whose tool has a very long command starts again.** On Linux, including My Cloud, a tool with a whole program written into its command could grow past a system limit. Every Codex bot using it then stayed on \"Working\" and never answered.",
+            "**If Codex can't start, the chat says why right away.** You can send the next message at once. Before, the chat could show \"Working\" for up to 20 minutes.",
+            "**A tool that can't start no longer leaves an unexplained crash.** Its log names the reason, and the bot goes on without that tool.",
+            "Long `python -c` and `node -e` tools now start from a private file that is deleted as soon as the tool has read it."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.224",
+      "date": "2026-12-28T18:48:40Z",
+      "sections": [
+        {
+          "title": "Devin for your bots",
+          "items": [
+            "**Use your own Devin account on My Cloud and on a Linux server.** In Settings → AI → Providers → Devin, install it, press \"Sign in to Devin\", finish in your browser and paste the code Devin shows you. You don't need a terminal.",
+            "On a Mac or a Windows PC, sign in once with `devin auth login`, as before."
+          ]
+        },
+        {
+          "title": "GitHub Copilot, rebuilt",
+          "items": [
+            "**Copilot now runs through GitHub's own SDK.** Settings shows who is signed in. You can sign in with a code in your browser, switch accounts, and see your monthly allowance under Settings → Spending.",
+            "**Copilot's questions, forms and plans are cards you can answer.** Command output shows while a command runs, and a message you send during a turn joins it. Earlier Copilot chats keep their history.",
+            "It needs Copilot CLI 1.0.113 or newer. A copy that MausBot installed updates itself. Otherwise press \"Install GitHub Copilot here\" in Settings, or run `npm install -g @github/copilot`."
+          ]
+        },
+        {
+          "title": "Desktop app",
+          "items": [
+            "**Your workspaces are tabs in the title bar,** and they stay where they are while a workspace opens. The switcher at the side of the window is gone, with its limit rings. Your AI limits are in each bot's model menu.",
+            "**Open or save a picture from a chat at full size** with a right click.",
+            "**Tables:** a CSV file with semicolons opens as a table, a column of prices or percentages sorts by value, and opening a large table no longer moves the page.",
+            "On Windows, the pages for signing in, pairing and waking My Cloud have buttons to minimize, maximize and close the window.",
+            "On a Mac, the bots' browsers no longer leave search icons in the menu bar.",
+            "**Mulberry,** a light and dark theme, can be imported from the `docs/themes` folder of the project."
+          ]
+        },
+        {
+          "title": "Bots keep going",
+          "items": [
+            "**If a bot's AI can't start, it tries every backup you chose,** even when the first one is signed out. AI settings show how much of the backup's limit is used and when it resets.",
+            "**When an MCP server ends a session, the bot opens a new one by itself.**",
+            "When you save a key in Settings and tell the bot to go on, its card asking for that key closes.",
+            "When a teammate has not started on its work after two hours, the bot that asked is told. This used to take a day.",
+            "Bots find earlier notes and messages in Hindi, Thai and similar scripts.",
+            "With Antigravity 1.5.26 or newer, bots keep all their computer and app tools."
+          ]
+        },
+        {
+          "title": "Phone and My Cloud",
+          "items": [
+            "**Switches you change on your phone are saved over Wi-Fi again** when nobody is signed in on the computer.",
+            "A secret you type on your phone is sent only over an encrypted connection. Without one, type it on the computer.",
+            "A phone you unpaired stays silent after a restart too.",
+            "Any server address can be typed when you add a server. Some were taken for a pairing code.",
+            "Files from My Cloud keep their names in every language."
+          ]
+        },
+        {
+          "title": "Your own server",
+          "items": [
+            "**A bot's program that uses up the memory no longer takes the whole server down.** This is for Linux servers that run as a service. On an existing one, run `openmausbot service install` again after the update, with the same options as before, and then the lines it prints.",
+            "**Slow local models can have more time to sum up a long conversation:** set `context.summaryTimeoutMs` in `config.json`, in milliseconds.",
+            "**NVIDIA NIM:** one button fills in its address when you add a server under API keys.",
+            "In the CLI and the API, a job says when work it handed to a teammate failed."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "Speech made with Fish Audio asks first and is saved as a file in the chat.",
+            "The bot list is right again after a lost connection or a server restart.",
+            "An automation's summary keeps links, times and version numbers whole.",
+            "The app starts again for people with very many old skills.",
+            "OpenCode keeps its model list when another AI is installed or updated.",
+            "Antigravity shows one notice when it goes quiet, not many.",
+            "On a Team Cloud, an automation that would wait for your own Claude limit asks for a time instead.",
+            "In a shared workspace, bots say to ask an administrator about computer sharing.",
+            "Very large AI messages are read faster.",
+            "More error messages hide keys and passwords."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.223",
       "date": "2026-12-27T19:07:03Z",
@@ -1077,234 +1246,6 @@
             "**Windows Local VM** accepts the WSL workspace path for any runtime; Linux rpm install docs match the downloaded file.",
             "**Italian** is complete and corrected.",
             "Many smaller reliability fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.178",
-      "date": "2026-11-23T23:43:31Z",
-      "sections": [
-        {
-          "title": "Bots and work",
-          "items": [
-            "**Skill Burger.** While a bot works, a small card in the chat's corner stacks one layer for each real step it takes: an app action, a command that changed something, a file it wrote, a page it opened. Save a run as a workflow skill the bot can repeat.",
-            "**Memory per conversation.** A bot used for separate matters, such as one conversation per client, now keeps each matter's notes in that conversation. What it learns about you still applies everywhere.",
-            "**The Library tab shows everything a bot made**, across all its conversations, newest first. It's also much faster to open for bots with many conversations or big histories.",
-            "**Teammates on other servers.** In Advanced mode, an admin can add a bot that lives on another OpenMausBot server, and your bots can hand it work like any teammate. Settings → You and your bots → Teammates on other servers.",
-            "**Bots ask teammates for as many redos as the work needs.** A teammate on another server gets at most 4 redos per request.",
-            "**Change a setting for many bots at once.** A bot can apply one change to several bots, or all of them, with a single Undo.",
-            "**`/fork`** in the message box opens the fork panel.",
-            "**OpenRouter bots in Advanced mode** can choose the model their memory upkeep uses, with Automatic as the fallback.",
-            "**Closed threads stop showing as waiting on you.**",
-            "**A bot waiting for the computer is told its place in line.**",
-            "**Bots on a Cloud reuse what's already installed** instead of installing it again.",
-            "**Automations stay within the accounts each bot may use.**",
-            "**Text a bot page sends lands in the message box** for you to send, instead of sending on its own.",
-            "**Fewer surprises with fill-in sign-in:** pages that mark their only password box as \"new password\" (such as TikTok) now fill."
-          ]
-        },
-        {
-          "title": "Looks and chat",
-          "items": [
-            "**New bot bodies.** 21 new avatar bodies join the look pickers: controller, mug, ghost, rocket, cat and more. They come from Open Bot Avatar (MIT), have eyes that follow the pointer, and cheer once when a bot finishes. Our own shapes are redrawn to match. You can also pick a custom body colour.",
-            "**The window no longer flickers while a bot sits idle** on macOS. A bot's face now settles after a reply instead of animating for as long as the chat stays open.",
-            "**Simple mode chat runs under the header** with a soft fade, instead of being cut off by a solid band.",
-            "**The header's model pill folds to its icon** while the bot panel is open, and the panel glides open and closed.",
-            "**Simple mode sidebar:** a bot's conversations fold out under it.",
-            "**Themes:** ask a bot to use a picture from the chat as your background, or to draw and animate one itself.",
-            "**Replies fade in as they stream:** each new paragraph or code block fades in once, instead of popping in. Finished replies never replay it, and Reduce Motion turns it off.",
-            "**Escape leaves the message box** and keeps your draft."
-          ]
-        },
-        {
-          "title": "Computers and servers",
-          "items": [
-            "**Settings → Devices:** every device in one place: this computer, your Clouds and servers, paired phones and lent computers, with their state and the actions each already had.",
-            "**A chat on its own computer keeps it when forked.** Simple mode shows a small icon when a chat uses a different computer from its bot.",
-            "**Your own servers (VPS):** set each server's memory and cores, rename it, and remove it. Saving checks that the host really has what you set.",
-            "**Phones:** a phone on the desktop's encrypted route can reach the full server, and a page hidden on the phone relay saves its waiting bot edits first.",
-            "**Bot links between your places:** large batches of Chinese, Japanese or Korean results arrive; a hand-off whose file went missing is still delivered; Stop and Sleep cancel an exchange in flight."
-          ]
-        },
-        {
-          "title": "Vault",
-          "items": [
-            "**Larger secrets.** Vault secrets can now be up to 64 KiB, enough for cookie files or service-account JSON. After this update, this computer can't go back to 0.1.176 or earlier; 0.1.177 still works. A Cloud on an older version refuses a large secret with a clear message."
-          ]
-        },
-        {
-          "title": "Desktop",
-          "items": [
-            "**Windows:** scaled displays are read at the right size.",
-            "**Linux:** the Open/Quit tray icon shows, as on Windows. rpm updates install through dnf so their dependencies resolve.",
-            "**Spelling:** text fields' right-click menu has a Check Spelling option.",
-            "**Obsidian:** a link to an Obsidian note in chat opens the note.",
-            "**iPhone:** Safari's browser bar follows your skin."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**Claude:** keep-warm pings and summaries count only their own cost in your usage, not the whole conversation's again.",
-            "**Kimi:** no longer drops tools whose options mix text and empty values.",
-            "**MCP:** a server whose address isn't an MCP endpoint is left out of turns and named once, instead of slowing every turn.",
-            "**Browser:** a slow first start says \"still starting\" instead of looking stuck, and a browser that dies says so at once.",
-            "**Antigravity turns start faster:** fewer calls before each turn, the model check moved off the turn's path, and a stalled start is handled.",
-            "**Antigravity:** a brief sign-in hiccup no longer counts as signed out or hands the chat to the backup engine.",
-            "**Rooms:** a room turn no longer counts the computer's sleep as silence.",
-            "**Codex:** GPT-6.2 Sol and Astra are in the API-key model list. On Linux, ssh errors inside the sandbox come with a short note on why.",
-            "**Bitwarden:** a self-hosted Vaultwarden with a private certificate authority connects.",
-            "**Files and page videos** always release their file handle.",
-            "**Typing in Chinese, Japanese and similar keyboards:** confirming a candidate with Enter or Escape no longer saves or closes the department memory dialog.",
-            "**The first start after this update takes longer, once**, while it builds a faster index for the Bot Library: a few seconds on most computers, and up to about a minute on the very largest histories (millions of messages). Later starts are as fast as before.",
-            "Many smaller reliability fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.177",
-      "date": "2026-11-22T16:22:19Z",
-      "sections": [
-        {
-          "title": "Bots and work",
-          "items": [
-            "**See what your bots said to each other.** When a bot hands work to a teammate, the hand-off shows as a small chip with the teammate's face and name. Click it to read their conversation right in the chat, live, with \"Back\" to return to where you were.",
-            "**Handed-off conversations get real names.** A conversation a teammate opens is named after the job it was handed.",
-            "**Reasoning sticks.** In Simple mode, picking a Reasoning level in a bot's panel now also makes it that bot's default, the same way Model does. New conversations start at that level.",
-            "**Chief of Staff mail checks** also read your connected Outlook.",
-            "**A failed turn says why it ended** in its summary.",
-            "**Codex \"Compact now\"** compacts the conversation in place.",
-            "**Your project's skills win.** With \"Use my Claude Code skills\" on, a project skill takes priority over your own skill of the same name.",
-            "**Lighter isolated Claude turns:** they no longer load your `~/.claude/rules`."
-          ]
-        },
-        {
-          "title": "Models and providers",
-          "items": [
-            "**Gemini 4 Neon** works in Antigravity with its thinking levels, including model names that carry the level (such as \"-high\").",
-            "**Google AI Studio** is in the main provider list.",
-            "**Devin and other ACP engines** keep their model list when reading it runs slow, and the picker says why a list couldn't be read.",
-            "**DeepSeek's spoken replies** play correctly."
-          ]
-        },
-        {
-          "title": "Vault",
-          "items": [
-            "**Bitwarden Secrets Manager** can be a Vault and sign-in source.",
-            "**Getting ready for larger secrets.** This version can read Vault secrets up to 64 KiB, such as cookie files or service-account JSON. Saving them switches on in the next update. Until then the limit stays at 4 KiB, so you can still go back to an earlier version safely."
-          ]
-        },
-        {
-          "title": "Computers and servers",
-          "items": [
-            "**Name your servers.** Rename a server you added by hand from its menu in the sidebar.",
-            "**VPS bots pick a server.** Each VPS bot can choose which named server it runs on.",
-            "**Your Cloud keeps the name** you chose at setup.",
-            "**Lent Macs:** chats typed in the desktop app's own window can use a lent Mac on a one-person server. The lending menu now says bots use the computer you type on.",
-            "**Cloud computer clicks follow your approval level.** On a cloud or remote computer, Claude's computer actions now ask under Ask or Edits, with \"allow for this session\". Full access is unchanged.",
-            "**A stuck Docker** no longer slows every check by 10 seconds.",
-            "**Self-hosted servers:** phones paired over the relay can open live screens and browser views. Removing the server that is your home brings this computer's copy back."
-          ]
-        },
-        {
-          "title": "Voice and languages",
-          "items": [
-            "**Chinese in live calls:** a clear Chinese request ends the call, and a Chinese yes or no answers a permission card.",
-            "**Italian** is almost fully translated."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**Connected apps:** if the connected-apps service doesn't answer when a conversation starts, bots still get its search and run tools, not just Gmail and Calendar.",
-            "**Google Drive, Sheets and Docs:** bots use your connected Google app instead of asking you to sign in to another editor's Google tools, a sign-in that couldn't finish.",
-            "**Grok:** a brief sign-in hiccup is no longer reported as signed out, and a routine tries once more. Choosing a model your Grok sign-in doesn't offer now names the models it does offer, instead of failing with a config hint.",
-            "**Browser:** a slow start on a busy computer no longer fails with \"No matching tab opened\". The first tab gets up to a minute.",
-            "**Teammates** no longer show a bot as \"needs setup\" once its AI account works again.",
-            "**Sign-in cards** that wait for you sit under the chat header instead of covering the conversation.",
-            "**File links** outside the workspace open in their folder on the first click.",
-            "**Team Files** tells you a file is too big before uploading it.",
-            "**Hermes** keeps its shared gateway running when one conversation stops.",
-            "An idle app and an idle Cloud wake up far less often in the background.",
-            "Many smaller reliability fixes from contributors."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.176",
-      "date": "2026-11-21T21:30:49Z",
-      "sections": [
-        {
-          "title": "Updates and announcements",
-          "items": [
-            "**A blue update button.** In Simple mode, a round blue button appears right after Connect apps while an update downloads or is ready. Click it to restart into the new version. It disappears once you're updated.",
-            "**What each update brought.** Announcements now lists every release, newest first. Each card says what that update brought, and \"See all changes\" shows the full list."
-          ]
-        },
-        {
-          "title": "Bots and work",
-          "items": [
-            "**Check before done (per bot, off by default).** Turn it on, and a bot's answer is checked by another bot before it reaches you.",
-            "**A writer and a checker.** New ready-made bots in Templates → Writing: Nib edits only what you asked, and Vera checks the result against your document.",
-            "**What changed.** When a bot edits a document you gave it, you can see exactly what changed, sentence by sentence. The bot can check its own changes instead of describing them from memory.",
-            "**Saved tool approvals.** \"Always allow\" is now remembered for an exact tool from a connected app or MCP server. It is never remembered for anything that sends, posts or moves money, or for phone, shared-computer or this-computer control.",
-            "**New conversations a bot opens** take the approval level of the chat that opened them.",
-            "**Grok bots** use fewer processes per session, recover from the out-of-threads crash, resume faster after an idle close, and switch model and effort in place.",
-            "**Routines on Starter** wake their paused bot instead of failing."
-          ]
-        },
-        {
-          "title": "Voice",
-          "items": [
-            "**Free dictation on Windows** uses Windows' built-in speech recognition. No download and no outside service.",
-            "**⌘D (Ctrl+D on Windows and Linux)** turns dictation on and off while you're typing a message.",
-            "**Spoken replies start sooner:** the next sentence is prepared while the current one plays.",
-            "**Chatterbox** lists its own voices."
-          ]
-        },
-        {
-          "title": "Browser",
-          "items": [
-            "**Your clicks, keys and dropdown picks reach the page** in a bot's browser view on the default engine, and a dropped press no longer blocks the ones after it.",
-            "**A bot no longer reports success when an action failed** in the browser.",
-            "**Lighter browsers:** fewer processes per bot browser, and unused browsers close first when memory runs low.",
-            "**A sign-in card's Open** wakes a browser that went to sleep."
-          ]
-        },
-        {
-          "title": "Cloud and computers",
-          "items": [
-            "**Clearer Cloud messages:** the app says when a turn can't run commands, and that moving to another computer keeps your files.",
-            "**A routine refused the lent computer** now ends as failed and says why.",
-            "**Self-hosted servers:** bots can use a lent computer and run commands on the server's own desktop, and they know which lent computer you're typing on.",
-            "**Bots see their conversation's attachments** in room and own-folder turns.",
-            "**A busy Cloud recovers better:** unused browsers close first, and the only busy engine stops once the machine starts thrashing."
-          ]
-        },
-        {
-          "title": "Backups and data",
-          "items": [
-            "**Full backups** now include bots' Data tables and take the bursts database whole while it's being written.",
-            "**Backup export** survives a proxy timeout or a page reload.",
-            "**Usage limits** can now be set per bot.",
-            "**Up to 1,000 templates** in a catalog."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "Usage bars keep their last reading when a usage check fails.",
-            "Ctrl+= zooms in on Windows and Linux.",
-            "A refused settings change says why and what to do.",
-            "The Inbox lists an automation's question only once.",
-            "The asking chat says \"Waiting on…\" when handed-off work stops on a sign-in or review card.",
-            "Dismissing an earlier day's brief card stays inside the brief.",
-            "`fill_login` counts saved logins that have no username.",
-            "An older message that arrives while a conversation's history is still loading no longer jumps ahead of the newest reply.",
-            "Interval routines across a clock change, app automations sharing one service, move retries and several smaller reliability fixes from contributors."
           ]
         }
       ]

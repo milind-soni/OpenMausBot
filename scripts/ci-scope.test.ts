@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { importGraph } from "./ci-import-graph.mjs";
+import { versionOnlyPackageJson } from "./ci-version-bump.mjs";
 import {
   ALL_OS, AREA_CHECKS, ciOutputs, codeOfLine, DRAFT_SCOPE, EVAL_TESTS, FULL_CI_LABEL, FULL_LANE_EVENTS, FULL_SCOPE, IMPORT_SCOPED_JOBS, JOB_TESTS, jobReach, laneOf, LINUX_OS,
-  affectedShards, MAIN_SCOPE, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
-  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, versionOnlyPackageJson, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_FULL_LANE_TESTS, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
+  affectedShards, MAIN_SCOPE, NARROW_ON_MAIN, narrowMainScope, PR_AFFECTED_MAX_FILES, prAffectedChecks, prAffectedTests, PR_CORE_TESTS, PR_DEFERRED_E2E, prDeferredE2e, QUEUED_SCOPE, RENDERER_TESTS_ELSEWHERE, SELECTABLE_JOBS, selectCiScope,
+  selectPushScope, SOURCE_GUARD_SKIP, SRC_OUTSIDE_RENDERER, VITEST_INCLUDE, VITEST_SUBSETS, vitestMatrix, WEB_SHARED, WINDOWS_FULL_LANE_TESTS, WINDOWS_LABEL, WINDOWS_OS, windowsReason, skipsPointerHelper,
 } from "./ci-scope.mjs";
 import { HOST_E2E } from "./testing/host-e2e.ts";
 
@@ -373,7 +374,7 @@ describe("CI path scope", () => {
       .toEqual({ areas: ["control-plane", "locales", "web"], checks: ["build", "control-plane", "linux-tests", "perf-counters", "ui-smoke"] });
   });
 
-  it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"]])(
+  it.each([["scripts/ci-scope.mjs"], ["scripts/ci-import-graph.mjs"], ["scripts/ci-version-bump.mjs"]])(
     "runs the Linux shards, and Windows only for a reason, for the scripts that pick the jobs: %j", (file) => {
       expect(selectCiScope([file])).toEqual({ areas: ["ci-selection"], checks: ["host-tests", "linux-tests"] });
       expect(selectCiScope([file, "server/new.e2e.test.ts"])).toEqual({ areas: ["ci-selection", "server"], checks: checks("server") });
@@ -485,7 +486,9 @@ describe("CI outputs", () => {
       "server/cloud-team-browser.e2e.test.ts",
       "server/cloud-team-check-backs.e2e.test.ts",
       "server/cloud-team-connections.e2e.test.ts",
+      "server/cloud-team-conversation-owners.e2e.test.ts",
       "server/cloud-team-conversation-share.e2e.test.ts",
+      "server/cloud-team-department-move.e2e.test.ts",
       "server/cloud-team-engine-homes.e2e.test.ts",
       "server/cloud-team-files.e2e.test.ts",
       "server/cloud-team-folder-removal.e2e.test.ts",
@@ -501,6 +504,7 @@ describe("CI outputs", () => {
       "server/cloud-team-open-reach.e2e.test.ts",
       "server/cloud-team-own-key-apps.e2e.test.ts",
       "server/cloud-team-owners.e2e.test.ts",
+      "server/cloud-team-owners-healthy.e2e.test.ts",
       "server/cloud-team-people.e2e.test.ts",
       "server/cloud-team-per-person.e2e.test.ts",
       "server/cloud-team-phone-push.e2e.test.ts",
@@ -520,6 +524,7 @@ describe("CI outputs", () => {
       "server/cloud-team-skills-all-bots.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team-tiers.e2e.test.ts",
+      "server/cloud-team-webhook-makers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
       "server/engine-images-board.e2e.test.ts",
       "server/host/brief-words.test.ts",
@@ -593,6 +598,7 @@ describe("CI outputs", () => {
       "server/team-phone-data.e2e.test.ts",
       "server/team-refused-handoff.e2e.test.ts",
       "server/thread-pages-team.e2e.test.ts",
+      "server/cloud-team-changed-rows.e2e.test.ts",
       "server/two-places.e2e.test.ts",
       "scripts/ci-workflow.test.ts",
       "scripts/pre-push-check.test.ts",
@@ -612,6 +618,7 @@ describe("CI outputs", () => {
       "server/same-name-mentions.e2e.test.ts",
       "server/skill-switch.test.ts",
       "server/wait-follow-up-lineage.e2e.test.ts",
+      "server/host/handoff-sent.test.ts",
     ]);
     expect(out.vitest_matrix.include).toEqual([1, 2].map((shard) => ({
       os: "ubuntu-latest", part: `locale tests ${shard}/2`, shard, shards: 2,
@@ -1159,7 +1166,19 @@ describe("version-only package.json", () => {
     expect(selectPushScope(["package.json"], () => { throw new Error("missing"); })).toEqual({ runtime: true });
   });
 
-  it("never narrows a push the way it narrows a pull request", () => {
+  it("narrows a push to main only when no Windows job, eval, package or server smoke can see any of its files", () => {
+    for (const area of NARROW_ON_MAIN) {
+      expect(AREA_CHECKS[area as keyof typeof AREA_CHECKS].filter((check) => ["host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes", "browser-identity"].includes(check)), area).toEqual([]);
+    }
+    expect(selectCiScope(["src/App.tsx"]).checks).toContain("perf-counters");
+    expect(narrowMainScope(["src/App.tsx", "docs/ci.md"])).toEqual({ areas: ["docs", "web"], checks: ["build", "docs-tests", "ui-smoke", "web-tests"] });
+    for (const file of ["server/index.ts", "electron/main.mjs", "package.json", "scripts/a.test.ts", "cloudflare/control-plane/src/index.ts", ...SRC_OUTSIDE_RENDERER]) {
+      expect(narrowMainScope(["src/App.tsx", file]), file).toBeNull();
+    }
+    expect(narrowMainScope([])).toBeNull();
+  });
+
+  it("skips the runtime jobs for none of these", () => {
     const show = () => pkg("0.1.100");
     for (const file of ["apps/docs/content/index.mdx", "src/locales/de.json", "src/App.tsx", "cloudflare/control-plane/src/index.ts", "server/index.ts"]) {
       expect(selectPushScope([file], show), file).toEqual({ runtime: true });
@@ -1219,14 +1238,54 @@ describe("CI scope CLI on a push to main", () => {
   const runsOf = (sha: string) => `GET /repos/o/r/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100 Bearer t`;
   const github = (api: { url: string }) => ({ GITHUB_API_URL: api.url, GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" });
 
-  it.each([["the version bump", bump], ["a docs-only merge", docs]])("skips the runtime jobs for %s after a green commit", async (_, change) => {
+  it.each([
+    ["the version bump", bump, "green", green],
+    ["a docs-only merge", docs, "green", green],
+    ["a docs-only merge", docs, "red", [{ event: "push", status: "completed", conclusion: "failure" }]],
+    ["a docs-only merge", docs, "still waiting", [{ event: "push", status: "queued", conclusion: null }]],
+  ])("skips the runtime jobs for %s after a commit whose own run is %s: %s", async (_, change, _state, runs) => {
     const { directory, before, after } = pushFixture(change);
-    const api = await fakeRunsApi({ [before]: [{ event: "pull_request", status: "completed", conclusion: "failure" }, ...green] });
+    const api = await fakeRunsApi({ [before]: [{ event: "pull_request", status: "completed", conclusion: "failure" }, ...runs] });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, github(api));
       expect(output).toEqual(staticOnly(MAIN, true));
       expect(stderr).toBe("");
       expect(api.requests).toEqual([runsOf(after), runsOf(before)]);
+    } finally {
+      await api.close();
+    }
+  });
+
+  const renderer = (directory: string) => {
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src/App.tsx"), "changed\n");
+  };
+
+  it.each([
+    ["the renderer", renderer, ["src/App.tsx"]],
+    ["the renderer and the docs", (directory: string) => { renderer(directory); docs(directory); }, ["src/App.tsx", "docs/guide.md"]],
+  ])("runs a pull request's checks for %s, and no Windows job, once the commit before has its own run", async (_, change, files) => {
+    const { directory, before, after } = pushFixture(change);
+    const api = await fakeRunsApi({ [before]: [{ event: "push", status: "in_progress", conclusion: null }] });
+    try {
+      const { output, stderr } = await runPush(directory, { before, after }, github(api));
+      expect(output).toEqual(ciOutputs(narrowMainScope(files)!, MAIN));
+      expect(output.vitest_matrix.include.every((entry: { os: string }) => entry.os === "ubuntu-latest")).toBe(true);
+      expect(output.jobs).not.toContain("packaged-server");
+      expect(stderr).toBe("");
+    } finally {
+      await api.close();
+    }
+  });
+
+  it.each([
+    ["the renderer with the server", (directory: string) => { renderer(directory); code(directory); }, green],
+    ["the renderer after a cancelled run", renderer, [{ event: "push", status: "completed", conclusion: "cancelled" }]],
+  ])("runs main's checks for %s", async (_, change, runs) => {
+    const { directory, before, after } = pushFixture(change);
+    const api = await fakeRunsApi({ [before]: runs });
+    try {
+      expect((await runPush(directory, { before, after }, github(api))).output).toEqual(mainLaneNoDeploy());
     } finally {
       await api.close();
     }
@@ -1265,7 +1324,6 @@ describe("CI scope CLI on a push to main", () => {
 
   it.each([
     ["was replaced by this push", [{ event: "push", status: "completed", conclusion: "cancelled" }]],
-    ["failed", [{ event: "push", status: "completed", conclusion: "failure" }]],
     ["never ran", []],
     ["only passed as a pull request", [{ event: "pull_request", status: "completed", conclusion: "success" }]],
   ])("runs main's checks for a version bump when the commit before it %s", async (_, runs) => {
@@ -1274,7 +1332,7 @@ describe("CI scope CLI on a push to main", () => {
     try {
       const { output, stderr } = await runPush(directory, { before, after }, github(api));
       expect(output).toEqual(mainLane());
-      expect(stderr).toContain("has no green CI run of its own");
+      expect(stderr).toContain("has no CI run of its own");
     } finally {
       await api.close();
     }
