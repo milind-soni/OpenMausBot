@@ -66,17 +66,21 @@ export function fileArrived(file, there) {
 }
 
 /** Each file a move sends, and how: a new path, one the move put there and that changed only here (`replace`), or kept
- * beside My Cloud's own different file (`kept`). */
-export function planFiles(here, there, sent, label) {
+ * beside My Cloud's own different file (`kept`). `returning`: the bots coming back to My Cloud, which sets its own older
+ * file aside for the one that arrives (server/cloud-send-files.ts). */
+export function planFiles(here, there, sent, label, returning = new Set()) {
   const plan = [];
   for (const file of here) {
     if (fileArrived(file, there)) continue;
     const held = there.get(file.path);
     if (!held) plan.push({ ...file, to: file.path, mode: "new" });
     else if (sent[file.path] === held.sha256) plan.push({ ...file, to: file.path, mode: "replace", expect: held.sha256 });
+    else if (returning.has(ownerOf(file.path))) plan.push({ ...file, to: file.path, mode: "new" });
     else plan.push({ ...file, to: keptBoth(file.path, label), mode: "new", kept: true });
   }
-  return plan;
+  // A new file whose name one kept beside My Cloud's takes is kept beside that one, or one would take the other's place.
+  const taken = new Set(plan.filter((file) => file.kept).map((file) => file.to));
+  return plan.map((file) => (!file.kept && file.mode === "new" && taken.has(file.path) ? { ...file, to: keptBoth(file.path, label), kept: true } : file));
 }
 
 const parseFiles = (value) => list(value?.files).filter((file) => record(file) && typeof file.path === "string" && FILE_PATH.test(file.path)
@@ -297,7 +301,9 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const here = parseFiles(await localJson(scoped("/api/cloud-send/files"), { timeoutMs: LOCAL_LISTING_MS })).filter((file) => carried.has(ownerOf(file.path)));
     const { there, space: measured } = await cloudFiles(ctx, here, carried);
     const kept = entry(ctx.origin);
-    const plan = planFiles(here, there, kept.files, label);
+    // In a repair a file of My Cloud's may be the newer one, so it stays, with this computer's beside it.
+    const returning = ctx.repair ? undefined : new Set(bots.filter((bot) => ctx.cloudItems?.get(`bot:${bot.id}`)?.returning).map((bot) => bot.id));
+    const plan = planFiles(here, there, kept.files, label, returning);
     ctx.result.files = { sent: 0, kept: 0 };
     const bytes = plan.reduce((sum, file) => sum + file.size, 0) + await missingAttachmentBytes(ctx);
     if (measured && bytes) {

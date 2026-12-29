@@ -344,7 +344,7 @@ export function createOneHome(deps) {
   const letGo = () => deps.lease?.release().catch(() => {});
 
   /** The bots that came back from My Cloud before (one-home-lines.mjs), held there for this move and kept in its journal. */
-  const lines = createMoveLines({ local: deps.local, installation: deps.installation, session: () => deps.session(), send: deps.send, write, otherAccount: (journal) => anotherAccount(journal), log });
+  const lines = createMoveLines({ local: deps.local, installation: deps.installation, session: () => deps.session(), send: deps.send, write, otherAccount: (journal) => anotherAccount(journal), log, later: () => later(MINUTE), ownCopy: deps.ownCopy, version: deps.version, now, t });
 
   /** Lifts this computer's freeze; true once it is lifted. */
   async function thaw(journal) {
@@ -472,7 +472,7 @@ export function createOneHome(deps) {
     const switched = { ...journal.switched };
     let session;
     try {
-      journal = await lines.arrive(await lines.holdLate(journal));
+      journal = await lines.land(journal);
       session = await deps.session();
       for (const [key, on] of Object.entries(switches)) {
         const change = on && !switched[key] ? switchOn(key) : null;
@@ -489,7 +489,7 @@ export function createOneHome(deps) {
       if (!arrived.ok) throw tagged(sentence(arrived.body?.error) ?? "My Cloud did not finish the move.", "switch_refused", { status: arrived.status });
     } catch (error) {
       log(`one home: switching over goes on later (${error?.message ?? error})`);
-      const next = write({ ...journal, lines: read()?.lines, switched, error: sentence(error?.message) ?? undefined, ...errorText(error), retryAt: now() + 2 * MINUTE, failure: failureOf(error, "switch", journal.failure, now()) });
+      const next = write({ ...lines.since(journal, read()), switched, error: sentence(error?.message) ?? undefined, ...errorText(error), retryAt: now() + 2 * MINUTE, failure: failureOf(error, "switch", journal.failure, now()) });
       later(next.retryAt - now());
       return null;
     } finally { await session?.close().catch(() => {}); await letGo(); }
@@ -537,8 +537,7 @@ export function createOneHome(deps) {
     if (!waiting && !next.forgot && deps.version && next.version !== deps.version && cloud?.ready && deps.ownCopy?.() !== false) {
       try {
         // A bot an older app's move left as a line on My Cloud is live nowhere, as this computer is frozen: it arrives now.
-        // My Cloud's Chief stays: the person may have chosen another since.
-        const top = Number.isSafeInteger(next.doneAt) ? await lines.arrive(await lines.holdLate(next, next.doneAt), false) : next;
+        const top = await lines.land(next, { done: true });
         await deps.send.move({ final: true, files: false });
         write({ ...top, version: deps.version, retryAt: undefined });
       } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); write({ ...(read() ?? next), retryAt: now() + HOUR }); }
@@ -881,6 +880,7 @@ export function createOneHome(deps) {
       journal = read();
       if (journal?.switchBack || !journal?.kept) return;
     }
+    if (journal?.phase === "back" && !(journal = await lines.homeOnce(journal))) return;
     if (keepsHere(journal, cloud)) return void await keepHere(journal, cloud);
     if (!journal || journal.phase === "back") {
       if (!cloud?.ready || !cloud.moves || cloud.ended || !cloud.origin) return;

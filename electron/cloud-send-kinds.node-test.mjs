@@ -36,6 +36,15 @@ test("each file goes new, replaces the one the move put there and only it, or go
   ]);
 });
 
+test("a bot coming back brings its own files to their place, and no file ever takes the name another is kept beside under", () => {
+  const plan = file("workspaces/b1/plan.md", "newer"), copy = file("workspaces/b1/plan (Mac).md", "a copy"), other = file("workspaces/b2/plan.md", "newer");
+  const there = new Map([file("workspaces/b1/plan.md", "older"), file("workspaces/b2/plan.md", "theirs")].map((entry) => [entry.path, entry]));
+  const goes = (returning) => planFiles([plan, copy, other], there, {}, "Mac", returning).map(({ path, to, kept }) => [path, to, kept === true]);
+  assert.deepEqual(goes(new Set(["b1"])), [["workspaces/b1/plan.md", "workspaces/b1/plan.md", false], ["workspaces/b1/plan (Mac).md", "workspaces/b1/plan (Mac).md", false],
+    ["workspaces/b2/plan.md", "workspaces/b2/plan (Mac).md", true]]);
+  assert.deepEqual(goes(undefined).slice(0, 2), [["workspaces/b1/plan.md", "workspaces/b1/plan (Mac).md", true], ["workspaces/b1/plan (Mac).md", "workspaces/b1/plan (Mac) (Mac).md", true]]);
+});
+
 test("room on My Cloud: a move's files need their size once, a whole-workspace copy three times; a volume grows in the Admin's steps", async () => {
   assert.equal(moveFit({ localBytes: GB, freeBytes: 2 * GB, copies: 1 }).fit, "now");
   assert.equal(moveFit({ localBytes: GB, freeBytes: 2 * GB }).fit, "never");

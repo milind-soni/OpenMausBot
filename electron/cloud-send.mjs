@@ -249,17 +249,17 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** `everything`: a move's plan, which goes past what the person once kept here; `copy`: a copy's, which does not, and
    * which never settles what My Cloud holds otherwise (settleDiffering). A bot a send made on My Cloud has the fields that
    * were not recorded yet sent again. */
-  function plan(origin, mine, theirs, force = [], { everything = false, copy = false } = {}) {
+  function plan(origin, mine, theirs, force = [], { everything = false, copy = false, repair = false } = {}) {
     const kept = entry(origin);
     // A Cloud too old to keep a secret by its id would make a new one every send.
     const going = theirs?.vault ? mine : { ...mine, items: (mine?.items ?? []).filter((item) => item.kind !== "secret") };
     // A copy leaves what is off under "Also on My Cloud"; a move carries it all. `theirs` is the copy's alone: only a copy rewrites it, so no other send reads it.
-    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything && !copy ? removedOnly(kept.off) : kept.off, force, theirs: copy ? kept.theirs : {}, made: Object.keys(kept.created), held: theirs.held });
+    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything && !copy ? removedOnly(kept.off) : kept.off, force, theirs: copy ? kept.theirs : {}, made: Object.keys(kept.created), held: theirs.held, repair });
     if (everything && !copy && !team) mergeRoutines(planned.rows);
     let changed = agree(kept, going, theirs);
     for (const [key, parts] of Object.entries(planned.baseline)) { kept.sent[key] = { ...kept.sent[key], ...parts }; changed = true; }
     for (const key of planned.removed) { kept.off[key] = "removed"; delete kept.sent[key]; delete kept.created[key]; changed = true; }
-    if (everything && settleDiffering(planned, kept, mine, theirs, copy)) changed = true;
+    if (everything && settleDiffering(planned, kept, mine, theirs, copy, repair)) changed = true;
     if (everything && !copy) { kept.moved = now(); changed = true; } // a move's plan settles: no copy may follow it (movedAt)
     if (changed) persist();
     return planned;
@@ -309,12 +309,14 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** One send at a time; one asked while another runs waits for it, then runs as it was asked. A move (`reason: "move"`)
    * carries everything; its final pass (`final`) carries the sign-ins that refresh themselves too, and this computer lets
    * go of each once My Cloud has it. `files: false` leaves the bots' files. A copy (`reason: "copy"`) carries what a move's
-   * first pass does and the app events, and changes nothing here: no sign-in is sent or let go of, no app event stops. */
-  async function send({ keys = null, force = [], reason = "button", final = false, scope = null, files = true } = {}) {
+   * first pass does and the app events, and changes nothing here: no sign-in is sent or let go of, no app event stops.
+   * `repair`: a move of bots an older app's move left coming back on My Cloud (one-home-lines.mjs): what changed there since
+   * that move stays, and so does its Chief, and their automations are left to the whole pass that follows. */
+  async function send({ keys = null, force = [], reason = "button", final = false, scope = null, files = true, repair = false } = {}) {
     while (running) await running.promise.catch(() => {});
     const origin = cloud.origin();
     if (!origin) throw new CloudSendError("no_cloud", "This computer has no My Cloud yet.");
-    const job = { reason, carries: reason === "move" || reason === "copy", copy: reason === "copy", final: reason === "move" && final === true, scope, files: files !== false, promise: null, chats: false };
+    const job = { reason, carries: reason === "move" || reason === "copy", copy: reason === "copy", final: reason === "move" && final === true, scope, files: files !== false, repair: reason === "move" && repair === true, promise: null, chats: false };
     running = job;
     progress = null;
     localScope = scope;
@@ -341,7 +343,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const mine = parseSendSummary(await localJson(job.carries ? scoped("/api/cloud-send?move=1") : "/api/cloud-send"));
     if (!mine) throw new CloudSendError("local", "OpenMausBot on this computer did not answer. Try again in a moment.");
     // Which bot is Chief on My Cloud is My Cloud's own: a copy neither compares nor sends it (sendBotFields).
-    if (job.copy) for (const item of mine.items) delete item.parts.chief;
+    if (job.copy || job.repair) for (const item of mine.items) delete item.parts.chief;
     const withChats = !keys && CHAT_REASONS.has(reason);
     const latest = await sendItems(origin, mine, result, { keys, force, job, withChats });
     const outcome = { at: now(), reason, result };
@@ -351,7 +353,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     kept.arrived = addCounts(kept.arrived, sentCounts(result));
     persist();
     // A pass whose closing summary was not read plans nothing on the one from before it: what it sent would read as removed there.
-    if (!latest.stale) view = { cloud: "ready", plan: plan(origin, mine, latest), local: mine, theirs: latest, chats: await chatsLeft(origin, latest) };
+    if (!latest.stale) view = { cloud: "ready", plan: plan(origin, mine, latest, [], { repair: job.repair }), local: mine, theirs: latest, chats: await chatsLeft(origin, latest) };
     return outcome;
   }
 
@@ -397,7 +399,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       }
       settleCreating(origin, theirs);
       if (job.copy) await completeMade(session, origin, mine, theirs, move);
-      const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
+      const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy, repair: job.repair });
       if (job.copy) {
         const same = holdSameAccount(planned, entry(origin), mine, theirs), kept = entry(origin);
         // Two logins here of one account: said once, by the copy that first sees them.
@@ -408,7 +410,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (job.copy) for (const row of holdUnsaid(planned, theirs)) result.failed.push({ key: row.key, kind: row.kind, label: row.label, error: UNSAID });
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
-        .filter((row) => row.kind !== "app-event" || job.final || job.copy);
+        .filter((row) => (row.kind !== "app-event" || job.final || job.copy) && !(job.repair && AUTOMATION_KINDS.includes(row.kind)));
       const total = rows.length;
       progress = total ? { done: 0, total } : null;
       publish();
@@ -416,7 +418,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        keepsSelection: theirs.mcpAccess === true, sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), owned, move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
+        keepsSelection: theirs.mcpAccess === true, sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), owned, move, copy: job.copy, repair: job.repair, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -825,6 +827,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     if (parts.includes(PICTURE_PART)) { const picture = await sendPicture(ctx, bot, retry); if (picture) refused[PICTURE_PART] = picture; }
     const recorded = parts.filter((part) => !retry.has(part)); if (recorded.length) done(ctx, row.key, recorded, recorded.length < parts.length);
     if (Object.keys(refused).length < parts.length) ctx.result.updatedBots.push(bot.name);
+    if (Object.keys(refused).length) (ctx.result.refused ??= []).push({ key: row.key, label: bot.name, parts: Object.keys(refused) });
     if (refused.model) ctx.result.notes.push({ kind: "model", bot: bot.name });
     if (Object.keys(refused).some((part) => part !== "model")) ctx.result.notes.push({ kind: "settings", bot: bot.name });
     if (entry(ctx.origin).created[row.key] && !ctx.move) await sendMemory(ctx, bot.id).catch(() => ctx.result.notes.push({ kind: "memory", bot: bot.name }));
@@ -906,13 +909,13 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * as someone using My Cloud; `snapshot().checking` says how far it is. A check that stood still too long fails as
    * unanswered, saying whether it got anywhere (`progressed`). `scope`: only the bots a move of some of them carries; its
    * credentials are copies this computer goes on using, and are not checked. */
-  async function check({ scope = null, stopped, copy = false } = {}) {
+  async function check({ scope = null, stopped, copy = false, repair = false } = {}) {
     const origin = cloud.origin();
     if (!origin) throw new CloudSendError("no_cloud", "This computer has no My Cloud yet.");
     const session = await cloud.open(copy ? { copy: true } : { move: true }).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
     localScope = scope;
     try {
-      return await moveCheck({ session, copy, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session, copy ? OUTDATED : OUTDATED_FOR_MOVE, copy),
+      return await moveCheck({ session, copy, repair, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session, copy ? OUTDATED : OUTDATED_FOR_MOVE, copy),
         refuse: (answer, message) => refusedError("unreachable", answer, message), onStep: (value) => { checking = value; publish(); } });
     } catch (error) {
       if (error?.code === "slow") throw Object.assign(new CloudSendError("unreachable", sentence(error.message) ?? "My Cloud did not answer.", { cause: error.cause }), { progressed: error.progressed === true });
