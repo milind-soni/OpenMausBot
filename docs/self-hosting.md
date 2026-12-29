@@ -1642,9 +1642,13 @@ then sends it to every subdomain. If other people run the sites beside yours
 (`maus.example.app` among their `*.example.app`), a page of theirs can sign
 someone out of your server that way, or put them into another person's
 session. To stop that, set `OMB_HOST_ONLY_COOKIE=1` in the server's environment
-(with [Docker on your own domain](#docker-with-your-own-domain), in `.env`) and
-restart it. The session cookie is then called `__Host-omb_session_…`, and a
+and restart it. The session cookie is then called `__Host-omb_session_…`, and a
 browser takes a cookie of that name only from the host it goes back to.
+
+With [Docker on your own domain](#docker-with-your-own-domain), put it in `.env`
+and run `docker compose up -d`: `docker compose restart` keeps the old settings.
+If the installer set the server up before this release, run the installer once
+more first, because its older Compose file does not pass the setting on.
 
 - Every browser and desktop app must reach the server over HTTPS. Over plain
   HTTP (`--lan`) the cookie is dropped and the sign-in page comes back.
