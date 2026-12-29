@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatQuestionAnswers, QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
 import { parseAntigravityElicitationForm } from "./antigravity-elicitation.ts";
+import { MAX_ELICITATION_OPTIONS } from "./mcp-elicitation-form.ts";
 
 const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
 
@@ -388,5 +389,19 @@ describe("parseAntigravityElicitationForm", () => {
       q2: [],
       q2_other: "Only custom",
     });
+  });
+
+  it("declines ask_question choices exceeding the option cap", () => {
+    const oversized = Array.from({ length: MAX_ELICITATION_OPTIONS + 1 }, (_, index) => ({
+      const: String(index + 1),
+      title: `Option ${index + 1}`,
+    }));
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: { q1: { type: "string", title: "Too many", oneOf: oversized } },
+      },
+    })).toBeNull();
   });
 });

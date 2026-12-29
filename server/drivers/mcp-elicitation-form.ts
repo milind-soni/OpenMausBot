@@ -63,6 +63,7 @@ const MAX_PATTERN_BRANCHES = 256;
 const MAX_PATTERN_BRANCHES_WITH_UNBOUNDED = 16;
 const MAX_PATTERN_UNBOUNDED = 6;
 const MAX_MULTI_SELECT_STATES = 1024;
+export const MAX_ELICITATION_OPTIONS = 256;
 
 const CHOICE_ENTRY_KEYS = new Set([
   "const",
@@ -100,6 +101,58 @@ type PatternToken =
   | { kind: "atom"; src: string; min: number; max: number; lazy: boolean }
   | { kind: "literal"; char: string; src: string; min: number; max: number; lazy: boolean };
 
+const CONTROL_ESCAPES: Record<string, string> = {
+  t: "\t",
+  n: "\n",
+  r: "\r",
+  f: "\f",
+  v: "\v",
+};
+
+type ParsedRegexEscape =
+  | { kind: "anchor"; src: string; len: number }
+  | { kind: "atom"; src: string; len: number }
+  | { kind: "literal"; char: string; src: string; len: number };
+
+function parseRegexEscape(pattern: string, index: number, inCharClass: boolean): ParsedRegexEscape | null {
+  if (index + 1 >= pattern.length) return null;
+  const next = pattern[index + 1]!;
+  if (next === "b") {
+    return inCharClass
+      ? { kind: "literal", char: "\b", src: "\\b", len: 2 }
+      : { kind: "anchor", src: "\\b", len: 2 };
+  }
+  if (next === "B") return inCharClass ? null : { kind: "anchor", src: "\\B", len: 2 };
+  if (next === "d" || next === "D" || next === "w" || next === "W" || next === "s" || next === "S") {
+    return { kind: "atom", src: `\\${next}`, len: 2 };
+  }
+  if (Object.hasOwn(CONTROL_ESCAPES, next)) {
+    return { kind: "literal", char: CONTROL_ESCAPES[next]!, src: `\\${next}`, len: 2 };
+  }
+  if (next === "0") {
+    const after = pattern[index + 2];
+    if (after !== undefined && after >= "0" && after <= "9") return null;
+    return { kind: "literal", char: "\0", src: "\\0", len: 2 };
+  }
+  if (next === "x") {
+    if (index + 3 >= pattern.length) return null;
+    const hex = pattern.slice(index + 2, index + 4);
+    if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+    return { kind: "literal", char: String.fromCharCode(parseInt(hex, 16)), src: pattern.slice(index, index + 4), len: 4 };
+  }
+  if (next === "u") {
+    if (index + 5 >= pattern.length) return null;
+    const hex = pattern.slice(index + 2, index + 6);
+    if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
+    return { kind: "literal", char: String.fromCharCode(parseInt(hex, 16)), src: pattern.slice(index, index + 6), len: 6 };
+  }
+  const code = next.charCodeAt(0);
+  if (code >= 0x20 && code <= 0x7e && !/[A-Za-z0-9]/.test(next)) {
+    return { kind: "literal", char: next, src: `\\${next}`, len: 2 };
+  }
+  return null;
+}
+
 /** A pattern the card may run synchronously: flat atoms, bounded branching, no groups/alternation/backreferences. */
 function safePattern(pattern: string): boolean {
   if (pattern.length > MAX_PATTERN_LENGTH) return false;
@@ -113,33 +166,24 @@ function safePattern(pattern: string): boolean {
       token = { kind: "anchor", src: ch, min: 1, max: 1, lazy: false };
       i += 1;
     } else if (ch === "\\") {
-      if (i + 1 >= pattern.length) return false;
-      const next = pattern[i + 1]!;
-      if ((next >= "1" && next <= "9") || next === "k") return false;
-      if (next === "b" || next === "B") {
-        token = { kind: "anchor", src: `\\${next}`, min: 1, max: 1, lazy: false };
-        i += 2;
-      } else if (next === "x" && i + 3 < pattern.length && /^[0-9a-fA-F]{2}$/.test(pattern.slice(i + 2, i + 4))) {
-        const src = pattern.slice(i, i + 4);
-        token = { kind: "literal", char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 4), 16)), src, min: 1, max: 1, lazy: false };
-        i += 4;
-      } else if (next === "u" && i + 5 < pattern.length && /^[0-9a-fA-F]{4}$/.test(pattern.slice(i + 2, i + 6))) {
-        const src = pattern.slice(i, i + 6);
-        token = { kind: "literal", char: String.fromCharCode(parseInt(pattern.slice(i + 2, i + 6), 16)), src, min: 1, max: 1, lazy: false };
-        i += 6;
-      } else if ("dDwWsScpP0tnrfv".includes(next)) {
-        token = { kind: "atom", src: `\\${next}`, min: 1, max: 1, lazy: false };
-        i += 2;
-      } else {
-        token = { kind: "literal", char: next, src: `\\${next}`, min: 1, max: 1, lazy: false };
-        i += 2;
-      }
+      const escaped = parseRegexEscape(pattern, i, false);
+      if (!escaped) return false;
+      token = escaped.kind === "literal"
+        ? { kind: "literal", char: escaped.char, src: escaped.src, min: 1, max: 1, lazy: false }
+        : { kind: escaped.kind, src: escaped.src, min: 1, max: 1, lazy: false };
+      i += escaped.len;
     } else if (ch === "[") {
       // ECMAScript closes [] and [^] at the first unescaped ], never treating leading ] as a literal.
       let j = i + 1;
       if (j < pattern.length && pattern[j] === "^") j += 1;
       while (j < pattern.length && pattern[j] !== "]") {
-        j += pattern[j] === "\\" ? 2 : 1;
+        if (pattern[j] === "\\") {
+          const escaped = parseRegexEscape(pattern, j, true);
+          if (!escaped) return false;
+          j += escaped.len;
+        } else {
+          j += 1;
+        }
       }
       if (j >= pattern.length) return false;
       token = { kind: "atom", src: pattern.slice(i, j + 1), min: 1, max: 1, lazy: false };
@@ -224,14 +268,18 @@ function safePattern(pattern: string): boolean {
   return nonBarrierUnbounded === 0 || branchProduct <= MAX_PATTERN_BRANCHES_WITH_UNBOUNDED;
 }
 
-function hasCommaPrefixCollision(labels: readonly string[]): boolean {
-  for (let i = 0; i < labels.length; i += 1) {
-    const prefix = `${labels[i]!}, `;
-    for (let j = 0; j < labels.length; j += 1) {
-      if (i !== j && labels[j]!.startsWith(prefix)) return true;
-    }
+function hasCommaPrefixInSet(label: string, labelSet: ReadonlySet<string>): boolean {
+  let idx = label.indexOf(", ");
+  while (idx !== -1) {
+    if (labelSet.has(label.slice(0, idx))) return true;
+    idx = label.indexOf(", ", idx + 2);
   }
   return false;
+}
+
+function hasCommaPrefixCollision(labels: readonly string[]): boolean {
+  const labelSet = new Set(labels);
+  return labels.some((label) => hasCommaPrefixInSet(label, labelSet));
 }
 
 /** Ensures multi-select labels are prefix-free under `", "` joining while preserving each label's schema value. */
@@ -239,12 +287,11 @@ export function disambiguateMultiSelectChoices(
   entries: ReadonlyArray<{ label: string; value: string; description?: string }>,
 ): { options: AskQuestionOption[]; choiceValues: Map<string, string> } {
   const baseLabels = entries.map((entry) => entry.label);
+  const baseSet = new Set(baseLabels);
   let resolvedLabels = baseLabels;
-  if (hasCommaPrefixCollision(baseLabels)) {
-    const candidate = baseLabels.map((label, j) =>
-      baseLabels.some((other, i) => i !== j && label.startsWith(`${other}, `))
-        ? JSON.stringify(label)
-        : label,
+  if (baseLabels.some((label) => hasCommaPrefixInSet(label, baseSet))) {
+    const candidate = baseLabels.map((label) =>
+      hasCommaPrefixInSet(label, baseSet) ? JSON.stringify(label) : label,
     );
     resolvedLabels = new Set(candidate).size === candidate.length && !hasCommaPrefixCollision(candidate)
       ? candidate
@@ -395,7 +442,7 @@ export function fieldLimits(field: Record<string, unknown>): ElicitationLimits |
 }
 
 function plainEnumChoices(entries: unknown): string[] | null {
-  if (!Array.isArray(entries) || !entries.length) return null;
+  if (!Array.isArray(entries) || !entries.length || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const choices = entries.filter((value): value is string => typeof value === "string");
   if (choices.length !== entries.length) return null;
   // The card hands back a trimmed label, so blank or colliding trimmed choices cannot be told apart.
@@ -409,7 +456,7 @@ function titledChoiceOptions(
   multiSelect = false,
   itemLimits?: ElicitationLimits,
 ): { options: AskQuestionOption[]; choiceValues: Map<string, string> } | null {
-  if (!Array.isArray(entries) || !entries.length) return null;
+  if (!Array.isArray(entries) || !entries.length || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const raw: Array<{ constValue: string; label: string; description?: string }> = [];
   const seenConst = new Set<string>();
   for (const entry of entries) {

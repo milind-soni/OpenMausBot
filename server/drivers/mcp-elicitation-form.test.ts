@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { formatQuestionAnswers, QUESTION_DISMISS_MESSAGE } from "../../shared/ask-question.ts";
-import { decodeMultiSelectAnswer, elicitationContent, elicitationForm } from "./mcp-elicitation-form.ts";
+import {
+  decodeMultiSelectAnswer,
+  disambiguateMultiSelectChoices,
+  elicitationContent,
+  elicitationForm,
+  MAX_ELICITATION_OPTIONS,
+} from "./mcp-elicitation-form.ts";
 
 describe("mcp-elicitation-form", () => {
   it("parses titled oneOf and anyOf single-select string fields and round-trips const values", () => {
@@ -290,6 +296,25 @@ describe("mcp-elicitation-form", () => {
       "^a\\1$",
       "a+?a+?$",
       "^a?a?a?a?a?.*b$",
+      "^\\cA+\\x01+\\x01+$",
+      "^\\001+\\x01+\\x01+$",
+      "^\\u0001+\\x01+\\x01+$",
+      "^\\0+\\0+\\0+$",
+      "^\\08$",
+      "^[\\cA]+$",
+      "^[\\001]+$",
+      "^[\\p{L}]+$",
+      "^\\p{L}+$",
+      "^\\P{L}+$",
+      "^\\k<a>$",
+      "^\\u{41}$",
+      "^[\\u{41}]$",
+      "^\\x1$",
+      "^[\\x1]$",
+      "^\\u12$",
+      "^\\a$",
+      "^[\\B]$",
+      "^[\\a]$",
     ];
     for (const pattern of unsafe) {
       expect(
@@ -311,6 +336,10 @@ describe("mcp-elicitation-form", () => {
       ["^[a-z][a-z0-9-]{1,62}$", "my-slug-1", "BadSlug"],
       ["^\\+?\\d{1,3}-?\\d{3,4}-?\\d{4}$", "+1-555-1234", "abc"],
       ["^[a-z0-9?+_-]+$", "a?b+c", "a b"],
+      ["^\\x41\\u0042\\t\\n[\\x20-\\x7e]+$", "AB\t\nok", "AB\tok"],
+      ["^\\bword\\b$", "word", "words"],
+      ["^[^\\t]+\\t[^\\t]+\\t[^\\t]+$", "a\tb\tc", "a\tb"],
+      ["^\\0[a-z]+$", "\0abc", "abc"],
     ];
     for (const [pattern, good, bad] of safe) {
       const fields = elicitationForm({
@@ -444,5 +473,50 @@ describe("mcp-elicitation-form", () => {
       type: "array",
       properties: { name: { type: "string" } },
     })).toBeNull();
+  });
+
+  it("caps oversized option lists and disambiguates large multi-select choice sets in linear time", () => {
+    const oversized = Array.from({ length: MAX_ELICITATION_OPTIONS + 1 }, (_, index) => `opt-${index}`);
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "string", enum: oversized } },
+    })).toBeNull();
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: oversized } } },
+    })).toBeNull();
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        pick: { type: "string", oneOf: oversized.map((value) => ({ const: value, title: value })) },
+      },
+    })).toBeNull();
+
+    const maxValid = oversized.slice(0, MAX_ELICITATION_OPTIONS);
+    expect(elicitationForm({
+      type: "object",
+      properties: { pick: { type: "array", items: { type: "string", enum: maxValid } } },
+    })).not.toBeNull();
+
+    const bulk = Array.from({ length: 32_000 }, (_, index) => ({
+      label: `opt${String(index).padStart(4, "0")}`,
+      value: String(index),
+    }));
+    const t0 = performance.now();
+    const res = disambiguateMultiSelectChoices(bulk);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(res.options).toHaveLength(32_000);
+    expect(res.choiceValues.get("opt0000")).toBe("0");
+    expect(res.choiceValues.get("opt31999")).toBe("31999");
+
+    const bulkColliding = [
+      ...bulk.slice(0, 4_000),
+      { label: "opt0000, opt0001", value: "combined" },
+    ];
+    const t1 = performance.now();
+    const collided = disambiguateMultiSelectChoices(bulkColliding);
+    expect(performance.now() - t1).toBeLessThan(200);
+    expect(collided.options.at(-1)?.label).toBe('"opt0000, opt0001"');
+    expect(collided.choiceValues.get('"opt0000, opt0001"')).toBe("combined");
   });
 });

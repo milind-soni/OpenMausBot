@@ -244,4 +244,118 @@ describe("ACP elicitation", () => {
       expect(r.events[0]).toMatchObject({ type: "runtime.notice" });
     }
   });
+
+  it("validates root object constraints for non-empty forms at open time and answer time", () => {
+    const invalidNonEmpty: Record<string, unknown>[] = [
+      { type: "object", properties: { repo: { type: "string" } }, required: ["repo"], minProperties: 2 },
+      { type: "object", properties: { repo: { type: "string" } }, not: {} },
+      { type: "object", properties: { repo: { type: "string" } }, allOf: [{ required: ["repo"] }] },
+      { type: "object", properties: { repo: { type: "string" } }, dependentRequired: { repo: ["owner"] } },
+      { type: "object", properties: { repo: { type: "string" } }, maxProperties: 0 },
+      { type: "object", properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a", "b"], maxProperties: 1 },
+      { type: "object", properties: { a: { type: "string" }, b: { type: "string" } }, minProperties: 2, maxProperties: 1 },
+      { type: "object", properties: { repo: { type: "string" } }, minProperties: -1 },
+      { type: "object", properties: { repo: { type: "string" } }, additionalProperties: "invalid" },
+      {
+        type: "object",
+        properties: {
+          q1: { type: "string", title: "Pick one", oneOf: [{ const: "1", title: "Yes" }] },
+        },
+        not: {},
+      },
+      {
+        type: "object",
+        properties: {
+          q1: { type: "string", title: "Pick one", oneOf: [{ const: "1", title: "Yes" }] },
+        },
+        minProperties: 2,
+      },
+    ];
+    for (const [index, requestedSchema] of invalidNonEmpty.entries()) {
+      const r = rig({ parseForm: parseAntigravityElicitationForm });
+      expect(r.open({
+        id: 100 + index,
+        method: "elicitation/create",
+        params: { mode: "form", message: "Fill fields", requestedSchema },
+      })).toBe(true);
+      expect(r.sent).toEqual([{ jsonrpc: "2.0", id: 100 + index, result: { action: "decline" } }]);
+      expect(r.events).toHaveLength(1);
+      expect(r.events[0]).toMatchObject({ type: "runtime.notice" });
+    }
+
+    const rMin = rig(true);
+    expect(rMin.open({
+      id: 200,
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          minProperties: 2,
+        },
+      },
+    })).toBe(true);
+    const openedMin = rMin.events[0] as Extract<RuntimeEvent, { type: "request.opened" }>;
+    expect(openedMin.type).toBe("request.opened");
+    expect(
+      rMin.asks.get(openedMin.requestId!)!("answer", "user", formatQuestionAnswers(openedMin.questions!, [["only-a"], []])),
+    ).toBe("rejected");
+    expect(rMin.sent[0]).toEqual({ jsonrpc: "2.0", id: 200, result: { action: "decline" } });
+
+    expect(rMin.open({
+      id: 201,
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          minProperties: 2,
+        },
+      },
+    })).toBe(true);
+    const openedMinOk = rMin.events[2] as Extract<RuntimeEvent, { type: "request.opened" }>;
+    expect(
+      rMin.asks.get(openedMinOk.requestId!)!("answer", "user", formatQuestionAnswers(openedMinOk.questions!, [["val-a"], ["val-b"]])),
+    ).toBe("answered");
+    expect(rMin.sent[1]).toEqual({ jsonrpc: "2.0", id: 201, result: { action: "accept", content: { a: "val-a", b: "val-b" } } });
+
+    const rMax = rig(true);
+    expect(rMax.open({
+      id: 202,
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          maxProperties: 1,
+        },
+      },
+    })).toBe(true);
+    const openedMax = rMax.events[0] as Extract<RuntimeEvent, { type: "request.opened" }>;
+    expect(
+      rMax.asks.get(openedMax.requestId!)!("answer", "user", formatQuestionAnswers(openedMax.questions!, [["val-a"], ["val-b"]])),
+    ).toBe("rejected");
+    expect(rMax.sent[0]).toEqual({ jsonrpc: "2.0", id: 202, result: { action: "decline" } });
+
+    expect(rMax.open({
+      id: 203,
+      method: "elicitation/create",
+      params: {
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          maxProperties: 1,
+        },
+      },
+    })).toBe(true);
+    const openedMaxOk = rMax.events[2] as Extract<RuntimeEvent, { type: "request.opened" }>;
+    expect(
+      rMax.asks.get(openedMaxOk.requestId!)!("answer", "user", formatQuestionAnswers(openedMaxOk.questions!, [["val-a"], []])),
+    ).toBe("answered");
+    expect(rMax.sent[1]).toEqual({ jsonrpc: "2.0", id: 203, result: { action: "accept", content: { a: "val-a" } } });
+  });
 });

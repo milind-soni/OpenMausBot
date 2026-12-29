@@ -72,7 +72,7 @@ function declaredFieldCount(requestedSchema: unknown): number {
   return new Set([...(properties ? Object.keys(properties) : []), ...required]).size;
 }
 
-const EMPTY_CONFIRMATION_KEYS = new Set([
+const ROOT_OBJECT_KEYS = new Set([
   "$schema",
   "$id",
   "id",
@@ -93,28 +93,59 @@ const EMPTY_CONFIRMATION_KEYS = new Set([
   "readOnly",
 ]);
 
-function isEmptyConfirmationSchema(requestedSchema: unknown): boolean {
+interface RootObjectConstraints {
+  propertyCount: number;
+  minProperties: number;
+  maxProperties: number;
+}
+
+function parseRootObjectConstraints(requestedSchema: unknown): RootObjectConstraints | null {
   const schema = plainRecord(requestedSchema);
-  if (!schema) return false;
-  if (!Object.keys(schema).every((key) => EMPTY_CONFIRMATION_KEYS.has(key))) return false;
-  if (schema.type !== undefined && schema.type !== "object") return false;
-  if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.length !== 0)) return false;
-  if (schema.minProperties !== undefined && schema.minProperties !== 0) return false;
-  if (
-    schema.maxProperties !== undefined &&
-    (typeof schema.maxProperties !== "number" || !Number.isInteger(schema.maxProperties) || schema.maxProperties < 0)
-  ) {
-    return false;
+  if (!schema) return null;
+  if (!Object.keys(schema).every((key) => ROOT_OBJECT_KEYS.has(key))) return null;
+  if (schema.type !== undefined && schema.type !== "object") return null;
+  const properties = plainRecord(schema.properties);
+  if (!properties) return null;
+  const propertyCount = Object.keys(properties).length;
+  const required = new Set<string>();
+  if (schema.required !== undefined) {
+    if (!Array.isArray(schema.required)) return null;
+    for (const name of schema.required) {
+      if (typeof name !== "string" || !Object.hasOwn(properties, name)) return null;
+      required.add(name);
+    }
+  }
+  let minProperties = 0;
+  if (schema.minProperties !== undefined) {
+    if (typeof schema.minProperties !== "number" || !Number.isInteger(schema.minProperties) || schema.minProperties < 0) {
+      return null;
+    }
+    minProperties = schema.minProperties;
+  }
+  let maxProperties = Infinity;
+  if (schema.maxProperties !== undefined) {
+    if (typeof schema.maxProperties !== "number" || !Number.isInteger(schema.maxProperties) || schema.maxProperties < 0) {
+      return null;
+    }
+    maxProperties = schema.maxProperties;
   }
   if (
     schema.additionalProperties !== undefined &&
     typeof schema.additionalProperties !== "boolean" &&
     !plainRecord(schema.additionalProperties)
   ) {
-    return false;
+    return null;
   }
-  const properties = plainRecord(schema.properties);
-  return Boolean(properties && Object.keys(properties).length === 0);
+  if (minProperties > maxProperties || minProperties > propertyCount || required.size > maxProperties) {
+    return null;
+  }
+  if (propertyCount > 0 && maxProperties === 0) return null;
+  return { propertyCount, minProperties, maxProperties };
+}
+
+function withinRootPropertyBounds(content: Record<string, unknown>, bounds: RootObjectConstraints): boolean {
+  const count = Object.keys(content).length;
+  return count >= bounds.minProperties && count <= bounds.maxProperties;
 }
 
 function declineWithNotice(
@@ -169,9 +200,51 @@ export function openAcpElicitation(
     return true;
   }
 
+  const rootConstraints = parseRootObjectConstraints(params.requestedSchema);
+  if (!rootConstraints) {
+    declineWithNotice(msg, method, params, support.displayName, send, emit, base);
+    return true;
+  }
+
   const serverName = text(params.serverName);
   const server = text(params.displayName) || serverName;
   const message = text(params.message);
+
+  if (rootConstraints.propertyCount === 0) {
+    turn.flushAssistantText();
+    const requestId = newId();
+    const finish: AcpAskFinish = (behavior, source = "user") => {
+      if (!turn.asks.delete(requestId)) return "unavailable";
+      if (behavior === "cancel" || source !== "user") {
+        send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
+        emit({ ...base(), type: "request.resolved", requestId, behavior: "deny", source });
+        return "rejected";
+      }
+      const accepted = behavior === "allow";
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: elicitationWireResult(method, accepted ? { action: "accept", content: {} } : { action: "decline" }),
+      });
+      emit({ ...base(), type: "request.resolved", requestId, behavior: accepted ? "allow" : "deny", source });
+      return accepted ? "allowed-once" : "rejected";
+    };
+    turn.asks.set(requestId, finish);
+    const summary = message
+      ? (server ? { summary: `${server}: ${message}` } : noticeSummary("chat.notice.elicitationMessageGeneric", { message }))
+      : (server ? noticeSummary("chat.notice.elicitationContinue", { server }) : noticeSummary("chat.notice.elicitationContinueGeneric"));
+    emit({
+      ...base(),
+      type: "request.opened",
+      requestId,
+      requestType: "permission",
+      tool: serverName ? `mcp__${serverName}` : "mcp",
+      ...summary,
+      requiresExplicitApproval: true,
+      approvalScope: turn.controlsHost ? "local-computer" : undefined,
+    });
+    return true;
+  }
 
   let parsed: AcpElicitationFormResult | null =
     typeof support.elicitation === "object" ? (support.elicitation.parseForm?.(params) ?? null) : null;
@@ -189,41 +262,6 @@ export function openAcpElicitation(
   }
 
   if (!parsed) {
-    if (isEmptyConfirmationSchema(params.requestedSchema)) {
-      turn.flushAssistantText();
-      const requestId = newId();
-      const finish: AcpAskFinish = (behavior, source = "user") => {
-        if (!turn.asks.delete(requestId)) return "unavailable";
-        if (behavior === "cancel" || source !== "user") {
-          send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
-          emit({ ...base(), type: "request.resolved", requestId, behavior: "deny", source });
-          return "rejected";
-        }
-        const accepted = behavior === "allow";
-        send({
-          jsonrpc: "2.0",
-          id: msg.id,
-          result: elicitationWireResult(method, accepted ? { action: "accept", content: {} } : { action: "decline" }),
-        });
-        emit({ ...base(), type: "request.resolved", requestId, behavior: accepted ? "allow" : "deny", source });
-        return accepted ? "allowed-once" : "rejected";
-      };
-      turn.asks.set(requestId, finish);
-      const summary = message
-        ? (server ? { summary: `${server}: ${message}` } : noticeSummary("chat.notice.elicitationMessageGeneric", { message }))
-        : (server ? noticeSummary("chat.notice.elicitationContinue", { server }) : noticeSummary("chat.notice.elicitationContinueGeneric"));
-      emit({
-        ...base(),
-        type: "request.opened",
-        requestId,
-        requestType: "permission",
-        tool: serverName ? `mcp__${serverName}` : "mcp",
-        ...summary,
-        requiresExplicitApproval: true,
-        approvalScope: turn.controlsHost ? "local-computer" : undefined,
-      });
-      return true;
-    }
     declineWithNotice(msg, method, params, support.displayName, send, emit, base);
     return true;
   }
@@ -237,9 +275,10 @@ export function openAcpElicitation(
       emit({ ...base(), type: "request.resolved", requestId, behavior: "deny", source });
       return "rejected";
     }
-    const content = behavior === "answer" && typeof reply === "string" && reply.trim()
+    const rawContent = behavior === "answer" && typeof reply === "string" && reply.trim()
       ? parsed.answered(reply)
       : null;
+    const content = rawContent && withinRootPropertyBounds(rawContent, rootConstraints) ? rawContent : null;
     const accepted = content !== null;
     send({
       jsonrpc: "2.0",

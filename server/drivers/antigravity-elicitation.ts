@@ -18,6 +18,7 @@ import {
   disambiguateMultiSelectChoices,
   fieldLimits,
   isSecretElicitationField,
+  MAX_ELICITATION_OPTIONS,
   parseChoiceEntry,
   UNSAFE_FIELD,
   validateArrayItemsSchema,
@@ -67,7 +68,7 @@ function rawChoiceEntries(property: Record<string, unknown>): readonly ChoiceEnt
   } else {
     return null;
   }
-  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > MAX_ELICITATION_OPTIONS) return null;
   const parsed: ChoiceEntry[] = [];
   const seenConst = new Set<string>();
   for (const entry of entries) {
