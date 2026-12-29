@@ -180,7 +180,8 @@ describe("the facts", () => {
       const started = performance.now();
       facts("あ".repeat(6_000), odd);
       facts(odd);
-      expect(performance.now() - started).toBeLessThan(200);
+      // A regex that backtracks takes 1,100 ms or more here on a fast Mac; a busy Windows runner needs 210 ms without one.
+      expect(performance.now() - started).toBeLessThan(800);
     }
   });
 
