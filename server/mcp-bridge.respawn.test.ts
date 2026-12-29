@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
+import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 import { writeListRecord } from "./mcp-list-front.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -423,6 +423,70 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
     call(2, "crash");
     await expect(Promise.race([closed, new Promise((settle) => setTimeout(() => settle("timeout"), 15_000))])).resolves.not.toBe("timeout");
     expect(existsSync(home)).toBe(true);
+  }, 30_000);
+});
+
+/** Like Cua Driver 0.79: one call at a time, and another one meanwhile is refused. */
+const ONE_AT_A_TIME = `
+  if (frame.method !== "tools/call") return;
+  const { name } = frame.params;
+  if (globalThis.busy) { send({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "A call is in progress. No actions queued." } }); return; }
+  globalThis.busy = true;
+  appendFileSync(logFile, "begin " + name + "\\n");
+  if (name === "crash") process.exit(1);
+  setTimeout(() => { globalThis.busy = false; appendFileSync(logFile, "end " + name + "\\n"); send({ jsonrpc: "2.0", id: frame.id, result: { content: [{ type: "text", text: name }] } }); }, 50);
+`;
+
+describe("a helper that takes one call at a time", () => {
+  const acted = (log: string) => readFileSync(log, "utf8").split("\n").filter((line) => /^(?:begin|end) /.test(line));
+
+  it.each([["with", true], ["without", false]])("answers calls sent together, each after the one before (%s respawn)", async (_, respawn) => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
+    if (!respawn) writeFileSync(entry, readFileSync(entry, "utf8").replace(/ respawn: \{[^}]*\} /, " "));
+    const { call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    for (const [id, name] of [[2, "a"], [3, "b"], [4, "c"]] as const) call(id, name);
+    for (const [id, name] of [[2, "a"], [3, "b"], [4, "c"]] as const) expect((await reply(id)).result.content[0].text).toBe(name);
+    expect(acted(log)).toEqual(["begin a", "end a", "begin b", "end b", "begin c", "end c"]);
+  }, 30_000);
+
+  it("still sends the calls that wait when the agent closes its end", async () => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
+    const { bridge, call, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "a");
+    call(3, "b");
+    bridge.stdin.end();
+    await waitForExit(bridge);
+    expect(bridge.signalCode).toBeNull();
+    expect(acted(log)).toContain("begin b");
+  }, 30_000);
+
+  it("ends with the agent when a call hangs and another waits behind it, which is then never sent", async () => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME.replace("setTimeout(", 'if (name !== "hang") setTimeout('));
+    writeFileSync(entry, `const later = globalThis.setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => later(run, ms === ${CONTROL_ACT_WITHIN_MS} ? 100 : ms, ...rest);
+${readFileSync(entry, "utf8")}`);
+    const { bridge, call, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "hang");
+    call(3, "b");
+    bridge.stdin.end();
+    await waitForExit(bridge);
+    expect(bridge.signalCode).toBeNull();
+    expect(acted(log)).toEqual(["begin hang"]);
+  }, 30_000);
+
+  it("never sends a waiting call to the helper that comes after a dead one", async () => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
+    const { call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "crash");
+    call(3, "b");
+    for (const id of [2, 3]) expect((await reply(id)).result.content[0].text).toBe(STOPPED);
+    call(4, "c");
+    expect((await reply(4)).result.content[0].text).toBe("c");
+    expect(acted(log)).toEqual(["begin crash", "begin c", "end c"]);
   }, 30_000);
 });
 

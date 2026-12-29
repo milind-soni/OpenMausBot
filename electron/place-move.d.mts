@@ -26,6 +26,9 @@ export interface PlaceMoveEngineView {
   detail?: string;
   /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
   offHere?: { webhooks: string[]; tools: string[] };
+  /** Once it arrived on this computer with its code: brought to its folder here, or in a checkout of its own beside a folder that
+   * could not be (`left`; `partly`: some of its files may have changed). `stayed`: it could not be put here. */
+  project?: { how: "forward" | "own"; folder: string; left?: string; partly?: true } | { how: "stayed" };
 }
 
 export const PLACE_MOVE_LIMITS: Readonly<{ bytes: number; files: number }>;
@@ -66,9 +69,10 @@ export function createPlaceMove(deps: {
 }): {
   kick(): Promise<void>;
   views(): PlaceMoveEngineView[];
-  start(input: { bot: { id: string; name: string }; key: string; from?: string }): Promise<void>;
+  start(input: { bot: { id: string; name: string }; key: string; from?: string; code?: { folder: string } | null }): Promise<void>;
   cancel(botId: string): boolean;
-  retry(): Promise<void>;
+  retry(only?: string | null): Promise<void>;
+  codeStuck(botId: string, key: string): { why: string; params: Record<string, string> } | null;
   seen(botId: string): void;
   going(botId: string): string | null;
   moving(): string[];

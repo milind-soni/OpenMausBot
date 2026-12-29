@@ -51,6 +51,8 @@ export interface EnvironmentDescriptor {
      * /api/bot-moves/:bot/size, and a bot made held from a `place-s…` or `computer-…` place). 2, from a computer's own
      * server: a hold another computer asks for lapses there too, and two moves never take one bot. */
     botMove?: 1 | 2;
+    /** The Git project a bot works in can go along when it moves to or from here (/api/bot-moves/:bot/code…). */
+    botCode?: 1;
     /** One person's own place (their Cloud, or a server or computer nobody else signs in to) that takes the link its
      * owner's other places make to it, and holds several such links at once (server/bot-link/protocol.ts, level 3). */
     botLink?: 3;

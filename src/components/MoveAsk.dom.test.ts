@@ -21,9 +21,9 @@ const LINE = { ...ROVER, hidden: true, movedTo: { state: "moved", at: 1, team: {
 const now: { state: PlaceMoveState; facts: PlaceMoveFacts | null } = { state: { on: true, places: [], moves: [] }, facts: null };
 const page = {
   state: vi.fn(async () => now.state), facts: vi.fn(async (_id: string, _key: string) => now.facts), ask: vi.fn(async (_card: unknown, _key: string) => ({ accepted: true })),
-  cancel: vi.fn(async (_id: string) => ({ cancelled: true, moves: [] })), retry: vi.fn(async () => ({ moves: [] })), seen: vi.fn(async () => ({ moves: [] })), onChanged: vi.fn(() => () => {}),
+  cancel: vi.fn(async (_id: string) => ({ cancelled: true, moves: [] })), retry: vi.fn(async (_id?: string) => ({ moves: [] })), seen: vi.fn(async () => ({ moves: [] })), onChanged: vi.fn(() => () => {}),
 };
-const cloudPage = { moveChanges: vi.fn(async () => ({ facts: { teammates: [], folder: "~/work", folders: 1, engine: null, tools: [], skills: [], hidden: [] }, lending: { folderLent: false, terminal: false, paused: false } })), botMoveRetry: vi.fn(async () => null) };
+const cloudPage = { moveChanges: vi.fn(async () => ({ facts: { teammates: [], folder: "~/work", folders: 1, engine: null, tools: [], skills: [], hidden: [] }, lending: { folderLent: false, terminal: false, paused: false } })), moveCode: vi.fn(async (_ids: string[]): Promise<{ goes: number; lines: string[] } | null> => null), botMoveRetry: vi.fn(async (_id?: string) => null) };
 
 const q = (selector: string) => container.querySelector<HTMLElement>(selector);
 const texts = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)].map((element) => element.textContent);
@@ -63,7 +63,47 @@ it("with no place named, My Cloud is suggested, with what changes most, and only
   expect(page.ask).not.toHaveBeenCalled();
   expect(dispatch).not.toHaveBeenCalled();
   await click("[data-move-ask-action=move]");
-  expect(page.ask).toHaveBeenCalledExactlyOnceWith({ id: "ask-1", botId: "rover", bot: "Rover" }, "cloud");
+  expect(page.ask).toHaveBeenCalledExactlyOnceWith({ id: "ask-1", botId: "rover", bot: "Rover", code: null }, "cloud");
+});
+
+const GOES = "The code in ~/work goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.", HISTORY = "Older commits in ~/work contain .env, and those go along.";
+it("the bot's project goes along only with every line of it on the card, and Move waits until that is read", async () => {
+  let changes: (value: unknown) => void = () => {}, read: (value: { goes: number; lines: string[]; said: string[] }) => void = () => {};
+  const held = () => (q("[data-move-ask-action=move]") as HTMLButtonElement).disabled;
+  cloudPage.moveChanges.mockImplementationOnce((() => new Promise((resolve) => { changes = resolve; })) as never);
+  cloudPage.moveCode.mockImplementationOnce(() => new Promise((resolve) => { read = resolve; }));
+  await panel();
+  expect(held(), "nothing read yet").toBe(true);
+  await act(async () => changes({ facts: { teammates: ["Ada"], folder: "~/work", folders: 1, engine: null, tools: ["Bash"], skills: [], hidden: [] }, lending: { folderLent: false, terminal: false, paused: false } }));
+  expect(cloudPage.moveCode).toHaveBeenCalledExactlyOnceWith(["rover"]);
+  expect([held(), texts("[data-move-ask-line]")[1]], "a large project takes a while").toEqual([true, "Reading the code to see if it can go along…"]);
+  await act(async () => read({ goes: 1, lines: [GOES, HISTORY], said: ["goes, as main keeps it", "history"] }));
+  expect(held()).toBe(false);
+  expect(texts("[data-move-ask-line]").slice(1, 3)).toEqual([GOES, HISTORY]);
+  expect(texts("[data-move-ask-line]").join(" "), "the folder isn't lent as well").not.toContain("My Cloud reaches it");
+  await click("[data-move-ask-action=move]");
+  expect(page.ask).toHaveBeenLastCalledWith({ id: "ask-1", botId: "rover", bot: "Rover", code: ["goes, as main keeps it", "history"] }, "cloud");
+  now.facts = { ...now.facts!, ai: { name: "Codex", kind: "codex" }, code: { goes: true, lines: [GOES, HISTORY], said: ["goes", "history"] } };
+  await panel({ to: "Hetzner" });
+  expect(texts("[data-move-ask-line]").slice(1, 3)).toEqual([GOES, HISTORY]);
+  await click("[data-move-ask-action=move]");
+  expect(page.ask).toHaveBeenLastCalledWith({ id: "ask-1", botId: "rover", bot: "Rover", code: ["goes", "history"] }, VPS.key);
+  const stays = "~/work stays where it is: code doesn't go along to or from another computer of yours.";
+  now.facts = { bot: { id: "rover", name: "Rover" }, to: MINI, ai: null, folder: "~/work", code: { goes: false, lines: [stays] } };
+  await panel({ to: "the Mac mini" });
+  expect(texts("[data-move-ask-line]")).toContain(stays);
+  await click("[data-move-ask-action=move]");
+  expect(page.ask).toHaveBeenLastCalledWith({ id: "ask-1", botId: "rover", bot: "Rover", code: null }, MINI.key);
+});
+
+it("asked again because of what is new in the project: it says that once, above Move, for the place they chose", async () => {
+  now.facts = { ...now.facts!, code: { goes: true, lines: [GOES, HISTORY], said: ["goes", "history"] } };
+  await panel({ error: HISTORY, place: { key: VPS.key, kind: VPS.kind, name: VPS.name } });
+  expect(q("[data-approval-title]")!.textContent).toBe("Move Rover to Hetzner?");
+  expect(texts("[data-move-ask-line]")).toContain(GOES);
+  expect(container.textContent!.split(HISTORY)).toHaveLength(2);
+  await click("[data-move-ask-action=move]");
+  expect(page.ask).toHaveBeenLastCalledWith({ id: "ask-1", botId: "rover", bot: "Rover", code: ["goes", "history"] }, VPS.key);
 });
 
 it("the place they named opens, a home computer with when the bot works there, and Change lists every place, dimmed with why", async () => {
@@ -240,7 +280,7 @@ it("a bot opened from My Cloud comes back here, or goes on elsewhere; one this c
   expect(texts("[data-move-ask-place]")).toEqual(["This computerWhere you are", "HetznerYour own server", "Mac miniWorks only while that computer is on"]);
   await click("[data-move-ask-place=computer]");
   await click("[data-move-ask-action=move]");
-  expect(page.ask).toHaveBeenCalledExactlyOnceWith({ id: "ask-1", botId: "rover", bot: "Rover" }, "computer");
+  expect(page.ask).toHaveBeenCalledExactlyOnceWith({ id: "ask-1", botId: "rover", bot: "Rover", code: null }, "computer");
   await panel({}, FAR, [FAR]);
   expect(texts("[data-move-ask-line]")).toEqual(["Rover didn't move from this computer, so this computer can't move it."]);
   expect(q("[data-move-ask-action=move]")).toBeNull();
@@ -286,6 +326,13 @@ it("while it waits and moves, the chat says how far, to keep this computer awake
   expect(q("[data-move-ask-text]")!.textContent).toBe("Rover couldn't move yet.");
   expect(q("[data-move-ask-closable]")).toBeNull();
   await click("[data-move-ask-retry]");
+  expect(page.retry).toHaveBeenCalledExactlyOnceWith("rover");
+  // My Cloud's moves are another engine's, which may have a later one for other bots: the card names its own.
+  now.state = { ...now.state, more: { cloud: "ready", asks: [{ id: "ask-1", botId: "rover", phase: "move", to: { key: "cloud", name: "My Cloud" }, move: { ...move, to: { key: "cloud", name: "My Cloud" }, cancel: false, state: "failed", error: "Rover couldn't move yet." } }] } };
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => {});
+  await click("[data-move-ask-retry]");
+  expect(cloudPage.botMoveRetry).toHaveBeenCalledExactlyOnceWith("rover");
   expect(page.retry).toHaveBeenCalledOnce();
 });
 

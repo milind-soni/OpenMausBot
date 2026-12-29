@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LivingPlace, LivingPlaceKind } from "@/lib/lives-on";
-import { HERE, moveOfRow, placeMoveLine, refreshPlaceMoves, rowMoveText, targetDetail, targetKind, usePlaceMoves, type PlaceMoveView } from "@/lib/place-move";
+import { codeCameLine, HERE, moveOfRow, placeMoveLine, refreshPlaceMoves, rowMoveText, targetDetail, targetKind, usePlaceMoves, type PlaceMoveView } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { PlaceRow } from "./LivesOn";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
@@ -156,6 +156,7 @@ export function RowMoveNote({ move, shown = true, inset = 32 }: { move: PlaceMov
     {sending && <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />}
     <span dir="auto" data-row-move-line="" className="min-w-0">{line.text}</span>
     {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto" data-row-move-off-here="">{t("placeMove.line.offHere")}</span> : null}
+    {line.kind === "done" && move.project && <span dir="auto" data-row-move-project={move.project.how}>{codeCameLine(move.project, move.from?.name ?? "")}</span>}
     {move.state === "failed" && <button type="button" className={link} data-row-move-retry="" onClick={() => then(page?.retry())}>{t("cloudSend.strip.retry")}</button>}
     {line.kind === "failed" && move.detail && <CopyDetail text={`${line.text}\n${move.detail}`} />}
     {move.cancel && <button type="button" className="hover:text-ink" data-row-move-cancel="" onClick={() => then(page?.cancel(move.bot.id))}>{t(move.state === "refused" ? "cloudSend.strip.close" : "placeMove.cancel")}</button>}

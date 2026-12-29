@@ -449,6 +449,20 @@ describe("createMcpBridgeInterceptor", () => {
     expect(forwarded).toEqual([]);
   });
 
+  it("keeps an engine's cancel from the driver, so the next call waits for the action under way", () => {
+    const forwarded: string[] = [];
+    const answered: string[] = [];
+    const intercept = createMcpBridgeInterceptor({
+      answer: (line) => answered.push(line),
+      forward: (line) => { forwarded.push(line); },
+    });
+    intercept(frame("tools/call", 1));
+    intercept(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1, reason: "Cancelled" } }));
+    intercept(frame("tools/call", 2));
+    expect(forwarded).toEqual([frame("tools/call", 1), frame("tools/call", 2)]);
+    expect(answered).toEqual([]);
+  });
+
   it("forwards non-ping frames untouched", () => {
     const forwarded: string[] = [];
     const answered: string[] = [];
