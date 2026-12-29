@@ -43,7 +43,7 @@ describe("mark folder as read", () => {
     await markFolderRead(owner, "archive", request, onRead);
 
     expect(request.mock.calls).toEqual([
-      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-done"}' }],
+      ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-done","threadIds":["archive-done","archive-waiting"]}' }],
       ["/api/bots/maus/read", { method: "POST", body: '{"threadId":"archive-waiting"}' }],
     ]);
     expect(onRead.mock.calls.map(([updated]) => updated.tasks!.filter((task) => task.unread).map((task) => task.threadId))).toEqual([
@@ -97,17 +97,17 @@ describe("mark a department as read", () => {
     expect(departmentUnread("Nowhere", bots, groups)).toEqual({ bots: [], groups: [] });
   });
 
-  it("reads every conversation of each bot, then each group chat, one request at a time", async () => {
+  it("reads each bot in one request, then each group chat one conversation at a time", async () => {
     const calls: string[] = [];
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       calls.push(`${path} ${init?.body ?? ""}`.trim());
-      return path.startsWith("/api/groups/") ? { group: { id: "standup", unread: false } } : { bot: { id: "ada" } as BotAnnouncement };
+      return path.startsWith("/api/groups/") ? { group: { id: "standup", unread: false } } : { bot: { id: "ada" } as BotAnnouncement, read: 2 };
     });
     const read = { bots: [] as string[], groups: [] as string[] };
     await markDepartmentRead(departmentUnread("Ops", bots, groups), request, (b) => read.bots.push(b.id), (g) => read.groups.push(g.id));
     expect(calls).toEqual([
-      '/api/bots/ada/read {"threadId":"ada-main"}', '/api/bots/ada/read {"threadId":"ada-side"}',
-      '/api/bots/eve/read {"threadId":"eve-main"}', '/api/bots/eve/read {"threadId":"eve-side"}',
+      '/api/bots/ada/read {"threadId":"ada-main","threadIds":["ada-main","ada-side"]}',
+      '/api/bots/eve/read {"threadId":"eve-main","threadIds":["eve-main","eve-side"]}',
       '/api/groups/standup/read {"threadId":"standup-main"}',
       '/api/groups/standup/read {"threadId":"standup-fork"}',
     ]);
@@ -117,10 +117,10 @@ describe("mark a department as read", () => {
   it("keeps the reads before a failure and reports it", async () => {
     const request = vi.fn(async (path: string) => {
       if (path.includes("eve")) throw new Error("offline");
-      return { bot: { id: "ada" } as BotAnnouncement };
+      return { bot: { id: "ada" } as BotAnnouncement, read: 2 };
     });
     await expect(markDepartmentRead(departmentUnread("Ops", bots, groups), request, () => {}, () => {})).rejects.toThrow("offline");
-    expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/bots/ada/read", "/api/bots/ada/read", "/api/bots/eve/read"]);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/bots/ada/read", "/api/bots/eve/read", "/api/bots/eve/read"]);
   });
 });
 

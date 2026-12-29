@@ -6,9 +6,10 @@ import type { SendTurnInput } from "./contracts.ts";
 import { unbridgedServer } from "./drivers/agents-bridge.ts";
 import { GATE_APPS_ENV, REMOTE_MCP_APPS_ENV, type AppMount } from "./mcp-app-observer.ts";
 import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
-import { REMOTE_MCP_CONFIG_ENV, remoteMcpSpec } from "./mcp-http.ts";
+import { REMOTE_MCP_CONFIG_ENV, bypassesProxy, remoteMcpSpec } from "./mcp-http.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
+import { splitPrivateValue } from "./mcp-private-config.ts";
 
 export type { AppMount } from "./mcp-app-observer.ts";
 
@@ -121,6 +122,13 @@ function networkEnv(source: NodeJS.ProcessEnv | Record<string, string | undefine
     env.no_proxy = merged;
   }
   return env;
+}
+
+/** Whether a mount of `url` connects to it itself. False through an HTTP proxy, where only the proxy knows if it answers. */
+export function connectsItself(url: string, source: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): boolean {
+  const target = new URL(url);
+  if (target.protocol === "https:") return LOOPBACK.includes(target.hostname) || !PROXY_ENV.some((name) => source[name]);
+  return !(source.http_proxy || source.HTTP_PROXY) || bypassesProxy(target, [source.no_proxy, source.NO_PROXY].filter(Boolean).join(","));
 }
 
 /** How a mount serves its tools through a search: `always` when the turn's tool menu left the server out, else only once
@@ -236,7 +244,7 @@ export function gateServer(input: {
     env: {
       ...input.nodeEnv,
       ...(schemaProfile ? { [TOOL_SCHEMA_PROFILE_ENV]: schemaProfile } : {}),
-      ...(input.configEnvName ? { [input.configEnvName]: JSON.stringify(env) } : env),
+      ...(input.configEnvName ? { [input.configEnvName]: JSON.stringify(env) } : { ...env, ...splitPrivateValue("OMB_GATE_UPSTREAM", env.OMB_GATE_UPSTREAM) }),
     },
   };
 }

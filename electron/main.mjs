@@ -11,7 +11,7 @@ import { createRegistryRecovery } from "./registry-recovery.mjs";
 import { startCua, stopCua, registerCuaIpc, requestComputerUse, setCuaStateListener, grantLocalComputer } from "./cua.mjs";
 import { createAndroidDeviceController } from "./android-device.mjs";
 import { finishSpeech, speechBusy, speechMicStatus, speechTurn, startSpeech, stopSpeech } from "./speech.mjs";
-import { createMacEnrollment } from "./speech-enrollment.mjs"; import { promptMacApproval } from "./speech-enrollment-prompt.mjs"; import { installTalk, isTalkPanel, pointAtMenu } from "./talk-main.mjs";
+import { createMacEnrollment } from "./speech-enrollment.mjs"; import { promptMacApproval } from "./speech-enrollment-prompt.mjs"; import { installTalk, isTalkPanel, pointAtMenu } from "./talk-main.mjs"; import { createChatBubble, isChatBubble } from "./chat-bubble.mjs";
 import { openBlankTerminal } from "./terminal-launch.mjs";
 import { configureLinuxGraphics, linuxDisablesGpu, SOFTWARE_RENDERING_ARG } from "./linux-gpu.mjs";
 import { contextMenuTemplate, createMediaDownloads } from "./context-menu.mjs";
@@ -102,7 +102,7 @@ import { createManagedDesktopClient, createManagedDesktopRelay, createManagedDes
 import { CHECKOUT_SOURCES, cloudMenuSublabel, cloudTarget, createCloudAccountClient as cloudAccountClient, createCloudAccountStore } from "./cloud-account.mjs";
 import { installCloudPlanIpc } from "./cloud-plan-ipc.mjs";
 import { cloudLinkOpensSheet, colorDotIcons, createCloudLook, createCloudReadyNotice, installCloudBuy, lookFile } from "./cloud-buy.mjs"; import { unreadBadgeIcon } from "./color-dot.mjs";
-import { createTrialNotices } from "./cloud-trial-notice.mjs";
+import { createTrialNotices } from "./cloud-trial-notice.mjs"; import { createAppZoom } from "./app-zoom.mjs";
 import { createDesktopText, DESKTOP_PORTS, jsonFile, registerDesktopPrefs, relabelDesktop } from "./desktop-prefs.mjs"; import { CLOUD_FOCUS_WAKE_FILE, createCloudFocusWake } from "./cloud-focus-wake.mjs";
 import { createDesktopIncludedX } from "./included-x.mjs"; import { createDesktopIncludedPages } from "./included-pages.mjs"; import { createPhoneLinkFact } from "./phone-link-fact.mjs"; import { createLinkCommandsFact } from "./link-commands-fact.mjs"; import { createPhonePushAccessSync } from "./phone-push-access.mjs";
 import { cloudPageSenderAllowed, cloudPlanDisk, cloudUnreachableText, createCloudPowerGate, cloudHomeSignedIn, isCloudHomeEntry, myCloudOrigin, rememberedCloudHome, savedCloudHomeOrigin, signInCloudSession, withCloudHome } from "./cloud-home.mjs";
@@ -145,7 +145,7 @@ let desktopWorkspaceManager = null;
 let desktopWorkspaceOwner = null;
 let pendingOrganizationEntry = takeOrganizationDeepLink(process.argv);
 function appWindows() {
-  return BrowserWindow.getAllWindows().filter((win) => !isTalkPanel(win) && !isLocalAppWindow(win));
+  return BrowserWindow.getAllWindows().filter((win) => !isTalkPanel(win) && !isChatBubble(win) && !isLocalAppWindow(win));
 }
 const cloudEntry = createCloudEntry({
   reveal: () => { if (!desktopTray?.show()) activateExistingWindow(appWindows()); },
@@ -159,12 +159,12 @@ cloudEntry.fromLaunch(process.argv); const teamLinks = installTeamJoin({ argv: p
 let pendingPackageInstallUrl = pendingOrganizationEntry ? null : packageUrlFromCommandLine(process.argv);
 let pendingChatLink = pendingOrganizationEntry ? null : chatLinkFromCommandLine(process.argv); const appLaunches = createAppLaunches(); appLaunches.fromArgs(process.argv);
 let organizationEntryReady = false;
-let mainWindow = null; installPlacePage({ window: () => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted(app.commandLine) ? (options) => new WebContentsView(options) : null, quitting: () => desktopShutdownStarted, quit: () => app.quit(), placed: (win, page) => launchRecord.watchPage(win, page) }); const browserPanes = createBrowserPanes({ createView: (options) => new WebContentsView(options), createPopup: (options) => new BrowserWindow(options), createParking: () => new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }), keepsRunning: () => process.platform === "darwin" || hiddenStart || alwaysOnHome.on(), quitting: () => desktopShutdownStarted, fromPartition: (name) => session.fromPartition(name), owner: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), chromeVersion: process.versions.chrome, log: (line) => slog(line) });
+let mainWindow = null; installPlacePage({ window: () => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted(app.commandLine) ? (options) => new WebContentsView(options) : null, quitting: () => desktopShutdownStarted, quit: () => app.quit(), placed: (win, page) => launchRecord.watchPage(win, page) }); const browserPanes = createBrowserPanes({ createView: (options) => new WebContentsView(options), createPopup: (options) => new BrowserWindow(options), createParking: () => new BrowserWindow({ show: false, width: 1280, height: 800, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }), keepsRunning: () => process.platform === "darwin" || hiddenStart || alwaysOnHome.on(), quitting: () => desktopShutdownStarted, fromPartition: (name) => session.fromPartition(name), owner: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null), chromeVersion: process.versions.chrome, log: (line) => slog(line) }); const appZoom = createAppZoom({ prefs: () => desktopPrefs, target: () => mainWindow });
 const serverUnavailableWindows = new WeakSet();
 let unreadCount = 0;
 let unreadOverlayIcon;
 
-const windowStateFile = createWindowStateFile({ file: () => path.join(app.getPath("userData"), "window-state.json"), log: message => slog(message) });
+const windowStateFile = createWindowStateFile({ file: () => path.join(app.getPath("userData"), "window-state.json"), log: message => slog(message) }); const chatBubble = createChatBubble({ BrowserWindow, screen, nativeImage, iconPath: APP_ICON, store: jsonFile(path.join(app.getPath("userData"), "chat-bubble.json")), app, onOpen: () => openFromBubble(), onChange: () => { refreshApplicationMenu(); desktopTray?.relabel(); linuxTray?.relabel(); }, t: (...args) => nativeT(...args), log: message => slog(message) });
 
 function applyUnreadBadge(win = mainWindow) {
   const count = normalizeUnreadCount(unreadCount);
@@ -208,14 +208,14 @@ function deliverChatLink(win = mainWindow) {
   if (pendingChatLink && sendToPage(win, "chat:open", pendingChatLink)) pendingChatLink = null;
 }
 
-let openWindowForLink = null;
+let openWindowForLink = null; let bubbleOpenWaiting = false; /* The bubble shows before the server starts: an Open with no window to show waits until one can be made. */ function openFromBubble() { bubbleOpenWaiting = !revealForLink(); }
 
 /** macOS open-url does not fire activate, so a link that finds no window opens one. */
 function revealForLink() {
-  if (desktopTray?.show()) return;
+  if (desktopTray?.show()) return true;
   const appWindow = !startupScreen && mainWindow && !mainWindow.isDestroyed() ? [mainWindow] : appWindows();
-  if (activateExistingWindow(appWindow)) return;
-  openWindowForLink?.();
+  if (activateExistingWindow(appWindow)) return true;
+  if (!openWindowForLink) return false; openWindowForLink(); return true;
 }
 
 function queuePackageInstall(rawLink) {
@@ -1345,7 +1345,7 @@ function ensureDesktopWorkspace(owner) {
 
   desktopWorkspaceOwner = owner;
   const manager = createDesktopWorkspaceManager({
-    owner, page: { size: () => pageSize(owner), toWindow: (bounds) => pageToWindow(owner, bounds) },
+    owner, page: { zoom: () => pageOf(owner)?.getZoomFactor(), size: () => pageSize(owner), toWindow: (bounds) => pageToWindow(owner, bounds) },
     createView: (options) => new WebContentsView(options),
     partitionPrefix: `openmausbot-desktop-workspace-${randomUUID()}`,
     notify: (state) => {
@@ -1494,9 +1494,9 @@ function refreshApplicationMenu() {
       onOrganizationSignIn: () => queueOrganizationEntry("openmausbot://organization"),
       onForget: (id) => void workspaceMenuAction(() => forgetEnvironment(id)), settingsFile: { enabled: settingsFile.available(), onOpen: () => void settingsFile.open(), onReload: () => void settingsFile.reload() },
       onOpenSettings: () => { placePage()?.send("app:open-settings"); }, pointAt: pointAtMenu(),
-      openAtLogin: loginItem.available() ? { checked: loginItem.chosen(), onToggle: on => { loginItem.choose(on); refreshApplicationMenu(); } } : null,
+      openAtLogin: loginItem.available() ? { checked: loginItem.chosen(), onToggle: on => { loginItem.choose(on); refreshApplicationMenu(); } } : null, chatBubble: { checked: chatBubble.shown(), onToggle: on => chatBubble.set(on) },
       ...cloudMenuOptions(),
-      home: homeWindow.cloudOrigin() ? { origin: homeWindow.cloudOrigin(), onBack: () => void showHome({ place: "cloud" }) } : null, localPlace: !(ownHome?.origin()), t: nativeT,
+      home: homeWindow.cloudOrigin() ? { origin: homeWindow.cloudOrigin(), onBack: () => void showHome({ place: "cloud" }) } : null, localPlace: !(ownHome?.origin()), zoom: appZoom, t: nativeT,
     }),
   );
 }
@@ -1511,7 +1511,7 @@ function persistEnvironments(next) {
   try { railChanged(); } catch {} try { sshServers.sync(next.environments, next.activeId); } catch {}
 }
 
-function applyNativeLanguage() { relabelDesktop({ menu: refreshApplicationMenu, trays: [desktopTray, linuxTray, lendingTray], window: mainWindow, title: mainWindowTitle, badge: applyUnreadBadge }); }
+function applyNativeLanguage() { relabelDesktop({ menu: refreshApplicationMenu, trays: [desktopTray, linuxTray, lendingTray], window: mainWindow, title: mainWindowTitle, badge: applyUnreadBadge }); chatBubble.relabel(); }
 
 async function workspaceMenuAction(action) {
   try { await action(); } catch (error) {
@@ -1919,7 +1919,7 @@ function createWindow({ deferNavigation = false } = {}) {
     webPreferences: placeWindowPreferences(pagePreferences),
   });
   const pageInView = placePageIn(win, pagePreferences);
-  mainWindow = win; hiddenStart = false; chromeRail.attach(win);
+  mainWindow = win; hiddenStart = false; chromeRail.attach(win); appZoom.attach(win);
   const page = pageOf(win);
   win.on("show", () => { desktopTray?.windowShown(win); cloudAccount?.freshen(); }); win.on("restore", () => cloudAccount?.freshen());
   win.on("focus", () => { cloudAccount?.freshen(); includedX.retryNow(); includedMeeting.retryNow(); includedPages.retryNow(); cloudFocusWake.focused({ shown: !desktopRemoteAccess && win.isVisible() && !win.isMinimized(), showingCloud: placeShown() === "cloud" }); }); win.on("blur", () => cloudFocusWake.blurred({ showingCloud: placeShown() === "cloud" }));
@@ -2111,7 +2111,7 @@ ipcMain.handle("desktop:skin", (event, skin) => {
   if (!isKnownSkin(skin)) return false;
   if (chromeRail.owns(event)) return true;
   try {
-    talk.skin(skin); const { color } = skinChrome(skin);
+    talk.skin(skin); chatBubble.skin(skin); const { color } = skinChrome(skin);
     const win = windowOf(event.sender);
     if (win && !win.isDestroyed()) {
       try { win.setBackgroundColor(color); } catch {}
@@ -2486,7 +2486,7 @@ const accountPages = [() => (placePageIsLocal() ? placePage() : null), () => ({ 
 const accountRing = createDesktopRing({ allowed: () => app.isPackaged && !desktopRemoteAccess, active: cloudAccountStore, savedStore: () => createCloudAccountStore({ file: path.join(app.getPath("userData"), cloudTarget(process.env).saved), encryption: cloudEncryption }), stash: () => jsonFile(path.join(app.getPath("userData"), cloudTarget(process.env).places)), client: ensureCloudAccount, origin: cloudTarget(process.env).origin, makeClient: ({ store, onState }) => createCloudAccountClient({ store, onState, platform: process.platform, deviceName: os.hostname().slice(0, 100) || nativeT("native.accounts.myComputer"), appVersion: app.getVersion(), origin: cloudTarget(process.env).origin, openBrowser: url => shell.openExternal(url) }), saved: () => environmentsState, persist: persistEnvironments, session: () => session.defaultSession, mine: () => myCloud(), leaveWindow: () => (placePage() && !placePageIsLocal() ? navigateMainWindow(rendererOrigin()) : null), rows: () => railList(), holding: () => oneHome.holding(), letGo: id => { homeWindow.accountLeaving(); homePlaces.remember(null); computerSharing?.leaveAccount(id); }, lendingDone: () => computerSharing?.goodbyesDone(), settled: () => showHome(), forgetLending: env => sharingController().forget(env), tell: () => { accounts.tell(); railChanged(); }, log: slog }); const accounts = installAccounts({ ipcMain, ownPage: event => chromeRail.owns(event) || cloudPageAsking(event) === "local", placePage: event => cloudPageAsking(event) !== null || ownCloudPage(event) !== null || homeWindow.homePage(event) || (Boolean(ownHome?.home()) && activeEnvironment(environmentsState)?.origin === ownHome.home().origin && workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin())), ownServerPage: event => Boolean(ownHome?.owns(activeEnvironment(environmentsState) ?? {})) && workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()), account: () => (app.isPackaged && !desktopRemoteAccess ? cloudAccount : null), client: ensureCloudAccount, ring: accountRing, t: nativeT, holdSheet: open => chromeRail.holdOpen(open), tellSheet: request => chromeRail.send("accounts:open-sheet", request), tell: () => { for (const page of accountPages) page()?.send("accounts:changed"); } });
 const railActs = (event, id) => chromeRail.owns(event) || (senderIsLocal(event) && placesTogether.listsCircle(id)); const rail = installCloudRail({ t: nativeT, ipcMain, clipboard, openCloud: openOwnCloud, switchAccount: id => accountRing().switchTo(id), account: () => (app.isPackaged && !desktopRemoteAccess ? cloudAccount : null),
   guard: handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : workspaceOnly(handler)(event, ...args)),
-  lists: event => chromeRail.owns(event), acts: railActs, trusted: event => chromeRail.owns(event) || senderIsLocal(event), beside: () => chromeRail.shown(), tabs: () => chromeRail.tabs() !== null,
+  lists: event => chromeRail.owns(event), acts: railActs, trusted: event => chromeRail.owns(event) || senderIsLocal(event), beside: () => chromeRail.shown() && chromeRail.tabs() !== null, tabs: () => chromeRail.tabs() !== null,
   targets: () => [placePage(), { send: channel => chromeRail.send(channel), isDestroyed: () => false }],
   places: railList, ask: placeSwitch.ask, switching: placeSwitch.target, listChanged: list => serverMenu.changed(list), open: openPlace, makeHome: id => ownHome.start(id), forget: id => forgetEnvironment(id, false, true), rename: (id, name) => { const next = withPlaceName(environmentsState, id, name); if (next) persistEnvironments(next); return Boolean(next); }, openProfile: (id, stale = () => false) => workspaceMenuAction(async () => { const dir = profileDir(desktopDataDir(), id), joined = restoreStarts.join(dir); await cleanWorkspace.settled(); if (stale()) return; if (joined && !(await joined)) throw new Error(restoreStarts.failureText(dir) ?? nativeT("native.places.profileFailed")); const opened = await localProfiles.open(id, stale); railChanged(); if (opened === false) throw new Error(restoreStarts.failureText(dir) ?? nativeT("native.places.profileFailed")); }), local: localProfiles,
   add: { choices: () => ({ cloud: cloudOffersAllowed(), link: !desktopRemoteAccess, address: !desktopRemoteAccess && !homeWindow.cloudOrigin(), account: !desktopRemoteAccess && Boolean(accounts.view().active) }),
@@ -2673,7 +2673,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
     try {
       const tray = createSystemTray({ Tray, Menu, nativeImage, iconPath: APP_ICON, t: nativeT,
         getWindow: () => startupScreen?.window ?? mainWindow ?? (openWindowForLink ? (openWindowForLink(), mainWindow) : restoreStarts.line() !== null ? createWindow({ deferNavigation: true }) : null),
-        onQuit: () => app.quit(),
+        onQuit: () => app.quit(), chatBubble: { checked: () => chatBubble.shown(), onToggle: on => chatBubble.set(on) },
       });
       if (process.platform === "win32") desktopTray = tray; else linuxTray = tray;
     } catch (error) {
@@ -2816,7 +2816,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   talk.start({ pointPlace: () => ({ selection: placeSwitch.selectionSignal(), account: cloudAccount, active: activeRemote(environmentsState), page: placePage(), paired: desktopRemoteAccess && !desktopShutdownStarted ? desktopCompanionRelay?.speech : null }),
     cookies: session.defaultSession.cookies, cloudFetch: (...args) => session.defaultSession.fetch(...args),
     unavailable: () => void dialog.showMessageBox({ type: "info", message: nativeT("native.cloud.notReady") }),
-    globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu });
+    globalShortcut, screen, prefs: desktopPrefs, remote: () => Boolean(desktopRemoteAccess), away: () => homeWindow.current().kind !== "computer" && !homeWindow.profile(), starting: () => !serverReady, localRequest: localServerRequest, dataDir: () => runningDataDir, origin: rendererOrigin, menuChanged: refreshApplicationMenu }); if (!desktopShutdownStarted) chatBubble.restore(); // before the server start, which a restore install can hold
   // Before the window, so the harness has the CUA descriptor on first render.
   cuaReady =
     !desktopRemoteAccess && (process.platform === "darwin" || process.platform === "linux" || process.platform === "win32")
@@ -2912,7 +2912,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   openWindowForLink = () => {
     if (!mainWindow || mainWindow.isDestroyed()) createWindow({ deferNavigation: homeWindow.current().kind !== "computer" });
     void showHome();
-  };
+  }; if (bubbleOpenWaiting && !desktopShutdownStarted) { bubbleOpenWaiting = false; revealForLink(); }
   app.on("activate", () => {
     if (desktopTray?.show()) return;
     if (appWindows().length === 0) openWindowForLink();
@@ -2940,7 +2940,7 @@ process.once("SIGINT", requestSignalQuit);
 process.once("SIGTERM", requestSignalQuit);
 
 app.on("before-quit", (e) => {
-  talk.close(); browserPanes.closeAll();
+  talk.close(); chatBubble.close(); browserPanes.closeAll();
   desktopShutdownStarted = true;
   startupScreen?.dispose();
   companyBackupSchedule?.close();

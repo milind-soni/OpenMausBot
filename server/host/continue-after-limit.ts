@@ -36,11 +36,24 @@ export function createContinueAfterLimit(deps: ContinueAfterLimitDeps) {
   };
   return {
     /** A direct turn of `botId` failed: with the setting on and the engine's reset ahead, the conversation continues after it. */
-    turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined): void {
+    async turnStopped(botId: string, threadId: string, flags: LimitFlags | undefined, notice?: (threadId: string, text: string) => void, continued?: Promise<boolean>): Promise<void> {
       const limits = ready(), resetsAt = engineReset(flags);
       if (!limits || !resetsAt || resetsAt <= now()) return;
-      void continueAfterReset(limits, botId, threadId).then((made) => { if (!made.ok) warn("continue after limit:", made.error); },
-        (error) => warn("continue after limit:", error));
+      try {
+        const engine = limits.threadEngine(botId, threadId);
+        const made = await continueAfterReset(limits, botId, threadId);
+        if (made.ok || made.status === 404) return;
+        if (notice) {
+          const warning = limits.routines.resetWarning({ type: "limit_reset", engine });
+          if (warning) {
+            if (!(await continued) && limits.threadTitle(botId, threadId) !== null) notice(threadId, warning);
+            return;
+          }
+        }
+        warn("continue after limit:", made.error);
+      } catch (error) {
+        warn("continue after limit:", error);
+      }
     },
 
     /** What a hand-off's failure carries when its AI's usage limit refused the turn; `refusedOn`, the engine that refused it,

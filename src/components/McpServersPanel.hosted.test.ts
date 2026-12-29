@@ -22,7 +22,7 @@ vi.mock("@/lib/mcp-sign-in", async (original) => ({
   runMcpSignIn: fixture.runMcpSignIn,
 }));
 vi.mock("@/lib/app-links", () => ({ openExternalLink: vi.fn(async () => {}) }));
-vi.mock("@/lib/mcp-servers", () => ({ updateMcpServers: vi.fn() }));
+vi.mock("@/lib/mcp-servers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-servers")>()), updateMcpServers: vi.fn() }));
 vi.mock("./bot-panel/panel-link", () => ({ openBotSettings: fixture.openBotSettings }));
 
 import { openExternalLink } from "@/lib/app-links";
@@ -396,6 +396,13 @@ describe("the person's own MCP servers in the Connected view", () => {
     expect(tile("docs")!.textContent).toContain("Atlas");
     await act(async () => { [...tile("docs")!.querySelectorAll("button")].find((element) => element.textContent?.trim() === "Manage")!.click(); });
     expect(own!.manage).toHaveBeenCalledOnce();
+  });
+
+  it("says a server is off because its address can't be reached, not because it doesn't start", async () => {
+    fixture.store.bots = [{ id: "atlas", name: "Atlas", hidden: false }];
+    servers = [remote("docs", { offFor: ["atlas"], unreachable: true })];
+    await mount();
+    expect(tile("docs")!.textContent).toContain("Off for Atlas, because its address can't be reached. It's tried again with every message.");
   });
 
   it("leaves out what a search doesn't match, and shows none outside the Connected view", async () => {

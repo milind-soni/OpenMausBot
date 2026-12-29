@@ -719,7 +719,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
         return { serverName, def, client, tools: await client.listTools() };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[openmausbot-pi-mcp] ${serverName}: ${message}\n`);
+        process.stderr.write(`[openmausbot-pi-mcp] ${serverName} did not start: ${message}\n`);
         client?.dispose();
         return { serverName };
       }

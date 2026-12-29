@@ -22,8 +22,7 @@
       "name": "list_room_targets",
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "properties": {}
       }
     },
     {
@@ -76,6 +75,9 @@
           "answers": {
             "type": "string"
           },
+          "amend": {
+            "type": "boolean"
+          },
           "files": {
             "type": "array",
             "items": {
@@ -103,6 +105,32 @@
             "type": "integer"
           }
         }
+      }
+    },
+    {
+      "name": "handoff",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "follow_up": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "id"
+        ]
       }
     },
     {
@@ -146,7 +174,6 @@
       "name": "list_rooms",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -356,6 +383,9 @@
                 "type": "string"
               },
               "effort": {
+                "type": "string"
+              },
+              "variant": {
                 "type": "string"
               }
             },
@@ -761,7 +791,6 @@
       "name": "list_team_setup",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -769,7 +798,6 @@
       "name": "list_team_library",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -1736,7 +1764,6 @@
       "name": "list_waits",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -2786,8 +2813,7 @@
       "name": "restart_browser",
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "properties": {}
       }
     }
   ],

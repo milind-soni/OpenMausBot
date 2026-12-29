@@ -21,6 +21,7 @@ import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec, sameRemoteServerKey } from "../mcp-http.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { startSlots } from "../start-slots.ts";
@@ -62,6 +63,8 @@ export interface TrimmedChatMcpServer { server: string; listed: number; of: numb
 export interface ChatToolSession {
   definitions: ChatToolDefinition[];
   skipped: SkippedChatMcpServer[];
+  /** The configured servers that did not start so far, also those the turn has not joined yet. */
+  failedToStart: readonly string[];
   trimmed: TrimmedChatMcpServer[];
   merged: MergedChatMcpServers[];
   budget: ToolBudget;
@@ -217,9 +220,10 @@ export class ChatMcpClient {
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
       // The desktop shell inherits Finder's bare PATH, where `npx`-style servers cannot find `node`.
-      this.child = spawnCli(server.command, server.args, {
-        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(server.env),
-        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true } } : {}),
+      const start = configured ? directStart(server) : server;
+      this.child = spawnCli(start.command, start.args, {
+        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(start.env),
+        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) } } : {}),
       }, "bot");
     } catch { throw new Error("MCP server could not start; check its command and installation"); }
     this.child.stdout.setEncoding("utf8");
@@ -594,7 +598,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
   const clients: ChatMcpTransport[] = [];
-  const skipped: SkippedChatMcpServer[] = [];
+  const skipped: SkippedChatMcpServer[] = [], failedToStart: string[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
   const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
@@ -827,7 +831,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
     }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
-      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
+      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; if (index >= builtIns && !closed && !signal.aborted) failedToStart.push(servers[index]![0]); }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
     const rest = settled.filter((_, index) => !(waitAll || waited(index)));
     if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
@@ -963,7 +967,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     return { ok: true, text: HOST_COMPUTER_READY };
   };
   return {
-    definitions, skipped, trimmed, merged, budget, validate, view, isReadOnly, close,
+    definitions, skipped, failedToStart, trimmed, merged, budget, validate, view, isReadOnly, close,
     listedServers: () => [...new Set([...registered.values()].map((tool) => tool.server))],
     async refit(limit) {
       if (closed || signal.aborted) throw new ChatToolSessionError("MCP session closed");

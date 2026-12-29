@@ -179,12 +179,12 @@ async function act(deps: Ctx, body: unknown, signal: AbortSignal): Promise<Outco
   const may = botMayChange(owner, server);
   if (owner === "theirs" && !may.ok) return { status: 403, error: may.error };
   if (action === "sign_in") return signIn(deps, name, server, owner);
+  if (owner === "shared" && !deps.teamAdmin()) return { status: 403, error: ASK_ADMIN };
   if (action === "test") return test(deps, name, server, signal);
 
   // The person's own answer to the card for a server this bot added turns it on, wherever it runs.
   const theirAnswer = deps.approved === true && action === "enable" && owner === "elsewhere";
   if (!may.ok && !theirAnswer) return { status: 403, error: may.error };
-  if (owner === "shared" && !deps.teamAdmin()) return { status: 403, error: ASK_ADMIN };
   if (action === "disable") return disable(deps, name);
   if (action === "restart") return restart(deps, name, server, signal);
   if (action === "sign_out") return signOut(deps, name, server);

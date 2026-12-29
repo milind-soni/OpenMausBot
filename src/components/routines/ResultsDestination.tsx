@@ -43,7 +43,8 @@ export function RoutineAudience({ team, bot, value, madeIn, className }: { team?
   </p>;
 }
 
-function availableThread(task: NonNullable<Bot["tasks"]>[number]): boolean {
+/** Results can be delivered here: a chat of its own, neither archived nor closed. */
+export function availableThread(task: NonNullable<Bot["tasks"]>[number]): boolean {
   return !task.routineRunId && !task.archivedAt && !task.closedBy;
 }
 

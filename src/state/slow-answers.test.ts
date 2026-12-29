@@ -54,7 +54,10 @@ function slowly(body: object): Response {
   }));
 }
 const land = async () => { while (onTheirWay.length) { onTheirWay.shift()!(); await settle(); } };
+/** Whether the server can be reached. */
+let online: boolean;
 async function serve(input: string, init: RequestInit = {}): Promise<Response> {
+  if (!online) throw new TypeError("Failed to fetch");
   const path = input.split("?")[0]!, method = init.method ?? "GET";
   if (path === "/api/bots") return slowly({ cursor: cursor(), bots: bot ? [wire()] : [], groups: [] });
   if (path.startsWith("/api/bots/bot")) {
@@ -76,6 +79,7 @@ const drawn = (from: BotAnnouncement | null | undefined) => from && { name: from
 beforeEach(async () => {
   FixtureEventSource.opened = [];
   onTheirWay = [];
+  online = true;
   seq = 1;
   bot = { id: "bot", threadId: "first", name: "Fixture", title: "", description: "", notifications: true, unread: false, color: "green",
     modelSelection: { instanceId: "fake", model: "m" }, tasks: [thread("first"), thread("second"), thread("other")] };
@@ -179,4 +183,20 @@ it("an answer brought up to date keeps what this page is still saving", async ()
   await settle();
   await land();
   expect(page.state.bots.map(drawn)).toEqual([{ ...drawn(bot), name: "Renamed here" }]);
+});
+
+it("a rename that the server never got does not stay on screen once the connection is back", async () => {
+  await land();
+  online = false;
+  page.dispatch({ type: "renameTask", botId: "bot", threadId: "other", title: "Never saved" });
+  await settle();
+  expect(page.state.bots[0]!.tasks!.map((task) => task.title)).toContain("Never saved");
+  online = true;
+  // Nothing was missed, so the page loads nothing again, and what the live events say from now on is about others.
+  stream().send({ kind: "hello", resumed: true, cursor: cursor() });
+  change({ tasks: [thread("new"), ...bot!.tasks!] }, ["new"]);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  await land();
+  expect(page.state.bots.map(drawn)).toEqual([drawn(bot)]);
 });

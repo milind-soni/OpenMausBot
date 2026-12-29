@@ -12,6 +12,7 @@ import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { pairFile } from "../electron/place-move.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = OwnHomeFixture["local"];
@@ -36,6 +37,7 @@ async function turn(side: Side, bot: Bot, text: string) {
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 
 /** Main's wiring for the move, as the app that is open now runs it. `beforeJournalWrite`: a look at each write of the
