@@ -54,7 +54,7 @@ export function applyBotConnectorAccessPatch(deps: {
       if (!Object.hasOwn(next, key)) delete bot[key];
     }
     Object.assign(bot, next);
-    deps.emit({ type: "bot", botId: bot.id });
+    deps.emit({ type: "bot", botId: bot.id, threadIds: [] });
   }
   return changed;
 }

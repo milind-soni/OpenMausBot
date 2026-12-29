@@ -65,6 +65,8 @@ export interface CompanionEndpointsSnapshot {
     connections?: 1;
     /** A bot's cloud or VPS computer's start, sleep, reset and recovery, set-aside cloud computers, remote teammates and a bot's browser profile. */
     computers?: 1;
+    /** The phone may share its notifications with this computer (POST/DELETE /api/phones/self/notifications). */
+    phoneNotifications?: 1;
     configPaths?: readonly string[]; keyKinds?: readonly string[]; botFields?: readonly string[];
   };
 }
@@ -299,6 +301,8 @@ export interface RoomUpdateResponse {
 
 /** POST /api/bots/:id/tasks (201) and its fork, and PATCH /api/bots/:id/tasks/:threadId. */
 export interface TaskResponse {
+  /** The supplied replacement was applied to this conversation only. */
+  replacementApplied?: true;
   bot: WireBot;
   task: WireTask;
 }

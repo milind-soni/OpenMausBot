@@ -60,6 +60,10 @@ describe("Download as .md on a bot's reply", () => {
 
   it("is not offered without a sender, for an empty reply, or while the reply streams", () => {
     const keys = (args: Partial<MenuArgs>) => menuFor(args).map((entry) => entry.key);
+    expect(keys({})).toContain("share-result");
+    for (const fields of [{ reply: undefined }, { text: "  " }, { messageId: "live:turn-1" }]) {
+      expect(keys(fields)).not.toContain("share-result");
+    }
     expect(keys({ reply: undefined })).not.toContain("download");
     expect(keys({ text: "  \n" })).not.toContain("download");
     expect(keys({ messageId: "live:turn-1" })).not.toContain("download");

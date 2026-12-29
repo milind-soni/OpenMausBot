@@ -1,4 +1,4 @@
-72439 bodies; each one not listed: 403
+73306 bodies; each one not listed: 403
 past the phone guard (409)	{"anthropic":{"key":"k","everyClaudeBot":false}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 past the phone guard (409)	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -464,6 +464,8 @@ past the phone guard (409)	{"features":{"teamLayout":true}}
 past the phone guard (409)	{"features":{"teamLayout":false}}
 past the phone guard (409)	{"features":{"suggestedReplies":true}}
 past the phone guard (409)	{"features":{"suggestedReplies":false}}
+past the phone guard (409)	{"features":{"automationCanvas":true}}
+past the phone guard (409)	{"features":{"automationCanvas":false}}
 past the phone guard (409)	{"features":{"skillsLibrary":true}}
 past the phone guard (409)	{"features":{"skillsLibrary":false}}
 past the phone guard (409)	{"features":{"promotions":true}}

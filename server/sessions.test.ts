@@ -845,6 +845,24 @@ describe("a member's own phone on a Team Cloud", () => {
     return paired;
   };
 
+  it("retries a failed session write without consuming a code or extending the phone", () => {
+    const phone = phoneOf(fromAdmin());
+    const before = registry.list();
+    const retained = registry.record(phone.session.id);
+    clock += 10 * 60_000;
+    const { code } = registry.openPairing({ scopes: ["client"], member: ADA });
+    const request = { code, source: "a", label: "Desktop", attemptId: "retry-123456" };
+    vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => registry.exchange(request)).toThrow("disk full");
+    expect(registry.list()).toEqual(before);
+    expect(registry.authenticate(phone.token)?.memberCheckedAt).toBe(clock - 10 * 60_000);
+    const result = registry.exchange(request);
+    expect(result.ok).toBe(true);
+    expect(registry.exchange(request)).toEqual(result);
+    expect(registry.record(phone.session.id)).toBe(retained);
+    expect(retained?.memberCheckedAt).toBe(clock);
+  });
+
   it("opens a session with her address and role that ends within the hour of the Admin's last check, not of the scan", () => {
     const desktop = fromAdmin();
     clock += 40 * 60_000;

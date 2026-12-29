@@ -77,7 +77,9 @@ export function startAcpQuietWatch(input: {
     next = verdict.next; noSignsSince = verdict.noSignsSince;
     if (verdict.stop) return void session.acp.failAll(verdict.stop);
     state = next;
-    const key = quietKey(next);
+    const key = support.quietConnection === "unknown" && (next.kind === "between-requests" || (next.kind === "waiting-model" && !next.nearFullContext))
+      ? "quiet-connection"
+      : quietKey(next);
     if (key === shownKey || notices >= 12) return;
     shownKey = key;
     notices += 1;

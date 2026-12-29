@@ -579,6 +579,24 @@ describe("composeResume", () => {
     expect(woken).toContain("otherwise this conversation picks it up again by itself once that limit resets, so tell Milind plainly that it waits until then.");
   });
 
+  it("keeps a refused pickup separate from another teammate’s scheduled wake", () => {
+    const refused = { who: "Writer", resetsAt: "3 PM", wakes: false };
+    for (const others of [[], [{ who: "Builder", wakes: true }]]) {
+      const body = composeResume(base, names, reports, [], [], [refused, ...others]);
+      expect(body).toContain("@Writer (resets 3 PM). No automatic pickup was scheduled");
+      expect(body).toContain("choose a time");
+      expect(body.includes("picks it up again by itself")).toBe(others.length > 0);
+    }
+  });
+
+  it("names every teammate with no pickup in one line, and still says not to send the work back to them", () => {
+    const paragraph = composeResume(base, names, reports, [], [], [{ who: "Writer", resetsAt: "3 PM", wakes: false }, { who: "Builder", wakes: false }]).split("\n")[0]!;
+    expect(paragraph).toContain("not on the work: @Writer (resets 3 PM), @Builder. No automatic pickup was scheduled for this work. " +
+      "Sent to that teammate again before its limit resets, it is refused the same way. If a teammate on another AI can do it, hand them the rest with coordinate_bots " +
+      "and say what is already done; otherwise tell Milind to choose a time to continue.");
+    expect(paragraph.split("AI usage limit")).toHaveLength(2);
+  });
+
   it("keeps the usage-limit line when another teammate stopped on a question", () => {
     const asked = composeResume(base, names, reports, ["[a question]"], [], [{ who: "Builder", resetsAt: "2:30 PM" }]).split("\n")[0]!;
     expect(asked.startsWith("A teammate you are waiting on stopped on a question")).toBe(true);

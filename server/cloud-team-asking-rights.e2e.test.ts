@@ -57,7 +57,7 @@ async function finishes(who: Who, routineId: string, calls: Call[]): Promise<voi
   writeFileSync(join(team.home, "calls.json"), JSON.stringify(calls));
   const { run } = await ok(who, "POST", `/api/routines/${routineId}/run`, {});
   const status = async () => ((await ok(who, "GET", "/api/routines")).runs as Array<{ id: string; status: string }>).find((one) => one.id === run.id)?.status;
-  await expect.poll(async () => ["completed", "failed", "waiting"].includes(await status() ?? "") && await quiet(), { timeout: hostTimeout(60_000), interval: 150 }).toBe(true);
+  await expect.poll(async () => ["completed", "failed"].includes(await status() ?? "") && await quiet(), { timeout: hostTimeout(60_000), interval: 150 }).toBe(true);
   writeFileSync(join(team.home, "calls.json"), "[]");
 }
 

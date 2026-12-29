@@ -5,6 +5,7 @@ import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { TEXT_ONLY_TOOLS_ENV } from "../mcp-text-only.ts";
 import { appMountFor, gateServer, mcpStdioServer, type AppMount } from "../mcp-gate-config.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { AGENTS_ENV_HEADER, OWN_MCP_HTTP_PATH, TOOL_SHARE_HEADER } from "../routes/own-mcp-http-path.ts";
 import { toolListShare } from "../tool-list-budget.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfileFor, type ToolSchemaProfileId } from "../tool-schema-profile.ts";
@@ -66,7 +67,7 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
     if (!gated) throw new Error("Tool selection requires an MCP gate.");
     return profiled({ name: server.name, command: gated.command, args: gated.args, env: gated.env });
   });
-  return toolBudget === undefined ? fitted : withToolShares(fitted, turn, toolBudget);
+  return (toolBudget === undefined ? fitted : withToolShares(fitted, turn, toolBudget)).map((server) => directStart(server));
 }
 
 /** OpenMausBot's proxies and gates that cap their list at OMB_TOOL_LIMIT. */

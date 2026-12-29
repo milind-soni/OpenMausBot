@@ -10,15 +10,24 @@ export const STALE_PACK_TEMP_MS = 10 * 60 * 1000;
 /** Drops pack files an interrupted `git gc` or repack left behind. A file still being written is newer than
  * {@link STALE_PACK_TEMP_MS} and stays. Never throws into the turn. */
 export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
+  dropPackTemps(shadow, (file) => statSync(file).mtimeMs <= now - STALE_PACK_TEMP_MS);
+}
+
+/** Drops the pack file of a read that was stopped or failed part-way, given the ones there before it: none is being written
+ * once that read's git has ended. */
+export function dropNewPackTemps(shadow: string, before: readonly string[]): void {
+  dropPackTemps(shadow, (file) => !before.includes(file));
+}
+
+export function packTemps(shadow: string): string[] {
   const packDir = join(shadow, ".git", "objects", "pack");
-  let names: string[];
-  try { names = readdirSync(packDir); } catch { return; }
-  for (const name of names) {
-    if (!name.startsWith("tmp_pack_")) continue;
-    const file = join(packDir, name);
+  try { return readdirSync(packDir).filter((name) => name.startsWith("tmp_pack_")).map((name) => join(packDir, name)); } catch { return []; }
+}
+
+function dropPackTemps(shadow: string, drop: (file: string) => boolean): void {
+  for (const file of packTemps(shadow)) {
     try {
-      if (statSync(file).mtimeMs > now - STALE_PACK_TEMP_MS) continue;
-      rmSync(file, { force: true });
+      if (drop(file)) rmSync(file, { force: true });
     } catch { /* a git that still holds this file keeps it */ }
   }
 }
@@ -65,6 +74,22 @@ export function serializeWorktree<T>(worktree: string, signal: AbortSignal | und
       throw err;
     },
   );
+}
+
+const leftCollections = new Map<string, number>();
+
+/** Whether a turn's end may leave `shadow`'s due collection to the release of its pin. The next message stops a
+ * collection that starts there, so without this limit messages with no pause between them would put it off for ever:
+ * one turn end in `most` says no, and the collection runs before that turn ends. */
+export function leaveCollection(shadow: string, most: number): boolean {
+  const left = (leftCollections.get(shadow) ?? 0) + 1;
+  leftCollections.set(shadow, left % most);
+  return left < most;
+}
+
+/** `shadow` was collected: the count of turn ends that left it starts again. */
+export function forgetLeftCollection(shadow: string): void {
+  leftCollections.delete(shadow);
 }
 
 const collectingWorktrees = new Map<string, string>();

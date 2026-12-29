@@ -178,6 +178,22 @@ describe("all places", () => {
     expect(rows(group("cloud"))).toHaveLength(2);
   });
 
+  it("collapses every place and its departments with the view menu, and opens them again", async () => {
+    mode.advanced = true;
+    await shows(said([computer, cloud(), mini()]));
+    const choose = async (name: string) => {
+      await click(q('[aria-label="Sidebar view"]'));
+      await click([...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent?.includes(name)) ?? null);
+    };
+    await choose("Collapse all sections");
+    expect(rows(group("cloud"))).toEqual([]);
+    await click(q(`[data-place-header="${MINI}"] button[aria-expanded]`));
+    expect(rows(group(MINI)), "Studio stays folded in the place opened again").toEqual([`${MINI}:mausbot`]);
+    await choose("Expand all sections");
+    expect(rows(group(MINI))).toEqual([`${MINI}:mausbot`, `${MINI}:forge`, `${MINI}:render`]);
+    expect(rows()).toContain("ledger");
+  });
+
   it("opens a server's bot on that server, and a My Cloud bot as before", async () => {
     await shows(said([computer, cloud(), mini()]));
     await click(q(`[data-sidebar-bot-row="${MINI}:forge"] button, [data-sidebar-bot-row="${MINI}:forge"]`));

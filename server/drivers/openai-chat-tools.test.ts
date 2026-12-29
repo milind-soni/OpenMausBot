@@ -1717,7 +1717,7 @@ describe("a configured MCP server that cannot mount", () => {
     console.warn = () => {};
     try {
       await f.start({ integrations: { custom: { ...f.integrations!.custom, slack: { command: process.execPath, args: [broken], env: {} } } } });
-      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["slack"] });
     } finally { console.warn = warn; }
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", message: expect.stringContaining(`MCP server "slack" was skipped`) }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
@@ -1765,6 +1765,21 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(settledBeforeFirst).toBe(false);
     expect(f.requests.map((request) => request.tools!.map((tool) => tool.function.name))).toEqual([["agents_agent_1", "ask_user"], ["agents_agent_1", "notes_note", "ask_user"]]);
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("names a server that failed to start while the model wrote its last answer", async () => {
+    const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-late-"));
+    cleanups.push(() => removeTempDir(gate));
+    const go = join(gate, "go"), broken = join(gate, "broken.mjs");
+    writeFileSync(broken, `import { existsSync } from "node:fs"; setInterval(() => { if (existsSync(${JSON.stringify(go)})) process.exit(1); }, 10);`);
+    const f = await fixture(async (_body, response) => {
+      writeFileSync(go, "");
+      await settledServer("notes");
+      answer(response);
+    }, "groq");
+    await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes: { command: process.execPath, args: [broken], env: {} } } } });
+    expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["notes"] });
+    expect(f.requests).toHaveLength(1);
   });
 
   it("lists fewer tools when servers that joined after a tool call go past the provider's limit", async () => {

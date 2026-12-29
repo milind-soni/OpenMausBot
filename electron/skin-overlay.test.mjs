@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { SKIN_CHROME, DEFAULT_SKIN, skinChrome, isKnownSkin, skinIsLight } = require("./skin-overlay.cjs");
+const { SKIN_CHROME, SKIN_TOKENS, DEFAULT_SKIN, skinChrome, isKnownSkin, skinIsLight } = require("./skin-overlay.cjs");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(join(here, "../src/styles.css"), "utf8");
@@ -28,6 +28,14 @@ describe("skin overlay chrome", () => {
   it("matches each skin's --color-app (the header strip is bg-app)", () => {
     for (const [skin, chrome] of Object.entries(SKIN_CHROME)) {
       expect(chrome.color.toLowerCase()).toBe(cssToken(skin, "--color-app"));
+    }
+  });
+
+  it("has the tokens each skin gives a page of the desktop app", () => {
+    expect(Object.keys(SKIN_TOKENS)).toEqual(Object.keys(SKIN_CHROME));
+    for (const [skin, tokens] of Object.entries(SKIN_TOKENS)) {
+      expect(tokens, skin).toEqual(Object.fromEntries(["menu", "hairline", "ink", "inkSecondary", "accent"]
+        .map((role) => [role, cssToken(skin, `--color-${role.replace("S", "-s")}`)])));
     }
   });
 

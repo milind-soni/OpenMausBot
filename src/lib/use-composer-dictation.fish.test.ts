@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "./i18n";
 
 const fixture = vi.hoisted(() => ({
+  browser: false,
   config: { savedKeys: { fishAudioKey: { configured: true } } } as unknown,
 }));
 const fish = vi.hoisted(() => {
@@ -24,7 +25,7 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: fixture.co
 vi.mock("@/components/DesktopCapabilities", async () => {
   const { initialDesktopCapabilities } = await import("./desktop");
   const capabilities = { ...initialDesktopCapabilities(), dictation: { available: true, engine: "fish-audio", onDevice: false } };
-  return { useDesktopCapabilities: () => ({ capabilities, ready: true }) };
+  return { useDesktopCapabilities: () => ({ capabilities: fixture.browser ? initialDesktopCapabilities() : capabilities, ready: true }) };
 });
 
 import { cacheDesktopCapabilities, initialDesktopCapabilities } from "./desktop";
@@ -52,10 +53,30 @@ describe("composer dictation through Fish Audio", () => {
 
   afterEach(() => {
     flushSync(() => root.unmount());
+    fixture.browser = false;
+    vi.unstubAllGlobals();
     cacheDesktopCapabilities(initialDesktopCapabilities());
   });
 
   const toggle = () => flushSync(() => dictation.toggle());
+
+  it("dictates into a browser draft once and preserves intentional repetitions", () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+    fixture.browser = true;
+    cacheDesktopCapabilities(initialDesktopCapabilities());
+    const onText = (text: string) => typed.push(text);
+    const Browser = () => { dictation = useComposerDictation({ draftId: "phone", text: "Note", onText }); return null; };
+    flushSync(() => root.render(createElement(Browser)));
+    expect(dictation.ready).toBe(true);
+    toggle();
+    toggle();
+    expect(fish.speechFinish).toHaveBeenCalledOnce();
+    flushSync(() => fish.listeners.line!({ partial: false, text: "hello hello" }));
+    flushSync(() => fish.listeners.end!({ code: 0, reason: "completed" }));
+    expect(typed).toEqual(["Note hello hello"]);
+  });
 
   it("distinguishes a missing model from an unsupported platform", () => {
     toggle();

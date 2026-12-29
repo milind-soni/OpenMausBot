@@ -32,6 +32,10 @@ const MAX_DELETED = 50;
 const RESTORE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const POLL_WAIT_S = 25;
 const IDLE_CHECK_MS = 30_000;
+const LONGEST_RETRY_MS = 60_000;
+/** For this long after the link dropped the next poll is never far off; an offline computer then asks once a minute. */
+const FRESH_DROP_MS = 60_000;
+const FRESH_DROP_RETRY_MS = 5_000;
 const POISON_TRIES = 5;
 /** Reconciliation also reads the service's per-trigger drop counts, so it runs more often while events can arrive. */
 const RECONCILE_ACTIVE_MS = 15 * 60_000;
@@ -207,6 +211,14 @@ function triggerConfig(type: BrokerTriggerType, config: Record<string, unknown>,
 function publicTrigger(stored: StoredTrigger): AppTrigger {
   const { drops: _drops, ...trigger } = stored;
   return structuredClone(trigger);
+}
+
+/** `droppedFor`: how long the link has been failing; null when the service itself failed or was too slow. */
+function retryDelay(failures: number, droppedFor: number | null): number {
+  const growing = 1_000 * 2 ** Math.min(failures, 6);
+  if (droppedFor === null || droppedFor >= FRESH_DROP_MS) return Math.min(LONGEST_RETRY_MS, growing);
+  // Every install loses the service at the same moment when the service restarts, so they come back spread out.
+  return Math.min(FRESH_DROP_RETRY_MS, growing) * (0.75 + Math.random() / 4);
 }
 
 export class AppTriggerManager {
@@ -627,7 +639,7 @@ export class AppTriggerManager {
   }
 
   private async run(version: number): Promise<void> {
-    let failures = 0;
+    let failures = 0, droppedSince: number | null = null;
     while (!this.stopped && version === this.runVersion) {
       const signal = this.abort.signal;
       try {
@@ -645,12 +657,14 @@ export class AppTriggerManager {
         }
         await this.pollOnce(signal);
         failures = 0;
+        droppedSince = null;
       } catch (error) {
         if (this.stopped || version !== this.runVersion) break;
         if (signal.aborted) continue;
+        droppedSince = error instanceof BrokerError && error.linkFailed ? droppedSince ?? this.now() : null;
         failures += 1;
         const retry = error instanceof BrokerError && (error.status === 409 || error.transient) && error.retryAfterS ? error.retryAfterS * 1000 : 0;
-        await this.sleep(retry || Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6)), this.abort.signal);
+        await this.sleep(retry || retryDelay(failures, droppedSince === null ? null : this.now() - droppedSince), this.abort.signal);
       }
     }
   }

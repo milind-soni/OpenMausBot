@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { seedTeamProfile } from "../electron/team-profile-seed.mjs";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ADA = { email: "ada@acme.test", role: "owner" as const };
@@ -44,6 +45,7 @@ async function turn(token: string, threadId: string, text: string, room?: string
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && (await messages(token, threadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await messages(token, threadId)).slice(before))).toEqual([]);
   return dump();
 }
 

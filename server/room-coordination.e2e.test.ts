@@ -241,6 +241,22 @@ it("returns a provider failure to the sender and resumes it to handle the failur
   const source = await f.messages(f.source.activeTaskId);
   expect(source.some((m: any) => m.roomRequest?.phase === "result" && m.tool?.name.includes("failed"))).toBe(true);
   expect(source.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+  const job = await f.api(`/api/threads/${f.source.activeTaskId}/job?since=1`, undefined, "GET");
+  expect(job).toMatchObject({ state: "completed", delegatedWork: { outcome: "failed", failed: [child.id] } });
+}), 45_000);
+
+it("clears a failed hand-off from the job once a rework of it succeeds", () => withRooms(async f => {
+  const work = f.plan[f.sender.id].steps[0].arguments;
+  f.plan[f.sender.id] = { turns: [
+    { steps: [{ arguments: work }], reply: "Assigned" },
+    { steps: [{ arguments: { ...work, rework: true } }], reply: "Sent it back" },
+    { reply: "Reviewed downstream outcome" },
+  ] };
+  f.plan[f.target.id] = { turns: [{ failWith: "Scripted first failure" }, { reply: "Built CSV" }] };
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  expect(f.handoffs().map((node: any) => node.status)).toEqual(["failed", "completed"]);
+  const job = await f.api(`/api/threads/${f.source.activeTaskId}/job?since=1`, undefined, "GET");
+  expect(job).toMatchObject({ state: "completed", reason: "Director finished", delegatedWork: { outcome: "satisfied", failed: [] } });
 }), 45_000);
 
 it("receipts a retried duplicate of a failed hand-off as failed, not queued behind a resume that never comes", () => withRoomsOnOwnServer(async f => {

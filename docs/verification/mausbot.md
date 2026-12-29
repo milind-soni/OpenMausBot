@@ -9,7 +9,7 @@ its menu's **Hide from sidebar** also turns off.
 ## Automated checks
 
 ```sh
-pnpm exec vitest run server/default-bot.test.ts server/default-bot.e2e.test.ts \
+pnpm exec vitest run server/default-bot.test.ts server/default-bot.e2e.test.ts server/helper-words.test.ts \
   server/team-setup-requests.test.ts src/lib/default-bot.test.ts src/components/MausBotWelcome.test.ts \
   src/lib/mausbot-landing.test.ts
 ```
@@ -23,6 +23,10 @@ pnpm exec vitest run server/default-bot.test.ts server/default-bot.e2e.test.ts \
 - `server/default-bot.e2e.test.ts`: on a real fixture server, `DELETE
   /api/bots/:id` answers 409, the switch hides and shows it, and a MausBot that
   is not the Chief creates a bot with `create_bot`.
+- `server/helper-words.test.ts`: a `welcome.json` puts the operator's words on
+  the intro and its follow-up, by language, until someone opens the chat, and
+  never on a conversation that has started; a broken file is named in the log
+  and MausBot keeps its own words.
 - `server/mausbot-notifications.test.ts`, `server/drivers/agents-mausbot-tools.test.ts`
   and the second case of `server/default-bot.e2e.test.ts`: MausBot alone gets
   `list_unread_notifications` and `mark_notifications_read`, listed last.

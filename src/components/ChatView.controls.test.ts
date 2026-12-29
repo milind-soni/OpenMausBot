@@ -53,7 +53,6 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: (props: ComponentProps<typeof Mod
 
 const { ChatView, ErrorRow, FailedTurnRow } = await import("./ChatView");
 const { claudeUpdateTarget } = await import("@/lib/failed-turn");
-const { NewConversationInstead } = await import("./NewConversationInstead");
 const { activityPreview } = await import("@/lib/failed-turn");
 afterAll(() => vi.unstubAllGlobals());
 
@@ -322,8 +321,8 @@ describe("header name", () => {
     expect(markup()).not.toContain("data-chat-welcome");
     fixture.advanced = false;
     try {
-      expect(markup()).toContain(">I can help you do anything.</h2>");
-      expect(markup()).toContain("Just say what you need. Pepper sets itself up for the job.");
+      expect(markup()).toContain(">What would you like to do?</h2>");
+      expect(markup()).toContain("Type a request or drop files here for Pepper. Review before you send.");
       expect(markup().match(/<button[^>]*data-starter=/g)).toHaveLength(4);
     } finally {
       fixture.advanced = true;
@@ -802,17 +801,6 @@ describe("screen reader announcements", () => {
 });
 
 describe("a guest's composer on a Cloud home", () => {
-  it("offers a new conversation in one click, with no dialog", () => {
-    const onNew = vi.fn();
-    const markup = renderToStaticMarkup(createElement(NewConversationInstead, { onNew }));
-    expect(markup).toContain("You can only write in conversations you started on this Cloud.");
-    expect(markup).toContain(">New conversation<");
-    expect(markup).not.toContain("<textarea");
-    const tree = NewConversationInstead({ onNew }) as { props: { children: Array<{ type: string; props: { onClick?: () => void } }> } };
-    tree.props.children.find((child) => child.type === "button")!.props.onClick!();
-    expect(onNew).toHaveBeenCalledOnce();
-  });
-
   it("takes the composer's place only where the device may not write", () => {
     fixture.canWrite = false;
     const refused = renderToStaticMarkup(createElement(ChatView, { bot }));

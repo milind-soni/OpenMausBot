@@ -465,6 +465,8 @@ export interface SkillReviewDeps {
   busy: (botId: string) => boolean;
   claim?: (botId: string, threadId: string) => boolean;
   transcript: (botId: string, threadId: string) => { messages: readonly ReviewMessage[]; room: boolean } | null;
+  /** A room fewer people can see than this bot must not feed its skills: the room's words would reach everyone who sees the bot. */
+  roomFeeds?: (botId: string, threadId: string) => boolean;
   skills: (botId: string) => ReviewSkill[];
   currentSha: (botId: string, name: string) => string | null;
   apply: (botId: string, threadId: string, change: ReviewChange) => { ok: true } | { ok: false; error: string };
@@ -694,6 +696,11 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       counters.delete(key(botId, threadId));
       save();
       return { state: "skipped", applied: [], note: "the conversation is gone" };
+    }
+    if (conversation.room && deps.roomFeeds && !deps.roomFeeds(botId, threadId)) {
+      settleCounter(botId, threadId, covered);
+      log(`${botId}: skipped a review of a room fewer people can see than the bot`);
+      return { state: "skipped", applied: [], note: "the room is narrower than the bot's audience" };
     }
     const engine = deps.engine(botId, threadId);
     if (!engine) return failed(botId, threadId, "this bot's engine cannot run a background review", covered);

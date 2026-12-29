@@ -55,7 +55,9 @@ Create a second Vercel project beside the existing `openmausbot.com` project:
 2. Set **Root Directory** to `apps/docs`.
 3. Keep the detected **Next.js** framework settings.
 4. Set the production branch to `main` and deploy.
-5. Add `docs.openmausbot.com` under **Settings → Domains**.
+5. Add `docs.mausbot.com` and `docs.openmausbot.com` under **Settings → Domains**.
+   The first is the main address (`siteUrl` in `lib/shared.ts`). Keep the second:
+   the app and older links open it.
 
 For an immediate changelog refresh after each desktop release, create a Vercel
 Deploy Hook for the production branch and save it in the GitHub repository as
