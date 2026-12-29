@@ -1,10 +1,11 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { arrivingDir, place, staged, thereFacts } from "./place.ts";
-import { CODE_LIMITS, readProject } from "./project.ts";
+import { CODE_LIMITS, readProject, secretInHistory } from "./project.ts";
 import { envPath } from "./rules.ts";
 import { BOT, carry, commit, digest, put, repository, run, state, stays, temporary } from "./testing.ts";
 
@@ -218,10 +219,11 @@ describe("files Git would write another way than they are", () => {
 describe("what stays behind", () => {
   it("knows an environment file by its name, whatever was added to it", () => {
     const held = [".env", ".ENV", ".env.local", ".env.production", ".env copy", ".env copy 2", "Copy of .env", ".env~", ".env1", ".env2", ".env (1)", ".env,bak", ".env-old", ".env_file", "#.env#", ".envrc", ".envrc.local", ".envs/.production/.postgres",
-      "prod.env", "prod.env.bak", "local.env~", "backup.env.old", "app.env.yaml", ".env.js", ".flaskenv", ".flaskenv.bak", ".dev.vars", ".dev.vars.production", ".env.example.local", "a/.env/b.txt"];
+      "prod.env", "prod.env.bak", "local.env~", "backup.env.old", "app.env.yaml", "app.env.json", "test.env.sh", ".env.js", ".env.py", ".env.sql", ".env-utils.ts", ".flaskenv", ".flaskenv.bak", ".dev.vars", ".dev.vars.production", ".env.example.local", "a/.env/b.txt"];
     // A template is made to be shared, and says nothing but the names.
     const free = [".env.example", ".env.local.example", ".env.production.sample", ".env-template", ".env.dist", "example.env", ".dev.vars.example", ".envrc.example", "environment.ts", "env.d.ts", "vite-env.d.ts", "vite.env.d.ts",
-      "app.env.ts", "config/prod.env.js", "jest.env.test.mjs", ".environment", ".envoy.yaml", "env", "env/index.ts", "src/environment/a.ts", "envelope.txt", "a.envelope", "dev.vars.ts", "README.md"];
+      "app.env.ts", "config/prod.env.js", "jest.env.test.mjs", ".environment", ".envoy.yaml", "env", "env/index.ts", "src/environment/a.ts", "envelope.txt", "a.envelope", "dev.vars.ts", "README.md",
+      "App.Env.ex", "x.env.exs", "Lib.Env.hs", "x.env.c", "x.env.cpp", "x.env.h", "x.env.lua", "x.env.sql", "x.env.dart", "x.env.nix", "foo.env-utils.ts", "x.env_vars.py", "foo.envs.go"];
     expect(held.filter((path) => !envPath(path))).toEqual([]);
     expect(free.filter((path) => envPath(path))).toEqual([]);
   });
@@ -298,7 +300,36 @@ describe("what stays behind", () => {
     await expect(readProject({ folder: src, scratch: join(at.root, "read"), there, home: dataDir })).rejects.toMatchObject({ why: "names" });
     await expect(readProject({ folder: src, scratch: join(at.root, "read2"), there: { ...there, ignoresCase: false, pathRoom: 8 }, home: dataDir })).rejects.toMatchObject({ why: "names" });
     await expect(readProject({ folder: src, scratch: join(at.root, "read3"), there: { ...there, git: "missing" }, home: dataDir })).rejects.toMatchObject({ why: "gitThere" });
-    await expect(readProject({ folder: src, scratch: join(at.root, "read4"), there: { ...there, tip: "a".repeat(40), branch: "main", ignoresCase: false }, home: dataDir })).rejects.toMatchObject({ why: "ahead" });
+  });
+
+  it("stays when its last checkout there has commits it lacks, and only when that was a checkout of the same project", async () => {
+    const cwd = (await carry({ from: src, dataDir })).folder;
+    expect(await stays({ from: src, dataDir, cwd }), "nothing was done there").toBe("went");
+    put(cwd, "a.txt", "done there\n");
+    commit(cwd, "there");
+    expect((await thereFacts(dataDir, BOT, cwd)).roots).toEqual([run(src, "rev-list", "--max-parents=0", "HEAD").trim()]);
+    expect(await stays({ from: src, dataDir, cwd })).toBe("ahead");
+    const other = at.folder("other");
+    run(other, "init", "-q", "-b", "main"); put(other, "b.txt", "another beginning\n"); commit(other);
+    expect(await stays({ from: other, dataDir, cwd }), "another project on a branch of the same name").toBe("went");
+    // Cut short at both ends, both begin with the same commit all the same.
+    commit((put(src, "a.txt", "two\n"), src), "second");
+    const cut = join(at.root, "cut");
+    run(at.root, "clone", "-q", "--depth", "1", `file://${src.replaceAll("\\", "/")}`, cut);
+    const again = (await carry({ from: cut, dataDir })).folder;
+    put(again, "a.txt", "done there\n"); commit(again, "there");
+    expect(await stays({ from: cut, dataDir, cwd: again })).toBe("ahead");
+  });
+
+  it("looks for an environment file in the older commits, and says when there are too many to tell", async () => {
+    const read = async (name: string) => readProject({ folder: src, scratch: join(at.root, name), there: await thereFacts(dataDir, BOT, undefined), home: dataDir });
+    expect(await secretInHistory(await read("none"))).toBeNull();
+    put(src, "config/.env.example", "KEY="); put(src, "app.env.ts", "x"); commit(src, "no secret");
+    expect(await secretInHistory(await read("template"))).toBeNull();
+    put(src, "config/.env.local", "KEY=1"); commit(src, "by mistake");
+    rmSync(join(src, "config", ".env.local")); commit(src, "taken out");
+    expect(await secretInHistory(await read("one"))).toBe("config/.env.local");
+    expect(await secretInHistory(await read("late"), 0)).toBeUndefined();
   });
 
   it.skipIf(WINDOWS)("refuses links that leave the project, and Git data that is really elsewhere", async () => {
@@ -470,6 +501,34 @@ describe("coming back to a folder the bot worked in here", () => {
     expect(readFileSync(join(src, "a.txt"), "utf8")).toBe("mine since\n");
     expect(readFileSync(join(src, "gone.txt"), "utf8")).toBe("gone\n");
     expect(state(back!.folder)).toEqual(state(from));
+  });
+
+  const lock = () => join(src, ".git", "index.lock");
+  it("goes on past the lock an app stopped half-way left on its index, once the Git it had started is over", async () => {
+    const { from } = await every();
+    // One that is still running for a moment, as a stopped app's Git can be.
+    const child = spawn(process.execPath, ["-e", "process.stdin.on('data', () => process.exit())"], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    let over = false;
+    const ended = new Promise<void>((resolve) => { child.once("exit", () => { over = true; resolve(); }); });
+    const placing = stopped(from, "some files", () => {
+      writeFileSync(lock(), "openmausbot move stopped\n");
+      put(join(arrivingDir(dataDir, BOT, "stopped"), "compare"), "pid", String(child.pid));
+      child.stdin!.end("go");
+    });
+    expect(await placing).toEqual({ how: "forward", folder: src });
+    expect(over).toBe(true);
+    await ended;
+    expect(existsSync(lock())).toBe(false);
+    expect(readdirSync(join(src, ".git")).filter((name) => name.startsWith("index"))).toEqual(["index"]);
+    expect(state(src)).toEqual(state(from));
+  });
+
+  it.each([["someone's own", ""], ["another move's", "openmausbot move another\n"]])("leaves a lock on its index that is %s, and changes nothing", async (_name, body) => {
+    const from = await away((folder) => { put(folder, "a.txt", "from away\n"); commit(folder, "away"); }), was = files(src);
+    writeFileSync(lock(), body);
+    expect(await carry({ from, dataDir, back: src })).toMatchObject({ how: "own", left: src });
+    expect(readFileSync(lock(), "utf8")).toBe(body);
+    expect(files(src)).toEqual(was);
   });
 
   it("leaves it alone when another bot works in it by now", async () => {

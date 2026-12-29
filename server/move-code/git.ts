@@ -33,6 +33,8 @@ export interface GitCall {
   allow?: readonly number[];
   /** Writes stdout there instead of answering it, up to `max` bytes. */
   into?: { file: string; max: number };
+  /** Told the process it runs as. */
+  started?(pid: number): void;
 }
 export interface GitAnswer { exit: number; out: Buffer; size: number; sha256: string }
 
@@ -40,7 +42,7 @@ const MAX_ANSWER = 256 * 1024 * 1024;
 
 export class TooMuch extends Error {}
 
-export function git(where: GitWhere, args: readonly string[], { input, allow = [], into }: GitCall = {}): Promise<GitAnswer> {
+export function git(where: GitWhere, args: readonly string[], { input, allow = [], into, started }: GitCall = {}): Promise<GitAnswer> {
   return new Promise((resolve, reject) => {
     const left = where.until - Date.now();
     if (left <= 0) return reject(new GitFailed("git did not answer in time"));
@@ -48,6 +50,7 @@ export function git(where: GitWhere, args: readonly string[], { input, allow = [
       cwd: where.cwd, stdio: ["pipe", "pipe", "pipe"], ...OWN_GROUP,
       env: { ...gitEnvironment(where.cwd), ...(where.gitDir ? { GIT_DIR: where.gitDir } : {}), ...(where.workTree ? { GIT_WORK_TREE: where.workTree } : {}), ...where.env },
     });
+    if (child.pid) started?.(child.pid);
     const hash = createHash("sha256"), chunks: Buffer[] = [], file = into ? createWriteStream(into.file, { mode: 0o600 }) : null;
     let size = 0, said = "", failed: Error | null = null;
     const fail = (error: Error) => { failed ??= error; stopGroup(child, 0); };

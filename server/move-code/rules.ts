@@ -22,8 +22,9 @@ export class CodeStays extends Error {
 const ENV = /\.envs?(?![a-z])|\.envrc(?![a-z])|^\.(?:flaskenv|dev\.vars)(?![a-z])/iu;
 /** A template is made to be shared, and holds names without their values. */
 const EXAMPLE = /(?:^|[._-])(?:example|sample|template|dist)$|^(?:example|sample|template)\.env$/iu;
-/** Source code that is about an environment: `prod.env.js`, `vite.env.d.ts`. One with no name before it is held back. */
-const SOURCE = /^[^.].*\.env\.(?:[\w-]+\.)*(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|swift|vue|svelte|md|mdx|html|css|snap)$/iu;
+/** Source code that is about an environment: `prod.env.js`, `vite.env.d.ts`, `app.env-utils.ts`. One with no name before it
+ * is held back, and so is a shell script or a settings file, which may be the environment itself. */
+const SOURCE = /^[^.].*\.envs?(?:[_-][\w-]+)?\.(?:[\w-]+\.)*(?:[cm]?[jt]sx?|py|rb|go|rs|java|kts?|php|cs|swift|vue|svelte|md|mdx|html|css|snap|exs?|erl|hs|elm|clj|scala|dart|lua|jl|nix|sql|c|cc|cpp|cxx|h|hh|hpp|mm?|zig)$/iu;
 
 /** An environment file, a copy of one, or a folder named like one: `.env`, `.env.local`, `.env copy`, `prod.env.bak`,
  * `.envrc`. */

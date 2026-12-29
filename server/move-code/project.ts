@@ -44,8 +44,8 @@ export const thereSchema = z.object({
   git: z.enum(["ok", "missing", "old"]), ignoresCase: z.boolean(),
   /** How long a file's path inside the project can be there. */
   pathRoom: z.number().int(), freeBytes: z.number().nullable(),
-  /** The commit the bot's last checkout there is at. */
-  tip: oid.nullable(), branch: z.string().max(200).nullable(),
+  /** The commit the bot's last checkout there is at, and the commits its history begins with. */
+  tip: oid.nullable(), branch: z.string().max(200).nullable(), roots: z.array(oid).max(20),
 });
 export type There = z.infer<typeof thereSchema>;
 
@@ -123,7 +123,7 @@ function personFile(settings: Map<string, string[]>, key: string, name: string):
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", name);
 }
 
-const copyIfThere = async (from: string, to: string) => {
+export const copyIfThere = async (from: string, to: string) => {
   const info = await lstat(from).catch(() => null);
   if (!info?.isFile()) return;
   await copyFile(from, to);
@@ -279,7 +279,11 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
     await assertTree(where, [...await listTree(where, index), ...files], there);
     if (unpacked > limits.unpacked) throw new CodeStays("tooMuch", sizes(unpacked, limits.unpacked));
     if (there.freeBytes !== null && there.freeBytes < unpacked * 2) throw new CodeStays("noRoom");
-    if (there.tip && there.branch === branch && (await git(where, ["cat-file", "-e", `${there.tip}^{commit}`], { allow: [1, 128] })).exit !== 0) throw new CodeStays("ahead", { branch: branch ?? "" });
+    if (there.tip && there.branch === branch && there.roots.length) {
+      // Commits this side lacks count only in the same project: one that begins with a commit this one has.
+      const [at, ...roots] = text(await git(where, ["cat-file", "--batch-check"], { input: [there.tip, ...there.roots].map((id) => `${id}\n`).join("") })).split("\n").map((line) => !line.endsWith(" missing"));
+      if (!at && roots.some(Boolean)) throw new CodeStays("ahead", { branch: branch ?? "" });
+    }
   }
 
   const remotes = remotesIn(settings), tracked: Manifest["tracked"] = [];
@@ -298,11 +302,17 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
     files: files.length, bytes: unpacked } };
 }
 
-/** An environment file in the older commits that go along, which leaves with them; null when there is none. */
-export async function secretInHistory({ manifest, where }: Project): Promise<string | null> {
-  const named = await git(where, ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=AMT", "--diff-merges=first-parent", manifest.tip, "--", ":(top,icase)*.env*", ":(top,icase)*.flaskenv*", ":(top,icase)*.dev.vars*"]);
-  // As text, whatever it was written in: these names go nowhere.
-  return named.out.toString("utf8").split("\0").find((path) => path && envPath(path)) ?? null;
+const HISTORY_MS = 5_000;
+
+/** An environment file in the older commits that go along, which leaves with them; null when there is none, and undefined
+ * when there are too many commits to tell in this time. */
+export async function secretInHistory({ manifest, where }: Project, limitMs = HISTORY_MS): Promise<string | null | undefined> {
+  try {
+    // Every name it ever added: asking Git for the few that matter takes it several times as long.
+    const named = await git({ ...where, until: Math.min(where.until, Date.now() + limitMs) }, ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=AT", "--diff-merges=first-parent", manifest.tip]);
+    // As text, whatever it was written in: these names go nowhere.
+    return named.out.toString("utf8").split("\0").find((path) => path && envPath(path)) ?? null;
+  } catch { return undefined; }
 }
 
 export const sizes = (size: number, limit: number) => ({ size: `${Math.max(1, Math.round(size / MB))} MB`, limit: `${Math.round(limit / MB)} MB` });

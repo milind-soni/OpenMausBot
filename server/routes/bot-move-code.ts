@@ -3,7 +3,7 @@
 //
 //   GET    there   what this place is, for a project that would come here
 //   POST   look    whether the bot's project can go there, and if not why; `history`: an environment file in its older
-//                  commits, which go along
+//                  commits, which go along; `unchecked`: there are too many to tell
 //   POST   pack    packs it, and says what the pack is; asked while the bot is held
 //   GET    part    a part of that pack
 //   POST   part    a part of a pack arriving here
@@ -104,7 +104,7 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     const scratch = readingDir(bot.id, `look-${ask}`);
     try {
       const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project);
-      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...(history ? { history } : {}) } };
+      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...(history === undefined ? { unchecked: true } : history ? { history } : {}) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
 

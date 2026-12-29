@@ -124,7 +124,7 @@ it("says why code stays, and a pack that arrived damaged is asked for again", as
 
 it("waits a while and then says it is working, and the same ask gets the one answer", async () => {
   const from = await place("laptop", "computer", { cwd: src }, { answerMs: 0 });
-  const ask = { v: 1, ask: "slow", there: { git: "ok", ignoresCase: false, pathRoom: 3900, freeBytes: null, tip: null, branch: null } };
+  const ask = { v: 1, ask: "slow", there: { git: "ok", ignoresCase: false, pathRoom: 3900, freeBytes: null, tip: null, branch: null, roots: [] } };
   expect((await from.call("POST", `${ROUTE}/look`, ask)).status).toBe(202);
   await expect.poll(async () => (await from.call("POST", `${ROUTE}/look`, ask)).status, { timeout: 30_000, interval: 50 }).toBe(200);
   expect((await from.call("POST", `${ROUTE}/look`, ask)).body).toMatchObject({ goes: true, name: "app", branch: "main" });
