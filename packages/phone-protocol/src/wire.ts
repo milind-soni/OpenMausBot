@@ -55,7 +55,7 @@ export function isEffortLevel(value: unknown): value is EffortLevel {
   return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
 }
 
-/** instanceId is the routing key. */
+/** An engine and one of its models. `instanceId` is the routing key. */
 export interface RanOn { instanceId: string; model: string }
 export interface ModelSelection extends RanOn {
   /** Optional: no effort means no flag, and the CLI keeps its own default. */
@@ -63,6 +63,7 @@ export interface ModelSelection extends RanOn {
   /** Explicit model-specific variant. Omitted leaves the native session alone. */
   variant?: string;
 }
+
 /** Which cloud computer backs computer: "cloud"; absent means Boat. */
 export type CloudBackend = "box" | "vps";
 
@@ -502,7 +503,9 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   goalRun?: GroupGoalRunCardData;
   /** call rows (kind "call"): the finished Live call this row records. */
   call?: LiveCallRecord;
+  /** A bot's reply in its own thread: what the finished turn ran on. Absent on a quick reply (`quickModel`). */
   ranOn?: RanOn;
+  /** On a reply whose model is not the previous reply's: both of them. The change starts at the message this reply answers. */
   modelSwitch?: { from: RanOn; to: RanOn };
   /** activity messages: tool name + outcome. */
   tool?: WireTool & {
