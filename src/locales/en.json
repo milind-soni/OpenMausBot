@@ -3791,6 +3791,8 @@
   "chat.jumpToLatest": "Jump to latest",
   "chat.jumpToLatestAria": "Jump to latest messages",
   "chat.newMessages": "New",
+  "chat.modelSwitch": "Context handoff",
+  "chat.modelSwitchAria": "Context handoff: {from} → {to}",
   "chat.newMessagesAria": "New messages",
   "chat.verify.title": "This run",
   "chat.verify.aria": "This run",
