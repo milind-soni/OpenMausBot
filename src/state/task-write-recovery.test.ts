@@ -1,6 +1,7 @@
 import { createElement, type Dispatch } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { queueMcpClick } from "@/lib/mcp-switch-queue";
 import { initialState, MESSAGE_PAGE_SIZE, StoreProvider, useStore, type Action, type BotAnnouncement } from "./store";
 
 const SNAPSHOT = `/api/bots/bot?messages=${MESSAGE_PAGE_SIZE}`;
@@ -35,6 +36,41 @@ function mount(request: typeof fetch) {
   };
 }
 afterEach(() => { initialState.bots = []; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("a message after a click on a server switch", () => {
+  const sending = () => {
+    initialState.bots = [{ ...bot, messages: [] }];
+    const requests = vi.fn<typeof fetch>(async () => response({}));
+    return { controls: mount(requests), sent: () => requests.mock.calls.some(([path]) => path === "/api/bots/bot/messages") };
+  };
+
+  it.each(["saved", "refused"])("waits until the click is %s", async (end) => {
+    const { controls, sent } = sending();
+    const answered = deferred();
+    const click = queueMcpClick({ botId: "bot", action: { name: "vinted", on: true } }, async () => {
+      await answered.promise;
+      if (end === "refused") throw new Error("A bot is working right now.");
+    }).catch(() => {});
+    controls.send();
+    await flush();
+    expect(sent()).toBe(false);
+    answered.resolve(response({}));
+    await click;
+    await flush();
+    expect(sent()).toBe(true);
+  });
+
+  it("does not wait for another bot's click", async () => {
+    const { controls, sent } = sending();
+    const answered = deferred();
+    const click = queueMcpClick({ botId: "other", action: { name: "vinted", on: true } }, async () => { await answered.promise; });
+    controls.send();
+    await flush();
+    expect(sent()).toBe(true);
+    answered.resolve(response({}));
+    await click;
+  });
+});
 
 describe("thread setting save recovery", () => {
   it("does not let a successful queued folder move mask a failed approval save", async () => {

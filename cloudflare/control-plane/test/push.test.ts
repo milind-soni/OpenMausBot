@@ -105,8 +105,9 @@ async function pushEnv(privateKeyPem: string, extra: Record<string, string> = {}
   } as unknown as Env;
 }
 
-async function call(worker: TestWorker, testEnv: Env, path: string, options: { body?: unknown; token?: string; method?: string; preview?: string } = {}) {
+async function call(worker: TestWorker, testEnv: Env, path: string, options: { body?: unknown; token?: string; method?: string; directReply?: boolean; preview?: string } = {}) {
   const headers = new Headers();
+  if (options.directReply) headers.set("x-omb-direct-reply", "1");
   if (options.preview) headers.set("x-omb-reply-preview", options.preview);
   if (options.token) headers.set("authorization", `Bearer ${options.token}`);
   if (options.body !== undefined) headers.set("content-type", "application/json");
@@ -414,6 +415,9 @@ it("only invites a paired phone to fetch an identified completed reply", () => {
     notification: { kind: "done", botId: "bot", botName: "Scout", title: "Scout finished", threadId: "thread" } };
   const payload = apnsPayload(request, preview);
   expect(payload).toMatchObject({ preview, aps: { "mutable-content": 1, alert: { title: "Scout finished" } } });
+  expect(payload).not.toHaveProperty("directReply");
+  expect(apnsPayload(request, undefined, true)).not.toHaveProperty("directReply");
+  expect(apnsPayload({ ...request, notification: { ...request.notification, roomId: "room" } }, preview, true)).not.toHaveProperty("directReply");
   expect(payload.aps.alert).not.toHaveProperty("body");
   expect(apnsPayload(request)).not.toHaveProperty("preview");
   expect(apnsPayload(request, "private text")).not.toHaveProperty("preview");
@@ -434,10 +438,10 @@ it("preserves the live stream identifier when forwarding a reply preview", async
   const preview = "499ef901-cdb0-432a-b032-8db07899d321";
   const collapseId = "openmaus.th_1.10";
   const response = await call(worker, testEnv, "/v1/installations/self/push/send", {
-    token: credential, preview,
-    body: { v: 1, token: TOKEN_A, pairing: "pair-tag-1", collapseId, notification: { ...notification, kind: "done", title: "Scout finished" } },
+    token: credential, preview, directReply: true,
+    body: { v: 1, token: TOKEN_A, pairing: "pair-tag-1", collapseId, notification: { botId: "bot_1", botName: "Scout", threadId: "th_1", kind: "done", title: "Scout finished" } },
   });
   expect(response.status).toBe(202);
   expect(apns.calls[0]!.headers["apns-collapse-id"]).toBe(collapseId);
-  expect(apns.calls[0]!.body).toMatchObject({ preview, aps: { "mutable-content": 1 } });
+  expect(apns.calls[0]!.body).toMatchObject({ directReply: true, preview, aps: { "mutable-content": 1 } });
 });

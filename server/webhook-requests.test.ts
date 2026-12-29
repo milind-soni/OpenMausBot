@@ -31,9 +31,12 @@ function harness() {
   const dir = mkdtempSync(join(tmpdir(), "omb-webhook-requests-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-17T10:00:00Z");
+  /** On a team, whom the bot was taken from. */
+  const lost = new Set<string>();
   const queued: Array<{ webhookId: string; prompt: string }> = [];
-  const webhooks = new WebhookManager({
+  const webhooks: WebhookManager = new WebhookManager({
     file: join(dir, "webhooks.json"),
+    barred: (id) => lost.has(webhooks.work(id)?.maker ?? ""),
     now: () => now,
     botState: (botId) => (botId === "gone" ? "missing" : "ready"),
     enqueue: (input) => {
@@ -44,7 +47,7 @@ function harness() {
   const store = new MemoryStore();
   const service = new WebhookRequestService({ store, webhooks, botName: (botId) => (botId === "bot-b" ? "Sales" : "Support"), now: () => now });
   const tick = () => { now += 1_000; };
-  return { dir, webhooks, store, service, queued, tick };
+  return { dir, webhooks, store, service, queued, tick, lost };
 }
 
 const create = { action: "create", webhook: { name: "Interested replies", instructions: "Draft a follow-up for the lead in the payload." } };
@@ -158,6 +161,45 @@ describe("WebhookRequestService", () => {
     // Each undo is once, and the receipt says so.
     expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId: deleted.requestId })).toEqual({ claimed: true, state: "already_undone" });
     expect(store.messagesFor("thread-a").filter((message) => message.card?.undone)).toHaveLength(3);
+  });
+
+  it("is the work of the one person who asked for it or last changed it, and names them on no card", () => {
+    const { service, webhooks, store, tick } = harness();
+    const ask = (operation: unknown, maker?: string | null) => { tick(); return service.submit({ botId: "bot-a", threadId: "thread-a", operation, maker }); };
+    const { resultId: id } = ask(create, "p_eve");
+    const whose = () => webhooks.work(id)?.maker;
+    expect(whose()).toBe("p_eve");
+    for (const action of ["pause", "resume", "run_now"]) ask({ action, webhookId: id }, "p_dan");
+    expect(whose(), "turning it off and on changes nothing").toBe("p_eve");
+    ask({ action: "update", webhookId: id, changes: { name: "Replies" } }, null);
+    expect(whose(), "several people asked: nobody's, as a routine is").toBeNull();
+    const { requestId } = ask({ action: "update", webhookId: id, changes: { name: "Every reply" } }, "p_dan");
+    expect(whose()).toBe("p_dan");
+    expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId })).toMatchObject({ state: "undone" });
+    expect(whose(), "an Undo leaves it with whoever changed it").toBe("p_dan");
+    expect(JSON.stringify(store.messagesFor("thread-a"))).not.toMatch(/p_eve|p_dan/);
+    const alone = ask({ ...create, webhook: { ...create.webhook, name: "Of several" } }, null);
+    expect(webhooks.work(alone.resultId)?.maker).toBeNull();
+  });
+
+  it("makes it nobody's when only turned on again after its maker lost the bot, by asking or by an Undo", () => {
+    const { service, webhooks, tick, lost } = harness();
+    const ask = (operation: unknown, maker?: string | null) => { tick(); return service.submit({ botId: "bot-a", threadId: "thread-a", operation, maker }); };
+    const [resumed, undone, removed] = ["Resumed", "Undone", "Removed"].map((name) => ask({ ...create, webhook: { ...create.webhook, name } }, "p_eve").resultId) as [string, string, string];
+    const pause = ask({ action: "pause", webhookId: undone }, "p_eve"), deletion = ask({ action: "delete", webhookId: removed }, "p_eve");
+    lost.add("p_eve");
+    webhooks.endBarred();
+    const state = (id: string) => [webhooks.list().find((hook) => hook.id === id)?.enabled, webhooks.work(id)?.maker];
+    expect(state(resumed)).toEqual([false, "p_eve"]);
+    expect(() => ask({ action: "run_now", webhookId: resumed }, "p_dan")).toThrow("This webhook is paused");
+    ask({ action: "resume", webhookId: resumed }, "p_dan");
+    expect(state(resumed)).toEqual([true, null]);
+    expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId: pause.requestId })).toMatchObject({ state: "undone" });
+    expect(state(undone)).toEqual([true, null]);
+    expect(service.undo({ botId: "bot-a", threadId: "thread-a", requestId: deletion.requestId })).toMatchObject({ state: "undone" });
+    expect(state(removed), "back as it was, so it is off").toEqual([false, "p_eve"]);
+    webhooks.endBarred();
+    expect([state(resumed), state(undone)]).toEqual([[true, null], [true, null]]);
   });
 
   it("undoes a create by deleting the webhook, and refuses once it changed since or from another conversation", () => {

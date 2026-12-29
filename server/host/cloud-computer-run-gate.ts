@@ -8,6 +8,7 @@
 // run used the computer is woken for. Which routines those are is remembered across restarts where `remember` is given.
 import { RUN_COMPUTER_LINES, runWakeLimitedLine, type CloudComputerRecoveryState } from "../../shared/cloud-computer-recovery.ts";
 import { cloudLimitFromBody, cloudLimitSentence } from "../../shared/place-view.ts";
+import { READY } from "../boat-constants.ts";
 import type { BoatAnswer } from "../boat-ready.ts";
 import type { RecoveryVerdict } from "../boat-recovery.ts";
 import type { WakeResult } from "./cloud-computer-lifecycle.ts";
@@ -31,6 +32,11 @@ export interface RunComputerGateDeps<R extends RunLike = RunLike> {
   find(owner: string): Promise<Machine | null>;
   /** Wakes the owner's sleeping computer, never creates one, or says why it did not wake (cloud-computer-lifecycle.ts). */
   wake(owner: string, machine: Machine, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
+  /** It was found up: its waits that did not wake it are over (cloud-computer-lifecycle.ts). */
+  up?(boxId: string): void;
+  /** Replaces a computer that keeps not waking, within every guard (boat-wake-heal.ts), unless `signal` aborted before it
+   * began; `next`: look the owner's computer up again. Absent, none is replaced. */
+  replaceIfStuck?(owner: string, boxId: string, signal?: AbortSignal): Promise<{ next: boolean; why: string }>;
   awaitAnswer(boxId: string, opts: { woke: boolean; deadline: number; signal?: AbortSignal }): Promise<BoatAnswer>;
   /** Why the recovery left the owner's silent computer as it is, when it decided that at or after `since`. */
   verdict(owner: string, since: number): RecoveryVerdict | null;
@@ -97,14 +103,38 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
     if (typeof found === "string") return { line: found, detail: "the provider did not answer the computer's lookup, on a try after one that did not wake" };
     let machine = found;
     if (!machine || signal?.aborted) return null;
+    if (READY.has(machine.state)) deps.up?.(machine.id);
     let woke = false;
+    // The computer as it is now, after a replacement: null when there is none (the run's turn makes one).
+    const lookAgain = async (why: string) => {
+      deps.log(`routine ${routineId}: its cloud computer (${owner}) keeps not waking: ${why}`);
+      return deps.find(owner).catch(() => null);
+    };
+    if (SLEEPING.has(machine.state)) {
+      // One that already keeps not waking is replaced before it is woken again.
+      const before = await deps.replaceIfStuck?.(owner, machine.id, signal).catch((error: unknown) => ({ next: false, why: String(error) }));
+      if (before?.next) {
+        const current = await lookAgain(before.why);
+        if (!current || signal?.aborted) return null;
+        woke = current.id !== machine.id;
+        machine = current;
+      }
+    }
     if (SLEEPING.has(machine.state)) {
       const woken = await deps.wake(owner, machine, WAKE_BUDGET_MS, signal);
+      if (signal?.aborted) return null;
       if (!woken.ok) {
-        const said = wakeLine(woken);
-        return said === null ? null : { line: said, detail: woken.detail };
-      }
-      machine = woken.machine;
+        // The wait just recorded may be the one that meets the rule.
+        const after = woken.verdict.reason === "gone" ? null : await deps.replaceIfStuck?.(owner, machine.id, signal).catch((error: unknown) => ({ next: false, why: String(error) }));
+        if (!after?.next) {
+          const said = wakeLine(woken);
+          return said === null ? null : { line: said, detail: after ? `${woken.detail}; ${after.why}` : woken.detail };
+        }
+        const current = await lookAgain(after.why);
+        if (!current || signal?.aborted) return null;
+        if (SLEEPING.has(current.state)) return { line: RUN_COMPUTER_LINES.noWake, detail: `${woken.detail}; ${after.why}; the new computer is not up yet` };
+        machine = current;
+      } else machine = woken.machine;
       woke = true;
     }
     const deadline = now() + RUN_COMPUTER_WAIT_MS;

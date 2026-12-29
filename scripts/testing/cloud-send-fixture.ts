@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLoginHandoffClient, type ConnectionAsk } from "../../electron/cloud-logins.mjs";
 import { createCloudSend, type CloudCopyState, type CloudCopyView, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
@@ -18,6 +18,7 @@ import { installOneHome } from "../../electron/one-home-main.mjs";
 import type { OneHomeView } from "../../electron/one-home.mjs";
 import { cloudPairingSignature, cloudRequestSignature } from "../../server/cloud-home.ts";
 import type { TeamMember } from "../../server/cloud-team.ts";
+import { standaloneEnginesRoot } from "../../server/engine-roots.ts";
 import { hostTimeout } from "../../server/testing/host-timeout.ts";
 import { bitwardenCliPath } from "../../server/host/bitwarden-cli.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
@@ -26,6 +27,8 @@ import { freePortBlock } from "../../server/testing/ports.ts";
 import type { OwnServer } from "./own-home-fixture.ts";
 
 const SERVER_DIR = fileURLToPath(new URL("../../server/", import.meta.url));
+/** A home's synthetic Claude CLI, installed where the bot box shows a turn its engines. */
+const fixtureClaude = (home: string) => join(standaloneEnginesRoot(join(home, ".openmausbot")), "fixture-claude.mjs");
 export const CLOUD_HOST = "omb-t-5e6d7c8b9a0f.fly.dev";
 const CLOUD_MACHINE_ID = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
 const EDGE = { host: CLOUD_HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${CLOUD_HOST}` };
@@ -160,8 +163,9 @@ export interface CloudTeamFixture {
   signed(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }>;
   /** A turn's own bearer for the internal routes, as the harness gives a bot's tools. */
   capability(botId: string, threadId: string, kind?: string): Promise<string>;
-  /** The server stopped and started again on the same data (a deploy). */
-  relaunch(env?: NodeJS.ProcessEnv): Promise<void>;
+  /** The server stopped and started again on the same data (a deploy). `whileDown` changes its files in between: one changed
+   * while it runs can be written over as it stops. */
+  relaunch(env?: NodeJS.ProcessEnv, whileDown?: () => void | Promise<void>): Promise<void>;
 }
 
 const TEAM_MACHINE_ID = "0d9e8f7a-6b5c-4d3e-9f8a-7b6c5d4e3f2a";
@@ -266,7 +270,8 @@ async function startCloudSendFixture({ onePasswordToken, cloudOnePasswordToken =
     const dataDir = join(home, ".openmausbot");
     mkdirSync(dataDir, { recursive: true });
     if (bitwarden) installFakeBw(dataDir, bitwarden);
-    const cli = join(home, "fixture-claude.mjs");
+    const cli = fixtureClaude(home);
+    mkdirSync(dirname(cli), { recursive: true });
     const tools = calls ? JSON.stringify(Array.from({ length: calls }, (_, i) => ({ name: "Bash", input: { command: `echo step ${i}` } }))) : "";
     writeFileSync(cli, `#!/usr/bin/env node
 if (process.argv[2] === "auth") { console.log(JSON.stringify(${signedIn ? '{ loggedIn: true, email: "person@example.test" }' : '{ loggedIn: false, authMethod: "none" }'})); process.exit(0); }
@@ -366,7 +371,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     writeFileSync(join(root, "team", ".openmausbot", "config.json"), JSON.stringify({ instances: team.noAi
       ? Object.fromEntries(["claude", "codex", "cursor", "githubCopilot", "openaiCompat", "qwen", "hermes", "pi", "grok"].map((id) => [id, { driver: "not-a-real-driver" }]))
       : { ...Object.fromEntries(["codex", "cursor", "githubCopilot", "openaiCompat", "qwen", "hermes", "pi", "grok"].map((id) => [id, { driver: "not-a-real-driver" }])),
-        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: join(root, "team", "fixture-claude.mjs") }, ...(team.subscriptionClaude ? {} : { environment: { ANTHROPIC_API_KEY: "sk-ant-fixture-team" } }) } } }));
+        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: fixtureClaude(join(root, "team")) }, ...(team.subscriptionClaude ? {} : { environment: { ANTHROPIC_API_KEY: "sk-ant-fixture-team" } }) } } }));
     for (const scope of team.native ?? []) {
       mkdirSync(join(root, "team", "native", "node_modules"), { recursive: true });
       symlinkSync(join(SERVER_DIR, "..", "node_modules", scope), join(root, "team", "native", "node_modules", scope), "junction");
@@ -433,13 +438,14 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         if (minted.status !== 200 && minted.status !== 201) throw new Error(`no test capability: ${minted.status} ${JSON.stringify(answer)}`);
         return answer.token as string;
       },
-      async relaunch(more = {}) {
+      async relaunch(more = {}, whileDown) {
         // Either way it gets as long as the server gives itself to close and flush (graceful-shutdown.ts): cut short on
         // a busy runner, a restart becomes a crash, and the next start drops every member's session.
         if (teamServer.connected) {
           teamServer.send("stop");
           await waitForExit(teamServer, { graceMs: 10_000 });
         } else await waitForExit(teamServer, { signal: "SIGTERM", graceMs: 10_000 });
+        await whileDown?.();
         teamServer = await startTeam(more);
       },
     };

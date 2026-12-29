@@ -66,6 +66,25 @@ describe("redactSecretsInText: names, schemes, JWTs and key blocks of any length
     expect(redactSecretsInText("postgres://admin:hunter2pass@db.example.test/app")).not.toContain("hunter2pass");
   });
 
+  it("masks a URL password only after a scheme with a letter in the 32 characters before ://", () => {
+    for (const scheme of ["a", "HTTPS", "git+ssh", "9a", "-x.1", `a${"1".repeat(31)}`, `é${"b".repeat(33)}`]) {
+      expect(redactSecretsInText(`${scheme}://user:hunter2pass@host`)).toBe(`${scheme}://user:«redacted 11 chars»@host`);
+      expect(redactSecretsInPrefix(`${scheme}://user:hunter2pass`)).toBe(`${scheme}://user:«redacted 11 chars»`);
+    }
+    for (const scheme of ["", " ", "123", "+", "é", "a ", `a${"1".repeat(32)}`]) {
+      const url = `${scheme}://user:hunter2pass`;
+      expect(redactSecretsInText(`${url}@host`)).toBe(`${url}@host`);
+      expect(redactSecretsInPrefix(url)).toBe(url);
+    }
+  });
+
+  it("masks the password of each URL in a row, whatever joins them", () => {
+    expect(redactSecretsInText("a://u:one@b://u:two@c://u:three@d"))
+      .toBe("a://u:«redacted 3 chars»@b://u:«redacted 3 chars»@c://u:«redacted 5 chars»@d");
+    expect(redactSecretsInText("http://http://u:one@h ://x:two@h,ftp://u:p:q@h"))
+      .toBe("http://http://u:«redacted 3 chars»@h ://x:two@h,ftp://u:«redacted 3 chars»@h");
+  });
+
   it("masks a JWT whatever its size, and only from a word boundary to one", () => {
     for (const payload of [40, 12_000, 40_000]) {
       const jwt = `eyJ${"h".repeat(40)}.${"p".repeat(payload)}.${"s".repeat(342)}`;

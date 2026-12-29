@@ -25,6 +25,12 @@ test("isPrivateHost draws the line at the private ranges", () => {
   assert.equal(isPrivateHost("example"), true);
   assert.equal(isPrivateHost("example.com"), false);
   assert.equal(isPrivateHost(""), false);
+  assert.equal(isPrivateHost("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateHost("::ffff:7f00:1"), true);
+  assert.equal(isPrivateHost("::ffff:192.168.1.20"), true);
+  assert.equal(isPrivateHost("::ffff:c0a8:114"), true);
+  assert.equal(isPrivateHost("::ffff:8.8.8.8"), false);
+  assert.equal(isPrivateHost("::ffff:808:808"), false);
   assert.equal(allowedServerOrigin("http://192.168.1.20:8799"), true);
   assert.equal(allowedServerOrigin("http://maus.example.com"), false);
   assert.equal(allowedServerOrigin("https://maus.example.com"), true);
@@ -55,6 +61,15 @@ test("an address and a code typed apart make one pairing", () => {
 test("a code alone is moved, not refused without a word", () => {
   assert.deepEqual(parseServerInput(CODE), { ok: false, problem: "codeOnly", code: CODE });
   assert.deepEqual(parseServerInput("abcdefghjklm"), { ok: false, problem: "codeOnly", code: CODE });
+  assert.deepEqual(parseServerInput(" abcd – efgh jklm "), { ok: false, problem: "codeOnly", code: CODE });
+});
+
+test("an address with as many letters as a code is an address, whole and while it is typed", () => {
+  assert.deepEqual(parseServerInput("janes-mbp:8799", CODE), { ok: true, candidates: ["https://janes-mbp:8799", "http://janes-mbp:8799"], code: CODE, credential: null });
+  assert.deepEqual(parseServerInput("agent.acme.dev").candidates, ["https://agent.acme.dev"]);
+  for (const address of ["maus.example.com", "https://maus.example.com", "http://janes-mbp:8799", "janes-mbp-lab2.local"]) {
+    for (let end = 1; end <= address.length; end += 1) assert.notEqual(parseServerInput(address.slice(0, end)).problem, "codeOnly", address.slice(0, end));
+  }
 });
 
 test("the wrong kind of code says what it is, in either field", () => {

@@ -7,6 +7,9 @@ import { namedFolderFiles, readShareFolder, SHARE_FOLDER_MAX_BYTES, type ShareFo
 type Fetcher = typeof fetch;
 const RAW = "https://raw.githubusercontent.com";
 const MANIFEST_MAX_BYTES = 1_000_000;
+const FILES_AT_ONCE = 16;
+/** For one file, and for files that share the connection: 5 MB in 30 seconds is 1.4 Mbit/s. */
+const ALONE_MS = 10_000, TOGETHER_MS = 30_000;
 const FOLDER_MANIFESTS = ["bot.md", "team.md"] as const;
 const REPOSITORY_FILES = ["bot.md", "team.md", "botmrr.md", "team.mausteam.json"] as const;
 
@@ -67,36 +70,66 @@ export function githubTemplateSource(input: string): GithubTemplateSource {
   throw new GithubTemplateError("Paste a GitHub link to a repository, a template folder, a bot.md or a team.md.");
 }
 
-async function fetchBody(url: string, maxBytes: number, fetcher: Fetcher, binary: boolean): Promise<string | Uint8Array | null> {
+/** What may still be downloaded, shared by files that come together. */
+interface Room { left: number }
+
+async function readWithin(response: Response, room: Room): Promise<Uint8Array> {
+  const tooLarge = () => new GithubTemplateError("This template is larger than 4 MB.", 413);
+  if (Number(response.headers.get("content-length") ?? 0) > room.left) throw tooLarge();
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of response.body ?? []) {
+    room.left -= chunk.byteLength;
+    if (room.left < 0) throw tooLarge();
+    chunks.push(chunk);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+async function fetchBody(url: string, room: Room, fetcher: Fetcher, binary: boolean, signal = AbortSignal.timeout(ALONE_MS)): Promise<string | Uint8Array | null> {
+  const unreachable = () => new GithubTemplateError("Couldn't reach GitHub. Check that you're online and try again.", 502);
   let response: Response;
   try {
-    response = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(10_000), headers: { accept: binary ? "image/*" : "text/plain, application/json" } });
+    response = await fetcher(url, { redirect: "error", signal, headers: { accept: binary ? "image/*" : "text/plain, application/json" } });
   } catch {
-    throw new GithubTemplateError("Couldn't reach GitHub. Check that you're online and try again.", 502);
+    throw unreachable();
   }
   if (response.status === 404) return null;
   if (!response.ok) throw new GithubTemplateError(`GitHub answered with an error (${response.status}). Try again in a few minutes.`, 502);
-  if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > maxBytes) throw new GithubTemplateError("This template is larger than 4 MB.", 413);
+  const bytes = await readWithin(response, room).catch((error: unknown) => { throw error instanceof GithubTemplateError ? error : unreachable(); });
   return binary ? bytes : new TextDecoder().decode(bytes);
+}
+
+/** The files at `paths`, in that order, without those that aren't there. Of several failures the first in order is the one
+ * reported, and nothing is still downloading after it. */
+async function fetchFiles(base: string, paths: readonly string[], room: Room, fetcher: Fetcher): Promise<ShareFolderFiles> {
+  const files: ShareFolderFiles = {};
+  const ended = new AbortController();
+  try {
+    for (let at = 0; at < paths.length; at += FILES_AT_ONCE) {
+      const signal = AbortSignal.any([ended.signal, AbortSignal.timeout(TOGETHER_MS)]);
+      const together = paths.slice(at, at + FILES_AT_ONCE).map((path) => {
+        const body = fetchBody(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`, room, fetcher, path.startsWith("avatars/"), signal);
+        body.catch(() => {});
+        return { path, body };
+      });
+      for (const { path, body } of together) {
+        const content = await body;
+        if (content !== null) files[path] = content;
+      }
+    }
+    return files;
+  } finally {
+    ended.abort();
+  }
 }
 
 async function fetchFolder(base: string, names: readonly string[], fetcher: Fetcher): Promise<ShareFolderFiles | null> {
   for (const name of names) {
-    const manifest = await fetchBody(`${base}/${name}`, MANIFEST_MAX_BYTES, fetcher, false);
+    const manifest = await fetchBody(`${base}/${name}`, { left: MANIFEST_MAX_BYTES }, fetcher, false);
     if (manifest === null) continue;
-    const files: ShareFolderFiles = { [name]: manifest };
-    let total = typeof manifest === "string" ? manifest.length : manifest.byteLength;
-    if (name === "bot.md" || name === "team.md") {
-      for (const path of namedFolderFiles(String(manifest))) {
-        const body = await fetchBody(`${base}/${path.split("/").map(encodeURIComponent).join("/")}`, SHARE_FOLDER_MAX_BYTES - total, fetcher, path.startsWith("avatars/"));
-        if (body === null) continue;
-        total += typeof body === "string" ? body.length : body.byteLength;
-        files[path] = body;
-      }
-    }
-    return files;
+    if (name !== "bot.md" && name !== "team.md") return { [name]: manifest };
+    const room = { left: SHARE_FOLDER_MAX_BYTES - Buffer.byteLength(manifest) };
+    return { [name]: manifest, ...await fetchFiles(base, namedFolderFiles(String(manifest)), room, fetcher) };
   }
   return null;
 }
@@ -115,7 +148,7 @@ export async function fetchGithubFolder(base: string, fetcher: Fetcher = fetch):
 export async function fetchGithubTemplate(input: string, fetcher: Fetcher = fetch): Promise<ShareFolder> {
   const source = githubTemplateSource(input);
   if (source.kind === "file") {
-    const body = await fetchBody(source.url, MANIFEST_MAX_BYTES, fetcher, false);
+    const body = await fetchBody(source.url, { left: MANIFEST_MAX_BYTES }, fetcher, false);
     if (body === null) throw new GithubTemplateError("Nothing was found at that GitHub link.", 404);
     const key = source.name.endsWith(".json") ? "team.mausteam.json" : "botmrr.md";
     return readShareFolder({ [key]: body });

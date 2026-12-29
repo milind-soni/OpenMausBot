@@ -5,7 +5,7 @@ import { ROOM_VIEW_ONLY, type AppDocument } from "../app.ts";
 import { createAppBridge, type AppBridge } from "./bridge.ts";
 import { BOT_HTML_CSP, BOT_HTML_NETWORK } from "./csp.ts";
 import { ROOM_CAN } from "./document.ts";
-import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_SELECTION_METHOD } from "./helper.ts";
+import { APP_ESCAPE_METHOD, APP_HELPER_SOURCE, APP_OPEN_METHOD, APP_ROOM_HELPER_SOURCE, APP_SELECTION_METHOD } from "./helper.ts";
 
 const DOC: AppDocument = {
   v: 1, messageId: "m1", rev: 0, srcdoc: "", csp: BOT_HTML_CSP,
@@ -26,6 +26,8 @@ interface Scene {
 
 function boot(engaged = true, options: {
   scene?: Scene; start?: number; loaded?: boolean; room?: boolean; can?: Partial<AppDocument["can"]>; rpc?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** A frame kept out of sight: the browser draws no frames in it, so requestAnimationFrame never calls back. */
+  unseen?: boolean;
 } = {}) {
   const room = options.room === true;
   const page = new Window();
@@ -44,7 +46,9 @@ function boot(engaged = true, options: {
   const parent = {
     postMessage(data: unknown) {
       const copy = structuredClone(data);
-      if ((copy as { method?: string }).method === APP_SELECTION_METHOD) seen.selections.push((copy as { params: unknown }).params);
+      const { method, params } = copy as { method?: string; params?: unknown };
+      if (method === APP_SELECTION_METHOD) seen.selections.push(params);
+      if (method === APP_ESCAPE_METHOD || method === APP_OPEN_METHOD) seen.gestures.push(method);
       task(() => bridge.handleMessage({ source: frame, data: copy }));
     },
   };
@@ -55,7 +59,8 @@ function boot(engaged = true, options: {
     innerHeight: options.start ?? 520,
     addEventListener(type: string, listener: Listener) {
       if (type === "message") listeners.add(listener);
-      if (type === "load") loads.add(listener as unknown as () => void);
+      else if (type === "load") loads.add(listener as unknown as () => void);
+      else page.addEventListener(type, listener as never);
     },
     postMessage(data: unknown) {
       const copy = structuredClone(data);
@@ -85,7 +90,7 @@ function boot(engaged = true, options: {
     });
     (document as unknown as { elementsFromPoint(): Element[] }).elementsFromPoint = () => [...under, document.body, root];
   }
-  const seen = { messages: [] as string[], links: [] as string[], contexts: [] as unknown[], heights: [] as number[], selections: [] as unknown[] };
+  const seen = { messages: [] as string[], links: [] as string[], contexts: [] as unknown[], heights: [] as number[], selections: [] as unknown[], gestures: [] as string[] };
   bridge = createAppBridge({
     doc: room ? { ...DOC, can: { ...ROOM_CAN }, room: true } : { ...DOC, can: { ...DOC.can, ...options.can } },
     hostContext: { theme: "dark", styles: { variables: { "--color-text-primary": "#fafafa", "not-a-variable": "x" } } },
@@ -113,7 +118,7 @@ function boot(engaged = true, options: {
   }
   // The helper's free names, bound to this fake frame: it runs exactly as written.
   const run = new Function("window", "document", "ResizeObserver", "requestAnimationFrame", room ? APP_ROOM_HELPER_SOURCE : APP_HELPER_SOURCE);
-  run(frame, document, scene ? FakeResizeObserver : undefined, (callback: () => void) => task(callback));
+  run(frame, document, scene ? FakeResizeObserver : undefined, options.unseen ? () => 0 : (callback: () => void) => task(callback));
   return {
     bridge, seen, frame, root,
     load: () => { options.loaded = true; for (const listener of loads) listener(); },
@@ -158,6 +163,25 @@ describe("the bot-page helper", () => {
     page.bridge.contextChanged({ theme: "light" });
     await expect.poll(() => page.mausbot().theme).toBe("light");
     expect(page.root.style.colorScheme).toBe("light");
+  });
+
+  it("says its size from a frame kept out of sight, where the browser draws no frames", async () => {
+    const page = boot(true, { unseen: true });
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    await expect.poll(() => page.seen.heights.length, { timeout: 2_000 }).toBeGreaterThan(0);
+  });
+
+  it("drops a variable the new theme no longer sets, and keeps the set when a change carries no styles", async () => {
+    const page = boot();
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    page.bridge.contextChanged({ styles: { variables: { "--color-text-primary": "#111111", "--color-border-primary": "#dddddd" } } });
+    await expect.poll(() => page.root.style.getPropertyValue("--color-border-primary")).toBe("#dddddd");
+    page.bridge.contextChanged({ theme: "light", styles: { variables: { "--color-text-primary": "#222222" } } });
+    await expect.poll(() => page.root.style.getPropertyValue("--color-text-primary")).toBe("#222222");
+    expect(page.root.style.getPropertyValue("--color-border-primary")).toBe("");
+    page.bridge.contextChanged({ containerDimensions: { maxHeight: 900 } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(page.root.style.getPropertyValue("--color-text-primary")).toBe("#222222");
   });
 
   it("sends, opens and sets context through the bridge", async () => {
@@ -313,6 +337,53 @@ describe("the text the person selects in a bot page", () => {
   });
 });
 
+describe("Escape and a click in a bot page", () => {
+  const inPage = async (tag: string) => {
+    const page = boot();
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    const view = page.root.ownerDocument.defaultView!;
+    const element = page.root.ownerDocument.body.appendChild(page.root.ownerDocument.createElement(tag));
+    const quiet = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await page.quiet();
+    };
+    return {
+      view, element, quiet, gestures: () => page.seen.gestures,
+      /** What the host hears of Escape and then a click on the element. */
+      told: async () => {
+        element.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        element.dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true }));
+        await quiet();
+        return page.seen.gestures;
+      },
+    };
+  };
+
+  it("reach the host when the page has no use for them, and a click on one of its controls does not", async () => {
+    expect(await (await inPage("p")).told()).toEqual([APP_ESCAPE_METHOD, APP_OPEN_METHOD]);
+    expect(await (await inPage("canvas")).told()).toEqual([APP_ESCAPE_METHOD]);
+    expect(await (await inPage("button")).told()).toEqual([APP_ESCAPE_METHOD]);
+  });
+
+  it("a click on a control inside an open shadow root is the control's", async () => {
+    const { view, element, quiet, gestures } = await inPage("div");
+    const inside = element.attachShadow({ mode: "open" });
+    const click = async (tag: string) => {
+      inside.appendChild(view.document.createElement(tag)).dispatchEvent(new view.MouseEvent("click", { bubbles: true, cancelable: true, composed: true }));
+      await quiet();
+      return gestures();
+    };
+    expect(await click("button")).toEqual([]);
+    expect(await click("p")).toEqual([APP_OPEN_METHOD]);
+  });
+
+  it("stay the page's when a handler it added after it loaded takes them", async () => {
+    const { view, told } = await inPage("p");
+    for (const type of ["keydown", "click"]) view.addEventListener(type, (event) => event.preventDefault());
+    expect(await told()).toEqual([]);
+  });
+});
+
 describe("the height a bot page reports", () => {
   const flow = (height: number) => () => height;
 
@@ -352,6 +423,16 @@ describe("the height a bot page reports", () => {
     content = 610;
     page.reflow();
     expect(await settled(page)).toEqual([520, 610]);
+  });
+
+  it("is the content's once a loading screen over the window is gone, however short the content", async () => {
+    let loading = true;
+    const screen = { position: "fixed", width: "window", get height() { return loading ? "window" : 0; } } as const;
+    const page = boot(true, { scene: { flow: () => (loading ? 0 : 76), under: [screen] } });
+    expect(await settled(page)).toEqual([520]);
+    loading = false;
+    page.reflow();
+    expect(await settled(page)).toEqual([520, 76]);
   });
 
   it("settles when the layer covers the window only once the frame is small", async () => {

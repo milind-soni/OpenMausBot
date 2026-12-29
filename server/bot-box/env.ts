@@ -28,7 +28,7 @@ export const BOX_ENV_OMB_NAMES: ReadonlySet<string> = new Set([
   "OMB_HARNESS_URL", "OMB_BOT_ID", "OMB_THREAD_ID", "OMB_COMMS_TOKEN", "OMB_EXTERNAL_RUNTIME",
   "OMB_CHIEF_OF_STAFF", "OMB_MAUSBOT", "OMB_SKILL_AUTHORING_ENABLED", "OMB_SKILL_BURGER", "OMB_MEMORY_ENABLED", "OMB_SHARED_COMPUTERS_ENABLED",
   "OMB_VOICE_NOTES", "OMB_SPEECH", "OMB_X_RESEARCH", "OMB_RESEARCH", "OMB_TEAM_PEOPLE", "OMB_TEAM_BOARD", "OMB_COMPUTER_SELECTION", "OMB_ROOM", "OMB_ROOM_MEETING",
-  "OMB_IMAGE_GENERATION", "OMB_VIDEO_GENERATION", "OMB_HINDSIGHT", "OMB_CALL_PHONE", "OMB_MEETINGS", "OMB_APP_HOSTING", "OMB_TOOLS_OFF", "OMB_LOCAL_VM", "OMB_TEAMMATE_SKILLS", "OMB_AGENTS_TOOL_BRIDGE", "OMB_AGENTS_DEFER_TOOLS", "OMB_TOOL_LIMIT", "OMB_TOOL_SCHEMA_PROFILE",
+  "OMB_IMAGE_GENERATION", "OMB_VIDEO_GENERATION", "OMB_HINDSIGHT", "OMB_CALL_PHONE", "OMB_MEETINGS", "OMB_APP_HOSTING", "OMB_INLINE_PAGES", "OMB_TOOLS_OFF", "OMB_LOCAL_VM", "OMB_TEAMMATE_SKILLS", "OMB_AGENTS_TOOL_BRIDGE", "OMB_AGENTS_DEFER_TOOLS", "OMB_TOOL_LIMIT", "OMB_TOOL_SCHEMA_PROFILE",
   "OMB_TOOL_LIST_SHARE", "OMB_TOOL_LIST_RECORD", "OMB_MCP_TEXT_ONLY", "OMB_MCP_CLOCK_DIR",
   "OMB_MCP_CONFIG", "OMB_MCP_RESTART", "OMB_MCP_RESULT_BUDGET",
   "OMB_HOOK_URL", "OMB_HOOK_TOKEN_FILE", "OMB_HOOK_TIMEOUT_MS", "OMB_PERMISSION_TOOL_SCOPE",
@@ -40,9 +40,9 @@ export const BOX_ENV_OMB_NAMES: ReadonlySet<string> = new Set([
   "OMB_PHONE_TOKEN", "OMB_ADB_PATH", "OMB_RESOURCES_PATH", "OMB_CODEX_AUTH_SOCKET", "OMB_CODEX_AUTH_SECRET",
   "OMB_BROWSER_PROFILE", "OMB_BOX_PROBE", "OMB_EXTRA_PATH", "OMB_TEST_SEALED_PATH",
 ]);
-/** Families of the same, one variable per server or kind: a harness MCP server's token, a gated or remote server's config,
- * and a saved Skill Burger's inputs, which its shell steps read as OMB_ARG_<NAME> (set per step, never from the server's own environment). */
-export const BOX_ENV_OMB_PREFIXES: readonly string[] = ["OMB_MCP_TOKEN_", "OMB_GATE_CONFIG_", "OMB_REMOTE_MCP_CONFIG_", "OMB_ARG_"];
+/** Families of the same, one variable per server or kind: a harness MCP server's token, a gated or remote server's config, a command server's own values,
+ * the parts of a server mcp-start.ts starts, and a saved Skill Burger's inputs, which its shell steps read as OMB_ARG_<NAME> (set per step, never from the server's own environment). */
+export const BOX_ENV_OMB_PREFIXES: readonly string[] = ["OMB_MCP_TOKEN_", "OMB_MCP_START_", "OMB_GATE_CONFIG_", "OMB_REMOTE_MCP_CONFIG_", "OMB_SERVER_ENV_", "OMB_ARG_"];
 
 /** Prefixes of the engines' own settings and keys (T0b replaces the keys with per-turn broker tokens). */
 export const BOX_ENV_PREFIXES: readonly string[] = [
@@ -74,7 +74,8 @@ export function boxEnvironmentAllows(name: string, deny: ReadonlySet<string> = n
   if (BOX_ENV_NEVER.has(name) || BOX_ENV_NEVER_PREFIXES.some((prefix) => name.startsWith(prefix))) return false;
   if (allow.has(name) && !name.startsWith("OMB_")) return true;
   if (deny.has(name) || BOX_ENV_OWN_ENGINE_ONLY.has(name)) return false;
-  if (name.startsWith("OMB_")) return BOX_ENV_OMB_NAMES.has(name) || BOX_ENV_OMB_PREFIXES.some((prefix) => name.startsWith(prefix));
+  // A gate's upstream that is too long for one variable comes in numbered parts (mcp-private-config.ts).
+  if (name.startsWith("OMB_")) return BOX_ENV_OMB_NAMES.has(name.replace(/^(OMB_GATE_UPSTREAM)_\d+$/, "$1")) || BOX_ENV_OMB_PREFIXES.some((prefix) => name.startsWith(prefix));
   return BOX_ENV_NAMES.has(name) || BOX_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 

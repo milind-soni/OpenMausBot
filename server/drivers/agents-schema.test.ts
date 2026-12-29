@@ -10,10 +10,11 @@ import { advertisedSchema, ENFORCED_KEYWORDS, outOfBounds } from "./agents-schem
 const record = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Every switch on: each tool the catalog can list, in the form tools/list sends it. */
-const LISTED = availableTools(catalogProfileFromEnv({
+const listedWith = (inlinePages: boolean) => availableTools(catalogProfileFromEnv({
   OMB_BOT_ID: WATCHER_OPTIONS_CARD_BOT_ID, OMB_CHIEF_OF_STAFF: "1", OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1",
-  OMB_VOICE_NOTES: "1", OMB_X_RESEARCH: "1", OMB_RESEARCH: "1", OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1", OMB_MAUSBOT: "1",
+  OMB_VOICE_NOTES: "1", OMB_X_RESEARCH: "1", OMB_RESEARCH: "1", OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1", OMB_MAUSBOT: "1", OMB_INLINE_PAGES: inlinePages ? "1" : "0",
 }));
+const LISTED = listedWith(false);
 
 /** Each keyword the advertised node lacks, with where it sat in the full one. */
 function omitted(full: unknown, listed: unknown, path: string, out: Array<{ path: string; keyword: string; value: unknown }>) {
@@ -85,8 +86,8 @@ function recordingContext(): { context: ToolCallContext; calls: string[] } {
 }
 
 describe("the advertised agents tool schemas", () => {
-  it("leave out only bounds every call is held to", () => {
-    const left = LISTED.flatMap((tool) => omitted(fullInputSchema(tool.name), tool.inputSchema, tool.name, []));
+  it.each([["in a card", false], ["in the reply", true]] as const)("leave out only bounds every call is held to, with pages %s", (_where, inlinePages) => {
+    const left = listedWith(inlinePages).flatMap((tool) => omitted(fullInputSchema(tool.name, inlinePages), tool.inputSchema, tool.name, []));
     expect(left.length).toBeGreaterThan(0);
     for (const { path, keyword, value } of left) {
       expect((ENFORCED_KEYWORDS as readonly string[]).includes(keyword), `${path} ${keyword} ${JSON.stringify(value)}`).toBe(true);
@@ -145,12 +146,19 @@ describe("every agents call is held to its full schema", () => {
     expect(calls).toEqual([]);
   });
 
-  it("reads a blank model effort as left out, not as a value out of bounds", () => {
-    expect(all.filter(blankLeftOut).map(([label]) => label)).toEqual(["start_thread model_selection.effort minLength"]);
-    const args = { title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt", effort: "" } };
+  it("reads blank model effort and variant as left out, not as values out of bounds", () => {
+    expect(all.filter(blankLeftOut).map(([label]) => label)).toEqual([
+      "start_thread model_selection.effort minLength", "start_thread model_selection.variant minLength",
+    ]);
+    const args = { title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt", effort: "", variant: "" } };
     expect(dropBlankArguments("start_thread", args)).toEqual({ title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt" } });
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), dropBlankArguments("start_thread", args))).toBeUndefined();
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toContain("effort");
+  });
+
+  it("accepts a variant in start_thread model_selection", () => {
+    const args = { title: "t", message: "m", model_selection: { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" } };
+    expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toBeUndefined();
   });
 
   it("reads a null as a field left out, and names every problem up to four", () => {

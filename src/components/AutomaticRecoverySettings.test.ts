@@ -9,7 +9,11 @@ const fixture = vi.hoisted(() => ({
   values: [] as unknown[], index: 0,
   config: {} as Pick<ConfigStatus, "automaticRecovery">,
   instances: [] as InstanceInfo[],
-  api: vi.fn(), dispatch: vi.fn(),
+  api: vi.fn(), dispatch: vi.fn(), limits: vi.fn(),
+}));
+vi.mock("@/lib/limit-resets", async (original) => ({
+  ...await original<typeof import("@/lib/limit-resets")>(),
+  useEngineLimits: fixture.limits,
 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
@@ -58,11 +62,36 @@ beforeEach(() => {
   fixture.config = {};
   fixture.instances = [{ instanceId: "backup", driverKind: "codex", displayName: "Backup engine",
     snapshot: { state: "available", authenticated: true }, models: { default: "m", options: [{ id: "m", label: "Backup model" }] } }];
+  fixture.limits.mockReset().mockReturnValue([]);
   fixture.api.mockReset();
   fixture.dispatch.mockReset().mockImplementation(({ config }: { config: ConfigStatus }) => { fixture.config = config; });
 });
 
 describe("AutomaticRecoverySettings", () => {
+  it("shows a known backup limit and future reset without changing recovery", () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } };
+    fixture.limits.mockReturnValue([{ engine: "backup", name: "Backup engine", blocked: true, held: true,
+      window: "weekly", usedPercent: 100, resetsAt: Date.now() + 3600000, checkedAt: 0 }]);
+    const view = render();
+    expect(view.html).toContain('data-usage-row="weekly"');
+    expect(view.html).toMatch(/resets/i);
+    expect(view.html).not.toContain("data-usage-check");
+    expect(view.html).not.toContain("data-usage-release");
+    expect(view.model.props.value).toBe("m");
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("hides unknown usage and never borrows another provider's quota", () => {
+    fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } };
+    fixture.limits.mockReturnValue([{ engine: "other", blocked: true }, { engine: "backup", usedPercent: null, blocked: false }]);
+    expect(render().html).not.toContain("data-usage-rows");
+    fixture.config = { automaticRecovery: { enabled: false } };
+    expect(fixture.limits).toHaveBeenLastCalledWith(true);
+    render();
+    expect(fixture.limits).toHaveBeenLastCalledWith(false);
+  });
+
   it("starts off with one short line and no Save; Learn more explains scope, no replay, provider charges and a bot's own backups", () => {
     const view = render();
     expect(view.toggle.props.checked).toBe(false);

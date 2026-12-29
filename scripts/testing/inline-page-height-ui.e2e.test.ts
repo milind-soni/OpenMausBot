@@ -1,17 +1,19 @@
-// Bot pages in the real <App/> through `control-omb ui`: a page drawn to its window keeps a page's height in the chat,
-// and a page that flows keeps sizing to its content. Needs the pinned agent-browser binary: runs when one resolves or
-// OMB_UI_E2E=1 asks for the verified download; otherwise skipped.
+// Bot pages in the real <App/> through `control-omb ui`. In cards: a page drawn to its window keeps a page's height, and a
+// page that flows sizes to its content. In the reply: a page takes its own height, and one the bot makes longer above the
+// reader moves nothing they read. Needs the pinned agent-browser binary: runs when one resolves or OMB_UI_E2E=1 asks for
+// the verified download; otherwise skipped.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import { runControlOmb } from "../control-omb.ts";
 import { UI_TOOLS_DIR, agentBrowser, sessionEnv, type UiHandle } from "./control-omb-ui.ts";
+import { fixtureApi } from "./preview-fixture.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const forced = process.env.OMB_UI_E2E === "1";
@@ -52,25 +54,25 @@ html,body,#map{height:100%;margin:0}
 .label{position:absolute;left:12px;top:12px;font:bold 13px sans-serif;color:#1d3557}
 </style></head><body><div id="map"><div class="pin"></div><div class="label">html, body, #map { height: 100% }</div></div></body></html>`;
 
-const FLOWING = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+const flowing = (lines: readonly string[]) => `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 body{margin:0;padding:16px;font-family:var(--font-sans);color:var(--color-text-primary)}
 h2{margin:0;height:40px;font-size:18px;line-height:24px}
 .row{height:56px;box-sizing:border-box;border-top:1px solid var(--color-border-primary);display:flex;align-items:center}
 </style></head><body><h2>This week</h2>
-<div class="row">Monday: design review</div><div class="row">Tuesday: ship the beta</div>
-<div class="row">Wednesday: customer calls</div><div class="row">Thursday: retro</div></body></html>`;
-const FLOWING_HEIGHT = 16 + 40 + 4 * 56 + 16;
+${lines.map((line) => `<div class="row">${line}</div>`).join("\n")}</body></html>`;
+const flowingHeight = (lines: number) => 16 + 40 + lines * 56 + 16;
+const WEEK = ["Monday: design review", "Tuesday: ship the beta", "Wednesday: customer calls", "Thursday: retro"];
+const LONG = Array.from({ length: 24 }, (_, index) => `Row ${index + 1}`);
 const PREVIEW_HEIGHT = 296;
 
-const PAGES = [
+const CARDS = [
   { key: "map-layer", input: { title: "Ferry map", html: MAP_LAYER } },
   { key: "map-layer-400", input: { title: "Ferry map at 400", html: MAP_LAYER, height: 400 } },
   { key: "map-percent", input: { title: "Percent map", html: MAP_PERCENT } },
-  { key: "flowing", input: { title: "This week", html: FLOWING } },
-] as const;
+  { key: "flowing", input: { title: "This week", html: flowing(WEEK) } },
+];
 
-const ui = (verb: string, handle: string, ...args: string[]) =>
-  runControlOmb(["ui", verb, "--ui", handle, ...args]) as Promise<Record<string, any>>;
+interface ShownPage { rows: number; state: string; inReply: boolean; box: number; frame: number }
 
 let child: ReturnType<typeof spawn> | undefined;
 afterAll(async () => {
@@ -78,60 +80,110 @@ afterAll(async () => {
   if (ownsEvidenceDir) await removeTempDir(evidenceDir);
 });
 
-(enabled ? it : it.skip)("shows every page in a fixed preview card, the page inside at its own height", async () => {
-  mkdirSync(evidenceDir, { recursive: true });
+(enabled ? describe : describe.skip)("a page a bot shows", () => {
   const calls = join(evidenceDir, "tool-calls.json");
-  child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/control-omb.ts"), "ui", "launch"], {
-    cwd: ROOT, env: { ...process.env, FAKE_CLAUDE_TOOL_CALLS_FILE: calls }, stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "", stderr = "";
-  child.stdout!.on("data", (chunk: Buffer) => { stdout += String(chunk); });
-  child.stderr!.on("data", (chunk: Buffer) => { stderr += String(chunk); });
-  let info: { ui: string; url: string; botId: string } | undefined;
-  await expect.poll(() => {
-    if (child!.exitCode !== null) throw new Error(`ui launch exited: ${stderr}`);
-    try { info = JSON.parse(stdout.slice(stdout.indexOf("{"))); return Boolean(info?.ui); } catch { return false; }
-  }, { timeout: LAUNCH_TIMEOUT_MS, interval: 250 }).toBe(true);
-  const { ui: handle, url, botId } = info!;
-  const browser = JSON.parse(readFileSync(handle, "utf8")) as UiHandle;
-  await agentBrowser(browser.binary, sessionEnv(browser), ["set", "viewport", "1280", "900"], 60_000);
-  const newest = async () => (await ui("eval", handle, "--js", `(() => {
+  let info: { ui: string; url: string; botId: string };
+  let shown = 0;
+  const ui = (verb: string, ...args: string[]) => runControlOmb(["ui", verb, "--ui", info.ui, ...args]) as Promise<Record<string, any>>;
+  const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
+  const inReplies = (on: boolean) => fixtureApi(info.url)("PATCH", "/api/config", { features: { inlinePages: on } });
+
+  beforeAll(async () => {
+    mkdirSync(evidenceDir, { recursive: true });
+    child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "scripts/control-omb.ts"), "ui", "launch"], {
+      cwd: ROOT, env: { ...process.env, FAKE_CLAUDE_TOOL_CALLS_FILE: calls }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "", stderr = "";
+    child.stdout!.on("data", (chunk: Buffer) => { stdout += String(chunk); });
+    child.stderr!.on("data", (chunk: Buffer) => { stderr += String(chunk); });
+    await vi.waitUntil(() => {
+      if (child!.exitCode !== null) throw new Error(`ui launch exited: ${stderr}`);
+      try { info = JSON.parse(stdout.slice(stdout.indexOf("{"))); return Boolean(info?.ui); } catch { return false; }
+    }, { timeout: LAUNCH_TIMEOUT_MS, interval: 250 });
+    const browser = JSON.parse(readFileSync(info.ui, "utf8")) as UiHandle;
+    await agentBrowser(browser.binary, sessionEnv(browser), ["set", "viewport", "1280", "900"], 60_000);
+  }, LAUNCH_TIMEOUT_MS + 60_000);
+
+  /** Scrolls the newest page to the middle of the view and measures it there. */
+  const newest = async () => await evaluate(`(() => {
     const rows = document.querySelectorAll('[data-app]');
     const row = rows[rows.length - 1];
     if (!row) return null;
     row.scrollIntoView({ block: 'center' });
     return {
       rows: rows.length,
-      title: row.getAttribute('aria-label'),
       state: row.dataset.appState,
+      inReply: Boolean(row.querySelector('[data-app-fit]')),
       box: Math.round(row.querySelector('[data-app-box]')?.getBoundingClientRect().height ?? 0),
       frame: Math.round(row.querySelector('iframe[data-app-frame]')?.getBoundingClientRect().height ?? 0),
     };
-  })()`)).result as { rows: number; title: string; state: string; box: number; frame: number } | null;
+  })()`) as ShownPage | null;
 
-  const measured: Record<string, { box: number; frame: number }> = {};
-  for (const [index, page] of PAGES.entries()) {
-    writeFileSync(calls, JSON.stringify([{ name: "show_html", server: "agents", input: page.input }]));
-    await runControlOmb(["send", "--bot", botId, "--text", `Show ${page.input.title}.`, "--url", url]);
-    expect((await runControlOmb(["wait", "--bot", botId, "--timeout", "60", "--url", url]) as { status: string }).status).toBe("settled");
-    // A page drawn to its window never changes the frame's height: steady means the same for three seconds.
+  const botCalls = async (text: string, input: Record<string, unknown>) => {
+    writeFileSync(calls, JSON.stringify([{ name: "show_html", server: "agents", input }]));
+    await runControlOmb(["send", "--bot", info.botId, "--text", text, "--url", info.url]);
+    expect((await runControlOmb(["wait", "--bot", info.botId, "--timeout", "60", "--url", info.url]) as { status: string }).status).toBe("settled");
+  };
+
+  /** Has the bot show the page, and waits until it has kept one size for three seconds. */
+  const show = async (key: string, input: { title: string; html: string; height?: number }): Promise<Omit<ShownPage, "rows" | "state">> => {
+    await botCalls(`Show ${input.title}.`, input);
+    shown += 1;
     const seen: string[] = [];
     await expect.poll(async () => {
       seen.push(JSON.stringify(await newest()));
       const last = seen.slice(-4);
-      const latest = JSON.parse(last[0]!) as Awaited<ReturnType<typeof newest>>;
-      return last.length === 4 && new Set(last).size === 1 && latest?.rows === index + 1 && latest.state === "live";
+      const latest = JSON.parse(last[0]!) as ShownPage | null;
+      return last.length === 4 && new Set(last).size === 1 && latest?.rows === shown && latest.state === "live";
     }, { timeout: 30_000, interval: 1_000 }).toBe(true);
-    const { box, frame } = (await newest())!;
-    measured[page.key] = { box, frame };
-    await ui("screenshot", handle, "--out", join(evidenceDir, `${page.key}.png`));
-  }
-  writeFileSync(join(evidenceDir, "heights.json"), `${JSON.stringify(measured, null, 2)}\n`);
+    const { inReply, box, frame } = (await newest())!;
+    await ui("screenshot", "--out", join(evidenceDir, `${key}.png`));
+    return { inReply, box, frame };
+  };
 
-  expect(measured).toEqual({
-    "map-layer": { box: PREVIEW_HEIGHT, frame: 520 },
-    "map-layer-400": { box: PREVIEW_HEIGHT, frame: 400 },
-    "map-percent": { box: PREVIEW_HEIGHT, frame: 520 },
-    flowing: { box: PREVIEW_HEIGHT, frame: FLOWING_HEIGHT },
-  });
-}, LAUNCH_TIMEOUT_MS + 240_000);
+  it("sits in a fixed preview card with features.inlinePages off, at its own height inside", async () => {
+    await inReplies(false);
+    const measured: Record<string, unknown> = {};
+    for (const { key, input } of CARDS) measured[key] = await show(key, input);
+    writeFileSync(join(evidenceDir, "heights.json"), `${JSON.stringify(measured, null, 2)}\n`);
+    expect(measured).toEqual({
+      "map-layer": { inReply: false, box: PREVIEW_HEIGHT, frame: 520 },
+      "map-layer-400": { inReply: false, box: PREVIEW_HEIGHT, frame: 400 },
+      "map-percent": { inReply: false, box: PREVIEW_HEIGHT, frame: 520 },
+      flowing: { inReply: false, box: PREVIEW_HEIGHT, frame: flowingHeight(WEEK.length) },
+    });
+  }, 240_000);
+
+  it("sits in the reply at its own height otherwise, and one made longer above the reader moves nothing they read", async () => {
+    await inReplies(true);
+    const week = flowingHeight(WEEK.length), long = flowingHeight(LONG.length);
+    expect(await show("reply", { title: "Week", html: flowing(WEEK) })).toEqual({ inReply: true, box: week, frame: week });
+    expect(await show("reply-long", { title: "Long", html: flowing(LONG) })).toEqual({ inReply: true, box: long, frame: long });
+
+    // Up the page, in the middle of the long page, with the other one wholly above the view.
+    await evaluate(`(() => {
+      const read = [...document.querySelectorAll('[data-app]')].at(-1), transcript = read.closest('.glass-scroller');
+      transcript.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      transcript.scrollTop += read.getBoundingClientRect().top - transcript.getBoundingClientRect().top + 300;
+    })()`);
+    const measure = async () => await evaluate(`(() => {
+      const [above, read] = [...document.querySelectorAll('[data-app]')].slice(-2), top = read.closest('.glass-scroller').getBoundingClientRect().top;
+      return {
+        id: above.dataset.app,
+        height: Math.round(above.querySelector('[data-app-box]').getBoundingClientRect().height),
+        outOfView: above.getBoundingClientRect().bottom < top,
+        readAt: read.getBoundingClientRect().top - top,
+      };
+    })()`) as { id: string; height: number; outOfView: boolean; readAt: number };
+    await expect.poll(async () => (await measure()).readAt, { timeout: 10_000 }).toBeCloseTo(-300, -1);
+    const before = await measure();
+    expect(before).toMatchObject({ height: week, outOfView: true });
+
+    await botCalls("Add the weekend.", { app_id: before.id, html: flowing([...WEEK, "Friday: demo", "Saturday: rest"]) });
+    await expect.poll(async () => (await measure()).height, { timeout: 30_000 }).toBe(flowingHeight(WEEK.length + 2));
+    const after = await measure();
+    expect(after.outOfView).toBe(true);
+    expect(Math.abs(after.readAt - before.readAt)).toBeLessThanOrEqual(1);
+    await ui("screenshot", "--out", join(evidenceDir, "reply-reading.png"));
+  }, 240_000);
+});

@@ -28,7 +28,7 @@ const FIELDS = [
   "url", "baseUrl", "customUrl", "model", "headers", "providerKeys", "everyClaudeBot", "enabled", "bank", "replaceMemory",
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",
-  "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
+  "skillBurger", "threadTabs", "teamLayout", "suggestedReplies", "automationCanvas", "skillsLibrary", "promotions", "pointAndAsk", "phonePush", "continueAfterLimit",
   "roomMemoryCapture", "skillAuthoring", "skillReview", "skillReviewSteps", "shareLearnedSkills", "autoRecall", "eventLogRetentionDays", "eventLogMaxBytes", "maxConcurrentPerBot",
   "primary", "fallback", "provider", "maxPerTurn", "complexity", "dailyUsd", "voice", "playbackRate", "admins",
   "callPauseMs", "everyReply", "fishModel", "hearWith", "hearLanguage", "customEndpoint", "azureEndpoint",
@@ -194,7 +194,7 @@ describe("an address a phone names for a key", () => {
 const BOT_FIELDS = [
   "unread", "pinned", "pinnedMessageId", "color", "mascotExpression", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial",
   "avatarUrl", "avatarCrop", "avatarZoom", "avatarFocusX", "avatarFocusY", "sidebarHidden", "welcomed",
-  "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers", "cwd", "browser", "recordBrowserSteps", "xResearch", "composio",
+  "hidden", "approvalMode", "acknowledgeLocalAuto", "fallback", "mcpServers", "mcpOptIns", "mcpSwitch", "cwd", "browser", "recordBrowserSteps", "xResearch", "composio",
   "connectorScopes", "computer", "cloudBackend", "visibility", "checkWork", "memoryModel", "cacheKeepWarm", "maxThreads", "mainThreadChoice",
   "name", "title", "description", "soul", "notifications", "modelSelection", "requireAvailableModel", "projects", "playbooks", "assignedSkills",
   "threadId", "connectorTools", "toolsOff", "speakReplies", "voiceNotes", "voiceNoteEveryReply", "mayCallPhone", "liveOverride", "liveVoice", "phoneApps",

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { callTool, type ToolCallContext } from "./drivers/agents-call.ts";
 import { fullInputSchema } from "./drivers/agents-catalog.ts";
 import { parseTriggerRequest } from "./trigger-tools.ts";
-import { unmatchedPayloadField, WebhookManager, type WebhookManagerOptions } from "./webhooks.ts";
+import { unmatchedPayloadField } from "./webhook-payload.ts";
+import { WebhookManager, type WebhookManagerOptions } from "./webhooks.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

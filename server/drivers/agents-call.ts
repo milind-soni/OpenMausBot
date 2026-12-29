@@ -47,6 +47,8 @@ export interface ToolCallContext {
   externalRuntime: boolean;
   // Presentation only: the server still authenticates and scopes every call.
   sharedComputers: boolean;
+  /** The bot was shown the page tool of a page that sits in the reply. Absent means the card's. */
+  inlinePages?: boolean;
   client: HarnessClient;
 }
 
@@ -63,6 +65,7 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv, signal?: AbortSig
     threadId: env.OMB_THREAD_ID ?? "",
     externalRuntime: env.OMB_EXTERNAL_RUNTIME === "1",
     sharedComputers: profile.sharedComputers,
+    ...(profile.inlinePages ? { inlinePages: true } : {}),
     client: harnessClientFromEnv(env, signal),
   };
 }
@@ -186,7 +189,7 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
 export async function callTool(called: string, input: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { name, arguments: given } = resolveAgentsCall(called, input);
   const args = dropBlankArguments(name, given);
-  const refused = outOfBounds(name, fullInputSchema(name), args);
+  const refused = outOfBounds(name, fullInputSchema(name, context.inlinePages), args);
   if (refused) return { text: refused, isError: true };
   const member = agentsCallMember(name, args);
   const { botId: BOT_ID, threadId: THREAD_ID } = context;
@@ -212,7 +215,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       body: JSON.stringify({ path: args.path, ...(typeof args.name === "string" ? { name: args.name } : {}) }),
     });
     if (!ok) return { text: String(body.error ?? "Could not attach that file."), isError: true };
-    return { text: `Attached ${String(body.name ?? "the file")} (${Number(body.bytes ?? 0)} bytes). It now appears in the chat with a preview.` };
+    const file = `${String(body.name ?? "the file")} (${Number(body.bytes ?? 0)} bytes)`;
+    return { text: body.heldForReview === true
+      ? `Held ${file} for review. It has not been published in the chat.`
+      : `Attached ${file}. It now appears in the chat with a preview.` };
   }
   if (CARD_TOOL_NAMES.has(name)) return callCardTool(name, args, context);
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
@@ -266,6 +272,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     delete canonical.botIds;
     delete canonical.groupId;
     delete canonical.doneWhen;
+    if (canonical.amend === null) delete canonical.amend;
     if (canonical.bot_ids === undefined) canonical.bot_ids = args.botIds;
     // Both destination spellings are accepted and the documented group_id wins, but a blank group_id must not mask a
     // nonblank groupId from an older tool list.
@@ -281,11 +288,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       && (canonical.thread === undefined || (typeof canonical.thread === "string" && /^[\w-]{1,128}$/.test(canonical.thread)))
       && (canonical.reply === undefined || canonical.reply === "resume" || canonical.reply === "none")
       && optional("consult", "boolean") && optional("in_my_folder", "boolean")
-      && optional("done_when", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string")
+      && optional("done_when", "string") && optional("reason", "string") && optional("title", "string") && optional("answers", "string") && optional("amend", "boolean")
       && (canonical.group_id === undefined || canonical.group_id === null || typeof canonical.group_id === "string") && (canonical.files === undefined || canonical.files === null || (Array.isArray(canonical.files) && canonical.files.every((path) => typeof path === "string") && canonical.files.filter((path) => path.trim()).length <= 5));
     if (!usable) {
       return {
-        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), done_when, answers and files (an array of at most 5 file paths) are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
+        text: `coordinate_bots takes snake_case arguments: bot_ids (an array of 1-4 teammate ids) and message are required; group_id, reason, rework, title, thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), done_when, answers, amend (boolean) and files (an array of at most 5 file paths) are optional. Received: ${Object.keys(args).join(", ") || "none"}.`,
         isError: true,
       };
     }
@@ -296,6 +303,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       thread: canonical.thread, reply: canonical.reply,
       title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
+      amend: canonical.amend === true ? true : undefined,
       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined, files: Array.isArray(canonical.files) && canonical.files.some((path) => path.trim()) ? canonical.files.filter((path) => path.trim()) : undefined,
     }) });
     return apiAnswer(answer.ok, answer.status, answer.body);
@@ -328,6 +336,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     return {
       text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach resumes you when it settles; do not wait on them in this turn.${settled}`,
     };
+  }
+  if (name === "handoff") {
+    const action = String(args.action ?? ""), id = String(args.id ?? "").trim();
+    if (!["stop", "continue"].includes(action) || !/^[\w-]{4,64}$/.test(id)) {
+      return { text: 'handoff takes action ("stop" or "continue"), id (the assignment id from your receipt) and, for continue, follow_up.', isError: true };
+    }
+    const message = typeof args.follow_up === "string" ? args.follow_up.trim() : "";
+    const { ok, status, body: r } = await apiResponse(`/api/internal/handoffs/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(message ? { message } : {}) });
+    if (action === "continue") return apiAnswer(ok, status, r);
+    if (!ok) return { text: `Couldn't ${action} hand-off ${id}: ${String(r.error ?? `HTTP ${status}`).replace(/\.$/, "")}.`, isError: true };
+    if (r.outcome === "already-ended") return { text: `Hand-off ${id} had already ended (${String(r.status ?? "")}); nothing was stopped.` };
+    if (r.goesOnElsewhere) return { text: `Hand-off ${id} is stopped here and its report comes back to you as stopped, but its teammate is on another server, which can't be told to stop: what it already started there goes on. Tell the person that.` };
+    return { text: `Stopped hand-off ${id} and what it handed on. Its report comes back to you as stopped; check what it already did before handing the work on again.` };
   }
   if (name === "list_bots") {
     const r = await api(`/api/internal/agents?self=${encodeURIComponent(BOT_ID)}`);
@@ -428,10 +449,11 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (args.model_selection !== undefined) {
       const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
       if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
-        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))) {
-        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and effort only from that engine's efforts.", isError: true };
+        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+        || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.", isError: true };
       }
-      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}) };
+      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) };
     }
     if (args.report_back === true) body.reportBack = true;
     if (args.helper === true) {

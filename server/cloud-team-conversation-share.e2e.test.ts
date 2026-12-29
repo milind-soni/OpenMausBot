@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
@@ -81,6 +82,7 @@ async function turn(who: Who, botId: string, threadId: string, text: string): Pr
   const sent = await as(who, "POST", `/api/bots/${botId}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => await idle(who) && ((await messages(who, threadId)).body.messages as unknown[]).length >= before + 2 && existsSync(join(team.home, "dump.json")));
+  expect(failedTurns(((await messages(who, threadId)).body.messages as object[]).slice(before))).toEqual([]);
   return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as Dump;
 }
 const opened = async (who: Who, botId: string, title: string) => {
@@ -344,6 +346,65 @@ describe("someone leaving", () => {
     for (const { threadId } of shared) expect(await taskOf("ana", threadId)).toMatchObject({ private: true });
     const { threadId, said: earlier } = shared[1]!;
     expect(said(await turn("ana", scout, threadId, "What was planned?")), "the bot still has the conversation so far").toContain(earlier);
+  }, hostTimeout(120_000));
+
+  it.each([["at once", false], ["after a stop halfway", true]] as const)("runs nothing the leaver wrote in the chat they shared once it is the other's alone, %s", async (_name, stopped) => {
+    const email = `leaver-${randomBytes(4).toString("hex")}@acme.test`;
+    tokens.leaver = (await team.pair({ email, role: "member" })).token!;
+    const plan = await opened("leaver", scout, "Plan");
+    expect((await as("leaver", "POST", `/api/bots/${scout}/tasks/${plan}/share`, { with: { email: ANA.email } })).status).toBe(200);
+    const made = await as("leaver", "POST", "/api/routines", { name: "Errand", prompt: "Check", botId: scout, resultsThreadId: plan, schedule: { type: "daily", time: "09:00" } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const leave = () => team.signed("POST", "/api/cloud/team/member-left", { email });
+    if (stopped) {
+      writeFileSync(FAULT, JSON.stringify({ file: "conversation-shares.json", nth: 1, stops: "after" }));
+      await expect(leave()).rejects.toThrow();
+      await team.relaunch();
+      for (const [who, person] of [["olive", OLIVE], ["ana", ANA]] as const) tokens[who] = (await team.pair(person)).token!;
+    }
+    expect((await leave()).status).toBe(200);
+    const kept = (await as("ana", "GET", "/api/routines")).body.routines.find((one: { id: string }) => one.id === made.body.routine.id);
+    expect(await taskOf("ana", plan)).toMatchObject({ private: true });
+    expect(kept).toMatchObject({ enabled: false });
+  }, hostTimeout(120_000));
+
+  it.each([
+    ["they can't be saved as off", { nth: 1, stops: false }],
+    ["they can't be saved as nobody's", { nth: 2, stops: false }],
+    ["the server stops before they are saved", { nth: 1, stops: "before" }],
+  ] as const)("ends the webhooks the leaver made for good, and names them once, when %s and the Admin asks again", async (_what, fault) => {
+    const email = `leaver-${randomBytes(4).toString("hex")}@acme.test`, name = `Orders ${email}`;
+    tokens.leaver = (await team.pair({ email, role: "admin" })).token!;
+    const made = await as("leaver", "POST", "/api/webhooks", { name, prompt: "", botId: scout, delivery: "post" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const { id, endpointId } = made.body.webhook as { id: string; endpointId: string };
+    const secret = (await as("olive", "GET", `/api/webhooks/${id}/address`)).body.credential.secret as string;
+    const hooks = new URL(team.base);
+    hooks.port = String(Number(hooks.port) + 1);
+    const calls = async () => (await fetch(new URL(`/hooks/${endpointId}/${encodeURIComponent(secret)}`, hooks), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "A new order" }) })).status;
+    const rows = async () => ((await as("olive", "GET", "/api/admin-activity?what=all")).body.entries as Array<{ action: string; target?: { id?: string }; after?: unknown }>).filter((row) => row.action === "webhook.update" && row.target?.id === id);
+    const saved = () => (JSON.parse(readFileSync(join(team.home, ".openmausbot", "webhooks.json"), "utf8")).webhooks as Array<{ id: string; enabled: boolean; maker?: string }>).find((hook) => hook.id === id)!;
+    expect(await calls()).toBe(202);
+
+    const leave = () => team.signed("POST", "/api/cloud/team/member-left", { email });
+    writeFileSync(FAULT, JSON.stringify({ file: "webhooks.json", ...fault }));
+    if (fault.stops) {
+      await expect(leave()).rejects.toThrow();
+      await team.relaunch();
+      for (const [who, person] of [["olive", OLIVE], ["ana", ANA]] as const) tokens[who] = (await team.pair(person)).token!;
+    } else {
+      expect((await leave()).status).toBe(500);
+      expect(await calls()).toBe(409);
+    }
+    expect(existsSync(FAULT), "the save was reached").toBe(false);
+    expect(saved().maker, "still theirs, for the next request to find").toBeDefined();
+    expect(await rows()).toEqual([]);
+
+    for (const _again of [1, 2]) expect((await leave()).status).toBe(200);
+    expect(await calls()).toBe(409);
+    expect(saved()).toMatchObject({ enabled: false });
+    expect(saved()).not.toHaveProperty("maker");
+    await expect.poll(rows, { timeout: hostTimeout(5_000) }).toEqual([expect.objectContaining({ after: { enabled: false } })]);
   }, hostTimeout(120_000));
 
   it("deletes nothing while the shares can't be read, and hands the conversation over once they can", async () => {

@@ -80,6 +80,7 @@ Use only mapped, tested commands:
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
 - [Chat widgets](widgets.md)
+- [Pages in the reply](reply-pages.md)
 - [Pages and apps in a room](room-pages.md)
 - [Published apps](published-apps.md)
 - [Included app hosting](included-hosting.md)

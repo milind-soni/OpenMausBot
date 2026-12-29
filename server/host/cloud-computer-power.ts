@@ -7,6 +7,7 @@ import { BOAT_DELETING, BOAT_DELETION_FINISHED, hasPendingBoatDeletionForBot } f
 import { boatHealth, type BoatHealth } from "../boat-health.ts";
 import { boatReadiness, type BoatAnswer, type BoatReadiness } from "../boat-ready.ts";
 import type { WakeTimeoutContext, WakeTimeoutOutcome } from "../boat-recovery.ts";
+import type { WakeHealAsker } from "../boat-wake-heal.ts";
 import type { WakeResult } from "./cloud-computer-lifecycle.ts";
 import { withinBudget } from "../auto-vm-claims.ts";
 import { backgroundCommandRunning } from "../cloud-computer-background.ts";
@@ -24,6 +25,8 @@ export const ROUTINE_DUE_SOON_MS = 30 * 60_000;
 const MAX_LISTING_RETRY_MS = 60 * 60_000;
 /** Above a slow first start; Boat's own ready wait is 90 seconds. */
 export const CLOUD_COMPUTER_START_BUDGET_MS = Math.max(1_000, Number(process.env.OMB_CLOUD_COMPUTER_START_BUDGET_MS) || 150_000);
+/** A wake ends this long before its start's budget, so a computer that did not wake can still be replaced for the turn. */
+const WAKE_ENDS_EARLY_MS = 5_000;
 export const CLOUD_COMPUTER_STARTING = "The cloud computer is still starting. This call was not performed. Take a fresh screenshot in a moment.";
 export const CLOUD_COMPUTER_DID_NOT_START = "the cloud computer didn't start in time";
 /** The provider says ready and the computer is silent. Worded apart from a start that failed, and passing: three runs in
@@ -58,8 +61,15 @@ export interface CloudComputerPowerDeps {
   lifecycle?: {
     wake(owner: string, machine: { id: string; state: string }, budgetMs: number, signal?: AbortSignal): Promise<WakeResult>;
     started(owner: string, boxId: string): void;
+    /** It was found up: its waits that did not wake it are over. */
+    up(boxId: string): void;
     used(owner: string): Promise<void>;
   };
+  /** Replaces a bot's computer that keeps not waking, within every guard (boat-wake-heal.ts), so the turn goes on on the new
+   * one; `next`: look the computer up again. Absent, none is replaced. */
+  replaceIfStuck?(owner: string, boxId: string, asker: WakeHealAsker & { turn: TurnOwner }): Promise<{ next: boolean; why: string; quiet?: true }>;
+  /** Such a replacement of this owner's computer that is under way, asked for by another run; resolves once it ended. */
+  replacing?(owner: string): Promise<void> | null;
 }
 
 /** How a turn's start went, for the line the bot hears meanwhile. */
@@ -78,7 +88,8 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   const timers = new Map<string, ComputerIdleTimer>();
   /** When each computer was last used, so its sleep says how long it really sat idle. */
   const lastUsed = new Map<string, number>();
-  const turnOwners = new Map<string, { generation: string; owner: string }>();
+  /** `ended`: aborted once the turn is over. */
+  const turnOwners = new Map<string, { generation: string; owner: string; ended: AbortController }>();
   /** A start can outlive the turn that asked for it; stopping a computer mid-create would make provisionBoat delete it. */
   const starting = new Map<string, number>();
   const readiness = deps.readiness ?? boatReadiness;
@@ -147,25 +158,34 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
   }
 
   /** Before the wake, so a start that fails or outlives its turn still leaves the computer timed. */
-  function attached(turn: TurnOwner, owner: string): void {
-    turnOwners.set(turn.threadId, { generation: turn.generation, owner });
+  function attached(turn: TurnOwner, owner: string): AbortSignal {
+    const held = turnOwners.get(turn.threadId);
+    const ended = held?.generation === turn.generation ? held.ended : new AbortController();
+    if (held && held.ended !== ended) held.ended.abort();
+    turnOwners.set(turn.threadId, { generation: turn.generation, owner, ended });
     used(owner);
+    return ended.signal;
   }
+
+  /** The turn still holds its thread: not stopped, and no newer turn took over. */
+  const holds = (turn: TurnOwner) => turnOwners.get(turn.threadId)?.generation === turn.generation;
 
   function released(turn: TurnOwner): void {
     const held = turnOwners.get(turn.threadId);
-    if (held?.generation !== turn.generation) return;
+    if (!held || !holds(turn)) return;
     turnOwners.delete(turn.threadId);
+    held.ended.abort();
     used(held.owner);
   }
 
   /** `existingOnly`: wake or attach the bot's computer, but never create one (null when it has none). Every wait inside
-   * fits `budgetMs`. */
-  async function start(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs?: number } = {}) {
-    attached(turn, bot.id);
+   * fits `budgetMs`, except a replacement's, its last checks included (`progress.replacing` meanwhile): a turn that gave up
+   * during those would go without the computer just as its new one is made. */
+  async function start(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs?: number; onReplacing?(): void; progress?: { replacing: boolean } } = {}) {
+    const signal = attached(turn, bot.id);
     starting.set(bot.id, (starting.get(bot.id) ?? 0) + 1);
     try {
-      return await startBotBoat(bot, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS));
+      return await startBotBoat(bot, opts.existingOnly === true, Date.now() + (opts.budgetMs ?? CLOUD_COMPUTER_START_BUDGET_MS), opts.progress ?? { replacing: false }, { turn, signal, ...(opts.onReplacing ? { onReplacing: opts.onReplacing } : {}) });
     } finally {
       const left = (starting.get(bot.id) ?? 1) - 1;
       if (left > 0) starting.set(bot.id, left);
@@ -173,35 +193,70 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     }
   }
 
-  async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number) {
+  /** Created or woken just now: its first answer is waited for as after a wake. */
+  const justWoke = (boxId: string) => { unheard.add(boxId); health.woke(boxId, true); };
+
+  /** A replacement was made for this owner, whoever asked for it: every turn that goes on on it waits as after a wake. */
+  function created(owner: string, boxId: string): void {
+    justWoke(boxId);
+    used(owner);
+  }
+
+  async function startBotBoat(bot: BotRecord, existingOnly: boolean, deadline: number, progress: { replacing: boolean }, asker: WakeHealAsker & { turn: TurnOwner }) {
+    const underWay = deps.replacing?.(bot.id);
+    if (underWay) { progress.replacing = true; await underWay; }
     let b = await boat.findBoat(cfg, bot.id);
     const lifecycleOf = () => boat.boatTurnLifecycleAction(typeof b?.state === "string" ? b.state : null);
     let lifecycle = lifecycleOf();
-    // Its id is known now (after a restart, not before this lookup): one near its deadline is renewed before the turn uses it.
-    if (lifecycle === "attach") void deps.lifecycle?.used(bot.id);
+    if (lifecycle === "attach") {
+      if (typeof b?.id === "string") deps.lifecycle?.up(b.id);
+      // Its id is known now (after a restart, not before this lookup): one near its deadline is renewed before the turn uses it.
+      void deps.lifecycle?.used(bot.id);
+    }
+    /** A computer that keeps not waking: replaced (within every guard) before the turn waits on it again. */
+    const replaced = async (boxId: string) => {
+      progress.replacing = true;
+      const healed = await deps.replaceIfStuck?.(bot.id, boxId, asker).catch((error: unknown) => ({ next: false, why: String(error) }));
+      progress.replacing = healed?.next === true;
+      if (!healed || ("quiet" in healed && healed.quiet)) return false;
+      deps.log(`cloud computer ${bot.id}: ${boxId} keeps not waking: ${healed.why}`);
+      if (healed.next) {
+        b = await boat.findBoat(cfg, bot.id);
+        lifecycle = lifecycleOf();
+        if (typeof b?.id === "string" && b.id !== boxId) justWoke(b.id);
+      }
+      return healed.next;
+    };
+    if (lifecycle === "wake" && typeof b?.id === "string") await replaced(b.id);
     if (lifecycle === "provision" && existingOnly) return null;
     if (lifecycle === "provision") {
       broadcast({ kind: "computer", botId: bot.id, state: "provisioning", place: "cloud" });
       await provisionOnceRemoved(bot, deadline);
       b = await boat.findBoat(cfg, bot.id);
       lifecycle = lifecycleOf();
-      if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); deps.lifecycle?.started(bot.id, b.id); }
+      if (typeof b?.id === "string") { justWoke(b.id); deps.lifecycle?.started(bot.id, b.id); }
     }
     // An archived Boat answers every action with an error until it resumes: wake it once here.
     if (lifecycle === "wake") {
       broadcast({ kind: "computer", botId: bot.id, state: "waking", place: "cloud" });
-      const budgetMs = Math.max(1_000, deadline - Date.now());
+      const budgetMs = Math.max(1_000, deadline - WAKE_ENDS_EARLY_MS - Date.now());
       if (deps.lifecycle && typeof b?.id === "string") {
         const woken = await deps.lifecycle.wake(bot.id, { id: b.id, state: String(b.state) }, budgetMs);
         if (woken.ok) b = woken.machine;
         else {
           deps.log(`cloud computer ${bot.id}: did not wake for a turn: ${woken.detail}`);
+          // The wait just recorded may be the one that meets the rule: the turn goes on on the new computer.
+          if (woken.verdict.reason !== "gone" && await replaced(b.id)) {
+            if (typeof b?.id === "string") justWoke(b.id);
+            return b && lifecycleOf() === "attach" ? b : null;
+          }
           // A refusal is the turn's to report in its own words, as before.
           if (woken.error !== undefined) throw woken.error;
         }
       } else b = (await boat.readyBoat(cfg, bot.id, budgetMs)) ?? b;
       lifecycle = lifecycleOf();
-      if (typeof b?.id === "string") { unheard.add(b.id); health.woke(b.id, true); }
+      if (typeof b?.id === "string") justWoke(b.id);
+      if (lifecycle !== "attach" && Date.now() >= deadline - WAKE_ENDS_EARLY_MS) throw new Error(CLOUD_COMPUTER_DID_NOT_START);
     }
     return b && lifecycle === "attach" ? b : null;
   }
@@ -261,21 +316,26 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
    * bringing the computer back meanwhile. */
   const passing = (why: string) => Object.assign(new Error(why), { status: 503, transient: true, keepsTrying: true });
 
-  /** A bot's own computer for a turn: started (woken, or created) within `budgetMs`, then waited on until it answers. One
-   * woken or created here that stays silent past the wake's patience is restarted (its files kept) and waited for again;
-   * only if it is still silent and every guard holds is it set aside, with its files, for a new one, and the turn goes on
-   * on that. Otherwise the turn's claim fails as a passing failure, and the computer is left as it is. Null when
-   * `existingOnly` and the bot has none. */
+  /** A bot's own computer for a turn: started (woken, or created) within `budgetMs`, or replaced, however long that takes, when
+   * it keeps not waking, then waited on until it answers. One woken or created here that stays silent past the wake's
+   * patience is restarted (its files kept) and waited for again; only if it is still silent and every guard holds is it set
+   * aside, with its files, for a new one, and the turn goes on on that. Otherwise the turn's claim fails as a passing
+   * failure, and the computer is left as it is. Null when `existingOnly` and the bot has none. */
   async function ready(bot: BotRecord, turn: TurnOwner, opts: { existingOnly?: boolean; budgetMs: number } & CloudComputerReadyHooks) {
     for (let replaced = false; ; replaced = true) {
       // The replacement stands in for the computer the bot already had, so it is made even where a first one would not be.
-      const machine = await withinBudget(start(bot, turn, { existingOnly: !replaced && opts.existingOnly, budgetMs: opts.budgetMs }), opts.budgetMs, CLOUD_COMPUTER_DID_NOT_START);
+      const progress = { replacing: false };
+      const started = start(bot, turn, { existingOnly: !replaced && opts.existingOnly, budgetMs: opts.budgetMs, progress, ...(opts.onReplacing ? { onReplacing: opts.onReplacing } : {}) });
+      const machine = await withinBudget(started, opts.budgetMs, CLOUD_COMPUTER_DID_NOT_START).catch((error: unknown) => {
+        if (progress.replacing) return started;
+        throw error;
+      });
       if (!machine) {
         if (replaced) throw passing("the cloud computer was set aside, with its files, for a new one, but the new one could not be found yet. Trying again later is fine");
         return null;
       }
       const boxId = machine.id as string;
-      if (replaced) { unheard.add(boxId); health.woke(boxId, true); }
+      if (replaced) justWoke(boxId);
       waits.set(boxId, (waits.get(boxId) ?? 0) + 1);
       let outcome: WakeTimeoutOutcome;
       try {
@@ -291,6 +351,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
       }
       if (outcome.kind === "answers") return machine;
       if (outcome.kind === "kept") throw passing(outcome.why);
+      if (!holds(turn)) throw passing("the turn that asked for the cloud computer is over");
       deps.log(`cloud computer ${bot.id}: ${boxId} ${outcome.kind === "gone" ? "is gone" : "was set aside"} after it did not answer its wake; starting the new one for the turn`);
     }
   }
@@ -303,6 +364,7 @@ export function createCloudComputerPower(deps: CloudComputerPowerDeps) {
     waiting: (boxId: string): boolean => waits.has(boxId),
     attached,
     released,
+    created,
     used,
     /** A computer is on (its idle window runs here) or starting: a Cloud home on a plan that sleeps stays awake for it,
      * since its idle timer lives in this process. */

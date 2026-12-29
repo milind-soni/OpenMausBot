@@ -9,8 +9,8 @@ import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
 import { readRegistryFolder, type RegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { routineHome } from "./routine-home.ts";
 import { THREAD_PURGES_TABLE } from "./thread-purges.ts";
+import { entriesLost, readStarters } from "./thread-starters.ts";
 
-const PERSON = /^p_[\w-]{22}$/;
 const MARKERS: ReadonlySet<string> = new Set([CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY]);
 const IN_CHUNK = 500;
 
@@ -44,12 +44,14 @@ export function teamPrivateThreads(files: { starters: string; registry: Registry
     for (const task of rows(group.tasks)) if (typeof task.threadId === "string") rooms.add(task.threadId);
   }
   const threads = new Set<string>();
-  const starters = readJson(files.starters);
-  for (const [threadId, person] of Object.entries(record(starters) ? starters : {})) {
-    if (typeof person === "string" && PERSON.test(person) && !MARKERS.has(person) && !rooms.has(threadId)) threads.add(threadId);
-  }
+  const starters = readStarters(files.starters);
+  for (const [threadId, person] of starters.entries) if (!MARKERS.has(person) && !rooms.has(threadId)) threads.add(threadId);
   const bots = new Set<string>();
-  for (const bot of rows(roster(files.registry, "bots"))) {
+  const everyBot = rows(roster(files.registry, "bots"));
+  // Security: with entries lost, a conversation without one may be a member's private chat.
+  const lost = entriesLost(starters, everyBot.length > 0);
+  for (const bot of everyBot) {
+    if (lost) for (const task of rows(bot.tasks)) if (typeof task.threadId === "string" && !starters.entries.has(task.threadId)) threads.add(task.threadId);
     if (!ownBot(bot) || typeof bot.id !== "string") continue;
     bots.add(bot.id);
     if (typeof bot.threadId === "string") threads.add(bot.threadId);

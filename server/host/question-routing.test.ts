@@ -12,7 +12,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutcome | Error; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutcome | Error; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean; refuseAmendments?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -53,6 +53,7 @@ function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutc
   const recorded: Array<{ id: string; botId: string }> = [];
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
+  const amendments: string[] = [];
   const deps: QuestionRoutingDeps = {
     handedInUnproven: () => {}, store: store as unknown as QuestionRoutingDeps["store"],
     active: () => [...nodes.values()],
@@ -76,6 +77,14 @@ function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutc
       if (options.steer instanceof Error) throw options.steer;
       return options.steer ?? "steered";
     },
+    amendAssignment: (id, text) => {
+      const work = nodes.get(id);
+      if (!work || options.refuseAmendments) return false;
+      amendments.push(text);
+      nodes.set(id, { ...work, hasPendingAmendments: true });
+      return true;
+    },
+    isolateAmendment: () => true,
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
     wentToPerson: (id) => options.wentToPerson?.[id],
@@ -83,7 +92,7 @@ function world(options: { live?: string[]; privateTo?: string; steer?: SteerOutc
     farSide: (threadId) => (options.farSide ?? []).includes(threadId),
     levelOf: (botId) => options.levels?.[botId] ?? "ask",
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, recorded, settled, steered };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, recorded, settled, steered, amendments };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -251,7 +260,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => "refused", mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
+      steer: async () => "refused", amendAssignment: () => false, isolateAmendment: () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
@@ -748,4 +757,48 @@ describe("work from outside stays out of a person's work", () => {
     expect(await own.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Excel", threadId: "work" })).toMatchObject({ outcome: "injected" });
     expect(own.steered).toHaveLength(1);
   });
+});
+
+it("amends only work delegated from the exact Chief conversation", async () => {
+  const w = world();
+  const original = w.node({ status: "running" });
+  const input = { sender: FUCHS, senderThreadId: "another-chat", target: DACHS, threadId: original.threadId,
+    chiefFollowup: true, selected: true, message: "Use the second source" };
+  expect(await w.routing.relay(input)).toMatchObject({ outcome: "failed" });
+  expect(w.steered).toHaveLength(0);
+  expect(await w.routing.relay({ ...input, senderThreadId: "inbox", sentThisTurn: new Set([original.id]) }))
+    .toMatchObject({ outcome: "injected", requestId: original.id, threadId: original.threadId });
+  expect(w.steered.map(entry => entry.threadId)).toEqual([original.threadId]);
+});
+
+it("queues later Chief updates instead of steering ahead of an already saved update", async () => {
+  const w = world();
+  const work = w.node({ status: "running", hasPendingAmendments: true });
+  const input = { sender: FUCHS, senderThreadId: "inbox", target: DACHS, threadId: work.threadId, chiefFollowup: true, selected: true };
+  for (const message of ["Use red", "Actually use green"]) {
+    expect(await w.routing.relay({ ...input, message })).toMatchObject({ outcome: "queued", requestId: work.id });
+  }
+  expect(w.amendments).toEqual(["Use red", "Actually use green"]);
+  expect(w.steered).toEqual([]);
+});
+
+it("does not blame the engine when a pending Chief update cannot be saved", async () => {
+  const w = world({ refuseAmendments: true });
+  const work = w.node({ status: "running", hasPendingAmendments: true });
+  const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS,
+    threadId: work.threadId, chiefFollowup: true, selected: true, message: "Use the updated source" });
+  expect(receipt).toMatchObject({ outcome: "failed", detail: expect.stringContaining("No live update was attempted") });
+  expect(w.steered).toEqual([]);
+});
+
+it("keeps an unconfirmed Chief amendment on its original assignment without a second send", async () => {
+  const w = world({ steer: new Error("connection lost") });
+  const work = w.node({ status: "running" });
+  const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS,
+    threadId: work.threadId, chiefFollowup: true, selected: true, message: "Use the updated source" });
+  expect(receipt).toMatchObject({ outcome: "indeterminate", requestId: work.id });
+  expect(w.steered).toHaveLength(1);
+  expect(w.amendments).toEqual([]);
+  expect(w.rows("work")).toEqual([expect.objectContaining({ text: "Use the updated source", steerUnconfirmed: true })]);
+  expect(w.rows("inbox")).toEqual([]);
 });

@@ -293,6 +293,8 @@ export interface ProviderAdapter {
     effortLevels?: readonly EffortLevel[];
     /** The driver validates and applies model-specific variant IDs per session. */
     modelVariants?: boolean;
+    /** The adapter verifies the requested variant against the live session before prompting. */
+    sessionModelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
     /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
@@ -321,6 +323,10 @@ export interface ProviderAdapter {
     /** The tool the model asks the person with: its question and choices become a card they answer with a tap. */
     askTool?: ToolIdentity;
   };
+  /** Whether a turn reaches this URL server of integrations.custom by OpenMausBot's own plain connection (mcp-remote-proxy.ts),
+   * so the app's own try of its address holds for the turn. Absent where the engine connects by itself, or where its own
+   * settings may name a proxy the app can't see; Claude Code, which does both, says so only of a server it waited for in vain. */
+  connectsUrlMcp?(name: string, server: RemoteMcpSpec): boolean;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
   /** Never throws for a vanished ask: `unavailable` means nobody could take the answer, and the caller treats it as a deny. */
@@ -576,6 +582,8 @@ export interface ModelCatalog {
     contextWindow?: number;
     /** Discovery hints; the native session revalidates these before each turn. */
     variants?: ModelVariantOption[];
+    /** The last read of the list did not look this model up: `variants` are an earlier read's, and only the session can refuse one. */
+    variantsUnconfirmed?: true;
     /** Effort levels this model accepts when narrower/wider than the engine default. */
     effortLevels?: readonly EffortLevel[];
     /** The organization of the signed-in account turned this model off: the engine would answer with another. */

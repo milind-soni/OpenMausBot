@@ -25,6 +25,9 @@ export const SESSION_TOOL_BUDGET_ENV = "OMB_SESSION_TOOL_BUDGET";
 /** The least set aside for a server whose list is not known yet. */
 export const UNKNOWN_LIST_RESERVE = 8_000;
 
+/** The least set aside for the tool names of the servers an engine lists lazily, which it still shows the model. */
+export const LAZY_NAMES_RESERVE = 4_000;
+
 /** Servers every session lists in full: OpenMausBot's own and the connected apps. The rest may be served through a search. */
 export const CORE_SERVERS: ReadonlySet<string> = new Set(["agents", "computer", "browser", "composio", OWN_APPS_SERVER]);
 
@@ -50,10 +53,21 @@ export interface SessionBudgetOptions {
   /** Where relays record the lists they relay. */
   recordsDir?: string;
   log?: (line: string) => void;
+  /** Whether the engine loads a server's tool definitions only when the model asks for them. Those cost the session's
+   * budget their names alone, so they are listed in full. */
+  lazy?: (server: string) => boolean;
 }
 
 export function toolListRecordPath(recordsDir: string, botId: string, server: string): string {
   return join(recordsDir, `${createHash("sha256").update(`${botId}\0${server}`).digest("hex").slice(0, 40)}.json`);
+}
+
+/** Where the relay of `server`, one of `servers`, records its list. Size the catalog this session can actually see: never
+ * reuse a capped or restricted estimate after lifting the restriction, or an old unscoped estimate left by an earlier planner. */
+function recordOf(server: Stdio, servers: readonly AcpMcpServer[], options: SessionBudgetOptions): string {
+  const botId = options.botId ?? servers.map((entry) => ("command" in entry ? valueOf(entry.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
+  const key = JSON.stringify([server.name, options.selection, valueOf(server.env, "OMB_TOOL_LIMIT"), valueOf(server.env, "OMB_TOOL_SCHEMA_PROFILE")]);
+  return toolListRecordPath(options.recordsDir ?? join(DATA_DIR, "tool-list-records"), botId, key);
 }
 
 /** The tools of `tools` the native CLI refuses for their name under server `server`. */
@@ -81,19 +95,16 @@ type Planned =
 /** `servers` with every server the session can size given its share of `budget`: OpenMausBot's own by their
  * OMB_TOOL_SCHEMA_PROFILE, relayed ones by OMB_TOOL_LIST_SHARE (and OMB_TOOL_LIST_RECORD, where they record their list). */
 export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, options: SessionBudgetOptions = {}): AcpMcpServer[] {
+  const { lazy, ...rest } = options;
+  if (lazy && servers.some((server) => lazy(server.name))) return withLazyServers(servers, budget, lazy, rest);
   const env = options.env ?? process.env;
   const log = options.log ?? ((line: string) => console.warn(line));
   if (env[SESSION_TOOL_BUDGET_ENV] === "0") return withSessionToolShares(servers, budget, log);
-  const recordsDir = options.recordsDir ?? join(DATA_DIR, "tool-list-records");
-  const botId = options.botId ?? servers.map((server) => ("command" in server ? valueOf(server.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
   const planned: Planned[] = servers.map((server) => {
     const own = ownServerToolList(server);
     if (own) return { server, kind: "own", tools: own };
     if (!("command" in server) || !server.args.some((arg) => RELAY.test(arg))) return { server, kind: "other" };
-    // Size the catalog this session can actually see. Never reuse a capped or restricted estimate after lifting
-    // the restriction, or an old unscoped estimate left by an earlier planner.
-    const key = JSON.stringify([server.name, options.selection, valueOf(server.env, "OMB_TOOL_LIMIT"), valueOf(server.env, "OMB_TOOL_SCHEMA_PROFILE")]);
-    const record = toolListRecordPath(recordsDir, botId, key);
+    const record = recordOf(server, servers, options);
     const gated = gatedOwnList(server);
     return { server, kind: "relay", tools: readRecordedToolList(record) ?? gated ?? UNKNOWN_LIST_RESERVE, record, gatedOwn: gated !== null };
   });
@@ -144,6 +155,33 @@ export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, o
     const kept = entry.server.env.filter(({ name }) => name !== TOOL_LIST_SHARE_ENV && name !== TOOL_LIST_RECORD_ENV);
     return { ...entry.server, env: [...kept, { name: TOOL_LIST_SHARE_ENV, value: String(share) }, { name: TOOL_LIST_RECORD_ENV, value: entry.record }] };
   });
+}
+
+/** `servers` on an engine that lazy-loads some of them. Those list every tool, since the session holds only their names; a
+ * relay among them records its list, by which the next session counts them. The others share what the names leave, never
+ * so little that one of them leaves a tool out: that the native CLI counts these names in its budget is assumed, not
+ * measured. */
+function withLazyServers(servers: AcpMcpServer[], budget: number, lazy: (server: string) => boolean, options: SessionBudgetOptions): AcpMcpServer[] {
+  const relays = (options.env ?? process.env)[SESSION_TOOL_BUDGET_ENV] !== "0";
+  let names = 0;
+  let floor = 0;
+  const listed = servers.map((server) => {
+    const relay = relays && "command" in server && server.args.some((arg) => RELAY.test(arg)) ? server : null;
+    const record = relay ? recordOf(relay, servers, options) : "";
+    const tools = ownServerToolList(server) ?? (relay && (readRecordedToolList(record) ?? gatedOwnList(relay)));
+    if (!lazy(server.name)) {
+      floor += tools ? toolListFloorBytes(tools) : budget;
+      return server;
+    }
+    for (const tool of tools ?? []) names += Buffer.byteLength(`mcp_${server.name}_${tool.name}`) + 1;
+    if (!relay) return server;
+    const kept = relay.env.filter(({ name }) => name !== TOOL_LIST_SHARE_ENV && name !== TOOL_LIST_RECORD_ENV);
+    return { ...relay, env: [...kept, { name: TOOL_LIST_RECORD_ENV, value: record }] };
+  });
+  const eager = servers.filter((server) => !lazy(server.name));
+  const fitted = withSessionToolBudget(eager, budget - Math.max(LAZY_NAMES_RESERVE, Math.min(names, budget - floor)), options);
+  const fittedOf = new Map(eager.map((server, index) => [server, fitted[index]!]));
+  return listed.map((server) => fittedOf.get(server) ?? server);
 }
 
 const listBytes = (tools: readonly ListedTool[] | number) => (typeof tools === "number" ? tools : toolListFloorBytes(tools));
