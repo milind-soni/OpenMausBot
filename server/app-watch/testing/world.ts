@@ -1,11 +1,12 @@
 // A person's bots, chats, mailboxes and AI, for tests of the engine: the clock, the timers, the reads and the AI are
 // fakes, and everything else is the real thing on a folder of its own.
-import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { vi } from "vitest";
 
-import { OwnedFile } from "../../atomic.ts";
+import { OwnedFile, renameWithRetry } from "../../atomic.ts";
 import { prepareWidgetPress } from "../../chat-widgets.ts";
 import { createConnectedReads, type EmailHeader, type ReplyHeaders } from "../../connected-reads.ts";
 import type { RequestAuth } from "../../request-auth.ts";
@@ -17,6 +18,22 @@ import type { WatchData } from "../state.ts";
 import type { AppReads, SentMail } from "../types.ts";
 import { watchWords } from "../card.ts";
 import { widgetActions } from "../../../shared/widget.ts";
+
+const realWrite = OwnedFile.prototype.write;
+/** The folders of the worlds whose disk is full. */
+const full = new Set<string>();
+/** The real write on a full disk: writing the bytes fails, on every system and for root too (a folder's mode stops neither
+ * Windows nor root). */
+function writeToFullDisk(file: OwnedFile, text: string): boolean {
+  const bytes = vi.spyOn(fs, "writeFileSync").mockImplementation(() => { throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }); });
+  syncBuiltinESMExports();
+  try {
+    return realWrite.call(file, text);
+  } finally {
+    bytes.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -41,8 +58,10 @@ export function world(options: { start?: string; zone?: string } = {}) {
   if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["Date"], now: at(options.start ?? "10:00") });
   // Without the real one's wait for the disk, which took most of the time of every test here.
   vi.spyOn(OwnedFile.prototype, "write").mockImplementation(function (this: OwnedFile, text) {
+    if (full.has(dirname(this.path))) return writeToFullDisk(this, text);
     writeFileSync(`${this.path}.tmp`, text);
-    renameSync(`${this.path}.tmp`, this.path);
+    renameWithRetry(`${this.path}.tmp`, this.path);
+    this.loaded(text);
     return true;
   });
   let count = 0;
@@ -245,8 +264,8 @@ export function world(options: { start?: string; zone?: string } = {}) {
       timers = [];
       w.engine = createAppWatch(deps);
     },
-    unwritable: () => { chmodSync(dir, 0o500); },
-    writable: () => { chmodSync(dir, 0o700); },
+    unwritable: () => { full.add(dir); },
+    writable: () => { full.delete(dir); },
     end() {
       w.writable();
       rmSync(dir, { recursive: true, force: true });
