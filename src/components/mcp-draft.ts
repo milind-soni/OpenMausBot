@@ -30,6 +30,8 @@ export type McpServerListing = (StdioMcpListing | RemoteMcpListing) & {
   scope?: "team" | "person"; managedBy?: string; runsOn?: { environmentId: string; label: string }; apps?: boolean;
   /** The bot whose own server this is. */
   bot?: string;
+  /** Only bots picked for it, one by one, can use it. */
+  optIn?: true;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
   /** It is off because its address can't be reached. */
@@ -207,6 +209,10 @@ export function draftBody(
   if (!env.ok) return env;
   return { ok: true, body: { command, args: parseMcpArguments(draft.args), env: env.values } };
 }
+
+/** On a Team Cloud, a URL server with its own OAuth app and no key is one each person signs in to themselves. */
+export const signsInByPerson = (draft: McpDraft): boolean =>
+  draft.transport === "remote" && draft.oauthClientId.trim() !== "" && !draft.headers.some((row) => row.name.trim());
 
 /** The one key a URL server is reached with, which a Team Cloud keeps as this person's own when it's only for them. */
 export function soleKey(draft: McpDraft): string | null {

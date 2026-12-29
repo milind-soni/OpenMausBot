@@ -33,13 +33,13 @@ import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
 import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
-import { mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
+import { mcpFirstListIsStale, mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
-import { memberBotPatchViolation, ownerOrAdmin, pairedDeviceBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, memberBotPatchViolation, ownerOrAdmin, pairedDeviceBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import { FISH_AGENT_ID } from "../live-fish.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -53,6 +53,8 @@ import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
+
+const MCP_CHOICES_CHANGED = "The bot's server choices changed. Review them and try again.";
 
 export interface BotPatchRouteDeps {
   store: Store;
@@ -467,6 +469,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           if (requestedMcpServers.length > MAX_MCP_SERVERS_TOTAL) {
             return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
           }
+          if (existingBot && fromPairedDevice(req, auth) && mcpFirstListIsStale(existingBot, storedMcpPickerServers(cfg.mcpServers), requestedMcpServers)) {
+            return json(res, 409, { error: MCP_CHOICES_CHANGED });
+          }
         }
         patch.mcpServers = requestedMcpServers;
       }
@@ -864,7 +869,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (pickerSnapshot && (pickerSnapshot.servers !== cfg.mcpServers ||
         pickerSnapshot.mcpServers !== freshBrowserBot?.mcpServers || pickerSnapshot.mcpOptIns !== freshBrowserBot?.mcpOptIns)) {
-        return json(res, 409, { error: "The bot's server choices changed. Review them and try again." });
+        return json(res, 409, { error: MCP_CHOICES_CHANGED });
       }
       if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {

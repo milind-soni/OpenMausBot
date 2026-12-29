@@ -44,6 +44,16 @@ export type McpAccessRequestBody = { mode: "all" } | { mode: "none" } | { mode: 
 export const requestOf = (choice: McpAccessChoice): McpAccessRequestBody | null =>
   choice.mode === "current" ? null : choice.mode === "selected" ? { mode: "selected", bots: [...choice.selected] } : { mode: choice.mode };
 
+/** What Add starts with: the usual "every bot", unless that would leave out bots that keep to a list of their own. */
+export const addChoiceOf = (bots: ReadonlyArray<{ fixedList?: boolean }>): McpAccessChoice =>
+  ({ mode: bots.some((bot) => bot.fixedList) ? "current" : "all", selected: new Set() });
+
+/** What Add sends of the choice: nothing where a new server already goes to exactly those bots. */
+export function addRequestOf(choice: McpAccessChoice, bots: ReadonlyArray<{ fixedList?: boolean }>): McpAccessRequestBody | null {
+  const request = requestOf(choice);
+  return request?.mode === "all" && !bots.some((bot) => bot.fixedList) ? null : request;
+}
+
 /** The choice that matches what is saved now. */
 export function choiceOf(view: Pick<McpAccessView, "optIn" | "bots" | "state">): McpAccessChoice {
   const selected = new Set(view.bots.filter((bot) => bot.selected).map((bot) => bot.id));

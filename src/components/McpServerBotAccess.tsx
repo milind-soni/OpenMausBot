@@ -8,7 +8,7 @@ import { api } from "@/state/store";
 import { McpBotChoice } from "./McpBotChoice";
 
 type Saved = McpAccessView & { written?: string[]; undo?: string };
-type Failure = Error & { status?: number; body?: { code?: string; view?: McpAccessView } };
+type Failure = Error & { status?: number; body?: { code?: string; view?: McpAccessView; undo?: string } };
 /** Where keyboard focus goes after the next render: into the sheet when it opens, onto the changes when they are reviewed, back to Change when it closes. */
 type FocusTarget = "sheet" | "review" | "change";
 
@@ -96,7 +96,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
     const now = next ? t(next.enabled ? "mcpAccess.state.on" : "mcpAccess.state.off") : null;
     const text = code === "stale" ? t("mcpAccess.stale")
       : code === "not_saved" && now ? t("mcpAccess.notSaved", { state: now })
-        : code === "partial" ? t(next?.enabled ? "mcpAccess.partialOn" : "mcpAccess.partial")
+        : code === "partial" ? t(error.body?.undo ? "mcpAccess.undoPartial" : next?.enabled ? "mcpAccess.partialOn" : "mcpAccess.partial")
           : t("mcpAccess.failed", { error: error.message });
     setMessage({ tone: code === "partial" || code === "not_saved" ? "warn" : "error", text });
     if (!next) void read();
@@ -133,7 +133,9 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
       setMessage({ tone: "ok", text: t("mcpAccess.undone") });
       onChanged?.();
     } catch (cause) {
-      if (invalidUndo(cause as Failure)) setUndo(null);
+      const { body } = cause as Failure;
+      if (body?.undo) setUndo(body.undo);
+      else if (invalidUndo(cause as Failure)) setUndo(null);
       failed(cause);
     } finally {
       setSaving(false);
@@ -165,7 +167,7 @@ export function McpServerBotAccess({ server, summary, enabled = true, disabled =
       <div id={sheetId} hidden={!choice}>{choice && diff && view && (
         <div ref={sheetRef} data-mcp-access-sheet role="group" aria-label={t("mcpAccess.title")} className="mt-3 rounded-xl border border-hairline/60 bg-raised/40 p-3"
           onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); close(); } }}>
-          <McpBotChoice name={`mcp-access-${server}`} bots={view.bots} choice={choice} disabled={saving || reviewing} leftOut={leftOutOf(view).map((bot) => bot.name)}
+          <McpBotChoice name={`mcp-access-${server}`} bots={view.bots} choice={choice} disabled={saving || reviewing} currentNote={t("mcpAccess.current", { bots: names(leftOutOf(view)) })}
             onChange={(next) => { setChoice(next); setReviewing(false); }} />
           {reviewing && (
             <div ref={reviewRef} tabIndex={-1} data-mcp-access-review role="region" aria-label={t("mcpAccess.review.title")} className="mt-3 space-y-1 rounded-lg text-[12px] text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus">

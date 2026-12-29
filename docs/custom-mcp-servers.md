@@ -56,7 +56,7 @@ no API key, local CLI or Composio connection is needed. After successful
 sign-in and tool discovery it enables the connection. A cancelled or failed
 first setup remains off and can be retried without adding another server.
 
-Choose which bots can use it under **Bots** on the Whop card (see
+Choose which bots can use it under **Bot access** on the Whop card (see
 [Choosing bots from the server](#choosing-bots-from-the-server)). The next task
 uses the selection. Whop also appears in the **Connected** filter. **Disconnect** disables the connection and signs out;
 the saved entry remains available to reconnect. Existing custom Whop entries
@@ -73,7 +73,7 @@ In Plugins, find **Agentcard** beside Whop and click **Connect**. The card uses
 Agentcard's official hosted MCP endpoint, `https://mcp.agentcard.sh/mcp`, and
 opens Agentcard's browser sign-in with your own Agentcard account. No API key
 is needed. After sign-in and tool discovery it enables the connection, and
-**Disconnect** and **Bots** work as they do for Whop.
+**Disconnect** and **Bot access** work as they do for Whop.
 
 OpenMausBot owns no cards, approvals or orders here. Agentcard keeps your cards
 and handles purchase approvals; OpenMausBot stores no card details. A bot that
@@ -105,7 +105,7 @@ shown again. **Disconnect** on a key card deletes the server and its key.
 
 Placing a call, buying a number and every Telnyx action (Telnyx reaches its
 whole API through one tool) follow **Sending on your behalf**, the same as
-sending a message. Choose which bots get each card under **Bots**. To
+sending a message. Choose which bots get each card under **Bot access**. To
 have a bot answer new mail, texts or calls, add a webhook for that bot in
 **Automations** and paste its address into the service.
 
@@ -116,12 +116,12 @@ official hosted MCP endpoint, `https://www.bubblav.com/mcp`, and opens BubblaV's
 browser sign-in. Sign in (or create a free account), choose the one chatbot
 (website) the connection may reach, and choose **Full access** or **Read
 only**. No API key is needed. After sign-in and tool discovery it enables the
-connection, and **Disconnect** and **Bots** work as they do for Whop.
+connection, and **Disconnect** and **Bot access** work as they do for Whop.
 
 A bot that can use BubblaV reads that chatbot's reports, unanswered questions,
 conversations and leads. With **Full access** it can also add and delete
 knowledge and change the chatbot's instructions, widget, forms and webhook
-tools, so choose which bots get it under **Bots**; **Read only** lists
+tools, so choose which bots get it under **Bot access**; **Read only** lists
 and runs only BubblaV's read-only tools. BubblaV saves the sign-in as an API
 key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
@@ -428,11 +428,16 @@ mixed state as it is, with none of the three choices ticked, and choosing **All 
 adds the server to those lists after you review who gains it. When the new-bot
 template names a server list, that list decides for new bots and the row says
 so. Saving shows who gains and who loses access, and **Undo** puts the previous
-selection back while nothing has changed since. The **Add server** sheet has the
-same choice, so a server for selected bots is saved that way before it is ever
-switched on. Saving checks the server as it will be stored, so a server that runs on
-another computer, belongs to one bot, is each person's own or is blocked by policy is
-refused before anything is written.
+selection back while nothing has changed since. If an Undo stops part way, the server
+stays off and **Undo** can be pressed again for the rest.
+
+The **Add server** sheet has the same choice, so a server for selected bots is saved
+that way before it is ever switched on. If some bots have a fixed list, none of the
+three choices is ticked at first: adding the server like that leaves those lists alone,
+and **All bots** adds it to them. On a Team Cloud the choice isn't shown for a server
+each person connects themselves. Saving checks the server as it will be stored, so a
+server that runs on another computer, belongs to one bot, is each person's own or is
+blocked by policy is refused before anything is written.
 
 Choosing bots for one server never changes a bot's other servers, and never
 changes whether a bot picks up servers added later. A bot on "every enabled
@@ -472,7 +477,12 @@ Plugins or by a bot, first clears its name from every bot's `mcpOptIns` and ends
 Undo for it; if a bot can't be updated the removal does not go ahead. Undo is kept in
 memory for 30 minutes (the last 20 changes), so a restart, a removal or an edit of the
 server, or any later change to its bots, ends it, and it needs the same permissions as
-saving.
+saving. A save that finishes an unfinished selection has no Undo.
+
+A Chief that changes a bot's servers with `set_up_team` can name a selected-only one,
+on the card you approve or, at Full access, right away with **Undo** on its message.
+That Undo gives the bot its earlier servers back, except a selected-only one that was
+removed since, or whose bots were chosen again; the message says which.
 
 The row shows a reason instead of a way to choose when the server belongs to one
 bot, is each person's own on a Team Cloud, runs on another computer, or is blocked

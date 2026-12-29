@@ -6,7 +6,7 @@ import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, p
 import type { McpProbeResult } from "../mcp-probe.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
-import { mcpServerOnForBot, parseMcpAccessRequest } from "../../shared/mcp-bot-access.ts";
+import { mcpSelectionAllows, mcpServerOnForBot, parseMcpAccessRequest, usesFixedMcpList } from "../../shared/mcp-bot-access.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { fromPairedDevice, isLoopbackHost, isProxied, provesSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { createGoogleRoutes } from "./google-mcp.ts";
@@ -23,7 +23,8 @@ type ListedMcpServer = { name: string; enabled: boolean; bot?: string; optIn?: t
 function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null }) {
   return listed.filter((server) => mcpServerServes(server, bot.id)).map((server) => ({
     name: server.name,
-    enabled: server.enabled,
+    // The phone app (its bot settings, December 2026) starts a bot's own list from every server that is `enabled` here.
+    enabled: server.enabled && (usesFixedMcpList(bot) || mcpSelectionAllows(bot, server)),
     on: mcpServerOnForBot(bot, server),
     ...(server.optIn ? { optIn: true as const } : {}),
     ...(server.offFor?.includes(bot.id) ? { offFor: true as const } : {}),
@@ -84,7 +85,7 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
-  /** Which bots a server is for: a server added with a selection is saved selected-only, and removing one clears its grants. */
+  /** Which bots a server is for: a server added with a choice of bots is saved with it, and removing one clears its grants. */
   access?: Pick<McpBotAccess, "check" | "apply" | "read" | "summary"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
   /** A Team Cloud, where the Google card is not offered (shared/google-mcp.ts). */
   teamCloud?: boolean;
@@ -254,7 +255,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       if (pairedDevice && body?.access !== undefined) return json(res, 403, { error: PAIRED_DEVICE_ACCESS });
       const chosen = body?.access === undefined || !deps.access ? null : parseMcpAccessRequest({ ...body.access, fingerprint: "-" });
       if (chosen && !chosen.ok) return json(res, 400, { error: chosen.error });
-      const request = chosen?.ok && chosen.value.request.mode !== "all" ? chosen.value.request : null;
+      const request = chosen?.ok ? chosen.value.request : null;
       const placed = deps.place ? await deps.place(parsed.server, auth) : { ok: true as const, server: parsed.server };
       if (!placed.ok) return json(res, 409, { error: placed.error });
       if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
@@ -264,8 +265,8 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         const checked = deps.access.check(name, placed.server, request, caller);
         if (!checked.ok) return json(res, checked.status, accessFailureBody(checked));
       }
-      // Saved selected-only and marked unfinished from the first write, and off like every new server: no bot reaches it before it is chosen, and it cannot be turned on until the choice is saved.
-      const added = config.add(name, request ? { ...placed.server, optIn: true, accessPending: true } : placed.server, vaultKeys(body));
+      // Security: saved with its choice marked unfinished from the first write, so it cannot be turned on before every bot is where it was chosen to be.
+      const added = config.add(name, request ? { ...placed.server, ...(request.mode === "all" ? {} : { optIn: true as const }), accessPending: true } : placed.server, vaultKeys(body));
       if (added.status < 300) deps.connectionHealth?.added("mcp", name, auth.kind === "session" ? auth.session.email ?? null : null);
       if (added.status >= 300 || !request || !caller || !deps.access) return answer(res, json, added, list);
       const saved = deps.access.apply(name, request, null, caller);

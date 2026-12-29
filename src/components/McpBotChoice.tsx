@@ -11,6 +11,8 @@ export interface McpChoiceBot extends Pick<McpAccessRow, "id" | "name"> {
   hidden?: boolean;
   busy?: boolean;
   editable?: boolean;
+  /** It keeps to a list of servers of its own, which no new server joins by itself. */
+  fixedList?: boolean;
   /** Shown beside the name: what this bot can do with the server now. */
   status?: McpAccessRow["status"];
   reason?: McpAccessRow["reason"];
@@ -18,10 +20,10 @@ export interface McpChoiceBot extends Pick<McpAccessRow, "id" | "name"> {
 
 /** All bots, Selected bots or No bots, and with Selected a searchable list of bots to tick. Shared by the row's sheet
  * and the Add server sheet; it only edits the choice, whoever owns saving it. */
-export function McpBotChoice({ bots, choice, onChange, disabled = false, name, leftOut = [] }: {
+export function McpBotChoice({ bots, choice, onChange, disabled = false, name, currentNote }: {
   bots: readonly McpChoiceBot[];
-  /** With `current`: the bots whose fixed list leaves this server out. */
-  leftOut?: readonly string[];
+  /** With `current`: who has it while none of the three is chosen. */
+  currentNote: string;
   choice: McpAccessChoice;
   onChange: (choice: McpAccessChoice) => void;
   disabled?: boolean;
@@ -51,7 +53,7 @@ export function McpBotChoice({ bots, choice, onChange, disabled = false, name, l
           </label>
         ))}
       </div>
-      {choice.mode === "current" && leftOut.length > 0 && <p data-mcp-current role="note" className="mt-2 text-[12px] text-ink-secondary">{t("mcpAccess.current", { bots: leftOut.join(", ") })}</p>}
+      {choice.mode === "current" && <p data-mcp-current role="note" className="mt-2 text-[12px] text-ink-secondary">{currentNote}</p>}
       {choice.mode === "selected" && (
         <div className="mt-3">
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("mcpAccess.search")} aria-label={t("mcpAccess.search")}

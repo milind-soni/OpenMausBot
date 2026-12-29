@@ -37,6 +37,7 @@ import { McpServerBotAccess } from "./McpServerBotAccess";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
+import { usesFixedMcpList } from "../../shared/mcp-bot-access";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 
 export interface ProbeResult {
@@ -123,7 +124,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const bots = useStoreSelector((state) => state.bots, (a, b) => {
     if (a === b) return true;
     const left = a ?? [], right = b ?? [];
-    return left.length === right.length && left.every((bot, i) => bot.id === right[i].id && bot.name === right[i].name && bot.hidden === right[i].hidden && bot.busy === right[i].busy);
+    return left.length === right.length && left.every((bot, i) => bot.id === right[i].id && bot.name === right[i].name && bot.hidden === right[i].hidden && bot.busy === right[i].busy && usesFixedMcpList(bot) === usesFixedMcpList(right[i]));
   });
   const botName = (id: string) => bots?.find((bot) => bot.id === id)?.name ?? id;
   const restricted = Boolean(policy && !policy.mcp.allowCustom);
@@ -720,7 +721,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         {restricted && policy && <p role="status" className="mt-3 text-[13px] leading-relaxed text-ink-secondary">{t("policy.mcpRestricted", { organization: policy.organizationName })}</p>}
         {signInsLocked && <div role="status" className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-[12px] text-warning">{t(signInsLocked === "keys" ? "mcp.auth.locked" : "mcp.auth.unreadable")}{signInsLocked === "keys" && <SavedKeysReset />}</div>}
         {(editing === "new" || editingServer) && (
-          <McpServerEditor key={`${editing}${fixingKeys ? ":keys" : ""}`} server={editingServer} fixKeys={fixingKeys} taken={(servers ?? []).map((server) => server.name)} team={team} bots={(bots ?? []).map((bot) => ({ id: bot.id, name: bot.name, hidden: Boolean(bot.hidden), busy: Boolean(bot.busy) }))}
+          <McpServerEditor key={`${editing}${fixingKeys ? ":keys" : ""}`} server={editingServer} fixKeys={fixingKeys} taken={(servers ?? []).map((server) => server.name)} team={team} bots={(bots ?? []).map((bot) => ({ id: bot.id, name: bot.name, hidden: Boolean(bot.hidden), busy: Boolean(bot.busy), fixedList: usesFixedMcpList(bot) }))}
             busy={busy !== null} onCancel={closeEditor} onSubmit={(items) => void (editing === "new" ? addServers(items) : saveEdit(items))} />
         )}
         {panelError && <div role="alert" className="mt-3 rounded-lg bg-danger/10 px-3 py-2 text-[12px] text-danger">{typeof panelError === "string" ? panelError : t(panelError.key, panelError.params)}</div>}

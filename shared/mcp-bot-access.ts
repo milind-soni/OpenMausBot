@@ -42,6 +42,16 @@ export function effectiveMcpNames(bot: McpBotSelection & { id?: string }, server
   return servers.filter((server) => mcpServerOnForBot(bot, server)).map((server) => server.name);
 }
 
+/** Whether `list`, a first list for a bot that has none, was built from an older read of the servers: it names a selected-only
+ * server the bot was not picked for, and differs from what the bot can use now by more than the one switch a person taps. */
+export function mcpFirstListIsStale(bot: McpBotSelection & { id?: string }, servers: readonly McpServerFacts[], list: readonly string[]): boolean {
+  if (usesFixedMcpList(bot)) return false;
+  const now = effectiveMcpNames(bot, servers);
+  const added = list.filter((name) => !now.includes(name));
+  const dropped = now.filter((name) => !list.includes(name));
+  return added.length + dropped.length > 1 && servers.some((server) => added.includes(server.name) && !mcpSelectionAllows(bot, server));
+}
+
 /** Whether saving `after` over `before` lets the bot use a server it could not use. `servers` is every saved server; a
  * server added later is checked too, once as an ordinary one and once as a selected-only one. */
 export function mcpSelectionWidens(

@@ -72,6 +72,7 @@ export function AppBotsSheet({ target, connected, servers, onClose }: { target: 
           ))}
         </ul>
       ) : <p className={cn(NOTE, "text-center")}>{t("teamApps.bots.none")}</p>}
+      <FailedLine failure={switching.error ? { text: switching.error } : null} className="mt-2" />
     </Sheet>
   );
 }
