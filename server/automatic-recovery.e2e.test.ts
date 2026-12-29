@@ -483,7 +483,8 @@ it("carries an OpenCode bot at its usage limit on with the bot's own backup, and
       const rows = await messages();
       const followUp = rows.findLastIndex((message) => message.role === "user" && message.text === "try again");
       expect(rows.slice(followUp + 1).filter((message) => message.role === "bot" && message.kind === "text"), "the backup answers the follow-up too")
-        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true })]);
+        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true, ranOn: backup })]);
+      expect(rows.slice(0, followUp).findLast((message) => message.role === "bot" && message.kind === "text"), "the refused message's reply names the backup").toMatchObject({ ranOn: backup });
       expect(serverLog()).not.toContain("switch-refused");
       evidence.push({ messages: await messages() });
     });

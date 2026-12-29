@@ -344,12 +344,17 @@ describe("from a bot's settings", () => {
     expect(did().slice(1)).toEqual(BACK);
   });
   it("adds a server to the ones the bot was given", async () => {
+    const given = { ...BOT, mcpServers: ["handbook", "linear"] };
     answers["POST /api/mcp/servers/linear/test"] = { ok: true, tools: [] };
+    answers["PATCH /api/bots/b1"] = { bot: given };
     await fromBot();
     await type(sheet()!.querySelector("input"), "https://mcp.linear.app/mcp");
     await submit();
     await submit();
-    expect(did()).toEqual([{ type: "updateBot", botId: "b1", patch: { mcpServers: ["handbook", "linear"] } }, ...BACK]);
+    const saved = f.api.mock.calls.filter(([path]) => path === "/api/bots/b1").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(saved).toEqual([{ mcpSwitch: { name: "linear", on: true } }]);
+    expect(did()).toHaveLength(3);
+    expect(did()).toEqual(expect.arrayContaining([{ type: "botPatched", bot: given }, ...BACK]));
   });
   it("asks nothing and goes nowhere when it is opened from the list", async () => {
     await page({ bots: [BOT], instances });

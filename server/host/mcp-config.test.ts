@@ -61,6 +61,18 @@ describe("an MCP server's key kept in the Vault", () => {
     probe.mockRestore();
   });
 
+  it("Test does not start a server whose choice of bots stopped half-way while its key was being read", async () => {
+    const probe = vi.spyOn(probeModule, "probeMcpServer").mockResolvedValue({ ok: true, tools: [] });
+    const { cfg, config } = fixture({ keys: {
+      warm: async () => { cfg.mcpServers = { keyed: { ...server, enabled: false, accessPending: true } as never }; },
+      resolve: (_name: string, target: StoredMcpServer) => ({ ok: true, server: target }),
+    } as never });
+    cfg.mcpServers = { keyed: server as never };
+    expect(await config.test("keyed", { signal: new AbortController().signal })).toMatchObject({ status: 409, code: "access_pending" });
+    expect(probe).not.toHaveBeenCalled();
+    probe.mockRestore();
+  });
+
   it("a server added or replaced by a move is given its items before it is saved, and removing it forgets them", () => {
     const grant = vi.fn();
     const forgetServer = vi.fn();

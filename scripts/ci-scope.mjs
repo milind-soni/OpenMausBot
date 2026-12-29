@@ -70,6 +70,8 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/task-timeline.test.ts",
   "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
   "server/bot-visibility.e2e.test.ts", "server/cloud-team-changed-rows.e2e.test.ts",
+  "shared/app-frame/theme-variables.test.ts",
+  "shared/mcp-bot-access.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -312,6 +314,7 @@ export const SRC_OUTSIDE_RENDERER = [
   "src/lib/random-uuid.ts",
   "src/lib/receipts.ts",
   "src/lib/relay-server.ts",
+  "src/lib/upload-deadline.ts",
 ];
 
 /** Renderer files every test loads through vite.config.ts's setupFiles (src/testing/all-locales.ts), with English, which
