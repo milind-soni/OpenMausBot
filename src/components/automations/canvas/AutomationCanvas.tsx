@@ -17,7 +17,7 @@ import { sameFields, useStoreSelector } from "@/state/store-select";
 import { Select } from "../../Select";
 import { StatusMark } from "../parts";
 import { matchingSteps, runStates, shownRun, STEP_EDGES, STEP_IDS, tidyPositions, type StepId, type StepPositions } from "./canvas-graph";
-import { BotStep, CanvasProvider, ResultStep, stepTexts, TriggerStep, type CanvasView } from "./canvas-steps";
+import { BotStep, CanvasProvider, resultPlace, ResultStep, stepTexts, TriggerStep, type CanvasView } from "./canvas-steps";
 
 /** Below this width the steps stack top to bottom in a list, with no canvas to pan. */
 const STACK_BELOW = 640;
@@ -53,13 +53,6 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number | null {
   return width;
 }
 
-function resultPlace(automation: Automation, sources: { bots: readonly { id: string; tasks?: ReadonlyArray<{ threadId: string; title: string }> }[]; deliver?: "brief"; resultsThreadId?: string }): string {
-  if (sources.deliver === "brief") return t("automations.canvas.result.brief");
-  const bot = sources.bots.find((candidate) => candidate.id === automation.botId);
-  const title = sources.resultsThreadId ? bot?.tasks?.find((task) => task.threadId === sources.resultsThreadId)?.title : undefined;
-  return title ?? t("routines.results.previous");
-}
-
 /** An automation as a canvas: its trigger, its bot's step and its results, joined left to right. */
 export default function AutomationCanvas(props: AutomationCanvasProps) {
   return <ReactFlowProvider><CanvasPage {...props} /></ReactFlowProvider>;
@@ -79,9 +72,8 @@ function CanvasPage({ automation, automations, botName, onBack, onOpen }: Automa
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
   const bot = state.bots.find((candidate) => candidate.id === automation.botId);
   const run = shownRun(automation);
-  const place = resultPlace(automation, { bots: state.bots, deliver: routine?.deliver, resultsThreadId: routine?.resultsThreadId ?? webhook?.resultsThreadId ?? automation.appTrigger?.lastReportedThreadId });
   const shown: Omit<CanvasView, "found"> = {
-    automation, bot, instances: state.instances, resultPlace: place, run, states: runStates(run),
+    automation, bot, instances: state.instances, resultPlace: resultPlace(automation, { bot, routine, webhook }), run, states: runStates(run),
     ...(routine?.modelSelection ? { routineModel: routine.modelSelection } : {}),
   };
   const texts = stepTexts(shown);

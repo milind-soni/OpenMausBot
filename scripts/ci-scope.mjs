@@ -69,6 +69,8 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
   "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
+  "server/bot-visibility.e2e.test.ts", "server/cloud-team-changed-rows.e2e.test.ts",
+  "shared/app-frame/theme-variables.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -249,6 +251,7 @@ export const VITEST_SUBSETS = {
       "server/team-phone-data.e2e.test.ts",
       "server/team-refused-handoff.e2e.test.ts",
       "server/thread-pages-team.e2e.test.ts",
+      "server/cloud-team-changed-rows.e2e.test.ts",
       "server/two-places.e2e.test.ts",
       "scripts/ci-workflow.test.ts",
       "scripts/pre-push-check.test.ts",

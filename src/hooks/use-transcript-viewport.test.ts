@@ -86,6 +86,7 @@ vi.mock("@/lib/focus-message", () => ({ useFocusMessage: (_thread: string, _read
 import { useTranscriptViewport } from "./use-transcript-viewport";
 import { TRANSCRIPT_WINDOW_MAX, TRANSCRIPT_WINDOW_SIZE, TRANSCRIPT_WINDOW_STEP } from "@/lib/transcript-window";
 import { forgetTranscriptPositions } from "@/lib/transcript-follow";
+import { rowGrown } from "@/lib/row-growth";
 import { noteLiveReplyEvent, resetLiveReplies } from "@/state/live-reply";
 import { keepReadingPlaceFor } from "@/lib/drafts";
 import type { RuntimeEvent } from "../../shared/runtime-events";
@@ -1084,6 +1085,144 @@ describe("following a reply and coming back to a conversation", () => {
       });
       expect(view.current.following).toBe(true);
       expect(view.current.showJumpToLatest).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a page in a row above the reader that says another height", () => {
+  let page = { id: "m2", height: 350 };
+  beforeEach(() => {
+    page = { id: "m2", height: 350 };
+    heightOf = (row) => row.id === page.id ? page.height : ROW;
+    scroller.clientHeight = 600;
+    let top = 0;
+    Object.defineProperty(scroller, "scrollTop", { get: () => Math.min(top, scroller.bottom), set: (to: number) => { top = Math.max(0, Math.min(to, scroller.bottom)); } });
+  });
+  const lay = (view: ReturnType<typeof mount>) => {
+    scroller.content = view.current.windowedMessages.reduce((sum, row) => sum + heightOf(row), 0);
+  };
+  const tell = (view: ReturnType<typeof mount>, id: string, by: number) => {
+    const at = view.current.windowedMessages.findIndex((row) => row.id === id);
+    const row = { closest: () => scroller, getBoundingClientRect: () => transcriptOf(view.current.windowedMessages).querySelectorAll()[at]!.getBoundingClientRect() };
+    rowGrown(row as unknown as Element, by);
+  };
+  /** The row commits by itself, without the transcript around it. */
+  const says = (view: ReturnType<typeof mount>, height: number) => {
+    const by = height - page.height;
+    page.height = height;
+    lay(view);
+    tell(view, page.id, by);
+  };
+  const readAt = (view: ReturnType<typeof mount>, scrollTop: number) => {
+    view.act(() => view.current.scrollHandlers.onWheel({ deltaY: -40 } as never));
+    view.act(() => {
+      scroller.scrollTop = scrollTop;
+      view.current.scrollHandlers.onScroll();
+    });
+  };
+  const reading = (view: ReturnType<typeof mount>) => {
+    const row = transcriptOf(view.current.windowedMessages).querySelectorAll().find((shown) => shown.getBoundingClientRect().bottom > 0)!;
+    return { id: row.dataset.mid, offset: row.getBoundingClientRect().top };
+  };
+
+  it("leaves what is read where it is, however near the end, and moves nothing for a page in view", () => {
+    const view = mount({ messages: rows(34) });
+    expect(scroller.scrollHeight).toBe(2_000);
+    readAt(view, 1_000);
+    const before = reading(view);
+    says(view, 500);
+    expect(scroller.scrollTop).toBe(1_150);
+    expect(reading(view)).toEqual(before);
+    says(view, 350);
+    expect(scroller.scrollTop).toBe(1_000);
+
+    readAt(view, 1_099);
+    says(view, 50);
+    expect(scroller.scrollTop, "one pixel short of the new end").toBe(799);
+
+    says(view, 350);
+    readAt(view, 1_250);
+    says(view, 50);
+    expect(scroller.scrollTop, "past the new end, so the browser had moved it already").toBe(950);
+
+    says(view, 350);
+    readAt(view, 300);
+    says(view, 500);
+    expect(scroller.scrollTop, "the page reaches into the view").toBe(300);
+  });
+
+  it("leaves what is read where it is when two pages above shrink at once", () => {
+    let second = 250;
+    heightOf = (row) => row.id === page.id ? page.height : row.id === "m3" ? second : ROW;
+    const view = mount({ messages: rows(34) });
+    readAt(view, 1_500);
+    const before = reading(view);
+    page.height = 50;
+    second = 50;
+    lay(view);
+    tell(view, "m2", -300);
+    tell(view, "m3", -200);
+    expect(scroller.scrollTop).toBe(1_000);
+    expect(reading(view)).toEqual(before);
+  });
+
+  it("keeps a reader who let go at the end there", () => {
+    const view = mount({ messages: rows(34) });
+    view.act(() => view.current.scrollHandlers.onPointerDown({ target: scroller, nativeEvent: { offsetX: 404 } } as never));
+    expect(view.current.following).toBe(false);
+    view.act(() => {
+      says(view, 500);
+      for (const callback of resized) callback();
+    });
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    expect(view.current.atLatest).toBe(true);
+  });
+
+  it("does not stop the glide after a streaming reply", () => {
+    const view = mount({ messages: rows(34) });
+    noteLiveReplyEvent({ eventId: "d1", provider: "claudeAgent", threadId: "thread", createdAt: "", turnId: "t", type: "content.delta", streamKind: "assistant_text", delta: "Streaming words " } as RuntimeEvent);
+    scroller.extra += 120;
+    for (const callback of resized) callback();
+    const start = performance.now();
+    for (const run of frames.splice(0)) run(start + 16);
+    const at = scroller.scrollTop;
+    expect(at, "the glide is on its way").toBeLessThan(scroller.bottom);
+    says(view, 400);
+    expect(scroller.scrollTop).toBe(at);
+    for (let frame = 2; frame < 60; frame++) for (const run of frames.splice(0)) run(start + frame * 16);
+    expect(scroller.scrollTop).toBe(scroller.bottom);
+    expect(view.current.following).toBe(true);
+  });
+
+  it("is made up for once when it comes between a window step and its commit", () => {
+    page = { id: "m190", height: 300 };
+    const view = mount({ messages: rows(300) });
+    readAt(view, 2_000);
+    const before = reading(view);
+    view.current.showEarlier();
+    says(view, 500);
+    expect(reading(view)).toEqual(before);
+    view.rerender({});
+    expect(view.current.windowedMessages[0]?.id).toBe(`m${180 - TRANSCRIPT_WINDOW_STEP}`);
+    expect(reading(view)).toEqual(before);
+  });
+
+  it("is made up for once when it comes while the rows above a first frame are being drawn", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      page = { id: "m62", height: 300 };
+      const view = mount({ messages: rows(80, 1_000) });
+      view.rerender({ threadId: "other", messages: rows(80) });
+      expect(view.current.drawFrom).toBe("m60");
+      readAt(view, 3_600);
+      const before = reading(view);
+      vi.advanceTimersByTime(0);
+      says(view, 500);
+      view.rerender({});
+      expect(view.current.drawFrom).toBeUndefined();
+      expect(reading(view)).toEqual(before);
     } finally {
       vi.useRealTimers();
     }
