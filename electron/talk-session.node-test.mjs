@@ -162,6 +162,8 @@ test("words heard before a recognizer error are still sent", async () => {
 
 test("permission and setup problems say what to fix, in the composer's words: only a refused permission asks for access", async () => {
   const problems = [
+    ["microphone-denied", TALK_TEXT.permission, "native.talk.permissions"],
+    ["microphone-missing", TALK_TEXT.unavailable, "native.talk.unavailable"],
     ["speech-not-authorized", TALK_TEXT.permission, "native.talk.permissions"],
     ["mic-failed", TALK_TEXT.unavailable, "native.talk.unavailable"],
     ["recognizer-unavailable", TALK_TEXT.unavailable, "native.talk.unavailable"],
@@ -480,4 +482,14 @@ test("a box that fails to draw when speech ends never throws back into speech", 
   assert.doesNotThrow(() => release(denied, { code: 1, reason: "mic-failed" }));
   mock.timers.tick(TALK_TIMING.noticeHideMs);
   assert.equal(denied.closed, 1);
+});
+
+test("a lost microphone never submits a partial Quick ask", async () => {
+  const h = harness();
+  h.session.press();
+  h.sink.transcript({ text: "send my", partial: true });
+  release(h, { code: 1, reason: "microphone-missing" });
+  await flush();
+  assert.equal(h.asks.length, 0);
+  assert.equal(h.views.at(-1).state, "error");
 });

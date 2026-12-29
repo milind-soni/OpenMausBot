@@ -56,9 +56,15 @@ export function installTalk({ MessageChannelMain, dialog, ipcMain, localOnly, lo
         port1.postMessage("stop");
         port1.close();
       };
+      let flushed;
+      close.flush = done => {
+        flushed = done;
+        port1.postMessage("flush");
+      };
       close.flow = command => port1.postMessage(command);
       port1.on("close", lost);
       port1.on("message", ({ data }) => {
+        if (data === "flushed" && flushed) return flushed();
         if (data === "microphone-denied") return lost(data);
         if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > 4096 || data.byteLength % 2) return lost();
         send(Buffer.from(data));

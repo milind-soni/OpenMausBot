@@ -126,9 +126,7 @@ function railKeepsItsSize() {
   const zoom = Number(webFrame?.getZoomFactor?.()) || 1;
   document.documentElement.style.zoom = zoom === 1 ? "" : String(Math.round((1 / zoom) * 10000) / 10000);
 }
-if (typeof window !== "undefined") {
-  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, railKeepsItsSize);
-}
+if (typeof window !== "undefined") for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, railKeepsItsSize);
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
 const REMOTE_SAFE = new Set(["roomSpeech", "platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
@@ -159,7 +157,6 @@ const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === 
 const speechInput = id => { void ipcRenderer.invoke("speech:input", id).catch(() => {}); };
 if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform === "darwin" || process.platform === "win32")) {
   try { const saved = localStorage.getItem("omb-microphone"); if (saved) speechInput(saved); } catch {}
-  // Only the desktop can send a capture port. Its lifetime is one recognition session.
   ipcRenderer.on("speech:capture", async ({ ports: [port] }, id) => {
     let stream, context, node, closed = false;
     const stop = error => {
@@ -170,9 +167,14 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
       if (context && context.state !== "closed") void context.close().catch(() => {});
       port.close();
     };
-    port.onmessage = event => {
-      if (!context || !["pause", "resume"].includes(event?.data)) return stop();
-      if (!closed) void (event.data === "pause" ? context.suspend() : context.resume()).catch(stop);
+    port.onmessage = ({ data } = {}) => {
+      if (!closed && data === "flush") {
+        if (!node) { port.postMessage("flushed"); return stop(); }
+        node.port.postMessage("flush");
+        return void context.resume().catch(stop);
+      }
+      if (!closed && context && ["pause", "resume"].includes(data)) return void (data === "pause" ? context.suspend() : context.resume()).catch(stop);
+      stop();
     };
     port.addEventListener?.("close", stop, { once: true });
     port.onmessageerror = stop;
@@ -184,8 +186,11 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
       track.addEventListener("ended", stop, { once: true });
       context = new AudioContext({ sampleRate: 16000 });
       const source = `registerProcessor("speech-pcm", class extends AudioWorkletProcessor {
+        constructor() { super();
+          this.port.onmessage = () => { this.done = true; this.port.postMessage("flushed"); };
+        }
         process([[samples]]) {
-          if (!samples) return true;
+          if (this.done || !samples) return !this.done;
           const pcm = Int16Array.from(samples, x => Math.max(-32768, Math.min(32767, x * 32768)));
           this.port.postMessage(pcm.buffer, [pcm.buffer]);
           return true;
@@ -195,7 +200,7 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
       if (closed) return;
       node = new AudioWorkletNode(context, "speech-pcm", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
       node.onprocessorerror = stop;
-      node.port.onmessage = ({ data }) => { if (!closed) port.postMessage(data, [data]); };
+      node.port.onmessage = ({ data }) => { if (!closed) port.postMessage(data, data === "flushed" ? [] : [data]); };
       context.createMediaStreamSource(stream).connect(node);
       await context.resume();
     } catch (error) { stop(error); }
@@ -263,11 +268,6 @@ function hearState(channel, initial = channel) {
     ipcRenderer.invoke(initial).then(value => cb(value)).catch(() => {});
     return hear(channel)(cb);
   };
-}
-
-function roomSpeechAvailable() {
-  if ((isLocalPage && !desktopRemoteClient) || process.platform !== "darwin") return false;
-  try { return ipcRenderer.sendSync("room-speech:available") === true; } catch { return false; }
 }
 
 const bridge = {
@@ -467,7 +467,7 @@ const bridge = {
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
   meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
-  ...(roomSpeechAvailable() ? {
+  ...((!isLocalPage || desktopRemoteClient) && process.platform === "darwin" && mainConfirms("room-speech:available") ? {
     roomSpeech: {
       ownCloud: true,
       begin: (key, room, thread, direct, meetingId) => navigator.userActivation?.isActive === true

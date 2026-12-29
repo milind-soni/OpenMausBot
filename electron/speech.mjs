@@ -94,16 +94,30 @@ function selectedInput(session, input, write) {
     closed = true;
     close?.();
   };
+  const lost = reason => {
+    if (closed || child !== session) return;
+    stopSpeech(session.owner);
+    session.target.end({ code: 1, reason: reason === "microphone-denied" ? reason : "microphone-missing" });
+  };
+  let finishing = false;
+  session.finishInput = () => {
+    if (closed || finishing) return;
+    finishing = true;
+    const complete = () => {
+      if (closed || child !== session) return;
+      try {
+        session.finish();
+        session.closeInput();
+      } catch { lost(); }
+    };
+    if (!close?.flush) return complete();
+    try { close.flush(complete); } catch { lost(); }
+  };
   session.flow = command => {
-    if (!closed && child === session) close?.flow?.(command);
+    if (!closed && !finishing && child === session) close?.flow?.(command);
   };
   session.ready = () => {
     if (closed || close || child !== session) return;
-    const lost = reason => {
-      if (closed || child !== session) return;
-      stopSpeech(session.owner);
-      session.target.end({ code: 1, reason: reason === "microphone-denied" ? reason : "microphone-missing" });
-    };
     try {
       close = input(bytes => {
         if (closed || child !== session) return;
@@ -128,6 +142,10 @@ function speechLines(speechSession, sink) {
         const parsed = JSON.parse(line);
         if (parsed.pcmReady === true) {
           speechSession.ready?.();
+          return;
+        }
+        if (parsed.pcmFinish === true) {
+          if (child === speechSession) speechSession.finishInput?.();
           return;
         }
         if (parsed.pcmDone === true) {
@@ -433,6 +451,7 @@ export function startSpeech(target, options = {}) {
         } finally {
           closeSync(reader);
         }
+        watchFile(outputPath, { interval: 50, persistent: false }, drain);
         const proc = spawn(
           "/usr/bin/open",
           [
@@ -456,7 +475,7 @@ export function startSpeech(target, options = {}) {
           { stdio: "ignore" },
         );
         speechSession.proc = proc;
-        watchFile(outputPath, { interval: 50, persistent: false }, drain);
+        drain();
         proc.on("close", (code) => {
           drain();
           cleanup();
@@ -494,7 +513,7 @@ export function stopSpeech(owner) {
 export function finishSpeech(owner) {
   if (!ownedBy(owner)) return;
   try {
-    child.closeInput?.();
-    child.finish();
+    if (child.finishInput) child.finishInput();
+    else child.finish();
   } catch {}
 }

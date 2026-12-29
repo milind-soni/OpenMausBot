@@ -218,11 +218,18 @@ var finishTimer: DispatchSourceTimer?
 if finishFile != nil || finishOnRelease != nil {
   let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
   timer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50))
+  var requestedFlush = false
   timer.setEventHandler {
-    let finishRequested =
-      finishFile.map { FileManager.default.fileExists(atPath: $0) } == true
-      || finishOnRelease.map { released($0, CGEventSource.flagsState(.combinedSessionState)) } == true
-    guard finishRequested, let finish = finishHandler else { return }
+    guard let finish = finishHandler else { return }
+    if finishFile.map({ FileManager.default.fileExists(atPath: $0) }) != true {
+      guard !requestedFlush, let flags = finishOnRelease,
+            released(flags, CGEventSource.flagsState(.combinedSessionState)) else { return }
+      if pcmInput && finishFile != nil {
+        requestedFlush = true
+        emit(["pcmFinish": true])
+        return
+      }
+    }
     timer.cancel()
     finish()
   }

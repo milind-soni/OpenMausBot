@@ -31,8 +31,8 @@ const { startSpeech, stopSpeech, finishSpeech, speechBusy, speechTurn } = await 
 
 const platform = process.platform;
 const PAGE_GONE = ["did-navigate", "render-process-gone"];
-const start = (target, options) => new Promise(resolve => {
-  fixture.onLaunch = resolve;
+const start = (target, options, onLaunch) => new Promise(resolve => {
+  fixture.onLaunch = () => { onLaunch?.(fixture.launches.at(-1)); resolve(); };
   startSpeech(target, options);
 });
 const launch = async () => {
@@ -409,11 +409,11 @@ it.skipIf(platform === "win32")("selects PCM for Mac recordings and stops on a l
   const sink = { transcript: vi.fn(), end: vi.fn() };
   const close = vi.fn();
   const input = vi.fn(() => close);
-  await start(sink, { input, record: "/tmp/example", recordOnly: true });
+  await start(sink, { input, record: "/tmp/example", recordOnly: true },
+    session => emit(session, { pcmReady: true }));
   const session = fixture.launches.at(-1);
   expect(session.args).toContain("--pcm-input");
-  emit(session, { pcmReady: true });
-  await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1));
+  expect(input).toHaveBeenCalledTimes(1);
   input.mock.calls[0][1]();
   expect(close).toHaveBeenCalledOnce();
   expect(existsSync(session.stop)).toBe(true);
@@ -439,4 +439,41 @@ it("pauses Windows input until drain without resending accepted audio", async ()
   expect(proc.stdin.write).toHaveBeenCalledTimes(2);
   lost("microphone-denied");
   expect(sink.end).toHaveBeenCalledWith({ code: 1, reason: "microphone-denied" });
+});
+
+it.each(["finish", "cancel"])("orders Windows PCM before EOF on %s and ignores late audio", async action => {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = Object.assign(vi.fn(), { flush: vi.fn() });
+  const input = vi.fn(() => close);
+  await start(sink, { input });
+  const { proc } = fixture.launches.at(-1);
+  proc.stdin.end = vi.fn(() => proc.stdin.written.push("EOF"));
+  proc.stdout.emit("data", '{"pcmReady":true}\n');
+  const [send] = input.mock.calls[0];
+  finishSpeech(sink);
+  finishSpeech(sink);
+  expect(close.flush).toHaveBeenCalledOnce();
+  expect(proc.stdin.written).toEqual([]);
+  if (action === "cancel") stopSpeech(sink);
+  send(Buffer.from([1, 0]));
+  close.flush.mock.calls[0][0]();
+  send(Buffer.from([2, 0]));
+  expect(proc.stdin.written).toEqual(action === "cancel" ? [] : [Buffer.from([1, 0]), "EOF"]);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.skipIf(platform === "win32")("waits for queued capture on Mac shortcut release", async () => {
+  const sink = { transcript: vi.fn(), end: vi.fn() };
+  const close = Object.assign(vi.fn(), { flush: vi.fn() });
+  await start(sink, { input: () => close, finishOnRelease: ["option"] }, session => {
+    emit(session, { pcmReady: true });
+    emit(session, { pcmFinish: true });
+  });
+  const session = fixture.launches.at(-1);
+  expect(close.flush).toHaveBeenCalledOnce();
+  expect(existsSync(session.finish)).toBe(false);
+  close.flush.mock.calls[0][0]();
+  expect(close).toHaveBeenCalledOnce();
+  expect(existsSync(session.finish)).toBe(true);
 });
