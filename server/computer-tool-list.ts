@@ -1,5 +1,5 @@
-// Cua Driver 0.63.3 lists 63 tools on macOS and Windows and 66 on Linux: its screen tools, its own browser over CDP, its
-// upkeep, and batch runners. Older drivers (the Local VM's, a system driver) may still list tools 0.63 removed.
+// Cua Driver 0.63.3 lists 63 tools on macOS and Windows and 66 on Linux, as 0.79.3 does in the Local VM: its screen tools,
+// its own browser over CDP, its upkeep, and batch runners. Older drivers (a system driver) may still list tools 0.63 removed.
 
 /** The driver's config, recordings, updates, extensions, guide and diagnostics, the look of its agent cursor, and the
  * session read-backs it keeps for older callers. */
