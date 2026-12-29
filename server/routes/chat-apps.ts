@@ -136,7 +136,7 @@ export function createChatAppRoutes(deps: ChatAppRouteDeps): RouteHandler {
 
     if (action === "context") {
       if (!contextRate.take(`${threadId}:${row.id}`)) return json(res, 429, { error: "Too many context updates from this app." });
-      const result = apps.setAppContext({ threadId, messageId: row.id, content: body.content, structuredContent: body.structuredContent });
+      const result = apps.setAppContext({ threadId, messageId: row.id, botId: bot.id, content: body.content, structuredContent: body.structuredContent });
       return result.ok ? json(res, 200, { ok: true }) : json(res, result.status, { error: result.error });
     }
 

@@ -2,9 +2,9 @@ import CoreGraphics
 import Foundation
 import os
 
-/// The mouse button while the crosshair shows: the box is dragged with it, and none of that press reaches the app under
+/// The mouse button while box selection is armed: the box is dragged with it, and none of that press reaches the app under
 /// the pointer. macOS: like the key watch (KeyWatch.swift) this is a filtering tap, which needs Accessibility only. It
-/// exists only while the crosshair shows and takes the left button's events only, never pointer moves. A press it began
+/// exists only while box selection is armed and takes the left button's events only, never pointer moves. A press it began
 /// taking is taken to its end even after the crosshair goes, so no app ever sees half a click.
 final class AreaTap: @unchecked Sendable {
     enum Event: Sendable {

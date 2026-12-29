@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
+import { expectLinearGrowth } from "../server/testing/growth.ts";
 import { maskValueAtEnd, redactSecretsInPrefix, redactSecretsInText } from "./redact.ts";
 
 const MB = 1_048_576;
@@ -32,6 +33,12 @@ describe("redactSecretsInText on large text", () => {
     });
   }
 
+  it("takes time in proportion to the text: many secrets of different kinds", () => {
+    // Each pattern adds its spans between the ones before it, which moved the whole list for every span.
+    const line = "--token abc a_key=v http://u:p@h token=abcdefgh1 ";
+    expectLinearGrowth(redactSecretsInText, (size) => line.repeat(size / line.length), 150_000);
+  });
+
   it("still masks what it masked before, the blob around it unchanged", () => {
     const blob = plainBlob(300_000);
     const text = `${blob} MY_SERVICE_API_KEY=abcd1234efgh ${blob}`;
@@ -57,6 +64,25 @@ describe("redactSecretsInText: names, schemes, JWTs and key blocks of any length
     const scheme = "a".repeat(40);
     expect(redactSecretsInText(`${scheme}://user:hunter2pass@host`)).toBe(`${scheme}://user:«redacted 11 chars»@host`);
     expect(redactSecretsInText("postgres://admin:hunter2pass@db.example.test/app")).not.toContain("hunter2pass");
+  });
+
+  it("masks a URL password only after a scheme with a letter in the 32 characters before ://", () => {
+    for (const scheme of ["a", "HTTPS", "git+ssh", "9a", "-x.1", `a${"1".repeat(31)}`, `é${"b".repeat(33)}`]) {
+      expect(redactSecretsInText(`${scheme}://user:hunter2pass@host`)).toBe(`${scheme}://user:«redacted 11 chars»@host`);
+      expect(redactSecretsInPrefix(`${scheme}://user:hunter2pass`)).toBe(`${scheme}://user:«redacted 11 chars»`);
+    }
+    for (const scheme of ["", " ", "123", "+", "é", "a ", `a${"1".repeat(32)}`]) {
+      const url = `${scheme}://user:hunter2pass`;
+      expect(redactSecretsInText(`${url}@host`)).toBe(`${url}@host`);
+      expect(redactSecretsInPrefix(url)).toBe(url);
+    }
+  });
+
+  it("masks the password of each URL in a row, whatever joins them", () => {
+    expect(redactSecretsInText("a://u:one@b://u:two@c://u:three@d"))
+      .toBe("a://u:«redacted 3 chars»@b://u:«redacted 3 chars»@c://u:«redacted 5 chars»@d");
+    expect(redactSecretsInText("http://http://u:one@h ://x:two@h,ftp://u:p:q@h"))
+      .toBe("http://http://u:«redacted 3 chars»@h ://x:two@h,ftp://u:«redacted 3 chars»@h");
   });
 
   it("masks a JWT whatever its size, and only from a word boundary to one", () => {

@@ -129,8 +129,17 @@ describe("a personal Cloud's bot browser opens in the Cloud's browser sandbox", 
     mkdirSync(join(DATA_DIR, "cloud-browser"), { recursive: true });
     writeFileSync(join(DATA_DIR, "cloud-browser", "rails.json"), JSON.stringify({ carried: {} }));
     const { host } = setup();
+    // A deletion stays on record until the provider's answer, and one still on record keeps the next test's bot in the home:
+    // this waits for the line said once it is confirmed, however long the disk takes to write the record.
+    const deleted = new Promise<void>((resolve, reject) => {
+      vi.spyOn(console, "warn").mockImplementation((line: string) => {
+        if (line.startsWith("browser sandbox: deleted:")) resolve();
+        else if (line.startsWith("browser sandbox:")) reject(new Error(line));
+      });
+    });
     host.browserSweep.start();
-    await vi.waitFor(() => expect(fake.requests.filter((one) => one.method === "DELETE")).toHaveLength(1));
+    await deleted;
+    expect(fake.requests.filter((one) => one.method === "DELETE")).toHaveLength(1);
     expect(fake.resumes()).toBe(0);
   });
 

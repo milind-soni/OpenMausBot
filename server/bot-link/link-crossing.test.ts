@@ -107,6 +107,27 @@ describe("work that did not start with the person who owns these places", () => 
   });
 });
 
+describe("a follow-up to a hand-off", () => {
+  it("crosses in that hand-off's own thread, where other work in a new thread gets one of its own", async () => {
+    const computer = place("computer");
+    computer.asks("cloud", ATLAS);
+    const crossed = async (message: string, more: Parameters<typeof computer.coordinate>[2] = {}) => {
+      await computer.coordinate(["Atlas"], message, more);
+      await until(() => computer.handoffsTo("cloud").some((frame) => frame.text === message), `${message} went`);
+      const frame = computer.handoffsTo("cloud").find((one) => one.text === message)!;
+      computer.link.receive(keyOf("cloud"), [{ t: "result", id: frame.id, ok: true, text: "Done." }]);
+      await until(() => computer.coordinator.node(frame.id)?.status === "completed", `${message} came back`);
+      return frame;
+    };
+    const essay = await crossed("Write the essay.", { call: { thread: "new" } });
+    const other = await crossed("Write the letter.", { call: { thread: "new" } });
+    expect(other.thread).not.toBe(essay.thread);
+    const first = computer.coordinator.node(essay.id)!;
+    const followUp = await crossed("Now its second half.", { call: { thread: first.threadId, continues: first.id, rework: true } });
+    expect(followUp.thread).toBe(essay.thread);
+  });
+});
+
 describe("a server its owner's app had link My Cloud itself", () => {
   it("sends My Cloud only its owner's own work, with secrets masked", async () => {
     const server = place("server");

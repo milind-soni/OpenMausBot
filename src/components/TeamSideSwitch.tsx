@@ -99,10 +99,12 @@ export function TeamSideSwitch({ compact, listOnly = false }: { compact: boolean
 
 let known = new Set<string>();
 let lastChat: string | null = null;
+let followed: string | null = null;
 /** Tests only. */
 export function forgetShownConversations(): void {
   known = new Set();
   lastChat = null;
+  followed = null;
   openedAtStart = null;
 }
 
@@ -114,10 +116,11 @@ export function forgetShownConversations(): void {
  * name, one they just made), and that is kept as their choice. A conversation of the other side that came on screen
  * unasked (the first one a page shows, one the app opened as it started, or the bot's own pick changing under them) is
  * never kept: the page goes back to the side they chose, to their own conversation with this bot when it is listed there.
+ * One that changes sides while it is on screen, as when the person shares it, stays there and the switch shows its side.
  */
 export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Group }) {
-  const { teamName, revealThread } = useStoreSelector(
-    (state) => ({ teamName: state.config?.team?.name, revealThread: state.revealThread }),
+  const { teamName, revealThread, covered } = useStoreSelector(
+    (state) => ({ teamName: state.config?.team?.name, revealThread: state.revealThread, covered: Boolean(state.skillsFinder) }),
     sameFields,
   );
   const store = useStoreRef();
@@ -131,25 +134,33 @@ export function FollowConversationSide({ bot, group }: { bot?: Bot; group?: Grou
   const side: TeamSide | null = readers && bot && !group ? listedSide(bot, bot.threadId) : readers;
   const shown = group?.threadId ?? bot?.threadId;
   const person = team?.person;
+  const followedHere = useRef<string | null>(null);
   useEffect(() => {
-    const chat = group?.id ?? bot?.id;
-    if (!team || !person || !side || !shown || !chat) return;
+    const chat = group?.id ?? bot?.id, now = JSON.stringify([team?.teamId, person, shown, side, bot?.switchingTo]);
+    // Under the Skills window the conversation is not on screen: what changed there is followed once the window is closed.
+    if (covered || followedHere.current === now) return;
+    followedHere.current = now;
+    if (!team || team.oneList || !person || !side || !shown || !chat) return;
     const state = latest.current.state();
     const justMade = known.size > 0 && !known.has(shown);
     known = new Set([...state.bots.flatMap((each) => (each.tasks ?? []).map((task) => task.threadId)), ...state.groups.map((each) => each.threadId)]);
     if (state.activeView !== "chat" || state.selectedId !== chat) return;
     const movedHere = lastChat !== null && lastChat !== chat;
     lastChat = chat;
-    const showing = teamSide(team);
-    if (showing === side || bot?.switchingTo) return;
+    if (bot?.switchingTo) return;
+    const showing = teamSide(team), stays = followed === shown;
+    followed = shown;
+    if (showing === side) return;
     const askedFor = state.revealThread?.threadId === shown && state.revealThread.nonce !== openedAtStart;
     if (group || movedHere || askedFor || (justMade && side === "me")) { setTeamSide(side, team); return; }
+    if (stays) { showTeamSide(side, team); return; }
+    followed = null;
     const lists = teamSideView(state.bots, state.groups, team, showing);
     const there = lists.switchable ? lists.bots : [];
     const target = there.find((candidate) => candidate.id === chat) ?? there.find((candidate) => !hiddenFromSidebar(candidate, person));
     const landing = target && state.bots.find((candidate) => candidate.id === target.id);
     if (landing) openBot(dispatch, landing, showThreads);
     else showTeamSide(side, team);
-  }, [team?.teamId, person, shown, side, bot?.switchingTo]);
+  }, [covered, team?.teamId, person, shown, side, bot?.switchingTo]);
   return null;
 }

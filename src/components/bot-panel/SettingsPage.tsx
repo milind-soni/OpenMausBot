@@ -8,6 +8,7 @@ import { modelLabel } from "@/lib/model-label";
 import { mcpServersForBot, useMcpServers } from "@/lib/mcp-servers";
 import { CALL_MODES, callModeHint, effectiveCallMode, setCallMode, useCallMode, type CallMode } from "@/lib/call-mode";
 import { callCapabilityHelp } from "@/lib/call-capability";
+import { imeComposing } from "@/lib/send-key";
 import { listensHere, missingListenKey, speechBridge } from "@/lib/speech";
 import { requestNotificationPermission } from "@/lib/notify";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -43,6 +44,7 @@ import { ModelRows } from "./DetailsTab";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { BotKeeps } from "./Keeps";
 import { PAGES, type SettingPopupId, type SimplePageId } from "./page-registry";
+import { GrantDetails, grantLabel } from "../GrantDetails";
 import { buttonCls, Card, NavRow, PageIntro, RowIcon, rowCls, RowText, Segmented, SettingsGroup, SwitchRow, TrashButton, type SegmentOption } from "./rows";
 import { PopupSection, SettingPopup } from "./SettingPopup";
 import { SoulChanges } from "./SoulChanges";
@@ -84,8 +86,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
     setJobDraft(null);
   };
 
-  // Antigravity's old Auto still executes as Ask: show that without changing the saved mode or granting Full.
-  const displayedMode: ApprovalMode = engine?.driverKind === "antigravityAgent" && approvalMode === "auto" ? "ask" : approvalMode;
+  const displayedMode: ApprovalMode = approvalMode;
   const actsLabel = (mode: ApprovalMode) => simpleApprovalName(mode, engine?.driverKind);
   const actsOptions: SegmentOption<ApprovalMode>[] = [
     { value: "ask", label: actsLabel("ask"), tooltip: t("botSettings.simple.askHint") },
@@ -122,6 +123,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
     patch({ notifications: enabled });
   };
   const alwaysAllow = bot.alwaysAllow ?? [];
+  const aiName = (id: string) => state.instances.find((instance) => instance.instanceId === id)?.displayName;
 
   const selection = bot.modelSelection;
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -154,6 +156,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       onChange={(event) => setJobDraft(event.target.value)}
       onBlur={commitJob}
       onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
         if (event.key === "Enter") {
           event.preventDefault();
           event.currentTarget.blur();
@@ -231,10 +234,10 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
                   <span className="text-[13px] text-ink-secondary">{t("botAccess.always.title")}</span>
                   {alwaysAllow.map((entry) => (
                     <div key={entry} className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">{entry}</span>
+                      <GrantDetails entry={entry} aiName={aiName} instances={state.instances.map((instance) => instance.instanceId)} />
                       <TrashButton
                         data-panel-action={`always-allow:${entry}`}
-                        label={t("botAccess.always.remove", { entry })}
+                        label={t("botAccess.always.remove", { entry: grantLabel(entry, aiName, state.instances.map((instance) => instance.instanceId)) })}
                         onClick={() => patch({ alwaysAllow: alwaysAllow.filter((key) => key !== entry) })}
                       />
                     </div>

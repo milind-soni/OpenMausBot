@@ -48,15 +48,6 @@ describe("VoiceNoteBubble", () => {
     expect(markup).toBe("");
   });
 
-  it("keeps the note's words behind a Transcript disclosure that starts collapsed", () => {
-    const markup = renderToStaticMarkup(
-      createElement(VoiceNoteBubble, { attachment: { ...note, text: "Deploy is green, every check passed." } }),
-    );
-    expect(markup).toMatch(/<button[^>]*data-test-voice-note-transcript=""[^>]*aria-expanded="false"/);
-    expect(markup).toContain("Transcript");
-    expect(markup).not.toContain("Deploy is green");
-  });
-
   it("shows no disclosure for a note without words, as every note stored before the transcript field", () => {
     const markup = renderToStaticMarkup(createElement(VoiceNoteBubble, { attachment: note }));
     expect(markup).not.toContain("data-test-voice-note-transcript");

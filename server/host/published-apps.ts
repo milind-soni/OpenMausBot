@@ -9,14 +9,16 @@
 // conversation: only a viewer who sees everything here is shown it.
 import type { PublishedApp, PublishedAppDeleteFailure, PublishedAppDeleteRefusal } from "../../shared/published-apps.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
+import { botFileRoots } from "../message-file.ts";
 import type { PublishedPageRecord } from "../pages/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { createJobSlots } from "../job-slots.ts";
 import { dirname, resolve } from "node:path";
 import type { AppPublisher } from "./app-publisher.ts";
 import type { HostedApp, IncludedHosting } from "./included-hosting.ts";
 import { deleteNetlifySite, findNetlifySites, forgetSiteRecord, within, type NetlifySite } from "./netlify-sites.ts";
 
-interface AppBot { id: string; name: string; threadId: string; tasks?: ReadonlyArray<{ threadId: string }> }
+interface AppBot { id: string; name: string; threadId: string; cwd?: string; tasks?: ReadonlyArray<{ threadId: string; cwd?: string | null }> }
 interface AppRoom { threadId: string; memberIds: readonly string[]; tasks?: ReadonlyArray<{ threadId: string }> }
 interface AppMessage { role: string; text?: string; from?: { botId?: string } }
 
@@ -24,8 +26,9 @@ export interface PublishedAppsDeps {
   bots(): readonly AppBot[];
   rooms(): readonly AppRoom[];
   messages(threadId: string): readonly AppMessage[];
-  /** The bot's own folders, the ones its turns work in. */
-  folders(bot: AppBot): readonly string[];
+  /** The folder a bot works in where neither it nor the conversation names one. */
+  workspace(botId: string): string;
+  attachments: string;
   /** The folder that is one conversation's alone: only its own turns work there. */
   ownFolder(botId: string, threadId: string): string;
   pages(): readonly PublishedPageRecord[];
@@ -48,6 +51,8 @@ const MAX_THREADS_SEARCHED = 300;
 /** Long enough for the list and the framing checks a page sends together to share one read of the folders. */
 const SCAN_FRESH_MS = 2_000;
 const INCLUDED_LIST_TIMEOUT_MS = 8_000;
+/** Node reads files on four threads (libuv's default pool), and a read of a drive that gives no answer keeps its thread. */
+const BOTS_READ_AT_ONCE = 2;
 
 /** One source of published apps. A second kind of hosting adds an entry here: how its apps are found, and how one is
  * deleted for the person asking. */
@@ -64,6 +69,7 @@ interface Entry {
   remove(auth: RequestAuth, threadId: string | undefined): Promise<PublishedAppDeleteRefusal | null>;
 }
 
+type Found = { bot: AppBot; sites: readonly NetlifySite[] };
 type Shown = { app: PublishedApp; entry: Entry };
 export type DeleteAnswer = { status: 200; body: { ok: true } } | { status: 403 | 404 | 409 | 502; body: PublishedAppDeleteFailure };
 
@@ -86,13 +92,16 @@ export function linkPattern(url: string): RegExp {
 export function createPublishedApps(deps: PublishedAppsDeps) {
   const now = deps.now ?? Date.now;
   const scans = new Map<string, { at: number; sites: Promise<NetlifySite[]> }>();
+  const walks = createJobSlots(BOTS_READ_AT_ONCE);
+  const foldersOf = (bot: AppBot) => botFileRoots(bot, { senderWorkspace: deps.workspace(bot.id), attachments: deps.attachments });
 
   function sitesOf(bot: AppBot): Promise<NetlifySite[]> {
     const fresh = scans.get(bot.id);
     if (fresh && now() - fresh.at < SCAN_FRESH_MS) return fresh.sites;
-    const sites = findNetlifySites(deps.folders(bot), { home: deps.home, env: deps.env }).catch(() => []);
-    scans.set(bot.id, { at: now(), sites });
-    return sites;
+    const scan = { at: Infinity, sites: walks.run(() => findNetlifySites(foldersOf(bot), { home: deps.home, env: deps.env })).catch(() => []) };
+    void scan.sites.then(() => { scan.at = now(); });
+    scans.set(bot.id, scan);
+    return scan.sites;
   }
 
   type IncludedListing = Awaited<ReturnType<IncludedHosting["list"]>> | null;
@@ -125,7 +134,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     if (!token) return "no_token";
     const deleted = await deleteNetlifySite(site.siteId, token, { env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
     if (!deleted.ok) return deleted.reason;
-    await forgetSiteRecord(site, deps.folders(bot), deps.env);
+    await forgetSiteRecord(site, foldersOf(bot), deps.env);
     scans.clear();
     return null;
   }
@@ -150,8 +159,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     return { threads: () => (home ? [home] : (posted ??= url ? postedIn(bot, { ...site, url }) : [])), ...(home ? { home } : {}), needsThread: false };
   }
 
-  async function siteEntries(bots: readonly AppBot[]): Promise<Entry[]> {
-    const found = await Promise.all(bots.map(async (bot) => ({ bot, sites: await sitesOf(bot) })));
+  function siteEntries(found: readonly Found[]): Entry[] {
     const entries: Entry[] = found.flatMap(({ bot, sites }) => sites.filter((site) => !site.hosting).map((site) => ({
       app: { id: `netlify-${bot.id}-${site.siteId}`, source: "netlify" as const, title: site.title, url: site.url, bot: { id: bot.id, name: bot.name },
         publishedAt: site.publishedAt, access: site.access, ...(site.manageUrl ? { manageUrl: site.manageUrl } : {}) },
@@ -173,7 +181,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
   }
 
   /** The plan's apps under the bots whose folders hold their records. `orphans`: also the ones no bot's folder holds. */
-  async function includedEntries(bots: readonly AppBot[], orphans: boolean): Promise<Entry[]> {
+  async function includedEntries(found: readonly Found[], orphans: boolean): Promise<Entry[]> {
     const included = deps.included, listing = await includedApps();
     if (!included || !listing?.apps.length) return [];
     const byKey = new Map(listing.apps.map((app) => [app.key, app]));
@@ -184,8 +192,8 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
       return null;
     };
     const claimed = new Set<string>(), entries: Entry[] = [];
-    for (const bot of bots) {
-      for (const site of (await sitesOf(bot)).filter((one) => one.hosting === "included")) {
+    for (const { bot, sites } of found) {
+      for (const site of sites.filter((one) => one.hosting === "included")) {
         // Security: the app a record stands for is decided by the folder it is in, never by what the record says.
         const key = await included.hosting.keyFor(bot.id, dirname(resolve(site.file))).catch(() => null);
         const hosted = key ? byKey.get(key) : undefined;
@@ -209,7 +217,8 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
 
   async function shown(visible: VisibleSet, auth: RequestAuth): Promise<Shown[]> {
     const bots = deps.bots().filter((bot) => visible.bot(bot.id));
-    const entries = [...pageEntries(), ...await siteEntries(bots), ...await includedEntries(bots, visible.everything)];
+    const found = await Promise.all(bots.map(async (bot) => ({ bot, sites: await sitesOf(bot) })));
+    const entries = [...pageEntries(), ...siteEntries(found), ...await includedEntries(found, visible.everything)];
     const out: Shown[] = [], listed = new Set<string>();
     for (const entry of entries) {
       const botId = entry.app.bot.id;

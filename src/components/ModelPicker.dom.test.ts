@@ -110,6 +110,26 @@ afterEach(() => {
   host.remove();
 });
 
+it("requests Claude gateway discovery on Refresh, never on opening the picker", async () => {
+  fixture.advanced = true;
+  fixture.refreshModels.mockClear();
+  fixture.instances = [{
+    ...claude(three), access: "custom",
+    claudeEndpoint: {
+      baseUrl: "https://gateway.example", models: three.map(option => option.id), tokenSaved: true,
+      cacheKeepWarm: false, opusModel: "", sonnetModel: "", haikuModel: "", smallFastModel: "",
+    },
+  }];
+  render();
+  await openWith("click");
+  expect(fixture.refreshModels).not.toHaveBeenCalledWith("claude", true);
+  fixture.refreshModels.mockRejectedValueOnce(new Error("Gateway busy"));
+  menu()!.querySelector<HTMLButtonElement>("[data-model-refresh]")!.click();
+  await settle();
+  expect(fixture.refreshModels).toHaveBeenLastCalledWith("claude", true);
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "error", message: "Gateway busy" });
+});
+
 describe("choosing a model with the keyboard", () => {
   it("opens from the chip, starts on the current model, moves with the arrows and picks with Enter", async () => {
     fixture.instances = [{ ...claude(three), capabilities: {} }];
@@ -428,11 +448,10 @@ describe("DeepSeek thinking choices before a conversation starts", () => {
     const selected = { ...scout(), modelSelection: { instanceId: "deepseek", model } };
     render(selected);
     await openMain("click");
-    const select = document.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
-    expect(select).not.toBeNull();
-    expect([...select.options].map(option => option.textContent)).toEqual(["Use session setting", "off", "low", "high", "max"]);
-    select.value = "1";
-    flushSync(() => select.dispatchEvent(new Event("change", { bubbles: true })));
+    const pills = [...document.querySelectorAll<HTMLButtonElement>("[data-variant-pill]")];
+    expect(pills.map(pill => pill.textContent)).toEqual(["off", "low", "high", "max"]);
+    expect(document.querySelector('[data-effort-auto="true"]')?.textContent).toBe("Use session setting");
+    flushSync(() => pills.find(pill => pill.dataset.variantPill === "low")!.click());
     const saved = fixture.dispatch.mock.lastCall![0];
     expect(saved).toMatchObject({ type: "setModel", botId: selected.id, threadId: selected.threadId,
       selection: { instanceId: "deepseek", model, variant: "low" } });
@@ -440,8 +459,9 @@ describe("DeepSeek thinking choices before a conversation starts", () => {
     root = createRoot(host);
     render({ ...selected, modelSelection: saved.selection });
     await openMain("click");
-    const restored = document.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
-    expect(restored.selectedOptions[0].textContent).toBe("low");
+    const restored = [...document.querySelectorAll<HTMLButtonElement>("[data-variant-pill]")]
+      .find(pill => pill.getAttribute("aria-pressed") === "true")!;
+    expect(restored.dataset.variantPill).toBe("low");
   });
 });
 

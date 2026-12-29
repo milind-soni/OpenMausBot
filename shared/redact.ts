@@ -1,3 +1,5 @@
+import type { MaskedScrubber, MaskedScrubberSource } from "./vault.ts";
+
 // Keeping secrets out of text that crosses a trust boundary: the native
 // protocol log, tool titles, activity chips. The log keeps the shape (the
 // name, the length) and loses the values.
@@ -72,6 +74,16 @@ function* jwtSpans(text: string): Generator<[number, number]> {
 // private key block) a prebuilt replacement that keeps the BEGIN and END lines.
 interface Edit { start: number; end: number; replacement?: string; }
 
+const LINE_BREAK = /\r\n|\n|\r/g;
+/** What a masked private key block becomes: its BEGIN line, the mask and its END line. */
+type KeyBlock = (begin: string, body: string, end: string) => string;
+const shortKeyBlock: KeyBlock = (begin, body, end) => `${begin}\n${mask(body.trim())}\n${end}`;
+/** The same with as many line breaks as the key had, so every later line keeps its number. */
+const sameLinesKeyBlock: KeyBlock = (begin, body, end) => {
+  const breaks = body.match(LINE_BREAK) ?? [];
+  return `${begin}${breaks[0] ?? ""}${mask(body.trim())}${breaks.slice(1).join("")}${end}`;
+};
+
 /** Value spans of `group` for every match of `re` against one snapshot of the
  * text. Collecting on a snapshot is what keeps overlapping credentials from
  * breaking each other: no pass mutates the text a later pattern reads, so a
@@ -97,7 +109,7 @@ function maskEdits(text: string, re: RegExp, group: number, keyEnds?: ReadonlySe
   return edits;
 }
 
-function pemEdits(text: string, openEnd: boolean): Edit[] {
+function pemEdits(text: string, openEnd: boolean, block: KeyBlock): Edit[] {
   const edits: Edit[] = [];
   for (PEM_BEGIN.lastIndex = 0; ;) {
     const begin = PEM_BEGIN.exec(text);
@@ -108,7 +120,7 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
       if (openEnd) edits.push({ start: begin.index, end: text.length, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex).trim())}` });
       break;
     }
-    edits.push({ start: begin.index, end: PEM_END.lastIndex, replacement: `${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex, end.index).trim())}\n${end[0]}` });
+    edits.push({ start: begin.index, end: PEM_END.lastIndex, replacement: block(begin[0], text.slice(PEM_BEGIN.lastIndex, end.index), end[0]) });
     PEM_BEGIN.lastIndex = PEM_END.lastIndex;
   }
   return edits;
@@ -123,10 +135,9 @@ function pemEdits(text: string, openEnd: boolean): Edit[] {
 function applyEdits(text: string, edits: Edit[]): string {
   const pem = edits.filter((e) => e.replacement !== undefined);
   // Ordered block intervals + binary search: cutting a span only visits blocks
-  // that can actually overlap it instead of scanning every PEM interval, and
-  // the kept-span overlap test is two neighbor probes on the sorted list. Both
-  // loops were O(spans * blocks) before, which showed up server-wide on TTS
-  // requests carrying many complete blocks and many disjoint matches.
+  // that can actually overlap it instead of scanning every PEM interval, which
+  // was O(spans * blocks) and showed up server-wide on TTS requests carrying
+  // many complete blocks and many disjoint matches.
   const blockStarts = pem.map((p) => p.start);
   const blockEnds = pem.map((p) => p.end);
   const firstBlockAt = (end: number): number => {
@@ -146,28 +157,12 @@ function applyEdits(text: string, edits: Edit[]): string {
     if (at < end) parts.push([at, end]);
     return parts;
   };
-  const kept: Array<[number, number]> = [];
-  const keptStarts: number[] = [];
-  const lowerBound = (arr: number[], v: number): number => {
-    let lo = 0, hi = arr.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; }
-    return lo;
-  };
-  for (const e of edits) {
-    if (e.replacement !== undefined) continue;
-    for (let [start, end] of cut([e.start, e.end])) {
-      let first = lowerBound(keptStarts, start);
-      if (first > 0 && kept[first - 1][1] > start) first -= 1;
-      let last = first;
-      while (last < kept.length && kept[last][0] < end) last += 1;
-      if (last > first) { start = Math.min(start, kept[first][0]); end = Math.max(end, kept[last - 1][1]); }
-      kept.splice(first, last - first, [start, end]);
-      keptStarts.splice(first, last - first, start);
-    }
-  }
-  kept.sort((a, b) => a[0] - b[0]);
+  // Sorted once, then merged in one pass: keeping the list sorted while adding
+  // to it moved every later span for each span added.
+  const spans = edits.flatMap((e) => (e.replacement === undefined ? cut([e.start, e.end]) : []));
+  spans.sort((a, b) => a[0] - b[0]);
   const merged: Array<[number, number]> = [];
-  for (const [start, end] of kept) {
+  for (const [start, end] of spans) {
     const last = merged[merged.length - 1];
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);
@@ -180,8 +175,8 @@ function applyEdits(text: string, edits: Edit[]): string {
   return at === 0 ? text : out + text.slice(at);
 }
 
-function redact(text: string, openEnd: boolean): string {
-  const edits: Edit[] = pemEdits(text, openEnd);
+function redact(text: string, openEnd: boolean, block = shortKeyBlock): string {
+  const edits: Edit[] = pemEdits(text, openEnd, block);
   const keyEnds = new Set<number>();
   for (const re of KEY_PREFIXES) for (const e of maskEdits(text, re, 0)) { edits.push(e); keyEnds.add(e.end); }
   for (const [start, end] of jwtSpans(text)) { edits.push({ start, end }); keyEnds.add(end); }
@@ -203,7 +198,7 @@ const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
  * patterns above see nothing and the opening would stand on its own. */
 const JWT_TAIL = /\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}$/;
 /** Eight or more, the same floor `KEY_VALUE` uses: a cut mid-password is a secret, while `host:3000` is a port. */
-const URL_USERINFO_TAIL = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
+const URL_USERINFO_TAIL = /(:\/\/(?<=[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
 /** A quoted value whose closing quote is past the cut. `KEY_VALUE`, `KEY_SUFFIX_ASSIGNMENT` and `SECRET_FLAG` all
  * need that quote, so each has an open-ended form here: `api_key="…`, `SERVICE_KEY="…`, `--token "…`. */
 const QUOTED_VALUE = /(["'])([A-Za-z0-9._~+/=-]{8,})$/;
@@ -238,9 +233,10 @@ const KEY_SUFFIX_ASSIGNMENT = /(?<=[A-Za-z0-9_-])([_-]key)s?(=)(["']?)([A-Za-z0-
 /** `--token abc`, `--password=abc`: the flag names a secret; the value is
  * whatever single token follows, never another flag. */
 const SECRET_FLAG = /(--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+))(["']?)(?!-)([A-Za-z0-9._~+/=-]+)\2/gi;
-/** `scheme://user:secret@host` — the password in a URL's userinfo. At most the scheme's last 32 characters are matched
- * (a longer one keeps the rest as it was), with no word boundary before it, for the reason KEY_VALUE's name is not. */
-const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
+/** `scheme://user:secret@host` — the password in a URL's userinfo. The pattern starts at `://` and looks back for a
+ * scheme letter within 32 characters: V8 (Node 26) skips straight to a literal, while a pattern that starts at the
+ * scheme tries up to 32 characters from every letter of the text. */
+const URL_USERINFO = /(:\/\/(?<=[a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/:@'"]+:)([^\s/@'"«»]+)(@)/gi;
 
 // A saved website password has no shape: it is known by value. The server
 // registers a scrubber for the values it holds, and every redaction below
@@ -249,12 +245,44 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(
 /** What a held secret becomes wherever it would have appeared. */
 export const HELD_SECRET_MASK = "••••••";
 
-const heldSecretScrubbers = new Set<(text: string, botId?: string) => string>();
+type HeldSecretScrubber = (text: string, botId?: string) => string;
+const heldSecretScrubbers = new Set<HeldSecretScrubber>();
+const heldWordScrubbers = new Set<HeldSecretScrubber>();
+const heldSecretDescriptions = new Map<HeldSecretScrubber, { source: MaskedScrubberSource; count(): number }>();
 
-/** Register a scrubber for held secret values; returns its removal. */
-export function addHeldSecretScrubber(scrub: (text: string, botId?: string) => string): () => void {
+/** Register a scrubber for held secret values; returns its removal. `describe` lists it, by source and count, in the
+ * Vault's masked listing. */
+export function addHeldSecretScrubber(scrub: HeldSecretScrubber, describe?: { source: MaskedScrubberSource; count(): number }): () => void {
   heldSecretScrubbers.add(scrub);
-  return () => { heldSecretScrubbers.delete(scrub); };
+  if (describe) heldSecretDescriptions.set(scrub, describe);
+  return () => { heldSecretScrubbers.delete(scrub); heldSecretDescriptions.delete(scrub); };
+}
+
+/** Register a scrubber for words a person chose to mask. It runs after every credential scrubber, so a word that overlaps a
+ * held credential cannot break that credential's exact match and leave the rest readable. Returns its removal. */
+export function addHeldWordScrubber(scrub: HeldSecretScrubber): () => void {
+  heldWordScrubbers.add(scrub);
+  return () => { heldWordScrubbers.delete(scrub); };
+}
+
+const heldCredentialScreens = new Set<(text: string) => boolean>();
+
+/** Register a check for credentials a person kept out of chat masking: such a value is still a credential, so text that
+ * holds one cannot travel in a shared file. Returns its removal. */
+export function addHeldCredentialScreen(screen: (text: string) => boolean): () => void {
+  heldCredentialScreens.add(screen);
+  return () => { heldCredentialScreens.delete(screen); };
+}
+
+/** Whether `text` holds a credential, for a gate that refuses a file instead of rewriting it. Custom words are left out:
+ * a word a person chose to mask is a preference, not a reason to keep a file from travelling. */
+export function holdsHeldCredential(text: string): boolean {
+  return scrubHeldCredentials(text) !== text || [...heldCredentialScreens].some((screen) => screen(text));
+}
+
+/** Each described scrubber that masks something now, with how many values: never the values. */
+export function heldSecretSources(): MaskedScrubber[] {
+  return [...heldSecretDescriptions.values()].map(({ source, count }) => ({ source, count: count() })).filter((row) => row.count > 0);
 }
 
 let heldSecretMates: (botId: string) => readonly string[] = () => [];
@@ -266,14 +294,30 @@ export function setHeldSecretMates(mates: (botId: string) => readonly string[]):
   return () => { if (heldSecretMates === mates) heldSecretMates = () => []; };
 }
 
-/** Held values in `text`. `botId` is whose text it is, so a value kept to other bots (and not to a bot sharing its
- * browser) stays as it is; without one, every held value is masked. */
-export function scrubHeldSecrets(text: string, botId?: string): string {
+/** Held credentials in `text`, for the bot and for the bots sharing its browser, which read the same pages. `botId` is
+ * whose text it is, so a value kept to other bots (and not to a bot sharing its browser) stays as it is; without one,
+ * every held value is masked. */
+export function scrubHeldCredentials(text: string, botId?: string): string {
   if (!text || heldSecretScrubbers.size === 0) return text;
   const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
   for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
   return out;
+}
+
+/** Words a person chose to mask, only for the bots they chose: a bot sharing the browser of a chosen one is not chosen.
+ * Without a bot id every word applies, since an unattributed diagnostic that leaks is worse than one masked too much. */
+export function scrubHeldWords(text: string, botId?: string): string {
+  if (!text || heldWordScrubbers.size === 0) return text;
+  let out = text;
+  for (const scrub of heldWordScrubbers) out = scrub(out, botId);
+  return out;
+}
+
+/** Every held value: credentials, then words. Callers that also apply the built-in patterns run the two halves around
+ * them instead (`redactSecretsInText`), so a word never splits a token before its pattern can mask it whole. */
+export function scrubHeldSecrets(text: string, botId?: string): string {
+  return scrubHeldWords(scrubHeldCredentials(text, botId), botId);
 }
 
 /** The tails for a text cut short. Run before any inner pattern: masking a JWT-shaped run inside a URL password
@@ -290,11 +334,21 @@ function redactOpenEnds(text: string): string {
     .replace(JWT_TAIL, (m) => mask(m));
 }
 
-export function redactSecretsInText(text: string, botId?: string): string {
+function redactWhole(text: string, botId: string | undefined, block: KeyBlock): string {
   if (!text) return text;
-  // Held values first: a short one-time code is still a secret.
-  const held = scrubHeldSecrets(text, botId);
-  return held.length < 8 ? held : redact(held, false);
+  // Held credentials first: a short one-time code is still a secret. Words last, so one cannot split a token the patterns mask whole.
+  const held = scrubHeldCredentials(text, botId);
+  return scrubHeldWords(held.length < 8 ? held : redact(held, false, block), botId);
+}
+
+export function redactSecretsInText(text: string, botId?: string): string {
+  return redactWhole(text, botId, shortKeyBlock);
+}
+
+/** `redactSecretsInText` for a caller that shows part of `text` by line number. Mask the whole text with this first and
+ * cut it afterwards: a part that starts or ends inside a private key has no BEGIN or END line to know it by. */
+export function redactSecretsKeepingLines(text: string, botId?: string): string {
+  return redactWhole(text, botId, sameLinesKeyBlock);
 }
 
 /** A held value has no shape to redact by, so a caller keeping a prefix of a longer text asks this for each value it
@@ -314,8 +368,8 @@ export function maskValueAtEnd(text: string, value: string): string {
  * exist: an inner mask can hide the `@` or quote the outer one needs to see. */
 export function redactSecretsInPrefix(text: string, botId?: string): string {
   if (!text) return text;
-  const held = scrubHeldSecrets(text, botId);
-  return held.length < 8 ? held : redact(redactOpenEnds(held), true);
+  const held = scrubHeldCredentials(text, botId);
+  return scrubHeldWords(held.length < 8 ? held : redact(redactOpenEnds(held), true), botId);
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */

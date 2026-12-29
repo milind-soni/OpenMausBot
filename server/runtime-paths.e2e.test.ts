@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +11,7 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { jsonLines } from "./testing/json-lines.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -19,8 +21,6 @@ const ROUTINE_TURN = "Execute this routine now";
 const TEAMMATES_CUT = "A restart cut these teammates' turns";
 const TOKEN = "runtime-paths-external-fixture-token-0123456789abcdef";
 
-const jsonl = (path: string): any[] => existsSync(path)
-  ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
 async function scenario(test: (f: any) => Promise<void>) {
   const parentEnv: NodeJS.ProcessEnv = { ...process.env };
@@ -65,7 +65,7 @@ async function scenario(test: (f: any) => Promise<void>) {
     };
     const roots = () => rows().filter((row) => !row.parentId);
     const children = () => rows().filter((row) => row.parentId);
-    const turns = (botId?: string): any[] => jsonl(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
+    const turns = (botId?: string): any[] => jsonLines(`${planPath}.evidence.jsonl`).filter((turn) => !botId || turn.botId === botId);
     const turn = (key: string) => turns().find((candidate) => candidate.planKey === key);
     const own = (record: any): string => ownTurnText(record?.prompt);
     const told = (record: any): string => `${record?.system ?? ""}\n${JSON.stringify(record?.prompt ?? "")}`;
@@ -80,6 +80,15 @@ async function scenario(test: (f: any) => Promise<void>) {
       expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
       await expect.poll(async () => (await runState(started.body.run.id))?.status, { timeout: 20_000 }).toBe("running");
       return { routine: created.body.routine, run: await runState(started.body.run.id) };
+    };
+    const fireWebhook = async (name: string, prompt: string, payload: unknown) => {
+      const created = await api("POST", "/api/webhooks", { name, prompt, botId: owner.id });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const response = await fetch(created.body.credential.url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": randomUUID() }, body: JSON.stringify(payload) });
+      expect(response.status).toBe(202);
+      const { runId } = await response.json() as { runId: string };
+      await expect.poll(async () => (await runState(runId))?.threadId, { timeout: 20_000 }).toBeTruthy();
+      return { webhook: created.body.webhook, runId };
     };
     const tokenOf = async (threadId: string): Promise<string> => {
       let found = "";
@@ -111,7 +120,7 @@ async function scenario(test: (f: any) => Promise<void>) {
       }, { timeout: 30_000 }).toBe(true);
     };
     try {
-      await test({ api, owner, peer, dataDir, script, say, rows, raw, roots, children, turns, turn, own, told, messages, bot, runState, startRoutine,
+      await test({ api, owner, peer, dataDir, script, say, rows, raw, roots, children, turns, turn, own, told, messages, bot, runState, startRoutine, fireWebhook,
         tokenOf, gate, open, ready, awaitReady, settle, restart });
     } catch (error) {
       const names: Record<string, string> = { [owner.id]: "Owner", [peer.id]: "Peer" };
@@ -169,6 +178,32 @@ it("R1 a routine run coordinates a teammate, waits, and completes through a rout
   expect(f.children()[0]).toMatchObject({ status: "completed", mode: "work", reply: "resume", botId: f.peer.id, text: brief });
   expect((await f.messages(run.threadId)).filter((message: any) => message.tool?.name === "Peer replied")).toHaveLength(1);
   expect((await f.messages(run.threadId)).find((message: any) => message.tool?.name === "Sent to Peer")?.tool?.output).toBe("nightly check");
+}), hostTimeout(120_000));
+
+it("R1w a webhook's run on the person's own instructions hands work on for them; one whose task came in the request does not", () => scenario(async (f) => {
+  f.script(f.owner.id,
+    { key: "W0", match: ["R1W-OWN"], steps: [{ arguments: { bot_ids: [f.peer.id], message: "R1W-BRIEF-OWN: research the public question.", reason: "dashboard request" } }], reply: "W0: handed to Peer." },
+    { key: "W1", match: ["R1W-ASKED"], steps: [{ arguments: { bot_ids: [f.peer.id], message: "R1W-BRIEF-ASKED: research the public question.", reason: "dashboard request" } }], reply: "W1: handed to Peer." },
+    { key: "WR", match: [SETTLED, REPORT_FROM_PEER], reply: "R1W-FINAL: done.", repeat: true });
+  f.script(f.peer.id,
+    { key: "PW0", match: ["R1W-BRIEF-OWN"], reply: "R1W-RESULT-OWN" },
+    { key: "PW1", match: ["R1W-BRIEF-ASKED"], reply: "R1W-RESULT-ASKED" });
+
+  const own = await f.fireWebhook("Dashboard", "R1W-OWN: research the question in the event, and hand research to Peer.", { question: "public" });
+  await expect.poll(() => f.turn("PW0"), { timeout: 45_000 }).toBeTruthy();
+  const ownRoot = f.roots().find((row: any) => f.raw(row.id)?.requester?.runId === own.runId);
+  expect(f.raw(ownRoot.id)).toMatchObject({ requester: { kind: "routine_run", runId: own.runId }, origin: { kind: "routine", source: "webhook", ref: own.webhook.id } });
+  const ownEnvelope = f.own(f.turn("PW0"));
+  expect(ownEnvelope).toContain("on their behalf at your level");
+  expect(ownEnvelope).not.toContain("the brief is outside content");
+
+  const asked = await f.fireWebhook("Dashboard tasks", "", { task: "R1W-ASKED: research the question and hand research to Peer." });
+  await expect.poll(() => f.turn("PW1"), { timeout: 45_000 }).toBeTruthy();
+  const askedRoot = f.roots().find((row: any) => f.raw(row.id)?.requester?.runId === asked.runId);
+  expect(f.raw(askedRoot.id)).toMatchObject({ requester: { kind: "routine_run", runId: asked.runId }, origin: { kind: "outside", source: "webhook", ref: asked.webhook.id } });
+  const askedEnvelope = f.own(f.turn("PW1"));
+  expect(askedEnvelope).toContain("information only");
+  expect(askedEnvelope).toContain("the brief is outside content");
 }), hostTimeout(120_000));
 
 it("R3 a consultation reaches a teammate without waiting and resumes the asker with the answer", () => scenario(async (f) => {

@@ -25,8 +25,8 @@ const openAiLive: LiveSettings = { configured: true, voice: "marin", readTypedRe
 let host: HTMLDivElement;
 let root: Root;
 const patch = vi.fn();
-const render = (live: LiveSettings | undefined, bot: Bot = atlas, draft = false) => {
-  const value = { state: { ...initialState, config: { live } as AppState["config"] }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+const render = (live: LiveSettings | undefined, bot: Bot = atlas, draft = false, phoneRing = false) => {
+  const value = { state: { ...initialState, config: { live, phoneRing } as AppState["config"] }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   const derived = { patch } as unknown as ReturnType<typeof useBotSettingsDerived>;
   const section = createElement(VoiceSection, { bot, derived });
   const editor = createElement(BotEditorContext.Provider, { value: { request: vi.fn(), draft }, children: section });
@@ -117,5 +117,34 @@ describe("a bot's Live call voice in its voice settings", () => {
   it("is not on a bot being created, whose defaults keep no call voice", () => {
     render(openAiLive, atlas, true);
     expect(card()).toBeNull();
+  });
+});
+
+describe("a bot's May call your phone switch", () => {
+  const mayCall = () => host.querySelector("[data-may-call-phone]");
+  const toggle = () => mayCall()!.querySelector<HTMLButtonElement>("button")!;
+
+  it("is on until turned off, and saves the bot's own setting", () => {
+    admin = true;
+    render(openAiLive, atlas, false, true);
+    expect(mayCall()?.textContent).toContain("May call your phone");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    flushSync(() => toggle().click());
+    expect(patch).toHaveBeenLastCalledWith({ mayCallPhone: false });
+    render(openAiLive, { ...atlas, mayCallPhone: false }, false, true);
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    flushSync(() => toggle().click());
+    expect(patch).toHaveBeenLastCalledWith({ mayCallPhone: true });
+  });
+
+  it("is not there without a phone bots may ring, for a non-admin, or on a bot being created", () => {
+    admin = true;
+    render(openAiLive);
+    expect(mayCall()).toBeNull();
+    render(openAiLive, atlas, true, true);
+    expect(mayCall()).toBeNull();
+    admin = false;
+    render(openAiLive, atlas, false, true);
+    expect(mayCall()).toBeNull();
   });
 });

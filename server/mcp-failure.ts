@@ -38,6 +38,8 @@ const FAILURES: ReadonlyArray<readonly [RegExp, McpFailureKind]> = [
   [/^ETIMEDOUT\b/, "timeout"],
   // The remote proxy's words (mcp-remote-proxy.ts) and the MCP SDK's.
   [/^This MCP server refused (?:its credentials|the request)\b/, "refused"],
+  [/^This MCP server closed the session \(HTTP 404\) and then refused\b/, "refused"],
+  [/^This MCP server closed the session \(HTTP 404\), and a new session could not be opened\b/, "cant-connect"],
   [/^This MCP server's address was not found\b/, "not-found"],
   [/^Could not reach this MCP server\b/, "cant-connect"],
   [/^Request timed out\b/, "timeout"],

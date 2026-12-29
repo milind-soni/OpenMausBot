@@ -5,13 +5,23 @@ import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 
 import type { RemoteMcpSpec } from "./contracts.ts";
-import { McpHttpError, McpRpcError } from "./mcp-errors.ts";
+import { McpHttpError, McpRpcError, parseSupportedVersions, readHttpErrorDetail } from "./mcp-errors.ts";
 import {
+  applyModernHeaders,
+  bestLegacyVersion,
+  buildModernInitializedResult,
+  discoveryFallbackFor,
   encodeMcpHeaderValue,
+  filterModernToolsList,
   isHeaderMismatch,
+  isProtocolVersion,
+  LEGACY_PROTOCOL_VERSION,
   mcpNameFor,
-  parseToolHeaderSchema,
+  MODERN_PROTOCOL_VERSION,
+  SERVER_INFO_META,
   toolHeaderValues,
+  validateModernResult,
+  withModernParams,
   type RequestHeadersProfile,
   type ToolHeaderField,
 } from "./mcp-headers.ts";
@@ -19,17 +29,41 @@ import {
 export { McpHttpError, McpRpcError } from "./mcp-errors.ts";
 export type { McpHttpFailure } from "./mcp-errors.ts";
 
+/** Protocol-defined reads, the only requests safe to repeat after a lost session. A tool call is never in this
+ * set, whatever its name or description says: only the caller knows whether a tool changes anything. */
+const REPEATABLE_READ_METHODS = new Set([
+  "tools/list",
+  "resources/list",
+  "resources/templates/list",
+  "resources/read",
+  "prompts/list",
+  "prompts/get",
+  "ping",
+  "server/discover",
+]);
+
+/** Raised when a request that may already have run (not a protocol read) gets HTTP 404 for its session. A new
+ * session is opened for later calls, but this request is not repeated. `recoveryError` keeps a failed reopen's
+ * error (for example HTTP 401) so the proxy can tell the person to sign in again. */
+export class McpSessionExpiredError extends McpHttpError {
+  readonly reconnected: boolean;
+  readonly recoveryError: McpHttpError | undefined;
+
+  constructor(reconnected: boolean, recoveryError?: McpHttpError) {
+    super("status", reconnected
+      ? "MCP session expired (HTTP 404). The request may have run and was not retried; the session was reopened for the next call."
+      : "MCP session expired (HTTP 404). The request may have run and was not retried; reopening the session failed.", 404);
+    this.name = "McpSessionExpiredError";
+    this.reconnected = reconnected;
+    this.recoveryError = recoveryError;
+  }
+}
+
+/** What a bot hears when a server's address does not answer (mcp-failure.ts knows it). */
+export const SERVER_UNREACHED = "Could not reach this MCP server. Check its URL and that it is online.";
+
 /** Whop's official server lists 425 tools in 1.2 MB of JSON (one tool ~51 KB), so a 1 MB cap refused it. */
 export const MAX_REMOTE_MCP_BYTES = 32 * 1024 * 1024;
-const LEGACY_PROTOCOL_VERSION = "2025-11-25";
-const MODERN_PROTOCOL_VERSION = "2026-07-28";
-const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
-const CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo";
-const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
-const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
-const PROTOCOL_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const ERROR_BODY_MAX_BYTES = 4_096;
-const ERROR_BODY_TIMEOUT_MS = 1_000;
 
 export const REMOTE_MCP_STARTUP_MS = 30_000;
 
@@ -52,29 +86,6 @@ interface Pending {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function isProtocolVersion(value: unknown): value is string {
-  return typeof value === "string" && PROTOCOL_VERSION_PATTERN.test(value);
-}
-
-function parseSupportedVersions(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const versions: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string") continue;
-    const version = entry.trim();
-    if (!version || version.length > 40 || versions.includes(version)) continue;
-    versions.push(version);
-    if (versions.length === 8) break;
-  }
-  return versions;
-}
-
-function bestLegacyVersion(versions: readonly string[], exclude: ReadonlySet<string> = new Set()): string | undefined {
-  return versions
-    .filter((version) => isProtocolVersion(version) && version <= LEGACY_PROTOCOL_VERSION && !exclude.has(version))
-    .sort((a, b) => a < b ? 1 : a > b ? -1 : 0)[0];
 }
 
 /** Validate private proxy configuration without including secrets in errors. */
@@ -230,98 +241,22 @@ function drain(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
-interface HttpErrorDetail {
-  detail?: string;
-  rpcCode?: number;
-  supportedVersions?: string[];
-}
-
-function extractJsonErrorDetail(parsed: unknown): HttpErrorDetail | undefined {
-  if (!isRecord(parsed)) return undefined;
-  const rpcCode = isRecord(parsed.error) && Number.isSafeInteger(parsed.error.code) ? parsed.error.code as number : undefined;
-  const supportedVersions = isRecord(parsed.error) && isRecord(parsed.error.data)
-    ? parseSupportedVersions(parsed.error.data.supported)
-    : [];
-  let detail: string | undefined;
-  if (isRecord(parsed.error) && typeof parsed.error.message === "string" && parsed.error.message.trim()) {
-    const base = parsed.error.message.trim();
-    detail = supportedVersions.length ? `${base} (supported: ${supportedVersions.join(", ")})` : base;
-  } else if (typeof parsed.error_description === "string" && parsed.error_description.trim()) {
-    detail = parsed.error_description.trim();
-  } else if (typeof parsed.error === "string" && parsed.error.trim()) {
-    detail = parsed.error.trim();
-  } else if (typeof parsed.detail === "string" && parsed.detail.trim()) {
-    detail = parsed.detail.trim();
-  } else if (typeof parsed.message === "string" && parsed.message.trim()) {
-    detail = parsed.message.trim();
-  }
-  if (!detail && rpcCode === undefined && !supportedVersions.length) return undefined;
-  return {
-    ...(detail ? { detail } : {}),
-    ...(rpcCode === undefined ? {} : { rpcCode }),
-    ...(supportedVersions.length ? { supportedVersions } : {}),
-  };
-}
-
-async function readHttpErrorDetail(response: Response, signal?: AbortSignal): Promise<HttpErrorDetail | undefined> {
-  const mime = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  if (mime !== "application/json" && mime !== "application/problem+json" && !mime.endsWith("+json")) {
-    drain(response);
-    return undefined;
-  }
-  if (signal?.aborted) {
-    drain(response);
-    return undefined;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
-  const decoder = new TextDecoder();
-  let text = "";
-  let bytes = 0;
-  let settled = false;
-  let timedOut = false;
-  let wakeAbort: (() => void) | undefined;
-  const aborted = new Promise<null>((resolve) => {
-    const trigger = () => {
-      if (settled) return;
-      timedOut = true;
-      void reader.cancel().catch(() => {});
-      resolve(null);
-    };
-    wakeAbort = trigger;
-    if (signal?.aborted) trigger();
+function waitUnlessAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new McpHttpError("network", "aborted"));
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new McpHttpError("network", "aborted"));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
-  const timer = setTimeout(() => wakeAbort?.(), ERROR_BODY_TIMEOUT_MS);
-  if (wakeAbort) signal?.addEventListener("abort", wakeAbort, { once: true });
-  try {
-    for (;;) {
-      const next = await Promise.race([reader.read(), aborted]);
-      if (!next || timedOut) return undefined;
-      const { value, done } = next;
-      if (done) {
-        text += decoder.decode();
-        break;
-      }
-      bytes += value.byteLength;
-      if (bytes > ERROR_BODY_MAX_BYTES) return undefined;
-      text += decoder.decode(value, { stream: true });
-    }
-    try {
-      return extractJsonErrorDetail(JSON.parse(text));
-    } catch {
-      return undefined;
-    }
-  } catch {
-    return undefined;
-  } finally {
-    settled = true;
-    clearTimeout(timer);
-    if (wakeAbort) signal?.removeEventListener("abort", wakeAbort);
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
 }
 
+interface WireState {
+  sessionId: string | null;
+  protocolVersion: string | null;
+}
+
+/** Every request this client sends carries the server's configured headers, so a redirect is never followed: the
+ * headers would go to whatever address the server names. A 3xx answer is read as a plain HTTP status. */
 export class RemoteMcpClient {
   private readonly target: RemoteMcpSpec;
   private readonly fetchImpl: typeof fetch;
@@ -333,8 +268,12 @@ export class RemoteMcpClient {
   private clientInfo = { name: "OpenMausBot", version: "1" };
   private clientCapabilities: Record<string, unknown> = {};
   private readonly toolHeaders = new Map<string, ToolHeaderField[]>();
+  private sessionEpoch = 0;
   private nextId = 1;
   private closed = false;
+  private reopen: ((signal: AbortSignal) => Promise<void>) | null = null;
+  private reopening: Promise<void> | null = null;
+  private readonly recoveryAbort = new AbortController();
   private readonly pending = new Map<number, Pending>();
   private sseEndpoint: Promise<string> | null = null;
   private sseFailure: Error | undefined;
@@ -352,13 +291,20 @@ export class RemoteMcpClient {
   async initialize(clientName: string, signal: AbortSignal, options: { extensions?: Record<string, unknown> } = {}): Promise<unknown> {
     if (this.target.type === "http") {
       const negotiated = await this.negotiateModern(clientName, signal, options);
-      if (negotiated.kind === "modern") return negotiated.result;
-      return this.initializeLegacy(clientName, signal, options, negotiated.version);
+      if (negotiated.kind === "modern") {
+        this.reopen = null;
+        return negotiated.result;
+      }
+      const result = await this.handshakeLegacy(clientName, signal, options, negotiated.version);
+      this.reopen = (nextSignal) => this.handshakeLegacy(clientName, nextSignal, options, negotiated.version).then(() => undefined);
+      return result;
     }
-    return this.initializeLegacy(clientName, signal, options, LEGACY_PROTOCOL_VERSION);
+    const result = await this.handshakeLegacy(clientName, signal, options, LEGACY_PROTOCOL_VERSION);
+    this.reopen = (nextSignal) => this.handshakeLegacy(clientName, nextSignal, options, LEGACY_PROTOCOL_VERSION).then(() => undefined);
+    return result;
   }
 
-  /** A discovery exchange opens a session on a later revision than `initialize` may negotiate, and the
+  /** A discovery exchange opens the session on a later revision than `initialize` may negotiate, and the
    * Streamable HTTP rules refuse a request whose `MCP-Protocol-Version` header disagrees with its `_meta`. */
   adoptDiscoveryVersion(version: string): void {
     if (!isProtocolVersion(version) || this.era === "modern" || (this.protocolVersion !== null && this.protocolVersion >= version)) return;
@@ -367,40 +313,147 @@ export class RemoteMcpClient {
 
   async request(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     const modernVersion = this.era === "modern" && this.target.type === "http" && this.protocolVersion ? this.protocolVersion : undefined;
-    if (modernVersion === undefined) return this.performRequest(method, params, signal);
-    if (method === "tools/call") {
-      const before = this.toolHeaderSignature(params);
-      try {
-        return await this.performRequest(method, params, signal, modernVersion);
-      } catch (error) {
-        if (!isHeaderMismatch(error) || signal.aborted) throw error;
-        const previous = new Map(this.toolHeaders);
+    if (modernVersion !== undefined) {
+      if (method === "tools/call") {
+        const before = this.toolHeaderSignature(params);
         try {
-          await this.refreshToolHeaders(signal);
-        } catch (refreshError) {
-          this.toolHeaders.clear();
-          for (const [name, fields] of previous) this.toolHeaders.set(name, fields);
-          if (signal.aborted) throw refreshError;
-          throw error;
+          return await this.performModernRequest(method, params, signal, modernVersion);
+        } catch (error) {
+          if (!isHeaderMismatch(error) || signal.aborted) throw error;
+          const previous = new Map(this.toolHeaders);
+          try {
+            await this.refreshToolHeaders(signal);
+          } catch (refreshError) {
+            this.toolHeaders.clear();
+            for (const [name, fields] of previous) this.toolHeaders.set(name, fields);
+            if (signal.aborted) throw refreshError;
+            throw error;
+          }
+          if (signal.aborted || this.toolHeaderSignature(params) === before) throw error;
+          return this.performModernRequest(method, params, signal, modernVersion);
         }
-        if (signal.aborted || this.toolHeaderSignature(params) === before) throw error;
-        return this.performRequest(method, params, signal, modernVersion);
       }
+      const result = await this.performModernRequest(method, params, signal, modernVersion);
+      return method === "tools/list" ? filterModernToolsList(result, params, this.toolHeaders) : result;
     }
-    const result = await this.performRequest(method, params, signal, modernVersion);
-    return method === "tools/list" ? this.handleToolsList(result, params) : result;
+    if (this.closed) throw new McpHttpError("protocol", "client closed");
+    if (signal.aborted) throw new McpHttpError("network", "aborted");
+    const id = this.nextId++;
+    const frame = { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
+    const onAbort = () => {
+      void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
+    };
+    if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      let sessionSent: string | null = null;
+      let epochSent = 0;
+      const attempt = async (): Promise<unknown> => {
+        if (this.target.type === "http" && method !== "initialize" && this.reopening) {
+          await waitUnlessAborted(this.reopening, signal);
+        }
+        if (this.closed) throw new McpHttpError("protocol", "client closed");
+        if (signal.aborted) throw new McpHttpError("network", "aborted");
+        if (this.target.type === "sse") {
+          sessionSent = null;
+          return await this.sseRequest(id, frame, signal);
+        }
+        sessionSent = this.sessionId;
+        epochSent = this.sessionEpoch;
+        const outcome = await this.streamableCall(id, frame, signal, this.wireState());
+        this.acceptSessionHeader(outcome.sessionId, epochSent);
+        // A successful discovery replaces recovery with discovery replay even when an earlier session existed,
+        // and also when discovery itself succeeds on a read resend. Only protocol reads may open a session this way.
+        if (this.target.type === "http" && (method === "server/discover"
+          || (sessionSent === null && outcome.sessionId !== null && REPEATABLE_READ_METHODS.has(method) && method !== "ping"))) {
+          this.reopen = (nextSignal) => this.replayRequest(method, params, nextSignal);
+        }
+        return outcome.result;
+      };
+      try {
+        return await attempt();
+      } catch (error) {
+        // An HTTP 404 with a session id can come from the server, a tool handler or an intermediary, so it does
+        // not prove the request never ran. Reopen for later calls, but repeat only protocol-defined reads; a tool
+        // call (or any other method) gets an error instead. Network failures and 5xx are never retried either.
+        if (this.target.type !== "http" || sessionSent === null || method === "initialize" || this.closed || signal.aborted) throw error;
+        if (!(error instanceof McpHttpError) || error.kind !== "status" || error.status !== 404) throw error;
+        if (!REPEATABLE_READ_METHODS.has(method)) {
+          let reconnected = false;
+          let recoveryError: McpHttpError | undefined;
+          try {
+            await this.reopenSession(epochSent, signal);
+            reconnected = this.sessionEpoch !== epochSent;
+          } catch (failure) {
+            if (signal.aborted) throw failure;
+            recoveryError = failure instanceof McpHttpError ? failure : undefined;
+          }
+          if (this.closed) throw new McpHttpError("protocol", "client closed");
+          throw new McpSessionExpiredError(reconnected, recoveryError);
+        }
+        await this.reopenSession(epochSent, signal);
+        if (this.closed) throw new McpHttpError("protocol", "client closed");
+        if (this.sessionEpoch === epochSent) throw error;
+        return await attempt();
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private wireState(): WireState {
+    return { sessionId: this.sessionId, protocolVersion: this.protocolVersion };
+  }
+
+  /** A normal response may introduce or renew the session only while its dispatch generation is still current.
+   * A late response from before a recovery must not replace the newer session. */
+  private acceptSessionHeader(sessionId: string | null, requestEpoch: number): void {
+    if (!sessionId || sessionId === this.sessionId || requestEpoch !== this.sessionEpoch) return;
+    this.sessionId = sessionId;
+    this.sessionEpoch += 1;
+  }
+
+  /** Replays a safe session-opening request (discovery or a read, never a tool call) with no old session header. */
+  private async replayRequest(method: string, params: unknown, signal: AbortSignal): Promise<void> {
+    if (this.closed) throw new McpHttpError("protocol", "client closed");
+    if (!REPEATABLE_READ_METHODS.has(method) || method === "ping") throw new McpHttpError("protocol", "method cannot open a session");
+    const id = this.nextId++;
+    const frame = { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
+    const outcome = await this.streamableCall(id, frame, signal, { sessionId: null, protocolVersion: this.protocolVersion });
+    if (this.closed) throw new McpHttpError("protocol", "client closed");
+    if (outcome.sessionId) {
+      this.sessionId = outcome.sessionId;
+      this.sessionEpoch += 1;
+    }
+  }
+
+  /** `expired`: the generation that got the 404. Its session id says less: a server may give the new session the same one. */
+  private async reopenSession(expired: number, signal: AbortSignal): Promise<void> {
+    if (!this.reopening && this.sessionEpoch !== expired) return;
+    if (!this.reopening) {
+      if (!this.reopen || this.closed) return;
+      const reopen = this.reopen;
+      const recoverySignal = AbortSignal.any([this.recoveryAbort.signal, AbortSignal.timeout(30_000)]);
+      const attempt = reopen(recoverySignal).finally(() => { this.reopening = null; });
+      this.reopening = attempt;
+      void attempt.catch(() => {});
+    }
+    await waitUnlessAborted(this.reopening, signal);
   }
 
   async notify(method: string, params: unknown, signal: AbortSignal): Promise<void> {
+    await this.postNotification(method, params, signal, this.wireState());
+  }
+
+  private async postNotification(method: string, params: unknown, signal: AbortSignal, wire: WireState): Promise<void> {
     if (this.closed) throw new McpHttpError("protocol", "client closed");
     const frame = { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
     if (this.target.type === "sse") {
-      await this.ssePost(frame, signal);
+      await this.ssePost(frame, signal, wire);
       return;
     }
     const modern = this.era === "modern";
     if (modern && (method === "notifications/initialized" || method === "notifications/cancelled")) return;
-    const response = await this.post(this.target.url, frame, signal, modern
+    const { response } = await this.post(this.target.url, frame, signal, wire, modern
       ? { modernVersion: this.protocolVersion ?? MODERN_PROTOCOL_VERSION }
       : undefined);
     drain(response);
@@ -410,14 +463,14 @@ export class RemoteMcpClient {
     if (this.closed) return;
     this.closed = true;
     this.sseAbort.abort();
+    this.recoveryAbort.abort();
     for (const entry of this.pending.values()) entry.reject(new McpHttpError("network", "client closed"));
     this.pending.clear();
     // Streamable HTTP: end the session. Many servers answer 405 here.
     if (this.sessionId && this.target.type !== "sse" && this.era !== "modern") {
       try {
         const headers = this.headers();
-        headers.set("mcp-session-id", this.sessionId);
-        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000) });
+        const response = await this.fetchImpl(this.target.url, { method: "DELETE", headers, signal: AbortSignal.timeout(2_000), redirect: "manual" });
         drain(response);
       } catch {
       }
@@ -434,14 +487,14 @@ export class RemoteMcpClient {
     this.clientCapabilities = extensions ? { extensions } : {};
     let result: unknown;
     try {
-      result = await this.performRequest("server/discover", {}, signal, MODERN_PROTOCOL_VERSION, false);
+      result = await this.performModernRequest("server/discover", {}, signal, MODERN_PROTOCOL_VERSION, false);
     } catch (error) {
-      const fallback = this.discoveryFallback(error, signal);
+      const fallback = discoveryFallbackFor(error, signal.aborted, this.closed);
       if (fallback) return fallback;
       throw error;
     }
     if (!isRecord(result)) return { kind: "legacy", version: LEGACY_PROTOCOL_VERSION };
-    if (result.resultType !== undefined && result.resultType !== "complete") this.validateModernResult(result);
+    if (result.resultType !== undefined && result.resultType !== "complete") validateModernResult(result);
     const supported = Array.isArray(result.supportedVersions) ? parseSupportedVersions(result.supportedVersions) : undefined;
     if (supported) {
       if (supported.includes(MODERN_PROTOCOL_VERSION)) return this.openModern(result, extensions);
@@ -461,40 +514,17 @@ export class RemoteMcpClient {
     result: Record<string, unknown>,
     extensions: Record<string, unknown> | undefined,
   ): { kind: "modern"; result: Record<string, unknown> } {
-    const meta = isRecord(result._meta) ? result._meta : undefined;
-    const serverInfo = meta && isRecord(meta[SERVER_INFO_META])
-      ? meta[SERVER_INFO_META]
-      : isRecord(result.serverInfo) ? result.serverInfo : undefined;
-    const capabilities = isRecord(result.capabilities) ? result.capabilities : {};
-    const initialized = {
-      protocolVersion: MODERN_PROTOCOL_VERSION,
-      capabilities,
-      ...(serverInfo ? { serverInfo } : {}),
-      ...(typeof result.instructions === "string" ? { instructions: result.instructions } : {}),
-    };
     this.era = "modern";
     this.protocolVersion = MODERN_PROTOCOL_VERSION;
     this.sessionId = null;
     if (extensions) this.extensions = "ok";
-    return { kind: "modern", result: initialized };
+    return { kind: "modern", result: buildModernInitializedResult(result) };
   }
 
-  private discoveryFallback(error: unknown, signal: AbortSignal): { kind: "legacy"; version: string } | undefined {
-    if (signal.aborted || this.closed || !(error instanceof McpHttpError)) return undefined;
-    if (error.kind === "status" && (error.status === 401 || error.status === 403)) return undefined;
-    if (error.rpcCode === -32020 || error.rpcCode === -32021) return undefined;
-    if (error.rpcCode === -32022) {
-      const legacy = bestLegacyVersion(parseSupportedVersions(error.supportedVersions));
-      return legacy ? { kind: "legacy", version: legacy } : undefined;
-    }
-    if (error.kind === "status" && error.status !== undefined && error.status >= 400 && error.status < 500) {
-      return { kind: "legacy", version: LEGACY_PROTOCOL_VERSION };
-    }
-    if (error.kind === "protocol") return { kind: "legacy", version: LEGACY_PROTOCOL_VERSION };
-    return undefined;
-  }
-
-  private async initializeLegacy(
+  /** A handshake keeps its candidate session and negotiated state private until `notifications/initialized`
+   * succeeds. A failure at any step (including that notification) leaves the committed state untouched, so the
+   * next call cannot use a session that never became ready. */
+  private async handshakeLegacy(
     clientName: string,
     signal: AbortSignal,
     options: { extensions?: Record<string, unknown> },
@@ -503,102 +533,97 @@ export class RemoteMcpClient {
     let version = isProtocolVersion(offeredVersion) ? offeredVersion : LEGACY_PROTOCOL_VERSION;
     let useExtensions = Boolean(options.extensions && Object.keys(options.extensions).length);
     const tried = new Set<string>([version]);
+    const previousExtensions = this.extensions;
     let result: unknown;
+    let candidateSession: string | null = null;
     let settled = false;
-    for (let attempt = 0; attempt < 4 && !settled; attempt += 1) {
-      const params = {
-        protocolVersion: version,
-        capabilities: useExtensions ? { extensions: options.extensions } : {},
-        clientInfo: { name: clientName, version: "1" },
-      };
-      try {
-        result = await this.performRequest("initialize", params, signal);
-        if (useExtensions) this.extensions = "ok";
-        settled = true;
-      } catch (error) {
-        if (signal.aborted) throw error;
-        if (error instanceof McpHttpError) {
-          const supported = parseSupportedVersions(error.supportedVersions);
-          if (error.rpcCode === -32022 || (supported.length > 0 && (error.rpcCode === -32602 || error.rpcCode === undefined))) {
-            const next = bestLegacyVersion(supported, tried);
-            if (!next) {
-              if (error.rpcCode === -32022) throw error;
-            } else {
-              version = next;
-              tried.add(next);
-              this.sessionId = null;
-              continue;
+    try {
+      for (let attempt = 0; attempt < 4 && !settled; attempt += 1) {
+        if (this.closed) throw new McpHttpError("protocol", "client closed");
+        if (signal.aborted) throw new McpHttpError("network", "aborted");
+        const params = {
+          protocolVersion: version,
+          capabilities: useExtensions ? { extensions: options.extensions } : {},
+          clientInfo: { name: clientName, version: "1" },
+        };
+        try {
+          const id = this.nextId++;
+          const frame = { jsonrpc: "2.0", id, method: "initialize", params };
+          if (this.target.type === "sse") {
+            result = await this.sseRequest(id, frame, signal);
+            candidateSession = null;
+          } else {
+            const outcome = await this.streamableCall(id, frame, signal, { sessionId: null, protocolVersion: null });
+            result = outcome.result;
+            candidateSession = outcome.sessionId;
+          }
+          if (useExtensions) this.extensions = "ok";
+          settled = true;
+        } catch (error) {
+          if (signal.aborted) throw error;
+          if (error instanceof McpHttpError) {
+            const supported = parseSupportedVersions(error.supportedVersions);
+            if (error.rpcCode === -32022 || (supported.length > 0 && (error.rpcCode === -32602 || error.rpcCode === undefined))) {
+              const next = bestLegacyVersion(supported, tried);
+              if (!next) {
+                if (error.rpcCode === -32022) throw error;
+              } else {
+                version = next;
+                tried.add(next);
+                candidateSession = null;
+                continue;
+              }
             }
           }
+          if (useExtensions && (error instanceof McpRpcError || (error instanceof McpHttpError && error.status === 400))) {
+            candidateSession = null;
+            useExtensions = false;
+            this.extensions = "refused";
+            continue;
+          }
+          throw error;
         }
-        if (useExtensions && (error instanceof McpRpcError || (error instanceof McpHttpError && error.status === 400))) {
-          this.sessionId = null;
-          useExtensions = false;
-          this.extensions = "refused";
-          continue;
-        }
-        throw error;
       }
+      if (!settled) throw new McpHttpError("protocol", "MCP initialize failed");
+      // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
+      let candidateVersion: string | null = null;
+      if (isRecord(result) && isProtocolVersion(result.protocolVersion)) {
+        candidateVersion = result.protocolVersion <= version ? result.protocolVersion : version;
+      }
+      await this.postNotification("notifications/initialized", undefined, signal, { sessionId: candidateSession, protocolVersion: candidateVersion });
+      if (this.closed) throw new McpHttpError("protocol", "client closed");
+      this.sessionId = candidateSession;
+      this.protocolVersion = candidateVersion;
+      this.sessionEpoch += 1;
+      return result;
+    } catch (error) {
+      this.extensions = previousExtensions;
+      throw error;
     }
-    if (!settled) throw new McpHttpError("protocol", "MCP initialize failed");
-    // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
-    if (isRecord(result) && isProtocolVersion(result.protocolVersion)) {
-      this.protocolVersion = result.protocolVersion <= version ? result.protocolVersion : version;
-    }
-    await this.notify("notifications/initialized", undefined, signal);
-    return result;
   }
 
-  private async performRequest(
+  private async performModernRequest(
     method: string,
     params: unknown,
     signal: AbortSignal,
-    modernVersion?: string,
+    modernVersion: string,
     validate = true,
   ): Promise<unknown> {
     if (this.closed) throw new McpHttpError("protocol", "client closed");
     if (signal.aborted) throw new McpHttpError("network", "aborted");
-    let outgoing = params;
-    let profile: RequestHeadersProfile | undefined;
-    if (modernVersion !== undefined) {
-      const modern = this.withModernParams(params, modernVersion);
-      outgoing = modern.params;
-      const name = mcpNameFor(method, modern.params);
-      const paramHeaders = method === "tools/call" ? this.toolCallHeaders(modern.params) : undefined;
-      profile = {
-        modernVersion: modern.version,
-        method,
-        ...(name === undefined ? {} : { name: encodeMcpHeaderValue(name) }),
-        ...(paramHeaders ? { paramHeaders } : {}),
-      };
-    }
-    const id = this.nextId++;
-    const frame = { jsonrpc: "2.0", id, method, ...(outgoing === undefined ? {} : { params: outgoing }) };
-    const onAbort = () => {
-      void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
+    const modern = withModernParams(params, modernVersion, this.clientInfo, this.clientCapabilities);
+    const name = mcpNameFor(method, modern.params);
+    const paramHeaders = method === "tools/call" ? this.toolCallHeaders(modern.params) : undefined;
+    const profile: RequestHeadersProfile = {
+      modernVersion: modern.version,
+      method,
+      ...(name === undefined ? {} : { name: encodeMcpHeaderValue(name) }),
+      ...(paramHeaders ? { paramHeaders } : {}),
     };
-    if (modernVersion === undefined && method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      const reply = this.target.type === "sse"
-        ? this.sseRequest(id, frame, signal)
-        : this.streamableRequest(id, frame, signal, profile);
-      const value = await reply;
-      return modernVersion !== undefined && validate ? this.validateModernResult(value) : value;
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
-  }
-
-  private withModernParams(params: unknown, negotiatedVersion: string): { params: Record<string, unknown>; version: string } {
-    const base = isRecord(params) ? { ...params } : {};
-    const meta = isRecord(base._meta) ? { ...base._meta } : {};
-    const requested = meta[PROTOCOL_VERSION_META];
-    const effective = isProtocolVersion(requested) ? requested : negotiatedVersion;
-    meta[PROTOCOL_VERSION_META] = effective;
-    if (!isRecord(meta[CLIENT_INFO_META])) meta[CLIENT_INFO_META] = this.clientInfo;
-    if (!isRecord(meta[CLIENT_CAPABILITIES_META])) meta[CLIENT_CAPABILITIES_META] = this.clientCapabilities;
-    base._meta = meta;
-    return { params: base, version: effective };
+    const id = this.nextId++;
+    const frame = { jsonrpc: "2.0", id, method, params: modern.params };
+    const { result } = await this.streamableCall(id, frame, signal, { sessionId: null, protocolVersion: null }, profile);
+    return validate ? validateModernResult(result) : result;
   }
 
   private toolCallHeaders(params: Record<string, unknown>): Array<[string, string]> | undefined {
@@ -632,73 +657,24 @@ export class RemoteMcpClient {
     }
   }
 
-  private handleToolsList(result: unknown, params: unknown): unknown {
-    if (!isRecord(result) || !Array.isArray(result.tools)) return result;
-    if (!(isRecord(params) && params.cursor !== undefined)) this.toolHeaders.clear();
-    let filtered = false;
-    const tools: unknown[] = [];
-    for (const tool of result.tools) {
-      if (!isRecord(tool)) {
-        tools.push(tool);
-        continue;
-      }
-      const name = typeof tool.name === "string" ? tool.name : undefined;
-      const parsed = parseToolHeaderSchema(tool.inputSchema);
-      if (!parsed.ok) {
-        filtered = true;
-        if (name !== undefined) this.toolHeaders.delete(name);
-        continue;
-      }
-      if (name !== undefined) {
-        if (parsed.fields.length) this.toolHeaders.set(name, parsed.fields);
-        else this.toolHeaders.delete(name);
-      }
-      tools.push(tool);
-    }
-    return filtered ? { ...result, tools } : result;
-  }
-
-  private validateModernResult(value: unknown): unknown {
-    if (!isRecord(value)) throw new McpHttpError("protocol", "invalid MCP result");
-    if (value.resultType === undefined || value.resultType === "complete") return value;
-    if (value.resultType === "input_required") throw new McpHttpError("protocol", "MCP input required results are not supported");
-    throw new McpHttpError("protocol", "invalid MCP resultType");
-  }
-
-  private headers(profile?: RequestHeadersProfile): Headers {
+  private headers(wire: WireState = this.wireState(), profile?: RequestHeadersProfile): Headers {
     const headers = new Headers();
     for (const [name, value] of Object.entries(this.target.headers)) headers.set(name, value);
     headers.set("accept", "application/json, text/event-stream");
-    if (profile) {
-      headers.delete("mcp-session-id");
-      headers.set("mcp-protocol-version", profile.modernVersion);
-      headers.delete("mcp-method");
-      headers.delete("mcp-name");
-      if (profile.method !== undefined) {
-        headers.set("mcp-method", profile.method);
-        if (profile.name !== undefined) headers.set("mcp-name", profile.name);
-      }
-      const existing: string[] = [];
-      headers.forEach((_value, name) => {
-        if (name.toLowerCase().startsWith("mcp-param-")) existing.push(name);
-      });
-      for (const name of existing) headers.delete(name);
-      if (profile.method === "tools/call") {
-        for (const [name, value] of profile.paramHeaders ?? []) headers.set(name, value);
-      }
-      return headers;
-    }
-    if (this.sessionId) headers.set("mcp-session-id", this.sessionId);
-    if (this.protocolVersion) headers.set("mcp-protocol-version", this.protocolVersion);
+    if (profile) return applyModernHeaders(headers, profile);
+    if (wire.sessionId) headers.set("mcp-session-id", wire.sessionId);
+    if (wire.protocolVersion) headers.set("mcp-protocol-version", wire.protocolVersion);
     return headers;
   }
 
-  private async post(url: string, frame: unknown, signal: AbortSignal, profile?: RequestHeadersProfile): Promise<Response> {
-    const headers = this.headers(profile);
+  /** Sends one POST with the given committed or candidate wire state. The response's session header is returned,
+   * never assigned here: each caller commits it only after its full flow succeeds and its generation is current. */
+  private async post(url: string, frame: unknown, signal: AbortSignal, wire: WireState = this.wireState(), profile?: RequestHeadersProfile): Promise<{ response: Response; sessionId: string | null }> {
+    const headers = this.headers(wire, profile);
     headers.set("content-type", "application/json");
     let response: Response;
     try {
-      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal });
+      response = await this.fetchImpl(url, { method: "POST", headers, body: JSON.stringify(frame), signal, redirect: "manual" });
     } catch (error) {
       if (signal.aborted) throw error;
       throw new McpHttpError("network", "request failed");
@@ -717,27 +693,27 @@ export class RemoteMcpClient {
         },
       );
     }
-    const session = response.headers.get("mcp-session-id");
-    if (session && !profile) this.sessionId = session;
-    return response;
+    return { response, sessionId: profile ? null : response.headers.get("mcp-session-id") };
   }
 
-  private async streamableRequest(id: number, frame: unknown, signal: AbortSignal, profile?: RequestHeadersProfile): Promise<unknown> {
-    const response = await this.post(this.target.url, frame, signal, profile);
+  private async streamableCall(id: number, frame: unknown, signal: AbortSignal, wire: WireState = this.wireState(), profile?: RequestHeadersProfile): Promise<{ result: unknown; sessionId: string | null }> {
+    const { response, sessionId } = await this.post(this.target.url, frame, signal, wire, profile);
+    const answered: WireState = { ...wire, sessionId: sessionId ?? wire.sessionId };
+    const answerRequests = !profile && this.era !== "modern";
     const type = (response.headers.get("content-type") ?? "").toLowerCase();
     if (type.startsWith("application/json")) {
       const parsed = parseMessage(await readBounded(response, this.maxBytes));
-      this.deliverNotifications(parsed);
+      this.deliverNotifications(parsed, answered, answerRequests);
       const message = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []).find((entry) => entry.id === id && isResponse(entry));
       if (!message) throw new McpHttpError("protocol", "response did not answer the request");
-      return unwrap(message);
+      return { result: unwrap(message), sessionId };
     }
     if (type.startsWith("text/event-stream")) {
       let found: JsonRpcMessage | undefined;
       await readSse(response, signal, (event) => {
         if (event.event !== "message") return undefined;
         const parsed = parseMessage(event.data);
-        this.deliverNotifications(parsed);
+        this.deliverNotifications(parsed, answered, answerRequests);
         const message = (Array.isArray(parsed) ? parsed : parsed ? [parsed] : []).find((entry) => entry.id === id && isResponse(entry));
         if (!message) return undefined;
         found = message;
@@ -745,7 +721,7 @@ export class RemoteMcpClient {
       }, this.maxBytes, { lastEventAtEnd: true });
       if (signal.aborted) throw new McpHttpError("network", "aborted");
       if (!found) throw new McpHttpError("protocol", "event stream ended without the response");
-      return unwrap(found);
+      return { result: unwrap(found), sessionId };
     }
     drain(response);
     throw new McpHttpError("protocol", "unexpected content type");
@@ -772,7 +748,7 @@ export class RemoteMcpClient {
       signal.addEventListener("abort", abortOpening, { once: true });
       if (signal.aborted) abortOpening();
       const streamSignal = AbortSignal.any([opening.signal, this.sseAbort.signal]);
-      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal })
+      this.fetchImpl(this.target.url, { method: "GET", headers, signal: streamSignal, redirect: "manual" })
         .then(async (response) => {
           if (!response.ok) {
             const detail = await readHttpErrorDetail(response, streamSignal);
@@ -831,10 +807,10 @@ export class RemoteMcpClient {
     return this.sseEndpoint;
   }
 
-  private async ssePost(frame: unknown, signal: AbortSignal): Promise<void> {
+  private async ssePost(frame: unknown, signal: AbortSignal, wire?: WireState): Promise<void> {
     const endpoint = await this.openSseStream(signal);
     if (this.sseFailure) throw this.sseFailure;
-    const response = await this.post(endpoint, frame, signal);
+    const { response } = await this.post(endpoint, frame, signal, wire);
     drain(response);
   }
 
@@ -863,25 +839,26 @@ export class RemoteMcpClient {
     });
   }
 
-  /** Every MCP party must answer ping; other server requests are refused at once, or the server holds its reply until timeout. */
-  private deliverNotifications(parsed: JsonRpcMessage | JsonRpcMessage[] | null): void {
+  /** Every MCP party must answer ping; other server requests are refused at once, or the server holds its reply until timeout.
+   * `wire`: the session they came on. A handshake under way has one the client does not use yet. */
+  private deliverNotifications(parsed: JsonRpcMessage | JsonRpcMessage[] | null, wire?: WireState, answerRequests = this.era !== "modern"): void {
     for (const message of Array.isArray(parsed) ? parsed : parsed ? [parsed] : []) {
       if (typeof message.method !== "string") continue;
       if (message.id === undefined) this.onNotification?.(message);
-      else if (this.era !== "modern" && (typeof message.id === "string" || typeof message.id === "number")) {
-        void this.answerRequest(message.id, message.method);
+      else if (answerRequests && (typeof message.id === "string" || typeof message.id === "number")) {
+        void this.answerRequest(message.id, message.method, wire);
       }
     }
   }
 
-  private async answerRequest(id: string | number, method: string): Promise<void> {
+  private async answerRequest(id: string | number, method: string, wire?: WireState): Promise<void> {
     if (this.closed || (this.era === "modern" && this.target.type !== "sse")) return;
     const frame = method === "ping"
       ? { jsonrpc: "2.0", id, result: {} }
       : { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not supported by this client" } };
     try {
       if (this.target.type === "sse") await this.ssePost(frame, AbortSignal.timeout(10_000));
-      else drain(await this.post(this.target.url, frame, AbortSignal.timeout(10_000)));
+      else drain((await this.post(this.target.url, frame, AbortSignal.timeout(10_000), wire)).response);
     } catch {
     }
   }

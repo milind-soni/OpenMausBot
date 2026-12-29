@@ -42,7 +42,7 @@ export class FakeDocker implements Docker {
   /** What the box probe prints and its exit code. */
   probe = { code: 0, output: "" };
   /** What a command run inside a container prints: lets a test act as the home's own loopback. */
-  onExec: ((container: FakeContainer, command: string[]) => { code: number; output: string }) | null = null;
+  onExec: ((container: FakeContainer, command: string[], env?: Record<string, string>) => { code: number; output: string }) | null = null;
   /** Folders on the host that containers bind-mount, by path. */
   readonly folders = new Map<string, FakeVolume>();
   /** Run when a home container starts: lets a test act as the home (write files, crash). */
@@ -199,11 +199,11 @@ export class FakeDocker implements Docker {
     return this.container(name)?.logs ?? "";
   }
 
-  async exec(name: string, command: string[]): Promise<{ code: number; output: string }> {
+  async exec(name: string, command: string[], _timeoutMs?: number, env?: Record<string, string>): Promise<{ code: number; output: string }> {
     const container = this.container(name);
     if (!container || container.status !== "running") throw new DockerError(409, `Container ${name} is not running`);
     this.calls.push(`exec ${container.name}`);
-    return this.onExec?.(container, command) ?? { code: 127, output: "" };
+    return this.onExec?.(container, command, env) ?? { code: 127, output: "" };
   }
 
   folder(path: string): FakeVolume {

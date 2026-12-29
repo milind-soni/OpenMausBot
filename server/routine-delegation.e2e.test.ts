@@ -1,12 +1,15 @@
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { sharedLaunch } from "./testing/shared-server.ts";
 
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_PEER = "[From @Routine peer (bot) · report on assignment";
+
+const shared = sharedLaunch(() => launchVerificationServer());
 
 describe("routine delegation through the isolated harness", () => {
   let fixture: VerificationServer;
@@ -68,10 +71,16 @@ describe("routine delegation through the isolated harness", () => {
     expect(result.message).toContain("End your turn");
     return result;
   };
+  /** Until the test ends: the server is shared. */
+  const slotsPerBot = async (maxConcurrentPerBot: number) => {
+    const before = (await api("GET", "/api/config")).threads.maxConcurrentPerBot;
+    onTestFinished(() => api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: before } }));
+    await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot } });
+  };
   /** The isolated fake runs every bot: one slot per bot makes "busy" mean busy. */
-  const oneSlotPerBot = () => api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: 1 } });
+  const oneSlotPerBot = () => slotsPerBot(1);
   beforeEach(async () => {
-    fixture = await launchVerificationServer();
+    fixture = await shared();
     evidence = [{ fixture: fixture.info }];
     source = (await control(["new-bot", "--name", "Routine owner"]) as any).bot;
     peer = (await control(["new-bot", "--name", "Routine peer"]) as any).bot;
@@ -137,7 +146,7 @@ describe("routine delegation through the isolated harness", () => {
     { capacity: 3, resume: "completion" },
     { capacity: 1, resume: "raise" },
   ])("resumes the waiting routine once a slot frees at capacity $capacity, on $resume", async ({ capacity, resume }) => {
-    await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: capacity } });
+    await slotsPerBot(capacity);
     const run = await start();
     await delegate(run.threadId);
     finish(run.threadId);
@@ -162,7 +171,7 @@ describe("routine delegation through the isolated harness", () => {
     expect(rows().find((node) => node.id === work.parentId)?.status).toBe("resume");
     expect((await messages(run.threadId)).some((message) => message.tool?.name?.startsWith("Resumed with"))).toBe(false);
 
-    if (resume === "raise") await api("PATCH", "/api/config", { threads: { maxConcurrentPerBot: capacity + 1 } });
+    if (resume === "raise") await slotsPerBot(capacity + 1);
     else {
       finish(occupiedThreads[0]);
       await expect.poll(async () => (await botState(source.id)).tasks.find((task: any) => task.threadId === occupiedThreads[0]).busy, { timeout: 15_000 }).toBe(false);
@@ -213,6 +222,7 @@ describe("routine delegation through the isolated harness", () => {
     const work = await awaitPeerWork(run.threadId);
     expect(work).toMatchObject({ id: receipts[0].requestId, status: "queued" });
     // A workspace Anthropic key reaches the fixture's Claude engine, so the save rebuilds it without a credential probe.
+    onTestFinished(() => api("PUT", "/api/config", { anthropic: { key: "" } }));
     await api("PUT", "/api/config", { anthropic: { key: "fixture-anthropic-key" } });
     await expect.poll(async () => (await runState(run.id))?.status).toBe("failed");
     const failed = await runState(run.id);

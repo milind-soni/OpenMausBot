@@ -1,11 +1,14 @@
 // The bot never holds the password. Values go through private browser input, and the bot hears what was filled or why not.
 import { randomBytes } from "node:crypto";
 
-import { loginLabel, loginOriginCheck, loginPageCheck, loginPlace, loginSite, type LoginBots, type LoginPlace, type LoginSource } from "../shared/logins.ts";
+import { loginOriginCheck, loginPageCheck, loginSite, type LoginBots, type LoginPlace, type LoginSource } from "../shared/logins.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import type { SecretHold } from "./browser-secret-hold.ts";
 import type { CodeMiss } from "./email-code.ts";
+import { addressOnly, chooseLogin, prepareFillLogin, type LoginChoice } from "./login-choose.ts";
 import { totpCode, type TotpKey } from "./totp.ts";
+
+export { chooseLogin, type LoginChoice };
 
 /** Its secrets are read only when it is about to be filled. */
 export interface FillCandidate extends LoginPlace {
@@ -19,6 +22,10 @@ export interface FillCandidate extends LoginPlace {
   secrets(): Promise<{ password: string; totp: TotpKey | null }>;
   /** When set, this page address must match too. Bitwarden URI match modes. */
   acceptsPage?(pageUrl: string): boolean;
+  /** Reads the login again right before filling on `pageUrl` so username, rules and secrets come from one item; null when `pageUrl` does not match. */
+  prepare?(pageUrl: string): Promise<{ login: FillCandidate; secrets: { password: string; totp: TotpKey | null } } | null>;
+  /** Checked before writing a previously prepared secret on a later step; returns a refusal message when the source is no longer available. */
+  revalidate?(): string | null;
 }
 
 export interface FillLoginDeps {
@@ -339,14 +346,16 @@ const CLEAR_SECRETS = `((nonce) => {
   ${PAGE_HELPERS}
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
   let cleared = 0;
-  for (const el of marked(nonce + ":")) {
-    if (!(el instanceof HTMLInputElement) || !secretField(el) || !el.value) continue;
+  const fields = marked(nonce + ":").filter(el => el instanceof HTMLInputElement && secretField(el));
+  for (const el of fields) {
+    if (!el.value) continue;
     setter.call(el, "");
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     cleared++;
   }
-  return JSON.stringify({ href: location.href, cleared });
+  if (fields.some(el => el.value)) return null;
+  return JSON.stringify({ href: location.href, cleared, matched: fields.length });
 })`;
 
 const UNMARK = `((nonce) => {
@@ -367,23 +376,6 @@ function evaluated(data: Record<string, unknown> | null): Record<string, unknown
     try { value = JSON.parse(value); } catch { return null; }
   }
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-
-function listed(logins: Array<LoginPlace & { username: string }>): string {
-  if (!logins.length) return "You have no saved logins.";
-  const shown = logins.slice(0, 12).map(loginLabel);
-  return `Your saved logins: ${shown.join(", ")}${logins.length > shown.length ? ` and ${logins.length - shown.length} more` : ""}.`;
-}
-
-function hasUsername(login: FillCandidate): boolean {
-  return login.username.trim() !== "";
-}
-
-function usernames(logins: FillCandidate[]): string {
-  const named = logins.filter(hasUsername).map((login) => login.username);
-  const blank = logins.length - named.length;
-  if (!blank) return `${named.join(", ")}.`;
-  return `${[...named, `${blank} with no username saved`].join(", ")}. A login with no username can't be chosen by name: ask the person to add its username where it is saved (Settings → Vault, or the password manager it comes from), or call request_sign_in so the person signs in.`;
 }
 
 export function joinWords(words: string[]): string {
@@ -442,70 +434,10 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
     return await run.onlyWantsACode() ? run.run() : null;
   } } : {});
   if (choice.kind === "done") return choice.outcome;
-  return new LoginRun(choice.login, { ...runOptions(choice.pageHost), addressOnly: choice.addressOnly }).run();
+  return new LoginRun(choice.login, { ...runOptions(choice.pageHost), addressOnly: choice.addressOnly, wantedUsername: choice.wantedUsername }).run();
 }
 
 export const NO_PAGE = "The browser has no page open. Open the site's login page first, then call fill_login.";
-
-export type LoginChoice =
-  | { kind: "done"; outcome: FillLoginOutcome }
-  | { kind: "login"; login: FillCandidate; pageHost: string; addressOnly: boolean };
-
-/**
- * Which login fills on `pageUrl`, or what the bot hears instead: the page must be one a login may ever fill on before any
- * login is looked at, and the one login chosen must fill on the page's host. `codeOnly`: a page with only a code box,
- * signed in with an emailed code and no saved login, or null when it is not one.
- */
-export async function chooseLogin(input: FillLoginInput, pageUrl: string, options: { codeOnly?(pageHost: string): Promise<FillLoginOutcome | null> } = {}): Promise<LoginChoice> {
-  const done = (outcome: FillLoginOutcome): LoginChoice => ({ kind: "done", outcome });
-  const fillable = loginPageCheck(pageUrl);
-  if (!fillable.ok) {
-    return done({ ok: false, host: fillable.pageHost ?? undefined, text: fillable.reason === "insecure"
-      ? `This page (${fillable.pageHost}) is not secure (http, not https). fill_login only fills https pages, or http on this computer.`
-      : "The current page is not a web page fill_login can fill. Open the site's login page, then call fill_login." });
-  }
-  const pageHost = fillable.pageHost;
-  const email = input.email?.trim();
-  if (email !== undefined && email !== "") {
-    if (!ADDRESS.test(email)) return done({ ok: false, host: pageHost, text: `${JSON.stringify(email.slice(0, 80))} is not an email address. Call fill_login with the person's whole address.` });
-    return { kind: "login", login: addressOnly(pageHost, email, input.botId), pageHost, addressOnly: true };
-  }
-  const all = await input.candidates(pageHost, pageUrl);
-  if (!all.length && options.codeOnly) {
-    const outcome = await options.codeOnly(pageHost);
-    if (outcome) return done(outcome);
-  }
-  if (!all.length) {
-    const trouble = input.trouble?.();
-    const missing = trouble ? ` 1Password could not be read just now, so its logins may be missing: ${trouble}` : "";
-    return done({ ok: false, host: pageHost, text: `No saved login for ${pageHost}. A login fills on its own site and the sign-in hosts saved with it, never on another site. ${listed(await input.available())}${missing} Open that site's login page, or call request_sign_in so the person signs in.` });
-  }
-  let chosen = all;
-  const wanted = input.username?.trim();
-  if (wanted) {
-    chosen = all.filter((login) => login.username.toLowerCase() === wanted.toLowerCase());
-    if (!chosen.length) {
-      const onlyBlank = all.length === 1 && !hasUsername(all[0]!) ? " Or call fill_login again without a username to use that one login." : "";
-      return done({ ok: false, host: pageHost, text: `No saved login for ${pageHost} has the username ${JSON.stringify(wanted)}. The usernames saved there: ${usernames(all)}${onlyBlank}` });
-    }
-  }
-  if (chosen.length > 1) {
-    const byName = chosen.some(hasUsername) ? " Call fill_login again with the username to use." : "";
-    return done({ ok: false, host: pageHost, text: `There are ${chosen.length} saved logins for ${pageHost}: ${usernames(chosen)}${byName}` });
-  }
-  const login = chosen[0]!;
-  if (!loginOriginCheck(pageUrl, login).ok || login.acceptsPage?.(pageUrl) === false) {
-    return done({ ok: false, host: pageHost, text: `This page's host (${pageHost}) is not one the saved login for ${loginLabel(login)} fills on.` });
-  }
-  return { kind: "login", login, pageHost, addressOnly: false };
-}
-
-const ADDRESS = /^[^\s@<>()",;:]{1,200}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;
-
-/** A sign-in with no saved password: it fills on the page's own site. */
-function addressOnly(pageHost: string, email: string, botId?: string): FillCandidate {
-  return { ...loginPlace(pageHost), id: "", username: email, source: "settings", ...(botId ? { botId } : {}), secrets: async () => ({ password: "", totp: null }) };
-}
 
 interface Found {
   href: string;
@@ -529,12 +461,12 @@ function found(value: Record<string, unknown> | null): Found | null {
 }
 
 type Submitted = { kind: "no-control" } | { kind: "reset" } | { kind: "unconfirmed" } | { kind: "done"; changed: boolean; href: string; title: string; alert: string; human: boolean };
-type StepFill = { kind: "typed"; last: string } | { kind: "none" } | { kind: "moved" } | { kind: "incomplete" };
+type StepFill = { kind: "typed"; last: string } | { kind: "none" } | { kind: "moved" } | { kind: "incomplete" } | { kind: "rejected"; text: string };
 
 /** One fill_login call on one login: each step fills what the page shows and submits it, then reads what the page did. */
 class LoginRun {
   private readonly nonce = randomBytes(12).toString("hex");
-  private readonly login: FillCandidate;
+  private login: FillCandidate;
   private readonly submit: boolean;
   private readonly deps: FillLoginDeps;
   private readonly now: () => number;
@@ -544,20 +476,24 @@ class LoginRun {
   private readonly topOrigin: string;
   private readonly embeddedSecrets = new Set<LoginFrame>();
   private frame: LoginFrame | undefined;
+  private frameUrls: string[] = [];
   private usedFrame = false;
   private deadline: number;
   private readonly addressOnly: boolean;
+  private readonly wantedUsername: string | undefined;
   private submittedAt: number | null = null;
   private codeHelp: string = CODE_FROM_INBOX;
   private fromMailbox = false;
   private wantsMailbox = false;
   private readonly done = new Set<FilledField>();
   private secrets: { password: string; totp: TotpKey | null } | null = null;
+  private clearPending = false;
   private secretUrl: string | null = null;
 
-  constructor(login: FillCandidate, options: { submit: boolean; host: string; topUrl: string; deps: FillLoginDeps; now: () => number; sleep: (ms: number) => Promise<void>; addressOnly?: boolean }) {
+  constructor(login: FillCandidate, options: { submit: boolean; host: string; topUrl: string; deps: FillLoginDeps; now: () => number; sleep: (ms: number) => Promise<void>; addressOnly?: boolean; wantedUsername?: string }) {
     this.login = login;
     this.addressOnly = options.addressOnly === true;
+    this.wantedUsername = options.wantedUsername;
     this.submit = options.submit;
     this.host = options.host;
     this.topUrl = options.topUrl;
@@ -613,17 +549,23 @@ class LoginRun {
       await this.inDocument(frame, UNMARK, this.nonce);
       this.embeddedSecrets.delete(frame);
     }
+    let topCleared = true;
     if (!this.frame || this.secretUrl) {
-      await this.inDocument(undefined, CLEAR_SECRETS, this.nonce);
-      await this.inDocument(undefined, UNMARK, this.nonce);
+      const result = await this.inDocument(undefined, CLEAR_SECRETS, this.nonce);
+      topCleared = result !== null && (!this.secretUrl || Number(result.matched) > 0);
+      this.clearPending = !topCleared;
+      if (topCleared) {
+        this.secretUrl = null;
+        await this.inDocument(undefined, UNMARK, this.nonce);
+      }
     }
     if (this.frame && !this.embeddedSecrets.has(this.frame)) await this.page(UNMARK, this.nonce);
-    return this.embeddedSecrets.size === 0;
+    return topCleared && this.embeddedSecrets.size === 0;
   }
 
   private async finish(ok: boolean, text: string): Promise<FillLoginOutcome> {
     if (this.embeddedSecrets.size) await this.clear();
-    else await this.page(UNMARK, this.nonce);
+    else if (!this.clearPending) await this.page(UNMARK, this.nonce);
     return this.outcome(ok, text);
   }
 
@@ -634,15 +576,17 @@ class LoginRun {
 
   private async findFrame(step: number, replaced?: LoginFrame): Promise<Found | null> {
     const frames = await this.deps.frames?.().catch(() => []) ?? [];
-    const allowed = new Set<string>();
+    const chains = new Map<string, string[]>();
     let sameFrame: Found | null = null;
     for (const frame of frames) {
-      if ((frame.parentId !== null && !allowed.has(frame.parentId)) || !this.stillHere(frame.url)) continue;
-      allowed.add(frame.id);
+      const parent = frame.parentId === null ? [] : chains.get(frame.parentId);
+      if (!parent || !this.stillHere(frame.url)) continue;
+      chains.set(frame.id, [...parent, frame.url]);
       const fields = found(await this.inDocument(frame, FIND_FIELDS, this.nonce, step));
       if (fields && this.stillHere(fields.href)) {
         if (fields.password || fields.code > 0 || fields.human || (step === 0 && fields.username)) {
           this.frame = frame;
+          this.frameUrls = chains.get(frame.id)!;
           this.usedFrame = true;
           return fields;
         }
@@ -663,6 +607,7 @@ class LoginRun {
       if (this.frame && await this.frame.gone(this.topOrigin).catch(() => false)) {
         replaced = this.frame;
         this.frame = undefined;
+        this.frameUrls = [];
       }
       let fields = found(await this.page(FIND_FIELDS, this.nonce, step));
       if ((step === 0 || replaced) && this.deps.frames && !this.frame && fields && this.stillHere(fields.href) && !fields.username && !fields.password && !fields.code && !fields.human) {
@@ -693,12 +638,13 @@ class LoginRun {
       this.checkActive();
       return await this.steps();
     } catch (error) {
-      await this.clear();
+      const cleared = await this.clear();
       if (error instanceof LoginTurnEnded) return this.outcome(false, TURN_ENDED);
+      if (!cleared && this.secretHold()) return this.outcome(false, "The login was interrupted. Check the form before trying again.");
       throw error;
     } finally {
       this.secrets = null;
-      await this.deps.closeFrames?.();
+      await this.deps.closeFrames?.().catch(() => undefined);
     }
   }
 
@@ -735,6 +681,7 @@ class LoginRun {
         return this.finish(true, this.signedIn(fields.href, ""));
       }
       const typed = await this.fillStep(step, fields);
+      if (typed.kind === "rejected") return this.finish(false, typed.text);
       if (typed.kind === "moved" || typed.kind === "incomplete") {
         const cleared = await this.clear();
         if (cleared && !retriedFields && fields.code === 0 && !fields.human) {
@@ -753,7 +700,7 @@ class LoginRun {
       }
       if (typed.kind === "none") {
         if (this.embeddedSecrets.size) await this.clear();
-        else await this.page(UNMARK, this.nonce);
+        else if (!this.clearPending) await this.page(UNMARK, this.nonce);
         if (fields.code > 0 && !this.secretsHaveTotp()) {
           const noKey = this.addressOnly ? "" : ", and the saved login has no 2FA key";
           return step > 0
@@ -824,7 +771,7 @@ class LoginRun {
       url: this.secretUrl ?? this.topUrl,
       ms: SECRET_HOLD_MS,
       ...(embedded ? { wholeTab: true } : {}),
-      ...(expire || embedded ? { clear: async () => {
+      ...(expire || embedded || this.clearPending ? { clear: async () => {
         try {
           if (!await this.clear()) throw new Error("Could not clear the embedded login.");
         } finally { await this.deps.closeFrames?.(); }
@@ -845,6 +792,7 @@ class LoginRun {
     if (!focus || typeof focus.href !== "string" || !this.stillHere(focus.href)) return "moved";
     if (focus.same === true) return "kept";
     if (focus.focused !== true) return "missed";
+    if (!key.endsWith(":username")) this.secretUrl = focus.href;
     await this.deps.insertText(text);
     this.checkActive();
     return "typed";
@@ -868,12 +816,25 @@ class LoginRun {
       if (result === "moved") moved = true;
       return result === "typed" || result === "kept";
     };
+    if (!this.secrets && this.login.prepare && (fields.username || fields.password || fields.code > 0)) {
+      const prepared = await prepareFillLogin(this.login, { host: this.host, topUrl: this.topUrl, urls: [...this.frameUrls, fields.href], wantedUsername: this.wantedUsername });
+      this.checkActive();
+      if (!prepared.ok) return { kind: "rejected", text: prepared.text };
+      this.login = prepared.login;
+      this.secrets = prepared.secrets;
+      this.deps.remember(this.secrets.password, "password", this.login.bots);
+      if (this.secrets.totp) this.deps.remember(this.secrets.totp.secret, "password", this.login.bots);
+    }
     if (fields.username && this.login.username && await fill("username", this.login.username, this.login.username)) typed.push(["username", "username"]);
-    if (!moved && (fields.password || fields.code > 0)) {
-      this.secrets ??= await this.login.secrets();
+    if (!moved && !this.secrets && (fields.password || fields.code > 0)) {
+      this.secrets = await this.login.secrets();
       this.checkActive();
       this.deps.remember(this.secrets.password, "password", this.login.bots);
       if (this.secrets.totp) this.deps.remember(this.secrets.totp.secret, "password", this.login.bots);
+    }
+    if (!moved && this.secrets && (fields.password || (fields.code > 0 && Boolean(this.secrets.totp)))) {
+      const refusal = this.login.revalidate?.();
+      if (refusal) return { kind: "rejected", text: refusal };
     }
     if (!moved && fields.password && this.secrets && await fill("password", this.secrets.password)) typed.push(["password", "password"]);
     if (!moved && fields.code > 0 && this.secrets?.totp) {
@@ -902,7 +863,6 @@ class LoginRun {
       emailed.typed();
       this.fromMailbox = true;
     }
-    if (!this.frame && held.some(([field]) => field !== "username")) this.secretUrl = fields.href;
     return { kind: "typed", last: held.at(-1)![1] };
   }
 

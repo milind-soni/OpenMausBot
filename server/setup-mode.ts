@@ -1,6 +1,6 @@
 // /setup coaching rewrites only this turn's text and adds a prompt block; it grants no authority (the services still check the caller).
 
-const SETUP_COMMAND = /^\/setup(?:\s+|$)([\s\S]*)$/i;
+import { SETUP_COMMAND } from "../shared/turn-command.ts";
 
 export function parseSetupCommand(text: string): { request: string } | null {
   const match = text.trim().match(SETUP_COMMAND);
@@ -92,6 +92,24 @@ function buildSetupPrompt(profileAside: string, apps: SetupConnectedApps, cwd?: 
     SIGN_IN_CLAUSE +
     " Full Access does not supply answers, credentials, or broader permissions for another bot. A credential request still needs the user's secure entry. Report failed or cancelled changes honestly." +
     " Finish by saying exactly what remains for the user to do by hand, such as creating a third-party application or bot token, or deciding a pending review."
+  );
+}
+
+/** For the maker's own first conversation with a new team bot, while nothing says what the bot is for.
+ * `team`: other people use the bot too. */
+export function firstJobPrompt({ team, chief }: { team: boolean; chief?: boolean }): string {
+  return (
+    `\n\nThe person writing made you, and your greeting asked what you should help ${team ? "their team" : "them"} with. You have no title, description or standing instructions yet.` +
+    " If this message says what you are for, even in a few words, call propose_profile now, once, before anything else, with all three:" +
+    ` title, two to five words; description, one line ${team ? "a teammate" : "they"} would understand; soul, under 120 words: what you do, for whom, how you go about it, and what you check with a person before doing.` +
+    (team ? " You are the team's bot, not one person's: everyone who uses you gets what you write there, so write it for all of them and leave out anything private about this person." : "") +
+    " Write in the person's language. Ask nothing first, not even for a yes, and keep your name unless they give you another." +
+    " If they also said when it should happen, make that with trigger." +
+    " Then reply in one or two short sentences: say what you do from now on, and either start on it or ask the one question you most need answered, never more than one. They see the change in this chat and can undo it, so do not list it." +
+    " If the message does not say what you are for, like a hello or a question about what you can do, change nothing: answer it in a sentence and ask again what you should help with." +
+    " If it is plainly a single task for right now, just do it and change nothing." +
+    " To the person, never use the words set up, profile, soul or configure." +
+    (chief ? CHIEF_CLAUSE : "")
   );
 }
 

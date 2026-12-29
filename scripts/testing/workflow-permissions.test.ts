@@ -10,6 +10,7 @@
 //     the project has agreed to at once;
 //   - a job that writes to a scope must actually be one the project has already agreed this repository needs;
 //   - `id-token: write` belongs to the job that publishes, and to no other.
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -84,16 +85,24 @@ const AGREED_BROAD_JOBS = new Set(["contributors.yml:cla"]);
 
 /**
  * The jobs that may hold `id-token: write`, which is the token that proves a build to npm without a stored one.
- * Only one job publishes to npm, so only that one holds it.
+ * Each package npm trusts has one job that publishes it (the app, and the SDK), so only those hold it.
  */
-const APPROVED_OIDC_JOBS = new Set(["npm-package.yml:publish-npm"]);
+const APPROVED_OIDC_JOBS = new Set(["npm-package.yml:publish-npm", "mausbot-sdk.yml:publish"]);
+
+/**
+ * OIDC jobs that must also wait on a GitHub environment. npm's trusted publisher matches the workflow file and the
+ * environment, not the ref, so the environment (limited to release tags, approved by the owner) is what keeps a copy of
+ * the workflow on a branch from publishing.
+ */
+const OIDC_ENVIRONMENTS: Record<string, string> = { "npm-package.yml:publish-npm": "npm-release", "mausbot-sdk.yml:publish": "npm-sdk" };
 
 /** What a scope lets a job do, so a grant can be matched against the step that uses it. Only scopes whose use is
  * visible in the step's own text can be checked; the rest are left to the agreed list above. The publishing patterns
  * match the command itself, not a mention of it in a comment, so a job that only talks about publishing is not
  * mistaken for one that does. */
 const VISIBLE_USE: Record<string, RegExp> = {
-  "id-token": /^\s*npm\s+publish\b|^\s*twine\b|^\s*poetry\s+publish\b/m,
+  // `npm publish --dry-run` sends nothing, so a job that only dry-runs need not, and should not, hold the token.
+  "id-token": /^\s*npm\s+publish\b(?![^\n#;&|]*[ \t]--dry-run(?=[ \t\n]|$))|^\s*twine\b|^\s*poetry\s+publish\b/m,
   // The image is pushed by the build action's own `push: true`, so that is what a publishing job shows. A job that
   // only names the registry is not one that pushes. The step's `with:` is read as JSON, so the flag reads
   // `"push":true` there and `push: true` in a shell script that runs the CLI itself.
@@ -170,5 +179,51 @@ describe("what a workflow may do with the token", () => {
         expect(granted?.level, `${name}: job "${job}" publishes to npm but does not hold id-token: write`).toBe("write");
       }
     }
+  });
+
+  it("an npm dry run is not mistaken for a publish, and a real publish is not hidden by one", () => {
+    const publishes = VISIBLE_USE["id-token"]!;
+    expect(publishes.test('npm publish "$TARBALL" --dry-run --access public')).toBe(false);
+    expect(publishes.test('npm publish a.tgz # --dry-run')).toBe(true);
+    expect(publishes.test('npm publish a.tgz --dry-run=false')).toBe(true);
+    expect(publishes.test('npm publish a.tgz && npm publish b.tgz --dry-run')).toBe(true);
+    expect(publishes.test('npm publish "$TARBALL" --access public --provenance')).toBe(true);
+    expect(publishes.test('npm publish a.tgz --dry-run\nnpm publish a.tgz')).toBe(true);
+  });
+
+  it("an OIDC job that must wait on an environment names it", () => {
+    for (const [key, environment] of Object.entries(OIDC_ENVIRONMENTS)) {
+      const [name, job] = key.split(":") as [string, string];
+      const document = parse(textOf(name)) as { jobs?: Record<string, { environment?: unknown }> } | null;
+      const named = document?.jobs?.[job]?.environment;
+      expect(typeof named === "object" && named ? (named as { name?: unknown }).name : named, `${key} must run in environment ${environment}`).toBe(environment);
+    }
+  });
+
+  it("every job that holds id-token: write also waits on an environment", () => {
+    for (const key of APPROVED_OIDC_JOBS) expect(OIDC_ENVIRONMENTS[key], `${key} holds id-token: write, so it must name a GitHub environment`).toBeDefined();
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    ["behind", true], ["identical", true], ["ahead", false], ["diverged", false], ["unknown", false], ["api-error", false],
+  ] as const)("the package tag guard enforces the main comparison for %s", (status, allowed) => {
+    const workflow = parse(textOf("npm-package.yml"));
+    const { steps } = workflow.jobs["publish-npm"];
+    const named = (name: string) => steps.findIndex((step: { name?: string }) => step.name === name);
+    const guard = steps[named("Check the tagged commit is on main")];
+    expect(named("Check the tagged commit is on main")).toBeLessThan(named("Publish to npm"));
+    expect(guard.if).toBeUndefined();
+    expect(guard["continue-on-error"]).toBeUndefined();
+    const stub = `gh() {
+      [[ "$*" == "api repos/fixture/repo/compare/main...abc123 --jq .status" ]] || exit 2
+      [[ "$STATUS" != api-error ]] || exit 3
+      echo "$STATUS"
+    }`;
+    const result = spawnSync("bash", ["-c", stub + "\n" + guard.run], {
+      env: { GITHUB_SHA: "abc123", GITHUB_REPOSITORY: "fixture/repo", GITHUB_REF_NAME: "v1", STATUS: status },
+      encoding: "utf8",
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(allowed ? 0 : status === "api-error" ? 3 : 1);
   });
 });

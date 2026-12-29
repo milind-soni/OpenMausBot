@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+import { keptConverted } from "./checkpoints-attributes.ts";
 import {
   CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, excludedAt, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize,
   serializeWorktree, usableFolder, yieldCollection,
@@ -83,6 +84,7 @@ export async function keep(botId: string, cwd: string, key: string, hash: string
     await keepInQueue(worktree, shadow, gitEnv(shadow, worktree), key, hash, now());
     forgetPaths(shadow, [keptKey(key)]);
     writeFileSync(join(shadow, FOLDER_FILE), worktree, { mode: 0o600 });
+    dropConverting(shadow);
     return true;
   }).catch((e: unknown) => {
     console.warn(`checkpoint not kept for bot ${botId}: ${e instanceof Error ? e.message : String(e)}`);
@@ -170,6 +172,46 @@ async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: stri
   return restore.filter((path) => !left.some((other) => path.startsWith(`${other}/`)));
 }
 
+const CONVERTING = "converting";
+
+/** Must run inside the shadow's queue. Windows can hold a file git just closed: a folder that stays is unused, and the
+ * next kept version or put-back tries again. */
+function dropConverting(shadow: string): void {
+  let names: string[] = [];
+  try {
+    names = readdirSync(shadow);
+  } catch {}
+  for (const name of names.filter((entry) => entry.startsWith(CONVERTING))) {
+    try {
+      rmSync(join(shadow, name), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+/** Runs `work` on the shadow's objects through a git folder of its own without the shadow's info/attributes, so git converts as the
+ * project's own attributes say. */
+async function withConversions<T>(shadow: string, env: NodeJS.ProcessEnv, work: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(shadow, `${CONVERTING}-`));
+  try {
+    mkdirSync(join(dir, "refs"), { mode: 0o700 });
+    writeFileSync(join(dir, "HEAD"), "ref: refs/heads/main\n");
+    copyFileSync(join(env.GIT_DIR!, "config"), join(dir, "config"));
+    return await work({ ...env, GIT_DIR: dir, GIT_OBJECT_DIRECTORY: join(env.GIT_DIR!, "objects") });
+  } finally {
+    dropConverting(shadow);
+  }
+}
+
+/** Of `paths`, those whose file differs from `source` by more than git's conversions, and those `source` does not carry. */
+async function changedBeyondConversion(worktree: string, env: NodeJS.ProcessEnv, source: string, paths: string[], signal?: AbortSignal): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const own = { ...env, GIT_INDEX_FILE: join(env.GIT_DIR!, "index") };
+  await runGit(["read-tree", source], worktree, own, signal);
+  const list = async (...which: string[]) => new Set((await runGit(["--literal-pathspecs", "ls-files", ...which, "-z", "--", ...paths], worktree, own, signal)).split("\0"));
+  const [carried, modified] = [await list("--cached"), await list("--modified", "--deleted")];
+  return paths.filter((path) => !carried.has(path) || modified.has(path));
+}
+
 export type PutBack = { ok: true } | { ok: false; reason: "gone" | "failed" | "busy" };
 export type PutBackOptions = {
   signal?: AbortSignal;
@@ -205,14 +247,17 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
       const requested = (changed === null ? paths : paths.filter((path) => changed.includes(path))).filter((path) => !excluded.has(Buffer.from(path).toString("hex")));
       const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal, requested), `before putting back ${key.slice(0, 8)}`, undefined, signal);
       if (!current) return { ok: false, reason: "failed" };
-      const restore = await restorable(worktree, env, target.hash, requested, signal);
+      const converted = keptConverted(env, target.ref);
+      const allowed = await restorable(worktree, env, target.hash, requested, signal);
+      const restore = converted ? await withConversions(shadow, env, (converting) => changedBeyondConversion(worktree, converting, target.hash, allowed, signal)) : allowed;
       const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);
       if (!saved) await keepInQueue(worktree, shadow, env, undoKey, current.hash, at, signal, target.ref);
       recordPaths(shadow, undoKey, [...new Set([...(saved ? recordedPaths(shadow, undoKey) ?? [] : []), ...restore])]);
       // Worktree only: the index holds the snapshot just taken, so a path in it but not in the target goes.
       if (restore.length > 0) {
-        await runGit(["--literal-pathspecs", "restore", `--source=${target.hash}`, "--worktree", "--no-overlay", "--pathspec-from-file=-", "--pathspec-file-nul"],
-          worktree, env, signal, restore.join("\0"));
+        const write = (using: NodeJS.ProcessEnv) => runGit(["--literal-pathspecs", "restore", `--source=${target.hash}`, "--worktree", "--no-overlay", "--pathspec-from-file=-", "--pathspec-file-nul"],
+          worktree, using, signal, restore.join("\0"));
+        await (converted ? withConversions(shadow, env, write) : write(env));
       }
       if (options.dropSource) {
         await runGit(["update-ref", "-d", target.ref], worktree, env, signal);

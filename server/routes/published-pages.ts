@@ -13,7 +13,9 @@ import type { json as sendJson } from "../harness/http.ts";
 import type { PageBundle } from "../pages/bundle.ts";
 import type { OwnerPageViewer } from "../pages/owner-links.ts";
 import type { PagePublisher } from "../pages/publisher.ts";
-import { ownerOrAdmin } from "../request-auth.ts";
+import type { PublishedPageRecord } from "../pages/store.ts";
+import { fromPairedDevice, ownerOrAdmin } from "../request-auth.ts";
+import { companionDeviceId } from "../request-credentials.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -32,6 +34,8 @@ export interface PagesInternalContext {
   signal: AbortSignal;
   /** The bot's own folders for this turn, and its Local VM's workspace on this computer when it has one. */
   folders: () => Promise<{ roots: readonly string[]; vmWorkspace: string | null }>;
+  /** Why the people behind this turn may not take a page down or replace another bot's, or null. */
+  pageRefusal?(page: PublishedPageRecord): string | null;
   /** Puts a card in the conversation the tool was called from; null when that conversation is gone. A live card comes
    * with the files published, so it can show the page itself. */
   post: (text: string, card: PublishedPageCard, bundle?: PageBundle) => string | null;
@@ -65,12 +69,12 @@ export function createPagesInternalRoutes(publisher: PagePublisher) {
       outcome = await publisher.publish({ botId: ctx.botId, threadId: ctx.threadId, path: hostPath(body.data.path, vmWorkspace), title: body.data.title,
         ...(body.data.page_id ? { pageId: body.data.page_id } : {}), ...(body.data.live !== undefined ? { live: body.data.live } : {}),
         ...(body.data.visibility ? { visibility: body.data.visibility } : {}),
-        roots: folders, post: ctx.post, call });
+        roots: folders, post: ctx.post, call, refusal: ctx.pageRefusal });
     } else {
       const body = unpublishBody.safeParse(raw ?? {});
       if (!body.success) return void ctx.json(ctx.res, 400, { error: "unpublish_page takes page_id, or the path the page was published from." });
       outcome = await publisher.unpublish({ ...(body.data.page_id ? { pageId: body.data.page_id } : {}),
-        ...(body.data.path ? { path: hostPath(body.data.path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call });
+        ...(body.data.path ? { path: hostPath(body.data.path, vmWorkspace) } : {}), botId: ctx.botId, roots: folders, call, refusal: ctx.pageRefusal });
     }
     ctx.json(ctx.res, outcome.status, outcome.status === 200 ? { ok: true, text: outcome.text } : { error: outcome.text });
   };
@@ -98,6 +102,8 @@ export interface OwnerPages {
   ownerOnly(pageId: string): boolean;
   /** True while the session that opened the page is still signed in; absent trusts the token's own lifetime. */
   sessionLive?(sessionId: string): boolean;
+  /** False once the paired phone with this id has been removed. */
+  phonePaired(deviceId: string): boolean;
 }
 
 /** GET /api/published-pages/<pageId>/: an owner-only page's stable link, for a viewer the owner's own sign-in vouches for
@@ -116,9 +122,13 @@ export function createPublishedPageRoutes(publisher: PagePublisher, apps?: AppPa
     if (ownerPages && page && (open || method === "GET" || method === "HEAD") && ownerPages.ownerOnly(page[1]!)) {
       // Security: a member, a guest and a service-trust bot shell read this as a page that does not exist.
       if (!ownerOrAdmin(auth)) return void json(res, 404, { error: "Not found." });
-      // A grant lasts only while the session that asked for it is signed in; this computer's own app has none to end.
-      const viewer: OwnerPageViewer = { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
-        allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
+      const phone = fromPairedDevice(req, auth) ? companionDeviceId(req.headers) ?? null : undefined;
+      if (phone === null) return void json(res, 404, { error: "Not found." });
+      // A grant lasts only while the session that asked for it is signed in, or the phone is paired; this computer's own
+      // app has neither to end.
+      const viewer: OwnerPageViewer = phone !== undefined ? { key: `companion:${phone}`, allowed: () => ownerPages.phonePaired(phone) }
+        : { key: auth.kind === "session" ? `session:${auth.session.id}` : auth.kind,
+          allowed: () => auth.kind !== "session" || (ownerPages.sessionLive?.(auth.session.id) ?? true) };
       if (open) return void json(res, 200, { url: ownerPages.openUrl(page[1]!, viewer) });
       return ownerPages.servePage(req, res, method, page[1]!, page[2], url.search, viewer);
     }

@@ -383,6 +383,46 @@ describe("a person and the bot sharing one browser", () => {
     expect(refused.isError).toBe(true);
     expect(text(refused)).toContain("agent_browser_eval is refused here for now");
   });
+
+  it("keeps login evaluation on the original tab when another tab comes to the front", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const login = service.loginDeps(target);
+    await call("agent_browser_tabs", { action: "new", url: "https://example.com/other" });
+    expect(await login.engine(["eval", "document.title"])).toEqual({ result: "Sign up" });
+  });
+
+  it("retires login holds when the browser exits unexpectedly", async () => {
+    let exited!: () => void;
+    const stopped = new Promise<void>(resolve => { exited = resolve; });
+    const { service, call, target, backend } = setup({ releaseEgress: () => exited() });
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    backend.chrome.exit("killed");
+    await stopped;
+    await call("agent_browser_open", { url: "https://example.com/other" });
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
+
+  it("refuses a room preview while a fill_login hold is active", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: "https://example.com/form", ms: 60_000 } }));
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
+  });
+
+  it("drops a room preview whose capture overlapped fill_login typing", async () => {
+    const { service, call, target } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const page = service.profile(target).active()!.page;
+    const screenshot = page.screenshot.bind(page);
+    vi.spyOn(page, "screenshot").mockImplementationOnce(async options => {
+      await service.withSecretInput(target, async () => ({ ok: false, text: "not filled" }));
+      return screenshot(options);
+    });
+    await expect(service.previewFrame("bot-a", "room")).rejects.toThrow("A filled secret may still be on the page.");
+    await expect(service.previewFrame("bot-a", "room")).resolves.toMatchObject({ format: "jpeg" });
+  });
 });
 
 describe("a call the browser never answers", () => {

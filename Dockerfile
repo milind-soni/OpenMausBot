@@ -13,6 +13,7 @@
 #
 #   docker build -t openmausbot .
 #   docker build --build-arg ENGINES="@anthropic-ai/claude-code @openai/codex" -t openmausbot .
+#   docker build --build-arg BOT_BROWSER=brave -t openmausbot .   # bots browse with Brave
 #   docker build --target cloud-home -t omb-cloud-home .
 #   docker buildx build --platform linux/arm64 -t openmausbot .   # Raspberry Pi 4/5, ARM servers
 #
@@ -152,14 +153,20 @@ FROM runtime AS cloud-home
 # PATH and out of the volume. What it downloads lives in the volume's cache.
 # ffmpeg, which the video-studio skill cuts, mixes, captions and checks videos with.
 ARG UV_VERSION=0.13.4
+# The release archive's sha256, per CPU: the build refuses bytes that do not match.
+ARG UV_SHA256_X86_64=2b428396f12572d4429cf210ca234dd599a33b3af0958a4d5ed569d63e3f344f
+ARG UV_SHA256_AARCH64=1ae72b4718729e2ccc4f1ae2c6d1e531ca8467800e0546e9130b3886023a60ab
 ARG TARGETARCH
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 poppler-utils unzip bubblewrap socat tigervnc-standalone-server ffmpeg \
   && rm -rf /var/lib/apt/lists/* \
   && HOME=/tmp/omb-build-home npm install -g pnpm@10.33.0 --no-audit --no-fund \
-  && uv_arch=x86_64 && if [ "$TARGETARCH" = arm64 ]; then uv_arch=aarch64; fi \
+  && uv_arch=x86_64 && uv_sha256="$UV_SHA256_X86_64" && if [ "$TARGETARCH" = arm64 ]; then uv_arch=aarch64; uv_sha256="$UV_SHA256_AARCH64"; fi \
   && mkdir -p /tmp/uv-install \
-  && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" | tar -xz -C /tmp/uv-install --strip-components=1 \
+  && curl -fsSL -o /tmp/uv-install/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" \
+  && echo "${uv_sha256}  /tmp/uv-install/uv.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/uv-install/uv.tar.gz -C /tmp/uv-install --strip-components=1 \
+  && rm /tmp/uv-install/uv.tar.gz \
   && install -m 0755 /tmp/uv-install/uv /tmp/uv-install/uvx /usr/local/bin/ \
   && bwrap --version && socat -V | head -1 && test -x /usr/bin/Xvnc && { Xvnc -version 2>&1 | head -1; } && HOME=/tmp/omb-build-home pnpm --version && uv --version | grep -qF "uv ${UV_VERSION}" \
   && rm -rf /tmp/omb-build-home /tmp/uv-install /tmp/node-compile-cache
@@ -256,6 +263,18 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap socat \
   && rm -rf /var/lib/apt/lists/* \
   && bwrap --version && socat -V | head -1 && perl -e 'exit 0'
+# BOT_BROWSER=brave installs Brave from its own signed apt repository (amd64 and arm64) and starts bots on it; Settings can
+# still switch back to the image's Chrome.
+ARG BOT_BROWSER=""
+RUN case "$BOT_BROWSER" in \
+       "") ;; \
+       brave) curl -fsSLo /usr/share/keyrings/brave-browser-archive-keyring.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg \
+         && echo "deb [signed-by=/usr/share/keyrings/brave-browser-archive-keyring.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" > /etc/apt/sources.list.d/brave-browser-release.list \
+         && apt-get update && apt-get install -y --no-install-recommends brave-browser && rm -rf /var/lib/apt/lists/* \
+         && test -x /opt/brave.com/brave/brave ;; \
+       *) echo "BOT_BROWSER takes brave or nothing, not $BOT_BROWSER" >&2; exit 1 ;; \
+     esac
+ENV OMB_BOT_BROWSER=$BOT_BROWSER
 # Optional engine CLIs baked into the image (space-separated npm packages).
 ARG ENGINES=""
 RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g --no-audit --no-fund $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi

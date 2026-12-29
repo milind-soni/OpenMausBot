@@ -75,6 +75,36 @@ async function gmailTrigger(triggers: AppTriggerManager, filter = { from: "acme.
 }
 
 describe("AppTriggerManager", () => {
+  it("keeps a guided recipe off until its test event arrives, and lets that test run while paused", async () => {
+    const triggers = manager();
+    const saved = await triggers.create({
+      botId: "bot-1", name: "Watch channel", prompt: "Answer mentions.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE",
+      enabled: false, verificationPending: true,
+    });
+    await expect(triggers.update(saved.id, { enabled: true })).rejects.toThrow("Run Test in Automations");
+    await triggers.runNow(saved.id);
+    await drain(triggers);
+    expect(triggers.get(saved.id)?.verificationPending).toBeUndefined();
+    expect(runsOf(saved.id)).toHaveLength(1);
+    await expect(triggers.update(saved.id, { enabled: true })).resolves.toMatchObject({ enabled: true });
+  });
+
+  it("polls for a paused recipe's service test event with no one draining the queue", async () => {
+    const triggers = manager();
+    const saved = await triggers.create({
+      botId: "bot-1", name: "Watch channel", prompt: "Answer mentions.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE",
+      enabled: false, verificationPending: true,
+    });
+    await triggers.reconcile();
+    triggers.start();
+    try {
+      await expect(triggers.runNow(saved.id)).resolves.toMatchObject({ via: "service" });
+      await expect.poll(() => triggers.get(saved.id)?.verificationPending, { timeout: 15_000 }).toBeUndefined();
+    } finally {
+      await triggers.stop();
+    }
+  });
+
   it("runs an app event in isolation and sends its report to the chosen available conversation", async () => {
     const options = { canChooseEventThread: (botId: string, id: string) => botId === "bot-1" && id === "orders" };
     const triggers = manager(options);
@@ -695,3 +725,37 @@ it("delivers filtered app events into a durable code checkpoint without merging 
   expect(routines.routineById(routine.id)?.scriptRun?.runs).toBe(3);
   expect(startTurn).not.toHaveBeenCalled();
 }, 30_000);
+
+describe("app-trigger routes check which bots the caller may see", () => {
+  it("answers a hidden bot's events, automation change, test and delete as not found", async () => {
+    const { createAppTriggerHost } = await import("./app-trigger-host.ts");
+    const bots: Record<string, any> = { "rui-maus": { id: "rui-maus", name: "Rui's Maus", color: "#000" }, mine: { id: "mine", name: "Mine", color: "#000" } };
+    const host = createAppTriggerHost({
+      file: join(dir, "routes-app-triggers.json"),
+      store: { bot: (id: string) => bots[id] } as never,
+      connectionMode: () => "managed", access: () => ({ url: broker.url, token: owner.token }),
+      connectedApps: async () => connected, routines: () => routines, webhooks: { list: () => [] } as never,
+      webhookBase: () => "http://127.0.0.1:8800", botState: () => "ready", timeZone: () => "UTC",
+      visibleBot: (_auth, botId) => botId === "mine",
+      emit: () => {}, audit: () => {},
+    });
+    const theirs = await host.manager.create({ botId: "rui-maus", name: "Theirs", prompt: "Draft.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" });
+    const call = async (method: string, path: string, body?: unknown) => {
+      const url = new URL(path, "http://localhost");
+      const answers: Array<{ status: number; body: any }> = [];
+      const json = ((_res: unknown, status: number, answer: unknown) => { answers.push({ status, body: answer }); }) as never;
+      await host.routes({ req: {} as never, res: {} as never, url, path: url.pathname, method, auth: { kind: "session", scopes: ["admin"] } as never, json, readBody: async () => body });
+      expect(answers).toHaveLength(1);
+      return answers[0]!;
+    };
+    expect((await call("GET", "/api/app-triggers/events?botId=rui-maus")).status).toBe(404);
+    expect((await call("GET", "/api/app-triggers/events?botId=mine")).status).toBe(200);
+    expect((await call("POST", "/api/app-triggers", { botId: "rui-maus", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", prompt: "P", name: "N" })).status).toBe(404);
+    expect((await call("PATCH", `/api/app-triggers/${theirs.id}`, { enabled: false })).status).toBe(404);
+    expect((await call("POST", `/api/app-triggers/${theirs.id}/test`)).status).toBe(404);
+    expect((await call("DELETE", `/api/app-triggers/${theirs.id}`)).status).toBe(404);
+    expect((await call("GET", "/api/app-triggers")).body.triggers).toEqual([]);
+    expect((await call("POST", "/api/app-triggers/sync")).body.triggers).toEqual([]);
+    expect(host.manager.get(theirs.id)).toMatchObject({ enabled: true, name: "Theirs" });
+  });
+});

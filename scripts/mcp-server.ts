@@ -1042,7 +1042,7 @@ export async function handleToolCall(
           instanceId: instance.instanceId,
           driverKind: instance.driverKind,
           displayName: instance.displayName,
-          snapshot: { state: instance.snapshot?.state },
+          snapshot: { state: instance.snapshot?.state, ...(instance.snapshot?.authenticated === false ? { authenticated: false } : {}) }, // never the reason, which can name a path
           models: instance.models,
           capabilities: instance.capabilities,
           access: instance.access,

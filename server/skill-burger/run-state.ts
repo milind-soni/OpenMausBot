@@ -74,4 +74,3 @@ export function createRunStates(dir: string, now: () => number = Date.now) {
     },
   };
 }
-export type RunStates = ReturnType<typeof createRunStates>;

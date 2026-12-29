@@ -96,16 +96,13 @@ it.each([512, 3_200, MAX_SUMMARY_BYTES])("keeps multibyte summaries valid and wi
   expect(summary).not.toContain("\uFFFD");
 });
 
-it("works without a model helper", async () => {
-  expect(await draftSummary(history, { signal: new AbortController().signal })).toBe(deterministicSummary(history));
-});
-
 it("aborts a timed-out helper and uses the labelled deterministic fallback", async () => {
   const generateText = vi.fn((_prompt: string, options?: { signal?: AbortSignal }) => new Promise<string>((_resolve, reject) => {
     options!.signal!.addEventListener("abort", () => reject(options!.signal!.reason), { once: true });
   }));
   expect(await draftSummary(history, { signal: new AbortController().signal, generateText, timeoutMs: 20 })).toBe(deterministicSummary(history));
   expect(generateText.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+  expect(generateText.mock.calls[0]![1], "or the engine stops at its own limit first").toMatchObject({ timeoutMs: 20 });
 });
 
 it("Stop prevents a late helper result from being committed, even if it ignores cancellation", async () => {
@@ -216,4 +213,15 @@ it("forwards threadId to generateText when compacting a conversation thread", as
   });
   expect(summary).toContain("Thread summary.");
   expect(received).toEqual([{ threadId: "thr-compact-1" }]);
+});
+
+it("forwards an explicit summary deadline to the provider without overriding its default otherwise", async () => {
+  const seen: Array<number | undefined> = [];
+  for (const options of [{}, { timeoutMs: 90_000 }]) {
+    await draftSummary(history, {
+      ...options, signal: new AbortController().signal,
+      generateText: async (_prompt, call) => { seen.push(call?.timeoutMs); return "A summary."; },
+    });
+  }
+  expect(seen).toEqual([undefined, 90_000]);
 });

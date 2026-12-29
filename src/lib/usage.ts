@@ -1,5 +1,6 @@
 import type { Bot, TaskUsage } from "@/state/store";
 import { activeLocale, intlLocale, t } from "./i18n";
+import { NO_CURRENCY } from "../../shared/sell-prices";
 
 export const EMPTY_USAGE: TaskUsage = { input: 0, output: 0, costUsd: null, turns: 0 };
 type TokenUsage = Pick<TaskUsage, "input" | "output"> & Partial<TaskUsage>;
@@ -64,6 +65,12 @@ export const usdText = (usd: number, digits: number): string => activeLocale() =
   ? `$${usd.toFixed(digits)}`
   : new Intl.NumberFormat(intlLocale(), { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(usd);
 
+/** An amount in the currency the operator sells in; a plain number when the server can't read which one that is. */
+export const moneyText = (amount: number, currency: string): string => {
+  const unit = currency === NO_CURRENCY ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { style: "currency", currency } as const;
+  return new Intl.NumberFormat(intlLocale(), { ...unit, ...(amount > 0 && amount < 0.01 ? { maximumFractionDigits: 4 } : {}) }).format(amount);
+};
+
 export function formatUsd(usd: number): string {
   if (!hasFiniteCost(usd)) return "";
   return usdText(usd, usd === 0 ? 0 : usd < 0.01 ? 3 : 2);
@@ -101,15 +108,6 @@ export function tokensColumnLabel(total: TaskUsage): string {
   return t(cachedKnown(total) ? "usage.colNewTokens" : "usage.colTokens");
 }
 
-export function cachedUsageNote(total: TaskUsage): string | null {
-  const cached = cachedInput(total);
-  if (cached <= 0) return null;
-  return t("usage.cachedNote", {
-    cached: formatTokens(cached),
-    total: formatTokens(total.input + total.output),
-  });
-}
-
 export type ContextTone = "quiet" | "warning" | "danger";
 
 export function contextShare(u: TaskUsage): { tokens: number; window?: number; percent?: number; tone: ContextTone } | null {
@@ -119,12 +117,6 @@ export function contextShare(u: TaskUsage): { tokens: number; window?: number; p
   const percent = window ? Math.min(999, Math.round((ctx.tokens / window) * 100)) : undefined;
   const tone: ContextTone = percent === undefined ? "quiet" : percent >= 80 ? "danger" : percent >= 50 ? "warning" : "quiet";
   return { tokens: ctx.tokens, window, percent, tone };
-}
-
-export function contextChip(u: TaskUsage): string {
-  const share = contextShare(u);
-  if (!share) return "";
-  return t("chat.usage.contextShort", { value: share.percent === undefined ? formatTokens(share.tokens) : `${share.percent}%` });
 }
 
 export function contextDetail(u: TaskUsage): string | null {

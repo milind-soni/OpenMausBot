@@ -66,7 +66,8 @@
                     "ko",
                     "th",
                     "fa",
-                    "nl"
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -108,7 +109,8 @@
                     "ko",
                     "th",
                     "fa",
-                    "nl"
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -150,7 +152,8 @@
                     "ko",
                     "th",
                     "fa",
-                    "nl"
+                    "nl",
+                    "ar"
                   ]
                 },
                 "additionalProperties": {
@@ -168,7 +171,8 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "^https://raw\\.githubusercontent\\.com/milind-soni/OpenMausBot/main/announcements/(?![a-z0-9._/-]*/[.]{0,2}/)[a-z0-9][a-z0-9._/-]*\\.(?:png|jpe?g|webp)$"
                   },
                   "alt": {
                     "anyOf": [
@@ -201,7 +205,8 @@
                             "ko",
                             "th",
                             "fa",
-                            "nl"
+                            "nl",
+                            "ar"
                           ]
                         },
                         "additionalProperties": {
@@ -277,7 +282,8 @@
                         "ko",
                         "th",
                         "fa",
-                        "nl"
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -295,7 +301,8 @@
                     "properties": {
                       "open_url": {
                         "type": "string",
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$"
                       }
                     },
                     "required": [
@@ -365,7 +372,8 @@
                         "ko",
                         "th",
                         "fa",
-                        "nl"
+                        "nl",
+                        "ar"
                       ]
                     },
                     "additionalProperties": {
@@ -383,7 +391,8 @@
                     "properties": {
                       "open_url": {
                         "type": "string",
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$"
                       }
                     },
                     "required": [
@@ -490,7 +499,7 @@
               },
               "languages": {
                 "minItems": 1,
-                "maxItems": 20,
+                "maxItems": 21,
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -514,7 +523,8 @@
                     "ko",
                     "th",
                     "fa",
-                    "nl"
+                    "nl",
+                    "ar"
                   ]
                 }
               },

@@ -16,7 +16,7 @@ const TEAM_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const TIER = /^[a-z][a-z0-9-]{0,23}$/;
 const RUNS_ON = Object.freeze(["cloud", "server"]);
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,39}$/;
-/** Each status as the app's machine summary (cloud-home.mjs CLOUD_MACHINE_STATUSES) reads it; a Cloud still at checkout
+/** Each status as the app's machine summary (cloud-home.d.mts CloudMachineStatus) reads it; a Cloud still at checkout
  * has none yet, and one offline is opened, so its own screen says it does not answer. */
 const MACHINE_STATUS = Object.freeze({ setting_up: "provisioning", ready: "ready", stopped: "stopped", payment_problem: "payment-problem", ended: "stopped", offline: "ready" });
 /** The statuses of a Cloud that isn't running: its files' day and Remove from list are said only for these. */

@@ -12,14 +12,16 @@ import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarg
 import { QUERY_TOOL, QUERY_TOOL_NAME, ResultStore, answerQuery, describeShape, exampleQuery } from "./mcp-shape.ts";
 import { fitToolList } from "./mcp-tool-schema.ts";
 import { type HeldResult, normalizeResultBudget, trimResultText, trimStructured } from "./mcp-trim.ts";
+import { joinPrivateValue, readPrivateConfig } from "./mcp-private-config.ts";
 import { descendantsOf, signalTree, stopTree, type TreeProcess } from "./proc-descendants.ts";
-import { killCliTree } from "./procs.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
-import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { capToolListResult, TOOL_LIMIT_ENV, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
+import { fileStart } from "./mcp-inline-start.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
+import { createBuiltinUpstream, matchBuiltinUpstream, type GateUpstream } from "./mcp-gate-builtin.ts";
 import { LIST_CACHE_ENV, createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
 
 type Json = Record<string, unknown>;
@@ -30,12 +32,12 @@ function gateEnvironment(): NodeJS.ProcessEnv {
   try {
     const key = process.argv[3];
     if (process.argv.length !== 4 || process.argv[2] !== "--config-env" || !key || !/^OMB_GATE_CONFIG_[a-f0-9]{64}$/.test(key)) throw new Error();
-    const value = JSON.parse(process.env[key] ?? "");
+    const value = readPrivateConfig(process.env[key]) as Record<string, unknown> | null;
     if (!value || typeof value !== "object" || Array.isArray(value)
       || !["OMB_GATE_NAME", "OMB_GATE_UPSTREAM"].every(name => typeof value[name] === "string")
       || (typeof value.OMB_GATE_TOOL_SCOPE !== "string" && typeof value[GATE_APPS_ENV] !== "string" && typeof value.OMB_GATE_SEARCH !== "string")
       || !Object.entries(value).every(([name, setting]) => GATE_ENV_KEYS.includes(name) && typeof setting === "string")) throw new Error();
-    return value;
+    return value as Record<string, string>;
   } catch {
     process.stderr.write("mcp-gate: invalid private configuration\n"); process.exit(1);
   }
@@ -55,7 +57,6 @@ const SEARCH = gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH =
 const RECORD = gateEnv.OMB_GATE_RECORD || undefined;
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1" || SEARCH !== undefined;
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
-const TOOL_LIMIT = toolLimitFromEnv(process.env);
 /** Read from the process env, so the plain (non --config-env) mounts an ACP engine spawns carry it. */
 const TEXT_ONLY_TOOLS = textOnlyToolsFromEnv(process.env);
 
@@ -97,7 +98,7 @@ interface Upstream {
 function upstreamSpec(): Upstream {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(gateEnv.OMB_GATE_UPSTREAM ?? "");
+    parsed = JSON.parse(joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM"));
   } catch {
     fail("OMB_GATE_UPSTREAM is not valid JSON");
   }
@@ -237,68 +238,117 @@ const observer = (() => {
 const appOnly = new Set<string>();
 const outputSchemas = new Map<string, boolean>();
 const spec = upstreamSpec();
+const outerToolLimit = toolLimitFromEnv(process.env);
+const upstreamToolLimit = toolLimitFromEnv(spec.env ?? {});
+const TOOL_LIMIT = outerToolLimit === undefined ? undefined
+  : upstreamToolLimit === undefined ? outerToolLimit : Math.min(outerToolLimit, upstreamToolLimit);
 if (SPILL_DIR) sweepSpill(SPILL_DIR);
 
 const childEnv: NodeJS.ProcessEnv = { ...process.env, ...spec.env };
 for (const key of Object.keys(childEnv)) if (key.startsWith("OMB_GATE_")) delete childEnv[key];
-// The gate fits and records the list; a relay behind it doing so too would record the fitted list as the full one.
+// The gate fits, caps and records the list; a relay behind it must not do so first. A count limit set explicitly on
+// the upstream descriptor stays with that upstream, as before.
 delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
 delete childEnv[MCP_CLOCK_ENV];
 delete childEnv[LIST_CACHE_ENV];
+if (spec.env?.[TOOL_LIMIT_ENV] === undefined) delete childEnv[TOOL_LIMIT_ENV];
 
-// CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
-const resolved = resolveCliSpawn(spec.command, spec.args ?? []);
-const child = spawn(resolved.command, resolved.args, {
-  stdio: ["pipe", "pipe", "pipe"],
-  env: childEnv,
-  shell: false,
-  // a console app spawned from the desktop shell flashes a window otherwise
-  ...(process.platform === "win32" ? { windowsHide: true } : {}),
-});
-
-// The real server must not outlive its gate: a launcher (npx, a shell) does not pass a signal on to what it started, so
-// each process below the gate is signalled itself. On Windows only taskkill /T reaps a tree.
 const END_OF_INPUT_GRACE_MS = 5_000;
 const TREE_STOP_GRACE_MS = 1_500;
-const tree: TreeProcess[] = [];
-const captureTree = () => {
-  if (!child.pid) return;
-  const seen = new Set(tree.map((one) => `${one.pid}:${one.start}`));
-  for (const one of descendantsOf(child.pid)) {
-    if (!seen.has(`${one.pid}:${one.start}`)) tree.push(one);
-  }
-};
-let stopping: Promise<void> | undefined;
-const stopUpstream = (): Promise<void> => stopping ??= (async () => {
-  captureTree();
-  if (process.platform === "win32") {
-    await killCliTree(child, TREE_STOP_GRACE_MS);
-    return;
-  }
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-  await stopTree(tree, TREE_STOP_GRACE_MS);
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-})();
-const leave = (code: number) => void stopUpstream().finally(() => process.exit(code));
-process.on("SIGTERM", () => leave(0));
-process.on("SIGINT", () => leave(0));
-process.on("exit", () => {
-  if (stopping) return;
-  if (process.platform === "win32") void killCliTree(child);
-  else {
-    captureTree();
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-    signalTree(tree, "SIGTERM");
-  }
-});
 
-child.on("error", (error) => {
-  process.stderr.write(`mcp-gate(${NAME}): could not start ${resolved.command}: ${String(error)}\n`);
-  front.ended();
-  process.exit(1);
-});
-child.stderr.pipe(process.stderr);
+async function createChildUpstream(
+  target: Upstream,
+  env: NodeJS.ProcessEnv,
+  options: { name: string; onLine(line: string): void; onExit(code: number): void },
+): Promise<GateUpstream> {
+  const start = fileStart({ command: target.command, args: target.args ?? [] });
+  // Exit listeners cannot wait for an import. Load Windows tree cleanup before starting the child.
+  const killCliTree = process.platform === "win32" ? (await import("./procs.ts")).killCliTree : undefined;
+  const launch = (args: string[]) => {
+    // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
+    const resolved = resolveCliSpawn(target.command, args);
+    const started = spawn(resolved.command, resolved.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env,
+      shell: false,
+      // a console app spawned from the desktop shell flashes a window otherwise
+      ...(process.platform === "win32" ? { windowsHide: true } : {}),
+    });
+    started.on("error", (error) => {
+      start?.remove();
+      process.stderr.write(`mcp-gate(${options.name}): could not start ${resolved.command}: ${String(error)}\n`);
+      options.onExit(1);
+    });
+    started.stderr.pipe(process.stderr);
+    readStdioLines(started.stdout, (line) => {
+      if (unread && !start?.waiting()) unread = undefined;
+      options.onLine(line);
+    });
+    return started;
+  };
+  /** What a server started from its file was sent before it is known to run, for the second start if it never does. */
+  let unread: string[] | undefined = start ? [] : undefined;
+  let ended = false;
+  let child = launch(start?.args ?? target.args ?? []);
+
+  // The real server must not outlive its gate: a launcher (npx, a shell) does not pass a signal on to what it started, so
+  // each process below the gate is signalled itself. On Windows only taskkill /T reaps a tree.
+  const tree: TreeProcess[] = [];
+  const captureTree = () => {
+    if (!child.pid) return;
+    const seen = new Set(tree.map((one) => `${one.pid}:${one.start}`));
+    for (const one of descendantsOf(child.pid)) {
+      if (!seen.has(`${one.pid}:${one.start}`)) tree.push(one);
+    }
+  };
+  let stopping: Promise<void> | undefined;
+  const stop = (): Promise<void> => stopping ??= (async () => {
+    captureTree();
+    start?.remove();
+    if (killCliTree) {
+      await killCliTree(child, TREE_STOP_GRACE_MS);
+      return;
+    }
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await stopTree(tree, TREE_STOP_GRACE_MS);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  })();
+
+  const exited = (code: number | null, signal: NodeJS.Signals | null) => options.onExit(code ?? (signal ? 1 : 0));
+  if (!start) child.on("exit", exited);
+  else {
+    child.stdin.on("error", () => {});
+    child.on("exit", (code, signal) => {
+      const neverRan = start.waiting();
+      start.remove();
+      if (!neverRan || stopping) return exited(code, signal);
+      process.stderr.write(`mcp-gate(${options.name}): the server did not read its program from the file, so it is started as configured\n`);
+      child = launch(target.args ?? []);
+      child.on("exit", exited);
+      for (const line of unread ?? []) child.stdin.write(`${line}\n`);
+      unread = undefined;
+      if (ended) child.stdin.end();
+    });
+  }
+
+  return {
+    send(line: string) { unread?.push(line); child.stdin.write(`${line}\n`); },
+    endInput() { ended = true; child.stdin.end(); captureTree(); },
+    stop,
+    stopSync() {
+      start?.remove();
+      if (stopping) return;
+      if (killCliTree) void killCliTree(child);
+      else {
+        captureTree();
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+        signalTree(tree, "SIGTERM");
+      }
+    },
+    forcedExitCode: () => 0,
+  };
+}
 
 type Pending =
   | { kind: "call"; tool: string; trim: boolean; params?: Json }
@@ -380,7 +430,7 @@ function fromClient(line: string) {
     if (forwarded === undefined) return;
     const tool = (JSON.parse(forwarded) as { params: { name: string } }).params.name;
     pending.set(id, { kind: "call", tool, trim: true, ...(observer ? { params: JSON.parse(forwarded).params } : {}) });
-    child.stdin.write(`${forwarded}\n`);
+    upstream.send(forwarded);
     return;
   }
   if (id && typeof message?.method === "string") {
@@ -392,29 +442,24 @@ function fromClient(line: string) {
     } else if (message.method === "initialize" && observer) {
       if (observer.mount.extension) {
         pending.set(id, { kind: "initialize", original: line });
-        return child.stdin.write(`${JSON.stringify({ ...message, params: withUiExtension(message.params) })}\n`);
+        upstream.send(JSON.stringify({ ...message, params: withUiExtension(message.params) }));
+        return;
       }
       pending.set(id, { kind: "initialize" });
     } else if (message.method === "tools/list" || scope) {
       pending.set(id, { kind: message.method === "tools/list" ? "list" : "other" });
     }
   }
-  child.stdin.write(`${line}\n`);
+  upstream.send(line);
 }
 // Claude's mounts of slow servers answer the CLI from the server's last answers while it starts (mcp-list-front.ts); an
 // MCP app's view needs the live handshake, so those always wait for it.
 const front = createListFront({ file: observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
   toClient: (line) => process.stdout.write(`${line}\n`), toServer: fromClient, onListed: () => noteToolsListed(NAME),
-  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: gateEnv.OMB_GATE_UPSTREAM }) });
+  secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: joinPrivateValue(gateEnv, "OMB_GATE_UPSTREAM") }) });
 function out(line: string): void { front.fromServer(line); }
-readStdioLines(process.stdin, (line) => front.fromClient(line));
-process.stdin.on("end", () => {
-  child.stdin.end();
-  captureTree();
-  setTimeout(() => leave(0), END_OF_INPUT_GRACE_MS);
-});
 
-readStdioLines(child.stdout, (line) => {
+function fromUpstream(line: string): void {
   if (!line.trim()) return;
   let message: Json | undefined;
   try {
@@ -434,7 +479,7 @@ readStdioLines(child.stdout, (line) => {
   if (request?.kind === "initialize" && request.original && message.error !== undefined && id !== undefined) {
     pending.set(id, { kind: "initialize" });
     process.stderr.write(`mcp-gate(${NAME}): the server refused the MCP Apps extension; connecting without it\n`);
-    child.stdin.write(`${request.original}\n`);
+    upstream.send(request.original);
     return;
   }
   if (id !== undefined) pending.delete(id);
@@ -445,7 +490,7 @@ readStdioLines(child.stdout, (line) => {
     if (typeof nextCursor === "string" && nextCursor && pages < MAX_PAGES) {
       const own = `omb-search-${ownRequests++}`;
       pending.set(requestKey(own)!, { kind: "page", id: request.kind === "page" ? request.id : message.id, tools: collected, pages });
-      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: own, method: "tools/list", params: { cursor: nextCursor } })}\n`);
+      upstream.send(JSON.stringify({ jsonrpc: "2.0", id: own, method: "tools/list", params: { cursor: nextCursor } }));
       return;
     }
     message = { ...message, id: request.kind === "page" ? request.id : message.id, result: { ...rest, tools: collected } };
@@ -485,8 +530,18 @@ readStdioLines(child.stdout, (line) => {
   }
   if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown) => !isRecord(tool) || tool.name !== QUERY_TOOL_NAME);
-    if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
-    result.tools = tools;
+    const names = new Set(tools.map((tool: unknown) => (isRecord(tool) ? tool.name : undefined)));
+    const directory = [SEARCH_TOOL, CALL_TOOL, DESCRIBE_TOOL].every((name) => names.has(name));
+    const limit = result.nextCursor === undefined ? TOOL_LIMIT : undefined;
+    if (limit !== undefined && (directory ? limit >= 3 : limit > 1)) {
+      const ordered = directory
+        ? [SEARCH_TOOL, CALL_TOOL, DESCRIBE_TOOL].flatMap((name) => tools.filter((tool: unknown) => isRecord(tool) && tool.name === name))
+        : tools;
+      result.tools = [...ordered.slice(0, limit - 1), QUERY_TOOL];
+    } else {
+      if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
+      result.tools = tools;
+    }
   }
   if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
@@ -511,6 +566,49 @@ readStdioLines(child.stdout, (line) => {
   }
   out(JSON.stringify(message));
   if (request?.kind === "list") noteToolsListed(NAME);
-});
+}
 
-child.on("exit", (code, signal) => { front.ended(); leave(code ?? (signal ? 1 : 0)); });
+function flushStdout(done: () => void): void {
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    done();
+    return;
+  }
+  // Node's process.exit() can drop buffered pipe writes, so wait for an empty write to flush stdout first.
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    process.stdout.off("close", finish);
+    process.stdout.off("error", finish);
+    done();
+  };
+  process.stdout.once("close", finish);
+  process.stdout.once("error", finish);
+  process.stdout.write("", finish);
+}
+
+const leave = (code: number) => void upstream.stop().finally(() => process.exit(code));
+const onExit = (code: number) => { front.ended(); leave(code); };
+const builtin = matchBuiltinUpstream(spec);
+let admitting = true;
+const upstream: GateUpstream = builtin
+  ? createBuiltinUpstream(builtin, childEnv, {
+    name: NAME, onLine: fromUpstream, onExit, flushOutput: flushStdout,
+    onViolation: () => {
+      admitting = false;
+      process.stdin.pause();
+    },
+  })
+  : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit })
+    // node throws some refusals instead of reporting them on the child, such as an argument longer than the system allows.
+    .catch((error) => fail(`could not start ${spec.command}: ${String(error)}`));
+
+process.on("SIGTERM", () => leave(0));
+process.on("SIGINT", () => leave(0));
+process.on("exit", () => upstream.stopSync());
+
+readStdioLines(process.stdin, (line) => { if (admitting) front.fromClient(line); });
+process.stdin.on("end", () => {
+  upstream.endInput();
+  setTimeout(() => leave(upstream.forcedExitCode()), END_OF_INPUT_GRACE_MS);
+});

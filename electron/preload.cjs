@@ -39,6 +39,10 @@ ipcRenderer.on("places-together:new-bot", () => {
 });
 ipcRenderer.on("places-together:new-bot-cancel", () => { pendingNewBotAt = null; });
 let pendingNotificationOpen = null;
+const notificationDenyListeners = new Set();
+ipcRenderer.on("desktop-notifications:deny", (_event, target) => {
+  for (const listener of notificationDenyListeners) listener(target);
+});
 const notificationOpenListeners = new Set();
 ipcRenderer.on("desktop-notifications:open", (_event, target) => {
   if (!notificationOpenListeners.size) {
@@ -50,7 +54,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "voice", "appearance", "privacy", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "customers", "installations", "account", "plan", "app", "general", "voice", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -84,29 +88,36 @@ const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(roo
 let railTabs = null;
 if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
-// The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
-// beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
-// page reads how far in `--rail-beside`, which changes with the move itself. The room it leaves shows the page's own
-// frame colour (its sidebar's while it draws no frame), so the rail, which paints nothing of its own, is one surface
-// with that page: an inset shadow, which leaves the page's own background as it was.
-let railBeside = 0, railFramed = true, railRoom = null;
-function leaveRailRoom() {
-  if (typeof document === "undefined" || !document.documentElement) return;
-  const zoom = Number(webFrame?.getZoomFactor?.()) || 1;
-  if (!railBeside) { railRoom?.remove(); railRoom = null; return; }
-  railRoom ??= document.createElement("style");
-  const room = `${Math.round((railBeside / zoom) * 100) / 100}px`;
-  const ground = railFramed ? "var(--color-frame, var(--color-panel))" : "var(--color-panel)";
-  railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; box-shadow: inset ${room} 0 0 0 ${ground} !important; }`;
-  if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
-}
-const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
-const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
-ipcRenderer.on("rail:beside", (_event, width, framed) => {
-  railBeside = Math.max(0, Math.min(200, Number(width) || 0));
-  railFramed = framed !== false;
-  leaveRailRoom();
+// Electron's did-stop-loading can precede the first React commit while the new place reads its session.
+let cancelPaint;
+ipcRenderer.on("rail:check-paint", (_event, ticket) => {
+  cancelPaint?.();
+  const root = document.getElementById("root");
+  let observer, frame;
+  const stop = () => {
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    cancelPaint = undefined;
+  };
+  const timer = setTimeout(stop, 30_000);
+  cancelPaint = stop;
+  const ready = () => {
+    if (root && !root.firstElementChild) return;
+    observer?.disconnect();
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        stop();
+        ipcRenderer.send("rail:painted", ticket);
+      });
+    });
+  };
+  if (root && !root.firstElementChild) {
+    observer = new MutationObserver(ready);
+    observer.observe(root, { childList: true });
+  } else ready();
 });
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
 // zoom, the rail's included, so the rail takes it back out and stays as wide as its strip.
 function railKeepsItsSize() {
@@ -115,18 +126,18 @@ function railKeepsItsSize() {
   document.documentElement.style.zoom = zoom === 1 ? "" : String(Math.round((1 / zoom) * 10000) / 10000);
 }
 if (typeof window !== "undefined") {
-  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, () => { leaveRailRoom(); railKeepsItsSize(); });
+  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, railKeepsItsSize);
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
-const REMOTE_SAFE = new Set(["platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
+const REMOTE_SAFE = new Set(["roomSpeech", "platform", "app", "getCapabilities", "onCapabilitiesChanged", "applySkin", "setUnreadCount", "permStatus", "workspaces", "rail", "cloudAdd", "cloudPlan", "cloudSendPage", "placesTogether", "accountSheet", "desktopNotices", "desktopNotifications", "desktopAnalytics", "desktopLanguage", "updatesConsent", "windowControls", "onOpenAppSettings", "windowFrame", "softwareRendering", "appUpdate", "lendComputer"]);
 /** My Cloud's own page once it is the person's home (main checks the sender again): it is this app's page then. */
-const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive", "retryDelay"];
 function mainConfirms(channel) {
   try { return ipcRenderer.sendSync(channel) === true; } catch { return false; }
 }
 /** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
-const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive", "retryDelay"];
 function savedAnalyticsChoice() {
   try { const saved = ipcRenderer.sendSync("desktop-analytics:read"); return typeof saved === "boolean" ? saved : null; } catch { return null; }
 }
@@ -146,6 +157,7 @@ const onOwnHomePage = !isLocalPage && !onHomePage && mainConfirms("own-home:page
 const pointCloud = !isLocalPage && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:cloud");
 const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
   ...REMOTE_SAFE,
+  ...(!pointCloud && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:picker") ? ["pointAndAsk", "onChatLink"] : []),
   ...(pointCloud ? ["pointAndAsk", "pointCaptures", "onChatLink"] : []),
   ...(mainConfirms("update:offered") ? ["updater"] : []),
   ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : []),
@@ -199,8 +211,14 @@ function hear(channel, take = (value) => value) {
   };
 }
 
+function roomSpeechAvailable() {
+  if ((isLocalPage && !desktopRemoteClient) || process.platform !== "darwin") return false;
+  try { return ipcRenderer.sendSync("room-speech:available") === true; } catch { return false; }
+}
+
 const bridge = {
   platform: process.platform,
+  retryDelay: (ms) => ipcRenderer.invoke("desktop:retry-delay", ms),
   /** Linux without a GPU (electron/linux-gpu.mjs): the page drops its backdrop blurs. */
   softwareRendering: process.argv.includes("--omb-software-rendering=1"),
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
@@ -208,6 +226,11 @@ const bridge = {
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
+    warm: (action, key, value) => {
+      if (typeof action !== "string" || action.length > 16 || (key != null && (typeof key !== "string" || key.length > 64)) ||
+          (value != null && (typeof value !== "string" || value.length > 1048576))) return Promise.resolve(null);
+      return ipcRenderer.invoke("workspaces:warm", action, key, value);
+    },
     state: () => ipcRenderer.invoke("workspaces:state"),
     menu: (options) => ipcRenderer.invoke("workspaces:menu", ...(options?.from === "howto" ? ["howto"] : [])),
     line: () => ipcRenderer.invoke("workspaces:line"),
@@ -263,15 +286,13 @@ const bridge = {
   },
   // The window's own rail (this app's page at /rail, beside every place's page): while a sheet of its own is open it
   // covers the window; the look of the page beside it comes from main, and whether that page draws the window's frame.
-  // The page beside it, from whichever server, offers the button that hides and shows it, and learns only whether there
-  // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
-    state: () => ipcRenderer.invoke("rail:offer").then(railState),
+    // Older Cloud pages still query the desktop for the visibility control.
+    state: async () => ({ available: false, hidden: false }),
+    setHidden: async () => ({ available: false, hidden: false }),
+    onState: () => () => {},
     drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
     tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
-    setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
-    onState: hear("rail:state", railState),
     // "Switch to This computer" on a Cloud's settings: only from the person's click, and only a settings page's name.
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
@@ -391,9 +412,26 @@ const bridge = {
     input: (serial, payload) =>
       ipcRenderer.invoke("android-device:input", serial, payload).then(() => undefined),
   },
+  meetingAccess: () => ipcRenderer.invoke("perm:meeting"),
+  ...(roomSpeechAvailable() ? {
+    roomSpeech: {
+      ownCloud: true,
+      begin: (key, room, thread, direct, meetingId) => navigator.userActivation?.isActive === true
+        ? ipcRenderer.invoke("room-speech:call", direct === true ? "direct" : "begin", key, room, thread, undefined, meetingId) : Promise.resolve(false),
+      listen: (key, endpointMs) => ipcRenderer.invoke("room-speech:call", "listen", key, null, null, endpointMs),
+      pause: key => ipcRenderer.invoke("room-speech:call", "pause", key),
+      stop: key => ipcRenderer.invoke("room-speech:call", "stop", key),
+      subscribe: (key, report) => {
+        const listener = (_event, target, status, reason) => { if (key === target) report(status, reason); };
+        ipcRenderer.on("room-speech:status", listener);
+        return () => ipcRenderer.removeListener("room-speech:status", listener);
+      },
+    },
+  } : {}),
   speechStart: (options) => ipcRenderer.invoke("speech:start", options),
   speechStop: () => ipcRenderer.invoke("speech:stop"),
   speechFinish: () => ipcRenderer.invoke("speech:finish"),
+  ...(process.platform === "darwin" ? { speechTurn: (turn) => ipcRenderer.invoke("speech:turn", turn) } : {}),
   onSpeechTranscript: hear("speech:transcript"),
   onSpeechEnd: hear("speech:end"),
   talkShortcut: {
@@ -405,8 +443,8 @@ const bridge = {
   },
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
-    set: (enabled) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }) : Promise.reject(new Error("Choose Show and tell.")),
+    set: (enabled, pointScope) => (isLocalPage && !desktopRemoteClient) || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true, ...(typeof pointScope === "string" && { pointScope }) }) : Promise.reject(new Error("Choose Show and tell.")),
     ...(isLocalPage ? { voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }) } : {}),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
@@ -834,6 +872,10 @@ const bridge = {
       ? ipcRenderer.invoke("lend:allow-screen", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to allow this.")),
     choose: id => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("lend:choose", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to choose this.")),
+    pause: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:pause", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to pause.")),
+    resume: id => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("lend:resume", isLocalPage ? id : null) : Promise.reject(new Error("Use the button to resume.")),
     wish: isLocalPage ? (address, on) => ipcRenderer.invoke("lend:wish", String(address ?? ""), on === true) : undefined,
   },
   confirm: message => ipcRenderer.invoke("dialog:confirm", message),
@@ -876,6 +918,10 @@ const bridge = {
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
+    onDeny: (cb) => {
+      notificationDenyListeners.add(cb);
+      return () => notificationDenyListeners.delete(cb);
+    },
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {

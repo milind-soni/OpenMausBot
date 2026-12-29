@@ -17,7 +17,7 @@ import { createSecureCredentialState } from "../electron/secure-credential-state
 import { setBoatSignIn } from "./boat-sign-in-use.ts";
 import { loadConfig, WORKSPACE_CREDENTIAL_ENV, type AppConfig } from "./config.ts";
 import { json } from "./harness/http.ts";
-import { redactSecretsInText } from "./redact.ts";
+import { heldSecretSources, redactSecretsInText } from "./redact.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS } from "./routes/table.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
@@ -550,6 +550,7 @@ describe("the tokens stay on the server", () => {
     await connect(signIn);
     const held = tokensOf(state.value);
     expect(redactSecretsInText(`curl -H "authorization: Bearer ${held.access}" and ${held.refresh}`)).not.toMatch(/boat_|boatrt_/);
+    expect(heldSecretSources()).toContainEqual({ source: "boat", count: 2 });
   });
 
   it("the connection's environment name is stripped from everything a bot runs", () => {

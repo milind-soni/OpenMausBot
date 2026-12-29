@@ -45,6 +45,9 @@ pnpm exec vitest run server/host/conversation-compaction.test.ts server/context-
 ## OpenMausBot's fold
 
 Long direct conversations can summarize older exchanges before the next turn.
+The model-written summary timeout is `context.summaryTimeoutMs` in config.json,
+in milliseconds: it defaults to 20,000 and accepts 1 through 1,800,000. If the
+model does not finish in time, compaction keeps its deterministic excerpt fallback.
 The full transcript, its branches and attachments are retained. The new session
 gets a bounded summary plus recent exchanges. If a check-back or another
 continuation opens the new session without a new user message, its prompt tells
@@ -400,8 +403,10 @@ Evidence covers:
 - Private session bookkeeping stays off the task wire shape; stored summaries redact secrets.
 
 Each API fixture retains exact requests, waits and bounded transcripts in
-`<server-log>.context.json`, prints that location, and closes its exact child and
-temporary home. No live account, computer or user workspace is touched.
+`<server-log>.context.json` (`<server-log>.<thread>.context.json` for the Codex
+tests, which take turns on one server), prints that location, and closes its
+exact child and temporary home. No live account, computer or user workspace is
+touched.
 
 ## Tool history in a rebuilt session
 

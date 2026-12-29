@@ -75,6 +75,7 @@ export function localSystemVoiceActive(): boolean {
 export type LocalSystemVoice = {
   id: string;
   label: string;
+  locale?: string;
   description?: string;
 };
 
@@ -83,6 +84,7 @@ export function listLocalSystemVoices(): LocalSystemVoice[] {
   return window.speechSynthesis.getVoices().map((voice) => ({
     id: voice.voiceURI,
     label: voice.name,
+    locale: voice.lang || undefined,
     description: voice.lang || undefined,
   }));
 }

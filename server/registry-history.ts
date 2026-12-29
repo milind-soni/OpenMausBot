@@ -232,14 +232,6 @@ export function markRegistryCleanStop(dataDir: string): void {
   writeRegistryHistory(dataDir, history);
 }
 
-/** Records a completed flip (populated by stage d). */
-export function recordRegistryFlip(dataDir: string, record: FlipRecord): RegistryHistory {
-  const history = readRegistryHistory(dataDir);
-  history.flip = record;
-  writeRegistryHistory(dataDir, history);
-  return history;
-}
-
 /** Compact, privacy-safe summary attached to `cloud-health.ts` under `threadRows.history`. */
 export function summarizeRegistryHistory(history: RegistryHistory, now = Date.now()): RegistryHistoryHealth {
   let cleanStarts = 0, behindStarts = 0, wrongStarts = 0, behindAfterCleanStop = 0;

@@ -1,17 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import { rememberCommandRefusal } from "../command-allowlist.ts";
 import { subscribeHeartbeat } from "../sse-fanout.ts";
-import { streamCursorSeq, streamHeartbeatMs } from "./event-stream-cursor.ts";
+import { parseStreamCursor, streamCursorText, streamHeartbeatMs } from "./event-stream-cursor.ts";
 
 describe("the event stream's cursor", () => {
   it("reads the sequence number of this run's cursor, from a header or a list of them", () => {
-    expect(streamCursorSeq("abc12345", "abc12345:42")).toBe(42);
-    expect(streamCursorSeq("abc12345", ["abc12345:0", "abc12345:9"])).toBe(0);
+    expect(parseStreamCursor("abc12345", "abc12345:42")).toEqual({ seq: 42 });
+    expect(parseStreamCursor("abc12345", ["abc12345:0", "abc12345:9"])).toEqual({ seq: 0 });
+  });
+
+  it("reads back what it writes, a place inside a merged replay too", () => {
+    for (const cursor of [{ seq: 0 }, { seq: 42 }, { seq: 42, run: { end: 90, upTo: 88 } }]) {
+      expect(parseStreamCursor("abc12345", streamCursorText("abc12345", cursor))).toEqual(cursor);
+    }
   });
 
   it("is null for another run's cursor, a missing one and a malformed one", () => {
-    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:9007199254740993"]) {
-      expect(streamCursorSeq("abc12345", raw), String(raw)).toBeNull();
+    for (const raw of [undefined, "", "other000:42", "abc12345", "abc12345:", "abc12345:-1", "abc12345:1.5", "abc12345:x", "abc12345:1e3", "abc12345:0x10", "abc12345:+5", "abc12345: 5", "abc12345:1:9e1:5", "abc12345:9007199254740993",
+      "abc12345:1:9", "abc12345:1:9:", "abc12345:1:9:x", "abc12345:1:9:5:6", "abc12345:9:20:9", "abc12345:9:20:20", "abc12345:9:8:10"]) {
+      expect(parseStreamCursor("abc12345", raw), String(raw)).toBeNull();
     }
   });
 });

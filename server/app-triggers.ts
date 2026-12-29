@@ -32,6 +32,10 @@ const MAX_DELETED = 50;
 const RESTORE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const POLL_WAIT_S = 25;
 const IDLE_CHECK_MS = 30_000;
+const LONGEST_RETRY_MS = 60_000;
+/** For this long after the link dropped the next poll is never far off; an offline computer then asks once a minute. */
+const FRESH_DROP_MS = 60_000;
+const FRESH_DROP_RETRY_MS = 5_000;
 const POISON_TRIES = 5;
 /** Reconciliation also reads the service's per-trigger drop counts, so it runs more often while events can arrive. */
 const RECONCILE_ACTIVE_MS = 15 * 60_000;
@@ -92,6 +96,7 @@ const storedSchema = z.object({
   botId: z.string().min(1),
   runOn: z.enum(["maus", "cloud"]),
   enabled: z.boolean(),
+  verificationPending: z.boolean().optional(),
   app: z.string().min(1),
   appName: z.string(),
   event: z.string().min(1),
@@ -152,6 +157,7 @@ export interface AppTriggerInput {
   config?: Record<string, unknown>;
   runOn?: RoutineRunOn;
   enabled?: boolean;
+  verificationPending?: boolean;
   sourceThreadId?: string;
   sameConversation?: boolean;
   /** Another server's automation, made here under its own id. */
@@ -205,6 +211,14 @@ function triggerConfig(type: BrokerTriggerType, config: Record<string, unknown>,
 function publicTrigger(stored: StoredTrigger): AppTrigger {
   const { drops: _drops, ...trigger } = stored;
   return structuredClone(trigger);
+}
+
+/** `droppedFor`: how long the link has been failing; null when the service itself failed or was too slow. */
+function retryDelay(failures: number, droppedFor: number | null): number {
+  const growing = 1_000 * 2 ** Math.min(failures, 6);
+  if (droppedFor === null || droppedFor >= FRESH_DROP_MS) return Math.min(LONGEST_RETRY_MS, growing);
+  // Every install loses the service at the same moment when the service restarts, so they come back spread out.
+  return Math.min(FRESH_DROP_RETRY_MS, growing) * (0.75 + Math.random() / 4);
 }
 
 export class AppTriggerManager {
@@ -296,6 +310,7 @@ export class AppTriggerManager {
     const trigger: StoredTrigger = {
       ...(input.automationId ? { automationId: input.automationId } : {}),
       id: input.id ?? randomUUID(), name, prompt, botId: input.botId, runOn: input.runOn ?? "maus", enabled: input.enabled ?? true,
+      ...(input.enabled === false && input.verificationPending === true ? { verificationPending: true } : {}),
       app, appName: appLabel(app), event: type.slug, eventName: type.name || type.slug, delivery: type.type === "poll" ? "poll" : "instant",
       accountId: account.id, ...(account.alias ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
       remote: { state: "pending" }, ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
@@ -363,6 +378,9 @@ export class AppTriggerManager {
       config = triggerConfig(type, Object.fromEntries(Object.entries(base).filter(([, value]) => value !== undefined)), filter);
     }
     await this.exclusive(async () => {
+      if (trigger.verificationPending && patch.enabled === true) {
+        throw new AppTriggerError("Run Test in Automations and wait for the test event before turning this automation on.", 409);
+      }
       if (options.protectInstructions) {
         const refusal = instructionsUpdateRefusal(trigger.prompt, patch.prompt);
         if (refusal) throw new AppTriggerError(refusal, 409);
@@ -483,6 +501,8 @@ export class AppTriggerManager {
       webhookId: trigger.id, webhookName: trigger.name, botId: trigger.botId, runOn: trigger.runOn, deliveryId: eventId, receivedAt: this.now(),
       eventSource: "app", resultsThreadId: this.resultsThreadId(trigger), sameConversation: trigger.sameConversation, prompt: eventPrompt(trigger.prompt, eventBlock(trigger, { id: eventId, receivedAt: this.now(), test: true, data })),
     });
+    // A test that only ran here says nothing about the service's delivery, so the flag stays until `handle` sees the
+    // service's own test event.
     return { via: "here", runId: run.id };
   }
 
@@ -560,7 +580,7 @@ export class AppTriggerManager {
     }
     const data = event.event.data ?? {};
     for (const trigger of this.bound(event.triggerId)) {
-      if (!trigger.enabled) {
+      if (!trigger.enabled && event.kind !== "test") {
         this.record(trigger, event, "skipped", { reason: "paused" });
         continue;
       }
@@ -609,13 +629,17 @@ export class AppTriggerManager {
       trigger.received += 1;
       trigger.lastEventAt = event.receivedAt;
       trigger.lastRunId = runId;
+      if (event.kind === "test" && trigger.verificationPending) {
+        delete trigger.verificationPending;
+        trigger.updatedAt = this.now();
+      }
       if (trigger.problem?.kind === "reconnect" && event.kind === "message") delete trigger.problem;
       this.record(trigger, event, joined ? "joined" : "started", { runId });
     }
   }
 
   private async run(version: number): Promise<void> {
-    let failures = 0;
+    let failures = 0, droppedSince: number | null = null;
     while (!this.stopped && version === this.runVersion) {
       const signal = this.abort.signal;
       try {
@@ -633,12 +657,14 @@ export class AppTriggerManager {
         }
         await this.pollOnce(signal);
         failures = 0;
+        droppedSince = null;
       } catch (error) {
         if (this.stopped || version !== this.runVersion) break;
         if (signal.aborted) continue;
+        droppedSince = error instanceof BrokerError && error.linkFailed ? droppedSince ?? this.now() : null;
         failures += 1;
         const retry = error instanceof BrokerError && (error.status === 409 || error.transient) && error.retryAfterS ? error.retryAfterS * 1000 : 0;
-        await this.sleep(retry || Math.min(60_000, 1_000 * 2 ** Math.min(failures, 6)), this.abort.signal);
+        await this.sleep(retry || retryDelay(failures, droppedSince === null ? null : this.now() - droppedSince), this.abort.signal);
       }
     }
   }
@@ -652,7 +678,7 @@ export class AppTriggerManager {
   }
 
   private pollable(): boolean {
-    return this.options.service().available && this.triggers.some((trigger) => trigger.enabled && trigger.remote.triggerId);
+    return this.options.service().available && this.triggers.some((trigger) => trigger.remote.triggerId && (trigger.enabled || trigger.verificationPending));
   }
 
   private async reconcileNow(): Promise<void> {

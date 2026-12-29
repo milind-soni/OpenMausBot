@@ -1,7 +1,7 @@
 import { setImmediate as nextTick } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { TurnNotStartedError, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener, type SendTurnInput } from "./contracts.ts";
-import { EngineMemory, withEngineMemory } from "./engine-memory.ts";
+import { EngineMemory, engineMemoryOptions, withEngineMemory } from "./engine-memory.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (reason: Error) => void;
@@ -9,7 +9,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turnId: string }>, gate?: EngineMemory) {
+function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turnId: string }>, gate?: EngineMemory, hasSession = () => true, announce = true) {
   const listeners = new Set<RuntimeEventListener>(), sent: Array<{ threadId: string; turnId: string }> = [], inputs: SendTurnInput[] = [];
   const memory = gate ?? new EngineMemory({ enabled: true, host: "cloud", tickMs: 5,
     read: () => ({ totalBytes: 16 * 1024 ** 3, availableBytes: 15 * 1024 ** 3, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }), groups: () => new Map(), log: () => {} });
@@ -22,10 +22,10 @@ function fixture(send?: (input: SendTurnInput, turnId: string) => Promise<{ turn
       provider: "opencodeGo", capabilities: { sessionModelSwitch: "unsupported", engineAdmission: true },
       sendTurn: async (input: SendTurnInput) => {
         const turnId = `turn-${sent.length + 1}`; sent.push({ threadId: input.threadId, turnId }); inputs.push(input);
-        emit({ type: "turn.started", threadId: input.threadId, turnId });
+        if (announce) emit({ type: "turn.started", threadId: input.threadId, turnId });
         return send ? send(input, turnId) : { turnId };
       },
-      interruptTurn: async () => {}, respondToRequest: async () => "unavailable", hasSession: () => true, stopAll: async () => {},
+      interruptTurn: async () => {}, respondToRequest: async () => "unavailable", hasSession, stopAll: async () => {},
       onEvent: (listener: RuntimeEventListener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     },
   } as ProviderInstance, memory);
@@ -118,5 +118,152 @@ describe("memory admission follows a logical turn", () => {
     f.complete("thread", current.turnId);
     const last = await other;
     f.complete("other", last.turnId);
+  });
+});
+
+describe("desktop turn admission", () => {
+  const desktop = (value?: string, log: (line: string) => void = () => {}) => new EngineMemory({
+    ...engineMemoryOptions({ OMB_DESKTOP_PARENT: "1", OMB_TURNS_MAX_RUNNING: value }, "linux", log),
+    read: () => { throw new Error("desktop turns do not check memory"); },
+  });
+
+  it("only opts in for an explicit positive integer and leaves Cloud and server settings alone", () => {
+    const lines: string[] = [], log = (line: string) => lines.push(line);
+    const inactive = ["", "auto", "off", "0", "00", "-1", "1.5", "2e1", "9007199254740992", "9".repeat(400)];
+    for (const value of [undefined, ...inactive]) {
+      const memory = desktop(value, log);
+      expect([memory.enabled, memory.gatesTurns, memory.counts().most]).toEqual([false, false, null]);
+    }
+    expect(lines).toEqual(inactive.map(() => "desktop: OMB_TURNS_MAX_RUNNING inactive"));
+    const memory = desktop(" 02 ", log);
+    expect(lines.at(-1)).toContain("limits turns to 2");
+    expect([memory.enabled, memory.selfHosted(), memory.limited(), memory.idleEnginesAllowed()]).toEqual([false, false, true, Infinity]);
+    const env = { OMB_TURNS_MAX_RUNNING: "2" };
+    expect(engineMemoryOptions(env, "linux")).toEqual({ enabled: true, host: "server", turns: 2 });
+    expect(new EngineMemory(engineMemoryOptions({ ...env, OMB_DESKTOP_PARENT: "1", OMB_CLOUD_ROLE: "team" }, "linux")).most()).toBeUndefined();
+  });
+
+  it("shares places across adapters, counts burst work and releases the queue on completion", async () => {
+    const memory = desktop("2"), a = fixture(undefined, memory), b = fixture(undefined, memory);
+    memory.useCap({ most: () => undefined, waitsOnOthers: () => false, laneOwned: (id) => id === "burst" });
+    const notices: string[] = [];
+    b.adapter.onEvent((event) => { if (event.type === "runtime.notice" && event.text) notices.push(event.text.key); });
+    const [one, two] = await Promise.all([a.adapter.sendTurn(input("one")), b.adapter.sendTurn(input("two"))]);
+    const waiting = b.adapter.sendTurn(input("burst"));
+    await nextTick();
+    expect(memory.counts()).toMatchObject({ running: 2, queued: 1, most: 2 });
+    expect(notices).toEqual(["server.room.turns"]);
+    expect(memory.laneHasRoom()).toBe(false);
+    expect(b.sent.map((turn) => turn.threadId)).toEqual(["two"]);
+    expect(a.inputs[0]!.engineAdmission).toBeUndefined();
+    a.complete("one", one.turnId);
+    const three = await waiting;
+    b.complete("two", two.turnId);
+    b.complete("burst", three.turnId);
+    await nextTick();
+    expect(memory.counts()).toMatchObject({ running: 0, queued: 0, queuedEver: 1 });
+  });
+
+  it.each(["interrupt", "stopAll"] as const)("honors %s between admission and dispatch", async (action) => {
+    const f = fixture(undefined, desktop("1"));
+    const send = expect(f.adapter.sendTurn(input("cancel"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    if (action === "interrupt") await f.adapter.interruptTurn("cancel");
+    else { await Promise.resolve(); await f.adapter.stopAll(); }
+    await send;
+    expect(f.sent).toEqual([]);
+    expect(f.memory.counts()).toMatchObject({ running: 0, queued: 0 });
+  });
+
+  it("keeps a running thread's place if it receives a duplicate send", async () => {
+    const f = fixture(undefined, desktop("1"));
+    const first = await f.adapter.sendTurn(input("same"));
+    await expect(f.adapter.sendTurn(input("same"))).rejects.toThrow(/already running/);
+    const waiting = f.adapter.sendTurn(input("other"));
+    expect(f.memory.counts()).toMatchObject({ running: 1, queued: 1 });
+    f.complete("same", first.turnId);
+    f.complete("other", (await waiting).turnId);
+    expect(f.sent.map((turn) => turn.threadId)).toEqual(["same", "other"]);
+  });
+
+  it("keeps a pending start even before the driver has a session", async () => {
+    const f = fixture(undefined, desktop("1"), () => false);
+    const first = f.adapter.sendTurn(input("same"));
+    await expect(f.adapter.sendTurn(input("same"))).rejects.toThrow(/already running/);
+    f.complete("same", (await first).turnId);
+    await nextTick();
+    expect(f.memory.counts().running).toBe(0);
+  });
+
+  it("retains the slot before a replacement driver announces its ID", async () => {
+    const pending = deferred<{ turnId: string }>();
+    const f = fixture(async (_, turnId) => turnId === "turn-3" ? pending.promise : { turnId }, desktop("1"), () => true, false);
+    const old = await f.adapter.sendTurn(input("same"));
+    const other = f.adapter.sendTurn(input("other"));
+    await f.adapter.interruptTurn("same", old.turnId);
+    const cancelled = expect(f.adapter.sendTurn(input("same"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    const running = await other;
+    await f.adapter.interruptTurn("same");
+    await cancelled;
+    f.complete("other", running.turnId);
+    const replacement = f.adapter.sendTurn(input("same"));
+    await nextTick();
+    expect(f.sent).toHaveLength(3);
+    f.complete("same", old.turnId);
+    await nextTick();
+    expect(f.memory.counts().running).toBe(1);
+    pending.resolve({ turnId: "turn-3" });
+    f.complete("same", (await replacement).turnId);
+  });
+
+  it("ignores late results after cancelling an intervening queued turn", async () => {
+    const f = fixture(undefined, desktop("1"));
+    const prior = await f.adapter.sendTurn(input("same"));
+    const other = f.adapter.sendTurn(input("other"));
+    await f.adapter.interruptTurn("same", prior.turnId);
+    const stopped = expect(f.adapter.sendTurn(input("same"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    const active = await other;
+    await f.adapter.interruptTurn("same");
+    await stopped;
+    const next = f.adapter.sendTurn(input("same"));
+    f.complete("same", prior.turnId);
+    await nextTick();
+    expect(f.memory.counts()).toMatchObject({ running: 1, queued: 1 });
+    f.complete("other", active.turnId);
+    f.complete("same", (await next).turnId);
+    await nextTick();
+    expect(f.memory.counts()).toMatchObject({ running: 0, queued: 0 });
+  });
+
+  it("allows a follow-up after interrupt without letting the late result release it", async () => {
+    const f = fixture(undefined, desktop("1"));
+    const prior = await f.adapter.sendTurn(input("same"));
+    await f.adapter.interruptTurn("same", prior.turnId);
+    const next = f.adapter.sendTurn(input("same"));
+    f.complete("same", prior.turnId);
+    const live = await next;
+    const waiting = f.adapter.sendTurn(input("other"));
+    await nextTick();
+    expect(f.memory.counts()).toMatchObject({ running: 1, queued: 1 });
+    f.complete("same", live.turnId);
+    f.complete("other", (await waiting).turnId);
+  });
+
+  it("cancels a waiter without freeing the running slot and lets delegated work proceed at one", async () => {
+    const memory = desktop("1"), f = fixture(undefined, memory);
+    const parent = await f.adapter.sendTurn(input("parent"));
+    const cancelled = expect(f.adapter.sendTurn(input("cancel"))).rejects.toBeInstanceOf(TurnNotStartedError);
+    await f.adapter.interruptTurn("cancel");
+    await cancelled;
+    expect(memory.counts()).toMatchObject({ running: 1, queued: 0 });
+    const waiting = f.adapter.sendTurn(input("child"));
+    expect(memory.counts().queued).toBe(1);
+    memory.useCap({ most: () => undefined, waitsOnOthers: (id) => id === "parent" });
+    memory.wake();
+    const child = await waiting;
+    expect(f.sent.map((turn) => turn.threadId)).toEqual(["parent", "child"]);
+    f.complete("child", child.turnId);
+    f.complete("parent", parent.turnId);
+    await nextTick();
+    expect(memory.counts()).toMatchObject({ running: 0, queued: 0 });
   });
 });

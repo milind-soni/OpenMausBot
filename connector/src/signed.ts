@@ -32,11 +32,6 @@ export function generateKeyPair(): KeyPair {
   return { publicKey: b64u(spki.subarray(SPKI_PREFIX.length)), privateKey: b64u(privateKey.export({ format: "der", type: "pkcs8" })) };
 }
 
-export function publicKeyOf(privateKey: string): string {
-  const spki = createPublicKey(privateKeyObject(privateKey)).export({ format: "der", type: "spki" });
-  return b64u(spki.subarray(SPKI_PREFIX.length));
-}
-
 function privateKeyObject(privateKey: string): KeyObject {
   return createPrivateKey({ key: fromB64u(privateKey) ?? Buffer.alloc(0), format: "der", type: "pkcs8" });
 }

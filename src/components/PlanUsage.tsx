@@ -43,6 +43,7 @@ interface PlanProvider {
 }
 
 interface PlanUsageReport {
+  grokPending?: boolean;
   fetchedAt: string;
   providers: PlanProvider[];
 }
@@ -284,6 +285,13 @@ function usePlanUsage() {
       if (read !== latestRead.current) return;
       if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
       setReport(data);
+      if (data.grokPending) {
+        void api<PlanUsageReport>("/api/plan-usage?grok=1", { background: true }).then(extra => {
+          if (read !== latestRead.current || !Array.isArray(extra?.providers)) return;
+          const providers = data.providers.filter(row => row.driver !== "grok");
+          setReport({ ...data, grokPending: false, providers: [...providers, ...extra.providers.filter(row => row.driver === "grok")] });
+        }).catch(() => undefined);
+      }
       setError("");
       setNow(Date.now());
     } catch (cause) {
@@ -429,7 +437,7 @@ export function PlanUsage() {
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : (provider.weekly.available || provider.fiveHour.available || provider.extra.length === 0) && (
                       <AccountWindows weekly={provider.weekly} fiveHour={provider.fiveHour} now={now} />
                     )}
                     {provider.driver === "codex" && provider.codexCredits === true && (

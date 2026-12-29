@@ -1,5 +1,6 @@
 // Anything the relay does not accept never goes through the included token: only with the person's own key. Cloud's
 // Admin runs the same checks on its side, from the same fixtures (fixtures/relay-seams.json): change both together.
+import { FIRST_PART, LAST_PART, MEETING_INSTRUCTIONS, SEVERAL_INSTRUCTIONS } from "./meeting-routing.ts";
 import { jevRequestBody } from "./jev.ts";
 import { INBOX_DISMISSED_MAX, INBOX_EMAIL_KEYS, INBOX_TRIAGE_INSTRUCTIONS, INBOX_TRIAGE_OPTIONS, INBOX_TRIAGE_STATE_KEYS } from "./inbox-triage.ts";
 import { ROOM_ROUTING_INSTRUCTIONS, ROOM_ROUTING_STATE_KEYS } from "./room-routing.ts";
@@ -15,7 +16,7 @@ export const RELAY_MAX_STATE_BYTES = 24_000;
 export const BOT_DECIDE_LIMITS = { questions: 8, options: 20, levels: 10, id: /^[A-Za-z0-9_.-]{1,64}$/, instructions: 1_000, meaning: 300 } as const;
 
 /** A job added later stays out until the relay accepts it. */
-const RELAY_SEAMS: ReadonlySet<DeciderSeam> = new Set<DeciderSeam>(["roomRouting", "keyCheck", "inboxTriage", "botDecide"]);
+const RELAY_SEAMS: ReadonlySet<DeciderSeam> = new Set<DeciderSeam>(["meetingRouting", "roomRouting", "keyCheck", "inboxTriage", "botDecide"]);
 const ROOM_STATE_KEYS: ReadonlySet<string> = new Set(ROOM_ROUTING_STATE_KEYS);
 const ROOM_STATE_REQUIRED = ROOM_ROUTING_STATE_KEYS.filter((key) => key !== "recent_messages");
 const INBOX_STATE_KEYS: ReadonlySet<string> = new Set(INBOX_TRIAGE_STATE_KEYS);
@@ -66,6 +67,15 @@ function shapeFits(seam: DeciderSeam, state: unknown, questions: Record<string, 
       (typeof state === "string" ? state.trim().length > 0 : isRecord(state) || Array.isArray(state));
   }
   const question = questions.answer;
+  if (seam === "meetingRouting") {
+    const pair = ids.length === 4 && questions.first?.type === "choice" && questions.first.instructions === FIRST_PART &&
+      questions.last?.type === "choice" && questions.last.instructions === LAST_PART && question?.type === "choice" &&
+      sameOptions(question.options, questions.first.options) && sameOptions(question.options, questions.last.options);
+    return (ids.length === 2 || pair) && question?.type === "choice" && question.instructions === MEETING_INSTRUCTIONS &&
+      questions.several?.type === "yesno" && questions.several.instructions === SEVERAL_INSTRUCTIONS &&
+      "__nobody__" in question.options && !("__everyone__" in question.options) && isRecord(state) &&
+      Object.keys(state).every(key => ["room", "person", "teammates", "recent_lines", "new_line"].includes(key));
+  }
   if (ids.length !== 1 || !question) return false;
   if (seam === "keyCheck") {
     return question.type === "yesno" && question.instructions === KEY_CHECK_QUESTION && !question.criteria &&

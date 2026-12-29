@@ -23,6 +23,8 @@ export interface PublishedPageRecord {
   signature?: string;
   /** The upload's answer was lost: the page may be public, and stays listed so it can be unpublished. */
   uncertain?: boolean;
+  /** The reserved id of a public page may already be live. The digest identifies the upload that reserved it. */
+  pendingCreate?: { digest: string; replaces?: string };
 }
 
 const MAX_RECORDS = 5_000, MAX_CARDS = 50;
@@ -71,13 +73,15 @@ export class PublishedPagesStore {
    * visibility switch leaves behind in the record this one replaces, so they stay registered with the new record too. */
   published(input: { pageId: string; url: string; title: string; botId: string; source: string; card: { threadId: string; messageId: string } | null;
     earlierCards?: PublishedPageRecord["cards"];
-    live?: boolean; signature?: string | null; uncertain?: boolean; visibility?: PublishedPageVisibility }, now = Date.now()): PublishedPageRecord {
+    live?: boolean; signature?: string | null; uncertain?: boolean; visibility?: PublishedPageVisibility;
+    pendingCreate?: PublishedPageRecord["pendingCreate"] }, now = Date.now()): PublishedPageRecord {
     const existing = this.get(input.pageId);
     const cards = [...(existing?.cards ?? []), ...(input.earlierCards ?? []), ...(input.card ? [input.card] : [])].slice(-MAX_CARDS);
     const record: PublishedPageRecord = { pageId: input.pageId, url: input.url, title: input.title, botId: input.botId, source: input.source, cards,
       createdAt: existing?.createdAt ?? now, updatedAt: now,
       ...(input.visibility === "owner" ? { visibility: "owner" as const } : {}),
-      ...(input.live ? { live: true as const, ...(input.signature ? { signature: input.signature } : {}) } : {}), ...(input.uncertain ? { uncertain: true } : {}) };
+      ...(input.live ? { live: true as const, ...(input.signature ? { signature: input.signature } : {}) } : {}), ...(input.uncertain ? { uncertain: true } : {}),
+      ...(input.pendingCreate ? { pendingCreate: input.pendingCreate } : {}) };
     this.records = [...this.records.filter((each) => each.pageId !== input.pageId), record].slice(-MAX_RECORDS);
     this.save();
     return record;

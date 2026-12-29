@@ -96,3 +96,13 @@ describe("a server under a name kept for Google", () => {
     expect(ownMcpServer({ name: gmail.name, url: "https://mail.example.com/mcp" })).toBe(true);
   });
 });
+
+describe("Hindsight, reached through its API only", () => {
+  it("has no Apps card, and an entry saved from the old card stays as the person's own server", () => {
+    expect(HOSTED_MCP_APPS.map((app) => app.id)).not.toContain("hindsight");
+    const saved = { name: "hindsight", type: "http", url: "https://api.hindsight.ai/mcp", enabled: true, auth: "signed-in" as const };
+    expect(hostedMcpApp(saved)).toBeUndefined();
+    expect(ownMcpServer(saved)).toBe(true);
+    expect(Object.values(hostedConnections([saved])).some(Boolean)).toBe(false);
+  });
+});

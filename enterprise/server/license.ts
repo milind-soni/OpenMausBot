@@ -3,7 +3,8 @@
 // A key is `omb1.<claims>.<signature>`: base64url JSON claims, Ed25519-signed
 // by an OpenMausBot signing key. The public keys are baked in below, so one
 // build serves every customer — the key, not the code, decides the feature
-// set. Verification is offline; nothing phones home.
+// set. Verification is offline. A licence that carries a `refresh` address is
+// renewed from there (renewal.ts); nothing else phones home.
 import { createPrivateKey, createPublicKey, sign, verify, type JsonWebKeyInput } from "node:crypto";
 import { z } from "zod";
 
@@ -55,12 +56,31 @@ export const claimsSchema = z.object({
    * always allowed). Unlike the claims above, a malformed value does not refuse the licence: anything but a whole number
    * of at least 1 reads as absent, and a licence without it allows one tenant, as no licence does. */
   tenants: z.number().int().positive().optional().catch(undefined),
+  /** How many days after `expires` the licensed features keep working, 0 to 14. Core applies it only where automatic renewal
+   * runs and has been heard from (server/enterprise.ts, graceDaysInForce); elsewhere the grace stays 14 days. A malformed value
+   * reads as absent, which never shortens the grace. */
+  graceDays: z.number().int().min(0).max(14).optional().catch(undefined),
+  /** Where this server may ask for the subscription's newest licence (renewal.ts): an https address. A malformed value reads as
+   * absent, and then nothing is ever asked. */
+  refresh: z.string().max(512).refine(isRefreshUrl).optional().catch(undefined),
 });
+
+/** An https URL written as the URL parser writes it, with no user, password or fragment: what `refresh` may hold. */
+export function isRefreshUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash && url.href === value;
+  } catch { return false; }
+}
 
 export type LicenseClaims = z.infer<typeof claimsSchema>;
 
-/** What an issuer signs: the claims above, with `tenants` checked strictly instead of dropped. */
-const issuedSchema = claimsSchema.extend({ tenants: z.number().int().positive().optional() });
+/** What an issuer signs: the claims above, with `tenants`, `graceDays` and `refresh` checked strictly instead of dropped. */
+const issuedSchema = claimsSchema.extend({
+  tenants: z.number().int().positive().optional(),
+  graceDays: z.number().int().min(0).max(14).optional(),
+  refresh: z.string().max(512).refine(isRefreshUrl, "refresh must be an https URL").optional(),
+});
 
 /** Whether a key carries a `tenants` claim that is read as absent because it is malformed, so the operator can be told.
  * For a key verifyLicenseKey accepted. */

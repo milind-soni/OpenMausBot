@@ -15,13 +15,6 @@ export function memberAudience(person: string): Audience {
   return `member:${person}`;
 }
 
-export function parseAudience(value: unknown): Audience | null {
-  if (value === "team") return "team";
-  if (typeof value !== "string") return null;
-  const match = /^(room|member):([\w-]{1,200})$/.exec(value);
-  return match ? (value as Audience) : null;
-}
-
 export function audienceRoom(audience: Audience): string | null {
   return audience.startsWith("room:") ? audience.slice("room:".length) : null;
 }
@@ -34,11 +27,6 @@ export function audienceMember(audience: Audience): string | null {
  * things reach every turn; a room's only that room's turns; a member's only that member's own. */
 export function mayRead(input: Audience, turn: Audience): boolean {
   return input === "team" || input === turn;
-}
-
-/** The write rule: a turn writes into its own audience, never a wider or another one. */
-export function writesInto(turn: Audience): Audience {
-  return turn;
 }
 
 export interface AudienceViewer {

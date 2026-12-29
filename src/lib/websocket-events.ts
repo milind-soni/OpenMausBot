@@ -3,9 +3,17 @@ import { relayLink, type LiveEventSourceLike } from "./relay-server";
 /** The server takes the event socket only from a cookie-signed-in browser; a page on this computer's own address is not one, so it keeps the event stream. */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Browsers set `navigator.onLine` to false once only loopback is left, and loopback still reaches this page's server. In the
+ * desktop app a loopback address can lead to another computer too (a paired one, a server added over SSH): only the app's own
+ * page says that it is no remote client. */
+export function serverOnThisComputer(): boolean {
+  const page = globalThis.window;
+  return !relayLink() && LOOPBACK_HOSTS.has(page?.location?.hostname ?? "") && (!page?.ogb?.platform || page.ogb.remoteClient?.active === false);
+}
+
 export function isDirectWebBrowser(): boolean {
   return typeof window !== "undefined" && typeof WebSocket === "function" && !window.ogb?.platform && !relayLink()
-    && !LOOPBACK_HOSTS.has(window.location?.hostname ?? "");
+    && !serverOnThisComputer();
 }
 
 export function websocketEvents(url: string): LiveEventSourceLike {

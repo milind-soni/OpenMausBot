@@ -1,6 +1,7 @@
 // Codex turns on the fake CLI, part 2; the fixture is server/testing/codex-driver-turns.ts.
+import { endpointCodexArgs, codexWebSearchRefused } from "./codex-endpoint-config.ts";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
@@ -19,8 +20,44 @@ vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
   readLatestCodexRelease: async () => "0.156.1",
 }));
+const realName = (name: string) => name.replace(/^OMB_SERVER_ENV_[a-f0-9]{32}_/, "");
+
 describe("CodexDriver turns (fake app-server)", () => {
   const fx = useCodexTurns();
+
+  it("runs a Direct API request again without web search when the endpoint refuses the tool, and leaves it off after", async () => {
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    const dump = join(fx.scratch, "web-search-refused.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await fx.create({ endpoint: true, environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const first = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-refused", text: "Search the docs", model: "gateway-model" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "web_search_unsupported" }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+
+    fx.recorder.events.length = 0;
+    rmSync(dump, { force: true });
+    const next = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-next", text: "Again", model: "gateway-model" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === next.turnId)).resolves.toMatchObject({ ok: true });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+  });
+
+  it("keeps web search on a Direct API endpoint that accepts it, and fails other refusals without a retry", async () => {
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] })).not.toContain('web_search="disabled"');
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] }, false)).toEqual(expect.arrayContaining(["-c", 'web_search="disabled"']));
+    expect(codexWebSearchRefused("unexpected status 400 Bad Request: {\"error\":{\"message\":\"The 'web_search' tool is not supported…\"}}")).toBe(true);
+    expect(codexWebSearchRefused("Unsupported tool type: web_search_preview")).toBe(true);
+    for (const other of ["unexpected status 400 Bad Request: model not supported", "stream disconnected before completion", "The web_search tool returned no results"]) {
+      expect(codexWebSearchRefused(other)).toBe(false);
+    }
+    process.env.FAKE_CODEX_DUMP = join(fx.scratch, "web-search-own.json");
+    await fx.create({ environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-web-search-own", text: "Search" });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: false });
+    expect(fx.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
 
   it.each([
     { approvalMode: "ask", approvalPolicy: "untrusted", approvalsReviewer: "user" },
@@ -145,6 +182,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       approvalsReviewer: "auto_review",
       sandboxPolicy: { type: "readOnly" },
     });
+    await flushNativeLog("t-custom");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-custom.ndjson"), "utf8");
     expect(nativeLog).toContain("[effective config omitted]");
     expect(nativeLog).not.toContain("innocuous-config-secret-7a9c");
@@ -289,7 +327,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     ]);
     expect(JSON.stringify(seen)).not.toContain(attachments);
 
-    flushNativeLog("t-native-input-image");
+    await flushNativeLog("t-native-input-image");
     const nativeLog = readFileSync(join(NATIVE_DIR, "t-native-input-image.ndjson"), "utf8");
     expect(nativeLog).toContain('"type":"image"');
     expect(nativeLog).toContain("[inline image omitted");
@@ -510,7 +548,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(argv).toContain("mcp_servers.notes.command");
     expect(argv).toContain("NOTES_TOKEN");
     expect(argv).not.toContain("tok-notes");
-    expect(seen.env.NOTES_TOKEN).toBe("tok-notes");
+    expect(Object.keys(seen.env).filter((name) => seen.env[name] === "tok-notes").map(realName)).toEqual(["NOTES_TOKEN"]);
     expect(argv).toContain('mcp_servers.openmausbot_connectors.default_tools_approval_mode');
     expect(argv).not.toContain('mcp_servers.notes.default_tools_approval_mode');
   });
@@ -569,14 +607,14 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.instance.adapter.sendTurn({ threadId, text: "go", integrations: servers });
       await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === threadId);
       const argv = launchSettings(JSON.parse(readFileSync(dump, "utf8")));
-      return JSON.parse(argv.find((arg) => arg.startsWith("mcp_servers.todo.env_vars="))!.split("=").slice(1).join("="));
+      return JSON.parse(argv.find((arg) => arg.startsWith("mcp_servers.todo.env_vars="))!.split("=").slice(1).join("=")).map(realName);
     };
     expect(await envVars("t-unboxed-proxy")).toEqual(["LIST"]);
     vi.spyOn(botBox, "enabled").mockReturnValue(true);
     expect(await envVars("t-boxed-proxy")).toEqual(["LIST", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy"]);
   }, 20_000);
 
-  it("lets a person's own stdio server's env through the bot box to Codex, which hands it on by name", async () => {
+  it("lets a person's own stdio server's env through the bot box to Codex without vouching for its names", async () => {
     await fx.create();
     const realSpawnCli = procs.spawnCli;
     const spawns: Parameters<typeof procs.spawnCli>[] = [];
@@ -590,34 +628,26 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.instance.adapter.sendTurn({ threadId: "t-box-env", text: "go", integrations: { custom: { woo } } });
       await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-box-env");
       const options = appServer()!;
-      const allow = new Set(typeof options.box === "object" ? options.box.allowEnv : []);
-      expect([...allow].sort()).toEqual(["TRC_ONLY", "WOO_KEY"]);
-      // The box keeps only its allow-list: without these names the server would start with neither.
-      expect(boxEnvironment(options.env!, new Set(), new Set())).not.toHaveProperty("WOO_KEY");
-      expect(boxEnvironment(options.env!, new Set(), allow)).toMatchObject({ WOO_KEY: "ck_fixture", TRC_ONLY: "1" });
+      expect(options.box).toEqual({ engine: "codex" });
+      const inBox = boxEnvironment(options.env!);
+      expect(inBox).not.toHaveProperty("WOO_KEY");
+      expect(Object.fromEntries(Object.entries(inBox).map(([name, value]) => [realName(name), value]))).toMatchObject({ WOO_KEY: "ck_fixture", TRC_ONLY: "1" });
 
       spawns.length = 0;
       const plain = { command: "python3", args: ["todo.py"], env: {} };
       await fx.instance.adapter.sendTurn({ threadId: "t-box-no-env", text: "go", integrations: { custom: { plain } } });
       await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-box-no-env");
       expect(appServer()?.box).toEqual({ engine: "codex" });
+
+      spawns.length = 0;
+      const roots = [join(fx.scratch, "skills-library", "skills", "standup")];
+      await fx.instance.adapter.sendTurn({ threadId: "t-box-skills", text: "go", integrations: { custom: { woo } }, skillReadRoots: roots });
+      await fx.recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-box-skills");
+      expect(appServer()?.box).toEqual({ engine: "codex", allowEnv: [], ro: roots });
     } finally {
       spawnSpy.mockRestore();
     }
   }, 20_000);
-
-  it("with the box on, keeps a box-admitted custom env name out of Codex's shell even when the inherited value is the same", async () => {
-    const dump = join(fx.scratch, "box-env-shell.json"); process.env.FAKE_CODEX_DUMP = dump;
-    vi.spyOn(botBox, "enabled").mockReturnValue(true);
-    await fx.create({ mode: "resume", environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_OVERRIDES: "1", MY_MCP_AUTH: "same-fixture" } });
-    const woo = { command: "python3", args: ["woo.py"], env: { MY_MCP_AUTH: "same-fixture" } };
-    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-box-env-shell", text: "go", integrations: { custom: { woo } } });
-    await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
-    const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv).toContain("features.shell_snapshot=false");
-    const thread = seen.calls.find((call: { method: string }) => call.method === "thread/start");
-    expect(thread.params.config["shell_environment_policy.exclude"]).toContain("MY_MCP_AUTH");
-  });
 
   it("reaches a url server through OpenMausBot's connector on Codex's own login, header values off argv", async () => {
     await fx.create();
@@ -756,7 +786,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     const dump = join(fx.scratch, "mount-env-shell.json"); process.env.FAKE_CODEX_DUMP = dump;
     const policy = { exclude: ["USER_SECRET_*"] };
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_SHELL_ENVIRONMENT_POLICY: JSON.stringify(policy),
-      // already here before any mount: one passed along unchanged, one a mount overrides
+      // already here before any mount: one a server repeats, one it sets otherwise
       SHARED_SETTING: "same", OVERRIDDEN: "person", ELECTRON_RUN_AS_NODE: "1" } });
     await fx.instance.adapter.sendTurn({ threadId: "mount-env-shell", text: "go", integrations: {
       agents: { command: process.execPath, args: ["/tmp/agents-proxy.js"], env: { ELECTRON_RUN_AS_NODE: "1", OMB_COMMS_TOKEN: "agents-capability" } },
@@ -772,9 +802,11 @@ describe("CodexDriver turns (fake app-server)", () => {
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.argv).toContain("features.shell_snapshot=false");
     expect(seen.calls.find((call: { method: string }) => call.method === "thread/start").params.config["shell_environment_policy.exclude"]).toEqual([
-      "USER_SECRET_*", "OMB_REMOTE_MCP_CONFIG_*",
-      "ELECTRON_RUN_AS_NODE", "GITHUB_PERSONAL_ACCESS_TOKEN", "OMB_COMMS_TOKEN", "OMB_CONNECTORS_TOKEN", "OMB_PHONE_TOKEN", "OVERRIDDEN",
+      "USER_SECRET_*", "OMB_REMOTE_MCP_CONFIG_*", "OMB_SERVER_ENV_*",
+      "ELECTRON_RUN_AS_NODE", "OMB_COMMS_TOKEN", "OMB_CONNECTORS_TOKEN", "OMB_PHONE_TOKEN",
     ]);
+    expect(seen.env).toMatchObject({ SHARED_SETTING: "same", OVERRIDDEN: "person" });
+    expect(seen.env.GITHUB_PERSONAL_ACCESS_TOKEN).toBeUndefined();
   });
 
   it("keeps working with a Codex that cannot say whether snapshots are off, connector records still excluded", async () => {

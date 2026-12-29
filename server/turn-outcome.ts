@@ -113,6 +113,12 @@ export function outwardActions(rows: readonly Message[]): string[] {
   return labels;
 }
 
+export function noRecordedWork(rows: readonly Message[], since: number, stallNoticeId: string | undefined): boolean {
+  if (!stallNoticeId || !rows.some(row => row.id === stallNoticeId && row.kind === "activity" && row.tool?.ok === false)) return false;
+  return nothingRan(rows, since, undefined) && !rows.some(row => row.attachments?.length ||
+    (row.role === "bot" && row.kind === "activity" && row.id !== stallNoticeId));
+}
+
 export function turnEvidence(rows: readonly Message[]): TurnEvidence {
   const tools = toolRows(rows);
   const errors = tools.filter((row) => row.tool!.ok === false).map((row) => {

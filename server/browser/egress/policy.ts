@@ -3,9 +3,9 @@
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
 
-import { addressClass, embeddedIPv4, listed, ownAddresses, type AddressClass } from "../../../electron/egress-addresses.mjs";
+import { addressClass, embeddedIPv4, listed, ownAddresses } from "../../../electron/egress-addresses.mjs";
 
-export { addressClass, ownAddresses, type AddressClass };
+export { addressClass, ownAddresses };
 
 /** `desktop`: the app on someone's computer. `server`: self-hosted (Docker, npm). `cloud`: a MausBot Cloud home. */
 export type EgressHost = "desktop" | "server" | "cloud";

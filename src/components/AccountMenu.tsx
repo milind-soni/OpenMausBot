@@ -64,18 +64,12 @@ export function useAccounts(): AccountsAccess & { sheet: { email: string | null;
   return {
     view: own ? view : null,
     openSheet: !own && offered && remote ? () => { void remote.open().catch(() => {}); } : null,
-    noRail: !places.beside && !places.places.length,
+    noRail: !places.beside,
     signOut: (id) => { void bridge?.signOut(id).then((result) => { setView(result.view); const note = switchNote(result); if (note) setSheet({ email: null, note }); }).catch(() => setSheet({ email: null, note: t("accounts.failed") })); },
     add: (email) => setSheet({ email: email ?? "", note: null }),
     sheet,
     closeSheet: () => setSheet(null),
   };
-}
-
-/** The You menu's row for the MausBot Cloud page, on this app's own page: Sign in while nobody is signed in here, so whoever was
- * told to sign in finds the words. Any other page knows nothing of who is signed in. */
-export function cloudRowLabel(view: AccountsView | null): string {
-  return t(view && !view.active ? "accounts.signIn" : "settings.section.cloudAccount");
 }
 
 /** The You menu's last rows: who is signed in here and Sign out. The other accounts are on the rail, and so is Add another account,

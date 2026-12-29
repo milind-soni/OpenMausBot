@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceBackupSummary } from "../../shared/workspace-backup";
 
-const fixture = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as Array<{ current: unknown }>, index: 0, refIndex: 0, effects: [] as EffectCallback[], api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as Array<{ current: unknown }>, index: 0, refIndex: 0, effects: [] as EffectCallback[], effectDeps: [] as Array<unknown[] | undefined>, api: vi.fn() }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
     const index = fixture.index++;
@@ -11,7 +11,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
     return [fixture.values[index], (next: unknown) => { fixture.values[index] = typeof next === "function" ? next(fixture.values[index]) : next; }];
   },
   useRef: (initial: unknown) => fixture.refs[fixture.refIndex++] ??= { current: initial },
-  useEffect: (effect: EffectCallback) => { fixture.effects.push(effect); },
+  useEffect: (effect: EffectCallback, deps?: unknown[]) => { fixture.effects.push(effect); fixture.effectDeps.push(deps); },
 }));
 vi.mock("@/state/store", () => ({ api: fixture.api }));
 import { statusPollDelay, WorkspaceBackupRecovery, WorkspaceBackupRestartNotice, WorkspaceBackupSettings, WorkspaceBackupSummaryView } from "./WorkspaceBackupSettings";
@@ -28,7 +28,7 @@ function nodes(value: ReactNode): Node[] {
 /** What the Import & export page hands the rows: the place it is for and the bots it may name. */
 let settingsProps: Parameters<typeof WorkspaceBackupSettings>[0];
 function render(recovery: boolean | "restart" | "cloud" = false) {
-  fixture.index = 0; fixture.refIndex = 0; fixture.effects = [];
+  fixture.index = 0; fixture.refIndex = 0; fixture.effects = []; fixture.effectDeps = [];
   let tree: ReactNode;
   function Capture() { tree = recovery === "restart" ? WorkspaceBackupRestartNotice() : recovery === "cloud" ? WorkspaceBackupRestartNotice({ serverRestarts: true }) : recovery ? WorkspaceBackupRecovery({ children: createElement("p", null, "Normal app") }) : WorkspaceBackupSettings(settingsProps); return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
@@ -41,7 +41,7 @@ const summary: WorkspaceBackupSummary = { format: "openmaus.workspace-backup", v
 let storage: Map<string, string>;
 let session: Map<string, string>;
 beforeEach(() => {
-  fixture.values = []; fixture.refs = []; fixture.index = 0; fixture.effects = []; fixture.api.mockReset(); settingsProps = undefined;
+  fixture.values = []; fixture.refs = []; fixture.index = 0; fixture.effects = []; fixture.effectDeps = []; fixture.api.mockReset(); settingsProps = undefined;
   storage = new Map();
   session = new Map();
   vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
@@ -704,5 +704,101 @@ describe("Settings full backups: export when they finish", () => {
       expect(html).toContain("Your bots were still busy after 30 minutes, so no backup was made. Try again later.");
       expect(posts()).toHaveLength(0);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("sends coreOnly when the core-only backup checkbox is selected and previews core-only scope", async () => {
+    await ready();
+    open("export");
+    let view = render();
+    const passwords = view.nodes.filter((node) => node.type === "input" && node.props.type === "password");
+    change(passwords[0], "correct horse battery");
+    change(passwords[1], "correct horse battery");
+    const checkbox = view.nodes.find((node) => (node.props as Record<string, unknown>)["data-backup-core-only"] === "")!;
+    checkbox.props.onChange!({ target: { checked: true } });
+    view = render();
+    fixture.api.mockResolvedValueOnce({ state: "running" });
+    submit(formOf("backup-export"));
+    await flush();
+    expect(fixture.api).toHaveBeenCalledTimes(2);
+    const [, init] = fixture.api.mock.calls[1];
+    expect(JSON.parse(init.body)).toEqual({
+      password: "correct horse battery",
+      clientState: {},
+      coreOnly: true,
+    });
+
+    const corePreview = renderToStaticMarkup(createElement(WorkspaceBackupSummaryView, {
+      summary: { ...summary, scope: "core-only" },
+    }));
+    expect(corePreview).toContain('data-backup-scope="core-only"');
+    expect(corePreview).toContain("keeps existing conversation work folders and private desktop home folders in place");
+  });
+
+  it("shows chunked progress with Pause/Cancel controls, pauses, and resumes in-process", async () => {
+    const reqId = "11111111-1111-4111-8111-111111111111";
+    const running = {
+      state: "running", resumable: true,
+      progress: { phase: "packing", scannedEntries: 120_000, packedEntries: 40_000, totalEntries: 120_000, completedChunks: 8, totalChunks: 24, bytesProcessed: 1024, totalBytes: 3072, warningsCount: 0 },
+    };
+    fixture.api.mockResolvedValueOnce({ busy: false, activeExport: { requestId: reqId, status: running } });
+    render(); fixture.effects[0](); await flush();
+    const html = render().html;
+    expect(html).toContain("33% (8/24 batches)");
+    expect(html).toContain("data-backup-export-pause");
+    expect(html).toContain("data-backup-export-cancel");
+
+    fixture.api.mockResolvedValueOnce({ ...running, state: "paused" });
+    render().nodes.find((n) => (n.props as Record<string, unknown>)["data-backup-export-pause"] === "")!.props.onClick!();
+    await flush();
+    expect(fixture.api).toHaveBeenLastCalledWith(`/api/workspace-backup/export-jobs/${reqId}/pause`, expect.objectContaining({ method: "POST" }));
+    const pausedHtml = render().html;
+    expect(pausedHtml).toContain("Backup paused (8/24 batches completed).");
+    expect(pausedHtml).toContain("data-backup-export-resume");
+
+    render();
+    const depsBeforeResume = [...(fixture.effectDeps[1] ?? [])];
+    fixture.api.mockResolvedValueOnce(running);
+    render().nodes.find((n) => (n.props as Record<string, unknown>)["data-backup-export-resume"] === "")!.props.onClick!();
+    await flush();
+    expect(fixture.api).toHaveBeenLastCalledWith(`/api/workspace-backup/export-jobs/${reqId}/resume`, expect.objectContaining({ method: "POST", body: "{}" }));
+    // Poll effect dependencies must change on Resume so React 18/19 restarts polling without dropping exportRequest.
+    render();
+    expect(fixture.effectDeps[1]).not.toEqual(depsBeforeResume);
+    fixture.api.mockResolvedValueOnce({ state: "ready", id: "archive-id", filename: "OpenMausBot-2026-12-22.ombbackup", expiresInMs: 60_000 }).mockResolvedValueOnce({ busy: false });
+    const link = { href: "", download: "", click: vi.fn(), remove: vi.fn() };
+    vi.stubGlobal("document", { createElement: () => link, body: { append: vi.fn() } });
+    fixture.effects[1]();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith(`/api/workspace-backup/export-jobs/${reqId}`, expect.objectContaining({ background: true }));
+    expect(link.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts for the backup password when resuming a paused_needs_key export after restart and supports Discard", async () => {
+    const reqId = "22222222-2222-4222-8222-222222222222";
+    const interrupted = {
+      state: "paused_needs_key", resumable: true,
+      progress: { phase: "packing", scannedEntries: 150_000, packedEntries: 60_000, totalEntries: 150_000, completedChunks: 12, totalChunks: 30, bytesProcessed: 100, totalBytes: 250, warningsCount: 0 },
+    };
+    fixture.api.mockResolvedValueOnce({ busy: false, activeExport: { requestId: reqId, status: interrupted } });
+    render(); fixture.effects[0](); await flush();
+    expect(render().html).toContain("Backup paused after a restart (12/30 batches completed).");
+
+    render().nodes.find((n) => (n.props as Record<string, unknown>)["data-backup-export-resume"] === "")!.props.onClick!();
+    let view = render();
+    expect(view.html).toContain('id="backup-resume"');
+    const pwInput = view.nodes.find((n) => n.type === "input" && n.props.type === "password")!;
+    change(pwInput, "correct horse battery");
+    fixture.api.mockResolvedValueOnce({ ...interrupted, state: "running" });
+    submit(formOf("backup-resume"));
+    await flush();
+    expect(fixture.api).toHaveBeenLastCalledWith(`/api/workspace-backup/export-jobs/${reqId}/resume`, expect.objectContaining({
+      method: "POST", body: JSON.stringify({ password: "correct horse battery" }),
+    }));
+    expect([...storage.values()]).not.toContain("correct horse battery");
+
+    fixture.api.mockResolvedValueOnce({ state: "cancelled" }).mockResolvedValueOnce({ busy: false });
+    render().nodes.find((n) => (n.props as Record<string, unknown>)["data-backup-export-cancel"] === "")!.props.onClick!();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith(`/api/workspace-backup/export-jobs/${reqId}`, expect.objectContaining({ method: "DELETE" }));
   });
 });

@@ -1,15 +1,23 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-// What arrives while nothing listens is kept, in order, for the next listener. Each listener stops only itself: React
+const paired = typeof process !== "undefined" && process.argv?.includes("--paired-point");
+
+// A paired reset discards pending input but keeps permission and voice model progress. Each listener stops only itself: React
 // can end an earlier subscription after a newer one began, which must not leave the page deaf.
-const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready", "point-card:voice-error", "point-card:recording"];
-const waiting = [];
+const CHANNELS = ["point-card:visible", "point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready", "point-card:voice-error", "point-card:recording"];
+let waiting = [];
 const listeners = new Set();
 for (const channel of CHANNELS) {
   ipcRenderer.on(channel, (_event, value) => {
     const message = { kind: channel.slice("point-card:".length), value };
     if (listeners.size) for (const listener of listeners) listener(message);
-    else waiting.push(message);
+    else {
+      if (paired && message.kind === "reset") {
+        waiting = waiting.filter(({ kind, value }) => kind === "access" || kind === "voice-ready" ||
+          (kind === "picture" && value?.error === "no-access" && !value.bytes));
+      }
+      waiting.push(message);
+    }
   });
 }
 
@@ -23,6 +31,18 @@ const number = (value) => (typeof value === "number" && Number.isFinite(value) ?
 
 /** The Show and tell input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
 contextBridge.exposeInMainWorld("pointCard", {
+  ...(paired ? {
+    paired: {
+      scope: process.argv.find(arg => /^--point-scope=[a-f0-9]{64}$/.test(arg))?.split("=")[1] ?? crypto.randomUUID(),
+      ...(process.argv.includes("--signed-in-point") ? {
+        replies: () => ipcRenderer.invoke("point-card:replies"),
+        list: () => ipcRenderer.invoke("point-card:list"),
+        create: (botId, sendId) => ipcRenderer.invoke("point-card:create", botId, sendId),
+      } : {}),
+      send: draft => ipcRenderer.invoke("point-card:send", draft),
+      cancel: () => ipcRenderer.send("point-card:cancel-send"),
+    },
+  } : {}),
   listen: (callback) => {
     const listener = (message) => callback(message);
     listeners.add(listener);

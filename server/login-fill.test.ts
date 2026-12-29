@@ -463,6 +463,41 @@ describe("a login the site refuses is cleared from the page", () => {
     expect(page.window.document.querySelectorAll("[data-omb-login]")).toHaveLength(0);
   });
 
+  it("does not say the password was cleared when clearing it failed", async () => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice@example.com" }]);
+    page.answer = () => ({ error: "Incorrect password." });
+    const engine = page.engine.bind(page);
+    page.engine = async (args) => {
+      if (args[0] === "eval" && args[1]!.includes("let cleared = 0")) throw new Error("browser busy");
+      return engine(args);
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.held?.clear).toBeTypeOf("function");
+    expect(outcome.text).not.toContain("cleared from the page");
+  });
+
+  it.each(["verification", "write"])("keeps a clear after %s fails following password entry", async (failure) => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice" }]);
+    const insert = page.insertText.bind(page);
+    page.insertText = async text => {
+      await insert(text);
+      if (text === PASSWORD && failure === "write") throw new Error("Missing acknowledgement");
+    };
+    const engine = page.engine.bind(page);
+    page.engine = async args => {
+      if (args[0] === "eval" && /let cleared = 0|const out = \{\}/.test(args[1]!)) return null;
+      return engine(args);
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(page.field("#password").value).toBe(PASSWORD);
+    expect(outcome.held?.clear).toBeTypeOf("function");
+    page.engine = engine;
+    await outcome.held!.clear!();
+    expect(page.field("#password").value).toBe("");
+  });
+
   it("never submits twice when the site answers with its login form again", async () => {
     const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice@example.com" }]);
     page.answer = () => ({ navigate: { url: "https://example.com/login", html: `<div role="alert">Wrong email or password</div>${LOGIN_FORM}` } });
@@ -528,6 +563,31 @@ describe("filling without submitting", () => {
     await outcome.held!.clear!();
     expect(page.field("#password").value).toBe("");
     expect(page.window.document.querySelectorAll("[data-omb-login]")).toHaveLength(0);
+  });
+
+  it.each([false, true])("keeps markers if an input handler restores a password (embedded %s)", async (inside) => {
+    const child = inside ? embedded("https://accounts.example.com/login") : undefined;
+    const { page, fill } = setup("https://app.example.com/login", child ? "<h1>Sign in</h1>" : LOGIN_FORM,
+      [{ host: "example.com", username: "alice" }], { submit: false, frames: async () => child ? [child.frame] : [] });
+    const outcome = await fill();
+    const password = (child?.page ?? page).field("#password");
+    (child?.page ?? page).window.document.querySelector("#password")!.addEventListener("change", () => { password.value = PASSWORD; }, { once: true });
+    await expect(outcome.held!.clear!()).rejects.toThrow("Could not clear");
+    expect(password.value).toBe(PASSWORD);
+    await outcome.held!.clear!();
+    expect(password.value).toBe("");
+  });
+
+  it("keeps the hold when the page cannot be cleared, instead of reporting it cleared", async () => {
+    const { page, fill } = setup("https://example.com/login", LOGIN_FORM, [{ host: "example.com", username: "alice" }], { submit: false });
+    const outcome = await fill();
+    const engine = page.engine.bind(page);
+    page.engine = async (args) => {
+      if (args[0] === "eval" && args[1]!.includes("let cleared = 0")) throw new Error("browser busy");
+      return engine(args);
+    };
+    await expect(outcome.held!.clear!()).rejects.toThrow("Could not clear");
+    expect(page.field("#password").value).toBe(PASSWORD);
   });
 
   it("leaves it to the bot when Enter sends nothing and the page has no sign-in button", async () => {
@@ -740,5 +800,141 @@ describe("fill_login reaches fields inside open shadow roots", () => {
     expect(outcome.text).toContain("No login fields found");
     expect(page.typed).toEqual([]);
     expect(page.deepField("input[name=password]").value).toBe("");
+  });
+});
+
+describe("fill_login re-reads a login before typing", () => {
+  function runWithCandidate(url: string, html: string, candidate: FillCandidate, options: { username?: string; frames?: FillLoginDeps["frames"] } = {}) {
+    page = new FakeLoginPage(url, html);
+    const remembered: Array<[string, string]> = [];
+    let clock = NOW;
+    const fill = () => fillLogin({
+      username: options.username,
+      candidates: async () => [candidate],
+      available: async () => [candidate],
+    }, {
+      engine: (args) => page!.engine(args),
+      frames: options.frames,
+      insertText: (text) => page!.insertText(text),
+      press: (key) => page!.press(key),
+      click: (selector) => page!.click(selector),
+      remember: (value, kind) => { remembered.push([kind, value]); },
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+    return { page, fill, remembered };
+  }
+
+  const exactAppLogin = (username: string, password = PASSWORD): FillCandidate => ({
+    ...loginPlace("app.example.com", [], true), id: "bw:1", username, source: "bitwarden", bots: "all",
+    acceptsPage: (url) => url === "https://app.example.com/login",
+    secrets: async () => ({ password, totp: null }),
+  });
+
+  it("fills the updated username and stops on step two when the narrowed rule rejects the next page", async () => {
+    let secretsCalls = 0;
+    const { page: current, fill, remembered } = runWithCandidate(
+      "https://app.example.com/login",
+      `<form><input name="username" autocomplete="username"><button type="submit">Next</button></form>`,
+      {
+        ...loginPlace("example.com"), id: "bw:1", username: "stale-user", source: "bitwarden", bots: "all",
+        acceptsPage: () => true,
+        prepare: async () => ({ login: exactAppLogin("fresh-user", "fake-fresh-password"), secrets: { password: "fake-fresh-password", totp: null } }),
+        secrets: async () => { secretsCalls++; return { password: PASSWORD, totp: null }; },
+      },
+    );
+    current.answer = () => ({ navigate: { url: "https://other.example.com/password", html: `<form><input name="password" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>` } });
+    const outcome = await fill();
+    expect(secretsCalls).toBe(0);
+    expect(current.typed).toEqual(["fresh-user"]);
+    expect(outcome.filled).toEqual(["username"]);
+    expect(outcome.text).toContain("fresh-user");
+    expect(outcome.text).toContain("where this login is not used");
+    expect(remembered).toContainEqual(["password", "fake-fresh-password"]);
+    expectNoSecret(outcome, current, ["fake-fresh-password"]);
+  });
+
+  it("stops before typing when the live item no longer matches the page", async () => {
+    const { page: current, fill } = runWithCandidate("https://app.example.com/login", LOGIN_FORM, {
+      ...loginPlace("example.com"), id: "bw:1", username: "alice", source: "bitwarden", bots: "all",
+      acceptsPage: () => true,
+      prepare: async () => null,
+      secrets: async () => ({ password: PASSWORD, totp: null }),
+    });
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("is not one the saved login");
+    expect(current.typed).toEqual([]);
+    expect(current.field("#email").value).toBe("");
+    expect(current.field("#password").value).toBe("");
+  });
+
+  it("stops an embedded iframe fill when the live rule rejects the iframe URL", async () => {
+    const inner = embedded("https://auth.example.com/embed");
+    const { fill } = runWithCandidate("https://app.example.com/login", `<iframe src="https://auth.example.com/embed"></iframe>`, {
+      ...loginPlace("example.com"), id: "bw:1", username: "alice", source: "bitwarden", bots: "all",
+      acceptsPage: () => true,
+      prepare: async () => ({ login: exactAppLogin("alice"), secrets: { password: PASSWORD, totp: null } }),
+      secrets: async () => ({ password: PASSWORD, totp: null }),
+    }, { frames: async () => [inner.frame] });
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(inner.page.field("#email").value).toBe("");
+    expect(inner.page.field("#password").value).toBe("");
+  });
+
+  it("stops a nested iframe fill when the live rule rejects an ancestor frame", async () => {
+    const middle = embedded("https://untrusted.example.com/wrap", { id: "mid", parentId: null });
+    middle.page.window.document.body.innerHTML = `<iframe src="https://app.example.com/login"></iframe>`;
+    const inner = embedded("https://app.example.com/login", { id: "leaf", parentId: "mid" });
+    const { fill } = runWithCandidate("https://app.example.com/login", `<iframe src="https://untrusted.example.com/wrap"></iframe>`, {
+      ...loginPlace("example.com"), id: "bw:1", username: "alice", source: "bitwarden", bots: "all",
+      acceptsPage: () => true,
+      prepare: async () => ({ login: exactAppLogin("alice"), secrets: { password: PASSWORD, totp: null } }),
+      secrets: async () => ({ password: PASSWORD, totp: null }),
+    }, { frames: async () => [middle.frame, inner.frame] });
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(inner.page.field("#email").value).toBe("");
+    expect(inner.page.field("#password").value).toBe("");
+  });
+
+  it("stops when the caller asked for a specific username and the live item has another", async () => {
+    const { page: current, fill } = runWithCandidate("https://app.example.com/login", LOGIN_FORM, {
+      ...exactAppLogin("alice"),
+      prepare: async () => ({ login: exactAppLogin("admin"), secrets: { password: PASSWORD, totp: null } }),
+    }, { username: "alice" });
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("has the username");
+    expect(current.typed).toEqual([]);
+  });
+
+  it("refuses step two when a previously prepared vault login becomes unavailable before the password step", async () => {
+    let available = true;
+    const { page: current, fill } = runWithCandidate(
+      "https://app.example.com/login",
+      `<form><input name="username" autocomplete="username"><button type="submit">Next</button></form>`,
+      {
+        ...exactAppLogin("alice"),
+        prepare: async () => ({
+          login: {
+            ...exactAppLogin("alice", "fake-live-password"),
+            acceptsPage: (url) => url.startsWith("https://app.example.com/"),
+            revalidate: () => available ? null : "This login is no longer in Bitwarden, or has no password there.",
+          },
+          secrets: { password: "fake-live-password", totp: null },
+        }),
+      },
+    );
+    current.answer = () => {
+      available = false;
+      return { navigate: { url: "https://app.example.com/password", html: `<form><input name="password" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>` } };
+    };
+    const outcome = await fill();
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain("no longer in Bitwarden");
+    expect(current.typed).toEqual(["alice"]);
+    expectNoSecret(outcome, current, ["fake-live-password"]);
   });
 });

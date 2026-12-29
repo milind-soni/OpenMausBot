@@ -64,7 +64,7 @@ async function release(threadId = shared, token = ada) {
 const pastPersonFirst = () => new Promise((resolve) => setTimeout(resolve, 3_000));
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-asker-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-asker", name: "Acme", engine: ENGINE,
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-asker-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-asker", name: "Acme", alone: true, engine: ENGINE,
     env: { OMB_BOT_BOX: "0", OMB_PERSON_FIRST_MS: "1500" } } });
   team = fx.team!;
   writeFileSync(home("markers.json"), JSON.stringify(ANSWERS));
@@ -148,6 +148,52 @@ it("Priya can stop her own run", async () => {
   await expect.poll(async () => (await transcript(tom)).findLast((row) => row.kind === "activity" && row.tool?.name.startsWith("stopped:"))?.stoppedBy?.name,
     { timeout: hostTimeout(10_000), interval: 100 }).toBe("Priya");
 }, hostTimeout(120_000));
+
+it("work Priya's request handed to a teammate stays hers to stop once Tom's request runs: his Stop and his asking the bot are refused, her asking stops it", async () => {
+  const helper = (await team.as(ada, "POST", "/api/bots", { name: "Helper", visibility: "everyone" })).body.bot as { id: string };
+  /** Scout's running turn in the shared chat calls its own tool route. */
+  const asScout = async (path: string, body: unknown) => {
+    const answer = await fetch(`${team.base}${path}`, { method: "POST", headers: { authorization: `Bearer ${await team.capability(botId, shared)}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: answer.status, body: await answer.json() as { error?: string; outcome?: string; receipts?: Array<{ requestId?: string }> } };
+  };
+  const working = async () => ((await team.as(ada, "GET", "/api/bots?messages=0")).body.bots as Array<{ id: string; tasks?: Array<{ busy?: boolean }> }>)
+    .find((bot) => bot.id === helper.id)?.tasks?.some((task) => task.busy) ?? false;
+  const helperRelease = home("helper-release");
+  rmSync(helperRelease, { force: true });
+
+  await priyaRuns();
+  writeFileSync(home("tool-calls.json"), JSON.stringify([{ ...POLL, release: helperRelease }]));
+  const handed = await asScout("/api/internal/coordinate-bots", { botIds: [helper.id], message: "Check the pay runs export." });
+  expect(handed.status, JSON.stringify(handed.body)).toBe(200);
+  const id = handed.body.receipts![0]!.requestId!;
+  writeFileSync(home("release"), "");
+  await expect.poll(working, { timeout: hostTimeout(30_000), interval: 100 }).toBe(true);
+  await expect.poll(() => busy(), { timeout: hostTimeout(30_000), interval: 100 }).toBe(false);
+
+  /** A line of theirs starts Scout's next turn, which holds in its CI poll while `during` runs. */
+  const inTurnOf = async (token: string, text: string, during: () => Promise<void>) => {
+    rmSync(home("release"), { force: true });
+    writeFileSync(home("tool-calls.json"), JSON.stringify([POLL]));
+    expect((await send(token, text)).status).toBe(202);
+    await expect.poll(() => busy(), { timeout: hostTimeout(30_000), interval: 100 }).toBe(true);
+    await during();
+    writeFileSync(home("tool-calls.json"), "[]");
+    writeFileSync(home("release"), "");
+    await expect.poll(() => busy(), { timeout: hostTimeout(60_000), interval: 100 }).toBe(false);
+  };
+  const stopRow = (token: string) => team.as(token, "POST", `/api/threads/${shared}/job/${id}/stop`);
+  await inTurnOf(tom, TOM_ASK, async () => {
+    expect(await asScout(`/api/internal/handoffs/${id}/stop`, {})).toEqual({ status: 403, body: { error: "Only Priya or an admin can stop this." } });
+    const pressed = await stopRow(tom);
+    expect([pressed.status, pressed.body.error]).toEqual([403, "Only Priya or an admin can stop this."]);
+  });
+  expect(await working()).toBe(true);
+  await inTurnOf(priya, PRIYA_MORE, async () => {
+    expect(await asScout(`/api/internal/handoffs/${id}/stop`, {})).toMatchObject({ status: 200, body: { outcome: "stopped" } });
+  });
+  await expect.poll(working, { timeout: hostTimeout(30_000), interval: 100 }).toBe(false);
+  expect((await stopRow(priya)).body).toMatchObject({ outcome: "already-ended" });
+}, hostTimeout(180_000));
 
 it("in the shared chat Ada started, Priya retries and rewords her own stopped request; Tom cannot, and nobody but Ada's side renames or deletes the chat", async () => {
   await priyaRuns();

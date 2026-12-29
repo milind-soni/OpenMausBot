@@ -20,6 +20,20 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   };
 }
 
+describe("attach_file", () => {
+  it.each([
+    [true, "Held draft.txt (4 bytes) for review. It has not been published in the chat."],
+    [undefined, "Attached draft.txt (4 bytes). It now appears in the chat with a preview."],
+  ])("reports the actual publication status (heldForReview=%s)", async (heldForReview, text) => {
+    expect(await callTool("attach_file", { path: "draft.txt" }, context({
+      client: {
+        api: async () => ({}),
+        apiResponse: async () => ({ ok: true, status: 200, body: { name: "draft.txt", bytes: 4, heldForReview } }),
+      },
+    }))).toEqual({ text });
+  });
+});
+
 describe("send_voice_note", () => {
   it("refuses a missing or blank note with the shape a retry needs", async () => {
     for (const args of [{}, { text: "   " }]) {
@@ -166,6 +180,23 @@ describe("team creation with every optional field filled in", () => {
     ]);
   });
 
+  it("propose_team_setup allows department-only plans and drops null optional top-level arrays", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("propose_team_setup", {
+      reason: "Clean up empty legacy departments",
+      newTeams: null,
+      renameTeams: null,
+      deleteEmptyTeams: ["OldA", "OldB"],
+      sectionOrder: null,
+      operations: null,
+    }, recording(calls, { state: "applied", title: "Team setup applied" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.plan).toEqual({
+      reason: "Clean up empty legacy departments",
+      deleteEmptyTeams: ["OldA", "OldB"],
+    });
+  });
+
   it("propose_model drops blank effort and variant from the model choice", async () => {
     const calls: Array<{ path: string; body: any }> = [];
     const result = await callTool("propose_model", { model_selection: { instanceId: "codex", model: "gpt-5", effort: "", variant: null }, reason: "Faster." },
@@ -180,6 +211,15 @@ describe("team creation with every optional field filled in", () => {
       recording(calls, { self: true, state: "queued", threadId: "t-1", title: "Review" }));
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
+  });
+
+  it("start_thread forwards an advertised model variant", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const modelSelection = { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" };
+    const result = await callTool("start_thread", { title: "Second opinion", message: "Review this.", model_selection: modelSelection },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Second opinion" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.modelSelection).toEqual(modelSelection);
   });
 });
 
@@ -809,6 +849,13 @@ describe("coordinate_bots", () => {
     }));
     return { result, calls };
   }
+
+  it("treats a null amendment as omitted, and passes an explicit amendment through", async () => {
+    const { calls } = await coordinate({ ...BASE, amend: null });
+    expect(calls[0]!.body).not.toHaveProperty("amend");
+    expect((await coordinate({ ...BASE, amend: true })).calls[0]!.body.amend).toBe(true);
+    expect((await coordinate({ ...BASE, amend: "true" })).result.isError).toBe(true);
+  });
 
   it("passes files on as given, and refuses a files value that is not a short list of paths", async () => {
     const { result, calls } = await coordinate({ ...BASE, files: ["report.pdf", "/home/cua/workspace/chart.png"] });

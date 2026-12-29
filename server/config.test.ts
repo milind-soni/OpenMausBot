@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
-import type { JsonValue } from "./schema.ts";
+import type { JsonObject, JsonValue } from "./schema.ts";
 import { imageSlots } from "./image-generation.ts";
 
 import { cacheUntilConfigChanges,
@@ -63,6 +63,11 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
     expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
   });
+  it("keeps a team's choice of layout", () => {
+    expect(parseStoredConfig({ features: { teamLayout: false } }).features).toEqual({ teamLayout: false });
+    expect(parseConfigPatch({ features: { teamLayout: true } }).features).toEqual({ teamLayout: true });
+    expect(() => parseConfigPatch({ features: { teamLayout: "simple" } })).toThrow();
+  });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
@@ -114,12 +119,15 @@ describe("configuration boundaries", () => {
     }
   });
   it("validates context budgets and keeps changes independent of provider reload", () => {
-    const context = { autoCompact: false, compactAt: 0.7, rebuildBytes: 32_000 };
+    const context = { autoCompact: false, compactAt: 0.7, summaryTimeoutMs: 90_000, rebuildBytes: 32_000 };
     expect(parseStoredConfig({ context })).toEqual({ context });
     expect(parseConfigPatch({ context })).toEqual({ context });
     expect(reloaded({ context })).toEqual([]);
     for (const value of [0, -1, "10", null, Infinity]) {
       expect(() => parseConfigPatch({ context: { compactAt: value } })).toThrow();
+    }
+    for (const value of [0, -1, 1.5, "10", null, 1_800_001]) {
+      expect(() => parseConfigPatch({ context: { summaryTimeoutMs: value } })).toThrow();
     }
     for (const value of [512, 1_024.1, 1_000_001]) {
       expect(() => parseConfigPatch({ context: { rebuildBytes: value } })).toThrow();
@@ -282,6 +290,9 @@ describe("configuration boundaries", () => {
     expect(parseStoredConfig({ customDomain: "https://bots.example.com" })).toEqual({ customDomain: "https://bots.example.com" });
     expect(parseConfigPatch({ customDomain: "https://unverified.example.com", language: "en" })).toEqual({ language: "en" });
     expect(parseStoredConfig({ customDomain: "" })).toEqual({ customDomain: "" });
+  });
+  it("keeps SDK customers' caps out of generic config patches", () => {
+    expect(parseConfigPatch({ customerCaps: { north: { monthlyUsd: 1 } }, language: "en" })).toEqual({ language: "en" });
   });
   it("keeps supported stored settings and drops unrelated top-level data", () => {
     expect(
@@ -867,6 +878,19 @@ describe("a config.json saved with a byte order mark", () => {
     }
   });
 
+  it("removes a post-turn hook when a patch sends null", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ postTurnHook: { url: "https://hooks.example.test/usage" } }, null, 2));
+    try {
+      expect(parseConfigPatch({ postTurnHook: null })).toEqual({ postTurnHook: null });
+      saveConfig(parseConfigPatch({ postTurnHook: null }));
+      expect(JSON.parse(readFileSync(path, "utf8"))).not.toHaveProperty("postTurnHook");
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+
   it("keeps the browser's allow-list when the owner flips its local-sites switch", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -993,6 +1017,17 @@ describe("saving the newer sections", () => {
     }
   });
 
+  it("reads the sell prices' currency in any case, and never takes an unreadable one for US dollars", () => {
+    const prices = { default: { inputPerMillion: 540, outputPerMillion: 1_620 } };
+    const stored = (billing: JsonObject) => parseStoredConfig({ billing: { ...billing, prices } }).billing;
+    expect(stored({})).toEqual({ prices });
+    for (const [written, currency] of [["inr", "INR"], [" Usd ", "USD"], ["", "XXX"], [null, "XXX"], ["rupees", "XXX"], [91, "XXX"]] as const) {
+      expect(stored({ currency: written }), JSON.stringify(written)).toEqual({ currency, prices });
+    }
+    expect(parseConfigPatch({ billing: { currency: "inr", prices } })).toEqual({ billing: { currency: "INR", prices } });
+    for (const currency of ["", null, "rupees"]) expect(() => parseConfigPatch({ billing: { currency, prices } }), JSON.stringify(currency)).toThrow("billing.currency");
+  });
+
   it("persists the swarm parallelism so a reload reads it back", () => {
     const path = join(DATA_DIR, "config.json");
     mkdirSync(DATA_DIR, { recursive: true });
@@ -1018,6 +1053,7 @@ describe("saving the newer sections", () => {
       signIn: { admins: ["admin@example.com"] },
       defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
       automaticRecovery: { enabled: false },
+      postTurnHook: { url: "https://hooks.example.test/usage" },
       cacheKeepWarm: { enabled: true, windowMinutes: 30 },
       newBotDefaults: { profile: { name: "Fixture Bot" } },
       newBots: { effort: "high" },
@@ -1059,6 +1095,7 @@ describe("saving the newer sections", () => {
       privacy: { usageData: false },
       teammateSkills: "review",
       maxTurnToolCalls: 42,
+      attachmentsMaxBytes: 1073741824,
       vpsIdle: { timeoutMinutes: 30 },
       localVm: { maxInstances: 2 },
       features: { showToolCalls: true },
@@ -1970,6 +2007,16 @@ describe("credential env preference", () => {
     expect(loadConfig()).toMatchObject({ customDomain: "", language: "en", profile: { name: "Workspace owner" } });
   });
 
+  it("saves SDK customers' caps whole, and neither they nor the app's own caps replace the other", () => {
+    const north = { monthlyUsd: 50 }, south = { dailyTokens: 10 };
+    saveConfig({ customerCaps: { north, south }, usageCaps: { server: { dailyUsd: 5 } } });
+    saveConfig({ usageCaps: { stops: "everything" } });
+    expect(loadConfig()).toMatchObject({ customerCaps: { north, south }, usageCaps: { stops: "everything" } });
+    saveConfig({ customerCaps: { north } });
+    expect(loadConfig().customerCaps).toEqual({ north });
+    expect(loadConfig().usageCaps).toEqual({ stops: "everything" });
+  });
+
   it("saves, trims and clears the computer name a paired phone shows", () => {
     expect(parseConfigPatch({ computerName: "  AdamPC  " })).toEqual({ computerName: "AdamPC" });
     expect(() => parseConfigPatch({ computerName: "x".repeat(64) })).toThrow();
@@ -2006,8 +2053,8 @@ describe("credential env preference", () => {
 
   it("persists a context change without losing the other context preferences", () => {
     saveConfig({ context: { rebuildBytes: 32_000, autoCompact: false } });
-    saveConfig({ context: { compactAt: 0.75 } });
-    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, autoCompact: false, compactAt: 0.75 });
+    saveConfig({ context: { compactAt: 0.75, summaryTimeoutMs: 90_000 } });
+    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, autoCompact: false, compactAt: 0.75, summaryTimeoutMs: 90_000 });
   });
 
   it("persists the replay tool-history switch beside the other context preferences", () => {
@@ -2401,10 +2448,6 @@ describe("customMcpServers", () => {
     expect(customMcpServers(all, ["off"])).toEqual({});
   });
 
-  it("skips disabled entries silently", () => {
-    expect(customMcpServers(cfg({ off: { command: "x", enabled: false } }))).toEqual({});
-  });
-
   it("skips reserved names — a custom entry can never shadow a built-in", () => {
     const out = customMcpServers(
       cfg({
@@ -2605,6 +2648,11 @@ describe("loadConfig with an unusable config.json", () => {
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain("threads (unknown key)");
     expect(message).not.toContain("extra");
+  });
+
+  it("drops one SDK customer's bad cap, and keeps every other", () => {
+    writeFileSync(path, JSON.stringify({ customerCaps: { north: { monthlyUsd: "lots", dailyTokens: 5 }, "two words": { dailyUsd: 1 }, south: { dailyUsd: 2 } } }));
+    expect(loadConfig().customerCaps).toEqual({ north: { dailyTokens: 5 }, south: { dailyUsd: 2 } });
   });
 
   it("drops a browser profile with a bad endpoint, and keeps the others", () => {

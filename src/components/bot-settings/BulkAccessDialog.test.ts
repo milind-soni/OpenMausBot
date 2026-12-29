@@ -96,4 +96,23 @@ describe("BulkAccessDialog", () => {
       body: JSON.stringify({ sourceBotId: "source", targetBotIds: ["repy-1", "repy-2"], confirmWiden: false }),
     }));
   });
+
+  it("ignores Escape that was already handled or belongs to an IME composition", () => {
+    const onClose = vi.fn();
+    flushSync(() => root.render(createElement(BulkAccessDialog, {
+      bot: source, bots: [source, first, second], onClose,
+    })));
+    const search = document.body.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    flushSync(() => { search.dispatchEvent(handled); });
+    const composing = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true });
+    flushSync(() => { search.dispatchEvent(composing); });
+    const keyCode229 = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    Object.defineProperty(keyCode229, "keyCode", { value: 229 });
+    flushSync(() => { search.dispatchEvent(keyCode229); });
+    expect(onClose).not.toHaveBeenCalled();
+    flushSync(() => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

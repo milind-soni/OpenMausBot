@@ -22,12 +22,12 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean; top?: boolean } = {}) {
+async function show(props: { botPanel?: boolean; top?: boolean; canOpenBotPanel?: boolean } = {}) {
   const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
-    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: true }))));
+    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: props.canOpenBotPanel ?? true }))));
 }
 const zone = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-zone="${edge}"]`)!;
 const line = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-line="${edge}"]`)!;
@@ -66,17 +66,25 @@ it("a cursor coming onto an edge with a button held, dragging a scrollbar or a s
   expect(readEdgePull().open.left, "let go and resting, it comes in").toBe(true);
 });
 
-it("the right edge opens the bot panel and lets it go; closing a kept panel some other way stops keeping it", async () => {
-  await show();
-  await rest("right");
-  await wait(ARM_MS);
-  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
-  await show({ botPanel: true });
+it.each(["metaKey", "ctrlKey"])("ignores %s + period while the panel is unavailable without pinning a future chat", async (modifier) => {
+  await show({ canOpenBotPanel: false });
+  await press({ key: ".", [modifier]: true });
+  await show({ canOpenBotPanel: true });
   await moveOnto(container.querySelector("#chat")!);
-  await wait(LEAVE_MS);
-  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: false });
-  await show({ botPanel: false });
+  await wait(ARM_MS);
+  expect(zone("right")).toBeNull();
+  expect(line("right")).toBeNull();
+  expect(readEdgePull().pinned.right).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
+  await press({ key: ".", [modifier]: true });
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleSettings", open: true });
+});
+
+it("leaves the right edge clear for chat controls and keeps the bot panel shortcut", async () => {
+  await show();
+  expect(zone("right")).toBeNull();
   await press({ key: ".", metaKey: true });
+  expect(dispatch).toHaveBeenLastCalledWith({ type: "toggleSettings", open: true });
   expect(readEdgePull().pinned.right, "⌘. keeps the bot panel open").toBe(true);
   await show({ botPanel: true });
   await show({ botPanel: false });

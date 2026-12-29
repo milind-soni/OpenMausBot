@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 let fx: CloudSendFixture;
@@ -16,12 +17,14 @@ type Side = CloudSendFixture["local"];
 type Bot = { id: string; name: string; threadId: string; hidden?: boolean; movedTo?: { state: string; team: { id: string } } };
 const newBot = async (name: string) => (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
 const listed = async (side: Side) => (await side("GET", "/api/bots")).body.bots as Bot[];
-const rows = async (side: Side, threadId: string) => ((await side("GET", `/api/threads/${threadId}/messages?limit=500`)).body.messages as Array<{ id: string }>).map((row) => row.id);
+const lines = async (side: Side, threadId: string) => (await side("GET", `/api/threads/${threadId}/messages?limit=500`)).body.messages as Array<{ id: string }>;
+const rows = async (side: Side, threadId: string) => (await lines(side, threadId)).map((row) => row.id);
 const idle = async () => (await listed(fx.local)).every((entry) => !(entry as Bot & { busy?: boolean }).busy);
 async function turn(bot: Bot, text: string) {
   const before = (await rows(fx.local, bot.threadId)).length;
   expect((await fx.local("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle() && (await rows(fx.local, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await lines(fx.local, bot.threadId)).slice(before))).toEqual([]);
 }
 const moves = () => { const file = join(dirname(fx.journalFile), "bot-moves.json"); return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as { moves: Array<{ phase: string; error?: string; bots: Bot[] }> } : { moves: [] }; };
 const settled = () => expect.poll(() => moves().moves.every((move) => move.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);

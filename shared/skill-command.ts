@@ -9,7 +9,7 @@ import { isSkillName } from "./skill-md.ts";
 
 /** Commands the app already owns. A skill with one of these names keeps
  * working through the prompt index, but `/name` stays the built-in. */
-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "schedule", "setup", "swarm", "burst", "btw", "byb", "refine"];
+export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "schedule", "setup", "swarm", "burst", "btw", "byb", "refine", "chat"];
 
 export interface SkillCommand {
   name: string;
@@ -81,15 +81,30 @@ export function blankCode(text: string): string {
   }).join("\n"));
 }
 
+const PASTE_OPEN = /^<pasted-text(?: index="\d+")?>$/;
+const PASTE_CLOSE = "</pasted-text>";
+
+/** `text` without the blocks the composer wraps pasted text and attached chats in. A block left open is ordinary text. */
+function withoutPastes(text: string): string {
+  const lines = text.split("\n");
+  const last = lines.lastIndexOf(PASTE_CLOSE);
+  let inside = false;
+  return lines.map((line, index) => {
+    if (!inside) inside = index < last && PASTE_OPEN.test(line);
+    else if (line === PASTE_CLOSE) { inside = false; return ""; }
+    return inside ? "" : line;
+  }).join("\n");
+}
+
 /** Where a typed `/name` counts: the start of the text or after a space, ended by the end, a space, or punctuation with
  * one of those after it. */
 const SKILL_CALL = /(?:^|\s)\/([a-z0-9-]+)(?=$|\s|[.,;:!?)]+(?:$|\s))/g;
 
-/** Each `/name` in `text` outside code, in order and once each, never a built-in. A path or link such as "a/b" or
+/** Each `/name` in `text` outside code and pasted blocks, in order and once each, never a built-in. A path or link such as "a/b" or
  * "https://x/y" names nothing. */
 export function skillMentions(text: string): string[] {
   const found = new Set<string>();
-  for (const match of blankCode(text).matchAll(SKILL_CALL)) {
+  for (const match of blankCode(withoutPastes(text)).matchAll(SKILL_CALL)) {
     if (offersSkillCommand(match[1]!)) found.add(match[1]!);
   }
   return [...found];

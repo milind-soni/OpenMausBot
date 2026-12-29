@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { OneHomeView } from "../electron/one-home.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { MOVED_REFUSAL } from "./move-freeze.ts";
 import { webhookMovedLine } from "./cloud-send-arrived.ts";
@@ -45,6 +46,7 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const bots = async (side: Side) => (await side("GET", "/api/bots")).body.bots as Array<{ id: string; name: string; soul?: string; title?: string; threadId: string }>;
 const routines = async (side: Side) => (await side("GET", "/api/routines")).body as { routines: Array<{ id: string; enabled: boolean; nextRunAt: number | null }>; runs: Run[] };

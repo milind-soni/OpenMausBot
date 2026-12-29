@@ -157,9 +157,10 @@ it("offers the original on a file the reply links inline instead of showing it i
   act(() => root.unmount());
 });
 
-it("reveals an ordinary Windows file link without a delivered attachment", async () => {
+it("reveals a Windows file without launching it even with an older desktop bridge", async () => {
   const revealInFolder = vi.fn(async () => "shown");
-  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder };
+  const openFileInApp = vi.fn();
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder, openFileInApp };
   const root = await mount(createElement(ChatMarkdown, {
     text: "[report](file:///C:/My%20Files/report.pdf)",
     message: { threadId: "t1", messageId: "m1" },
@@ -169,6 +170,7 @@ it("reveals an ordinary Windows file link without a delivered attachment", async
   expect(menuButton()?.textContent).toBe("Show in folder");
   await act(async () => { menuButton()!.click(); });
   expect(revealInFolder).toHaveBeenCalledWith("C:/My Files/report.pdf");
+  expect(openFileInApp).not.toHaveBeenCalled();
   act(() => root.unmount());
 });
 
@@ -183,5 +185,22 @@ it("reveals the linked file from its gallery chip", async () => {
   await openMenu(chip);
   await act(async () => { menuButton()!.click(); });
   expect(revealInFolder).toHaveBeenCalledWith("/home/me/Reports/quarter 1.pdf");
+  act(() => root.unmount());
+});
+
+it("ignores an answer that arrives after the menu was opened again", async () => {
+  const answers: ((result: string) => void)[] = [];
+  const revealInFolder = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
+  (window as { ogb?: unknown }).ogb = { platform: "win32", revealInFolder };
+  const root = await mount(createElement(Attachment));
+  const attachment = document.getElementById("attachment")!;
+  await openMenu(attachment);
+  await act(async () => { menuButton()!.click(); });
+  await openMenu(attachment);
+  await act(async () => { answers[0]!("missing"); });
+  expect(document.querySelector("[role=group] [role=alert]")).toBeNull();
+  await act(async () => { menuButton()!.click(); });
+  await act(async () => { answers[1]!("shown"); });
+  expect(document.querySelector("[role=group]")).toBeNull();
   act(() => root.unmount());
 });

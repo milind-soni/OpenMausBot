@@ -9,14 +9,16 @@ export const FAKE_DESKTOP_TOKEN = `omb_pd_${"d".repeat(43)}`;
 export const FAKE_HOME = { adminOrigin: FAKE_ADMIN, machineId: "cm-fake-home", bootstrapSecret: "b".repeat(43) };
 
 /** `admin` and `upload`: the token route's and the Worker's origins (one loopback server can be both). */
-export function fakePagesService(options: { quota?: number; plan?: string; admin?: string; upload?: string } = {}) {
+export function fakePagesService(options: { quota?: number; plan?: string; admin?: string; upload?: string; view?: string } = {}) {
   const tokenUrl = `${options.admin ?? FAKE_ADMIN}/api/cloud/pages/token`, upload = options.upload ?? FAKE_UPLOAD;
   const pages = new Map<string, { title: string; files: Map<string, string> }>();
   const tokens = new Map<string, { action: string; pageId: string }>();
   const minted: Array<{ action: string; pageId?: string; caller: "desktop" | "home" }> = [];
+  const uploads: string[] = [], views: string[] = [];
   const state = { quota: options.quota ?? 5, plan: options.plan ?? "free", down: false };
   let next = 0;
   const newId = () => `page${String(++next).padStart(22, "0")}`;
+  const pageUrl = (id: string) => options.view ? `${options.view}/published/${id}/` : `https://${id}.mausbot.page/`;
   const usage = () => ({ pages: pages.size, limit: state.quota });
 
   const caller = (request: Request, body: string): "desktop" | "home" | null => {
@@ -41,9 +43,18 @@ export function fakePagesService(options: { quota?: number; plan?: string; admin
       }
       const id = action === "create" ? newId() : pageId!, token = `fake-token-${minted.length}`;
       tokens.set(token, { action, pageId: id });
-      return Response.json({ token, pageId: id, action, uploadUrl: upload, pageUrl: `https://${id}.mausbot.page/`, plan: state.plan,
+      return Response.json({ token, pageId: id, action, uploadUrl: upload, pageUrl: pageUrl(id), plan: state.plan,
         limits: { pages: state.quota, bytes: 5 * 1024 * 1024, files: 200, perHour: 30 }, badge: state.plan === "free",
         ...(action === "create" ? { limit: { message: `You’ve used your ${state.quota} free pages.`, upgrade: true } } : {}) });
+    }
+    const viewedPage = options.view
+      ? /^\/published\/([a-z0-9]+)\/$/.exec(url.pathname)?.[1]
+      : /^([a-z0-9]+)\.mausbot\.page$/.exec(url.hostname)?.[1];
+    if (request.method === "GET" && viewedPage && url.href === pageUrl(viewedPage)) {
+      if (request.headers.has("authorization")) throw new Error("The public page received credentials");
+      views.push(viewedPage);
+      const html = pages.get(viewedPage)?.files.get("index.html");
+      return html === undefined ? new Response(null, { status: 404 }) : new Response(html, { headers: { "content-type": "text/html" } });
     }
     const page = /^\/v1\/pages\/([a-z0-9]+)$/.exec(url.pathname)?.[1];
     if (url.origin === new URL(upload).origin && page) {
@@ -59,10 +70,11 @@ export function fakePagesService(options: { quota?: number; plan?: string; admin
       const files = new Map<string, string>();
       for (const [index, file] of manifest.files.entries()) files.set(file.path, await (form.get(`f${index}`) as Blob).text());
       pages.set(page, { title: manifest.title, files });
-      return Response.json({ pageId: page, url: `https://${page}.mausbot.page/`, version: 1, badge: state.plan === "free", usage: usage() });
+      uploads.push(page);
+      return Response.json({ pageId: page, url: pageUrl(page), version: 1, badge: state.plan === "free", usage: usage() });
     }
     throw new Error(`Unexpected request to ${url.href}`);
   };
 
-  return { fetch, pages, minted, state };
+  return { fetch, pages, minted, state, uploads, views };
 }

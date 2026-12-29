@@ -14,7 +14,7 @@ const HOUR = 60 * 60_000;
 type Line = { threadId: string; name: string };
 
 /** A Cloud home's routines and bots: the owner's Chief, a teammate's later one, and a bot that is no Chief. */
-function world(dataDir?: string) {
+function world(dataDir?: string, shown = false) {
   const dir = dataDir ?? mkdtempSync(join(tmpdir(), "omb-routine-holds-host-"));
   if (!dataDir) dirs.push(dir);
   let now = START;
@@ -30,7 +30,7 @@ function world(dataDir?: string) {
   const host = createRoutineHoldsHost({
     dataDir: dir, now: () => now,
     store: { bots, appendMessage: (threadId: string, message: { tool?: { name: string } }) => { lines.push({ threadId, name: message.tool!.name }); return {}; } } as never,
-    mcpServers: () => mcp, appsConnected: async () => apps,
+    mcpServers: () => mcp, appsConnected: async () => apps, shown: () => shown,
   });
   const routine = routines.create({ name: "Clarity export", prompt: "Export Clarity", botId: "ops", schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
   const state = () => routines.listRoutines().find((candidate) => candidate.id === routine.id)!;
@@ -57,6 +57,14 @@ describe("a Cloud home's routines wait while the owner has left", () => {
     expect(w.state()).toMatchObject({ enabled: true });
     expect(w.state().heldFor).toBeUndefined();
     expect(w.lines).toHaveLength(1);
+  });
+
+  it("writes in nobody's chat where a held automation says why itself", () => {
+    const w = world(undefined, true);
+    w.make();
+    w.host.engines(true);
+    expect(w.state()).toMatchObject({ enabled: false, heldFor: "no_engine" });
+    expect(w.lines).toEqual([]);
   });
 
   it("pauses while the plan is cancelled and keeps that across a restart, before the engines are read again", () => {

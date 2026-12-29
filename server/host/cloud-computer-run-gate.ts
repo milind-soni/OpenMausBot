@@ -172,5 +172,3 @@ export function createRunComputerGate<R extends RunLike = RunLike>(deps: RunComp
     },
   };
 }
-
-export type RunComputerGate = ReturnType<typeof createRunComputerGate>;

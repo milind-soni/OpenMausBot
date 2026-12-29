@@ -453,6 +453,53 @@ describe("the Chrome launcher", () => {
     expect(attached.forget).toHaveBeenCalledWith("bot-1");
   });
 
+  it("builds the Windows launcher from source when unpackaged Electron supplies a resources path", async () => {
+    const machine = windows();
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: join(machine.dataDir, "resources"), OMB_DESKTOP_PACKAGED: "0" } });
+    await chrome.prepare();
+    expect(machine.built).toHaveBeenCalledExactlyOnceWith(machine.windowless);
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+  });
+
+  it("runs the packaged Windows launcher in place and keeps settings in the data folder", async () => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "Program Files", "resources");
+    const path = windowsLauncherPath(resources);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "fixture");
+    const checkLauncher = vi.fn(async () => {});
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher });
+    const flags = join(machine.dataDir, "browser", "chrome-launcher.args");
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: path, OMB_CHROME_LAUNCHER_ARGS: flags });
+    await chrome.ready(headless(path));
+    expect(checkLauncher).toHaveBeenCalledOnce();
+    expect(readFileSync(flags, "utf8").split("\r\n")[0]).toBe(machine.exe);
+    expect(existsSync(machine.windowless)).toBe(false);
+    expect(existsSync(join(dirname(path), "chrome-launcher.args"))).toBe(false);
+    rmSync(flags);
+    await chrome.ready(headless(path));
+    expect(existsSync(flags)).toBe(true);
+    rmSync(path);
+    await expect(chrome.ready(headless(path))).rejects.toThrow("Getting the browser ready");
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(machine.built).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "blocked"])("uses the batch fallback for a %s packaged launcher without compiling", async failure => {
+    const machine = windows();
+    const resources = join(dirname(machine.dataDir), "resources");
+    const path = windowsLauncherPath(resources);
+    if (failure === "blocked") {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "fixture");
+    }
+    const chrome = machine.start({ env: { OMB_RESOURCES_PATH: resources, OMB_DESKTOP_PACKAGED: "1" }, checkLauncher: async () => { throw new Error("blocked"); } });
+    await chrome.prepare();
+    expect(machine.built).not.toHaveBeenCalled();
+    expect(chrome.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
+    expect(readFileSync(machine.batch, "utf8")).toContain(machine.exe);
+  });
+
   it("starts Chrome on Windows through a launcher that has no console, built before a bot needs it, with the same flags", async () => {
     const machine = windows();
     const chrome = machine.start();
@@ -575,5 +622,123 @@ describe("the Chrome launcher", () => {
     expect(readFileSync(join(dirname(chrome.path), "chrome-launcher.args"), "utf8")).toContain(edgeExe);
     expect(chrome.describe()).toBe("Microsoft Edge 159 (installed)");
     expect(lines).toContainEqual(expect.stringContaining("trying Microsoft Edge"));
+  });
+});
+
+describe("switching between Chrome and Brave", () => {
+  function withBrave() {
+    const machine = mac();
+    const brave = posix.join(machine.root, "Applications/Brave Browser.app/Contents/MacOS/Brave Browser");
+    const installBrave = () => {
+      mkdirSync(dirname(brave), { recursive: true });
+      writeFileSync(brave, "#!/bin/sh\n", { mode: 0o755 });
+    };
+    return { machine, brave, installBrave };
+  }
+
+  it("starts the browser chosen last, also while the other is still being prepared", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    let chromeRead!: (value: ChromeIdentity) => void;
+    const calibrate = vi.fn((path: string) => path === brave ? Promise.resolve(identity("159", "Brave")) : new Promise<ChromeIdentity>((resolve) => { chromeRead = resolve; }));
+    const chrome = launcher(machine, { calibrate });
+    const first = chrome.prepare();
+    chrome.useBrowser("brave");
+    chromeRead(identity("155"));
+    await first;
+    await chrome.prepare();
+    expect(chrome.describe()).toBe("Brave 159 (chosen in Settings or by OMB_BOT_BROWSER)");
+    expect(readFileSync(chrome.path, "utf8")).toContain(brave);
+    chrome.useBrowser("auto");
+    const back = chrome.prepare();
+    chromeRead(identity("155"));
+    await back;
+    expect(chrome.describe()).toBe("Google Chrome 155 (installed)");
+  });
+
+  it("moves to a Brave installed or removed since only when asked to look again", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    const chrome = launcher(machine, { calibrate: async (path) => path === brave ? identity("159", "Brave") : identity("155") });
+    chrome.useBrowser("brave");
+    expect([chrome.braveInstalled(), chrome.startsBrave(), chrome.braveMoved()]).toEqual([false, false, false]);
+    installBrave();
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([false, true]);
+    expect((await chrome.binary()).path, "a session keeps the browser its profile is for").toBe(machine.chrome);
+    chrome.useBrowser("brave");
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([true, false]);
+    expect((await chrome.binary()).path).toBe(brave);
+    rmSync(brave);
+    expect([chrome.startsBrave(), chrome.braveMoved()]).toEqual([true, true]);
+    chrome.useBrowser("brave");
+    expect((await chrome.binary()).path).toBe(machine.chrome);
+  });
+
+  it("names Brave when it is Brave that could not start", async () => {
+    const { machine, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { calibrate: async () => { throw new Error("no Brave today"); } });
+    chrome.useBrowser("brave");
+    await expect(chrome.ready({ command: "agent-browser", env: chrome.env() })).rejects.toThrow("Brave could not be started (no Brave today)");
+  });
+
+  it("gives up Brave's profile with a Brave that cannot start, and tries again once it was replaced", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    let works = false;
+    const calibrate = vi.fn(async () => { if (!works) throw new Error("no Brave today"); return identity("159", "Brave"); });
+    const chrome = launcher(machine, { calibrate });
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect([chrome.startsBrave(), chrome.braveMoved(), chrome.env()]).toEqual([false, false, {}]);
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect(calibrate, "one failure is not tried again").toHaveBeenCalledOnce();
+    works = true;
+    writeFileSync(brave, "#!/bin/sh\n# a newer one\n", { mode: 0o755 });
+    expect(chrome.braveMoved()).toBe(true);
+    chrome.useBrowser("brave");
+    expect((await chrome.binary()).path).toBe(brave);
+  });
+
+  it("refuses agent-browser a profile that is not the prepared browser's", async () => {
+    const { machine, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { calibrate: async () => identity("159", "Brave") });
+    chrome.useBrowser("brave");
+    const spec = (profile: string) => ({ command: "agent-browser", env: { ...chrome.env(), AGENT_BROWSER_PROFILE: profile } });
+    await chrome.ready(spec("/profiles/a-brave"));
+    await expect(chrome.ready(spec("/profiles/a"))).rejects.toThrow("Try again in a moment");
+  });
+
+  it("refuses a call for Chrome's profile that waited while a switch to Brave is still being prepared", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    let chromeRead!: (value: ChromeIdentity) => void;
+    const chrome = launcher(machine, { calibrate: (path) => new Promise((resolve) => { if (path !== brave) chromeRead = resolve; }) });
+    const waiting = chrome.ready({ command: "agent-browser", env: { ...chrome.env(), AGENT_BROWSER_PROFILE: "/profiles/a" } });
+    await vi.waitFor(() => expect(chromeRead).toBeDefined());
+    chrome.useBrowser("brave");
+    chromeRead(identity("155"));
+    await expect(waiting).rejects.toThrow("Try again in a moment");
+  });
+
+  it("tries again a Brave replaced while the one before it was failing", async () => {
+    const { machine, brave, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { calibrate: async () => {
+      writeFileSync(brave, "#!/bin/sh\n# a newer one\n", { mode: 0o755 });
+      throw new Error("no Brave today");
+    } });
+    chrome.useBrowser("brave");
+    await expect(chrome.binary()).rejects.toThrow("no Brave today");
+    expect(chrome.braveMoved()).toBe(true);
+  });
+
+  it("leaves the browser to an operator who named one", () => {
+    const { machine, installBrave } = withBrave();
+    installBrave();
+    const chrome = launcher(machine, { env: { OMB_CHROME_PATH: machine.chrome } });
+    chrome.useBrowser("brave");
+    expect([chrome.braveInstalled(), chrome.startsBrave()]).toEqual([null, false]);
   });
 });

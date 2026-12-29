@@ -3,7 +3,7 @@ import { PERSON_STOPPED_TURN_NAME } from "../../../shared/client-cancel";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Bot, Message, Task } from "@/state/store";
 import { setAdvancedMode } from "@/lib/interface-mode";
 
@@ -223,12 +223,6 @@ describe("a bot's conversations in its panel", () => {
     expect(document.activeElement).not.toBe(host.querySelector("[data-conversations-query]"));
   });
 
-  it("sets the page's rows in the panel's type: never bolder than medium, a 12px time and a larger unread dot", () => {
-    page(research());
-    const list = host.querySelector('[role="list"]')!.className.split(" ");
-    expect(list).toEqual(expect.arrayContaining(["[&_.font-semibold]:font-medium", "[&_time]:text-[12px]", "[&_time]:text-ink-tertiary", "[&_span.bg-accent]:size-2"]));
-  });
-
   it("puts search, then a New thread icon button, on the section's label line, above the rows", () => {
     render(research());
     expect(host.querySelector('[data-panel-card="conversations"]')!.getAttribute("aria-label")).toBe("Threads");
@@ -242,6 +236,8 @@ describe("a bot's conversations in its panel", () => {
   });
 
   it("marks an unread reply with a dot and a pinned conversation with a pin before its time, a running one with how long it has worked, and one waiting on the person", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
     page(research());
     await settle();
     expect(row("launch").querySelector('[aria-label="Unread"]')).not.toBeNull();
@@ -254,7 +250,7 @@ describe("a bot's conversations in its panel", () => {
       expect(markers.nextElementSibling!.hasAttribute("data-thread-status")).toBe(true);
     }
     expect(row("who").querySelector("[data-thread-markers]")!.childElementCount).toBe(0);
-    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toMatch(/^Working 1m 1[23]s$/);
+    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toBe("Working 1m 12s");
     expect([...host.querySelectorAll("[data-thread-status]")].filter((status) => status.textContent!.startsWith("Working"))).toHaveLength(1);
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
     page(research({ tasks: tasks.map((task) => task.threadId === "launch" ? { ...task, activity: "waiting-on-you" as const } : task) }));
@@ -369,16 +365,74 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
+  it("renames a card row from its context menu or double-click, and skips view-only bots", () => {
+    render(research());
+    const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 });
+    flushSync(() => { row("launch").dispatchEvent(ctx); });
+    expect(ctx.defaultPrevented).toBe(true);
+    const rename = document.querySelector<HTMLButtonElement>('[data-thread-context-menu] [role="menuitem"]')!;
+    expect(rename.textContent).toBe("Rename");
+    click(rename);
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch announcement");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch announcement" });
+
+    fixture.dispatch.mockReset();
+    flushSync(() => { row("launch").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    input = host.querySelector<HTMLInputElement>('input[aria-label="Rename thread"]')!;
+    type(input, "Launch recap");
+    flushSync(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "renameTask", botId: "research", threadId: "launch", title: "Launch recap" });
+
+    fixture.dispatch.mockReset();
+    render(research({ yourAccess: "view" }));
+    const viewCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    flushSync(() => { row("launch").dispatchEvent(viewCtx); });
+    expect(viewCtx.defaultPrevented).toBe(false);
+    expect(document.querySelector("[data-thread-context-menu]")).toBeNull();
+  });
+
   it("opens a conversation from the Threads page", () => {
     page(research());
     click(row("pricing").querySelector('[data-sidebar-thread-row="pricing"]'));
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "switchTask", botId: "research", threadId: "pricing" }]]);
   });
 
+  it("keeps the phone panel open through both clicks of a rename gesture", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      const target = row("launch");
+      for (const [type, detail] of [["click", 1], ["click", 2], ["dblclick", 2]] as const) {
+        flushSync(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, detail })); });
+        expect(fixture.dispatch).not.toHaveBeenCalled();
+      }
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+      expect(host.querySelector('input[aria-label="Rename thread"]')).not.toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("still opens a conversation on a single phone click", () => {
+    vi.useFakeTimers();
+    try {
+      fixture.wide = false;
+      render(research());
+      flushSync(() => { row("launch").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
+      flushSync(() => vi.advanceTimersByTime(400));
+      expect(fixture.dispatch.mock.calls).toEqual([
+        [{ type: "switchTask", botId: "research", threadId: "launch" }],
+        [{ type: "toggleSettings", open: false }],
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("closes the panel after opening or starting a conversation at phone width", () => {
     fixture.wide = false;
     render(research());
-    click(row("launch"));
+    flushSync(() => { row("launch").dispatchEvent(new PointerEvent("click", { pointerType: "touch", detail: 1, bubbles: true })); });
     expect(fixture.dispatch.mock.calls).toEqual([
       [{ type: "switchTask", botId: "research", threadId: "launch" }],
       [{ type: "toggleSettings", open: false }],

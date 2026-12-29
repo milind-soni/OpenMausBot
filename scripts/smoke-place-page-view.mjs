@@ -178,7 +178,8 @@ async function checks() {
   }
   win.setContentSize(840, 620);
   const [cw, ch] = win.getContentSize();
-  await until(async () => JSON.stringify(await page.executeJavaScript("[innerWidth, innerHeight]")) === JSON.stringify([cw, ch]), `the page laid out at ${cw}x${ch}`);
+  page.setBackgroundThrottling(false);
+  await until(async () => JSON.stringify(await page.executeJavaScript("[innerWidth, innerHeight]")) === JSON.stringify([cw, ch]), `the page laid out at ${cw}x${ch}`, 20_000);
   step("the view follows the window's size (840x620 and larger)");
 
   // The guard holds on the view's page.

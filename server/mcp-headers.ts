@@ -1,4 +1,22 @@
-import { McpHttpError } from "./mcp-errors.ts";
+import { McpHttpError, parseSupportedVersions } from "./mcp-errors.ts";
+
+export const LEGACY_PROTOCOL_VERSION = "2025-11-25";
+export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo";
+const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
+export const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
+const PROTOCOL_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export function isProtocolVersion(value: unknown): value is string {
+  return typeof value === "string" && PROTOCOL_VERSION_PATTERN.test(value);
+}
+
+export function bestLegacyVersion(versions: readonly string[], exclude: ReadonlySet<string> = new Set()): string | undefined {
+  return versions
+    .filter((version) => isProtocolVersion(version) && version <= LEGACY_PROTOCOL_VERSION && !exclude.has(version))
+    .sort((a, b) => a < b ? 1 : a > b ? -1 : 0)[0];
+}
 
 export type HeaderPrimitive = "string" | "integer" | "boolean";
 
@@ -124,4 +142,111 @@ export interface RequestHeadersProfile {
   method?: string;
   name?: string;
   paramHeaders?: ReadonlyArray<readonly [string, string]>;
+}
+
+export function withModernParams(
+  params: unknown,
+  negotiatedVersion: string,
+  clientInfo: Record<string, unknown>,
+  clientCapabilities: Record<string, unknown>,
+): { params: Record<string, unknown>; version: string } {
+  const base = isRecord(params) ? { ...params } : {};
+  const meta = isRecord(base._meta) ? { ...base._meta } : {};
+  const requested = meta[PROTOCOL_VERSION_META];
+  const effective = isProtocolVersion(requested) ? requested : negotiatedVersion;
+  meta[PROTOCOL_VERSION_META] = effective;
+  if (!isRecord(meta[CLIENT_INFO_META])) meta[CLIENT_INFO_META] = clientInfo;
+  if (!isRecord(meta[CLIENT_CAPABILITIES_META])) meta[CLIENT_CAPABILITIES_META] = clientCapabilities;
+  base._meta = meta;
+  return { params: base, version: effective };
+}
+
+export function validateModernResult(value: unknown): unknown {
+  if (!isRecord(value)) throw new McpHttpError("protocol", "invalid MCP result");
+  if (value.resultType === undefined || value.resultType === "complete") return value;
+  if (value.resultType === "input_required") throw new McpHttpError("protocol", "MCP input required results are not supported");
+  throw new McpHttpError("protocol", "invalid MCP resultType");
+}
+
+export function buildModernInitializedResult(result: Record<string, unknown>): Record<string, unknown> {
+  const meta = isRecord(result._meta) ? result._meta : undefined;
+  const serverInfo = meta && isRecord(meta[SERVER_INFO_META])
+    ? meta[SERVER_INFO_META]
+    : isRecord(result.serverInfo) ? result.serverInfo : undefined;
+  const capabilities = isRecord(result.capabilities) ? result.capabilities : {};
+  return {
+    protocolVersion: MODERN_PROTOCOL_VERSION,
+    capabilities,
+    ...(serverInfo ? { serverInfo } : {}),
+    ...(typeof result.instructions === "string" ? { instructions: result.instructions } : {}),
+  };
+}
+
+export function discoveryFallbackFor(
+  error: unknown,
+  aborted: boolean,
+  closed: boolean,
+): { kind: "legacy"; version: string } | undefined {
+  if (aborted || closed || !(error instanceof McpHttpError)) return undefined;
+  if (error.kind === "status" && (error.status === 401 || error.status === 403)) return undefined;
+  if (error.rpcCode === -32020 || error.rpcCode === -32021) return undefined;
+  if (error.rpcCode === -32022) {
+    const legacy = bestLegacyVersion(parseSupportedVersions(error.supportedVersions));
+    return legacy ? { kind: "legacy", version: legacy } : undefined;
+  }
+  if (error.kind === "status" && error.status !== undefined && error.status >= 400 && error.status < 500) {
+    return { kind: "legacy", version: LEGACY_PROTOCOL_VERSION };
+  }
+  if (error.kind === "protocol") return { kind: "legacy", version: LEGACY_PROTOCOL_VERSION };
+  return undefined;
+}
+
+export function applyModernHeaders(headers: Headers, profile: RequestHeadersProfile): Headers {
+  headers.delete("mcp-session-id");
+  headers.set("mcp-protocol-version", profile.modernVersion);
+  headers.delete("mcp-method");
+  headers.delete("mcp-name");
+  if (profile.method !== undefined) {
+    headers.set("mcp-method", profile.method);
+    if (profile.name !== undefined) headers.set("mcp-name", profile.name);
+  }
+  const existing: string[] = [];
+  headers.forEach((_value, name) => {
+    if (name.toLowerCase().startsWith("mcp-param-")) existing.push(name);
+  });
+  for (const name of existing) headers.delete(name);
+  if (profile.method === "tools/call") {
+    for (const [name, value] of profile.paramHeaders ?? []) headers.set(name, value);
+  }
+  return headers;
+}
+
+export function filterModernToolsList(
+  result: unknown,
+  params: unknown,
+  toolHeaders: Map<string, ToolHeaderField[]>,
+): unknown {
+  if (!isRecord(result) || !Array.isArray(result.tools)) return result;
+  if (!(isRecord(params) && params.cursor !== undefined)) toolHeaders.clear();
+  let filtered = false;
+  const tools: unknown[] = [];
+  for (const tool of result.tools) {
+    if (!isRecord(tool)) {
+      tools.push(tool);
+      continue;
+    }
+    const name = typeof tool.name === "string" ? tool.name : undefined;
+    const parsed = parseToolHeaderSchema(tool.inputSchema);
+    if (!parsed.ok) {
+      filtered = true;
+      if (name !== undefined) toolHeaders.delete(name);
+      continue;
+    }
+    if (name !== undefined) {
+      if (parsed.fields.length) toolHeaders.set(name, parsed.fields);
+      else toolHeaders.delete(name);
+    }
+    tools.push(tool);
+  }
+  return filtered ? { ...result, tools } : result;
 }

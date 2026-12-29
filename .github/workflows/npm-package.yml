@@ -13,6 +13,7 @@ on:
       - server/tailscale.ts
       - server/pair-cli.ts
       - scripts/build-npm-package.mjs
+      - scripts/bundle-ascii.mjs
       - scripts/bundle-server.mjs
       - .github/workflows/npm-package.yml
 
@@ -93,7 +94,8 @@ jobs:
           name: npm-package
           path: release/npm/openmausbot-*.tgz
           if-no-files-found: error
-          retention-days: 1
+          # GitHub lets a run wait up to 30 days for its approval.
+          retention-days: 30
 
   publish-npm:
     name: publish to npm
@@ -101,10 +103,24 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The owner limits this environment to v* tags and approves each release run; npm's trusted publisher names it.
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
     steps:
+      # Only a commit that main contains is published. This runs after the approval, because a release commit reaches
+      # main after its tag. "behind" or "identical" means main contains it.
+      - name: Check the tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            behind|identical) echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main" ;;
+            *) echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main (compared with main: $status). Bring it onto main, then run this job again."; exit 1 ;;
+          esac
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -116,7 +132,9 @@ jobs:
       # OIDC token, so no registry token is stored
       # anywhere and no one-time password is asked for. One-time setup on
       # npmjs.com: package → Settings → Publishing access → GitHub Actions,
-      # owner milind-soni, repository OpenMausBot, workflow npm-package.yml.
+      # owner milind-soni, repository OpenMausBot, workflow npm-package.yml,
+      # environment npm-release (the environment is what keeps a copy of this
+      # workflow on a branch from publishing).
       # Needs npm ≥ 11.5 (Node 24 ships it).
       - name: Publish to npm
         run: |

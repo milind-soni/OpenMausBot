@@ -2,6 +2,7 @@ import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode.t
 import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar.ts";
 import type { CommandAllowlistResponse } from "../../shared/command-allowlist.ts";
 import type { WireBot } from "../../shared/wire.ts";
+import { MAX_READ_THREADS } from "../../shared/read-threads.ts";
 import { deleteAttachment, saveImage } from "../attachments.ts";
 import { MAX_ALWAYS_ALLOW, withAlwaysAllowKey } from "../always-allow.ts";
 import { avatarGenerationRequestSchema, avatarGenerationStateMatches, generateAvatarImage, snapshotAvatarGenerationState } from "../avatar-image.ts";
@@ -22,7 +23,7 @@ import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { sawThread } from "../thread-presence.ts";
 import { stillHeldUnread } from "../host/room-reads.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
-import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
+import { readThreadsNotifications, type NotificationListed } from "./notifications.ts";
 
 export interface BotSettingsRouteDeps {
   store: Store;
@@ -36,6 +37,8 @@ export interface BotSettingsRouteDeps {
   supportsApprovalMode: ReturnType<typeof createApprovalModeSupport>;
   directTurnBots: { get(threadId: string): BotRecord | undefined };
   broadcast(payload: Record<string, unknown>): void;
+  /** The bot changed, and of its conversations only these. */
+  botChanged(bot: BotRecord, threadIds: readonly string[]): void;
   notificationListed: NotificationListed;
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
@@ -54,9 +57,9 @@ export interface BotSettingsRouteDeps {
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
-  /** A Team Cloud: marks a bot's shared conversation read or unread for this person alone (host/room-reads.ts); false
-   * for a private chat, which keeps its one mark. */
-  personMarkThread?(auth: RequestAuth, threadId: string, unread: boolean): boolean;
+  /** A Team Cloud: reads this bot's shared conversations for this person alone (host/room-reads.ts); returns the private
+   * chats among them, which keep their one mark. */
+  personReadThreads?(auth: RequestAuth, threadIds: readonly string[]): readonly string[];
   /** A Team Cloud: whether this person's unread mark on a bot's shared conversation still holds; null for a private chat. */
   personHeldUnread?(auth: RequestAuth, threadId: string): boolean | null;
   /** A bot's model changed (host/no-terminal.ts). */
@@ -67,7 +70,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
   const {
     store, cfg, registry, commandAllowlist,
     commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS, cloudHome: CLOUD_HOME, cloudOwnerProfileFields: CLOUD_OWNER_PROFILE_FIELDS,
-    hostedModels, supportsApprovalMode, directTurnBots, broadcast, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
+    hostedModels, supportsApprovalMode, directTurnBots, broadcast, botChanged, notificationListed, wireBot, cloudOwnerSession, storedAvatarExists,
     requestedTaskBot, threadBusy, activeGroupTurnForBot, checkedModelSelection, engineSwitchNeedsAsk, readCursor,
     canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal,
   } = deps;
@@ -103,7 +106,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         return json(res, 404, { error: "no such bot" });
       }
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 201, { avatarUrl, bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/profile$/);
@@ -126,7 +129,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (beforeProfile) recordProfileChange(bot.id, "user", "api", beforeProfile, profileSnapshot(bot));
       const visible = wireBot(bot);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(bot, []);
       return json(res, 200, { bot: visible });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/model$/);
@@ -174,26 +177,33 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     m = path.match(/^\/api\/bots\/([\w-]+)\/read$/);
     if (m && method === "POST") {
       const body = await readBody(req);
-      requirePinnedClientThread(m[1], body?.threadId);
-      const current = requestedTaskBot(m[1], body?.threadId);
-      // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
-      if (body?.reason === "seen" && (deps.personHeldUnread?.(auth, current.threadId) ??
-        stillHeldUnread(store.activePath(current.threadId), store.taskByThread(current.id, current.threadId)?.heldUnread, store.messagesFor(current.threadId)))) {
-        return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
+      const botId = m[1], several: unknown = body?.threadIds;
+      const markRead = (threadIds: string[]): void => {
+        // "seen": the conversation is only on screen. A mark the person made with it open holds against that.
+        const reading = body?.reason !== "seen" ? threadIds : threadIds.filter((threadId) => !(deps.personHeldUnread?.(auth, threadId) ??
+          stillHeldUnread(store.branchEnd(threadId), store.taskByThread(botId, threadId)?.heldUnread)));
+        const cursors = new Map<string, ReturnType<typeof readCursor>>();
+        for (const threadId of reading) {
+          sawThread(threadId);
+          deps.threadRead?.(auth, threadId);
+        }
+        for (const threadId of deps.personReadThreads?.(auth, reading) ?? reading) {
+          const task = store.taskByThread(botId, threadId), cursor = readCursor(threadId);
+          const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
+          if (changed) cursors.set(threadId, cursor);
+        }
+        store.readThreads(botId, cursors);
+        readThreadsNotifications(reading, broadcast, notificationListed(auth));
+      };
+      if (several !== undefined) {
+        if (!Array.isArray(several) || !several.length || several.length > MAX_READ_THREADS) return json(res, 400, { error: `threadIds must be 1 to ${MAX_READ_THREADS} of the bot's conversations` });
+        const threadIds = [...new Set(several.map((threadId: unknown) => requestedTaskBot(botId, threadId).threadId))];
+        markRead(threadIds);
+        return json(res, 200, { bot: wireBot(store.bot(botId)!), read: threadIds.length });
       }
-      sawThread(current.threadId);
-      deps.threadRead?.(auth, current.threadId);
-      if (deps.personMarkThread?.(auth, current.threadId, false)) {
-        readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-        return json(res, 200, { bot: wireBot(store.bot(current.id)!) });
-      }
-      const task = store.taskByThread(current.id, current.threadId), cursor = readCursor(current.threadId);
-      const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
-      if (changed) store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
-      readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
-      const visible = wireBot(store.bot(current.id)!);
-      if (changed) broadcast({ kind: "bot", bot: visible });
-      return json(res, 200, { bot: visible });
+      requirePinnedClientThread(botId, body?.threadId);
+      markRead([requestedTaskBot(botId, body?.threadId).threadId]);
+      return json(res, 200, { bot: wireBot(store.bot(botId)!) });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/command-allowlist(?:\/([\w-]+))?$/);
     if (m && ["GET", "POST", "DELETE"].includes(method)) {
@@ -256,7 +266,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);
-      broadcast({ kind: "bot", bot: visible });
+      botChanged(updated, [bot.threadId]);
       return json(res, 200, { bot: visible });
     }
     return PASS;

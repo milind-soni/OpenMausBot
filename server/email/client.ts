@@ -349,8 +349,11 @@ export async function readMessage(account: EmailAccount, guard: EmailGuard, inpu
       const head = await client.fetchOne(String(input.uid), QUERY, { uid: true });
       if (!head) throw new EmailError("not-found", `No message with uid ${input.uid} in ${input.mailbox}.`);
       if ((head.size ?? 0) > MAX_MESSAGE_BYTES) throw new EmailError("too-big", `This message is ${Math.round((head.size ?? 0) / 1024 ** 2)} MB, too big to read here.`);
-      const full = await client.fetchOne(String(input.uid), { uid: true, source: true }, { uid: true });
+      // Security: ask for one byte past the ceiling, so a server that under-reports RFC822.SIZE cannot make the
+      // harness buffer the whole message; the extra byte tells a readable message from an oversized one.
+      const full = await client.fetchOne(String(input.uid), { uid: true, source: { start: 0, maxLength: MAX_MESSAGE_BYTES + 1 } }, { uid: true });
       if (!full || !full.source) throw new EmailError("not-found", `No message with uid ${input.uid} in ${input.mailbox}.`);
+      if (full.source.length > MAX_MESSAGE_BYTES) throw new EmailError("too-big", `This message is bigger than ${Math.round(MAX_MESSAGE_BYTES / 1024 ** 2)} MB, too big to read here.`);
       const { simpleParser } = await import("mailparser");
       const parsed = await simpleParser(full.source, { skipImageLinks: true, skipTextLinks: true });
       const text = (parsed.text ?? (typeof parsed.html === "string" ? parsed.html.replace(/<[^>]*>/gu, " ") : "")).trim();

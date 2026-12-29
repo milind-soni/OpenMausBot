@@ -9,6 +9,16 @@ export function claudeUserSkillsEnabled(cfg: AppConfig): boolean {
   return cfg.features?.claudeUserSkills === true;
 }
 
+/** Codex bots load ~/.codex/skills and ~/.agents/skills unless this is turned off. */
+export function codexUserSkillsEnabled(cfg: AppConfig): boolean {
+  return cfg.features?.codexUserSkills !== false;
+}
+
+/** The personal-skills switches as the config status reports them. */
+export function userSkillsStatus(cfg: AppConfig): { claudeUserSkills: boolean; codexUserSkills: boolean } {
+  return { claudeUserSkills: claudeUserSkillsEnabled(cfg), codexUserSkills: codexUserSkillsEnabled(cfg) };
+}
+
 /** A folder whose `.claude/skills` links to the person's own `~/.claude/skills`, for Claude Code's `--add-dir`: each skill
  * loads as it is on disk, scripts and references included, and edits arrive live. Null when there is nothing to link.
  * A skill the project in `cwd` ships under the same name stays the project's. */
@@ -127,6 +137,7 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
 export function settingsTurnFields(cfg: AppConfig, dataDir: string, restrictsMcp: boolean, home = homedir(), cwd?: string): {
   mcpFromUserConfig: boolean;
   userSkillsDir?: string;
+  codexUserSkills?: false;
   mcpCallTimeoutMs: number;
   toolErrorCorrectiveRounds: number;
 } {
@@ -135,6 +146,7 @@ export function settingsTurnFields(cfg: AppConfig, dataDir: string, restrictsMcp
   return {
     mcpFromUserConfig: claudeUserMcpEnabled(cfg) && !restrictsMcp,
     ...(userSkillsDir ? { userSkillsDir } : {}),
+    ...(codexUserSkillsEnabled(cfg) ? {} : { codexUserSkills: false as const }),
     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
     toolErrorCorrectiveRounds: correctiveRounds(cfg),
   };

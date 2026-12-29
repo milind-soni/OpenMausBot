@@ -10,6 +10,8 @@
 // audience key does.
 import { z } from "zod";
 
+import { isPrivateHost } from "./private-host.ts";
+
 export const ANNOUNCEMENTS_FILE = "announcements/announcements.json";
 export const ANNOUNCEMENTS_SCHEMA_FILE = "announcements/announcements.schema.json";
 export const ANNOUNCEMENTS_URL = `https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/${ANNOUNCEMENTS_FILE}`;
@@ -51,7 +53,7 @@ export type AnnouncementPeople = (typeof ANNOUNCEMENT_PEOPLE)[number];
 export const ANNOUNCEMENT_CONDITIONS = ["no_api_key", "one_bot_only", "no_routine"] as const;
 export type AnnouncementCondition = (typeof ANNOUNCEMENT_CONDITIONS)[number];
 /** The app's languages, as its language menu lists them (localeChoices). */
-export const ANNOUNCEMENT_LOCALES = ["en", "de", "es", "fr", "hi", "id", "ja", "pt-br", "zh", "zh-tw", "uk", "vi", "tr", "pl", "ru", "it", "ko", "th", "fa", "nl"] as const;
+export const ANNOUNCEMENT_LOCALES = ["en", "de", "es", "fr", "hi", "id", "ja", "pt-br", "zh", "zh-tw", "uk", "vi", "tr", "pl", "ru", "it", "ko", "th", "fa", "nl", "ar"] as const;
 export const AUDIENCE_KEYS = ["minVersion", "maxVersion", "platforms", "surfaces", "plans", "people", "languages", "when"] as const;
 
 // Control characters, and the ones that reorder or hide text (bidi overrides and isolates, zero-width joiners).
@@ -66,12 +68,21 @@ const IMAGE_PATH = /^[a-z0-9][a-z0-9._/-]*\.(?:png|jpe?g|webp)$/;
 /** Allows for a slow local clock, as the model manifest does. */
 const FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000;
 
-/** True for an https address with a host and nothing hidden in it: no user name or password, no spaces. */
+/** Names that only resolve inside a network (or not at all): a reason to refuse even when the address is not an IP. */
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home\.arpa|corp)\.?$/i;
+/** The unspecified IPv4 address, which the WHATWG parser also yields for `https://0/`: it can reach the
+ * local machine on some systems, so it is never a public site. */
+const UNSPECIFIED = "0.0.0.0";
+
+/** True for an https address with a host and nothing hidden in it: no user name or password, no spaces, and a
+ * public host — a card's button must not open this machine or a private network. */
 export function isHttpsUrl(value: string): boolean {
   if (value.length > LIMITS.url || /\s/.test(value) || LINE_FORBIDDEN.test(value)) return false;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && url.hostname.includes(".") && !url.hostname.endsWith(".");
+    const host = url.hostname;
+    return url.protocol === "https:" && !url.username && !url.password && host.includes(".") && !host.endsWith(".")
+      && host !== UNSPECIFIED && !isPrivateHost(host) && !LOCAL_NAME.test(host);
   } catch {
     return false;
   }
@@ -82,6 +93,20 @@ export function isAnnouncementImageUrl(value: string): boolean {
   const rest = value.slice(ANNOUNCEMENT_IMAGE_PREFIX.length);
   return IMAGE_PATH.test(rest) && !rest.split("/").some((part) => part === "" || part === "." || part === "..");
 }
+
+/**
+ * The published JSON Schema (announcements/announcements.schema.json) is what an editor validates against, so it has to
+ * carry the rules the app enforces. `z.toJSONSchema` drops a `.refine()`, so each rule that a string must satisfy also
+ * states its shape as a `pattern`: an editor then refuses a plain http link or a picture from outside the folder at the
+ * moment it is written, instead of the install silently skipping the card an hour later.
+ */
+/** An https address, and nothing else: no user name or password, no spaces. The scheme is matched in either case,
+ * because the URL parser the app reads it with lowercases the scheme and accepts `HTTPS://` the same way. */
+const HTTPS_URL_PATTERN = "^[Hh][Tt][Tt][Pp][Ss]://(?![^\\s/?#]*@)[^\\s]+$";
+/** A picture in this repository's own announcements folder, named with the file types a card may show. A path segment
+ * may not be empty, `.` or `..`, which is what the app refuses; a segment is a name and a folder separated by one
+ * slash. */
+const ANNOUNCEMENT_IMAGE_PATTERN = `^${ANNOUNCEMENT_IMAGE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9._/-]*/[.]{0,2}/)[a-z0-9][a-z0-9._/-]*\\.(?:png|jpe?g|webp)$`;
 
 type ObjectOf = typeof z.object;
 
@@ -105,7 +130,7 @@ function text(max: number, strict: boolean, body = false) {
 }
 export type AnnouncementText = string | Record<string, string>;
 
-const httpsUrl = z.string().max(LIMITS.url).refine(isHttpsUrl, "an https address");
+const httpsUrl = z.string().max(LIMITS.url).meta({ pattern: HTTPS_URL_PATTERN }).refine(isHttpsUrl, "an https address");
 
 /** Exactly one key, in every mode: anything else is an action this version cannot do. */
 export const actionSchema = z.union([
@@ -116,7 +141,7 @@ export type AnnouncementAction = z.infer<typeof actionSchema>;
 
 function imageSchema(objectOf: ObjectOf, strict: boolean) {
   return z.union([
-    objectOf({ url: z.string().max(LIMITS.url).refine(isAnnouncementImageUrl, `a .png, .jpg or .webp file under ${ANNOUNCEMENT_IMAGE_PREFIX}`), alt: text(LIMITS.alt, strict).optional() }),
+    objectOf({ url: z.string().max(LIMITS.url).meta({ pattern: ANNOUNCEMENT_IMAGE_PATTERN }).refine(isAnnouncementImageUrl, `a .png, .jpg or .webp file under ${ANNOUNCEMENT_IMAGE_PREFIX}`), alt: text(LIMITS.alt, strict).optional() }),
     objectOf({ mark: z.enum(ANNOUNCEMENT_MARKS) }),
   ]);
 }

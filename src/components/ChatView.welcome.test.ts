@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 // Simple mode on a desktop: a conversation nobody has written in opens on the welcome, around the chat's own message box.
+import { getDraftAttachments, restoreComposerDraft, setDraft } from "@/lib/drafts";
+import { t } from "@/lib/i18n";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -36,7 +38,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 async function draw(bot: Bot, more: Partial<AppState> = {}) {
   const state: AppState = {
     ...initialState, connected: true, selectedId: bot.id, bots: [bot],
-    instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: { agentsMcp: true } } as InstanceInfo],
+    instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" }, capabilities: { agentsMcp: true, images: true } } as InstanceInfo],
     ...more,
   };
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
@@ -46,6 +48,7 @@ async function draw(bot: Bot, more: Partial<AppState> = {}) {
 const welcome = () => document.querySelector<HTMLElement>("[data-chat-welcome]");
 const field = () => document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea');
 const starters = () => [...document.querySelectorAll<HTMLButtonElement>("[data-starter]")].map((button) => button.dataset.starter);
+const press = (id: string) => flushSync(() => document.querySelector<HTMLButtonElement>(`[data-starter="${id}"]`)!.click());
 const log = () => document.querySelector('[role="log"]')?.textContent ?? "";
 
 beforeAll(() => {
@@ -59,6 +62,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear();
+  setDraft(localStorage, "bot:pepper:pepper-thread", "");
   mode.advanced = false;
 });
 afterAll(() => {
@@ -69,8 +73,8 @@ afterAll(() => {
 describe("a new conversation's welcome", () => {
   it("stands in for the transcript of a conversation with no messages, around the message box", async () => {
     await draw(profile());
-    expect(welcome()?.querySelector("h2")?.textContent).toBe("I can help you do anything.");
-    expect(welcome()?.textContent).toContain("Just say what you need. Pepper sets itself up for the job.");
+    expect(welcome()?.querySelector("h2")?.textContent).toBe("What would you like to do?");
+    expect(welcome()?.textContent).toContain("Type a request or drop files here for Pepper. Review before you send.");
     expect(welcome()?.contains(field())).toBe(true);
     expect(field()?.placeholder).toBe("Ask Pepper anything");
     expect(log()).toBe("");
@@ -136,11 +140,11 @@ describe("a new conversation's welcome", () => {
 
   it("offers the computer card only to a bot with a computer to work on", async () => {
     await draw(profile());
-    expect(starters()).toEqual(["research", "computer", "catchUp", "automate"]);
+    expect(starters()).toEqual(["compare", "duplicates", "notes", "computer"]);
     await draw(profile({ computer: "off" }));
-    expect(starters()).toEqual(["research", "catchUp", "automate"]);
+    expect(starters()).toEqual(["compare", "duplicates", "notes"]);
     await draw(profile({ computer: "browser" }));
-    expect(starters()).toEqual(["research", "catchUp", "automate"]);
+    expect(starters()).toEqual(["compare", "duplicates", "notes"]);
     await draw(profile({ computer: "local" }));
     expect(starters()).toContain("computer");
   });
@@ -149,37 +153,86 @@ describe("a new conversation's welcome", () => {
     await draw(profile());
     posted.length = 0;
     dispatch.mockClear();
-    const press = (id: string) => flushSync(() => document.querySelector<HTMLButtonElement>(`[data-starter="${id}"]`)!.click());
-    press("research");
+    const files = vi.spyOn(welcome()!.querySelector<HTMLInputElement>('input[type="file"]')!, "click");
+    press("compare");
     await settle();
-    expect(field()?.value).toBe("Research ");
+    expect(field()?.value).toBe(t("chat.welcome.compareStart"));
+    expect(files).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(field());
-    press("automate");
+    press("duplicates");
+    expect(files).toHaveBeenCalledTimes(2);
+    expect(field()?.value).toBe(t("chat.welcome.duplicatesStart"));
+    press("notes");
     await settle();
-    expect(field()?.value).toBe("Every weekday morning, ");
+    expect(field()?.value).toBe(t("chat.welcome.notesStart") + "\n\n");
+    expect(files).toHaveBeenCalledTimes(2);
+    files.mockRestore();
     expect(welcome()).not.toBeNull();
     expect(posted).toEqual([]);
     expect(dispatch.mock.calls.filter(([action]) => /send|message|queue|setup/i.test(String(action?.type)))).toEqual([]);
   });
 
+  it("keeps empty chats free of sample results and offers tasks for the selected specialist", async () => {
+    await draw(profile());
+    expect(welcome()?.querySelector("[data-goa-example]")).toBeNull();
+    expect(welcome()?.textContent).toContain("Find the cheapest hotel");
+    expect(welcome()?.textContent).toContain("Sort my Downloads folder");
+    await draw(profile({ name: "Sunny", title: "Routine planner", description: "Routine planner" }));
+    expect(starters()).toEqual(["life0", "life1", "life2", "life3"]);
+    expect(welcome()?.textContent).not.toMatch(/Goa|Casa Azul|hotel|billing/);
+    press("life0");
+    expect(field()?.value).toContain("30-minute morning");
+    press("life1");
+    expect(field()?.value).toContain("90-minute focus blocks");
+    expect(field()?.value).not.toContain("30-minute morning");
+    await draw(profile({ name: "Cleo", title: "Checklist maker", description: "Checklist maker" }));
+    expect(starters()).toEqual(["life2", "life3", "life0", "life1"]);
+    expect(posted).toEqual([]);
+  });
+
+  it("brings only the request to an existing draft, keeping files and notes, without choosing files again", async () => {
+    const bot = profile({ threadId: "with-files" });
+    const id = "bot:pepper:with-files";
+    const attachments = [{ kind: "image" as const, name: "stay.png", path: "stay.png", mime: "image/png", size: 50, id: "shot" }];
+    restoreComposerDraft(id, { text: "Six people in June", attachments });
+    await draw(bot);
+    posted.length = 0;
+    const files = vi.spyOn(welcome()!.querySelector<HTMLInputElement>('input[type="file"]')!, "click");
+    press("compare");
+    expect(field()?.value).toBe(t("chat.welcome.compareStart") + "\n\nSix people in June");
+    expect(getDraftAttachments(localStorage, id)).toEqual(attachments);
+    expect(files).not.toHaveBeenCalled();
+    expect(posted).toEqual([]);
+    files.mockRestore();
+  });
+
+  it("offers pasted prices to a text-only AI", async () => {
+    await draw(profile(), { instances: [{ instanceId: "test", capabilities: { images: false } } as InstanceInfo] });
+    expect(welcome()?.textContent).toContain("Compare hotel quotes");
+    const files = vi.spyOn(welcome()!.querySelector<HTMLInputElement>('input[type="file"]')!, "click");
+    press("compare");
+    expect(files).not.toHaveBeenCalled();
+    files.mockRestore();
+  });
+
   it("is the same message box, with its draft and focus, once the conversation has a message and back", async () => {
     await draw(profile());
-    flushSync(() => document.querySelector<HTMLButtonElement>('[data-starter="catchUp"]')!.click());
+    press("notes");
     await settle();
     const box = field()!, shell = box.closest('[data-tour="composer"]')!;
-    expect(box.value).toBe("Catch me up on ");
+    expect(box.value).toBe(t("chat.welcome.notesStart") + "\n\n");
 
     await draw(profile({ messages: [greeting, asked], activeLeafId: "u1" }));
     expect(welcome()).toBeNull();
     expect(field()).toBe(box);
     expect(box.closest('[data-tour="composer"]')).toBe(shell);
-    expect(box.value).toBe("Catch me up on ");
+    expect(box.value).toBe(t("chat.welcome.notesStart") + "\n\n");
     expect(document.activeElement).toBe(box);
 
     await draw(profile());
     expect(welcome()?.contains(box)).toBe(true);
     expect(field()).toBe(box);
-    expect(box.value).toBe("Catch me up on ");
+    expect(box.value).toBe(t("chat.welcome.notesStart") + "\n\n");
     expect(document.activeElement).toBe(box);
   });
 });

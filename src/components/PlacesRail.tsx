@@ -1,37 +1,25 @@
-// The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
-// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, Announcements and Help
-// (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
-// the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
-// glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
-// row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
-// first); a server saved by hand is renamed there too (on this computer only); for the rest, its colour, changed
-// here for every place whatever its server runs, Remove from list for a Cloud of the person's own that ended or was
-// never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
-// main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
-// are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
-// Where main puts the window's own rail in the top bar of the page beside it, the same places are tabs there (PlaceTabs),
-// with ⋯ and ＋ at their end and no foot; menus and sheets open under the bar.
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server } from "lucide-react";
+import type { TabsRoom } from "../../electron/chrome-rail.mjs";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome } from "../../electron/place-look.mjs";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { imeComposing } from "@/lib/send-key";
 import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
-import { useAdvancedMode } from "@/lib/interface-mode";
-import { useBesideFramed, useRailTabs } from "@/lib/chrome-rail";
+import { useRailTabs } from "@/lib/chrome-rail";
 import { computerName, editLocal, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
-import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
-import { PlaceMark, TILE, tileRadius } from "./PlaceMark";
+import { PlaceMark } from "./PlaceMark";
+import { PlaceOpening } from "./PlaceOpening";
 import { PLACE_TAB_BUTTON, PlaceTabs } from "./PlaceTabs";
-import { RailFoot } from "./rail-foot-lazy";
 import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */
@@ -90,23 +78,6 @@ export function matchingPlaces(places: RailPlace[], query: string): RailPlace[] 
 /** A divider goes between two places of different groups; with one account no place has a group, so none does. */
 export const startsGroup = (places: RailPlace[], at: number): boolean => at > 0 && places[at]!.group !== places[at - 1]!.group;
 
-/** The tile's progress, drawn round its edge: a 2px line 1px off the tile, its corners in step with the tile's, on whole
- * pixels at any scale. The line starts at the top edge's middle and runs clockwise. */
-function ProgressRing({ value = 0, waiting = false }: { value?: number; waiting?: boolean }) {
-  const box = TILE + 6, inset = 1, side = box - 2 * inset, corner = tileRadius(TILE) + 2;
-  const around = 4 * (side - 2 * corner) + 2 * Math.PI * corner;
-  const shown = waiting ? 0.28 : Math.max(0.06, Math.min(1, value));
-  const edge = `M ${box / 2} ${inset} H ${box - inset - corner} A ${corner} ${corner} 0 0 1 ${box - inset} ${inset + corner} V ${box - inset - corner}`
-    + ` A ${corner} ${corner} 0 0 1 ${box - inset - corner} ${box - inset} H ${inset + corner} A ${corner} ${corner} 0 0 1 ${inset} ${box - inset - corner}`
-    + ` V ${inset + corner} A ${corner} ${corner} 0 0 1 ${inset + corner} ${inset} Z`;
-  return <svg aria-hidden="true" data-rail-ring={waiting ? "waiting" : Math.round(value * 100)} width={box} height={box} viewBox={`0 0 ${box} ${box}`}
-    className={cn("pointer-events-none absolute -left-[3px] -top-[3px]", waiting && "animate-pulse motion-reduce:animate-none")}>
-    <path d={edge} fill="none" stroke="var(--color-hairline)" strokeWidth={2} />
-    <path d={edge} fill="none" stroke="var(--color-accent)" strokeWidth={2} strokeLinecap="round" strokeDasharray={`${shown * around} ${around}`}
-      className="transition-[stroke-dasharray] duration-500 motion-reduce:transition-none" />
-  </svg>;
-}
-
 /** What kind of place a mark is, at its bottom-right corner: a cloud for a Cloud, a server for a server of the person's
  * own, a laptop for a workspace of this computer's own with a name of its own. The ring is the rail's own surface, so it
  * reads on any tile colour in either theme. */
@@ -143,25 +114,6 @@ export function topWithin(element: HTMLElement, rail: HTMLElement, along = false
 
 /** The rail's view's height in the window's points: its page takes this app's zoom back out on its root (electron/preload.cjs). */
 const viewPoints = () => window.innerHeight / (Number(document.documentElement.style.zoom) || 1);
-
-/** A place's tile: its mark, with a pill on the rail's edge for the place on screen (a short one on hover), and its dots,
- * badge and progress round it, all inside the rail. */
-function PlaceTile({ place, canPair, pending, onOpen, onMenu }: { place: RailPlace; canPair: boolean; pending: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void }) {
-  const label = placeLabel(place), acts = placeActs(place, canPair);
-  return <button type="button" aria-label={tileLabel(place)} title={label} aria-current={place.active ? "page" : undefined} aria-disabled={acts ? undefined : true} aria-busy={pending || undefined}
-    data-rail-place={place.id} data-rail-kind={place.kind} data-rail-pending={pending ? "" : undefined} onClick={() => { if (acts) onOpen(place); }} onContextMenu={menuOpener(place, onMenu)}
-    className={cn("group/tile relative shrink-0 rounded-[8px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-      !acts && cn("cursor-default", !place.offline && "opacity-75"))}>
-    <span aria-hidden="true" data-rail-pill={place.active ? "page" : acts ? "hover" : undefined}
-      className={cn("pointer-events-none absolute -left-1.5 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-ink transition-[height,opacity] duration-150 motion-reduce:transition-none",
-        place.active ? "h-4" : acts ? "h-2 opacity-0 group-hover/tile:opacity-100" : "hidden")} />
-    <PlaceMark place={place} />
-    {(place.progress !== undefined || place.settling !== undefined || place.restoring || pending) && <ProgressRing value={place.progress} waiting={place.waiting === true || place.settling !== undefined || place.restoring === true || pending} />}
-    {place.attention && <span aria-hidden="true" data-rail-dot className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-(--rail-surface) bg-danger" />}
-    {place.update && !place.attention && <span aria-hidden="true" data-rail-update className="absolute -right-1 -top-1 size-2.5 rounded-full border-2 border-(--rail-surface) bg-accent" />}
-    <KindBadge place={place} />
-  </button>;
-}
 
 /** Remove from list in a place's menu: asked first, in plain words; once main took it off the list, the menu closes and the
  * tile goes with main's next list. */
@@ -297,7 +249,10 @@ function RenameRow({ current, save: saveName, onSaved }: { current: string; save
   return <form data-rail-rename-form className="flex flex-col gap-1.5 px-1.5 pb-1" onSubmit={(event) => { event.preventDefault(); save(); }}>
     <input autoFocus value={name} maxLength={80} disabled={busy} aria-label={t("rail.rename")} aria-invalid={said ? true : undefined}
       onChange={(event) => { setName(event.target.value); setSaid(null); }}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(false); } }}
+      onKeyDown={(event) => {
+        if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(false); }
+      }}
       className="h-8 w-full rounded-md border border-hairline/60 bg-inset px-2 text-[13px] text-ink outline-none focus:border-accent/50" />
     {said && <p role="alert" className="text-[12px] text-danger">{t(said === "taken" ? "rail.localTaken" : "rail.localFailed")}</p>}
     <div className="flex gap-2">
@@ -369,16 +324,19 @@ function LocalMenu({ place, top, left, onClose }: { place: RailPlace; top: numbe
 }
 
 /** Every place, searchable: ⋯ once there are more than RAIL_SHOWN. */
-function MorePlaces({ places, canPair, below = false, onOpen, onMenu, onClose }: { places: RailPlace[]; canPair: boolean; below?: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void; onClose: () => void }) {
+function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: RailPlace[]; canPair: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const found = matchingPlaces(places, query);
   const search = t(places.some((place) => place.profile) ? "rail.searchAny" : "rail.search");
-  return <div role="dialog" aria-label={search} data-rail-more className={cn("absolute z-50 w-64", below ? "end-0 top-full mt-1" : "bottom-0 left-full ml-2", MENU_SHEET)}
+  return <div role="dialog" aria-label={search} data-rail-more className={cn("absolute z-50 w-64", "end-0 top-full mt-1", MENU_SHEET)}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <label className="flex h-8 items-center gap-2 rounded-md bg-ink/[0.05] px-2">
       <Search size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
       <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={search} aria-label={search}
-        onKeyDown={(event) => { if (event.key === "Enter" && found[0] && placeActs(found[0], canPair)) { onOpen(found[0]); onClose(); } }}
+        onKeyDown={(event) => {
+          if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+          if (event.key === "Enter" && found[0] && placeActs(found[0], canPair)) { onOpen(found[0]); onClose(); }
+        }}
         className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
     </label>
     <ul className="max-h-72 overflow-y-auto">
@@ -402,23 +360,19 @@ export const markingClicked = (places: RailPlace[], clicked: string | null): Rai
 
 type PlaceClick = { id: string; from: string | null; openNow: boolean };
 
-/** `chrome`: the window's own rail (ChromeRail), drawn whatever the window's width, whose sheets ask main for the whole
- * window while open. Without it, a rail drawn on a page from a list main gave that page: wide windows only. */
-export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
+export function PlacesRail() {
+  const strip = useRailTabs();
+  return strip ? <WorkspaceTabs strip={strip} /> : null;
+}
+
+function WorkspaceTabs({ strip }: { strip: TabsRoom }) {
   const state = usePlaces();
-  const calm = !useAdvancedMode();
   const { capabilities } = useDesktopCapabilities();
-  const besideFramed = useBesideFramed();
   const [more, setMore] = useState(false);
   const [adding, setAdding] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ place: RailPlace; top: number; left?: number } | null>(null);
-  const railTabs = useRailTabs(), strip = chrome ? railTabs : null;
-  // While a sheet is open the view covers the window: the tabs stay where they were, from the moment main widened it.
-  const [viewHeight, setViewHeight] = useState(viewPoints);
-  useEffect(() => { const measure = () => setViewHeight(viewPoints()); window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }, []);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
-  const [footMenu, setFootMenu] = useState(false);
   const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -442,12 +396,22 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     return () => window.removeEventListener("mousedown", away);
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
-  const veil = chrome && going?.settling === undefined ? going : null;
+  const veil = going?.settling === undefined ? going : null;
   // The place being opened: by this rail's own click while one is under way (none when it went back to the place on
   // screen), else by a switch main started elsewhere (the menu bar's Server list).
   const openingId = clicked ? going?.id ?? null : state.switching?.id ?? null;
-  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
-  useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
+  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || homeAsk !== null;
+  useLayoutEffect(() => {
+    if (!navRef.current) return;
+    const nav = navRef.current;
+    const align = () => { nav.style.left = viewPoints() > strip.height + 1 ? `${strip.x}px` : "0px"; };
+    align();
+    window.addEventListener("resize", align);
+    return () => window.removeEventListener("resize", align);
+  }, [strip, state.places.length]);
+  useLayoutEffect(() => {
+    void window.ogb?.rail?.expand?.(covering)?.catch(() => {});
+  }, [covering]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
   const open = (place: RailPlace) => {
@@ -463,18 +427,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     const done = () => { if (mine === clicks.current) click(null); };
     track("rail_place_opened", { kind: place.kind });
     void Promise.resolve(bridge?.open?.(place.id)).then((said) => {
+      if (mine !== clicks.current) return;
       done();
       if (!said) return;
       if (said.outcome === "sign-in") setAccounts({ adding: said.email ?? place.email ?? "", note: null });
       else { const note = switchNote(said); if (note) setAccounts({ adding: null, note }); }
     }, done);
   };
-  const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
-  // In a framed window the rail is part of the frame: the window's own rail runs the full height, its top in the frame's
-  // top bar (the traffic lights' place), so its places start under that bar. With the frame turned off, or beside a page
-  // that doesn't draw it (an older release), they start under the traffic lights on macOS.
-  const lights = capabilities.windowChrome === "mac-inset" ? "h-[52px]" : "h-3";
-  const above = !framed ? lights : !chrome ? "h-[9px]" : besideFramed ? "h-[37px]" : lights;
+  const draggable = capabilities.windowChrome !== "native";
   // SAFETY: Electron's -webkit-app-region is not in React's CSSProperties type; the renderer accepts it as an inline style.
   const drag = draggable ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined;
   const noDrag = draggable ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
@@ -485,13 +445,8 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;
-    if (strip) setMenu({ place, top: strip.height + 4, left: strip.x + (nav ? Math.max(0, topWithin(from, nav, true)) : 0) });
-    else setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
+    setMenu({ place, top: strip.height + 4, left: strip.x + (nav ? Math.max(0, topWithin(from, nav, true)) : 0) });
   };
-  // The window's own rail paints nothing behind it: the page beside paints its frame colour there, or its sidebar's while
-  // it draws no frame (electron/preload.cjs), so the rail and that page are one surface whatever look either wears.
-  const surface = chrome ? (besideFramed ? "[--rail-surface:var(--color-frame)]" : "[--rail-surface:var(--color-panel)]")
-    : framed ? "bg-frame [--rail-surface:var(--color-frame)]" : "bg-panel [--rail-surface:var(--color-panel)]";
   const sheets = <>
     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
     {menu && <div ref={menuRef} style={noDrag}>
@@ -503,59 +458,26 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
   </>;
-  const opening = veil && (veil.restoring ? t("rail.restoring") : state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name }));
+  const opening = veil && <PlaceOpening key={veil.id} place={veil} top={strip.height} style={noDrag} open={open}
+    waking={state.switching?.id === veil.id && state.switching.waking === true}
+    back={state.places.find(place => place.id === clicked?.from && place.opens && place.kind !== "account")} />;
   const moreLabel = t("rail.more", { count: state.places.length });
   const addPlace = () => { track("rail_add", { step: "opened" }); setAdding(true); };
-  if (strip) {
-    const spread = viewHeight > strip.height + 1;
-    return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, left: spread ? strip.x : 0 }}
-      className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
-      {places.length > 1 && <PlaceTabs places={shown} pending={openingId} label={t("rail.label")} width={strip.width} style={noDrag}
-        acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
-        onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
-        end={<div ref={moreRef} className="relative flex shrink-0 items-center gap-1">
-          {state.places.length > RAIL_SHOWN && <button type="button" aria-label={moreLabel} title={moreLabel} aria-haspopup="dialog" aria-expanded={more} data-rail-more-button
-            onClick={() => setMore(!more)} className={PLACE_TAB_BUTTON}><MoreHorizontal size={15} aria-hidden="true" /></button>}
-          {more && <MorePlaces places={places} canPair={canPair} below onOpen={open} onMenu={openMenu} onClose={() => setMore(false)} />}
-          {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={addPlace} className={PLACE_TAB_BUTTON}>
-            <Plus size={15} aria-hidden="true" />
-          </button>}
-        </div>} />}
-      {sheets}
-      {veil && <div role="status" data-rail-veil className="fixed bottom-0 z-40 flex flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary" style={{ top: strip.height, left: 0, right: 0 }}>
-        <PlaceMark place={veil} size={40} />
-        <span>{opening}</span>
-      </div>}
-    </nav>;
-  }
-  return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-look="rail" style={drag}
-    className={cn("relative w-9 shrink-0 flex-col items-center", chrome ? "flex h-full" : "hidden md:flex", surface,
-      !framed && cn("border-r", calm ? "border-r-[0.5px] border-edge" : "border-hairline/50"))}>
-    <div aria-hidden="true" className={cn(above, "shrink-0")} />
-    {/* As wide as the rail, so nothing round a tile is cut off at the sides: a list that scrolls clips its overflow. */}
-    <ul className="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto py-1" style={noDrag}>
-      {shown.map((place, at) => <li key={place.id} className="flex flex-col items-center gap-2">
-        {startsGroup(shown, at) && <span role="separator" data-rail-divider className="h-px w-4 bg-hairline" />}
-        <PlaceTile place={place} canPair={canPair} pending={place.id === openingId} onOpen={open} onMenu={openMenu} />
-      </li>)}
-    </ul>
-    <div className="relative mt-2 flex flex-col items-center gap-2 pb-3" style={noDrag} ref={moreRef}>
-      {state.places.length > RAIL_SHOWN && <button type="button" aria-label={moreLabel} title={moreLabel}
-        aria-haspopup="dialog" aria-expanded={more} data-rail-more-button onClick={() => setMore(!more)}
-        className="grid size-6 place-items-center rounded-[8px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.06]">
-        <MoreHorizontal size={13} aria-hidden="true" />
-      </button>}
-      {more && <MorePlaces places={places} canPair={canPair} onOpen={open} onMenu={openMenu} onClose={() => setMore(false)} />}
-      {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={addPlace}
-        className="grid size-6 place-items-center rounded-[8px] border border-dashed border-ink/25 text-ink-secondary hover:border-ink/40 hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
-        <Plus size={13} aria-hidden="true" />
-      </button>}
-    </div>
-    {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
+  return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width }}
+    className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
+    {opening && <div aria-hidden="true" className="pointer-events-none fixed left-[var(--rail-beside,0px)] right-0 top-0 -z-10 bg-frame" style={{ height: strip.height }} />}
+    {places.length > 1 && <PlaceTabs places={shown} pending={openingId} label={t("rail.label")} width={strip.width} style={noDrag}
+      acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
+      onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
+      end={<div ref={moreRef} className="relative flex shrink-0 items-center gap-1">
+        {state.places.length > RAIL_SHOWN && <button type="button" aria-label={moreLabel} title={moreLabel} aria-haspopup="dialog" aria-expanded={more} data-rail-more-button
+          onClick={() => setMore(!more)} className={PLACE_TAB_BUTTON}><MoreHorizontal size={15} aria-hidden="true" /></button>}
+        {more && <MorePlaces places={places} canPair={canPair} onOpen={open} onMenu={openMenu} onClose={() => setMore(false)} />}
+        {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={addPlace} className={PLACE_TAB_BUTTON}>
+          <Plus size={15} aria-hidden="true" />
+        </button>}
+      </div>} />}
     {sheets}
-    {veil && <div role="status" data-rail-veil style={drag} className="absolute inset-y-0 left-full z-40 flex w-[calc(100vw-2.25rem)] flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary">
-      <PlaceMark place={veil} size={40} />
-      <span>{opening}</span>
-    </div>}
+    {opening}
   </nav>;
 }

@@ -1,3 +1,7 @@
+import { channel } from "node:diagnostics_channel";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { neverSent, postForm, tokensFrom } from "./mcp-oauth-form.ts";
@@ -145,5 +149,55 @@ describe("tokensFrom and neverSent", () => {
     expect(neverSent({ cause: { code: "ECONNREFUSED" } })).toBe(true);
     expect(neverSent({ cause: { code: "ERR_OTHER" } })).toBe(false);
     expect(neverSent(null)).toBe(false);
+  });
+});
+
+describe("a token request that never left", () => {
+  const timedOut = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  const failure = (fetchImpl: typeof fetch) => postForm("https://auth.example/token", { grant_type: "refresh_token" }, undefined, fetchImpl)
+    .then(() => { throw new Error("expected the request to fail"); }, (error: unknown) => error);
+
+  it("counts a request whose headers were never written as never sent", async () => {
+    const error = await failure(async () => {
+      channel("undici:request:create").publish({ request: {} });
+      throw timedOut();
+    });
+    expect(neverSent(error)).toBe(true);
+  });
+
+  it("keeps a request whose headers were written as maybe sent", async () => {
+    const error = await failure(async () => {
+      const request = {};
+      channel("undici:request:create").publish({ request });
+      channel("undici:client:sendHeaders").publish({ request });
+      throw timedOut();
+    });
+    expect(neverSent(error)).toBe(false);
+  });
+
+  it("keeps a failure it saw no request for as maybe sent", async () => {
+    expect(neverSent(await failure(async () => { throw timedOut(); }))).toBe(false);
+  });
+
+  it("sees the headers Node's own fetch writes", async () => {
+    const server = createServer((request) => request.socket.destroy());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const created = new Set<unknown>();
+    const written = new Set<unknown>();
+    const onCreate = (message: unknown) => { created.add((message as { request: unknown }).request); };
+    const onWrite = (message: unknown) => { written.add((message as { request: unknown }).request); };
+    channel("undici:request:create").subscribe(onCreate);
+    channel("undici:client:sendHeaders").subscribe(onWrite);
+    try {
+      const { port } = server.address() as AddressInfo;
+      const error = await postForm(`http://127.0.0.1:${port}/token`, { grant_type: "refresh_token" }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect([...created].some((request) => written.has(request))).toBe(true);
+      expect(neverSent(error)).toBe(false);
+    } finally {
+      channel("undici:request:create").unsubscribe(onCreate);
+      channel("undici:client:sendHeaders").unsubscribe(onWrite);
+      server.close();
+    }
   });
 });

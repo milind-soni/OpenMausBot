@@ -7,6 +7,7 @@ import { cliCommand } from "../cli-invocation.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import { namedServer } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
+import { changed, onDay } from "./view.ts";
 
 type Rec = Record<string, any>;
 
@@ -110,5 +111,8 @@ export async function connectVerb(ctx: VerbContext): Promise<VerbOutcome> {
       `Connected to "${environment.label}" (${origin}, ${scope === "admin" ? "everything" : "chat and approvals"}${typeof session.expiresAt === "number" ? `, until ${new Date(session.expiresAt).toISOString().slice(0, 10)}` : ""}).`,
       `Script key saved to ${out}. Check it: ${cliCommand(`doctor --url ${origin} --token-file ${out}`)}`,
     ],
+    view: changed(`Connected to ${environment.label}`, [
+      `${scope === "admin" ? "Everything" : "Chat and approvals only"}${typeof session.expiresAt === "number" ? `, until ${onDay(session.expiresAt)}` : ""}. The key is in ${out}`,
+      `Check it with ${cliCommand(`doctor --url ${origin} --token-file ${out}`)}`]),
   };
 }

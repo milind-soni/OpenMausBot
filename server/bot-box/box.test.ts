@@ -12,6 +12,7 @@ import { DENIED_SYSCALLS, seccompBytes, seccompSupported } from "./seccomp.ts";
 import { engineInstallRoots, npmEnginesPrefix } from "../engine-roots.ts";
 import { spawnCli } from "../procs.ts";
 import { waitForExit } from "../procs.ts";
+import { withOwnEnvNames } from "../mcp-server-env.ts";
 
 const bridge = { socat: "/usr/bin/socat", bridgeScript: "/app/dist-server/bot-box/box-bridge.js", node: "/usr/local/bin/node" };
 
@@ -228,6 +229,9 @@ describe("BotBox", () => {
     expect(box.report().broker).toMatchObject({ on: true, tokens: 1, unbrokered: ["XAI_API_KEY"] });
     keyed.release();
     expect(box.report().broker.tokens).toBe(0);
+    // A tool server's own key is carried as it is, so the report names it.
+    const { env: carried } = withOwnEnvNames("woo", { command: "woo", args: [], env: { WOO_KEY: "ck", REGION: "eu" } });
+    expect(box.wrap({ command: "/usr/bin/codex", args: ["app-server"], env: { PATH: "/usr/bin", ...carried } })!.unbrokered).toEqual(["WOO_KEY"]);
     box.noteChecks({ passed: 20, total: 21, failed: ["egress-public-allowed"], at: 1 });
     expect(box.report().checks).toEqual({ passed: 20, total: 21, failed: ["egress-public-allowed"], at: 1 });
     expect(lines).toHaveLength(1);
@@ -270,6 +274,18 @@ describe("BotBox", () => {
     boxes.push(off);
     await off.start({ dataDir: temp(), home: temp(), port: 8799, denyEnv: new Set(), env: { OMB_IMAGE: "server", OMB_BOT_BOX: "0" }, log: () => {} });
     expect(off.sandboxStatus()).toEqual({ state: "off", reason: "switched-off", required: false, checks: null });
+  });
+
+  it("a server run without the image says in its log what no sandbox means, unless its owner switched it off", async () => {
+    const said = async (env: Record<string, string>) => {
+      const box = new BotBox(), lines: string[] = [];
+      boxes.push(box);
+      await box.start({ dataDir: temp(), home: temp(), port: 8799, denyEnv: new Set(), env, selfHosted: true, log: (line) => lines.push(line) });
+      expect(box.sandboxStatus()).toBeNull();
+      return lines;
+    };
+    expect(await said({})).toEqual(["bot box: off (not-cloud): bots run beside the server, able to read its settings and keys. On Linux with bubblewrap, OMB_BOT_BOX=required turns the sandbox on."]);
+    expect(await said({ OMB_BOT_BOX: "0" })).toEqual(["bot box: off (switched-off)"]);
   });
 
   it.skipIf(process.platform === "win32")("required and running: a self-check that fails a must-pass check, or gives no answer, refuses every spawn; a warning never does", async () => {

@@ -167,5 +167,3 @@ export function createConnectionHealth(options: { file: string; now?: () => numb
     flush,
   };
 }
-
-export type ConnectionHealth = ReturnType<typeof createConnectionHealth>;

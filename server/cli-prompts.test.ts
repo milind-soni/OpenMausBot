@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSetupIo, SetupCancelled } from "./cli-prompts.ts";
+import { Screen } from "./testing/screen.ts";
 
 function terminal(raw = false, display: { isTTY?: boolean; columns?: number; rows?: number } = {}) {
   const input = Object.assign(new PassThrough(), {
@@ -278,5 +279,105 @@ describe("Clack setup adapter", () => {
     fixture.input.write("yes\r");
     expect(await retried).toBe(true);
     expectClean(fixture);
+  });
+});
+
+describe("a setup from its first question to its last word", () => {
+  beforeEach(() => {
+    vi.stubEnv("TERM", "xterm-256color");
+    vi.stubEnv("NO_COLOR", undefined);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** What is on the screen, where Clack also reads its answers. */
+  function watched(columns: number, display: { isTTY?: boolean } = {}) {
+    const fixture = terminal(false, { columns, rows: 40, ...display });
+    const screen = new Screen(columns, 40);
+    fixture.output.on("data", (chunk) => screen.write(String(chunk).replace(/(?<!\r)\n/g, "\r\n")));
+    return { ...fixture, screen };
+  }
+
+  async function wholeSetup({ io, input, output }: ReturnType<typeof watched>) {
+    io.open("Welcome to MausBot");
+    const chosen = io.choose("Which AI should your bots use?", ["ChatGPT \u2014 sign in", "Claude \u2014 sign in"]);
+    input.write("\r");
+    await chosen;
+    expect(await io.working("Looking for ChatGPT\u2026", async () => "found")).toBe("found");
+    await io.outside(async () => { output.write("words of another program\n"); });
+    io.log("Signed in. The model itself is first used when you send a message.");
+    io.log("The model list could not be read.", "problem");
+    io.log("Nothing was saved or changed.");
+    io.close("Setup cancelled. Nothing in MausBot was changed. openmausbot starts it again.");
+  }
+
+  it("stands along one line down the screen", async () => {
+    const seen = watched(60);
+    await wholeSetup(seen);
+    expect(seen.screen.text()).toMatchInlineSnapshot(`
+      "
+      ┌  Welcome to MausBot
+      │
+      ◇  Which AI should your bots use?
+      │  ChatGPT — sign in
+
+      words of another program
+
+      │  Signed in. The model itself is first used when you send
+      │  a message.
+      │
+      ▲  The model list could not be read.
+      │  Nothing was saved or changed.
+      │
+      └  Setup cancelled. Nothing in MausBot was changed.
+         openmausbot starts it again."
+    `);
+  });
+
+  it("says the same without a frame where nothing is drawn", async () => {
+    const seen = watched(60, { isTTY: false });
+    seen.io.open("Welcome to MausBot");
+    await seen.io.working("Looking for ChatGPT\u2026", async () => {});
+    seen.io.log("The model list could not be read.", "problem");
+    seen.io.close("Setup cancelled.");
+    expect(seen.text()).toBe("\nWelcome to MausBot\n\nLooking for ChatGPT\u2026\nThe model list could not be read.\n\nSetup cancelled.\n");
+  });
+
+  it("breaks a long line between its words, in any window", async () => {
+    for (const columns of [30, 41, 60, 84]) {
+      const seen = watched(columns);
+      seen.io.open("MausBot setup");
+      seen.io.log("You sign in with your provider, whose limits apply. MausBot never sees your password.");
+      seen.io.close("Setup stopped. Your AI is saved; openmausbot goes on from here.");
+      const words = seen.screen.text().replace(/[\u2502\u250c\u2514\s]+/g, " ");
+      expect(words, `at ${columns}`).toContain("You sign in with your provider, whose limits apply. MausBot never sees your password.");
+      expect(words, `at ${columns}`).toContain("Setup stopped. Your AI is saved; openmausbot goes on from here.");
+      expect(seen.screen.wrapped, `at ${columns}`).toBe(0);
+    }
+  });
+
+  it.each(["choose", "confirm", "ask", "secret"] as const)("ends %s in one row of air and the last words when it is cancelled", async (kind) => {
+    for (const key of ["\u001b", "\u0003"]) {
+      const seen = watched(60);
+      seen.io.open("MausBot setup");
+      const pending = expect(kind === "choose" ? seen.io.choose("Which model?", ["First", "Second"]) : seen.io[kind]("Which model?")).rejects.toBeInstanceOf(SetupCancelled);
+      seen.input.write(key);
+      await pending;
+      seen.io.close("Setup cancelled.");
+      const rows = seen.screen.text().split("\n").map((row) => row.trimEnd());
+      expect(rows.slice(-2), `${JSON.stringify(key)}: ${rows.join(" / ")}`).toEqual(["\u2502", "\u2514  Setup cancelled."]);
+      expect(rows.at(-3), `${JSON.stringify(key)}: ${rows.join(" / ")}`).toMatch(/[^\s\u2502\u2514]/);
+    }
+  });
+
+  it.each([true, false])("stops waiting on Ctrl+C, and leaves nothing behind, with rich output=%s", async (rich) => {
+    const seen = watched(60, { isTTY: rich });
+    seen.io.open("MausBot setup");
+    const [before, listeners] = [seen.screen.text(), process.listeners("SIGINT")];
+    const pending = expect(seen.io.working("Reading the list of models\u2026", () => new Promise(() => {}))).rejects.toBeInstanceOf(SetupCancelled);
+    expect(seen.screen.text()).toContain("Reading the list of models\u2026");
+    process.listeners("SIGINT").find((listener) => !listeners.includes(listener))!("SIGINT");
+    await pending;
+    if (rich) expect(seen.screen.text()).toBe(before);
+    expect(process.listeners("SIGINT")).toEqual(listeners);
   });
 });

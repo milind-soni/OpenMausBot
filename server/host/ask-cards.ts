@@ -23,6 +23,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { settledWaitingChip } from "../waiting-on-person.ts";
 
 const OPEN_QUESTION = "needs-input-";
+const parkedRequest = (node: HandoffView) => `${OPEN_QUESTION}${node.id}-${node.executions}`;
 const DAY_MS = 24 * 60 * 60_000;
 const NEEDS_INPUT_LINE = /^needs input:/i;
 const hasAttachment = (text: string): boolean => text.includes("<attached-image") || text.includes("<attached-file");
@@ -111,13 +112,20 @@ export function createAskCards(deps: AskCardsDeps) {
   const now = deps.now ?? Date.now;
   const waitingOnPersonChips = new Map<string, { threadId: string; messageId: string; name: string; kind: string }>();
 
+  function questionLink(parent: { threadId: string; botId?: string }, child: string, requestId: string) {
+    if (!parent.botId || !store.bot(parent.botId)?.chiefOfStaff || store.groupByThread(parent.threadId)
+      || store.groupByThread(child) || deps.keptPrivate(child, parent.threadId)) return {};
+    return { questionRequestId: requestId };
+  }
+
   function showWaitingOnPersonChip(threadId: string, requestId: string, asker: BotRecord, kind: "approval" | "answer") {
     const delegator = delegatorOf(threadId);
     if (!delegator || delegator.threadId === threadId || deps.copiedInto(delegator.threadId, asker.id, threadId)) return;
     const chip = store.appendMessage(delegator.threadId, { role: "bot", kind: "activity",
       from: { botId: asker.id, name: asker.name, color: asker.color },
       tool: { name: `Waiting on your ${kind} in @${asker.name}`, nameCode: kind === "approval" ? "chat.notice.waitingApprovalElsewhere" : "chat.notice.waitingAnswerElsewhere", nameParams: { name: asker.name } },
-      threadRef: { botId: asker.id, threadId, title: store.taskByThread(asker.id, threadId)?.title ?? asker.name },
+      threadRef: { botId: asker.id, threadId, title: store.taskByThread(asker.id, threadId)?.title ?? asker.name,
+        ...(kind === "answer" ? questionLink(delegator, threadId, requestId) : {}) },
     });
     waitingOnPersonChips.set(`${threadId}:${requestId}`, { threadId: delegator.threadId, messageId: chip.id, name: asker.name, kind });
   }
@@ -184,7 +192,7 @@ export function createAskCards(deps: AskCardsDeps) {
   /** The card a parked question asks with, in place of its NEEDS INPUT line; `card` presets its state. False when it was
    * there already, unless it showed a requester deciding that left it unanswered: then it asks the person. */
   function questionCard(node: HandoffView, question: string, card: Partial<OptionCardData> = {}): boolean {
-    const requestId = `${OPEN_QUESTION}${node.id}-${node.executions}`;
+    const requestId = parkedRequest(node);
     const shown = store.messagesFor(node.threadId).find((message) => message.card?.requestId === requestId && !message.inbox);
     if (shown?.card && !card.answeredBy && shown.card.answeredBy?.kind === "bot" && shown.card.answeredText === undefined) {
       const { answered: _answered, answeredBy: _decider, ...open } = shown.card;
@@ -245,7 +253,8 @@ export function createAskCards(deps: AskCardsDeps) {
         from: { botId: bot.id, name: bot.name, color: bot.color },
         tool: { name: chip, ok: true, nameCode: "chat.notice.teammateNeedsInput", nameParams: { name: bot.name, question: withDefault(question).question.slice(0, 180) } },
         ...(node.groupId ? { comm: { groupId: node.groupId, threadId: node.threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } }
-          : { threadRef: { botId: bot.id, threadId: node.threadId, title } }),
+          : { threadRef: { botId: bot.id, threadId: node.threadId, title,
+            ...(asksWithCard ? questionLink(liveParent, node.threadId, parkedRequest(node)) : {}) } }),
       });
       if (group) store.patchGroup(group.id, { unread: true });
       else store.patchTask(liveParent.botId, liveParent.threadId, { unread: true });

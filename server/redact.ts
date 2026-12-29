@@ -5,7 +5,7 @@ const SECRET_EXACT_NAMES = new Set(["pwd", "passphrase", "credential", "credenti
 
 export function isSecretName(name: string): boolean {
   const lower = name.toLowerCase();
-  if (lower === "omb_gate_upstream" || lower === "omb_remote_mcp_server" || lower.startsWith("omb_remote_mcp_config_")) return true;
+  if (lower.startsWith("omb_gate_upstream") || lower === "omb_remote_mcp_server" || lower.startsWith("omb_remote_mcp_config_")) return true;
   if (SECRET_EXACT_NAMES.has(lower)) return true;
   if (SECRET_KEY_PARTS.some((part) => lower.includes(part))) return true;
   return /(^|[_.-])keys?$/.test(lower);
@@ -13,7 +13,7 @@ export function isSecretName(name: string): boolean {
 
 import { mask, redactSecretsInText } from "../shared/redact.ts";
 
-export { addHeldSecretScrubber, HELD_SECRET_MASK, mask, redactParams, redactSecretsInText, scrubHeldSecrets, setHeldSecretMates } from "../shared/redact.ts";
+export { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK, heldSecretSources, mask, redactParams, redactSecretsInText, scrubHeldCredentials, scrubHeldSecrets, scrubHeldWords, setHeldSecretMates } from "../shared/redact.ts";
 
 export function redactSecrets(input: unknown, depth = 0): unknown {
   if (typeof input === "string") return redactSecretsInText(input);

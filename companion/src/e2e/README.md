@@ -185,7 +185,7 @@ This uses the yamux wire format (`hashicorp/yamux` spec): a 12-byte header of `v
 | Per-stream receive window | 2 MiB. Send a WindowUpdate once at least 1 MiB has been consumed. Data beyond the window means GoAway(1), then close 4000 |
 | Concurrent streams per session | 64, counting un-ACKed opens. The 65th is answered with RST |
 | Half close | FIN on Data or WindowUpdate. A stream ends when both FINs are seen, or on RST |
-| Keepalive | Each side sends Ping {SYN, length = opaque u32} every 20 s. The peer answers Ping {ACK, same value}. No answer within 10 s closes the session (1001) |
+| Keepalive | Each side sends Ping {SYN, length = opaque u32} every 20 s, also while an earlier one has no answer yet. The peer answers Ping {ACK, same value} at once. An end closes the session (1001) when nothing at all has arrived for 10 s after its ping. A ping or its answer waits behind a file that is on its way, in a socket or in the relay: when more than 64 KiB has gone either way since the last answered ping, the end closes only when nothing has arrived for 40 s, in which the peer's own pings still come |
 | GoAway | StreamId 0, `length` = 0 normal, 1 protocol error, 2 internal error, 3 removed. 0 is sent before a planned close (quit, sleep, restart). 3 goes only from the computer to the phone, when the person removed this device, right before the 4001 close |
 | Session flow | No session-wide window. Backpressure comes from the WebSocket: a sender stops writing records while the socket's buffered amount is above 1 MiB |
 | Stream ID ceiling | At `streamId > 2^31 − 1` the phone opens a new session |
@@ -281,7 +281,7 @@ own the `sid`, and a `sid` is single-use with a 10 s life. The relay then splice
 | What | Value |
 |---|---|
 | Handshake deadline | 10 s, both ends |
-| yamux ping | Every 20 s; dead if no answer in 10 s |
+| yamux ping | Every 20 s; dead when nothing arrives for 10 s after it, or for 40 s behind a file (section 7) |
 | Relay WebSocket ping (to every socket it owns) | Every 20 s; dead if no pong in 10 s |
 | Phone direct attempt timeout / relay attempt timeout | 5 s / 10 s |
 | Host reconnect after loss | Immediate, then 1, 2, 4 … 60 s with ±20% jitter. The count resets only after a control socket has stayed connected 30 s, so a relay that accepts and then drops the socket at once is not redialled in a loop. After 4429, at least 30 s |

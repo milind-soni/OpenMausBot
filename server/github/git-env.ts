@@ -1,4 +1,4 @@
-// A bot's git settings for GitHub, carried in its environment only: never a file, never the person's ~/.gitconfig.
+// A bot's git settings for GitHub, carried in its environment, never in the person's ~/.gitconfig.
 // They go in GIT_CONFIG_PARAMETERS, the variable `git -c` itself hands to the gits it starts. GIT_CONFIG_COUNT with
 // GIT_CONFIG_KEY_<n> would not survive: Codex's shell drops every variable whose name holds KEY, and a count whose keys
 // are gone makes every git command fail. Each entry is written `'name=value'`, which every git since 2.0 reads.
@@ -44,10 +44,11 @@ export const GIT_CREDENTIAL_HEADER = "x-omb-git-credential";
 export const GIT_CREDENTIAL_PATH = "/api/github/git-credential";
 
 /** The credential helper of an unboxed bot (This computer): for github.com only, asked after the person's own helpers,
- * so their own working credentials still win; it asks this server for the token with the spawn's secret. curl comes with
- * macOS, Windows 10 and later, and Git for Windows' shell, so the helper names no path of this machine. */
-export function unboxedGitEnv(input: { port: number; secret: string; existing?: string }): Record<string, string> {
+ * so their own working credentials still win. It runs a private script, so the spawn's environment and git's config
+ * listing carry only the script's path, never the secret. */
+export function unboxedGitEnv(input: { port: number; secret: string; existing?: string; script: string }): Record<string, string> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(input.secret) || !Number.isInteger(input.port) || input.port < 1 || input.port > 65_535) throw new Error("Not a git credential helper.");
-  const helper = `!f() { test "$1" = get || exit 0; curl -fsS --noproxy 127.0.0.1 --max-time 30 -H "${GIT_CREDENTIAL_HEADER}: ${input.secret}" "http://127.0.0.1:${input.port}${GIT_CREDENTIAL_PATH}"; }; f`;
+  if (!input.script || /[\0\r\n]/.test(input.script)) throw new Error("Not a git credential helper.");
+  const helper = `!f() { . ${shellQuote(input.script)} "$@"; }; f`;
   return { GIT_CONFIG_PARAMETERS: gitConfigParameters([["credential.https://github.com.helper", helper]], input.existing) };
 }

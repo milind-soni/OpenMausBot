@@ -4,13 +4,14 @@ import { cronPresetText, cronText } from "@/lib/cron-text";
 import { clockOptions } from "@/lib/clock-time";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
+import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, runsByRoutine, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
 import type { WebhookAttempt, WebhookTrigger } from "@/lib/webhooks";
 import type { AppTrigger } from "@/lib/app-triggers";
 import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-automations";
 import { limitResetWhen } from "@/lib/limit-resets";
 import { routineLineText } from "@/lib/activity-text";
 import { partlyDone } from "@/lib/routine-display";
+import { plainPreviewText } from "@/lib/plain-preview";
 import type { OptionCardData } from "@/state/store";
 
 export type AutomationKind = "schedule" | "webhook" | "app";
@@ -22,6 +23,9 @@ export interface Automation {
   botId: string;
   instructions: string;
   enabled: boolean;
+  readOnly?: boolean;
+  /** The server would refuse this person a change or a delete. */
+  mayChange?: false;
   schedule?: RoutineSchedule;
   eventTypes?: string[];
   /** kind "app": what it watches, its problem and what it skipped. */
@@ -49,12 +53,14 @@ const newestFirst = (left: RoutineRun, right: RoutineRun) => runTime(right) - ru
 
 /** With `bots`, an automation whose bot no longer exists is left out: it can never run, so it is never shown. */
 export function automationsFrom(sources: { routines: readonly Routine[]; webhooks: readonly WebhookTrigger[]; appTriggers?: readonly AppTrigger[]; runs: readonly RoutineRun[]; bots?: readonly { id: string }[] }): Automation[] {
-  const runsOf = (id: string) => sources.runs.filter((run) => run.routineId === id).sort(newestFirst);
+  const count = sources.routines.length + sources.webhooks.length + (sources.appTriggers?.length ?? 0);
+  const groups = count > 1 ? runsByRoutine(sources.runs) : null;
+  const runsOf = (id: string) => (groups ? groups.get(id) ?? [] : sources.runs.filter((run) => run.routineId === id)).sort(newestFirst);
   const botIds = sources.bots && new Set(sources.bots.map((bot) => bot.id));
   return [
     ...sources.routines.map((routine): Automation => ({
       kind: "schedule", id: routine.id, name: routine.name, botId: routine.botId, instructions: routine.prompt, enabled: routine.enabled,
-      schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
+      ...(routine.readOnly ? { readOnly: true } : {}), ...(routine.mayChange === false ? { mayChange: false as const } : {}), schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
       ...(routine.checkedAt !== undefined ? { checkedAt: routine.checkedAt } : {}), ...(routine.checkTrouble ? { checkTrouble: routine.checkTrouble, ...(routine.checkTroubleCode ? { checkTroubleCode: routine.checkTroubleCode } : {}) } : {}),
       ...(routine.access === "read-and-draft" ? { readsAndDrafts: true } : {}), ...(routine.noStartStreak ? { noStartStreak: routine.noStartStreak } : {}),
       ...(routine.useLentComputer ? { useLentComputer: true as const } : {}),
@@ -141,11 +147,11 @@ const atClock = (time: string) => {
 };
 const dayName = (day: number, style: "long" | "short") => new Date(2026, 0, 4 + day).toLocaleDateString(locale(), { weekday: style });
 
-/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM". */
-export function plainWhen(schedule: RoutineSchedule): string {
+/** "Every weekday at 9 AM", "Every Monday at 5 PM", "Every 30 minutes", "On Monday, October 19 at 9 AM", or in the short style "On Mon, Oct 19 at 9 AM". */
+export function plainWhen(schedule: RoutineSchedule, style: "long" | "short" = "long"): string {
   if (schedule.type === "limit_reset") return limitResetWhen(schedule);
   if (schedule.type === "once") {
-    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric" }), time: clock(schedule.at, true) });
+    return t("automations.when.once", { date: new Date(schedule.at).toLocaleDateString(locale(), { weekday: style, month: style, day: "numeric" }), time: clock(schedule.at, true) });
   }
   if (schedule.type === "event") return t("routines.eventSchedule");
   if (schedule.type === "cron") {
@@ -193,10 +199,12 @@ const keepsCase = (word: string) => /\p{Lu}/u.test(word.slice(1));
 const TECHNICAL_TAIL = /\s+(?:in|from|of|inside)\s+(?:the\s+)?(?:(?:incoming|webhook|trigger|app)\s+)?(?:event(?:'s)?(?:\s+(?:data|payload|body))?|payload|webhook(?:\s+(?:data|body|payload|call))?|trigger(?:\s+(?:data|payload))?)$/i;
 
 export function doesPhrase(instructions: string, english = activeLocale().startsWith("en")): string {
-  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?\n]|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
+  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?]+(?=\s|$)|\n|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
   if (!clause) return t("automations.does.default");
   if (english) {
-    clause = clause.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you");
+    // Not inside an address: "my.example.com" stays as it is.
+    clause = clause.replace(/\S+/g, (word) => /[.:@][\p{L}\p{N}]|:\/\//u.test(word) ? word
+      : word.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you"));
     const [first = "", ...rest] = clause.split(/\s+/);
     clause = keepsCase(first) ? clause : /^[A-Za-z]+$/.test(first) && !NOT_A_VERB.has(first.toLowerCase())
       // "Summarize the inbox and post the top three" → "summarizes the inbox and posts the top three".
@@ -241,7 +249,7 @@ export type AutomationFix = "answer" | "sign-in" | "usage" | "edit" | "run" | "r
 export interface AutomationStatus {
   /** Done: a one-time automation whose time has passed. It has nothing left to turn on; Edit gives it a new time. */
   state: "working" | "paused" | "needs-you" | "done";
-  /** Done, but its last run failed or was missed: the word is "Didn't finish", never "Done". */
+  /** Done, but its last run failed, was missed or was stopped: the word is "Didn't finish", never "Done". */
   unfinished?: true;
   /** Needs you: one plain sentence, and the one button that fixes it. */
   reason?: string;
@@ -264,7 +272,7 @@ function ownerFix(run: RoutineRun): { reason: string; fix: AutomationFix } | nul
 }
 
 /** A bot's waiting run that waits only on work it handed to teammates: nothing is asked of the person. */
-const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
+export const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
 
 /** The run whose question the person should answer: the newest run, looking past runs that only wait on teammates. */
 export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | undefined {
@@ -279,7 +287,7 @@ export function automationStatus(automation: Pick<Automation, "enabled" | "runs"
   if (!automation.enabled) {
     if (!isDone(automation, now)) return { state: "paused" };
     const last = latestRun(automation);
-    return last && isProblem(last) ? { state: "done", unfinished: true } : { state: "done" };
+    return last && (isProblem(last) || last.status === "cancelled") ? { state: "done", unfinished: true } : { state: "done" };
   }
   const app = automation.appTrigger && appProblem(automation.appTrigger);
   if (app) return { state: "needs-you", ...app };
@@ -321,9 +329,12 @@ export function orderAutomations<T extends Automation>(automations: readonly T[]
     .map(({ automation }) => automation);
 }
 
+/** Its time has come and it has not started: it waits for its bot, and has no next time to tell. */
+export const isDue = (automation: Pick<Automation, "nextRunAt">, now = Date.now()): boolean => automation.nextRunAt != null && automation.nextRunAt <= now;
+
 /** Before an automation has ever run, what a person wants to know is when it first will: "First run Monday 9:00 AM". */
 export function firstRunLine(automation: Automation, now = Date.now()): string | null {
-  if (automation.nextRunAt == null || automation.appTrigger || automation.checkedAt !== undefined) return null;
+  if (automation.nextRunAt == null || isDue(automation, now) || automation.appTrigger || automation.checkedAt !== undefined) return null;
   if (automationStatus(automation, now).state !== "working" || automation.runs.some((run) => run.status !== "queued")) return null;
   return t("automations.firstRun", { when: nextWhen(automation.nextRunAt, now) });
 }
@@ -340,7 +351,7 @@ export function statusLine(automation: Automation, now = Date.now(), word = true
   else if (latest) parts.push(`${t("automations.lastRan", { when: lastWhen(runTime(latest), now) })}${partlyDone(latest) ? " !" : isProblem(latest) ? " ✗" : ""}`);
   else if (!automation.appTrigger) parts.push(t("automations.notRunYet"));
   if (automation.appTrigger) parts.push(...appStatusParts(automation.appTrigger, Boolean(latest)), ...[skippedToday(automation.appTrigger, now) ?? []].flat());
-  if (automation.nextRunAt != null) parts.push(t("automations.next", { when: nextWhen(automation.nextRunAt, now) }));
+  if (automation.nextRunAt != null && !isDue(automation, now)) parts.push(t("automations.next", { when: nextWhen(automation.nextRunAt, now) }));
   if (automation.script) parts.push(t("automations.script.tag"));
   if (automation.readsAndDrafts) parts.push(t("automations.readsAndDrafts"));
   else if (automation.enabled && automation.schedule?.type === "limit_reset") parts.push(t("automations.limit.timeUnknown"));
@@ -357,7 +368,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
       const reason = short(firstLine(run.error && routineLineText(run.errorCode, run.error, run.errorParams)));
       return { when, mark: "!", text: t("automations.run.partial", { reason }) };
     }
-    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(firstLine(run.output)) || t("automations.run.done") };
+    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(plainPreviewText(firstLine(run.output)) || plainPreviewText(run.output ?? "")) || t("automations.run.done") };
   }
   if (run.status === "waiting") return waitsOnTeammates(run) ? { when, mark: "…", text: t("automations.run.waitingOnTeam") } : { when, mark: "!", text: t("automations.reason.answer") };
   if (run.status === "running" || run.status === "queued") return { when, mark: "…", text: t("automations.runningNow") };

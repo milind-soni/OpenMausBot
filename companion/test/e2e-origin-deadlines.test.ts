@@ -24,7 +24,7 @@ describe("encrypted streams without an explicit deadline", () => {
         await new Promise((resolve) => real(resolve, 10));
       }
       expect(scheduled).toContain(RELAY_STREAM_DEADLINES.requestMs);
-      expect(RELAY_STREAM_DEADLINES).toEqual({ headersMs: 30_000, requestMs: 300_000 });
+      expect(RELAY_STREAM_DEADLINES).toEqual({ headersMs: 30_000, requestMs: 300_000, requestBytes: 1_048_576 });
       origin.close();
     } finally {
       spy.mockRestore();

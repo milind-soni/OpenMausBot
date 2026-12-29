@@ -16,9 +16,10 @@ export const PAGE_SETTLE_MS = 30_000;
  *   clearTimer?: typeof clearTimeout,
  * }} deps `stop()`: ends what the last click had under way, before the new one runs. `kept()`: what the next launch would
  * open, read before a switch starts so going back to the place on screen can put it back. `pageSettled()`: settles once
- * the window's page has finished loading (undefined while it isn't loading).
+ * the destination is ready to show, or undefined when there is nothing to wait for.
  */
 export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = () => null, pageSettled = () => undefined, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let selection = null;
   let turn = 0, target = null, replacing = false, before = null;
   const tell = () => { try { changed(); } catch {} };
   async function settled() {
@@ -33,6 +34,12 @@ export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = 
     target: () => target,
     /** Moves with every click. Work that was under way when it moved was replaced. */
     turn: () => turn,
+    /** Work started on the current page expires on the next click, even if the same page stays open. */
+    selectionSignal() {
+      if (target) return null;
+      selection ??= new AbortController();
+      return selection.signal;
+    },
     /** The running click replaced one still under way, so going back to the place on screen has something to undo. */
     replacing: () => replacing,
     /** What the next launch would open from before the switch under way. */
@@ -49,6 +56,9 @@ export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = 
       replacing = target !== null;
       if (!target) before = kept();
       target = { id };
+      const previous = selection;
+      selection = null;
+      previous?.abort();
       try { stop(); } catch {}
       tell();
       try {
@@ -61,4 +71,9 @@ export function createPlaceSwitch({ changed = () => {}, stop = () => {}, kept = 
       }
     },
   };
+}
+
+/** A click on the place already recorded as active changes nothing only while the window shows that place. */
+export function samePlaceAlreadyShown({ sameId, asking, local, onThisComputer }) {
+  return sameId && !asking && (!local || onThisComputer);
 }

@@ -822,7 +822,7 @@ describe("a pasted Claude sign-in code", () => {
     expect(failed.body.auth.output).not.toContain("OAuth error: Invalid code");
     await send("GET", "/api/instances");
 
-    flushNativeLogs();
+    await flushNativeLogs();
     const files = [...filesUnder(root), ...filesUnder(DATA_DIR)];
     expect(files.some((file) => file.endsWith("sign-in-trace.json"))).toBe(true);
     const everything = [...answers, JSON.stringify(events), JSON.stringify(said), ...files.map((file) => readFileSync(file).toString("latin1"))].join("\n");
@@ -889,6 +889,21 @@ describe("a CLI path the bots' sandbox cannot see", () => {
 });
 
 describe("refresh-models for an official endpoint spelling", () => {
+  it.each([true, false])("reloads an unchanged catalog only for a missing instance (live=%s)", async (live) => {
+    let loaded = live;
+    const persistProviderInstance = vi.fn(async () => { loaded = true; });
+    const { call } = await serve({
+      cfg: { instances: { a: { driver: "claudeAgent", config: { endpointModels: officialModels(false) }, environment: { ANTHROPIC_BASE_URL: "https://api.anthropic.com/", ANTHROPIC_API_KEY: "fixture-secret" } } } } as unknown as AppConfig,
+      registry: {
+        get: () => loaded ? { instanceId: "a" } : undefined,
+        refreshModels: async () => loaded,
+      } as unknown as InstanceRouteDeps["registry"],
+      persistProviderInstance,
+    });
+    await call("POST", "/api/instances/a/refresh-models", {});
+    expect(persistProviderInstance).toHaveBeenCalledTimes(live ? 0 : 1);
+  });
+
   it.each([true, false])("restores the standard catalog over a stored list (Codex=%s)", async (codex) => {
     const persisted: any[] = [];
     const entry = codex

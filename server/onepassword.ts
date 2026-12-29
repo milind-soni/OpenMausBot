@@ -180,10 +180,6 @@ export function onePasswordItemKey(vaultId: string, itemId: string): string {
   return `${vaultId}:${itemId}`;
 }
 
-export function isOnePasswordLoginId(id: string): boolean {
-  return id.startsWith(ID_PREFIX);
-}
-
 function bySite(hosts: Iterable<string>): Map<string, string[]> {
   const sites = new Map<string, string[]>();
   for (const host of hosts) {

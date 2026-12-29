@@ -7,8 +7,10 @@ import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
+import { closeMessageDb } from "./message-db.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
+import { ThreadCache } from "./thread-cache.ts";
 
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 
@@ -123,8 +125,8 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     },
   };
   let manager: typeof routines | null = routines;
-  const create = () => createAutomationReports({
-    store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
+  const create = (from: Store = store) => createAutomationReports({
+    store: from, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
     notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
@@ -982,6 +984,123 @@ describe("automation reports", () => {
     expect(settledLine!.automation).not.toHaveProperty("needsYou");
     expect(waitingLine!.automation).toMatchObject({ copyOf: stillWaiting.id, needsYou: true });
     expect(f.notified).toEqual([]);
+  });
+
+  describe("at a start, before any conversation is loaded", () => {
+    const question = (requestId: string) => ({ title: "Question", subtitle: "Which account?", options: ["Work"], requestId, requestType: "question" as const });
+    const signIn = { url: "https://example.com", site: "example.com", place: "browser" } as const;
+    /** A question and a sign-in the run asked, both copied into the chat; `settle` answers them in the run's conversation. */
+    const asked = (f: ReturnType<typeof fixture>, run: RoutineRun) => {
+      const card = question(`ask-${run.id}`);
+      const option = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
+      const line = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn });
+      return () => {
+        f.store.patchMessage(run.threadId!, option.id, { card: { ...card, answered: "Work" } });
+        f.store.patchMessage(run.threadId!, line.id, { signIn: { ...signIn, done: true } });
+      };
+    };
+    /** A sign-in answered while the server was down, copied to a chat behind so many lines, or asked after so many cards. */
+    const answeredBehind = (f: ReturnType<typeof fixture>, { lines = 0, cards = 0 }) => {
+      const run = f.finished("Checked.", "Dashboard check", { status: "waiting" });
+      f.reports.flush(); // what this server checks at its own start is over before the rows below are written
+      for (let card = 0; card < cards; card++) f.store.appendMessage(run.threadId!, { role: "bot", kind: "secret", secret: { label: `Key ${card}`, provided: true } as Message["secret"] });
+      for (let line = 0; line < lines; line++) f.store.appendMessage(f.main, { role: "bot", kind: "text", text: `Line ${line}` });
+      const settle = asked(f, run);
+      f.offline();
+      settle();
+      f.online();
+    };
+    /** The server started again: the conversations it reads whole while the reports are first flushed. */
+    const start = (f: ReturnType<typeof fixture>) => {
+      const store = new Store(selection), { flush } = f.create(store), whole = vi.spyOn(ThreadCache.prototype, "load");
+      try {
+        flush();
+        return { flush, read: whole.mock.calls.map(([threadId]) => threadId), needsYou: (threadId: string) => store.messagesFor(threadId).filter((message) => message.automation?.needsYou).length };
+      } finally { whole.mockRestore(); }
+    };
+
+    it("reads no conversation when every copied card says what its original says", () => {
+      const f = fixture();
+      asked(f, f.finished("Checked.", "Inbox brief", { status: "waiting" }))();
+      asked(f, f.finished("Checked.", "Dashboard check", { status: "waiting" }));
+      expect(f.lines().map((line) => line.automation?.needsYou)).toEqual([undefined, undefined, true, true]);
+
+      const { read, needsYou } = start(f);
+
+      expect(read).toEqual([]);
+      expect(needsYou(f.main)).toBe(2);
+    });
+
+    it("puts right what was answered while the server was down, reading only the chat that needs it", () => {
+      const f = fixture();
+      const other = f.store.createTask(f.bot.id, "Other chat", false)!.threadId;
+      const first = f.finished("Checked.", "Inbox brief", { status: "waiting" });
+      const settleFirst = asked(f, first);
+      // A later run of an automation that goes on in the same conversation.
+      const second = f.finished(null, "Inbox brief", { status: "waiting", threadId: first.threadId });
+      f.store.patchTask(f.bot.id, first.threadId!, { routineRunId: second.id });
+      const settleSecond = asked(f, second);
+      asked(f, f.finished("Checked.", "Dashboard check", { status: "waiting", resultsThreadId: other }))();
+      // This one reports to the other chat by now: what it left in the first is no longer its to change.
+      const moved = f.finished("Checked.", "Stock check", { status: "waiting" });
+      const settleMoved = asked(f, moved);
+      f.runs.get(moved.id)!.resultsThreadId = other;
+      f.offline();
+      settleFirst();
+      settleSecond();
+      settleMoved();
+      f.online();
+      expect(f.lines().filter((line) => line.automation?.needsYou)).toHaveLength(6);
+
+      const { read, needsYou } = start(f);
+
+      expect(read).toEqual([f.main]);
+      expect(needsYou(f.main)).toBe(2);
+    });
+
+    it.each([
+      { what: "hundreds of lines said in the hour before a card", lines: 500 },
+      { what: "hundreds of cards asked before", cards: 300 },
+    ])("lets the server answer before it has read $what", async (behind) => {
+      const f = fixture();
+      answeredBehind(f, behind);
+
+      const { needsYou } = start(f);
+
+      expect(needsYou(f.main), "the copied sign-in line is not looked at yet").toBe(1);
+      await vi.waitFor(() => { expect(needsYou(f.main)).toBe(0); }, 10_000);
+    });
+
+    it("looks for the copied lines again after a backup closed the database in the middle, a few times at most", async () => {
+      const f = fixture();
+      answeredBehind(f, { lines: 500 });
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      const cutShort = () => said.mock.calls.filter(([line]) => String(line).includes("could not check every copied card")).length;
+      const backup = async (times: number) => {
+        closeMessageDb();
+        await vi.waitFor(() => { expect(cutShort()).toBe(times); }, 10_000);
+      };
+      try {
+        const first = start(f);
+        await backup(1);
+        first.flush();
+        first.flush();
+        await vi.waitFor(() => { expect(first.needsYou(f.main)).toBe(0); }, 10_000);
+        expect(cutShort()).toBe(1);
+
+        answeredBehind(f, { lines: 500 });
+        const second = start(f);
+        await backup(2);
+        second.flush();
+        await backup(3);
+        second.flush();
+        await backup(4);
+        second.flush();
+        for (let turn = 0; turn < 20; turn++) await new Promise((next) => setImmediate(next));
+        expect(cutShort()).toBe(4);
+        expect(second.needsYou(f.main)).toBe(1);
+      } finally { said.mockRestore(); }
+    });
   });
 
   it("reconciles only matching, already copied questions on startup", () => {
