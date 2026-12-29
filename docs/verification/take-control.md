@@ -7,6 +7,17 @@ pnpm exec vitest run src/components/ComputerPanel.takeover.test.ts src/component
 pnpm exec vitest run server/computer-take-control.e2e.test.ts server/boat-desktop-link.test.ts server/container-computer.test.ts server/vps-computer.test.ts server/routes/desktop-viewer.test.ts
 ```
 
+What happens to the bot's computer call under way, and to one waiting behind it,
+is checked against a stand-in for Cua Driver:
+
+```sh
+pnpm exec vitest run server/mcp-bridge.stop.test.ts server/mcp-call-turns.test.ts server/mcp-call-watch.test.ts server/vps-computer-rpc.test.ts
+```
+
+On a Local VM or a VPS, Stop, the end of the turn and **Take control** end the
+action under way. On "This computer" it runs to its end; only a waiting call is
+dropped.
+
 The panel checks mount the real `ComputerPanel` with its real control requests;
 only the live desktop itself is a stand-in. They prove:
 
@@ -55,6 +66,13 @@ the Local VM, create its VM from the panel and send it a message so it works.
    handed this computer back” and its next call goes through.
 4. Take control again and close the panel, then again and close the page: the
    bot's next call goes through within a second each time.
+5. Open a text editor in the VM. Point `FAKE_CLAUDE_TOOL_CALLS_FILE` in the fake
+   engine's `environment` at a file with one long typing call:
+   `[{"server":"computer","name":"type_text","input":{"text":"aaaa…","delay_ms":100,"delivery_mode":"foreground"}}]`
+   with 300 letters in `text`. Send the bot a message. While it types, press
+   **Take control**: within about a second no more letters come. Hand back, send
+   another message and press **Stop** while it types: the same, and nothing of it
+   goes on after the next message.
 
 Remove the bot's VM container afterwards. This does not drive the packaged
 Electron window or a provider-hosted cloud desktop.
