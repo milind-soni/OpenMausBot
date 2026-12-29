@@ -138,7 +138,7 @@ const silentWhy = (restarted: boolean) =>
   `the cloud computer is still not answering${restarted ? ", even after a restart" : ""}. ${LATER}`;
 const KEPT_WHY: Record<Exclude<SetAsideResult, "set-aside" | "deleted" | "deleting">, string> = {
   capped: `the cloud computer is still not answering after a restart, and this bot already got a new computer recently (at most once an hour and three times a day), so the old one was left as it is. ${LATER}`,
-  held: `the cloud computer is still not answering after a restart, and it could not be set aside by itself right now (someone is using it, or this installation already replaced a computer in the last hour), so it was left as it is. ${LATER}`,
+  held: `the cloud computer is still not answering after a restart, and it could not be set aside by itself right now (someone is using it, automatic replacement is off, or this installation already replaced a computer in the last hour), so it was left as it is. ${LATER}`,
   "no-room": `the cloud computer is still not answering after a restart, and the plan has no room for a new computer beside it, so MausBot kept it, stopped and with its files. ${LATER}`,
   "stop-refused": `the cloud computer is still not answering after a restart; MausBot asked to set it aside, but the provider would not stop it, so nothing else was changed. ${LATER}`,
   "still-running": `the cloud computer is still not answering after a restart; MausBot asked to set it aside, but the provider did not stop it in time, so nothing else was changed. ${LATER}`,
@@ -375,13 +375,14 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     return outcome;
   }
 
-  /** Sets the computer aside as `name` and makes the bot a new one, within the limits, which are written first. `dead`: the
-   * provider reports it broken; one that cannot even be stopped is deleted instead, as before. The caller checked the
-   * other guards, and nothing waits between this call and the record: what was checked last still holds, and two owners'
-   * replacements never pass one limit together. Never sends a DELETE for a computer that could be stopped. */
+  /** Sets the computer aside as `name` and makes the bot a new one, while automatic replacement is on and within the limits,
+   * which are written first. `dead`: the provider reports it broken; one that cannot even be stopped is deleted instead, as
+   * before. The caller checked the other guards, and nothing waits between this call and the record: what was checked last
+   * still holds, and two owners' replacements never pass one limit together. Never sends a DELETE for a computer that could
+   * be stopped. */
   async function setAside(owner: string, target: Dead, name: string, opts: { dead?: boolean; wake?: boolean; onReplacing?: () => void } = {}): Promise<SetAsideResult> {
     const cfg = deps.cfg();
-    if (records.unreadable()) { needsPerson(owner, target.boxId); return "held"; }
+    if (records.unreadable() || !autoReplace()) { needsPerson(owner, target.boxId); return "held"; }
     const limit = limited(owner, target.boxId);
     if (limit) return limit;
     const at = now(), until = at + DEAD_COMPUTER.setAsideKeepMs;
@@ -621,10 +622,10 @@ export function createBoatRecovery(deps: BoatRecoveryDeps) {
     if (!eligible(owner)) return kept("a team's shared computer is never set aside by itself");
     // A new computer on a person's own provider key would be made, and paid, on their own account: never by itself.
     if (boat.boatAccount(deps.cfg())?.included !== true) return kept("a computer on the person's own provider key is never replaced by itself for not waking");
-    if (!autoReplace()) return kept("automatic replacement is off");
     if (records.unreadable()) return kept("the record of earlier replacements could not be read");
     if (now() - noRoomAt < NO_ROOM_BACKOFF_MS) return kept("the plan had no room for a new computer in the last hours");
-    const refused = () => ctx.signal?.aborted ? "the run that asked for it was stopped"
+    const refused = () => !autoReplace() ? "automatic replacement is off"
+      : ctx.signal?.aborted ? "the run that asked for it was stopped"
       : personBusy(owner, boxId) || deps.usedByOther?.(owner, boxId, ctx.turn) === true || deps.turnRunning?.(owner, ctx.turn) === true ? "a person or a turn is using it"
       : wakeReplaceLimited(records.all(), owner, boxId, now());
     const early = refused();

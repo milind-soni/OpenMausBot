@@ -63,6 +63,7 @@ beforeAll(async () => {
       const body = raw ? JSON.parse(raw) : {};
       const method = req.method ?? "GET";
       requests.push({ method, path, ...(typeof body.command === "string" ? { command: body.command } : {}), ...(typeof body.name === "string" ? { name: body.name } : {}) });
+      meanwhile?.(method, path);
       const shown = (box: Box) => ({ ...box, ...(hydrated === undefined ? {} : { hydrated }) });
       if (path === "/boxes" && method === "GET") return send(res, 200, { ok: true, boxes: boxes.map(shown), pageInfo: { nextCursor: null } });
       if (path === "/boxes" && method === "POST") {
@@ -124,6 +125,8 @@ let told: Array<[string, string, Record<string, string>?]>;
 let logs: string[];
 let hooks: string[];
 let autoOn: boolean;
+/** Called with each request before it is answered. */
+let meanwhile: ((method: string, path: string) => void) | null;
 let inUseByOther: Set<string>;
 let personViewing: Set<string>;
 /** Another computer of this installation keeps answering commands while the test's clock moves. */
@@ -168,7 +171,7 @@ async function build() {
 beforeEach(async () => {
   boxes = []; requests = []; silentUntil = new Map(); newSilentMs = 0; hydrated = undefined; noRoom = false; resumeHangs = false; renameDelayMs = 0;
   at += 30 * 24 * 60 * 60_000;
-  told = []; logs = []; hooks = []; autoOn = true; inUseByOther = new Set(); personViewing = new Set();
+  told = []; logs = []; hooks = []; autoOn = true; meanwhile = null; inUseByOther = new Set(); personViewing = new Set();
   witness = false; probeTakesMs = 0; stalledLoop = false; sweepDeletes = false; wakeBudgetMs = 10_000;
   dir = mkdtempSync(join(tmpdir(), "omb-wake-"));
   replacementsFile = join(dir, "boat-replacements.json");
@@ -495,6 +498,20 @@ describe("a woken cloud computer that never answers", () => {
     expect(renames(box.id)).toHaveLength(0);
     expect(creates()).toHaveLength(0);
     expect(told).toEqual([]);
+  });
+
+  it("is not set aside when automatic replacement is switched off while it is looked at a last time", async () => {
+    witness = true; hydrated = true;
+    const { bot, box } = await asleep(Infinity);
+    // The provider's list, asked for after the restart, is what the last look waits for.
+    meanwhile = (method, path) => { if (method === "GET" && path === "/boxes" && stops(box.id).length) autoOn = false; };
+    const error = await failure(bot);
+    expect(error?.message).toContain("automatic replacement is off");
+    expect(claims.transientClaimFailure(error)).toBe(true);
+    expect(hooks).toEqual(["waking", "restarting"]);
+    expect(stops(box.id)).toHaveLength(1);
+    expect(renames(box.id)).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
   });
 });
 

@@ -987,6 +987,14 @@ describe("a cloud computer that never wakes", () => {
     expect(creates()).toHaveLength(0);
   });
 
+  it("is left as it is when automatic replacement is switched off while it is looked at", async () => {
+    const { botId, box } = await botWith("archived");
+    meanwhile = (_method, path) => { if (path === `/boxes/${box.id}`) autoOn = false; };
+    await expect(recovery.neverWakes(botId, box.id, { why: WHY })).resolves.toEqual({ kind: "kept", why: "automatic replacement is off" });
+    expect(stops()).toHaveLength(0);
+    expect(creates()).toHaveLength(0);
+  });
+
   it("is held for its bot while it is replaced, so nobody starts to drive it, and is left alone while someone else changes it", async () => {
     const { botId, box } = await botWith("archived");
     const atStop: { claims: string[]; underWay: Promise<void> | null } = { claims: [], underWay: null };
