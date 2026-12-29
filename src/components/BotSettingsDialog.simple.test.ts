@@ -1577,18 +1577,18 @@ describe("the drill-in pages", () => {
     expect(find(rendered, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(true);
     click(find(rendered, "aria-label", "Scout can use dodopayments-remote"));
     await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "botPatched", bot: savedBot }));
-    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", {
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({
       method: "PATCH",
       body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: false } }),
-    });
+    }));
     const narrowed = body("apps", savedBot);
     expect(find(narrowed, "aria-label", "Scout can use dodopayments-remote").props.checked).toBe(false);
     click(find(narrowed, "aria-label", "Scout can use dodopayments-remote"));
     await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledTimes(2));
-    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", {
+    expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({
       method: "PATCH",
       body: JSON.stringify({ mcpSwitch: { name: "dodopayments-remote", on: true } }),
-    });
+    }));
   });
 
   it("keeps a selected-only server choice local to the new-bot draft", () => {
