@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { GitHubSkillOrigin, SkippedSkillFile } from "../shared/skill-import.ts";
 import { readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import { githubToken, reportGithubAuthFailure } from "./github/token.ts";
-import { planSkillFolder, SKILL_FOLDER_LIMITS, type FolderEntry, type SkillFolderFile } from "./skill-folder.ts";
+import { planSkillFolder, SKILL_FOLDER_LIMITS, type SkillFolderFile } from "./skill-folder.ts";
+import { entriesBelow, readWholeListing, TREE, type TreeEntry, treeEntries, type WholeListing } from "./skill-listing.ts";
 import { filesInPack, gitBlobSha } from "./skill-pack.ts";
 
 const API = "https://api.github.com";
@@ -23,7 +24,8 @@ interface Shortcut {
   answerMs: number;
   ms: number;
 }
-const WHOLE_LISTING: Shortcut = { bytes: 4 * 1_048_576, answerMs: 5_000, ms: 10_000 };
+/** GitHub lists up to 100,000 entries at once. */
+const WHOLE_LISTING: Shortcut = { bytes: 32 * 1_048_576, answerMs: 5_000, ms: 10_000 };
 const PACK: Shortcut = { bytes: 32 * 1_048_576, answerMs: 5_000, ms: 15_000 };
 /** A pack holds the whole repository, so it pays only for enough files and not too much beside them. */
 const PACK_WORTH = { files: 24, repositoryBytes: 32 * 1_048_576, repositoryBytesPerFile: 64 * 1024 };
@@ -373,64 +375,30 @@ async function resolveCommit(owner: string, repo: string, ref: string, fetcher: 
   return sha;
 }
 
-type TreeEntry = FolderEntry & { sha: string };
-
 /** A repository read at one commit; `trees` holds the folder hashes its listings named. */
 interface Snapshot {
   owner: string;
   repo: string;
   commit: string;
   trees: Map<string, string>;
-  /** Every entry of the repository in GitHub's own order, once one request gave them all. */
-  whole?: TreeEntry[];
-  /** What each folder in `whole` holds, as a listing of it says. */
-  folders?: Map<string, ContentEntry[]>;
+  /** Every folder of the repository, once one request gave them all. */
+  whole?: WholeListing;
   /** Files that came in one pack, by repository path. */
   packed?: Map<string, Buffer>;
 }
 
 async function listDir(snapshot: Snapshot, path: string, fetcher: typeof fetch): Promise<ContentEntry[]> {
-  if (snapshot.folders) return snapshot.folders.get(path) ?? [];
+  if (snapshot.whole) return (snapshot.whole.folders.get(path) ?? []).map(asContentEntry);
   const url = `${API}/repos/${snapshot.owner}/${snapshot.repo}/contents/${encodePath(path)}?ref=${snapshot.commit}`;
   const entries = asEntries(CONTENT_LISTING.parse(await (await apiGet(url, fetcher)).json()));
   for (const entry of entries) if (entry.type === "dir" && entry.sha) snapshot.trees.set(entry.path, entry.sha);
   return entries;
 }
 
-const TREE = z.object({
-  truncated: z.boolean().optional(),
-  tree: z.array(z.object({ path: z.string(), mode: z.string(), type: z.string(), sha: z.string(), size: z.number().optional() })),
-});
-
-const treeEntries = (listing: z.infer<typeof TREE>): TreeEntry[] => listing.tree.map((entry) => ({
-  path: entry.path,
-  sha: entry.sha,
-  size: entry.size ?? 0,
-  kind: entry.type === "tree" ? "folder" : entry.type === "commit" ? "submodule" : entry.mode === "120000" ? "link" : "file",
-  executable: entry.mode === "100755",
-}));
-
 const treeUrl = (snapshot: Snapshot, sha: string) => `${API}/repos/${snapshot.owner}/${snapshot.repo}/git/trees/${sha}?recursive=1`;
 
 const LISTED_AS = { file: "file", folder: "dir", link: "symlink", submodule: "submodule" } as const satisfies Record<TreeEntry["kind"], string>;
-
-/** Reads the whole repository's listing in one request, so no folder is asked for on its own. A repository too big for that
- * is still listed folder by folder. */
-async function readWholeListing(snapshot: Snapshot, fetcher: ImportFetch): Promise<void> {
-  const listing = await fetcher.shortcut(treeUrl(snapshot, snapshot.commit), WHOLE_LISTING, { headers: API_HEADERS },
-    async (chunks) => TREE.parse(JSON.parse((await whole(chunks)).toString("utf8"))));
-  if (!listing || listing.truncated) return;
-  snapshot.whole = treeEntries(listing);
-  snapshot.folders = new Map();
-  for (const { path, sha, kind } of snapshot.whole) {
-    const cut = path.lastIndexOf("/"), folder = path.slice(0, Math.max(0, cut));
-    const entry: ContentEntry = { type: LISTED_AS[kind], name: path.slice(cut + 1), path, sha };
-    const beside = snapshot.folders.get(folder);
-    if (beside) beside.push(entry);
-    else snapshot.folders.set(folder, [entry]);
-    if (kind === "folder") snapshot.trees.set(path, sha);
-  }
-}
+const asContentEntry = ({ path, sha, kind }: TreeEntry): ContentEntry => ({ type: LISTED_AS[kind], name: path.slice(path.lastIndexOf("/") + 1), path, sha });
 
 // Pin download_urls and pasted raw URLs to https on the raw host, no port or credentials, so a tampered response cannot aim server fetches elsewhere.
 function assertPinnedRawUrl(url: string): void {
@@ -490,7 +458,10 @@ async function discoverSkillDirs(target: Target, snapshot: Snapshot, fetcher: Im
     return [target.path];
   }
   const dirs = root.filter((entry) => entry.type === "dir");
-  if (dirs.length) await readWholeListing(snapshot, fetcher);
+  if (dirs.length) {
+    // One request in place of one for each folder. A repository too big for it is still listed folder by folder.
+    snapshot.whole = await fetcher.shortcut(treeUrl(snapshot, snapshot.commit), WHOLE_LISTING, { headers: API_HEADERS }, readWholeListing) ?? undefined;
+  }
   const found: string[] = [];
   const preferred = ["skills", ".claude", ".agents"];
   const rank = (name: string) => (wanted && toSkillSlug(name) === wanted ? 0 : preferred.includes(name) ? 1 : 2);
@@ -533,10 +504,7 @@ async function discoverSkillDirs(target: Target, snapshot: Snapshot, fetcher: Im
 
 /** Every entry below `dir` at the snapshot's commit, in one request however deep the folder goes. */
 async function folderTree(snapshot: Snapshot, dir: string, fetcher: typeof fetch): Promise<TreeEntry[]> {
-  if (snapshot.whole) {
-    const below = dir ? `${dir}/` : "";
-    return snapshot.whole.flatMap((entry) => entry.path.startsWith(below) ? [{ ...entry, path: entry.path.slice(below.length) }] : []);
-  }
+  if (snapshot.whole) return entriesBelow(snapshot.whole, dir);
   if (dir && !snapshot.trees.has(dir)) await listDir(snapshot, dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "", fetcher);
   const sha = dir ? snapshot.trees.get(dir) : snapshot.commit;
   if (!sha) throw new GitHubApiError(`GitHub did not list the folder ${dir}`);
@@ -554,11 +522,11 @@ async function readPack(snapshot: Snapshot, dirs: string[], fetcher: ImportFetch
   for (const dir of dirs) {
     for (const entry of planSkillFolder(await folderTree(snapshot, dir, fetcher)).take) wanted.set(inRepository(dir, entry.path), entry);
   }
-  const repositoryBytes = snapshot.whole.reduce((sum, entry) => sum + entry.size, 0);
+  const { bytes: repositoryBytes, entries } = snapshot.whole;
   if (wanted.size < PACK_WORTH.files || repositoryBytes > Math.min(PACK_WORTH.repositoryBytes, wanted.size * PACK_WORTH.repositoryBytesPerFile)) return;
   const url = `https://${PACK_HOST}/${snapshot.owner}/${snapshot.repo}/tar.gz/${snapshot.commit}`;
   // A tar file adds a header and padding to each entry, and more for a long name.
-  const limits = { bytes: repositoryBytes + (snapshot.whole.length + 64) * 4_096, entries: snapshot.whole.length + 64 };
+  const limits = { bytes: repositoryBytes + (entries + 64) * 4_096, entries: entries + 64 };
   snapshot.packed = await fetcher.shortcut(url, PACK, { headers: { "user-agent": USER_AGENT }, redirect: "error" }, (chunks) => filesInPack(chunks, wanted, limits)) ?? undefined;
 }
 
