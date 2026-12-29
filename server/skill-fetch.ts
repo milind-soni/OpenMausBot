@@ -564,13 +564,15 @@ type WantedFiles = Map<string, { sha: string; size: number }>;
 /** Has the files of `dirs` come in before the skills are put together from them. The sign-in is never sent to either host. */
 async function readAhead(snapshot: Snapshot, dirs: string[], fetcher: ImportFetch): Promise<void> {
   const wanted: WantedFiles = new Map(), fitting: WantedFiles = new Map();
-  const room = fetcher.room();
+  const asked = { downloads: 0, bytes: 0 };
   let fits = true;
   for (const dir of dirs) {
     const { take } = planSkillFolder(await folderTree(snapshot, dir, fetcher));
-    room.downloads -= take.length;
-    room.bytes -= take.reduce((sum, entry) => sum + entry.size, 0);
-    fits &&= !skillFolderProblem(take) && room.downloads >= 0 && room.bytes >= 0;
+    asked.downloads += take.length;
+    asked.bytes += take.reduce((sum, entry) => sum + entry.size, 0);
+    // The listing just read has used some of the room as well.
+    const room = fetcher.room();
+    fits &&= !skillFolderProblem(take) && asked.downloads <= room.downloads && asked.bytes <= room.bytes;
     for (const entry of take) {
       wanted.set(inRepository(dir, entry.path), entry);
       if (fits) fitting.set(inRepository(dir, entry.path), entry);
