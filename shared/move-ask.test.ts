@@ -64,10 +64,10 @@ describe("the card", () => {
     expect(liveCardKind({ ...asking, dismissed: true })).toBeNull();
   });
 
-  it("says how it ended, with words for coming here", () => {
+  it("says how it ended: that the bot moved, never that it still lives there", () => {
     expect(moveAskOutcome({ state: "asking" })).toBeNull();
-    expect(moveAskOutcome({ state: "moved", place: cloud })).toBe("placeMove.line.done");
-    expect(moveAskOutcome({ state: "moved", place: here })).toBe("placeMove.line.doneBack");
+    expect(moveAskOutcome({ state: "moved", place: cloud })).toBe("moveAsk.moved");
+    expect(moveAskOutcome({ state: "moved", place: here })).toBe("moveAsk.moved");
     expect(moveAskOutcome({ state: "overtaken" })).toBe("moveAsk.overtaken");
   });
 });
