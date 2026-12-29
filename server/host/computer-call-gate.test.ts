@@ -42,8 +42,8 @@ it.each([5_000, 5_001, 8_000, 45_000, 45_001])("checks concurrent startup at %i 
   }
 });
 
-it.each([true, false])("says how often people took a computer only when asked: %s", async (countTakes) => {
-  const owner = { threadId: "t", generation: "g", botId: "b" };
+it.each([true, false])("says how often people took a computer, and for which turn it answers, only when asked: %s", async (countTakes) => {
+  const owner = { threadId: "t", generation: "g", botId: "b", turnStartedAt: 12 };
   const gate = createComputerCallGate({
     autoVmClaims: new Map(), turnComputerResources: new Map(),
     sharedVm: { snapshot: () => ({ held: false, helpReason: null }), takeSequence: () => 7 },
@@ -52,7 +52,7 @@ it.each([true, false])("says how often people took a computer only when asked: %
     COMPUTER_CALL_WAIT_MS: 45_000, COMPUTER_CALL_ACT_WITHIN_MS: 5_000,
     COMPUTER_CALL_POLL_MS: 250, COMPUTER_WAIT_MAX_MS: 60_000,
   } as unknown as Parameters<typeof createComputerCallGate>[0]);
-  expect(await gate(owner, undefined, undefined, undefined, countTakes)).toEqual({ held: false, helpOpen: false, ...(countTakes ? { takeSequence: 7 } : {}) });
+  expect(await gate(owner, undefined, undefined, undefined, countTakes)).toEqual({ held: false, helpOpen: false, ...(countTakes ? { takeSequence: 7, turn: 12 } : {}) });
 });
 
 it.each([
