@@ -13,7 +13,7 @@ import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
-import { PEER_NOTE_HEAD_CHARS, recallRows, SNIPPET_TOKENS } from "./message-db-recall.ts";
+import { PEER_NOTE_HEAD_CHARS, recallRows, memoryRows, type RecallRow } from "./message-db-recall.ts";
 import { ensureNotificationLog } from "./message-db-notification-schema.ts";
 import { ensureThreadPurges } from "./thread-purges.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageRow, messageWritten, UPDATE_MESSAGE, UPSERT_MESSAGE } from "./message-writes.ts";
@@ -43,6 +43,7 @@ let statements = new Map<string, StatementSync>();
 /** SQLite keeps writing to a database file deleted under it without an error, so the file is looked for again this often. */
 const FILE_RECHECK_MS = 1_000;
 let searchWorker: MessageSearchWorker | null = null;
+let recallWorker: MessageSearchWorker | null = null;
 let closingSearch: Promise<void> = Promise.resolve();
 
 function open(): DatabaseSync {
@@ -700,6 +701,15 @@ export function searchMessagesAsync(query: string, limit = 40, threadId?: string
   return searchWorker.search(query, limit, threadId);
 }
 
+export async function lookupRecall(query: string, threadIds: readonly string[], memoryIds: readonly string[], messageLimit: number, memoryLimit: number) {
+  const match = ftsQuery(query, "any");
+  if (!match || (!threadIds.length && !memoryIds.length)) return { messages: [], memory: [] };
+  db();
+  recallWorker ??= new MessageSearchWorker(DB_FILE());
+  const rows = await recallWorker.recall({ match, threadIds, memoryIds, messageLimit, memoryLimit });
+  return { messages: messageHits(rows.messages), memory: rows.memory.map(memoryHits) };
+}
+
 export interface RecallHit {
   threadId: string;
   messageId: string;
@@ -819,7 +829,11 @@ function rangeClause(range: RecallRange | undefined, column: string): { sql: str
 export function recallMessages(query: string, threadIds: readonly string[], limit = 12, range?: RecallRange, mode: SearchMode = "all"): RecallHit[] {
   const match = ftsQuery(query, mode);
   if (!match || !threadIds.length) return [];
-  return recallRows(match, threadIds, rangeClause(range, "at"), limit).map((row) => {
+  return messageHits(recallRows(prepared, match, threadIds, rangeClause(range, "at"), limit));
+}
+
+function messageHits(rows: RecallRow[]): RecallHit[] {
+  return rows.map((row) => {
     const peer = peerAuthor(row.peer_name, row.head);
     return {
       threadId: row.thread_id,
@@ -940,24 +954,18 @@ export interface MemoryHit {
 export function recallMemory(query: string, botId: string, limit = 12, mode: SearchMode = "all"): MemoryHit[] {
   const match = ftsQuery(query, mode);
   if (!match) return [];
-  const rows = prepared(
-      "SELECT f.path, f.mtime_ms, " +
-        `snippet(memory_fts, 0, '[', ']', '…', ${SNIPPET_TOKENS}) AS snippet ` +
-        "FROM memory_fts JOIN memory_files f ON f.rowid = memory_fts.rowid " +
-        "WHERE memory_fts MATCH ? AND f.bot_id = ? " +
-        (mode === "any" ? "AND f.path NOT IN ('MEMORY.md', 'memory/archive.md') AND f.path NOT LIKE 'memory/log/%' " : "") +
-        "ORDER BY bm25(memory_fts), f.mtime_ms DESC LIMIT ?",
-    )
-    // SAFETY: the SELECT names exactly these three columns; snippet() is never null
-    .all(match, botId, limit) as Array<{ path: string; mtime_ms: number; snippet: string }>;
+  return memoryHits(memoryRows(prepared, match, botId, limit, mode));
+}
+
+function memoryHits(rows: ReturnType<typeof memoryRows>): MemoryHit[] {
   return rows.map((row) => ({ file: row.path, at: row.mtime_ms, snippet: withoutSearchMarks(row.snippet).replace(/\s+/g, " ").trim() }));
 }
 
 /** Await before maintenance replaces the database or shutdown releases its lease. */
 export async function closeMessageSearch(): Promise<void> {
-  const worker = searchWorker;
-  searchWorker = null;
-  if (worker) closingSearch = Promise.all([closingSearch, worker.close()]).then(() => {});
+  const search = searchWorker, recall = recallWorker;
+  searchWorker = recallWorker = null;
+  if (search || recall) closingSearch = Promise.all([closingSearch, search?.close(), recall?.close()]).then(() => {});
   await closingSearch;
 }
 
