@@ -27,12 +27,13 @@ import { confirmLines, homeLine } from "./MoveToPlace";
 
 const bridge = () => (typeof window === "undefined" || window.ogb?.remoteClient?.active ? undefined : window.ogb?.placeMove);
 
-/** What moving there changes, as "Move to" says it before its own Move; read from both places by main. */
-function useFacts(id: string, from: string, to: MovePlace | null, bot: string): string[] {
+/** What moving there changes, as "Move to" says it before its own Move; read from both places by main. `code`: the lines say
+ * that the bot's project goes along, which Move then agrees to. `reading`: not known yet, so Move waits. */
+function useFacts(id: string, from: string, to: MovePlace | null, bot: string): { lines: string[]; code: boolean; reading: boolean } {
   const [known, setKnown] = useState<{ key: string; facts: PlaceMoveFacts | null } | null>(null);
   const toCloud = from === HERE && to?.kind === "my-cloud";
   const key = to && to.state === "ready" && !toCloud ? to.key : null;
-  const cloudLines = useMoveChangeLines(toCloud && to?.state === "ready" ? id : null);
+  const cloud = useMoveChangeLines(toCloud && to?.state === "ready" ? id : null);
   useEffect(() => {
     const page = bridge();
     if (!key || !page) return;
@@ -40,14 +41,14 @@ function useFacts(id: string, from: string, to: MovePlace | null, bot: string): 
     void page.facts(id, key).catch(() => null).then((facts) => { if (alive) setKnown({ key, facts }); });
     return () => { alive = false; };
   }, [id, key]);
-  if (toCloud) return cloudLines;
-  if (!to || !key || known?.key !== key) return [];
-  const facts = known.facts, names = { bot, place: placeName(to), from: facts?.from?.name ?? "" };
-  if (from === HERE) return confirmLines(facts, names, false, to.kind === "own-server" || to.kind === "home-computer" ? to.kind : undefined);
-  if (!facts?.from) return [];
-  if (to.key === HERE) return backLines(facts, names, false);
+  if (toCloud) return cloud;
+  if (!to || !key || known?.key !== key) return { lines: [], code: false, reading: Boolean(to && key && bridge()) };
+  const facts = known.facts, said = (lines: string[]) => ({ lines, code: facts?.code?.goes === true, reading: false }), names = { bot, place: placeName(to), from: facts?.from?.name ?? "" };
+  if (from === HERE) return said(confirmLines(facts, names, false, to.kind === "own-server" || to.kind === "home-computer" ? to.kind : undefined));
+  if (!facts?.from) return { lines: [], code: false, reading: false };
+  if (to.key === HERE) return said(backLines(facts, names, false));
   // The card's own line says to keep this computer awake.
-  return carriedLines(facts, names, to.key === MY_CLOUD, false, to.kind === "home-computer" ? to.kind : undefined).filter((line) => line !== t("placeMove.relay.carries"));
+  return said(carriedLines(facts, names, to.key === MY_CLOUD, false, to.kind === "home-computer" ? to.kind : undefined).filter((line) => line !== t("placeMove.relay.carries")));
 }
 
 /** Whether My Cloud reaches the bot's working folder on this computer now, so that closing it takes the folder away; null
@@ -100,12 +101,12 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
     if (!page?.ask || !place) return;
     setBusy(true);
     setError(null);
-    void page.ask({ id: card.requestId!, botId: at.id, bot: name }, place.key).then(refreshPlaceMoves, (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failed", { bot: name, place: placeName(place) })))
+    void page.ask({ id: card.requestId!, botId: at.id, bot: name, code: facts.code }, place.key).then(refreshPlaceMoves, (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failed", { bot: name, place: placeName(place) })))
       .finally(() => setBusy(false));
   };
   // Elsewhere there is nothing to choose: the app on the person's computer has the places.
   const only = !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
-  const lines = only ? [only] : [...facts, ...(offer ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : setup ? [t("homeScreen.setup")] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
+  const lines = only ? [only] : [...facts.lines, ...(offer ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : setup ? [t("homeScreen.setup")] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
   return (
     <div role="region" aria-label={t("approval.aria.pending")} data-ask-card="move" data-look="approval-card" data-shell="kicker" data-move-ask={place?.key ?? ""} className="px-4 pb-4 pt-3.5">
       <div className="flex min-w-0 items-start gap-2">
@@ -125,7 +126,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
         <button type="button" data-move-ask-action="deny" disabled={busy} onClick={deny} className={ASK_SECONDARY_BUTTON}>{t("computerAsk.action.notNow")}</button>
         {!only && known.on && places.length > 0 && (setup
           ? <button type="button" data-move-ask-action="setup" disabled={busy} onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })} className={ASK_DARK_PRIMARY}>{t(offer ? "cloudOffer.buy" : "pro.openCloudSettings")}</button>
-          : <button type="button" data-move-ask-action="move" disabled={busy || !place} aria-busy={busy || undefined} onClick={move} className={ASK_DARK_PRIMARY}>{t("cloudSend.botMove.confirm")}</button>)}
+          : <button type="button" data-move-ask-action="move" disabled={busy || !place || facts.reading} aria-busy={busy || undefined} onClick={move} className={ASK_DARK_PRIMARY}>{t("cloudSend.botMove.confirm")}</button>)}
       </div>
     </div>
   );
@@ -169,7 +170,7 @@ export function MoveAskRow({ message, name, threadId }: { message: Message; name
       <span dir="auto" data-move-ask-text="" className={cn("min-w-0 break-words", (going || ask.state === "moved") && "text-ink-secondary")}>{ask.state !== "declined" ? "" : ask.offer && !place ? `${t("cloudOffer.title")} · ` : `${moveAskTitle(name, place)} `}{line?.text ?? moveAskLine(ask, place, name, lives)}</span>
       {more}
       {error && <span role="alert" className="text-danger">{error}</span>}
-      {run?.state === "failed" && <button type="button" data-move-ask-retry="" className={link} onClick={() => then(run.to.key === MY_CLOUD && !run.from && !run.cancel ? window.ogb?.cloudSendPage?.botMoveRetry?.() : page?.retry())}>{t("cloudSend.strip.retry")}</button>}
+      {run?.state === "failed" && <button type="button" data-move-ask-retry="" className={link} onClick={() => then(run.to.key === MY_CLOUD && !run.from && !run.cancel ? window.ogb?.cloudSendPage?.botMoveRetry?.(run.bot.id) : page?.retry(run.bot.id))}>{t("cloudSend.strip.retry")}</button>}
       {ask.state === "waiting" && threadId && <button type="button" data-move-ask-cancel="" className={link}
         onClick={() => dispatch({ type: "decideRequest", threadId, requestId: card.requestId!, behavior: "deny", onError: setError })}>{t("placeMove.cancel")}</button>}
       {run?.cancel && ask.state === "moving" && <button type="button" data-move-ask-cancel="" className={link} onClick={() => then(page?.cancel(run.bot.id))}>{t("placeMove.cancel")}</button>}

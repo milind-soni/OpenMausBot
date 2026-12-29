@@ -160,6 +160,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.cloudHome === true && input.cloudTeam !== true && input.cloudBotMove === true ? { botMove: 1 as const } : {}),
       ...(input.botLink === true && input.cloudTeam !== true ? { botLink: 3 as const, ...(input.cloudHome === true ? { botLinkInvite: 1 as const } : !input.desktopManaged ? { botLinkDial: 1 as const } : {}), ...(!input.desktopManaged ? { botLinkCommands: 1 as const } : {}) } : {}),
       ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged ? { moveBack: 1 as const } : {}),
+      ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged || input.ownHome === true ? { botCode: 1 as const } : {}),
       ...(input.cloudHome === true && input.cloudTeam === true ? { cloudTeam: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),

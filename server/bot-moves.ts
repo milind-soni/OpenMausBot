@@ -305,13 +305,16 @@ export function createBotMoves(deps: BotMovesDeps) {
       return { ok: true };
     },
     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. A bot that was coming
-     * back is the line of where it lives again, nothing of it switched on: it is live there. `elsewhere`: another
-     * computer asks, which holds a computer's bot only with a hold that lapses; one this computer's own app holds is left. */
-    async release(botId: string, { elsewhere = false }: { elsewhere?: boolean } = {}): Promise<{ released: true } | { refused: string }> {
+     * back is the line of where it lives again, nothing of it switched on: it is live there. `own`: the hold the one who
+     * asks took, by the place it named and whether the bot was coming back; any other hold, or line, is left as it is.
+     * `elsewhere`: another computer asks, which holds a computer's bot only with a hold that lapses; one this computer's
+     * own app holds is left. */
+    async release(botId: string, own: { team: string; back: boolean } | null = null, { elsewhere = false }: { elsewhere?: boolean } = {}): Promise<{ released: true } | { refused: string }> {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
       if (elsewhere && selfKind === "computer" && held.state === "moving" && !held.back && held.lapseAt === undefined) return { released: true };
+      if (own && (held.team.id !== own.team || (held.back === true) !== own.back)) return { released: true };
       if (held.state === "moved") return { refused: botMoveRefusal(bot)! };
       if (held.back) {
         // What it had here before stays known, so a later try still tells what is new here.

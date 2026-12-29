@@ -376,7 +376,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     // Its own app is moving the bot to My Cloud: another computer neither shares that hold nor lets go of it.
     await home.moves.hold("scout", MY_CLOUD);
     expect(await home.moves.hold("scout", MY_CLOUD, { lapse: true })).toEqual({ refused: "Scout is moving to My Cloud. It's ready there in a moment." });
-    expect(await home.moves.release("scout", { elsewhere: true }), "nothing of that computer's is held").toEqual({ released: true });
+    expect(await home.moves.release("scout", null, { elsewhere: true }), "nothing of that computer's is held").toEqual({ released: true });
     expect(home.moves.state("scout")).toMatchObject({ holding: true, movedTo: { state: "moving", team: MY_CLOUD } });
     await home.moves.release("scout");
     expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
@@ -388,7 +388,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
     expect(home.moves.moved("scout", MY_CLOUD), "the late switch is refused").toHaveProperty("refused");
     await home.moves.hold("scout", MY_CLOUD, { lapse: true });
-    expect(await home.moves.release("scout", { elsewhere: true })).toEqual({ released: true });
+    expect(await home.moves.release("scout", null, { elsewhere: true })).toEqual({ released: true });
     expect(live(scoutOf(home.bots)), "a cancelled move lets it go on").toBe(true);
   });
 
@@ -492,7 +492,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         else if (roll < 0.87) { onCloud = cloud.again(); onLaptop = laptop.again(); check("a crash"); }
         else if (!["switch1", "switch2"].includes(journal.phase)) {
           // A try that stops before the switch lets go of both holds and begins again.
-          await sides().from.release("scout", { elsewhere: carried }); await sides().to.release("scout", { elsewhere: carried });
+          await sides().from.release("scout", null, { elsewhere: carried }); await sides().to.release("scout", null, { elsewhere: carried });
           journal.phase = "begin"; check("a stopped try");
         }
       }

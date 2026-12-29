@@ -42,7 +42,7 @@ function fixture(selfKind: "computer" | "server" | "cloud", { takesMove = true }
   const ask = async (method: string, path: string, body?: unknown, auth = OWNER) => {
     const sent: Array<{ status: number; body: any }> = [];
     const out = await handler({
-      req: { headers: {}, resume() {} } as unknown as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://localhost${path}`), path, method, auth,
+      req: { headers: {}, resume() {} } as unknown as IncomingMessage, res: {} as ServerResponse, url: new URL(`http://localhost${path}`), path: path.split("?")[0], method, auth,
       json: ((_res: ServerResponse, status: number, response: unknown) => { sent.push({ status, body: response }); }) as RouteContext["json"],
       readBody: (async () => body) as RouteContext["readBody"],
     } as RouteContext);
@@ -98,7 +98,14 @@ describe("a move with a server of the person's own asks with states of its own",
     expect(live(garage.scout())).toBe(true);
     expect((await garage.post("place-moving", LAPTOP, { lapse: true })).body).toMatchObject({ movedTo: { team: LAPTOP, state: "moving", lapseAt: expect.any(Number) } });
     expect((await garage.ask("GET", "/api/bot-moves/scout")).body).toMatchObject({ v: 1, holding: true });
-    expect((await garage.ask("DELETE", "/api/bot-moves/scout")).body).toEqual({ v: 1, released: true });
+    expect((await garage.ask("DELETE", `/api/bot-moves/scout?team=${LAPTOP.id}`)).status, "which of its holds").toBe(400);
+    expect((await garage.ask("DELETE", `/api/bot-moves/scout?team=${LAPTOP.id}&state=returning`)).body).toEqual({ v: 1, released: true });
+    expect((await garage.ask("DELETE", "/api/bot-moves/scout?team=my-cloud&state=moving")).body).toEqual({ v: 1, released: true });
+    expect(live(garage.scout()), "another move's hold stays").toBe(false);
+    expect((await garage.ask("DELETE", `/api/bot-moves/scout?team=${LAPTOP.id}&state=moving`)).body).toEqual({ v: 1, released: true });
+    expect(live(garage.scout())).toBe(true);
+    expect((await garage.post("place-moving", LAPTOP, { lapse: true })).status).toBe(200);
+    expect((await garage.ask("DELETE", "/api/bot-moves/scout"), await garage.ask("DELETE", "/api/bot-moves/scout")).body, "an app from before the two names").toEqual({ v: 1, released: true });
     expect(live(garage.scout())).toBe(true);
 
     const cloud = fixture("cloud", { takesMove: false });

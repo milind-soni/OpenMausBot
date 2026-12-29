@@ -103,6 +103,8 @@ export interface CloudSendFixture {
   /** With `ownPlaces`: waits until every server added is listed as ready. */
   placesKnown(): Promise<void>;
   beforePlaceJournalWrite: ((value: any) => void) | null;
+  /** The servers of the person's own main knows (own-places.mjs), which this window's sign-ins then reach; none unless set. */
+  ownPlaces: Parameters<typeof installOneHome>[0]["ownPlaces"] | null;
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
   /** The same for a request main sends the laptop's own server. */
@@ -498,7 +500,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   };
   const spies: CloudSendFixture["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
   const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], interceptLocal: null as CloudSendFixture["interceptLocal"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
-    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"], beforeAsksJournalWrite: null as CloudSendFixture["beforeAsksJournalWrite"] };
+    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"], beforeAsksJournalWrite: null as CloudSendFixture["beforeAsksJournalWrite"], ownPlaces: null as CloudSendFixture["ownPlaces"] };
   const servers: OwnServer[] = [];
   const chatRequests: CloudSendFixture["chatRequests"] = [];
   const sessions: CloudSendFixture["sessions"] = [];
@@ -530,7 +532,6 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       account: () => "person", switchedOn: () => true, focused: () => true, changed: () => {} });
   };
   const wire = () => installOneHome({
-    ...(ownPlaces ? { ownPlaces: () => own } : {}),
     asksJournal: {
       read: () => { try { return JSON.parse(readFileSync(join(root, "move-asks.json"), "utf8")); } catch { return null; } },
       write: (value: unknown) => { fixture.beforeAsksJournalWrite?.(value); writeFileSync(join(root, "move-asks.json.tmp"), JSON.stringify(value ?? null)); renameSync(join(root, "move-asks.json.tmp"), join(root, "move-asks.json")); },
@@ -541,6 +542,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     localRequest: async (route, init = {}) => remember(fixture.interceptLocal?.(route) ?? await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
     home: () => ({ origin: cloudBase, grant: async () => ({ origin: cloudBase, code: await mintCode("OpenMausBot app (Cloud)") }) }),
     cookieFetch: throughEdge(owner) as typeof fetch,
+    ownPlaces: () => fixture.ownPlaces?.() ?? (ownPlaces ? own : null),
     reconnect: async () => false,
     power: { asleep: () => false },
     file: () => join(root, "cloud-send.json"),
@@ -742,6 +744,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       for (let tries = 0; tries < 200 && ready() < servers.length; tries++) { own!.look(); await own!.settled(); await new Promise((resolve) => setTimeout(resolve, 100)); }
       if (ready() < servers.length) throw new Error(`places listed: ${JSON.stringify(own?.places())}`);
     },
+    get ownPlaces() { return fixture.ownPlaces; },
+    set ownPlaces(places) { fixture.ownPlaces = places; },
     get intercept() { return fixture.intercept; },
     set intercept(hook) { fixture.intercept = hook; },
     get interceptLocal() { return fixture.interceptLocal; },

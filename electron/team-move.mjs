@@ -31,6 +31,9 @@ function parseMove(value) {
   return value;
 }
 
+/** Names the hold a move took itself, for letting go of it: by the place it goes to, or comes back from. */
+export const ownHold = (team, state) => new URLSearchParams({ team, state }).toString();
+
 export const TEAM_MOVE_TEXT = Object.freeze({
   notInTeam: () => "You're not in that team.",
   notABot: () => "Choose one of your bots to move.",
@@ -103,9 +106,9 @@ export function createTeamMove(deps) {
     timer = timers.set(() => { timer = null; void kick(); }, Math.max(250, Math.min(6 * 60 * MINUTE, ms)));
   };
 
-  /** Lets the bot go on on My Cloud as it was; true once it does. */
+  /** Lets the bot go on on My Cloud as it was, from this move's own hold; true once it does. */
   async function thaw(io, move) {
-    const answer = await io.myCloud.call("DELETE", `/api/bot-moves/${move.bot.id}`).catch((error) => ({ ok: false, status: 0, body: { error: error?.message } }));
+    const answer = await io.myCloud.call("DELETE", `/api/bot-moves/${move.bot.id}?${ownHold(move.team.id, "moving")}`).catch((error) => ({ ok: false, status: 0, body: { error: error?.message } }));
     if (!answer.ok) { log(`team move: ${move.bot.name} is let go of later (${answer.body?.error ?? answer.status})`); return false; }
     return true;
   }

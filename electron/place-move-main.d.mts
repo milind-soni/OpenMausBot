@@ -28,6 +28,8 @@ export function moveFacts(input: { bot: { id: string; name: string; modelSelecti
   ai: { name: string; kind: string } | null;
   folder: string | null;
 };
+/** What the step says of the project the bot works in, and whether the person's yes takes it along. */
+export interface MoveCodeFacts { goes: boolean; lines: string[] }
 
 export function installPlaceMove(deps: {
   ipcMain: { handle(channel: string, handler: (...args: any[]) => unknown): void };
@@ -37,7 +39,7 @@ export function installPlaceMove(deps: {
   ownPlaces(): { places(): any[] | null; place(key: string): any | null; knows(key: string): boolean; look?(): void } | null;
   cloud?(): { origin: string; open(): Promise<any>; done?(): void } | null;
   arrived?(botId: string, fromKey: string): void;
-  toCloud?: { has(botId: string): boolean; leave(botId: string): void };
+  toCloud?: { has(botId: string): boolean; leave(botId: string): void; settle?(): Promise<void> };
   installation(): Promise<string | null>;
   journal: Store;
   sendState(file: string): Store;
