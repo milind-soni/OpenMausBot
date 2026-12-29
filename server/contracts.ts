@@ -335,6 +335,8 @@ export interface ProviderAdapter {
     requestId: string,
     decision: {
       behavior: "allow" | "deny" | "answer";
+      /** Attribution only. The host already decided whether to allow the request. */
+      automatic?: true;
       message?: string;
       /** "Always allow this session": the provider's own remembered approval; the app keeps no grant of its own. */
       always?: boolean;
