@@ -75,6 +75,15 @@ describe("what a script reads", () => {
     expect((await printed(resume, { messages: [{ ...previous, at: 1000 }] })).out).toContain("Files: older.md");
   });
 
+  it("wait keeps an idle conversation's last reply if it is in the requested window", async () => {
+    const idle = { state: "idle", job: jobView("idle"), messages: [{ role: "bot", kind: "text", at: 999, text: "[Report](report.md)" }] };
+    const wait = ["wait", "--bot", "mochi", "--since"];
+    const all = await printed([...wait, "0"], idle);
+    expect(all.code).toBe(0);
+    expect(all.out).toContain("Files: report.md");
+    expect((await printed([...wait, "1000"], idle)).out).not.toContain("report.md");
+  });
+
   it("does not tell a script to keep waiting after stopping on timeout", async () => {
     const got = await printed(["wait", "--bot", "mochi", "--timeout", "1s", "--on-timeout", "stop"],
       { status: "timed-out", state: "timed-out", job: jobView("running") });
