@@ -163,8 +163,9 @@ export interface CloudTeamFixture {
   signed(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }>;
   /** A turn's own bearer for the internal routes, as the harness gives a bot's tools. */
   capability(botId: string, threadId: string, kind?: string): Promise<string>;
-  /** The server stopped and started again on the same data (a deploy). */
-  relaunch(env?: NodeJS.ProcessEnv): Promise<void>;
+  /** The server stopped and started again on the same data (a deploy). `whileDown` changes its files in between: one changed
+   * while it runs can be written over as it stops. */
+  relaunch(env?: NodeJS.ProcessEnv, whileDown?: () => void | Promise<void>): Promise<void>;
 }
 
 const TEAM_MACHINE_ID = "0d9e8f7a-6b5c-4d3e-9f8a-7b6c5d4e3f2a";
@@ -437,13 +438,14 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         if (minted.status !== 200 && minted.status !== 201) throw new Error(`no test capability: ${minted.status} ${JSON.stringify(answer)}`);
         return answer.token as string;
       },
-      async relaunch(more = {}) {
+      async relaunch(more = {}, whileDown) {
         // Either way it gets as long as the server gives itself to close and flush (graceful-shutdown.ts): cut short on
         // a busy runner, a restart becomes a crash, and the next start drops every member's session.
         if (teamServer.connected) {
           teamServer.send("stop");
           await waitForExit(teamServer, { graceMs: 10_000 });
         } else await waitForExit(teamServer, { signal: "SIGTERM", graceMs: 10_000 });
+        await whileDown?.();
         teamServer = await startTeam(more);
       },
     };

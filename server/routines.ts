@@ -804,16 +804,13 @@ export class RoutineManager {
     run.attention = undefined;
     run.finishedAt = this.now();
     if (reason) run.error = reason; clearScriptArgs(run);
-    this.saveLater();
-    this.emitRun(run);
-    if (run.threadId) {
-      if (run.target !== "bot") {
-        await this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
-      } else {
-        await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
-      }
+    try {
+      this.saveLater();
+    } finally {
+      this.emitRun(run);
+      if (run.threadId) await (run.target === "bot" ? this.options.interruptTurn?.(run.botId, run.threadId) : this.options.interruptGoal?.(run.groupId, run.threadId))?.catch(() => {});
+      queueMicrotask(() => this.tickInBackground());
     }
-    queueMicrotask(() => this.tickInBackground());
     return cloneRun(run);
   }
 
@@ -876,7 +873,7 @@ export class RoutineManager {
     return moved.length;
   }
 
-  /** Switches off every routine and webhook its author may no longer have run: before each pass, and as access changes. */ endBarred(): void { const { barred, moveFrozen, endBarredWebhooks } = this.options; if (!barred || this.unreadable || moveFrozen?.()) return; const off = barredRoutines(this.routines, this.runs, barred); try { if (off.length) this.stopRuns(BARRED_WHILE_RUNNING, () => switchOff(off, this.runs, this.now()), off); } finally { endBarredWebhooks?.(); } } /** Ends the unfinished runs of webhooks that were switched off, the one going on now included. */ endWebhookRuns(ids: readonly string[], message: string): void { this.stopRuns(message, () => endRuns(ids, this.runs, this.now(), message)); } private stopRuns(message: string, end: () => EndedRuns, off: readonly Routine[] = []): void { let ended!: EndedRuns; this.commitMutation(() => { ended = end(); }); for (const run of ended.cancelled) this.emitRun(run); interruptRunTurns(ended.waited, this.options); for (const routine of off) this.emitRoutine(routine); for (const run of ended.running) void this.cancelRun(run.id, message); } /** Bots were resumed, or a usage cap was raised or removed: the one-time runs that waited for that start now. */ endWaits(): void { const now = this.now(), waited = this.unreadable ? [] : postponedRoutines(this.routines, this.runs, this.passedAt, this.options); if (waited.length) this.commitMutation(() => { for (const routine of waited) dueFrom(routine, now); }); for (const routine of waited) this.emitRoutine(routine); }
+  /** Switches off every routine and webhook its author may no longer have run: before each pass, and as access changes. */ endBarred(): void { const { barred, moveFrozen, endBarredWebhooks } = this.options; if (!barred || this.unreadable || moveFrozen?.()) return; const off = barredRoutines(this.routines, this.runs, barred); try { if (off.length) this.stopRuns(BARRED_WHILE_RUNNING, () => switchOff(off, this.runs, this.now()), off); } finally { endBarredWebhooks?.(); } } /** Ends the unfinished runs of webhooks that were switched off, the one going on now included. */ endWebhookRuns(ids: readonly string[], message: string): void { this.stopRuns(message, () => endRuns(ids, this.runs, this.now(), message)); } private stopRuns(message: string, end: () => EndedRuns, off: readonly Routine[] = []): void { let ended!: EndedRuns; this.commitMutation(() => { ended = end(); }); for (const run of ended.cancelled) this.emitRun(run); interruptRunTurns(ended.waited, this.options); for (const routine of off) this.emitRoutine(routine); for (const run of ended.running) this.cancelRun(run.id, message).catch((error) => console.error("routines: a stopped run was not saved", error)); } /** Bots were resumed, or a usage cap was raised or removed: the one-time runs that waited for that start now. */ endWaits(): void { const now = this.now(), waited = this.unreadable ? [] : postponedRoutines(this.routines, this.runs, this.passedAt, this.options); if (waited.length) this.commitMutation(() => { for (const routine of waited) dueFrom(routine, now); }); for (const routine of waited) this.emitRoutine(routine); }
   /** Why routines wait now (routine-holds.ts). Returns the causes that began and paused a routine, for one line to the owner. */
   holdFor(causes: readonly RoutineHoldCause[]): RoutineHoldCause[] {
     const after = holdCauses(causes);

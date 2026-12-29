@@ -203,6 +203,23 @@ it("stops when the bot leaves the department its maker has it through, and when 
   expect(await calls(books)).toEqual(PAUSED);
 }, hostTimeout(120_000));
 
+it("goes on when an Admin moves it to a bot its maker can't use: theirs if they write what it does, nobody's if they only turn it on", async () => {
+  const vault = await made("Vault");
+  await share(helpdesk, { people: { [email("eve")]: "edit" } });
+  const [written, turnedOn, moved] = [await makes("eve", helpdesk, "written"), await makes("eve", helpdesk, "turned on"), await makes("eve", helpdesk, "moved")];
+  await ok("ada", "PATCH", `/api/webhooks/${written.id}`, { botId: vault.id, prompt: "Look at the vault", enabled: true });
+  await ok("ada", "PATCH", `/api/webhooks/${turnedOn.id}`, { botId: vault.id, enabled: true });
+  await ok("ada", "PATCH", `/api/webhooks/${moved.id}`, { botId: vault.id });
+  for (const hook of [written, turnedOn]) {
+    expect((await calls(hook)).status, hook.name).toBe(202);
+    await completes(hook, 1);
+  }
+  expect(await calls(moved), "still Eve's").toEqual(PAUSED);
+  const saved = JSON.parse(readFileSync(join(team.home, ".openmausbot", "webhooks.json"), "utf8")) as { webhooks: Array<{ id: string; maker?: string }> };
+  const makerOf = (hook: Hook) => saved.webhooks.find(({ id }) => id === hook.id)!.maker;
+  expect([makerOf(written), makerOf(turnedOn)]).toEqual([personKey({ id: "", email: email("ada") }), undefined]);
+}, hostTimeout(240_000));
+
 it("goes on when nobody is recorded for it, as a webhook from before makers were kept, across a restart", async () => {
   await share(helpdesk, { people: { [email("eve")]: "edit" } });
   const [older, mine] = [await makes("eve", helpdesk, "older"), await makes("eve", helpdesk, "mine")];

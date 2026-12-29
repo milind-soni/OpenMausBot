@@ -28,7 +28,10 @@ const manager = (file: string, barred?: (id: string) => boolean) => new WebhookM
 
 async function serve(seen: (botId: string) => boolean = () => true, file = join(folder(), "webhooks.json"), seesRoom: (groupId: string) => boolean = () => true,
   team?: { person: string; lost: ReadonlySet<string> }) {
-  const webhooks: WebhookManager = manager(file, team && ((id) => team.lost.has(webhooks.work(id)?.maker ?? "")));
+  const webhooks: WebhookManager = manager(file, team && ((id) => {
+    const work = webhooks.work(id);
+    return team.lost.has(work?.maker ?? "") || team.lost.has(`${work?.maker} on ${work?.botId}`);
+  }));
   const routes = [createWebhookRoutes({ webhooks, ingress: () => ({ available: true, baseUrl: "http://127.0.0.1:8800" }), visible: () => ({ everything: false, bot: seen, group: seesRoom }),
     ...(team ? { maker: () => team.person } : {}) })];
   const server = createServer(async (req, res) => {
@@ -83,6 +86,21 @@ describe("whose a webhook is", () => {
     expect(await whose(older, { prompt: "Look twice" })).toBe("p_ben");
     webhooks.endBarred();
     expect(Object.fromEntries(webhooks.list().map((hook) => [hook.id, hook.enabled]))).toEqual({ [on]: true, [renamed]: false, [written]: false, [both]: true, [older]: true });
+  });
+
+  it("is taken over by the save that moves it to a bot its maker can't use", async () => {
+    const team = { person: "p_ada", lost: new Set(["p_ada on bot-b"]) };
+    const { webhooks, call } = await serve(undefined, undefined, undefined, team);
+    const made = async (name: string) => (await call("POST", "/api/webhooks", { name, prompt: "Look", botId: "bot-a" })).body.webhook.id as string;
+    const [written, on, moved, elsewhere] = [await made("written"), await made("on"), await made("moved"), await made("elsewhere")];
+    team.person = "p_ben";
+    const whose = async (id: string, patch: unknown) => { await call("PATCH", `/api/webhooks/${id}`, patch); return webhooks.work(id)?.maker; };
+    expect(await whose(written, { botId: "bot-b", prompt: "Look twice", enabled: true })).toBe("p_ben");
+    expect(await whose(on, { botId: "bot-b", enabled: true })).toBeNull();
+    expect(await whose(moved, { botId: "bot-b" })).toBe("p_ada");
+    expect(await whose(elsewhere, { botId: "bot-c", prompt: "Look twice" }), "she has that one").toBe("p_ada");
+    webhooks.endBarred();
+    expect(Object.fromEntries(webhooks.list().map((hook) => [hook.id, hook.enabled]))).toEqual({ [written]: true, [on]: true, [moved]: false, [elsewhere]: true });
   });
 
   it("is recorded nowhere off a team", async () => {

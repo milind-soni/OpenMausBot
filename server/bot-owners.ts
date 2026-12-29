@@ -1,7 +1,7 @@
 // Who a Team Cloud bot reports to, kept on its record: `reportsTo`, and `createdBy`, recorded once.
 import { visibilityFromAccess, type BotAccess } from "../shared/bot-access.ts";
 import { botOwner, chiefConflict, ownerEmail } from "../shared/bot-owner.ts";
-import { accessOf } from "./bot-visibility.ts";
+import { accessOf, parseVisibility, storedVisibility } from "./bot-visibility.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 type Owners = Pick<Store, "bots" | "bot" | "patchBot">;
@@ -51,7 +51,8 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
     const shared = accessOf(bot);
     const added = Object.hasOwn(shared.people, address);
     // Its owner went in one save and its list in the next: a request that stopped in between left the address there.
-    const listed = typeof bot.visibility === "object" && bot.visibility.people.some((entry) => ownerEmail(entry) === address);
+    const seenBy = storedVisibility(bot.visibility);
+    const listed = typeof seenBy === "object" && seenBy.people.some((entry) => ownerEmail(entry) === address);
     if (!looked && !named && !added && !listed) continue;
     let current = bot;
     if (looked || named) {
@@ -63,10 +64,12 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
       current = store.patchBot(bot.id, patch) ?? bot;
       if (looked) handedBack.push(current);
     }
-    if (added || listed || (looked && bot.access !== undefined) || (looked && typeof bot.visibility === "object")) {
-      const people = { ...shared.people };
-      delete people[address];
-      share(current, { everyone: shared.everyone, people });
+    if (added || listed || (looked && bot.access !== undefined) || (looked && typeof seenBy === "object")) {
+      const access = { everyone: shared.everyone, people: { ...shared.people } };
+      delete access.people[address];
+      // Security invariant: a leave opens no bot. One whose visibility can't be read stays the Admins' only, whoever its list names.
+      if (parseVisibility(bot.visibility ?? null).ok) share(current, access);
+      else store.patchBot(bot.id, { access });
     }
   }
   return handedBack;
