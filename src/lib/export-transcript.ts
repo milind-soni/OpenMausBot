@@ -169,7 +169,7 @@ export function formatReplyMarkdown({ text, author, at }: ExportReplyOptions): s
     "",
     "---",
     "",
-    closeUnfinishedCodeFence(text.trim()),
+    closeUnfinishedCodeFence(text.replace(/^(?:[ \t]*(?:\r\n?|\n))+/, "").replace(/[\r\n]+$/, "")),
     "",
   ].join("\n");
 }

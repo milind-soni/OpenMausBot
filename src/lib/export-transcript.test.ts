@@ -221,6 +221,12 @@ describe("export-transcript", () => {
     ].join("\n"));
   });
 
+  it("preserves the first indented code line in a downloaded reply", () => {
+    const text = "\n    if ready:\n        run()\n";
+    const markdown = formatReplyMarkdown({ text, author: "Coder", at: 1 });
+    expect(fromMarkdown(markdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
+  });
+
   it("names a reply file after its sender and the time it was sent", () => {
     const at = new Date(2026, 8, 8, 9, 7).getTime();
     expect(replyFilename("Coder Bot", at)).toBe("coder-bot-reply-2026-09-08-0907.md");
