@@ -6918,7 +6918,7 @@ function drainQueuedSendsNow() {
   );
 }
 
-function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false) {
+function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false, typedAt?: number) {
   return deliverDirect({
     state: {
       atCapacity: botAtThreadCapacity(botId, threadId),
@@ -6928,7 +6928,7 @@ function startOrQueueDirectMessage(botId: string, threadId: string, text: string
     },
     start: startTurn, why: waitWords.queued,
     prompt: () => (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
-  }, { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers }, immediate);
+  }, { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, typedAt }, immediate);
 }
 
 function directSendRefusal(botId: string, threadId: string, alreadyStored = false): DirectSendRefused | null { const restarting = alreadyStored ? null : restartHold.refusal(); if (restarting) return new DirectSendRefused(409, { error: restarting, code: "restarting" }); const standIn = store.standIns.get(botId); if (standIn) return new DirectSendRefused(409, { error: botMoveRefusal(standIn)!, code: "moved" });
@@ -6947,7 +6947,7 @@ async function acceptDirectSend(
   input: DirectSendInput,
   guardedStart?: (currentAtStart: BotRecord) => Promise<DirectSendReceipt>,
 ): Promise<DirectSendReceipt> {
-  const { botId, threadId, text, sendId, replyTo, sender, trigger, via, callId, dataContext, personPresent, app, followUp, mentions, apps, tagAnswers, admin } = input, lead = (app?.context ?? "") + appMentionPrompt(apps);
+  const { botId, threadId, text, sendId, replyTo, sender, trigger, via, callId, dataContext, personPresent, app, followUp, mentions, apps, tagAnswers, admin, typedAt = Date.now() } = input, lead = (app?.context ?? "") + appMentionPrompt(apps);
   const gone = directSendRefusal(botId, threadId, true); if (gone) throw gone;
   const speech = input.remoteSpeechAllowed && captureSpeechTarget(() => ({
     busy: store.taskByThread(botId, threadId)?.busy === true,
@@ -6989,7 +6989,7 @@ async function acceptDirectSend(
       const typedStop = !speech && await stopOnTypedCommand({ botId, threadId, text, trigger, personPresent, fromApp: Boolean(app) && !app?.onlyTab, busy: currentAtStart.busy === true, row: { replyToId: replyTo?.id, sendId, sender, ...spokenLineFields(via, callId) }, by: { ...(sender?.id ? { person: sender.id } : {}), admin: admin === true } });
       if (typedStop) return typedStop;
       if (currentAtStart.busy) {
-        const personsOwn = personPresent && !app?.fromApp && (trigger.kind === "user" || trigger.kind === "owner"), queuedPrompt = lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))); if (runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue") { const queued = queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers, prompt: queuedPrompt, sender, trigger, via, callId, first: personPresent && Boolean(sender?.id) }); return { ok: true as const, queued: true as const, threadId, queueId: queued.id, at: queued.queuedAt }; }
+        const personsOwn = personPresent && !app?.fromApp && (trigger.kind === "user" || trigger.kind === "owner"), queuedPrompt = lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))); if (runOwners.arrival(threadId, sender, personPresent && Boolean(sender?.id)) === "queue") { const queued = queueSteeredMessage(currentAtStart.id, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers, typedAt, prompt: queuedPrompt, sender, trigger, via, callId, first: personPresent && Boolean(sender?.id) }); return { ok: true as const, queued: true as const, threadId, queueId: queued.id, at: queued.queuedAt }; }
         const instance = runningTurnInstance(currentAtStart, threadId);
         const stillCurrent = queuedSteers.runGuard(botId, threadId)(sender, personPresent);
         let delivered: Awaited<ReturnType<typeof sendDirectSteer>> = null;
@@ -7009,7 +7009,7 @@ async function acceptDirectSend(
           const prompt = withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId));
           if (speech && (!stillCurrent() || carriesImages)) refuseSpeech();
           const steer = instance.adapter.steer.bind(instance.adapter);
-          delivered = await sendDirectSteer(input, () => steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
+          delivered = await sendDirectSteer({ ...input, typedAt }, () => steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? steer(threadId, prompt, steerInput.images)
             : steer(threadId, prompt));
         }
@@ -7040,13 +7040,13 @@ async function acceptDirectSend(
         }
         if (speech) refuseSpeech();
         if (!current.busy) {
-          return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers);
+          return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, false, typedAt);
         }
         const priority = personsOwn && stillCurrent();
         const queued = queueSteeredMessage(current.id, threadId, text, {
           replyToId: replyTo?.id,
           sendId, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}),
-          dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers,
+          dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers, typedAt,
           prompt: queuedPrompt,
           sender,
           trigger,
@@ -7059,7 +7059,7 @@ async function acceptDirectSend(
         if (chose === "restart") await restartForPerson(botId, threadId, trigger);
         return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}) };
       }
-      return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers);
+      return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, false, typedAt);
     },
   );
 }
@@ -7277,7 +7277,7 @@ async function beginTurn(
     onGoalRoot?: (id: string) => void;
     coordination?: { id: string; resumed: boolean; settle: (outcome: HostTurnResult) => void };
     /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it (usage-caps.ts). */ continuesRun?: boolean;
-    /** A person's own send, or work they gave out in a meeting: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean;
+    /** A person's own send, or work they gave out in a meeting: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean; typedAt?: number;
   },
 ) {
   workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns(); restartHold.assertTurns();
@@ -7392,7 +7392,7 @@ async function beginTurn(
           replyToId: opts?.replyTo?.id,
           reaction: opts?.replyTo?.reactedWith,
           sendId: opts?.sendId, origin: inputOrigin({ via: opts?.via, relayed: opts?.relayed, peerAsk: opts?.peerAsk, fromApp: opts?.app?.fromApp, automationSource: opts?.automationSource, commsDepth, coordination: Boolean(opts?.coordination), automated }),
-          ...(opts?.dataContext ? { dataContext: opts.dataContext } : {}), ...(opts?.app?.fromApp ? { fromApp: opts.app.fromApp } : {}), ...(opts?.app?.pointed ? { pointed: opts.app.pointed } : {}), ...(opts?.app?.wordsFrom !== undefined ? { wordsFrom: opts.app.wordsFrom } : {}),
+          ...(opts?.dataContext ? { dataContext: opts.dataContext } : {}), ...(opts?.app?.fromApp ? { fromApp: opts.app.fromApp } : {}), ...(opts?.app?.pointed ? { pointed: opts.app.pointed } : {}), ...(opts?.app?.wordsFrom !== undefined ? { wordsFrom: opts.app.wordsFrom } : {}), ...(opts?.typedAt !== undefined ? { typedAt: opts.typedAt } : {}),
           peerAsk: opts?.peerAsk,
           sender: opts?.sender,
           ...spokenLineFields(opts?.via, opts?.callId),
@@ -13964,7 +13964,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
             const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); if (disconnect.signal.aborted) refuseDispatch("The caller went away before the call could be sent."); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
           }, disconnect.signal, teamConnections.via(actor.access)[1], () => outboundApproved || ownKeyFull(), savesFiles() ? (raw) => appFiles.save(raw, { botId: internalCapability.botId, threadId: internalCapability.threadId, app: describeTool(fileFetchIn(connectorCalls)!).app ?? null, signal: disconnect.signal, service: (teamConnections.via(actor.access)[1] ?? composio.brokerAccess())?.url, still: savesFiles }) : undefined,
-        ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) { showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId), proactive.appWatch?.draftFrom(internalCapability.botId, internalCapability.threadId, connectorCalls)); proactive.appWatch?.relayed(internalCapability.botId, internalCapability.threadId, connectorCalls, answer.bytes, rpc?.id); } return answer; }); } catch (error) {
+        ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) { showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId), (inThread) => proactive.appWatch?.draftFrom(internalCapability.botId, internalCapability.threadId, connectorCalls, inThread)); proactive.appWatch?.relayed(internalCapability.botId, internalCapability.threadId, connectorCalls, answer.bytes, rpc?.id); } return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
         }

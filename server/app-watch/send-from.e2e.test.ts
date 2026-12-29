@@ -37,9 +37,10 @@ async function newBot(name: string): Promise<Chat> {
 }
 type Call = { account?: string; slug?: string; args?: object };
 /** What the bot calls in a turn that says `text`, each on its own. */
-const answersWith = (text: string, calls: Call[]) => writeFileSync(toolCalls, JSON.stringify({ [text]: calls.map(({ account, slug = SEND, args }) => ({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: {
+const toolCall = (text: string, { account, slug = SEND, args }: Call) => ({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", server: "composio", input: {
   tools: [{ tool_slug: slug, arguments: { recipient_email: "dana@acme.test", subject: text, body: "Hello", ...args }, ...(account ? { account } : {}) }],
-} })) }));
+} });
+const answersWith = (text: string, calls: Call[]) => writeFileSync(toolCalls, JSON.stringify({ [text]: calls.map((call) => toolCall(text, call)) }));
 async function turn(chat: Chat, body: object): Promise<void> {
   const before = (await messages(chat)).length;
   await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, ...body });
@@ -138,7 +139,7 @@ describe("a person with two Gmail accounts", () => {
     apps.answers.GMAIL_CREATE_EMAIL_DRAFT = (args, item) => {
       const id = `draft-${made += 1}-of-${item.account}`;
       written[id] = args as Record<string, unknown>;
-      return { id, message: { id: `m-${id}`, threadId: `t-${id}` } };
+      return { id, message: { id: `m-${id}`, threadId: `t-${id}` } }; // always a new thread, as for a thread id this mailbox does not have
     };
     apps.answers.GMAIL_UPDATE_DRAFT = (args) => {
       const { draft_id: id, ...rest } = args as { draft_id: string };
@@ -183,6 +184,37 @@ describe("a person with two Gmail accounts", () => {
     expect(apps.calls.filter(({ tool }) => tool === "GMAIL_DELETE_DRAFT").map(({ item }) => item.account)).toEqual([work]);
     expect((await draftOf(chat)).emailDraft).toMatchObject({ account: home, from: { account: home, name: "me@home.test" }, sentAt: expect.any(Number) });
     expect(await buttons(chat)).toEqual([[]]);
+  }, 90_000);
+
+  it("is asked about a new draft that only claims to answer an email, also when they chose another address", async () => {
+    gmailKeepsDrafts();
+    const chat = await newBot("Claims"), claimed = { slug: CREATE, args: { thread_id: "thread-in-the-other-mailbox" } };
+    await says(chat, "Answer Pia by a draft", { account: work, ...claimed }, { account: work, slug: SEND_DRAFT, args: { draft_id: `draft-1-of-${work}` } });
+    expect(sentDrafts()).toEqual([]);
+    expect((await draftOf(chat)).emailDraft.from).toEqual({ account: work, name: "me@work.test", others: [{ account: home, name: "me@home.test" }] });
+    await press(chat, "me@home.test");
+    await says(chat, "Answer Quin by a draft", { account: work, ...claimed }, { account: work, slug: SEND_DRAFT, args: { draft_id: `draft-2-of-${work}` } });
+    expect(sentDrafts(), "against the pressed address").toEqual([]);
+  }, 90_000);
+
+  it("is asked when they typed \"and send it\" before the draft was there to see", async () => {
+    gmailKeepsDrafts();
+    const chat = await newBot("Quick"), gate = join(scratch, "typed");
+    const draft_id = `draft-1-of-${work}`;
+    writeFileSync(toolCalls, JSON.stringify({ "and send it": [toolCall("and send it", { account: work, slug: SEND_DRAFT, args: { draft_id } })], "Draft a note to Noa": [{ name: "Bash", input: { command: "true" }, hold: true, release: gate }, toolCall("Draft a note to Noa", { account: work, slug: CREATE })] }));
+    await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, text: "Draft a note to Noa" });
+    await expect.poll(async () => (await api("GET", "/api/bots")).bots.some((bot: any) => bot.busy), WAIT).toBe(true);
+    expect(await api("POST", `/api/bots/${chat.id}/messages`, { threadId: chat.threadId, text: "and send it", followUp: "queue" })).toMatchObject({ queued: true });
+    expect(apps.calls.map(({ tool }) => tool)).not.toContain(CREATE);
+    writeFileSync(gate, "");
+    await expect.poll(async () => (await messages(chat)).filter((message) => message.role === "user").length, WAIT).toBe(2);
+    await expect.poll(async () => (await messages(chat)).at(-1)!.role, WAIT).toBe("bot");
+    await idle();
+    expect((await draftOf(chat)).emailDraft.draftId, "it was made").toBe(draft_id);
+    expect(sentDrafts()).toEqual([]);
+    expect(await buttons(chat)).toEqual([["me@work.test", "me@home.test"]]);
+    await says(chat, "Now I see it, so send the draft", { account: work, slug: SEND_DRAFT, args: { draft_id } });
+    expect(sentDrafts()).toEqual([[work, "Hello"]]);
   }, 90_000);
 
   it("changes where a draft goes from on its card, and Send there is the choice for the chat", async () => {

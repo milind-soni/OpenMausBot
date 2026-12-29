@@ -661,7 +661,7 @@ describe("which address an email goes from", () => {
   it("does not keep a draft waiting for the addresses: they come onto its card once they are read", async () => {
     const w = two(), call: ConnectorCall = { slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { recipient_email: "dana@x.com" }, account: "ca_1" };
     store.appendMessage(thread, { role: "user", kind: "text", text: "Draft it" });
-    const from = w.host.draftFrom(scout.id, thread, [call]);
+    const from = w.host.draftFrom(scout.id, thread, [call], undefined);
     expect([from, w.calls]).toEqual([{ account: "ca_1", name: "Work", others: [{ account: "ca_2", name: "Home" }] }, []]);
     const { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "x", serverCard: true, emailDraft: { app: "gmail", draftId: "d1", botId: scout.id, to: [], cc: [], bcc: [], subject: "", body: "", account: "ca_1", from } });
     w.host.relayed(scout.id, thread, [call], new Uint8Array(), 7);

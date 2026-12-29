@@ -32,13 +32,13 @@ describe("the question in a chat", () => {
       /** The bot's calls in the turn that press began. */
       goesOn: (...calls: ConnectorCall[]) => w.sends(thread, w.pressLine!.id, calls, `turn-${++w.turn}`),
       from: undefined as unknown as ReturnType<typeof createSendFrom>,
-      say(text: string, threadId = thread): Message { clock += 1_000; vi.setSystemTime(clock); return store.appendMessage(threadId, { role: "user", kind: "text", text }); },
+      say(text: string, threadId = thread, typedAt?: number): Message { clock += 1_000; vi.setSystemTime(clock); return store.appendMessage(threadId, { role: "user", kind: "text", text, ...(typedAt ? { typedAt } : {}) }); },
       /** What the draft card's own move answers, and what it was asked. */
       stays: undefined as string | undefined, moves: [] as { draftId: string; account: string }[],
       sends: (threadId: string, messageId: string, calls: ConnectorCall[], turn: string, last?: true) => w.from.refusal({ botId: bot.id, threadId, calls, request: { kind: "person", messageId }, turn, active: () => true, last }),
       /** One turn the person began with these words; each call is one of the bot's in it. */
-      begins(text: string, threadId = thread) {
-        const messageId = w.say(text, threadId).id, turn = `turn-${++w.turn}`;
+      begins(text: string, threadId = thread, typedAt?: number) {
+        const messageId = w.say(text, threadId, typedAt).id, turn = `turn-${++w.turn}`;
         return (...calls: ConnectorCall[]) => w.sends(threadId, messageId, calls, turn);
       },
       cards: (threadId = thread) => store.messagesFor(threadId).filter((message) => message.kind === "widget"),
@@ -142,6 +142,30 @@ describe("the question in a chat", () => {
     await w.begins("Write to Dana", chat)(email("ca_work"));
     w.services!.outlook = { accounts: [ACTIVE("ca_office", "Office")] };
     expect(await w.begins("Office", chat)(email("ca_office", "dana@x.com", "OUTLOOK_SEND_EMAIL")), "not offered").toContain("not sent");
+  });
+
+  it("takes no answer that was typed before the question was there", async () => {
+    const w = setup(), typed = w.say("Write to Dana").at + 1;
+    await w.begins("Go on")(email("ca_work"));
+    expect(await w.begins("Home", thread, typed)(email("ca_home"))).toContain("not sent");
+    expect(w.choice()).toBeUndefined();
+    expect(await w.begins("Home", thread, w.cards().at(-1)!.at + 1)(email("ca_home"))).toBeNull();
+  });
+
+  it("holds an email whose sender is another of their addresses than the account it goes out from", async () => {
+    const as = (account: string, from_email: string): ConnectorCall => { const call = email(account); return { ...call, arguments: { ...(call.arguments as object), from_email } }; };
+    const w = setup();
+    w.from.chosen(bot.id, thread, { account: "ca_work", name: "me@work.com" });
+    expect(await w.begins("Write to Dana")(as("ca_work", "Me <ME@home.com>"))).toContain("from_email");
+    expect(w.cards()).toHaveLength(1);
+    w.press(w.cards()[0]!, "me@home.com");
+    expect(await w.goesOn(as("ca_work", "me@home.com")), "the address they chose").toBeNull();
+    expect(await w.goesOn(as("ca_home", "me@home.com"))).toBeNull();
+    expect(await w.goesOn(as("ca_home", "team@home.com")), "none of the accounts").toBeNull();
+    const { account: _none, ...unnamed } = as("ca_home", "me@home.com");
+    expect(await w.begins("Write to Finn")(unnamed), "it still has to name the account").toContain("name that account");
+    w.may = (account) => account === "ca_work";
+    expect(await w.begins("Write to Eve")(as("ca_work", "me@home.com")), "one account").toBeNull();
   });
 
   it.each(["Home?", "Home please", "not home", "me@home.com or me@work.com"])("asks again when the answer to the open question says more than an address: %s", async (words) => {
@@ -371,7 +395,7 @@ describe("the question in a chat", () => {
     const create = (args: object = {}, account: string | undefined = "ca_work"): ConnectorCall => ({ slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { recipient_email: "dana@x.com", ...args }, ...(account ? { account } : {}) });
     const update = (args: object = {}, account?: string): ConnectorCall => ({ slug: "GMAIL_UPDATE_DRAFT", arguments: { draft_id: "d1", ...args }, ...(account ? { account } : {}) });
     const sendDraft = (draft_id = "d1", account: string | undefined = "ca_work"): ConnectorCall => ({ slug: "GMAIL_SEND_DRAFT", arguments: { draft_id }, ...(account ? { account } : {}) });
-    const from = (w: ReturnType<typeof setup>, call: ConnectorCall) => w.from.draftFrom(bot.id, thread, [call]);
+    const from = (w: ReturnType<typeof setup>, call: ConnectorCall, inThread?: string) => w.from.draftFrom(bot.id, thread, [call], inThread);
 
     it("is not held, and says where it goes from and what else it could", async () => {
       const w = setup();
@@ -384,22 +408,37 @@ describe("the question in a chat", () => {
 
     it("is an answer in a thread that was there before it, and stays one", () => {
       const w = setup();
-      expect(from(w, create({ thread_id: "t1" }))).toEqual({ ...WORK, reply: true });
+      expect(from(w, create({ thread_id: "t1" }), "t1")).toEqual({ ...WORK, reply: true });
       show({ from: { ...WORK, reply: true }, threadId: "t1" });
       expect(from(w, update({ subject: "New" }))).toEqual({ ...WORK, reply: true });
-      expect(from(w, update({ thread_id: "t1" }))).toEqual({ ...WORK, reply: true });
+      expect(from(w, update({ subject: "New" }), "t1")).toEqual({ ...WORK, reply: true });
+      expect(from(w, update({ thread_id: "t1" }), "t1")).toEqual({ ...WORK, reply: true });
+      expect(from(w, update({ thread_id: "t2" }), "t2"), "in another email's thread").toEqual({ ...WORK, reply: true });
+    });
+
+    it("is no answer when Gmail put it in another thread than the one asked for, or does not say", () => {
+      const w = setup(), fresh = { ...WORK, others: [HOME] };
+      expect(from(w, create({ thread_id: "t1" }), "fresh"), "made in the wrong mailbox").toEqual(fresh);
+      expect(from(w, create({ thread_id: "t1" })), "nobody knows").toEqual(fresh);
+      show({ threadId: "own" });
+      expect(from(w, update({ thread_id: "t1" }), "fresh")).toEqual(fresh);
+      expect(from(w, update({ thread_id: "t1" }))).toEqual(fresh);
+      show({ draftId: "d2", threadId: "t2", from: { ...WORK, reply: true } });
+      expect(from(w, update({ draft_id: "d2", thread_id: "t2", subject: "New" }), "fresh"), "an answer that left its thread").toEqual(WORK);
+      expect(from(w, update({ draft_id: "d2", thread_id: "t9" })), "or may have").toEqual(WORK);
+      expect(from(w, update({ draft_id: "elsewhere", thread_id: "t9" }, "ca_work"), "t9"), "made in another chat").toEqual(WORK);
     });
 
     it("is no answer in the thread it made itself, or one another new draft made", () => {
       const w = setup();
       show({ threadId: "own" });
-      expect(from(w, update({ thread_id: "own" })), "its own").toEqual({ ...WORK, others: [HOME] });
-      expect(from(w, create({ thread_id: "own" })), "another new draft's").toEqual({ ...WORK, others: [HOME] });
+      expect(from(w, update({ thread_id: "own" }), "own"), "its own").toEqual({ ...WORK, others: [HOME] });
+      expect(from(w, create({ thread_id: "own" }), "own"), "another new draft's").toEqual({ ...WORK, others: [HOME] });
       show({ draftId: "d3", threadId: "t3", from: { ...WORK, reply: true } });
-      expect(from(w, create({ thread_id: "t3" })), "an answer's").toEqual({ ...WORK, reply: true });
-      expect(from(w, update({ thread_id: "t1" })), "an email's").toEqual({ ...WORK, reply: true });
+      expect(from(w, create({ thread_id: "t3" }), "t3"), "an answer's").toEqual({ ...WORK, reply: true });
+      expect(from(w, update({ thread_id: "t1" }), "t1"), "an email's").toEqual({ ...WORK, reply: true });
       show({ draftId: "d2", threadId: "sent", sentAt: 1 });
-      expect(from(w, create({ thread_id: "sent" })), "one that went out").toEqual({ ...WORK, reply: true });
+      expect(from(w, create({ thread_id: "sent" }), "sent"), "one that went out").toEqual({ ...WORK, reply: true });
     });
 
     it("says nothing with one account, in others' chats, or while the accounts are not known", () => {
@@ -432,6 +471,47 @@ describe("the question in a chat", () => {
       expect(await w.begins("Send it")(sendDraft())).toBeNull();
       expect(w.cards()).toEqual([]);
       expect(await w.begins("Send it")(sendDraft("d9")), "another one").toContain("not sent");
+    });
+
+    it("was not seen by a message typed before its card was there, which only ran after it", async () => {
+      const w = setup(), typed = w.say("Write to Dana by a draft").at + 500;
+      clock += 1_000; vi.setSystemTime(clock);
+      const shown = show().at;
+      expect(await w.begins("and send it", thread, typed)(sendDraft())).toContain("not sent");
+      expect(w.cards()).toHaveLength(1);
+      const chat = w.begins("Now send it", thread, shown + 1);
+      expect(await chat(sendDraft()), "typed when it was there").toBeNull();
+    });
+
+    it.each(["Send it from home", "Send it (HOME)", "send it from me@home.com.", "Not from work, from Home!", "Homeから送って"])("is asked about when the person's newest words name another of their accounts: %s", async (words) => {
+      const w = setup();
+      show();
+      expect(await w.begins(words)(sendDraft())).toContain("not sent");
+      expect([w.cards().length, w.choice()], "only a question").toEqual([1, undefined]);
+      w.press(w.cards()[0]!, "me@work.com");
+      expect(await w.goesOn(sendDraft()), "after the press").toBeNull();
+      expect(w.moves).toEqual([]);
+    });
+
+    it.each(["Send it to the homeowner", "Send it, both homes are sold", "Send it from me@work.com"])("goes out when no other account is named as a whole word: %s", async (words) => {
+      const w = setup();
+      show();
+      expect(await w.begins(words)(sendDraft())).toBeNull();
+    });
+
+    it("is asked about also in a chat that uses its address, and is sent by the next press, whatever it is called", async () => {
+      const w = setup();
+      w.names.ca_work = "big.me@home.com";
+      w.from.chosen(bot.id, thread, { ...WORK, name: "big.me@home.com" });
+      show();
+      const bots = w.begins("Send it from me@home.com");
+      expect(await bots(sendDraft())).toContain("not sent");
+      expect(await bots(sendDraft()), "once more in that turn").toContain("not sent");
+      expect([w.moves, w.cards().length]).toEqual([[], 1]);
+      w.press(w.cards()[0]!, "big.me@home.com");
+      expect(await w.goesOn(sendDraft())).toBeNull();
+      expect(await w.begins("Hm, better from me@home.com")(sendDraft()), "said after the press").toContain("card");
+      expect(w.moves, "it is there already").toEqual([]);
     });
 
     it("goes out by an address the chat does not use, when the person saw it there", async () => {
@@ -558,6 +638,70 @@ describe("the question in a chat", () => {
         await bots(sendDraft("d3"));
         const told = w.press(w.cards().at(-1)!, "me@work.com") as string;
         expect([told.includes('"d2"'), told.includes('"d3"'), told.includes('"old"')]).toEqual([true, true, false]);
+      });
+
+      describe("and the person chose an Outlook address", () => {
+        const office = (to = "dana@x.com") => email("ca_office", to, "OUTLOOK_SEND_EMAIL");
+        async function outlook(answer: "press" | "words") {
+          const w = setup();
+          w.services!.outlook = { accounts: [ACTIVE("ca_office", "Office")] };
+          w.names.ca_office = "me@office.com";
+          const bots = w.begins("Write to Dana by a draft");
+          show();
+          await bots(sendDraft());
+          return { w, told: answer === "press" ? w.press(w.cards()[0]!, "me@office.com") as string : "" };
+        }
+
+        it("tells the bot at the press that it can't go from there, and offers the Gmail addresses", async () => {
+          const { w, told } = await outlook("press");
+          expect(told).toMatch(/Gmail draft can't go out from me@office\.com/);
+          expect(told).toContain("ask for a new email");
+          expect(told).not.toMatch(/moves it|goes out as it is|Never write a held draft anew/);
+          expect(w.cards().map((card) => w.buttons(card).map((one) => one.label))).toEqual([[], ["me@work.com", "me@home.com"]]);
+          const said = await w.goesOn(sendDraft());
+          expect(said).toContain("can't go out from me@office.com");
+          expect([w.moves, w.choice()]).toEqual([[], "ca_office"]);
+        });
+
+        it("says the same after a typed answer", async () => {
+          const { w } = await outlook("words");
+          const said = await w.begins("me@office.com")(sendDraft());
+          expect(said).toContain("can't go out from me@office.com");
+          expect(said).toContain("ask for a new email");
+          expect(w.cards().map((card) => w.buttons(card).map((one) => one.label))).toEqual([[], ["me@work.com", "me@home.com"]]);
+          expect(w.moves).toEqual([]);
+        });
+
+        it("goes out from the Gmail address they press then", async () => {
+          const { w } = await outlook("press");
+          expect(w.press(w.cards()[1]!, "me@work.com")).toContain('draft_id "d1"');
+          expect(await w.goesOn(sendDraft())).toBeNull();
+        });
+
+        it("stays on offer while they send another draft, which they saw", async () => {
+          const { w } = await outlook("press");
+          show({ draftId: "d2" });
+          expect(await w.sends(thread, w.say("Send the second one").id, [sendDraft("d2")], "second", true)).toBeNull();
+          expect(w.buttons(w.cards()[1]!)).toHaveLength(2);
+        });
+
+        it("says nothing of drafts when only a new email was held", async () => {
+          const w = setup();
+          w.services!.outlook = { accounts: [ACTIVE("ca_office", "Office")] };
+          await w.begins("Write to Dana")(email("ca_work"));
+          expect(w.press(w.cards()[0]!, "Office")).not.toContain("Gmail draft can't");
+          expect(await w.goesOn(office())).toBeNull();
+          expect(w.cards()).toHaveLength(1);
+        });
+
+        it("lets the new email go when they ask for one, and offers the old draft no more", async () => {
+          const { w } = await outlook("press"), line = w.say("Then write a new one").id;
+          expect(await w.sends(thread, line, [office()], "new")).toBeNull();
+          expect(w.buttons(w.cards()[1]!), "nothing went out yet").toHaveLength(2);
+          expect(await w.sends(thread, line, [office()], "new", true)).toBeNull();
+          expect([w.cards().map((card) => w.buttons(card).length), w.choice()]).toEqual([[0, 0], "ca_office"]);
+          expect(store.taskByThread(bot.id, thread)!.sendFrom!.drafts ?? []).toEqual([]);
+        });
       });
 
       it("must name its account when nobody knows it", async () => {

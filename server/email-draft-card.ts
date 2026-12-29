@@ -162,8 +162,9 @@ export function createDraftGuard(): DraftGuard {
 const kept = (from: EmailDraftFrom | undefined): Pick<EmailDraftFrom, "left" | "copy"> => ({ ...(from?.left ? { left: from.left } : {}), ...(from?.copy ? { copy: from.copy } : {}) });
 
 /** After the bot's relayed Gmail call succeeds (raw JSON or event-stream bytes): a saved draft shows or updates its card,
- *  a draft the bot sent turns its card into what was sent. `from`: where the draft is, when the person has a choice. Never throws: the card only shows the call, which already ran. */
-export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, language?: string, from?: EmailDraftFrom): void {
+ *  a draft the bot sent turns its card into what was sent. `from`: where the draft is, when the person has a choice, given the thread Gmail
+ *  says it is in. Never throws: the card only shows the call, which already ran. */
+export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: string, calls: readonly ConnectorCall[], bytes: Uint8Array, id: unknown, language?: string, fromOf?: (inThread: string | undefined) => EmailDraftFrom | undefined): void {
   if (!calls.some((call) => isDraftTool(call.slug) || call.slug === GMAIL_SEND_DRAFT)) return;
   let frame: Row | null;
   try {
@@ -175,6 +176,7 @@ export function showDraftAnswer(store: DraftCardStore, threadId: string, botId: 
     const card = draftCardFrom(calls, frame, botId, (draftId) => draftShown(store, threadId, draftId, botId));
     if (card) {
       const before = draftShown(store, threadId, card.draftId, botId);
+      const from = fromOf?.(text(record(answerOf(toolData(calls.find((call) => isDraftTool(call.slug))!.slug, frame))?.message)?.threadId));
       const now = from ? { ...from, ...kept(before?.from) } : before?.from;
       showDraftCard(store, threadId, { ...card, ...(now ? { from: now } : {}), ...(before?.moved ? { moved: before.moved } : {}) }, language);
     }

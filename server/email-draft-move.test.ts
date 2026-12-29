@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { EmailDraftCardData } from "../shared/email-draft.ts";
 import type { ConnectorCall } from "../shared/outbound.ts";
@@ -217,11 +217,20 @@ describe("the card of a bot's draft", () => {
   it("says where it goes from, and keeps that and its earlier ids through the bot's changes", () => {
     const w = setup({ card: { draftId: "d2", account: "ca_home", moved: ["d1"], from: { ...HOME, others: [WORK], left: [WORK.name], copy: [WORK.name] } } });
     const update: ConnectorCall = { slug: "GMAIL_UPDATE_DRAFT", arguments: { draft_id: "d2", subject: "New" }, account: "ca_home" };
-    showDraftAnswer(w.store, "t1", "bot-1", [update], answered("d2"), 7, undefined, { ...HOME, others: [WORK] });
+    showDraftAnswer(w.store, "t1", "bot-1", [update], answered("d2"), 7, undefined, () => ({ ...HOME, others: [WORK] }));
     expect(w.now()).toMatchObject({ subject: "New", moved: ["d1"], from: { ...HOME, others: [WORK], left: [WORK.name], copy: [WORK.name] } });
     showDraftAnswer(w.store, "t1", "bot-1", [update], answered("d2"), 7);
     expect(w.now().from).toEqual({ ...HOME, others: [WORK], left: [WORK.name], copy: [WORK.name] });
     showDraftAnswer(w.store, "t1", "bot-1", [{ slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { recipient_email: "a@x.com", subject: "S", body: "B" } }], answered("d9"), 7);
     expect(w.rows[1]!.emailDraft).not.toHaveProperty("from");
+  });
+
+  it("is judged by the thread Gmail says it is in, not by the one that was asked for", () => {
+    const w = setup(), from = vi.fn(() => undefined);
+    const create: ConnectorCall = { slug: "GMAIL_CREATE_EMAIL_DRAFT", arguments: { recipient_email: "a@x.com", subject: "S", body: "B", thread_id: "asked" } };
+    const made = (data: object) => new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data }) }] } }));
+    showDraftAnswer(w.store, "t1", "bot-1", [create], made({ id: "d8", message: { threadId: "fresh" } }), 7, undefined, from);
+    showDraftAnswer(w.store, "t1", "bot-1", [create], made({ id: "d9" }), 7, undefined, from);
+    expect(from.mock.calls).toEqual([["fresh"], [undefined]]);
   });
 });
