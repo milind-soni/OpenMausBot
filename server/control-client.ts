@@ -33,6 +33,10 @@ export const CONTROL_WAITED_HELD =
 export const CONTROL_CALL_LATE =
   "This call waited too long before it could run, so it was NOT performed. " +
   "Call again. If you meant to click or type from an earlier screenshot, take a fresh one first — the screen may have changed while you waited.";
+/** The bridge's own answer while the computer's helper is still starting again behind it. */
+export const CONTROL_RESTARTING =
+  "Computer control is still starting again, so this call was NOT performed. " +
+  "Try again in a few seconds. If you meant to click or type from an earlier screenshot, take a fresh one first — the screen may have changed while you waited.";
 export const CONTROL_BUSY_OPENING = "Another thread is using this computer.";
 const NOT_CHECKED = "No screen or app state was checked.";
 /** Another turn holds the seat right now; never says who, since the waiting model may not be allowed to see that thread. */

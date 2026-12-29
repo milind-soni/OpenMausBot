@@ -5,10 +5,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_UNCONFIRMED } from "./control-client.ts";
+import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_UNCONFIRMED } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 
 const STOPPED = "Computer control stopped; try again in a few seconds.";
@@ -16,13 +16,16 @@ const homes: string[] = [];
 const bridges: ChildProcessWithoutNullStreams[] = [];
 const gates: Server[] = [];
 
+type GateAnswer = Record<string, unknown>;
+
 /** A gate that answers each check in turn, then goes on with its last answer. */
-async function startGate(answers: Record<string, unknown>[]) {
+async function startGate(answers: (GateAnswer | Promise<GateAnswer>)[]) {
   const asked: string[] = [];
-  const gate = createServer((request, response) => {
+  const gate = createServer(async (request, response) => {
     asked.push(request.url ?? "");
+    const answer = await answers[Math.min(asked.length, answers.length) - 1];
     response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ held: false, helpOpen: false, ...answers[Math.min(asked.length, answers.length) - 1] }));
+    response.end(JSON.stringify({ held: false, helpOpen: false, ...answer }));
   });
   gates.push(gate);
   await new Promise<void>((settle) => gate.listen(0, "127.0.0.1", settle));
@@ -207,6 +210,87 @@ globalThis.setTimeout = (run, ms, ...rest) => {
     call(5, "last");
     await reply(5);
     expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(["call crash", "call crash", "call free", "call last"]);
+  }, 30_000);
+
+  /** A bridge whose helper crashed and whose next one answers `initialize` only once let go. The first call that waits for
+   * it runs out of time at once; `waited` says how long it was to wait. */
+  async function slowRestart() {
+    const { home, log, entry, helper } = bridgeHome(`
+  if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
+    const gate = await startGate([{}, { takeSequence: 0 }]);
+    const waited = join(home, "waited");
+    const free = join(home, "free");
+    writeFileSync(entry, `${readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`)}
+import { existsSync, writeFileSync } from "node:fs";
+const later = setTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => {
+  if (!(ms > 3_000 && ms <= 5_000) || existsSync(${JSON.stringify(waited)})) return later(run, ms, ...rest);
+  writeFileSync(${JSON.stringify(waited)}, String(ms));
+  return later(run, 0, ...rest);
+};
+`);
+    const started = startBridge(entry);
+    await started.initialize(1);
+    writeFileSync(helper, `import { existsSync } from "node:fs";
+${readFileSync(helper, "utf8").replace('if (frame.method === "initialize") {', `if (frame.method === "initialize") {
+    while (!existsSync(${JSON.stringify(free)})) await new Promise((settle) => setTimeout(settle, 5));`).replace('.on("line", (line)', '.on("line", async (line)')}`);
+    started.call(2, "crash");
+    await started.reply(2);
+    return { ...started, log, gate, waited: () => Number(readFileSync(waited, "utf8")), letGo: () => writeFileSync(free, "") };
+  }
+
+  it("refuses a call after five seconds when the new helper is slow, and the next call joins the same restart", async () => {
+    const { log, gate, waited, letGo, call, reply } = await slowRestart();
+    call(3, "press");
+    call(4, "look");
+    const { result } = await reply(3);
+    expect(result).toEqual({ content: [{ type: "text", text: CONTROL_RESTARTING }], isError: true });
+    expect(waited()).toBeGreaterThan(3_000);
+    await vi.waitFor(() => expect(gate.asked).toHaveLength(3), 10_000);
+    letGo();
+    expect((await reply(4)).result.content[0].text).toBe("ok");
+    const helperLog = readFileSync(log, "utf8");
+    expect(helperLog.match(/^start$/gm)).toHaveLength(2);
+    expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash", "call look"]);
+    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=", "/control?takes=0"]);
+  }, 30_000);
+
+  it("ends with its agent when that leaves during a restart no call waits for", async () => {
+    const { log, letGo, call, reply, bridge } = await slowRestart();
+    call(3, "press");
+    await reply(3);
+    const closed = new Promise((settle) => bridge.once("close", settle));
+    bridge.stdin.end();
+    letGo();
+    await closed;
+    expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(["call crash"]);
+  }, 30_000);
+
+  it.each(['"tools/call"', '"tools\\/call"'])("answers a call as stopped when the new helper dies while the gate is asked again: %s", async (method) => {
+    const { log, entry, helper } = bridgeHome(`
+  if (frame.method === "tools/call") appendFileSync(logFile, "call " + frame.params.name + "\\n");${CRASHES}`);
+    writeFileSync(helper, readFileSync(helper, "utf8").replace('"start\\n"', '"start\\npid " + process.pid + "\\n"'));
+    let allow!: (answer: GateAnswer) => void;
+    const gate = await startGate([{}, { takeSequence: 4 }, new Promise<GateAnswer>((settle) => { allow = settle; }), { takeSequence: 4 }]);
+    writeFileSync(entry, readFileSync(entry, "utf8").replace("respawn:", `gate: { url: ${JSON.stringify(gate.url)}, token: "fixture" }, respawn:`));
+    const { bridge, call, reply, initialize } = startBridge(entry);
+    let said = "";
+    bridge.stderr.on("data", (chunk) => { said += chunk; });
+    const died = () => said.match(/its helper stopped/g)?.length;
+    await initialize(1);
+    call(2, "crash");
+    await reply(2);
+    bridge.stdin.write(`{"jsonrpc":"2.0","id":3,"method":${method},"params":{"name":"press","arguments":{}}}\n`);
+    await vi.waitFor(() => expect(gate.asked).toHaveLength(3), 10_000);
+    process.kill(Number(readFileSync(log, "utf8").match(/^pid (\d+)$/gm)!.at(-1)!.slice(4)), "SIGKILL");
+    await vi.waitFor(() => expect(died()).toBe(2), 10_000);
+    allow({ takeSequence: 4 });
+    expect((await reply(3)).result).toEqual({ content: [{ type: "text", text: STOPPED }], isError: true });
+    const helperLog = readFileSync(log, "utf8");
+    expect(helperLog.match(/^start$/gm)).toHaveLength(2);
+    expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash"]);
+    call(4, "look");
+    expect((await reply(4)).result.content[0].text).toBe("ok");
   }, 30_000);
 
   it("without respawn the bridge still ends with its helper", async () => {
