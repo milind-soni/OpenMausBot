@@ -67,6 +67,7 @@ const ENTRY_POINTS = [
   "text-changes.worker.ts",
   "lending-memory.worker.ts",
   "pictures/small-picture-process.ts",
+  "host/name-lookup-process.ts",
   // Files' walks of many folders (cloud-sync-walk-thread.ts)
   "cloud-sync-walk.worker.ts",
   // the `openmausbot` command
@@ -95,7 +96,9 @@ const ENTRY_POINTS = [
   "vps-container-mcp.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
+  "mcp-env-launcher.ts",
   "mcp-remote-proxy.ts",
+  "mcp-start.ts",
   "harness-mcp-proxy.ts",
   "drivers/agents-proxy.ts",
   "drivers/dweb-proxy.ts",

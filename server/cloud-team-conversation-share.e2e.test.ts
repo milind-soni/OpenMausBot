@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
@@ -81,6 +82,7 @@ async function turn(who: Who, botId: string, threadId: string, text: string): Pr
   const sent = await as(who, "POST", `/api/bots/${botId}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await until(async () => await idle(who) && ((await messages(who, threadId)).body.messages as unknown[]).length >= before + 2 && existsSync(join(team.home, "dump.json")));
+  expect(failedTurns(((await messages(who, threadId)).body.messages as object[]).slice(before))).toEqual([]);
   return JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as Dump;
 }
 const opened = async (who: Who, botId: string, title: string) => {

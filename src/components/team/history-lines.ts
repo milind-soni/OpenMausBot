@@ -28,7 +28,7 @@ const RULES: Record<string, Record<string, LocaleKey>> = {
 };
 const ASKS = "teamHome.history.asks", APPS = "teamHome.history.botApps", MODEL = "teamHome.history.model";
 const BOT_PARTS: Record<string, LocaleKey> = {
-  approvalMode: ASKS, autoApprove: ASKS, alwaysAllow: ASKS, composio: APPS, connectorScopes: APPS, connectorTools: APPS, mcpServers: APPS,
+  approvalMode: ASKS, autoApprove: ASKS, alwaysAllow: ASKS, composio: APPS, connectorScopes: APPS, connectorTools: APPS, mcpServers: APPS, mcpOptIns: APPS,
   modelSelection: MODEL, helperModel: MODEL, soul: "teamHome.history.instructions",
 };
 const LIMITS = [

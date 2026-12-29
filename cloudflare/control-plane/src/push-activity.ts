@@ -1,6 +1,6 @@
 // A bot's Live Activity on iPhone (APNs `liveactivity`) and its ongoing "working" notification on Android (an FCM data
-// message), started, updated and ended by push while the phone app is closed. Names, kind and a headline only: never
-// message text, never an answer link.
+// message), started, updated and ended by push while the phone app is closed. Names, kind, a headline and the waiting
+// card's own short choices: never the question or other message text, never a link another app could open.
 import { z } from "zod";
 
 import { errorResponse } from "./http";
@@ -13,6 +13,8 @@ export const LIVE_ACTIVITY_ATTRIBUTES = "LiveActivityAttributes";
 /** How long an activity is shown as current without news; the phone app's own freshness window. */
 export const ACTIVITY_STALE_SECONDS = 15 * 60;
 const ACTIVITY_EXPIRATION_SECONDS = 15 * 60;
+/** APNs refuses a larger Live Activity push whole. */
+const APNS_PAYLOAD_BYTES = 4_096;
 
 const TOKEN = /^[A-Za-z0-9_:-]{64,4096}$/;
 const ID = /^[\w-]{1,120}$/;
@@ -20,6 +22,9 @@ const HEX = /^#[0-9A-Fa-f]{6}$/;
 const BODY = /^[a-z][a-z0-9-]{0,39}$/;
 /** A chat link in any of the app's schemes. */
 const LINK = /^openmausbot(?:-dev|-next)?:\/\/chat\/[A-Za-z0-9%_.-]{1,360}$/;
+
+/** The longest choice a pushed activity carries: the island draws short pills. */
+const ANSWER_MAX = 60;
 
 function oneLine(max: number) {
   return z.string().min(1).max(max * 4).refine((value) => {
@@ -43,6 +48,9 @@ export const activitySchema = z.strictObject({
     status: oneLine(80).optional(),
     /** How many bots wait on the person now. */
     waiting: z.number().int().min(0).max(999).optional(),
+    /** The card a `needsYou` waits on and its own option labels, for a phone that answers from the activity's buttons. */
+    request: z.strictObject({ threadId: z.string().regex(ID), requestId: z.string().regex(ID), permission: z.boolean() }).optional(),
+    answers: z.array(z.strictObject({ label: oneLine(ANSWER_MAX), refusal: z.boolean() })).min(1).max(3).optional(),
     botId: z.string().regex(ID),
     botName: oneLine(80),
     kind: z.enum(["needsYou", "working"]),
@@ -58,12 +66,23 @@ export const activitySchema = z.strictObject({
 }).refine((request) => !request.alert || request.event === "start")
   .refine(({ activity }) => activity.version === undefined
     ? activity.ask === undefined && activity.status === undefined && activity.waiting === undefined
-    : activity.ask !== undefined && activity.status !== undefined && activity.waiting !== undefined);
+    : activity.ask !== undefined && activity.status !== undefined && activity.waiting !== undefined)
+  .refine(({ activity }) => (activity.request === undefined) === (activity.answers === undefined)
+    && (activity.answers === undefined || (activity.version === 1 && activity.kind === "needsYou")));
 export type ActivitySendRequest = z.infer<typeof activitySchema>;
 
-/** The phone app's `BotActivityProps` for a pushed state, version 1 or the earlier shape: no message text, no answers. */
+/**
+ * What a pushed choice's button hands the phone app: the card, the choice and whether it is a permission. Not a URL, so
+ * nothing but the activity's own button can deliver it; the app answers only a card it holds live under these ids.
+ */
+export function answerTarget(request: NonNullable<ActivitySendRequest["activity"]["request"]>, choice: string): string {
+  return JSON.stringify({ answer: request.requestId, t: request.threadId, choice, p: request.permission ? 1 : 0 });
+}
+
+/** The phone app's `BotActivityProps` for a pushed state, version 1 or the earlier shape: no message text. */
 export function activityProps(activity: ActivitySendRequest["activity"]) {
   if (activity.version === 1) {
+    const { request } = activity;
     return {
       version: 1,
       botId: activity.botId,
@@ -77,7 +96,7 @@ export function activityProps(activity: ActivitySendRequest["activity"]) {
       waiting: activity.waiting,
       since: activity.since,
       link: activity.link,
-      answers: [],
+      answers: request ? (activity.answers ?? []).map(({ label, refusal }) => ({ label, refusal, link: answerTarget(request, label) })) : [],
     };
   }
   return {
@@ -96,7 +115,15 @@ export function activityProps(activity: ActivitySendRequest["activity"]) {
   };
 }
 
+/** The push APNs takes. Choices that would make it too large are left out: the ask still shows, and is answered in the chat. */
 export function liveActivityPayload(request: ActivitySendRequest, now: number) {
+  const payload = activityPayload(request, now);
+  if (!request.activity.answers || new TextEncoder().encode(JSON.stringify(payload)).byteLength <= APNS_PAYLOAD_BYTES) return payload;
+  const { request: _request, answers: _answers, ...activity } = request.activity;
+  return activityPayload({ ...request, activity }, now);
+}
+
+function activityPayload(request: ActivitySendRequest, now: number) {
   const seconds = Math.floor(now / 1_000);
   const contentState = { name: LIVE_ACTIVITY_NAME, props: JSON.stringify(activityProps(request.activity)) };
   return {

@@ -45,6 +45,7 @@ export async function enroll(options: {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(request),
+      redirect: "error",
       signal: AbortSignal.timeout(options.timeoutMs ?? ENROLL_TIMEOUT_MS),
     });
   } catch (error) {

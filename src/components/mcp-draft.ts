@@ -30,10 +30,18 @@ export type McpServerListing = (StdioMcpListing | RemoteMcpListing) & {
   scope?: "team" | "person"; managedBy?: string; runsOn?: { environmentId: string; label: string }; apps?: boolean;
   /** The bot whose own server this is. */
   bot?: string;
+  /** Only bots picked for it, one by one, can use it. */
+  optIn?: true;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
+  /** It is off because its address can't be reached. */
+  unreachable?: boolean;
   /** Its key was deleted from the Vault. */
   keyOff?: boolean;
+  /** Who has it, as the Bots section's summary line says it; the bots themselves are read when the section opens. */
+  botAccess?: Pick<import("@/lib/mcp-server-access").McpAccessView, "state" | "newBots" | "templateDecides" | "locked" | "pending">;
+  /** Choosing its bots was not finished: it stays off and cannot be switched on until that is saved. */
+  accessPending?: true;
 };
 
 export function isRemoteMcpListing(server: McpServerListing): server is RemoteMcpListing {
@@ -201,6 +209,10 @@ export function draftBody(
   if (!env.ok) return env;
   return { ok: true, body: { command, args: parseMcpArguments(draft.args), env: env.values } };
 }
+
+/** On a Team Cloud, a URL server with its own OAuth app or scopes and no key is one each person signs in to themselves. */
+export const signsInByPerson = (draft: McpDraft): boolean =>
+  draft.transport === "remote" && (draft.oauthClientId.trim() !== "" || /[^\s,]/.test(draft.oauthScopes)) && !draft.headers.some((row) => row.name.trim());
 
 /** The one key a URL server is reached with, which a Team Cloud keeps as this person's own when it's only for them. */
 export function soleKey(draft: McpDraft): string | null {

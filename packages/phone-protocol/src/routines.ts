@@ -119,10 +119,10 @@ export type RoutineHoldCause = "plan_cancelled" | "no_engine" | "no_connections"
 export const ROUTINE_HOLD_CAUSES: readonly RoutineHoldCause[] = ["plan_cancelled", "no_engine", "no_connections"];
 
 /** What a finished run left in the chat it reports to: nothing, because it
- * found nothing to tell; a report waiting for a turn there to end; or the bot
- * message it wrote. */
+ * found nothing to tell or posted into another chat itself (`postedElsewhere`);
+ * a report waiting for a turn there to end; or the bot message it wrote. */
 export type RoutineRunReport =
-  | { state: "quiet" }
+  | { state: "quiet"; postedElsewhere?: true }
   | { state: "pending" }
   | { state: "posted"; threadId: string; messageId: string };
 

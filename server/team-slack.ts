@@ -12,6 +12,7 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { cloudSignedTimestamp } from "./cloud-clock.ts";
+import { linkFailed, retryAfterSeconds } from "./retry-after.ts";
 
 /** On the Admin; must match openmaus-cloud's TEAM_SLACK_REPORT_PATH. */
 export const TEAM_SLACK_REPORT_PATH = "/api/cloud/machines/slack";
@@ -20,7 +21,7 @@ export const TEAM_SLACK_FILE = "team-slack-messages.json";
 export const TEAM_SLACK_ANSWER_MAX = 200_000;
 export const TEAM_SLACK_RUNNING_EVERY_MS = 10 * 60_000;
 const MAX_MESSAGES = 2_000, KEEP_FINISHED_MS = 7 * 24 * 3_600_000, KEEP_ANY_MS = 30 * 24 * 3_600_000;
-const FETCH_TIMEOUT_MS = 15_000, ANSWER_MAX_BYTES = 16 * 1024;
+const FETCH_TIMEOUT_MS = 15_000, LONGEST_RETRY_AFTER_MS = 3_600_000, ANSWER_MAX_BYTES = 16 * 1024;
 
 /** Must match openmaus-cloud's teamSlackSignature: a context of its own, so no other signed request reads as a report. */
 export function teamSlackSignature(secret: string, machineId: string, timestamp: string, nonce: string, body: string): string {
@@ -152,9 +153,10 @@ export interface TeamSlackReport {
   bot: TeamSlackBot;
   openUrl: string;
 }
-/** `told`: the Admin has it. `over`: the Admin wants no more about this message. `later`: no answer, or one that asks to
- * wait. `refused`: the Admin will not take this report as it is, so sending it again changes nothing. */
-export type TeamSlackReportOutcome = "told" | "over" | "later" | "refused";
+/** `told`: the Admin has it. `over`: the Admin wants no more about this message. `later`: no answer in time, or one that
+ * asks to wait. `{ retryAfterMs }`: the same, with the wait it named. `unreached`: the link refused or dropped the request.
+ * `refused`: the Admin will not take this report as it is, so sending it again changes nothing. */
+export type TeamSlackReportOutcome = "told" | "over" | "later" | "refused" | "unreached" | { retryAfterMs: number };
 
 const answerSchema = z.object({ ok: z.literal(true), done: z.boolean().optional() });
 
@@ -173,16 +175,20 @@ export function createTeamSlackReporter(options: { machineId: string; adminOrigi
       } });
     } catch (error) {
       log(`the Admin can't be reached for a Slack report (${error instanceof Error ? error.name : "error"})`);
-      return "later";
+      return linkFailed(error) ? "unreached" : "later";
     }
-    const text = await response.text().catch(() => "");
+    const text = await response.text().catch((error: unknown) => linkFailed(error) ? null : "");
     // Security: the answer's `stop` is never read. Only a member's own session stops a run (the Stop route).
     if (response.status === 404) return "over";
-    if (response.status === 429 || response.status >= 500) return "later";
+    if (response.status === 429 || response.status >= 500) {
+      const wait = retryAfterSeconds(response.headers);
+      return wait ? { retryAfterMs: Math.min(wait * 1000, LONGEST_RETRY_AFTER_MS) } : "later";
+    }
     if (response.status !== 200) {
       log(`the Admin refused a Slack report (HTTP ${response.status})`);
       return "refused";
     }
+    if (text === null) return "unreached";
     let answer: z.ZodSafeParseResult<z.infer<typeof answerSchema>>;
     try { answer = text.length > ANSWER_MAX_BYTES ? answerSchema.safeParse(null) : answerSchema.safeParse(JSON.parse(text)); } catch { answer = answerSchema.safeParse(null); }
     if (!answer.success) return "later";

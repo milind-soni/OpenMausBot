@@ -87,6 +87,8 @@ The examples below assume a global install; prefix them with `npx` otherwise.
 
 Once it runs, give bots work from another terminal with `openmausbot run`, and see them all with `openmausbot status --watch`: [the command line](headless-cli.md).
 
+When another program uses port 8799, a start from a terminal takes 18799 or 28799 instead and says so. A port you name with `--port` or `OMB_PORT` is never swapped for another, and neither is a service's.
+
 `start` accepts the same server options as `serve`, including `--port`, `--data-dir`, `--tailscale`, `--tunnel`, and `--public-url`. Keep using your custom data directory and port when starting or pairing:
 
 ```sh
