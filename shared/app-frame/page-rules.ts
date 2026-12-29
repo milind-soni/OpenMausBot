@@ -1,3 +1,5 @@
+/** The height a page in the reply loads at, unseen, until its frame says its own; one drawn to its window keeps it. */
+export const PAGE_IN_REPLY_START_HEIGHT = 160;
 /** The tallest a page's frame grows in the reply; a taller page scrolls inside it. */
 export const PAGE_IN_REPLY_MAX_HEIGHT = 20_000;
 
@@ -65,18 +67,14 @@ function* stylesOf(html: string): Generator<string> {
   }
 }
 
-/** CSS without what holds no length: comments, quoted strings (`content: "100vh"`) and unquoted urls. */
-function lengthsOf(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, " ")
-    .replace(/"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)/g, " ")
-    .replace(/url\([^)]*\)?/gi, " ");
-}
+/** What holds no length in CSS: comments, quoted strings (`content: "100vh"`; one never closed ends with its line) and
+ * unquoted urls. Found in one pass, so a comment's marks inside a string or a url hide nothing after it. */
+const NO_LENGTH = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n\r\f])*"?|'(?:\\[\s\S]|[^'\\\n\r\f])*'?|url\((?!\s*["'])[^)]*\)?/gi;
 
 /** The first length in the page's CSS that follows the frame's height, or undefined when it has none. */
 export function viewportHeightUnit(html: string): string | undefined {
   for (const css of stylesOf(html)) {
-    const found = FOLLOWS_FRAME.exec(lengthsOf(css))?.[0];
+    const found = FOLLOWS_FRAME.exec(css.replace(NO_LENGTH, " "))?.[0];
     if (found !== undefined) return found;
   }
   return undefined;

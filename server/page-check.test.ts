@@ -85,8 +85,11 @@ describe("a page check", () => {
     const { check, run, chrome } = checking();
     expect(await check({ tool: "show_html", check: true, html: CHART })).toEqual({ ok: true, check: passed, refusal: null });
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ chrome, width: 728, theme: "dark" }));
-    await check({ html: CHART, width: 20, appearance: "light" });
+    await check({ html: CHART, jsx: null, path: null, width: 20, appearance: "light" });
     expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ width: 240, theme: "light" }));
+    expect(run.mock.lastCall).not.toHaveProperty("0.startHeight");
+    await check({ html: CHART, height: 2_000 });
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ startHeight: 720 }));
     run.mockClear();
     expect(await check({ html: "<div style=\"height:100vh\"></div>" })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("100vh") });
     expect(await check({ path: "site" })).toMatchObject({ ok: false, status: 400 });

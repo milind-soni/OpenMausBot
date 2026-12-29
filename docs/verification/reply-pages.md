@@ -32,11 +32,13 @@ pnpm exec vitest run server/page-check.e2e.test.ts
 ```
 
 It runs where a Chrome is found (`OMB_TEST_CHROME`, or Google Chrome where it installs). `show_html` with `check: true`
-draws the page once in a headless Chrome on the server and answers with a picture at the reply's width, the height and
-the page's console; nothing appears in the chat. A page that logs an error or whose height follows its frame is refused
-with the reason. The page's own requests are answered as in the reply, except that it reads none of the bot's data and
-calls no connected app. It cannot reach this computer, its network, a file or a cloud metadata service, and a page that
-hangs or runs out of memory is closed at the deadline.
+draws the page once in a headless Chrome on the server and answers with a picture, the height and the page's console;
+nothing appears in the chat. The page is drawn 728px wide, as the reply is in a wide window, or at the `width` the bot
+gives (240 to 1,600px), so in a narrower chat it can look different. A page that logs an error or whose height follows
+its frame is refused with the reason. A page that would come in a card and a page from a folder are not checked; the bot
+is told to show them without `check`. The page's own requests are answered as in the reply, except that it reads none of
+the bot's data and calls no connected app. It cannot reach this computer, its network, a file or a cloud metadata
+service, and a page that hangs or runs out of memory is closed at the deadline.
 
 A page that passed can be shown by its `check_id` for up to half an hour, only in the conversation it was checked in:
 

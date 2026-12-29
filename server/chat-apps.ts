@@ -856,11 +856,11 @@ async function checkBotPage(input: Record<string, unknown>, deps: {
   botId: string; threadId: string; store: Pick<AgentCardStore, "messagesFor">; docs: Pick<AppDocs, "read">; fit: boolean;
   chrome: PageChrome | null; run: typeof checkPage;
 }): Promise<PageCheckResult> {
-  if (input.path !== undefined) return { ok: false, status: 400, error: "check: send the page as html or jsx; a folder page is checked by showing it." };
   const titled = { ...input, title: typeof input.title === "string" && input.title.trim() ? input.title : "Check" };
   const parsed = input.app_id === undefined ? parseShowHtmlInput(titled) : parseUpdateHtmlInput(titled);
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
   const { value } = parsed;
+  if (value.path !== undefined) return { ok: false, status: 400, error: "check: send the page as html or jsx; a folder page is checked by showing it." };
   const replaces = "appId" in value ? ownPage(deps.store, deps.threadId, value.appId, deps.botId) : undefined;
   if (replaces && !replaces.ok) return replaces;
   if (!deps.fit || (replaces && replaces.row.app.fit !== true)) return { ok: false, status: 400, error: CHECK_OF_A_CARD };
@@ -881,7 +881,8 @@ async function checkBotPage(input: Record<string, unknown>, deps: {
   });
   try {
     const source = made.page.format !== "jsx" && typeof input.html === "string" ? input.html : undefined;
-    const check = await deps.run({ chrome, doc, width, theme, ...(source ? { source } : {}) });
+    const startHeight = replaces ? replaces.row.app.height : "height" in value ? value.height : undefined;
+    const check = await deps.run({ chrome, doc, width, theme, ...(startHeight === undefined ? {} : { startHeight }), ...(source ? { source } : {}) });
     return { ok: true, check, refusal: pageCheckRefusal(check) };
   } catch (error) {
     return { ok: false, status: 503, error: `check: the page could not be drawn (${error instanceof Error ? error.message : String(error)}). Show it without check.` };

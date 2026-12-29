@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { AppDocument, AppUse } from "../shared/app.ts";
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
+import { PAGE_IN_REPLY_START_HEIGHT } from "../shared/app-frame/page-rules.ts";
 import { launchChrome } from "./browser/chrome/launch.ts";
 import { isBrowserProcess, listProcesses, userDataDirOf } from "./browser/chrome/processes.ts";
 import { createPageChrome } from "./page-chrome.ts";
@@ -59,6 +60,21 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     const phone = await check(page(CHART), 390, "light");
     expect(phone.loops).toBe(false);
     expect(phone.contentHeight).toBeLessThan(400);
+  }, 120_000);
+
+  it("gives a page drawn to its window the height the reply keeps it at, and a short one its own", async () => {
+    const pictured = (png: string) => Buffer.from(png, "base64").readUInt32BE(20);
+    const map = page("<style>html,body{margin:0}#map{position:fixed;inset:0;background:teal}</style><div id=map>Map</div>");
+    for (const startHeight of [undefined, 400]) {
+      const drawn = await checkPage({ chrome, doc: map, width: 728, theme: "dark", ...(startHeight ? { startHeight } : {}) });
+      expect(drawn).toMatchObject({ contentHeight: startHeight ?? PAGE_IN_REPLY_START_HEIGHT, loops: false });
+      expect(pictured(drawn.png)).toBe(drawn.contentHeight);
+      expect(pageCheckRefusal(drawn)).toBeNull();
+    }
+    const short = await checkPage({ chrome, doc: page("<div style=\"height:100px\">One line</div>"), width: 728, theme: "dark", startHeight: 400 });
+    expect(short.contentHeight).toBeGreaterThanOrEqual(100);
+    expect(short.contentHeight).toBeLessThan(PAGE_IN_REPLY_START_HEIGHT);
+    expect(pictured(short.png)).toBe(short.contentHeight);
   }, 120_000);
 
   it("hears a script error and a height that follows the frame", async () => {

@@ -34,6 +34,7 @@ function checkedPage(declared: { uses?: AppUse[]; connectors?: AppConnectorUse[]
   const bridge = createCheckBridge({
     doc: botHtmlDocument({ messageId: "check", rev: 0, html: "<p>x</p>", ...declared }), width: 728, theme: "light",
     post: (message) => { const copy = structuredClone(message); queueMicrotask(() => { for (const listener of listeners) listener({ source: parent, data: copy }); }); },
+    resize: () => {},
   });
   closing.push(() => bridge.close(), () => page.happyDOM.close());
   new Function("window", "document", "ResizeObserver", "requestAnimationFrame", APP_HELPER_SOURCE)(

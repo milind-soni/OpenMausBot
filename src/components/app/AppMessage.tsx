@@ -20,16 +20,14 @@ import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
 import { useSaveAsApp } from "./SaveAsApp";
-import { PAGE_IN_REPLY_MAX_HEIGHT } from "../../../shared/app-frame/page-rules";
+import { PAGE_IN_REPLY_MAX_HEIGHT, PAGE_IN_REPLY_START_HEIGHT } from "../../../shared/app-frame/page-rules";
 import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
 
 const WIDTH = "max-w-[760px]";
 const CARD_WIDTH = "max-w-[560px]";
 const CARD_TITLE = "truncate px-5 pt-5 text-[17px] font-semibold leading-6 text-ink";
 const CARD_TITLE_HEIGHT = 44;
-/** The height a page in the reply loads at, unseen, when the bot gave none: it is shown once its frame says its own. */
-const FIT_START_HEIGHT = 160;
-/** How long a loaded page that has not said its size is waited for before it goes in at FIT_START_HEIGHT. */
+/** How long a loaded page that has not said its size is waited for before it goes in at PAGE_IN_REPLY_START_HEIGHT. */
 const FIT_QUIET_MS = 800;
 const DOC_REUSE_MS = 60_000;
 
@@ -125,7 +123,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const bordered = payload.border !== false && !fit;
   const docKey = payload.doc ? `${message.id}:${payload.doc}:${rev}` : "";
   const [height, setHeight] = useState(() => heights.get(`${message.id}:${rev}`) ?? heights.get(`${message.id}:${rev - 1}`) ?? payload.height
-    ?? (fit ? FIT_START_HEIGHT : page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
+    ?? (fit ? PAGE_IN_REPLY_START_HEIGHT : page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
   const [infoOpen, setInfoOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -354,7 +352,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       threadId={threadId}
       title={payload.title}
       // A frame of no size is never drawn by the browser, so a page held at 0 still loads in a frame of its starting size.
-      height={shownHeight || height || FIT_START_HEIGHT}
+      height={shownHeight || height || PAGE_IN_REPLY_START_HEIGHT}
       handle={frame}
       onHeight={onHeight}
       {...(fit ? { onLoaded, ...(!room && !fullScreen && !point.pointing ? { onOpen: tools.fullScreen.toggle } : {}) } : {})}

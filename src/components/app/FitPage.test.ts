@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { onRowGrown } from "@/lib/row-growth";
-import { fitOpenClass, useHoldReadingPlace } from "./FitPage";
+import { fitOpenClass, useFitGutter, useHoldReadingPlace } from "./FitPage";
 import { createFitHeights, currentFitLook, fitHeightKey } from "./fit-heights";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,6 +45,27 @@ describe("the button that opens a page", () => {
       expect(classes).toEqual(expect.arrayContaining(["opacity-0", "group-hover/fit:opacity-100", "focus-visible:opacity-100", "touch:opacity-100", "size-9", "touch:before:absolute", "touch:before:-inset-1"]));
       expect(classes.filter((name) => name.includes("pointer-events"))).toEqual([]);
     }
+  });
+
+  it("sits beside the page only when there is room at its own side of the reply, which is the left in a right-to-left language", () => {
+    const scroller = document.body.appendChild(document.createElement("div"));
+    scroller.className = "glass-scroller";
+    const host = scroller.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const measured = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return (this === scroller ? { left: 0, right: 1_000 } : { left: 20, right: 900 }) as DOMRect;
+    });
+    function Row({ direction }: { direction: "ltr" | "rtl" }) {
+      const row = useRef<HTMLDivElement | null>(null);
+      return createElement("div", { ref: row, style: { direction }, "data-room": useFitGutter(row, true) });
+    }
+    for (const [direction, room] of [["ltr", "true"], ["rtl", "false"]] as const) {
+      act(() => root.render(createElement(Row, { key: direction, direction })));
+      expect(host.querySelector("[data-room]")?.getAttribute("data-room"), direction).toBe(room);
+    }
+    act(() => root.unmount());
+    measured.mockRestore();
+    scroller.remove();
   });
 });
 

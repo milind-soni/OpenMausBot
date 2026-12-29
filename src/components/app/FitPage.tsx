@@ -28,7 +28,8 @@ export function useFitGutter(row: RefObject<HTMLElement | null>, on: boolean): b
     if (!on || !el || !scroller) return;
     const check = () => {
       const box = el.getBoundingClientRect(), outer = scroller.getBoundingClientRect();
-      setRoom(outer.right - box.right >= GUTTER_PX);
+      const free = getComputedStyle(el).direction === "rtl" ? box.left - outer.left : outer.right - box.right;
+      setRoom(free >= GUTTER_PX);
     };
     check();
     if (typeof ResizeObserver === "undefined") return;

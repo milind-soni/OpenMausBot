@@ -28,7 +28,11 @@ export interface CheckBridge {
 /** The reply's bridge for a page nobody has seen: it answers as the reply would to a page nobody has clicked in, keeps the
  * page's state for this check only and changes nothing. Security: a turn may check a page without asking anyone, so a page
  * being checked reaches neither the bot's data nor a connected app, which that turn may have to ask for. */
-export function createCheckBridge(input: { doc: AppDocument; width: number; theme: "light" | "dark"; post(message: JsonRpcMessage): void }): CheckBridge {
+export function createCheckBridge(input: {
+  doc: AppDocument; width: number; theme: "light" | "dark"; post(message: JsonRpcMessage): void;
+  /** The height the reply would give the page's frame, each time the page says its size. */
+  resize(height: number): void;
+}): CheckBridge {
   const frame = {};
   let state: Record<string, unknown> = {};
   const bridge = createAppBridge({
@@ -53,7 +57,7 @@ export function createCheckBridge(input: { doc: AppDocument; width: number; them
       sendMessage: async () => {},
       openLink: () => {},
       setContext: () => {},
-      resize: () => {},
+      resize: (height) => input.resize(height),
       engaged: () => false,
       teardownRequested: () => {},
       now: () => Date.now(),

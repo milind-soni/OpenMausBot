@@ -47,8 +47,9 @@ function withCheckedPage(args: Json, context: ToolCallContext): Json | string {
 
 /** show_html `check`: the page drawn unshown; the bot sees what the person would. */
 async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const given: Json = { ...args, title: typeof args.title === "string" && args.title.trim() ? args.title : undefined };
   const call: Json = {};
-  for (const field of [...PAGE_FIELDS, "title", "uses"]) if (args[field] !== undefined) call[field] = args[field];
+  for (const field of [...PAGE_FIELDS, "title", "height", "uses"]) if (given[field] !== undefined && given[field] !== null) call[field] = given[field];
   const replaces = agentsCallMember("show_html", args) === "update_html" ? { app_id: args.app_id } : {};
   const answer = await context.client.apiResponse(CARD_ROUTE, { method: "POST", body: JSON.stringify({
     tool: "show_html", check: true, ...call, ...replaces, ...(typeof args.width === "number" ? { width: args.width } : {}),

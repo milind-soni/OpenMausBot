@@ -279,6 +279,10 @@ describe("a page checked before it is shown", () => {
     expect(shown.text).toBe(`Ready to show: call show_html with check_id "${shown.id}", and leave the page out.\nwidth 728px, contentHeight 240px.\nConsole: nothing.`);
     await callTool("show_html", { check_id: shown.id }, shown.context);
     expect(shown.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE }));
+    const map = await checked({ ...PAGE, height: 400 });
+    expect(map.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, ...PAGE, height: 400 }));
+    await callTool("show_html", { check_id: map.id }, map.context);
+    expect(map.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE, height: 400 }));
   });
 
   it("is shown only by the bot, in the conversation and within the half hour it was checked for", async () => {
@@ -313,6 +317,13 @@ describe("a page checked before it is shown", () => {
     apiResponse.mockClear();
     await callTool("show_html", { check_id: id, title: "Signups" }, context);
     expect(apiResponse).toHaveBeenCalledExactlyOnceWith(...posted({ tool: "show_html", html: "<p>chart</p>", title: "Signups" }));
+  });
+
+  it("takes a field sent blank or null as left out, as engines that fill in every field send it", async () => {
+    const { apiResponse, text } = await checked({ html: "<p>chart</p>", jsx: null, path: null, title: "  ", uses: null });
+    expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, html: "<p>chart</p>" }));
+    expect(text).toContain("and its title, and leave the page out.");
+    expect((await checked({ ...PAGE, title: null })).text).toContain("and its title, and leave the page out.");
   });
 
   it("that is not ready is an error to the model and to the log, with what to change and no id", async () => {
