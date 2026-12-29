@@ -449,7 +449,7 @@ describe("createMcpBridgeInterceptor", () => {
     expect(forwarded).toEqual([]);
   });
 
-  it("keeps an engine's cancel from the driver, so the next call waits for the action under way", () => {
+  it("never hands an engine's cancel on as it came", () => {
     const forwarded: string[] = [];
     const answered: string[] = [];
     const intercept = createMcpBridgeInterceptor({

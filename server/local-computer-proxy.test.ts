@@ -25,6 +25,7 @@ let calls = 0;
 readline.createInterface({input: process.stdin}).on("line", (line) => {
   const message = JSON.parse(line);
   if (message.method === "tools/call") calls += 1;
+  if (message.params?.large) process.stderr.write("answering\\n");
   process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:message.id,result:{
     forwarded:message.method,calls,
     marker:process.env.CUA_FIXTURE_MARKER,
@@ -70,7 +71,7 @@ readline.createInterface({input: process.stdin}).on("line", (line) => {
 `;
 
 describe("local computer proxy (isolated child and control endpoint)", () => {
-  it.each(["node", "electron"])("%s: keeps discovery lease-free, refuses contention and outages, and drains the final gated frame", async (runtime) => {
+  it.each(["node", "electron"])("%s: keeps discovery lease-free, refuses contention and outages, and drains the last answer when the engine leaves", async (runtime) => {
     let held = true;
     let unavailable = false;
     let delayMs = 0;
@@ -128,14 +129,12 @@ describe("local computer proxy (isolated child and control endpoint)", () => {
         replies.delete(message.id);
       });
       let nextId = 0;
-      const rpc = (method: string, params = {}, end = false, waitMs = 5_000): Promise<any> => {
+      const rpc = (method: string, params = {}, waitMs = 5_000): Promise<any> => {
         const id = ++nextId;
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => reject(new Error(`no fixture response for ${id}`)), waitMs);
           replies.set(id, (value) => { clearTimeout(timer); resolve(value); });
-          const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n";
-          if (end) child!.stdin!.end(frame);
-          else child!.stdin!.write(frame);
+          child!.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
         });
       };
       expect((await rpc("initialize")).result.forwarded).toBe("initialize");
@@ -146,7 +145,7 @@ describe("local computer proxy (isolated child and control endpoint)", () => {
       expect(refused.result).toMatchObject({ isError: true, content: [{ type: "text", text: reason }] });
       // The harness holds its check while the computer is busy; the bridge's real client must wait past 2 s.
       delayMs = 2_600;
-      const slow = await rpc("tools/call", { name: "click" }, false, 8_000);
+      const slow = await rpc("tools/call", { name: "click" }, 8_000);
       expect(slow.result).toMatchObject({ isError: true, content: [{ type: "text", text: reason }] });
       delayMs = 0;
       held = false;
@@ -158,7 +157,8 @@ describe("local computer proxy (isolated child and control endpoint)", () => {
       expect(outage.result).toMatchObject({ isError: true, content: [{ type: "text", text: CONTROL_UNCONFIRMED }] });
       unavailable = false;
       const exited = once(child, "exit");
-      const final = await rpc("tools/call", { name: "screenshot", large: true }, true);
+      child.stderr!.on("data", () => { if (stderr.includes("answering")) child!.stdin!.end(); });
+      const final = await rpc("tools/call", { name: "screenshot", large: true });
       expect(final.result.calls).toBe(2);
       expect(final.result.tail).toHaveLength(150_000);
       expect(await exited).toEqual([0, null]);

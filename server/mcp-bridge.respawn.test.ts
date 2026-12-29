@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
+import { CONTROL_CALL_WITHDRAWN, CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 import { writeListRecord } from "./mcp-list-front.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -190,7 +190,7 @@ globalThis.setTimeout = (run, ms, ...rest) => {
     const { result } = await reply(3);
     expect(result.content[0].text).toBe(refusal ?? "ok");
     expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(refusal ? ["call crash"] : ["call crash", "call press"]);
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=4"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=4"]);
     expect(bridge.exitCode).toBeNull();
   }, 30_000);
 
@@ -257,7 +257,7 @@ ${readFileSync(helper, "utf8").replace('if (frame.method === "initialize") {', `
     const helperLog = readFileSync(log, "utf8");
     expect(helperLog.match(/^start$/gm)).toHaveLength(2);
     expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash", "call look"]);
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=", "/control?takes=0"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=", "/control?takes=0"]);
   }, 30_000);
 
   it("asks the gate again when the new helper came up before the gate's first answer", async () => {
@@ -450,28 +450,15 @@ describe("a helper that takes one call at a time", () => {
     expect(acted(log)).toEqual(["begin a", "end a", "begin b", "end b", "begin c", "end c"]);
   }, 30_000);
 
-  it("still sends the calls that wait when the agent closes its end", async () => {
-    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
-    const { bridge, call, initialize } = startBridge(entry);
-    await initialize(1);
-    call(2, "a");
-    call(3, "b");
-    bridge.stdin.end();
-    await waitForExit(bridge);
-    expect(bridge.signalCode).toBeNull();
-    expect(acted(log)).toContain("begin b");
-  }, 30_000);
-
   it("ends with the agent when a call hangs and another waits behind it, which is then never sent", async () => {
     const { log, entry } = bridgeHome(ONE_AT_A_TIME.replace("setTimeout(", 'if (name !== "hang") setTimeout('));
-    writeFileSync(entry, `const later = globalThis.setTimeout;
-globalThis.setTimeout = (run, ms, ...rest) => later(run, ms === ${CONTROL_ACT_WITHIN_MS} ? 100 : ms, ...rest);
-${readFileSync(entry, "utf8")}`);
-    const { bridge, call, initialize } = startBridge(entry);
+    const { bridge, call, reply, initialize } = startBridge(entry);
     await initialize(1);
     call(2, "hang");
+    await vi.waitFor(() => expect(acted(log)).toEqual(["begin hang"]), 10_000);
     call(3, "b");
     bridge.stdin.end();
+    expect((await reply(3)).result.content[0].text).toBe(CONTROL_CALL_WITHDRAWN);
     await waitForExit(bridge);
     expect(bridge.signalCode).toBeNull();
     expect(acted(log)).toEqual(["begin hang"]);
@@ -517,7 +504,7 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
     passTime();
     answer({ takeSequence: 0 });
     expect((await reply(4)).result.content[0].text).toBe("ok");
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=0", "/control"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=0", "/control?takes="]);
     expect(gate.arrived).toEqual([start, start, start, start]);
   }, 30_000);
 
