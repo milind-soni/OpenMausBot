@@ -87,7 +87,7 @@ function forEachAnyStagedEntry(stagedDir: string, manifest: AnyStagedManifest, v
 }
 
 /** The existing maintenance gate owns exclusivity until this worker has exited; `signal` stops the worker, and the export fails.
- * Keep synchronous file validation/fsync intact, but off the request thread. */
+ * File validation is synchronous, so it stays off the request thread. */
 export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions, signal?: AbortSignal): Promise<CreatedWorkspaceBackup> {
   flushLaterSaves();
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
@@ -125,6 +125,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
   const job = newJob(dataDir, jobId);
   const snapshot = join(job.directory, "snapshot");
   folder(join(snapshot, "data"));
+  const copyScratch = Buffer.allocUnsafe(256 * 1024);
   const entries: Entry[] = [];
   const foldedPaths = new Map<string, string>();
   const warnings = ["Stop external editors and managed desktops before exporting; files written outside this server cannot be frozen by the backup gate.", "Conversation text and user files are not redacted and may contain secrets you pasted. Keep the encrypted backup private.", RESTORE_WARNING];
@@ -233,7 +234,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               writeJson(destination, value);
             }
             copied = { size: lstatSync(destination).size, mode: 0o600, sha256: hashFile(destination) };
-          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination);
+          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination, false, copyScratch);
           bytes += copied.size;
           if (DATA_TABLES.test(path)) dataBytes += copied.size;
           if (bytes > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes, dataBytes);
