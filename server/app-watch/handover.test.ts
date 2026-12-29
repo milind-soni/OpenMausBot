@@ -11,7 +11,7 @@ import { at, ME, world, type Mail, type World } from "./testing/world.ts";
 const ROUTINE = { id: "brief", name: "My day", prompt: "Check my day.", target: "bot", botId: "chief", checks: ["mail"], access: "read-and-draft", deliver: "brief", createdAt: 0 } as unknown as Routine;
 let w: World, checks: ReturnType<typeof createRoutineChecks>;
 const reports: CheckReport[] = [];
-let inbox: Mail[], told: string[], helpers: boolean, whileSorting: () => unknown;
+let inbox: Mail[], told: string[], helpers: boolean, whileReading: () => unknown, whileSorting: () => unknown;
 
 /** The brief shows these emails. */
 function tells(emails: readonly EmailHeader[]): void {
@@ -30,6 +30,7 @@ function load(alone = false): void {
   const reads = { session: () => ({
     address: async () => ME,
     async emails(since: number, limit: number, until = Infinity) {
+      whileReading();
       const found = inbox.filter((one) => one.at >= since && one.at <= until).sort((a, b) => b.at - a.at).map((one): EmailHeader => ({ id: one.id, threadId: one.threadId, at: one.at, from: one.from, subject: one.subject, preview: "" }));
       return { emails: found.slice(0, limit), more: found.length > limit };
     },
@@ -59,7 +60,7 @@ const byBot = () => w.allSaid().filter((one) => /Untold|Held/.test(one));
 
 beforeEach(() => {
   w = world({ start: "08:00" });
-  [inbox, told, helpers, whileSorting, reports.length] = [[], [], true, () => {}, 0];
+  [inbox, told, helpers, whileReading, whileSorting, reports.length] = [[], [], true, () => {}, () => {}, 0];
   w.bot("mailer");
   load();
 });
@@ -401,6 +402,7 @@ describe("random days", () => {
         () => { w.paused.add("scout"); }, () => { w.noAccess.add("scout"); }, () => { const one = w.engine.state.get().followed.find(({ closed }) => !closed); if (one) w.engine.switchOff(one.id); },
       ] : []),
     ];
+    whileReading = () => { if (run && chance(0.3)) end(run.works); };
     whileSorting = () => (chance(0.3) ? pick(acts.filter((_, i) => i !== 10))() : undefined);
     const pass = async (busy: boolean) => {
       minute += 1;
@@ -414,9 +416,10 @@ describe("random days", () => {
       if (busy && chance(0.06)) await pick(acts)();
       if (run && run.ends <= minute) end(run.works);
       if (minute % 15) return;
-      const found = await checks.check(ROUTINE, { manual: false, ...(failed && chance(0.5) ? { hold: "backoff" as const } : {}) });
-      if (found.run) run = { key: found.run.key, ends: minute + 1 + Math.floor(roll() * 14), works: !busy || chance(0.6) };
+      const hold = run ? "running" as const : failed && chance(0.5) ? "backoff" as const : undefined;
       failed = false;
+      const found = await checks.check(ROUTINE, { manual: false, ...(hold ? { hold } : {}) });
+      if (found.run) run = { key: found.run.key, ends: minute + 1 + Math.floor(roll() * 40), works: !busy || chance(0.6) };
     };
     while (minute < 360) await pass(true);
     w.on = true;

@@ -55,7 +55,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
       async thread() { return []; },
     }),
   };
-  const sorted: Array<[string, number]> = [];
+  const sorted: Array<[string, number]> = [], helpers = { sort: false };
   const checks = createRoutineChecks({
     dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true,
     look: async () => {
@@ -67,7 +67,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
     watched: (_app, accountId) => options.watched?.[accountId] ?? null, takenByWatch: (_app, _accountId, id) => options.taken?.has(id) === true,
-    ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
+    inbox: { ready: () => options.helpersAnswer === false || helpers.sort, triage: async (batch) => (options.helpersAnswer === false ? null : { picks: batch.map(({ id }) => ({ id, why: "", needsReply: false })), unsorted: [] }) },
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
     id: "watch", name: "Keep an eye on my day", prompt: "Check my day.", target: "bot", botId: "chief", runOn: "maus", enabled: true,
@@ -90,7 +90,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     events.push(event);
     return event;
   };
-  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, sessions, mailAccounts, held, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
+  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, helpers, sessions, mailAccounts, held, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
 }
 
 const run = (key: string, status: RoutineRun["status"], deliver?: "brief"): RoutineRun => ({
@@ -153,6 +153,41 @@ describe("a routine's checks", () => {
     s.advance(15 * MINUTE);
     const again = await s.checks.check(s.routine(), { manual: false });
     expect(s.checks.items(again.run!.key)?.mail.map((email) => email.id)).toEqual(["a"]);
+  });
+
+  it.each([["after the next check", false], ["while the next check reads", true]])("a run that fails %s still gives its items back", async (_when, reading) => {
+    const s = setup(), watch = s.routine({ checks: ["mail"] });
+    s.mail("a", 5);
+    const first = await s.checks.check(watch, { manual: false });
+    s.advance(15 * MINUTE);
+    let read!: () => void;
+    s.held.set("emails:undefined", new Promise((resolve) => { read = resolve; }));
+    const next = s.checks.check(watch, { manual: false, hold: "running" });
+    if (reading) s.checks.settled(run(first.run!.key, "failed"));
+    read();
+    await next;
+    if (!reading) s.checks.settled(run(first.run!.key, "failed"));
+    s.advance(15 * MINUTE);
+    const again = await s.checks.check(watch, { manual: false });
+    expect(again.run && s.checks.items(again.run.key)?.mail.map((email) => email.id)).toEqual(["a"]);
+  });
+
+  it("a run that fails gives its items back, also when their app was not connected at the check in between", async () => {
+    const s = setup({ connected: { gmail: true, outlook: true } }), watch = s.routine({ checks: ["mail"] });
+    s.mail("a", 5);
+    const first = await s.checks.check(watch, { manual: false });
+    s.advance(15 * MINUTE);
+    s.connected.gmail = false;
+    s.lookup.changes += 1;
+    s.outlookMail("b", 1);
+    s.helpers.sort = true;
+    await s.checks.check(watch, { manual: false, hold: "running" });
+    s.checks.settled(run(first.run!.key, "failed"));
+    s.connected.gmail = true;
+    s.lookup.changes += 1;
+    s.advance(15 * MINUTE);
+    await s.checks.check(watch, { manual: false });
+    expect(s.reports.flatMap(({ picked = [] }) => picked.map(({ email }) => email.id))).toEqual(["b", "a"]);
   });
 
   it("a read that fails is trouble, never nothing new; it keeps the cursor and is not retried every tick", async () => {

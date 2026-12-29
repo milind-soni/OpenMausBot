@@ -335,6 +335,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const items: CheckItems = { mail: [], prep: [], runs: [] };
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
+    // Mail a run held when this check began keeps the cursor back, so a failed run's mail is read again.
+    const heldMail = Object.values(entry.pending ?? {}).some((one) => one.mail.length > 0);
     let wakeAt: number | undefined;
     let ours = (emails: readonly EmailHeader[]): EmailHeader[] => [...emails], keepBack = (): void => {};
     const look = checks.includes("calendar") || checks.includes("mail") ? await lookFor(routine, context.manual, at) : null;
@@ -522,7 +524,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
           const judged = new Set([...(entry.judged ?? []), ...held]);
           const plan = planMail({ now: at, emails, judged });
           const waiting = plan.waiting.length;
-          const advanced = waiting || more || mailFailed || skippedMail ? undefined : at;
+          const advanced = waiting || more || mailFailed || skippedMail || heldMail ? undefined : at;
           const helpers = brief && deps.inbox?.ready() === true;
           if (helpers) report.helpersSort = true;
           const sorting = helpers && plan.batch.length ? await deps.inbox!.triage(plan.batch, deps.dismissedFrom()) : null;
@@ -536,9 +538,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             const sorted = batch.filter((email) => !unsorted.includes(email));
             entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id), ...quiet.map((email) => email.id)])], MAX_JUDGED);
             if (sorted.length) deps.sorted?.(routine.id, sorted.length);
-            // Mail an earlier run still holds keeps the cursor back, so a failed run's mail is read again.
-            const heldMail = Object.values(entry.pending ?? {}).some((one) => one.mail.length > 0);
-            if (advanced !== undefined && !heldMail && !unsorted.length) entry.mailCursor = advanced;
+            if (advanced !== undefined && !unsorted.length) entry.mailCursor = advanced;
           }
           if (helpers && unsorted.length && !aiAllowed) {
             if (!context.hold) unjudged = true;
