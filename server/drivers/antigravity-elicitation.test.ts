@@ -320,7 +320,7 @@ describe("parseAntigravityElicitationForm", () => {
       },
     })).toBeNull();
     // Array field carrying unsupported array-level constraints such as `contains` or `prefixItems`.
-    for (const extra of [{ contains: { const: "1" } }, { prefixItems: [{ const: "1" }] }, { uniqueItems: "yes" }]) {
+    for (const extra of [{ contains: { const: "1" } }, { prefixItems: [{ const: "1" }] }, { uniqueItems: "yes" }, { writeOnly: true }]) {
       expect(parseAntigravityElicitationForm({
         mode: "form",
         requestedSchema: {
@@ -334,6 +334,17 @@ describe("parseAntigravityElicitationForm", () => {
         },
       })).toBeNull();
     }
+
+    // No-op `writeOnly: false` on an array field remains accepted.
+    expect(parseAntigravityElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: { ...multiChoiceField, writeOnly: false },
+        },
+      },
+    })).not.toBeNull();
   });
 
   it("disambiguates comma-colliding multi-select titles and handles 15 adversarial labels in bounded time", () => {

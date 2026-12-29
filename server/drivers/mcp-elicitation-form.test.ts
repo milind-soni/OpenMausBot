@@ -486,6 +486,7 @@ describe("mcp-elicitation-form", () => {
         tags: {
           type: "array",
           uniqueItems: true,
+          writeOnly: false,
           items: { type: "string", enum: ["a", "b"], maxLength: 1, pattern: "^[a-z]$" },
         },
       },
@@ -493,6 +494,17 @@ describe("mcp-elicitation-form", () => {
     });
     expect(valid).not.toBeNull();
     expect(elicitationContent(valid!, "a, b")).toEqual({ tags: ["a", "b"] });
+
+    expect(elicitationForm({
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          writeOnly: true,
+          items: { type: "string", enum: ["a", "b"] },
+        },
+      },
+    })).toBeNull();
   });
 
   it("supports submitting an empty selection for a required minItems: 0 array alongside another answered field", () => {

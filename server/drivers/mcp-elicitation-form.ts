@@ -108,6 +108,7 @@ const ARRAY_FIELD_KEYS = new Set([
   "examples",
   "deprecated",
   "readOnly",
+  "writeOnly",
   "items",
   "minItems",
   "maxItems",
@@ -583,6 +584,7 @@ export function parseChoiceEntry(value: unknown): ChoiceEntry | null {
 /** Validates an array field's own keywords, rejecting unsupported constraints such as `contains` or `prefixItems`. */
 export function validateArrayFieldSchema(field: Record<string, unknown>): boolean {
   if (!Object.keys(field).every((key) => ARRAY_FIELD_KEYS.has(key))) return false;
+  if (field.writeOnly !== undefined && field.writeOnly !== false) return false;
   return field.uniqueItems === undefined || typeof field.uniqueItems === "boolean";
 }
 
