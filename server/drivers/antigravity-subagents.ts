@@ -109,21 +109,22 @@ type PreparedForwardedUpdate =
       bytes: number;
     };
 
-function prepareForwardedUpdate(
+function prepareForwardedChunk(
+  childToolCallId: string,
+  text: string,
+): Extract<PreparedForwardedUpdate, { kind: "chunk" }> {
+  return {
+    kind: "chunk",
+    childToolCallId,
+    text,
+    bytes: PENDING_ENTRY_OVERHEAD_BYTES + Buffer.byteLength(childToolCallId, "utf8") + Buffer.byteLength(text, "utf8"),
+  };
+}
+
+function prepareForwardedToolUpdate(
   childToolCallId: string,
   update: Record<string, any>,
-): PreparedForwardedUpdate | undefined {
-  if (update.sessionUpdate === "tool_call_content_chunk") {
-    const text = extractChunkText(update);
-    if (!text) return undefined;
-    return {
-      kind: "chunk",
-      childToolCallId,
-      text,
-      bytes: PENDING_ENTRY_OVERHEAD_BYTES + Buffer.byteLength(childToolCallId, "utf8") + Buffer.byteLength(text, "utf8"),
-    };
-  }
-
+): Extract<PreparedForwardedUpdate, { kind: "tool" }> {
   const isStart = update.sessionUpdate === "tool_call";
   const fields = acpToolDetailFields(update);
   const hasExplicitTitle = typeof update.title === "string" && update.title.trim().length > 0;
@@ -178,9 +179,15 @@ export function createAntigravitySubagentTracker(
       allLivePreviewsDisabled = true;
       suppressedLiveTools.clear();
       for (const agent of activeOrder) {
+        const hasActivePreview =
+          !agent.settled &&
+          (agent.activeLiveToolId !== undefined || [...agent.liveByTool.values()].some(hasLiveText));
         for (const live of agent.liveByTool.values()) clearLiveText(live);
         agent.liveByTool.clear();
         agent.activeLiveToolId = undefined;
+        if (hasActivePreview) {
+          emit({ type: "subagent.updated", agentId: agent.agentId, liveText: "" });
+        }
       }
       return;
     }
@@ -271,6 +278,17 @@ export function createAntigravitySubagentTracker(
     return created;
   };
 
+  const clearToolLiveBuffer = (agent: TrackedAgent, childToolCallId: string): boolean => {
+    const toolLive = agent.liveByTool.get(childToolCallId);
+    const clearLive = toolLive !== undefined && agent.activeLiveToolId === childToolCallId && hasLiveText(toolLive);
+    if (toolLive) {
+      clearLiveText(toolLive);
+      agent.liveByTool.delete(childToolCallId);
+    }
+    if (agent.activeLiveToolId === childToolCallId) agent.activeLiveToolId = undefined;
+    return clearLive;
+  };
+
   const applyForwardedUpdate = (agent: TrackedAgent, item: PreparedForwardedUpdate, childKey: string): void => {
     if (agent.settled) return;
     if (item.kind === "chunk") {
@@ -311,16 +329,7 @@ export function createAntigravitySubagentTracker(
       entry.input !== undefined ||
       entry.output !== undefined ||
       entry.ok !== undefined;
-    let clearLive = false;
-    if (item.ok !== undefined) {
-      const toolLive = agent.liveByTool.get(item.childToolCallId);
-      if (toolLive) {
-        clearLive = agent.activeLiveToolId === item.childToolCallId && hasLiveText(toolLive);
-        clearLiveText(toolLive);
-        agent.liveByTool.delete(item.childToolCallId);
-      }
-      if (agent.activeLiveToolId === item.childToolCallId) agent.activeLiveToolId = undefined;
-    }
+    const clearLive = item.ok !== undefined ? clearToolLiveBuffer(agent, item.childToolCallId) : false;
     if (!hasEntryDetail && !clearLive) return;
 
     emit({
@@ -499,24 +508,34 @@ export function createAntigravitySubagentTracker(
           const childKey = split.childSessionId.toLowerCase();
           let agent = agentByChildSession.get(childKey);
           if (agent?.settled) return null;
+          let prepared: PreparedForwardedUpdate | undefined;
+          if (updateType === "tool_call_content_chunk") {
+            const chunk = extractChunkText(update);
+            if (chunk.truncated) {
+              suppressToolLive(childKey, split.childToolCallId);
+              if (agent && clearToolLiveBuffer(agent, split.childToolCallId)) {
+                emit({ type: "subagent.updated", agentId: agent.agentId, liveText: "" });
+              }
+              return null;
+            }
+            if (!chunk.text) return null;
+            prepared = prepareForwardedChunk(split.childToolCallId, chunk.text);
+          }
+
           if (!agent) {
             const unmapped = unmappedRunningAgents();
             if (unmapped.length === 1 && pendingForwarded.size === 0) {
               bindChildSession(split.childSessionId, unmapped[0]!);
               agent = unmapped[0]!;
             } else if (unmapped.length >= 1) {
-              const prepared = prepareForwardedUpdate(split.childToolCallId, update);
-              if (prepared) enqueuePendingForwarded(childKey, prepared);
+              enqueuePendingForwarded(childKey, prepared ?? prepareForwardedToolUpdate(split.childToolCallId, update));
               return null;
-            } else if (updateType === "tool_call_content_chunk" && extractChunkText(update)) {
-              suppressToolLive(childKey, split.childToolCallId);
+            } else {
+              if (prepared?.kind === "chunk") suppressToolLive(childKey, split.childToolCallId);
               return null;
             }
           }
-          if (agent) {
-            const prepared = prepareForwardedUpdate(split.childToolCallId, update);
-            if (prepared) applyForwardedUpdate(agent, prepared, childKey);
-          }
+          applyForwardedUpdate(agent, prepared ?? prepareForwardedToolUpdate(split.childToolCallId, update), childKey);
           return null;
         }
       }

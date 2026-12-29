@@ -2150,4 +2150,220 @@ describe("createAntigravitySubagentTracker", () => {
       entries: [expect.objectContaining({ itemId: "tool-0", ok: true })],
     });
   });
+
+  it("suppresses subsequent live chunks when depth truncation drops whole or partial chunk text", () => {
+    const nestContent = (leaf: unknown, levels: number): unknown => {
+      let current: unknown = leaf;
+      for (let i = 0; i < levels; i += 1) current = { content: current };
+      return current;
+    };
+
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    // Stray zero-unmapped chunk truncated past depth 32 must still suppress that tool once bound.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:stray-deep`,
+      content: nestContent({ type: "text", text: "token=" }, 34),
+    }, meta);
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-deep-a",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Deep A", Prompt: "Check nested chunks" },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-deep-b",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "in_progress",
+      rawInput: { Role: "Deep B", Prompt: "Second unmapped launch" },
+    }, meta);
+
+    // Unbound queued path (2 unmapped agents): mixed-depth chunk with shallow + deep branches drops and suppresses.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_B}:queued-mixed`,
+      content: [
+        { type: "text", text: "SHOULD_NOT_EMIT_PARTIAL " },
+        nestContent({ type: "text", text: "token=" }, 34),
+      ],
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_B}:queued-mixed`,
+      content: { type: "text", text: "SECRET_SUFFIX_1234\ndone" },
+    }, meta);
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-deep-a",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "inv-deep-b",
+      status: "completed",
+      rawOutput: { conversationId: CHILD_B },
+    }, meta);
+
+    // Follow-up to the stray deeply nested chunk on CHILD_A stays suppressed.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:stray-deep`,
+      content: { type: "text", text: "SECRET_SUFFIX_1234\ndone" },
+    }, meta);
+
+    // (a) Bound agent: deeply nested token=... drops completely and suppresses follow-up suffix.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:bound-deep`,
+      content: nestContent({ type: "text", text: "token=" }, 34),
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:bound-deep`,
+      content: { type: "text", text: "SECRET_SUFFIX_1234\ndone" },
+    }, meta);
+
+    // (b) Bound agent: mixed-depth chunk (shallow sibling + branch past depth 32) drops completely and suppresses follow-up suffix.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:bound-mixed`,
+      delta: "SHOULD_NOT_EMIT_DELTA ",
+      content: [
+        { type: "text", text: "SHOULD_NOT_EMIT_SHALLOW " },
+        nestContent({ type: "text", text: "token=" }, 34),
+      ],
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:bound-mixed`,
+      content: { type: "text", text: "SECRET_SUFFIX_1234\ndone" },
+    }, meta);
+
+    // Bound agent: prior shallow preview on a tool is cleared if a later chunk on that tool is depth-truncated.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:prior-then-deep`,
+      content: { type: "text", text: "initial preview" },
+    }, meta);
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-deep-a",
+      liveText: "initial preview",
+    });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:prior-then-deep`,
+      content: nestContent({ type: "text", text: "token=" }, 34),
+    }, meta);
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-deep-a",
+      liveText: "",
+    });
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:prior-then-deep`,
+      content: { type: "text", text: "SECRET_SUFFIX_1234\ndone" },
+    }, meta);
+
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("SECRET_SUFFIX_1234");
+    expect(serialized).not.toContain("SHOULD_NOT_EMIT_PARTIAL");
+    expect(serialized).not.toContain("SHOULD_NOT_EMIT_DELTA");
+    expect(serialized).not.toContain("SHOULD_NOT_EMIT_SHALLOW");
+
+    // Completing the suppressed tool clears suppression; clean tools still preview normally.
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${CHILD_A}:bound-deep`,
+      status: "completed",
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:clean-tool`,
+      content: { type: "text", text: "safe preview" },
+    }, meta);
+    expect(events.at(-1)).toMatchObject({
+      type: "subagent.updated",
+      agentId: "inv-deep-a",
+      liveText: "safe preview",
+    });
+  });
+
+  it("clears published liveText previews before discarding tracking state when fail-closed cap hits", () => {
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+    const meta = { sessionId: ROOT_SESSION };
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-cap-clear",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Cap Clear", Prompt: "Stream 289 tools" },
+      rawOutput: { conversationId: CHILD_A },
+    }, meta);
+    observer.onUpdate!({
+      sessionUpdate: "tool_call",
+      toolCallId: "inv-peer-live",
+      kind: "other",
+      title: "Run invoke_subagent",
+      status: "completed",
+      rawInput: { Role: "Peer Live", Prompt: "Active preview on sibling" },
+      rawOutput: { conversationId: CHILD_B },
+    }, meta);
+
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_B}:peer-tool`,
+      content: { type: "text", text: "peer active preview" },
+    }, meta);
+
+    // 32 live buffers + 256 evictions fill MAX_SUPPRESSED_LIVE_TOOLS (256); tool-288 (289th tool) trips fail-closed.
+    for (let i = 0; i < 289; i += 1) {
+      observer.onUpdate!({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: `${CHILD_A}:tool-${i}`,
+        content: { type: "text", text: `preview-${i}` },
+      }, meta);
+    }
+
+    const capClearUpdates = events.filter(
+      (event): event is Extract<AcpTurnObserverEvent, { type: "subagent.updated" }> =>
+        event.type === "subagent.updated" && event.agentId === "inv-cap-clear" && event.liveText !== undefined,
+    );
+    expect(capClearUpdates.at(-2)).toMatchObject({ agentId: "inv-cap-clear", liveText: "preview-287" });
+    expect(capClearUpdates.at(-1)).toMatchObject({ agentId: "inv-cap-clear", liveText: "" });
+
+    const peerUpdates = events.filter(
+      (event): event is Extract<AcpTurnObserverEvent, { type: "subagent.updated" }> =>
+        event.type === "subagent.updated" && event.agentId === "inv-peer-live" && event.liveText !== undefined,
+    );
+    expect(peerUpdates).toEqual([
+      { type: "subagent.updated", agentId: "inv-peer-live", liveText: "peer active preview" },
+      { type: "subagent.updated", agentId: "inv-peer-live", liveText: "" },
+    ]);
+
+    // Subsequent chunks remain suppressed without emitting preview-288 or later text.
+    const countAfterCap = events.length;
+    observer.onUpdate!({
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `${CHILD_A}:tool-289`,
+      content: { type: "text", text: "SHOULD_NOT_EMIT_AFTER_CAP" },
+    }, meta);
+    expect(events).toHaveLength(countAfterCap);
+    expect(JSON.stringify(events)).not.toContain("preview-288");
+    expect(JSON.stringify(events)).not.toContain("SHOULD_NOT_EMIT_AFTER_CAP");
+  });
 });

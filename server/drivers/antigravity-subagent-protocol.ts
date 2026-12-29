@@ -322,20 +322,24 @@ function bindingFromObject(value: Record<string, unknown>): AntigravityChildSess
   };
 }
 
-function collectTextParts(value: unknown, out: string[], depth = 0): void {
-  if (depth > MAX_PROTOCOL_WALK_DEPTH) return;
+function collectTextParts(value: unknown, out: string[], depth = 0): boolean {
+  if (depth > MAX_PROTOCOL_WALK_DEPTH) return true;
   if (typeof value === "string") {
     if (value.trim()) out.push(value);
-    return;
+    return false;
   }
   if (Array.isArray(value)) {
-    for (const item of value) collectTextParts(item, out, depth + 1);
-    return;
+    let truncated = false;
+    for (const item of value) {
+      if (collectTextParts(item, out, depth + 1)) truncated = true;
+    }
+    return truncated;
   }
-  if (!isRecord(value)) return;
+  if (!isRecord(value)) return false;
   if (typeof value.text === "string" && value.text) out.push(value.text);
   if (typeof value.delta === "string" && value.delta) out.push(value.delta);
-  if (value.content !== undefined) collectTextParts(value.content, out, depth + 1);
+  if (value.content !== undefined) return collectTextParts(value.content, out, depth + 1);
+  return false;
 }
 
 export function extractAntigravityChildSessionBindings(
@@ -413,12 +417,17 @@ export function extractOutputModel(rawOutput: unknown): string | undefined {
   return undefined;
 }
 
-export function extractChunkText(update: Record<string, unknown>): string {
+export interface ExtractedChunkText {
+  text: string;
+  truncated: boolean;
+}
+
+export function extractChunkText(update: Record<string, unknown>): ExtractedChunkText {
   const parts: string[] = [];
   if (typeof update.delta === "string") parts.push(update.delta);
   if (typeof update.text === "string") parts.push(update.text);
-  if (update.content !== undefined) collectTextParts(update.content, parts);
-  return parts.join("");
+  const truncated = update.content !== undefined ? collectTextParts(update.content, parts) : false;
+  return { text: truncated ? "" : parts.join(""), truncated };
 }
 
 export function isSwarmFallbackTitle(title: unknown, tool: AntigravitySwarmToolName): boolean {
