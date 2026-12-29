@@ -43,6 +43,7 @@ describe("JSON-only replies", () => {
   it("keeps the original number and string representations in one valid JSON block", () => {
     expect(wantsJsonOnly("Sort by ID. Return only JSON with keys id, name.")).toBe(true);
     expect(wantsJsonOnly("Please reply with JSON only.")).toBe(true);
+    expect(wantsJsonOnly("Return only JSON without code fences.")).toBe(true);
     expect(wantsJsonOnly("Return only valid JSON without Markdown fences.")).toBe(true);
     const body = '{"id":9007199254740993,"name":"a```b"}';
     const event = completed("```JSON\r\n" + body + "\r\n```");
@@ -52,7 +53,7 @@ describe("JSON-only replies", () => {
   });
 
   it("leaves examples, commentary, malformed blocks and deltas alone", () => {
-    for (const prompt of ["Do not return only JSON.", "Return only JSON in a fenced code block.", "Show a JSON example.", "Return only JSONL."]) {
+    for (const prompt of ["Do not return only JSON.", "Return only JSON in a fenced code block.", "Return only JSON with code blocks.", "Return only JSON with code fences.", "Show a JSON example.", "Return only JSONL."]) {
       expect(wantsJsonOnly(prompt)).toBe(false);
     }
     const block = "```json\n{}\n```";

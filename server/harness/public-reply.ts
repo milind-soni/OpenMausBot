@@ -21,7 +21,7 @@ export function wantsJsonOnly(request: string): boolean {
   if (!/\bjson\b/i.test(request)) return false;
   const instruction = request.replace(/ ?\b(?:without|no) (?:markdown(?: fences)?|code (?:blocks?|fences?)|fences?)\b/gi, "");
   return /(?:^|[.!?]\s+)(?:please\s+)?(?:return|reply(?: with)?|respond(?: with)?|output|emit)\s+(?:only (?:valid |raw )?json|(?:valid |raw )?json only)(?=[.!?,:]|\s+(?:with|using|containing)\b|\s*$)/i.test(instruction)
-    && !/\b(?:markdown|fenced?|code block)\b/i.test(instruction);
+    && !/\b(?:markdown|fences?|fenced|code blocks?)\b/i.test(instruction);
 }
 
 export function formatCompletedReply(event: RuntimeEvent, jsonOnly: boolean): RuntimeEvent {

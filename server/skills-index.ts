@@ -79,21 +79,29 @@ export function personRuleSkillTexts(botId: string): string[] {
     .flatMap((skill) => readSkillFile(botId, skill.name) ?? []).filter((text) => holdsPersonRules(text));
 }
 
-const generalWords = new Set("apply using when with this that from these those follow your saved standing learned remembered usual rules instructions format checklist procedure report reports writing generating building create creating".split(" "));
-const taskWords = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+function taskIdentifiers(text: string): Set<string> {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+  return new Set(words.filter(word => /\p{L}/u.test(word) && /\p{N}/u.test(word)));
+}
 
 export function currentTaskRules(botId: string, message: string): string {
-  const request = message.slice(0, 500);
+  if (message.length > 500) return "";
+  const request = message;
   if (!/\b(?:saved|standing|learned|remembered|usual) (?:rules|instructions|format|procedure|checklist)\b/i.test(request)) return "";
-  const words = new Set(taskWords(request).filter(word => word.length >= 4 && !generalWords.has(word)));
-  const candidates = modelInvocableSkills(listSkills(botId)).filter(skill =>
-    skill.enabled && isLearnedSkill(skill) && taskWords(skill.name + " " + skill.description).some(word => words.has(word)));
+  const identifiers = taskIdentifiers(request);
+  const [identifier] = identifiers;
+  if (!identifier || identifiers.size !== 1) return "";
+  const candidates = modelInvocableSkills(listSkills(botId)).filter(skill => {
+    if (!skill.enabled || !isLearnedSkill(skill)) return false;
+    const scope = taskIdentifiers(skill.description);
+    return scope.size === 1 && scope.has(identifier);
+  });
   if (candidates.length !== 1) return "";
-  const name = candidates[0]!.name;
+  const { name, description } = candidates[0]!;
   const text = readSkillFile(botId, name);
   const frontmatter = text && readSkillFrontmatter(text);
   if (!frontmatter || frontmatter.fields.source !== PERSON_RULE_SOURCE || !frontmatter.body.trim()) return "";
-  return renderRecall([{ source: "memory", label: `Current saved rules for ${name}, replacing older versions in chat`, snippet: frontmatter.body }], 2_000)?.text ?? "";
+  return renderRecall([{ source: "memory", label: `Current saved rules for ${name}, replacing older versions in chat`, snippet: description + "\n" + frontmatter.body, literal: true }], 2_000)?.text ?? "";
 }
 
 export function taskRuleReminder(message: string): string {
