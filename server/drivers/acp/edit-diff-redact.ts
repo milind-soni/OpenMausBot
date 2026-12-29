@@ -4,6 +4,7 @@ import { HELD_SECRET_MASK, mask } from "../../redact.ts";
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const PEM_BEGIN_GLOBAL_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_MARKER_RE = /-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
+const REDACTION_MARKER_RE = /^«redacted \d+ chars»$/;
 const INLINE_PEM_BLOCK_RE =
   /(-----BEGIN [A-Z ]*PRIVATE KEY-----)\n(«redacted \d+ chars»)\n(-----END [A-Z ]*PRIVATE KEY-----)/g;
 const HUNK_HEADER_RE = /^(@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)(.*)$/;
@@ -511,6 +512,30 @@ export function scrubSourceTextLines(
     });
   }
   const out = scrubSideSlots(slots, scrub, initialInPem);
+  if (text.includes("PRIVATE KEY-----")) {
+    const joinedRaw = rawLines.join("\n");
+    const scrubbedRaw = scrub(joinedRaw);
+    if (scrubbedRaw !== joinedRaw) {
+      const rawAligned = alignScrubbedLines(rawLines, scrubbedRaw.split("\n"));
+      let mergedAny = false;
+      for (let i = 0; i < slots.length; i++) {
+        if (slots[i]!.maskedFullLine) continue;
+        const aligned = rawAligned[i]!;
+        if (aligned === rawLines[i]) continue;
+        const lineInPem = i > 0 ? slots[i - 1]!.inPemAfter : initialInPem;
+        if (lineInPem && REDACTION_MARKER_RE.test(aligned)) continue;
+        const safeAligned = maskPemLine(aligned, lineInPem).text;
+        if (out[i] === slots[i]!.text) {
+          out[i] = safeAligned;
+          mergedAny = true;
+        } else if (out[i] !== safeAligned) {
+          out[i] = HELD_SECRET_MASK;
+          mergedAny = true;
+        }
+      }
+      if (mergedAny) closeDanglingPemBegins(slots, out, initialInPem);
+    }
+  }
   return ["", ...out];
 }
 

@@ -757,14 +757,16 @@ function synthesizeFromChunks(input: {
       if (item.offset < cursor) return OMITTED;
       rebuiltParts.push(fileText.slice(cursor, item.offset), item.normNew);
       cursor = item.offset + item.oldLen;
+      let itemShift = 0;
       for (const hunk of item.hunks) {
         placedHunks.push({
           ...hunk,
           oldStart: hunk.oldStart + item.start - 1,
           newStart: hunk.newStart + item.start - 1 + shift,
         });
-        shift += hunk.newLines - hunk.oldLines;
+        itemShift += hunk.newLines - hunk.oldLines;
       }
+      shift += itemShift;
     }
     rebuiltParts.push(fileText.slice(cursor));
     const fullNewText = rebuiltParts.join("");

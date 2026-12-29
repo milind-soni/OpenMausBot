@@ -17,7 +17,7 @@ import {
   TOOL_DIFF_MAX_LINES,
   uniqueStartLine,
 } from "./edit-diff.ts";
-import { redactDiffPatch, redactSingleLinePath, redactWireToolDiff } from "./edit-diff-redact.ts";
+import { redactDiffPatch, redactSingleLinePath, redactWireToolDiff, scrubSourceTextLines } from "./edit-diff-redact.ts";
 import { AcpToolTracker } from "./tool-items.ts";
 
 const tempDirs: string[] = [];
@@ -1200,7 +1200,7 @@ describe("captureAcpEditDiff", () => {
         idx++;
         while (idx < lines.length) {
           const line = lines[idx]!;
-          if (headerRe.test(line) || line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+          if (headerRe.test(line) || line.startsWith("diff --git ")) {
             break;
           }
           if (line === "\\ No newline at end of file") {
@@ -1225,6 +1225,9 @@ describe("captureAcpEditDiff", () => {
 
     expect(() =>
       assertValidHunkLineCounts(`@@ -1,2 +1,2 @@\n ${HELD_SECRET_MASK}\n-${HELD_SECRET_MASK}\n+${HELD_SECRET_MASK}\n+extra`),
+    ).toThrow(/expected 3 to be 2/i);
+    expect(() =>
+      assertValidHunkLineCounts(`@@ -1,2 +1,2 @@\n ${HELD_SECRET_MASK}\n-${HELD_SECRET_MASK}\n+${HELD_SECRET_MASK}\n+++ extra`),
     ).toThrow(/expected 3 to be 2/i);
 
     const root = makeTempDir();
@@ -1649,6 +1652,123 @@ describe("captureAcpEditDiff", () => {
     } finally {
       remove();
     }
+
+    // Held value spanning public prefix + PEM BEGIN + body must redact both prefix and body,
+    // while held value matching BEGIN PRIVATE must still leave PEM body lines masked.
+    const removePemOverlap = addHeldSecretScrubber((text) =>
+      text
+        .replaceAll("tokenprefix\n-----BEGIN PRIVATE KEY-----\nKEYBODY", HELD_SECRET_MASK)
+        .replaceAll("BEGIN PRIVATE", HELD_SECRET_MASK),
+    );
+    try {
+      const scrubbedLines = scrubSourceTextLines(
+        "old-public\ntokenprefix\n-----BEGIN PRIVATE KEY-----\nKEYBODY\n-----END PRIVATE KEY-----\n",
+        redactSecretsInText,
+      );
+      expect(scrubbedLines.join("\n")).not.toContain("tokenprefix");
+      expect(scrubbedLines.join("\n")).not.toContain("KEYBODY");
+
+      const prefixBodyDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "prefix-body-overlap.ts"),
+              oldText: "old-public\ntokenprefix\n-----BEGIN PRIVATE KEY-----\nKEYBODY\n-----END PRIVATE KEY-----\n",
+              newText: "new-public\ntokenprefix\n-----BEGIN PRIVATE KEY-----\nKEYBODY\n-----END PRIVATE KEY-----\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(prefixBodyDiff).toBeDefined();
+      expect(prefixBodyDiff!.patch).not.toContain("tokenprefix");
+      expect(prefixBodyDiff!.patch).not.toContain("KEYBODY");
+      expect(prefixBodyDiff!.patch).toContain("+new-public");
+      expect(redactWireToolDiff(prefixBodyDiff!, redactSecretsInText)).toEqual(prefixBodyDiff);
+
+      const beginOnlyDiff = captureAcpEditDiff(
+        {
+          title: "Edit",
+          content: [
+            {
+              type: "diff",
+              path: join(root, "begin-only-overlap.ts"),
+              oldText: "public-before\n-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY\n-----END PRIVATE KEY-----\n",
+              newText: "public-after\n-----BEGIN PRIVATE KEY-----\nSECRET_KEY_BODY\n-----END PRIVATE KEY-----\n",
+            },
+          ],
+        },
+        { cwd: root, allowDiskRead: false, status: "completed" },
+      );
+      expect(beginOnlyDiff).toBeDefined();
+      expect(beginOnlyDiff!.patch).not.toContain("BEGIN PRIVATE");
+      expect(beginOnlyDiff!.patch).not.toContain("SECRET_KEY_BODY");
+      expect(beginOnlyDiff!.patch).toContain("+public-after");
+      expect(redactWireToolDiff(beginOnlyDiff!, redactSecretsInText)).toEqual(beginOnlyDiff);
+    } finally {
+      removePemOverlap();
+    }
+
+    // Two hunks inside one placed disk chunk: hunk 1 inserts lines, hunk 2 edits a later PEM body line.
+    const multiHunkPath = join(root, "multi-hunk-pem.ts");
+    const multiOldLines = [
+      "header-1",
+      "header-2",
+      "target-top",
+      "mid-1",
+      "mid-2",
+      "mid-3",
+      "mid-4",
+      "mid-5",
+      "mid-6",
+      "mid-7",
+      "mid-8",
+      "-----BEGIN PRIVATE KEY-----",
+      "OLD_PEM_SECRET_LINE",
+      "-----END PRIVATE KEY-----",
+      "footer-1",
+    ];
+    const multiNewLines = [
+      "header-1",
+      "header-2",
+      "target-top",
+      "ins-1",
+      "ins-2",
+      "ins-3",
+      "ins-4",
+      "mid-1",
+      "mid-2",
+      "mid-3",
+      "mid-4",
+      "mid-5",
+      "mid-6",
+      "mid-7",
+      "mid-8",
+      "-----BEGIN PRIVATE KEY-----",
+      "NEW_PEM_SECRET_LINE",
+      "-----END PRIVATE KEY-----",
+      "footer-1",
+    ];
+    writeFileSync(multiHunkPath, `${multiOldLines.join("\n")}\n`);
+    const multiHunkDiff = captureAcpEditDiff(
+      {
+        title: "Edit",
+        kind: "edit",
+        rawInput: {
+          file_path: multiHunkPath,
+          old_string: `${multiOldLines.slice(1).join("\n")}\n`,
+          new_string: `${multiNewLines.slice(1).join("\n")}\n`,
+        },
+      },
+      { cwd: root, allowDiskRead: true, status: "pending" },
+    );
+    expect(multiHunkDiff).toBeDefined();
+    expect(multiHunkDiff!.patch).toContain("@@ -10,6 +14,6 @@");
+    expect(multiHunkDiff!.patch).not.toContain("OLD_PEM_SECRET_LINE");
+    expect(multiHunkDiff!.patch).not.toContain("NEW_PEM_SECRET_LINE");
+    expect(redactWireToolDiff(multiHunkDiff!, redactSecretsInText)).toEqual(multiHunkDiff);
   });
 });
 
