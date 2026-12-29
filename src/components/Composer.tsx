@@ -111,7 +111,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
-import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule"; import { useChatContextPick } from "./ChatContextMenu";
+import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule"; import { MoveAskPanel } from "./MoveAsk"; import { useChatContextPick } from "./ChatContextMenu";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -171,8 +171,8 @@ export function Composer({
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
   const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
   const approval = approvals[0];
-  // A Turn on card can wait while the person walks to their computer: they can still write meanwhile.
-  const blocking = Boolean(approval && !approval.message.card?.computerAsk);
+  // A Turn on card can wait, and one to move is overtaken by what they write, while the person walks to their computer: they can still write meanwhile.
+  const blocking = Boolean(approval && !approval.message.card?.computerAsk && !approval.message.card?.moveAsk);
   const asker = useStoreSelector((s) => s.bots.find((one) => one.id === approval?.message.inbox?.from.botId)), approvalBot = group
     ? members?.find((member) => member.id === approval?.message.from?.botId) ??
       members?.find((member) => member.id === groupBusyBotId)
@@ -743,7 +743,7 @@ export function Composer({
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={setHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
-            <PendingApprovalPanel
+            {approval.message.card?.moveAsk ? <MoveAskPanel key={approval.requestId} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
               botName={approvalBot?.name} asker={shell && !group && !asker ? undefined : approvalBot}
@@ -752,7 +752,7 @@ export function Composer({
               locale={activeLocale()} threadId={threadId}
               actions={<PendingApprovalActions part="primary" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
               more={approval.message.inbox ? undefined : <PendingApprovalActions part="more" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
-            />
+            />}
           </div>
         )}
         <PointedChips threadId={threadId} onPictureRemoved={(name) => { const picture = attachments.find((attachment) => "name" in attachment && attachment.name === name); if (picture) removeAttachment(picture.id); }} />{!group && bot && !shell && <SetupRequestChip bot={bot} threadId={threadId} />}

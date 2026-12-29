@@ -294,6 +294,17 @@ test("cancel aborts the request under way, lets go of both holds and ends the mo
   assert.equal(w.timers.length, 0, "no retry is left behind");
 });
 
+test("a move that stopped lets go of nothing here once it is closed: another move may hold the bot by then", async () => {
+  const w = world({ free: 0 });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.moves.going(ROVER.id), w.moves.moving()], ["refused", null, [ROVER.id]]);
+  const theirs = { team: { id: "my-cloud", name: "My Cloud" }, state: "moving" };
+  w.here.movedTo = theirs;
+  assert.equal(w.moves.cancel(ROVER.id), true);
+  await w.moves.kick();
+  assert.deepEqual([w.view(), w.here.movedTo], [null, theirs]);
+});
+
 test("a cancel written to the journal by anything is read by the running try at its next request", async () => {
   const w = world();
   w.duringSend = async ({ local }) => {

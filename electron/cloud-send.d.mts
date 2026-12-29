@@ -140,7 +140,8 @@ export interface CloudSendPageBridge extends CloudCopyBridge {
   moveCode?(ids: string[]): Promise<{ goes: number; lines: string[] } | null>;
   /** Moves everything to My Cloud: this computer's one-time move. */
   moveEverything?(): Promise<BotMoveState>;
-  botMoveRetry?(): Promise<BotMoveView | null>;
+  /** `botId`: the move that bot is in; without it the one the line shows. */
+  botMoveRetry?(botId?: string): Promise<BotMoveView | null>;
   /** Shows My Cloud in this window. */
   openMyCloud?(): Promise<void>;
   /** The switch "Keep this computer's bots on this computer"; absent from an older desktop. */

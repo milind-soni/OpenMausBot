@@ -9,6 +9,14 @@ export interface PlaceMoveTargets {
   /** The places a bot can come back to this computer from: the servers, and My Cloud when the person has one. */
   sources?: Array<{ key: string; name: string; state: "ready" | "update" | "shared" | "offline" }>;
   here?: { name: string };
+  more?: PlaceMoveMore;
+}
+
+/** `cloud`: My Cloud as a place a bot of this computer goes to, `setup` when there is none yet, null when it takes none
+ * now. `asks`: the cards bots put up to move that are on their way, each with its move once one runs. */
+export interface PlaceMoveMore {
+  cloud?: "ready" | "setup" | null;
+  asks?: Array<import("./move-asks-main.mjs").MoveAskProgress & { move: PlaceMoveEngineView | null }>;
 }
 
 export function computerPlace(deps: { localRequest(route: string, init?: RequestInit): Promise<Response>; installation: string; name: string; environmentId: string }): MovePlace;
@@ -38,6 +46,7 @@ export function installPlaceMove(deps: {
   openPlace?(place: { id: string }): void;
   publish?(): void;
   blocked?(): boolean;
+  more?(): PlaceMoveMore;
   now?(): number;
   log?(line: string): void;
   t?(key: string, params?: Record<string, string | number>): string;
@@ -51,6 +60,9 @@ export function installPlaceMove(deps: {
   views(): PlaceMoveEngineView[];
   start(input: { bot: { id: string; name: string }; key: string; from?: string }): Promise<void>;
   cancel(botId: string): boolean;
+  begin(botId: string, key: string): Promise<{ started: boolean }>;
+  livesOn(botId: string): Promise<string | null>;
+  open(key: string): Promise<{ name: string; session: any } | null>;
   targets(): Promise<PlaceMoveTargets>;
   close(): void;
 };

@@ -101,7 +101,7 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     expect(live(laptop)).toBe(false);
   });
 
-  it("a server's hold of a bot leaving it lapses after 30 minutes unless renewed; a computer's never does, to a server either", async () => {
+  it("a server's hold of a bot leaving it lapses after 30 minutes unless renewed; one a computer's own app asks for never does, to a server either", async () => {
     const garage = place("server", { scout: "live" });
     expect(await garage.moves.hold("scout", TEAMS.computer, { lapse: true })).toMatchObject({ movedTo: { lapseAt: 40 * MINUTE } });
     garage.tick(29 * MINUTE);
@@ -118,7 +118,7 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     expect(await unasked.moves.sweep(), "a hold that did not ask to lapse holds").toEqual([]);
 
     const laptop = place("computer", { scout: "live" });
-    expect((await laptop.moves.hold("scout", TEAMS.server, { lapse: true }) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
+    expect((await laptop.moves.hold("scout", TEAMS.server) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
     laptop.tick(10 * 60 * MINUTE);
     expect([await laptop.moves.sweep(), live(laptop)]).toEqual([[], false]);
     expect(laptop.moves.moved("scout", TEAMS.server), "the late switch still lands").toMatchObject({ movedTo: { state: "moved" } });
@@ -227,7 +227,8 @@ describe("pointing a line at where its bot lives now", () => {
 // The invariant (bot-moves.ts, top) over three places: in any order of the steps a move runs, lapses, crashes and stopped
 // tries, the bot is never live in two of them; it is live in none only while a move holds it; a move past its first
 // switch only goes forward; and a try after all of it ends with the bot live where it went, every other place a line
-// that names that place. The side whose hold can lapse (a server, My Cloud) switches first; from a computer, either.
+// that names that place. The side whose hold can lapse switches first: a server, My Cloud, and a computer that another
+// computer moves the bot from. A computer's own app holds without a lapse, and the place it goes to switches first.
 it("the invariant, three places: one live copy at every point of any sequence of moves, lapses, crashes and stopped tries", async () => {
   const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   for (let seed = 1; seed <= 200; seed++) {
@@ -240,7 +241,7 @@ it("the invariant, three places: one live copy at every point of any sequence of
     const journal = { from: start, to: pick(KINDS.filter((kind) => kind !== start)), phase: "begin" as Phase, at: 0, on: [] as string[], sourceFirst: true, trips: 0 };
     const said = () => `seed ${seed}: ${JSON.stringify(journal)}`;
     const holdFrom = async () => {
-      const answer = await keepers[journal.from].hold("scout", TEAMS[journal.to], { lapse: true }) as { movedTo: { at: number; held?: string[] } };
+      const answer = await keepers[journal.from].hold("scout", TEAMS[journal.to], { lapse: journal.sourceFirst }) as { movedTo: { at: number; held?: string[] } };
       expect(answer.movedTo, said()).toBeTruthy();
       const fresh = answer.movedTo.at !== journal.at;
       Object.assign(journal, { at: answer.movedTo.at, on: answer.movedTo.held ?? [] });

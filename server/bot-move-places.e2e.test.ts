@@ -49,7 +49,7 @@ async function guestSignsIn(owner: Side, base: string) {
 }
 
 it("a computer and a server that is one person's alone say they move one bot; a server with members, or with a second owner, does not, and answers an admin 403", async () => {
-  expect((await described(fx.desktopBase)).capabilities.botMove).toBe(1);
+  expect((await described(fx.desktopBase)).capabilities.botMove).toBe(2);
   expect((await described(garage.base)).capabilities).toMatchObject({ botMove: 1, move: 1 });
   for (const shared of [family, office]) {
     expect((await described(shared.base)).capabilities.botMove, shared.name).toBeUndefined();

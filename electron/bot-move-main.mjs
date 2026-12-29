@@ -13,6 +13,8 @@ export const MY_CLOUD = Object.freeze({ id: "my-cloud", name: "My Cloud" });
 const ID = /^[\w-]{1,128}$/u;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
+/** A line at My Cloud that could not be let go of is asked about again no sooner than this. */
+const OWED_AGAIN_MS = 15 * 60_000;
 const nap = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** The bots a person can choose from: every bot of this computer's but the helper every place has, one that moved, and an
@@ -45,7 +47,7 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  * it left, held as coming back and made live at the switch, never live in neither place.
  */
 export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null, localFetch = () => Promise.reject(new Error("no way to read this computer")), t = nativeText.englishText.t, elsewhere = { going: () => null, leave: () => {} } }) {
-  const moves = () => parseTeamMoves(journal.read()).moves;
+  const moves = () => parseTeamMoves(journal.read()).moves, clock = now ?? Date.now;
   const team = async () => { const mine = await installation(); return mine ? `computer-${mine}` : null; };
   /** Lets go of these lines at My Cloud (each is its line again, hidden, as it was before the move held it); the ids still
    * held, for the move's own next look. Only a line My Cloud says is held as coming back to this computer is let go of:
@@ -75,29 +77,54 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
   };
   /** This computer's own hold for a move to My Cloud, and no other move's. */
   const letGoHere = (id) => local.call("DELETE", `/api/bot-moves/${id}?${ownHold(MY_CLOUD.id, "moving")}`);
-  /** Another move has these bots now: a choice that stopped goes on without them, or is over. */
-  function leave(gone) {
-    const kept = parseTeamMoves(journal.read()), going = new Set(gone);
-    if (!kept.moves.some((move) => move.stopped && list(move.bots).some((bot) => going.has(bot.id)))) return;
-    journal.write({ ...kept, moves: kept.moves.flatMap((move) => {
-      if (!move.stopped || !list(move.bots).some((bot) => going.has(bot.id))) return [move];
-      const bots = move.bots.filter((bot) => !going.has(bot.id)), projects = Object.fromEntries(Object.entries(move.projects ?? {}).filter(([id]) => !going.has(id)));
+  /** The code that could not be carried, by the bot, once its move was let go of: this run of the app remembers. */
+  const unmoved = new Map();
+  /** Another move has these bots now: a choice that stopped (or `only`, from its own run) goes on without them, or is over.
+   * A line it still holds at My Cloud for one of them is let go of by a run of its own (`owed`), so that a later move
+   * there from another place finds it free. */
+  function leaveOut(ids, only = null) {
+    const kept = parseTeamMoves(journal.read()), out = new Set(ids), owed = [];
+    const left = kept.moves.flatMap((entry) => {
+      if (entry.phase === "done" || !(entry.stopped || entry.bot.id === only) || !list(entry.bots).some((bot) => out.has(bot.id))) return [entry];
+      const bots = entry.bots.filter((bot) => !out.has(bot.id)), stays = (id) => bots.length > 0 && !out.has(id);
+      for (const [id, project] of Object.entries({ ...entry.known, ...entry.projects })) if (!stays(id) && (project?.there || stuckCode(project))) unmoved.set(id, project);
+      owed.push(...list(entry.returning).filter((id) => !stays(id)));
+      const lines = (held) => { const mine = list(held).filter(stays); return mine.length ? mine : undefined; };
+      const projects = record(entry.projects) ? Object.fromEntries(Object.entries(entry.projects).filter(([id]) => stays(id))) : undefined;
       // Its line speaks of the bots still in it.
-      return bots.length ? [{ ...move, bots, projects, bot: { ...move.bot, name: bots[0].name }, name: bots[0].name, codeError: bots.map((bot) => projects[bot.id]?.said).find(Boolean) }] : [];
-    }) });
+      return bots.length ? [{ ...entry, bots, projects, bot: { ...entry.bot, name: bots[0].name }, name: bots[0].name, codeError: bots.map((bot) => projects?.[bot.id]?.said).find(Boolean),
+        returning: lines(entry.returning), linesThere: lines(entry.linesThere) }] : [];
+    });
+    if (left.length === kept.moves.length && left.every((entry, at) => entry === kept.moves[at])) return;
+    if (owed.length) left.push({ bot: { id: `lines-${randomUUID()}`, name: "" }, team: MY_CLOUD, bots: [], returning: owed, owed: true, dropped: true, stopped: true, told: true, phase: "copy" });
+    journal.write({ ...kept, moves: left });
     onChange();
+    if (owed.length) void engine.kick();
   }
-  /** Of these bots, those another move has, or that live elsewhere by now. */
+  /** Of these bots, those another move of this computer has, or that live elsewhere by now. */
   async function gone(ids) {
     const listed = await local.call("GET", "/api/bots?messages=0");
     if (!listed.ok) throw Object.assign(new Error("OpenMausBot on this computer did not answer."), { status: listed.status });
-    const away = new Set(list(listed.body?.bots).filter((bot) => record(bot?.movedTo) && !(bot.movedTo.team?.id === MY_CLOUD.id && bot.movedTo.state === "moving" && !bot.hidden)).map((bot) => bot.id));
+    const away = new Set(list(listed.body?.bots).filter((bot) => bot?.movedTo?.state === "moved" || bot?.movedTo?.back === true).map((bot) => bot.id));
     return ids.filter((id) => away.has(id) || elsewhere.going(id));
   }
   /** A choice that stopped keeps no bot that went on elsewhere, also while this app was not there to see it. */
   async function leaveGone() {
     const ids = moves().filter((move) => move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id));
-    if (ids.length) leave(await gone(ids));
+    if (ids.length) leaveOut(await gone(ids));
+  }
+  /** This computer's server is told which bots the moves under way take away, before the first copy: a copy can work on My
+   * Cloud at once, so from then on no other computer's move takes the bot from here (server/bots-leaving.ts). `move`: the
+   * one about to begin; without it, those that are over are let go of. */
+  let said = null;
+  async function sayLeaving(move = null) {
+    const going = moves().filter((entry) => entry.phase !== "done" && !entry.stopped && !entry.dropped && (entry.leaving === true || entry.bot.id === move?.bot.id));
+    const bots = [...new Set(going.flatMap((entry) => list(entry.bots).map((bot) => bot.id)))];
+    if (!move && said === bots.join()) return;
+    const told = await local.call("POST", "/api/move/leaving", { who: "bots", to: MY_CLOUD.name, bots });
+    if (!told.ok) throw Object.assign(new Error(typeof told.body?.busy === "string" ? `Another computer is moving ${told.body.busy} right now.` : "OpenMausBot on this computer did not answer."), { status: told.status });
+    said = bots.join();
+    if (move) note(move.bot.id, { leaving: true });
   }
   const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
   /** What a move that stopped had made on My Cloud becomes this computer's line there, now or, when My Cloud does not
@@ -141,6 +168,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       }
     } finally { lending = false; }
   }
+  /** After every run: this computer's server hears which bots still leave, folders are lent, and what a stopped move left on
+   * My Cloud is seen to. */
+  const tidy = () => sayLeaving().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(lendWaiting).finally(settle);
 
   function open(move) {
     let token = null;
@@ -217,6 +247,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
           // A dropped choice is never held here again; letting it go is done once asked, even when this computer is frozen
           // for the move of everything, which carries these bots now.
           const dropped = current().dropped === true;
+          if (current().owed) {
+            const kept = await letGo(list(current().returning));
+            note(move.bot.id, kept.length ? { returning: kept, lookAt: clock() + OWED_AGAIN_MS } : { returning: undefined });
+            return { ok: !kept.length, status: kept.length ? 503 : 200, body: {} };
+          }
           if (dropped && method !== "DELETE") return { ok: false, status: 409, body: { error: "Everything is moving instead." } };
           if (body?.state === "moving") await lease?.take().catch(() => null);
           const held = [];
@@ -233,7 +268,10 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         const listed = await local.call("GET", `/api/cloud-send?move=1&scope=${await scope()}`);
         if (!listed.ok) throw Object.assign(new Error("OpenMausBot on this computer did not answer."), { status: listed.status });
         const carried = new Set(list(listed.body?.items).filter((item) => item?.kind === "bot").map((item) => item.id));
-        const away = new Set(await gone(ids())), bots = list(current().bots).filter((bot) => carried.has(bot.id) && !away.has(bot.id));
+        // A bot another move has by now is not this one's to carry.
+        const away = await gone(ids());
+        if (away.length) leaveOut(away, move.bot.id);
+        const bots = list(current().bots).filter((bot) => carried.has(bot.id) && !away.includes(bot.id));
         if (!bots.length) throw Object.assign(new Error("These bots have nothing to move yet."), { final: true });
         // Each is looked at before the choice stops for one: the next step then knows of all that can't go.
         let stays = null;
@@ -248,6 +286,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             log(`bot move: waiting for ${other.name || "another computer"} to finish moving to My Cloud`);
             await sleep(QUEUE_POLL_MS);
           }
+          await sayLeaving(current());
           await holdLines();
           return { name: move.bot.name };
         },
@@ -288,6 +327,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       close: async () => {
         await lease?.release().catch(() => {});
         const after = current(), lines = list(after.returning);
+        if (after.owed) return;
         if (after.phase === "done" || after.dropped || after.stopped) for (const project of code()) await project.drop();
         // Not waited for: with My Cloud away, the line here says at once that the move stopped.
         if (after.stopped) void settle();
@@ -300,21 +340,20 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
 
   // A dropped choice's lines at My Cloud are let go of by the move's own run, between passes: never while a pass holds or
   // writes. Once My Cloud has begun its switch (`teamDone`) it only goes forward.
-  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && !move.teamDone,
+  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && !move.teamDone && !(move.lookAt > clock()),
     ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
+  const moveOf = (botId) => moves().findLast((entry) => entry.phase !== "done" && list(entry.bots).some((bot) => bot.id === botId)) ?? null;
   /** What the last move this bot was in keeps of its code; a later choice without the bot keeps it on (`known`). */
   const projectOf = (botId) => {
     const move = moves().findLast((entry) => entry.known?.[botId] || list(entry.bots).some((bot) => bot.id === botId));
-    return move?.known?.[botId] ?? move?.projects?.[botId];
+    return unmoved.get(botId) ?? move?.known?.[botId] ?? move?.projects?.[botId];
   };
 
   return {
-    kick: () => leaveGone().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(() => engine.kick()).finally(lendWaiting).finally(settle),
+    kick: () => leaveGone().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(() => engine.kick()).finally(tidy),
     /** What a stopped move left on My Cloud, seen to now (settle, above): before another move goes there. */
     settle,
-    /** Another move of these bots began: no choice that stopped has them any more. */
-    leave,
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
      * `keepFolders`: false when the person chose not to lend the bots' working folders to My Cloud. `commandsError`: why
      * letting the Clouds run commands here, asked for with this move, failed; the move's line says it. `code`: the folder,
@@ -323,18 +362,23 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const moving = new Set(moves().filter((move) => move.phase !== "done" && !move.stopped).flatMap((move) => list(move.bots).map((bot) => bot.id)));
       const fresh = bots.filter((bot) => !moving.has(bot.id) && !elsewhere.going(bot.id));
       if (!fresh.length) return null;
-      for (const bot of fresh) elsewhere.leave(bot.id);
       // This choice takes the place of an earlier one that stopped with one of these bots in it: its line goes, and what it
       // found of the code of the bots left out now is kept on.
       const going = new Set(fresh.map((bot) => bot.id)), kept = parseTeamMoves(journal.read());
       const before = kept.moves.filter((move) => move.stopped && list(move.bots).some((bot) => going.has(bot.id)));
       const known = Object.fromEntries(before.flatMap((move) => Object.entries({ ...move.known, ...move.projects })).filter(([botId, project]) => !going.has(botId) && (project?.there || stuckCode(project))));
-      if (before.length) journal.write({ ...kept, moves: kept.moves.filter((move) => !before.includes(move)) });
+      // A move of one of them to another place that stopped is over too. A line a stopped move still holds at My Cloud is
+      // this one's now.
+      for (const id of going) elsewhere.leave(id);
+      leaveOut(before.flatMap((move) => move.bots.map((bot) => bot.id)));
+      const owing = parseTeamMoves(journal.read()), lines = owing.moves.flatMap((entry) => (entry.owed ? list(entry.returning).filter((id) => going.has(id)) : []));
+      if (lines.length) journal.write({ ...owing, moves: owing.moves.flatMap((entry) => { const rest = entry.owed ? entry.returning.filter((id) => !going.has(id)) : null; return !rest ? [entry] : rest.length ? [{ ...entry, returning: rest }] : []; }) });
+      for (const id of going) unmoved.delete(id);
       const id = `bots-${randomUUID()}`;
-      void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(keepFolders ? {} : { keepFolders: false }),
+      void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(lines.length ? { returning: lines, linesThere: lines } : {}), ...(keepFolders ? {} : { keepFolders: false }),
         ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
         ...(Object.keys(known).length ? { known } : {}),
-        ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(lendWaiting).catch((error) => log(`bot move: ${error?.message ?? error}`));
+        ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(tidy).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
     },
     /** The move's line, why commands asked for with it weren't lent, when they weren't, and why it stopped for its code. */
@@ -342,11 +386,18 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const shown = engine.view(), entry = shown ? moves().find((move) => move.bot.id === shown.bot.id) : null;
       return shown ? { ...shown, ...(typeof entry?.commandsError === "string" ? { commandsError: entry.commandsError } : {}), ...(entry?.stopped && typeof entry.codeError === "string" ? { codeError: entry.codeError } : {}) } : shown;
     },
+    /** The move this bot is on, null when it is on none; `stopped`: it goes on only when the person starts it again. */
+    of(botId) {
+      const move = moveOf(botId);
+      return move ? { phase: move.phase, failing: move.failing === true, stopped: move.stopped === true, ...(typeof (move.codeError ?? move.error) === "string" ? { error: move.codeError ?? move.error } : {}) } : null;
+    },
+    /** A move of this bot that stopped for good is over: Try again never starts it again. */
+    letGo: (botId) => leaveOut([botId]),
     seen: () => engine.seen(),
-    /** Try again, for the move whose line is shown and no other: what failed before does not count. A bot another move has
-     * by now is no longer in it. */
-    async retry() {
-      const id = engine.view()?.bot.id;
+    /** Try again, for one move and no other: the one of the bot with `botId`, as its card asks, or else the one whose line
+     * is shown. What failed before does not count. A bot another move has by now is no longer in it. */
+    async retry(botId = null) {
+      const id = (botId === null ? engine.view() : moveOf(botId))?.bot.id;
       if (!id) return;
       try { await leaveGone(); } catch (error) { log(`bot move: ${error?.message ?? error}`); return; }
       const move = moves().find((entry) => entry.bot.id === id);
@@ -364,7 +415,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
      * here, its bots would run in both places. */
     async drop() {
       const kept = parseTeamMoves(journal.read());
-      const dropping = kept.moves.filter((entry) => entry.phase !== "done" && entry.phase !== "switch");
+      const dropping = kept.moves.filter((entry) => entry.phase !== "done" && entry.phase !== "switch" && !entry.owed);
       if (!dropping.length) return;
       // Written down first: from here no pass of it holds its bots here again or goes on to its switch, and its bots can't
       // start again until the move's own run has let go of its lines at My Cloud.
@@ -376,7 +427,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       await engine.kick();
       // Without My Cloud to ask, the run stopped it instead (letting go of its holds here): the choice is over all the same.
       const left = parseTeamMoves(journal.read());
-      const stopped = left.moves.filter((entry) => entry.dropped === true && entry.stopped && entry.phase !== "switch");
+      const stopped = left.moves.filter((entry) => entry.dropped === true && entry.stopped && !entry.owed && entry.phase !== "switch");
       if (stopped.length) {
         for (const move of stopped) for (const bot of list(move.bots)) await letGoHere(bot.id).catch(() => null);
         const now = parseTeamMoves(journal.read());

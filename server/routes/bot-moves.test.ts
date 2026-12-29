@@ -20,6 +20,8 @@ const GARAGE = { id: "place-s0a1b2c3d", name: "Garage server" };
 const MY_CLOUD = { id: "my-cloud", name: "My Cloud" };
 const ACME = { id: "0b6f8e52-9d6c-4f0e-8f43-2f0c3cf8c1d2", name: "Acme" };
 const OWNER = { kind: "session", scopes: ["admin"], owner: true } as unknown as RequestAuth;
+/** The computer's own app; OWNER on a computer is another computer of the person's. */
+const APP = { kind: "loopback", owner: true } as unknown as RequestAuth;
 const ADMIN = { kind: "session", scopes: ["admin"] } as unknown as RequestAuth;
 
 function fixture(selfKind: "computer" | "server" | "cloud", { takesMove = true } = {}) {
@@ -159,9 +161,18 @@ describe("who may ask, and when", () => {
     const stopped = fixture("computer");
     await stopped.post("place-moving", GARAGE);
     stopped.open.takesMove = false;
-    expect((await stopped.ask("DELETE", "/api/bot-moves/scout")).body).toEqual({ v: 1, released: true });
+    expect((await stopped.ask("DELETE", "/api/bot-moves/scout")).status, "another computer lets go only of its own hold").toBe(200);
+    expect(live(stopped.scout())).toBe(false);
+    expect((await stopped.ask("DELETE", "/api/bot-moves/scout", undefined, APP)).body).toEqual({ v: 1, released: true });
     expect([live(stopped.scout()), stopped.routines[0]!.enabled]).toEqual([true, true]);
     expect((await stopped.ask("GET", "/api/bot-moves/scout")).status).toBe(200);
+  });
+
+  it("on a computer only a hold another computer asks for lapses, never one of its own app", async () => {
+    const own = fixture("computer");
+    expect((await own.post("place-moving", GARAGE, { lapse: true }, APP)).body.movedTo).not.toHaveProperty("lapseAt");
+    const elsewhere = fixture("computer");
+    expect((await elsewhere.post("place-moving", GARAGE, { lapse: true })).body.movedTo).toHaveProperty("lapseAt");
   });
 
   it("only the owner asks a place state or a size; on a server, only the owner asks anything", async () => {

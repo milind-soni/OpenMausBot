@@ -11,7 +11,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
   let journal = null, clock = 1_000;
   const timers = [];
   const w = {
-    holds: new Map(), calls: [], cloud: [], passes: [], scopes: [],
+    holds: new Map(), calls: [], leaving: [], cloud: [], passes: [], scopes: [],
     get journal() { return journal; },
     set journal(value) { journal = structuredClone(value); },
     advance(ms) { clock += ms; },
@@ -20,12 +20,16 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
   };
   const local = {
     async call(method, route, body) {
+      if (route === "/api/move/leaving") {
+        w.leaving.push([body.bots, w.passes.length]);
+        return w.taken && body.bots.includes(w.taken) ? reply(409, { error: "taken", busy: "Bot 1" }) : reply(200, { v: 1 });
+      }
       w.calls.push([method, route, body]);
       if (route.includes("/code")) return code(method, route, w);
       if (route === "/api/cloud-send/scope") { w.scopes.push(body.bots); return reply(200, { v: 1, scope: `scope-${w.scopes.length}` }); }
       if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: w.chosen().filter((id) => !untouched.includes(id)).map((id) => ({ key: `bot:${id}`, kind: "bot", id, parts: {} })) });
       if (route === "/api/cloud-connections") return reply(200, { computer: { label: "MacBook Air" } });
-      if (route === "/api/bots?messages=0") return reply(200, { bots: [...new Set([...w.chosen(), ...(w.away?.keys() ?? [])])].map((id) => ({ id, cwd: `/work/${id}`, ...(w.away?.has(id) ? { movedTo: w.away.get(id), hidden: true } : {}) })) });
+      if (route === "/api/bots?messages=0") return reply(200, { bots: [...new Set([...w.chosen(), ...(w.away?.keys() ?? [])])].map((id) => ({ id, cwd: `/work/${id}`, ...(w.away?.has(id) ? { movedTo: w.away.get(id), hidden: true } : w.lives?.has(id) ? { hidden: true, movedTo: { state: "moved", team: { id: "place-s1", name: "Mac mini" } } } : {}) })) });
       const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
       if (id && method === "DELETE") { assert.ok(route.endsWith("?team=my-cloud&state=moving"), "only its own hold"); w.holds.delete(id); return reply(200, { v: 1, released: true }); }
       if (id && body.state === "moving") {
@@ -74,6 +78,39 @@ test("a choice of bots goes as one move: each is held, what was on here goes on 
   assert.deepEqual(w.cloud.find(([, route]) => route === "/api/cloud-send/arrived")[2], { v: 1, computer: "MacBook Air", webhooks: ["w-b0", "w-b1", "w-b2"] });
   assert.deepEqual(w.lent, [["/work/b0", "/work/b1", "/work/b2"]], "My Cloud can reach their folders on this computer");
   assert.deepEqual(w.move.view(), { bot: { id: move.bot.id, name: "Bot 0" }, team: { id: "my-cloud", name: "My Cloud" }, phase: "done", bots: 3 });
+});
+
+test("this computer's server is told which bots leave before anything is copied, and again once they are gone; one another computer moves now isn't copied", async () => {
+  const w = world();
+  w.move.start(bots(2));
+  await settle(w);
+  assert.deepEqual([w.leaving[0], w.leaving.at(-1)], [[["b0", "b1"], 0], [[], 3]]);
+  const taken = world();
+  taken.taken = "b1";
+  taken.move.start(bots(2));
+  await settle(taken);
+  assert.deepEqual([taken.passes, taken.cloud, taken.journal.moves[0].error], [[], [], "Another computer is moving Bot 1 right now."]);
+  taken.taken = null;
+  taken.advance(10 * 60_000);
+  await taken.tick();
+  await settle(taken);
+  assert.equal(taken.journal.moves[0].phase, "done");
+});
+
+test("a move of a bot that stopped for good is let go of, for that bot alone; one that goes on is not", async () => {
+  const w = world({ untouched: ["b0", "b1"] });
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.move.of("b0").stopped, true);
+  w.move.letGo("b0");
+  assert.deepEqual([w.move.of("b0"), w.move.of("b1").stopped], [null, true]);
+  w.move.letGo("b1");
+  assert.deepEqual(w.journal.moves, []);
+  const going = world({ busy: () => "Bot 0" });
+  going.move.start(bots(1));
+  await settle(going);
+  going.move.letGo("b0");
+  assert.equal(going.move.of("b0").stopped, false);
 });
 
 test("while lending can't take the bots' folders yet, a later look does, and the move is done meanwhile", async () => {
@@ -414,6 +451,94 @@ test("no hammering: a line My Cloud doesn't let go of when a choice is dropped i
   }
 });
 
+/** A choice of b0 and b1 that stopped with their lines at My Cloud still held: My Cloud let go of neither. */
+async function stoppedHolding(options) {
+  let there = true;
+  const w = linesWorld(["b0", "b1"], { checks: [false, false, false], ready: () => there, ...options });
+  w.move.start(bots(2));
+  await settle(w);
+  there = false;
+  await settle(w);
+  there = true;
+  assert.deepEqual([w.move.of("b0").stopped, w.journal.moves[0].returning], [true, ["b0", "b1"]]);
+  return w;
+}
+
+test("a bot goes elsewhere while its stopped choice still holds its line at My Cloud: that line alone is let go of, later if My Cloud doesn't answer now", async () => {
+  let refuse = true;
+  const w = await stoppedHolding({ release: () => (refuse ? 503 : 200) });
+  w.move.letGo("b0");
+  await settle(w);
+  assert.deepEqual([w.move.of("b0"), w.move.of("b1").stopped, w.move.moving(), w.move.view().bot.name, w.lines.get("b0")], [null, true, [], "Bot 1", "returning"]);
+  const sessions = w.sessions;
+  for (let look = 0; look < 5; look++) { w.advance(60_000); await w.tick(); }
+  assert.equal(w.sessions, sessions, "My Cloud isn't asked again at every look");
+  refuse = false;
+  w.advance(15 * 60_000);
+  await w.tick();
+  assert.deepEqual([w.released.at(-1), w.lines.get("b0"), w.lines.get("b1")], ["b0", "line", "returning"]);
+  assert.deepEqual(w.journal.moves.map((move) => [move.bots.map((bot) => bot.id), move.returning]), [[["b1"], ["b1"]]]);
+});
+
+test("the bot goes to My Cloud after all: the new move has the line its stopped one held, and nothing lets go of it meanwhile", async () => {
+  let refuse = true;
+  const w = await stoppedHolding({ release: () => (refuse ? 503 : 200) });
+  w.move.letGo("b0");
+  await settle(w);
+  refuse = false;
+  w.advance(20 * 60_000);
+  const before = w.released.length;
+  assert.ok(w.move.start([{ id: "b0", name: "Bot 0" }]));
+  await settle(w);
+  assert.deepEqual([w.lines.get("b0"), w.lines.get("b1"), w.released.slice(before)], ["live", "returning", []]);
+  assert.deepEqual(w.journal.moves.map((move) => [move.phase, move.bots.map((bot) => bot.id)]), [["copy", ["b1"]], ["done", ["b0"]]]);
+});
+
+test("a bot another move has: no choice starts with it, Try again leaves it out, and a choice under way doesn't copy it", async () => {
+  const has = new Set(), left = [];
+  const elsewhere = { going: (id) => has.has(id), leave: (id) => left.push(id) };
+  const w = world({ untouched: ["b0", "b1"], elsewhere });
+  has.add("b0");
+  assert.equal(w.move.start(bots(1)), null);
+  has.clear();
+  w.move.start(bots(2));
+  assert.deepEqual(left, ["b0", "b1"], "a stopped move of theirs elsewhere is over");
+  await settle(w);
+  assert.equal(w.move.of("b0").stopped, true);
+  has.add("b0");
+  await w.move.retry();
+  assert.deepEqual([w.move.of("b0"), w.journal.moves[0].bots.map((bot) => bot.id)], [null, ["b1"]]);
+  has.clear();
+  w.lives = new Set(["b1"]);
+  await w.move.retry();
+  assert.deepEqual(w.journal.moves, [], "it lives elsewhere by now, and this choice was only of it");
+  const running = world({ busy: () => "Bot 0", elsewhere });
+  running.move.start(bots(2));
+  await settle(running);
+  assert.deepEqual(running.move.moving(), ["b0", "b1"]);
+  const kept = structuredClone(running.journal);
+  has.add("b0");
+  running.journal = { ...kept, moves: kept.moves.map((move) => ({ ...move, phase: "copy" })) };
+  await settle(running);
+  assert.deepEqual([running.journal.moves[0].bots.map((bot) => bot.id), running.scopes.at(-1)], [["b1"], ["b0", "b1"]]);
+});
+
+test("Try again is for the move whose line is shown: an earlier one that stopped stays so, unless its own bot is named", async () => {
+  const w = world({ untouched: ["b0", "b1"] });
+  w.move.start(bots(1));
+  await settle(w);
+  w.move.start([{ id: "b1", name: "Bot 1" }]);
+  await settle(w);
+  assert.equal(w.move.view().bot.name, "Bot 1");
+  const passes = w.scopes.length;
+  await w.move.retry();
+  assert.deepEqual(w.scopes.slice(passes), [["b1"]]);
+  assert.equal(w.move.of("b0").stopped, true);
+  await w.move.retry("b0");
+  await w.move.retry("b7");
+  assert.deepEqual(w.scopes.slice(passes), [["b1"], ["b0"]], "a card names its bot; one on no move starts nothing");
+});
+
 test("only a line My Cloud says is held as coming back to this computer is let go of", async () => {
   const w = linesWorld(["b0"], { busy: () => "Bot 0" });
   w.move.start(bots(1));
@@ -672,6 +797,17 @@ test("a choice of several stops with all that can't go known, not one a try, and
   assert.equal(w.move.codeThere("b2"), null, "it went");
 });
 
+test("what is known of the code of a bot left out stays known when the bots that took its choice's place go elsewhere", async () => {
+  const there = { tip: "abc" };
+  const w = withCode([], (what) => (what.endsWith("/there") ? reply(200, { there }) : what.endsWith("/look") ? reply(200, { goes: false, why: "ahead", params: { branch: "main" } }) : null));
+  w.move.start(bots(2), null, { code: { b0: "~/code/app", b1: "~/code/b" } });
+  await settle(w);
+  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  await settle(w);
+  w.move.letGo("b0");
+  assert.deepEqual([w.journal.moves, w.move.codeThere("b0"), w.move.codeThere("b1")], [[], there, there]);
+});
+
 test("a My Cloud from before code went along, not known as one when the step asked: the next step says so, and the bot goes without it", async () => {
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(404) : null));
   w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
@@ -714,7 +850,7 @@ test("a bot another move takes leaves the choice that stopped: its line speaks o
   w.move.start(bots(2), null, w.codeFor("b0", "b1"));
   await settle(w);
   assert.match(w.move.view().codeError, /^Bot 0 didn't move/u);
-  w.move.leave(["b0"]);
+  w.move.letGo("b0");
   assert.deepEqual([w.move.view().bot.name, w.move.view().bots], ["Bot 1", 1]);
   assert.match(w.move.view().codeError, /^Bot 1 didn't move.*~\/code\/b1/u);
   w.clear();
@@ -728,7 +864,7 @@ test("the choice is over once its last bot goes elsewhere, and Try again then do
   const w = stoppedWorld(["b0"]);
   w.move.start(bots(1), null, w.codeFor("b0"));
   await settle(w);
-  w.move.leave(["b0"]);
+  w.move.letGo("b0");
   w.clear();
   assert.equal(w.move.view(), null);
   await w.move.retry();

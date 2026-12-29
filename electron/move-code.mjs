@@ -33,7 +33,7 @@ const REASONS = Object.freeze({
   submodules: "native.moveCode.stays.submodules", filters: "native.moveCode.stays.filters", busy: "native.moveCode.stays.busy", env: "native.moveCode.stays.env",
   links: "native.moveCode.stays.links", names: "native.moveCode.stays.names", tooLarge: "native.moveCode.stays.tooLarge", tooMuch: "native.moveCode.stays.tooMuch",
   tooMany: "native.moveCode.stays.tooMany", ahead: "native.moveCode.stays.ahead", git: "native.moveCode.stays.git", noRoom: "native.moveCode.stays.noRoom",
-  update: "native.moveCode.stays.update", unread: "native.moveCode.stays.unread", failed: "native.moveCode.stays.failed",
+  update: "native.moveCode.stays.update", homeComputer: "native.moveCode.stays.homeComputer", unread: "native.moveCode.stays.unread", failed: "native.moveCode.stays.failed",
 });
 
 /** Whether a place takes part, by its own description. */

@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import { botMoveSize } from "../bot-move-size.ts";
 import { personalTeam, serverTeam, type BotMoves } from "../bot-moves.ts";
+import { leavingSchema } from "../bots-leaving.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -58,6 +59,15 @@ export interface BotMoveRouteDeps {
 
 export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: BotMoveRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
+    // This computer's own app says which bots it moves away (server/bots-leaving.ts); nobody else may.
+    if (path === "/api/move/leaving") {
+      if (moves?.selfKind !== "computer" || auth.kind !== "loopback" || !owner(auth)) { req.resume(); return json(res, 403, { error: NOT_OWNER }); }
+      if (method !== "POST") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
+      const said = leavingSchema.safeParse(await readBody(req, 128 * 1024));
+      if (!said.success) return json(res, 400, { error: 'send { who: "cloud" | "server" | "bots", to, bots: "all" | [ids] }' });
+      const left = moves.leave(said.data);
+      return "busy" in left ? json(res, 409, { error: "Another computer is moving one of these bots.", busy: left.busy }) : json(res, 200, { v: 1 });
+    }
     const [, bot, size] = /^\/api\/bot-moves\/([\w-]{1,128})(\/size)?$/u.exec(path) ?? [];
     if (!bot) return PASS;
     if (!enabled || !moves) { req.resume(); return json(res, 404, { error: "Bots move into a team from My Cloud." }); }
@@ -69,13 +79,13 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
       return record ? json(res, 200, { v: 1, ...await botMoveSize(dataDir, record) }) : json(res, 404, { error: "This bot is no longer here." });
     }
     if (method === "GET") {
-      const state = moves.state(bot);
-      return state ? json(res, 200, { v: 1, ...state }) : json(res, 404, { error: "This bot is no longer here." });
+      const state = moves.state(bot), away = auth.kind === "session" ? moves.leaving(bot) : null, leaving = away ? { leaving: away } : {};
+      return state ? json(res, 200, { v: 1, ...state, ...leaving }) : json(res, 404, { error: "This bot is no longer here.", ...leaving });
     }
     if (method === "DELETE") {
       const asked = url.searchParams, holder = asked.get("team"), state = asked.get("state");
       if (holder !== null && (!TEAM_ID.test(holder) || (state !== "moving" && state !== "returning"))) return json(res, 400, { error: "send ?team=<id>&state=moving|returning, or neither" });
-      const released = await moves.release(bot, holder === null ? null : { team: holder, back: state === "returning" });
+      const released = await moves.release(bot, holder === null ? null : { team: holder, back: state === "returning" }, { elsewhere: auth.kind === "session" });
       return "refused" in released ? json(res, 409, { error: released.refused }) : json(res, 200, { v: 1, released: true });
     }
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });
@@ -105,9 +115,11 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
       const moved = moves.moved(bot, body.team);
       return "refused" in moved ? json(res, 409, { error: moved.refused, ...notHeld() }) : json(res, 200, { v: 1, ...moved });
     }
-    const answer = await moves.hold(bot, body.team, body.state === "returning" || body.state === "place-returning" ? { back: true } : { lapse: body.lapse === true });
+    const answer = await moves.hold(bot, body.team, body.state === "returning" || body.state === "place-returning" ? { back: true, elsewhere: auth.kind === "session" }
+      // Asked by a computer's own app, a hold never lapses there: the place it moves the bot to switches first.
+      : { lapse: body.lapse === true && (moves.selfKind !== "computer" || auth.kind === "session") });
     if ("busy" in answer) return json(res, 409, { error: `${answer.busy} is answering. The move goes on once it is done.`, busy: answer.busy });
-    if ("refused" in answer) return json(res, 409, { error: answer.refused, ...(answer.here ? { here: true } : {}) });
+    if ("refused" in answer) return json(res, 409, { error: answer.refused, ...(answer.here ? { here: true } : {}), ...(answer.leaving ? { leaving: answer.leaving } : {}) });
     return json(res, 200, { v: 1, movedTo: answer.movedTo });
   };
 }

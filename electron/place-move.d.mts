@@ -35,6 +35,8 @@ export const PLACE_MOVE_LIMITS: Readonly<{ bytes: number; files: number }>;
 export const FREE_MARGIN_BYTES: number;
 export const PLACE_WAIT_MS: number;
 export const HOLD_RENEW_MS: number;
+/** A place's own word (its description's capabilities) that it moves one bot. */
+export function movesOneBot(capabilities: unknown): boolean;
 export const PLACE_MOVE_REFUSALS: Readonly<Record<string, string>>;
 export function pairFile(fromEnvironmentId: string, toEnvironmentId: string): string;
 export function bothSignals(signal: AbortSignal, own?: AbortSignal | null): AbortSignal;
@@ -69,7 +71,7 @@ export function createPlaceMove(deps: {
   views(): PlaceMoveEngineView[];
   start(input: { bot: { id: string; name: string }; key: string; from?: string; code?: { folder: string } | null }): Promise<void>;
   cancel(botId: string): boolean;
-  retry(): Promise<void>;
+  retry(only?: string | null): Promise<void>;
   codeStuck(botId: string, key: string): { why: string; params: Record<string, string> } | null;
   seen(botId: string): void;
   going(botId: string): string | null;

@@ -353,11 +353,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
 
   });
 
-  it("only My Cloud's hold of a bot leaving it lapses: a computer's hold and a returning hold never do, so a late switch never finds two copies or none", async () => {
+  it("a computer's own hold and a returning hold never lapse, so a late switch never finds two copies or none", async () => {
     // Second trip to My Cloud: the laptop holds its bot, My Cloud makes it live, then the lid closes for an hour.
     const laptop = place({ scout: "live" });
     laptop.routines[0]!.enabled = true;
-    expect((await laptop.moves.hold("scout", MY_CLOUD, { lapse: true }) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
+    expect((await laptop.moves.hold("scout", MY_CLOUD) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
     laptop.tick(60 * MINUTE);
     expect([await laptop.moves.sweep(), laptop.routines[0]!.enabled, live(scoutOf(laptop.bots))]).toEqual([[], false, false]);
     expect(laptop.moves.moved("scout", MY_CLOUD), "the late switch still lands").toMatchObject({ movedTo: { state: "moved" } });
@@ -368,6 +368,28 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(await back.moves.sweep()).toEqual([]);
     expect(await back.moves.arrived("scout", MY_CLOUD, []), "the arrival still lands").toMatchObject({ arrived: { place: "computer" } });
     expect(live(scoutOf(back.bots))).toBe(true);
+  });
+
+  it("a computer at home: another computer's hold lapses there as a server's does, and never mixes with the hold its own app keeps", async () => {
+    const home = place({ scout: "live" });
+    home.routines[0]!.enabled = true;
+    // Its own app is moving the bot to My Cloud: another computer neither shares that hold nor lets go of it.
+    await home.moves.hold("scout", MY_CLOUD);
+    expect(await home.moves.hold("scout", MY_CLOUD, { lapse: true })).toEqual({ refused: "Scout is moving to My Cloud. It's ready there in a moment." });
+    expect(await home.moves.release("scout", null, { elsewhere: true }), "nothing of that computer's is held").toEqual({ released: true });
+    expect(home.moves.state("scout")).toMatchObject({ holding: true, movedTo: { state: "moving", team: MY_CLOUD } });
+    await home.moves.release("scout");
+    expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
+    // Another computer's hold: its own app does not take it over, and it lapses when that computer sleeps.
+    expect(await home.moves.hold("scout", MY_CLOUD, { lapse: true })).toMatchObject({ movedTo: { lapseAt: expect.any(Number) } });
+    expect(await home.moves.hold("scout", MY_CLOUD)).toEqual({ refused: "Scout is moving to My Cloud. It's ready there in a moment." });
+    home.tick(31 * MINUTE);
+    expect(await home.moves.sweep()).toEqual(["scout"]);
+    expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
+    expect(home.moves.moved("scout", MY_CLOUD), "the late switch is refused").toHaveProperty("refused");
+    await home.moves.hold("scout", MY_CLOUD, { lapse: true });
+    expect(await home.moves.release("scout", null, { elsewhere: true })).toEqual({ released: true });
+    expect(live(scoutOf(home.bots)), "a cancelled move lets it go on").toBe(true);
   });
 
   it("when My Cloud ends after a stopped try to bring the bot back, the line comes back without command servers it did not use here", async () => {
@@ -419,7 +441,9 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
   // The invariant (bot-moves.ts, top): in any order of the steps a move runs, lapses, crashes and stopped tries, the bot is
   // never live in two places; it is live in none only while a move holds it (paused for the move, never between moves);
   // and a try after all of it ends with it live where it went. The move is played as slice B will run it, both ways.
-  it("the invariant: one live copy at every point of any sequence of steps, lapses, crashes and stopped tries, both ways", async () => {
+  // `carried`: another computer moves the bot between My Cloud and a computer at home, so whichever place it leaves holds
+  // it with a hold that lapses, and switches first.
+  it.each([["by this computer's own app", false], ["between My Cloud and a computer at home, by another computer", true]])("the invariant: one live copy at every point of any sequence of steps, lapses, crashes and stopped tries, both ways, moved %s", async (_who, carried) => {
     const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     for (let seed = 1; seed <= 150; seed++) {
       const next = random(seed);
@@ -430,8 +454,10 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       const sides = () => journal.toLaptop
         ? { from: onCloud, to: onLaptop, fromTeam: LAPTOP, toTeam: MY_CLOUD, fromBots: cloud.bots, toBots: laptop.bots }
         : { from: onLaptop, to: onCloud, fromTeam: MY_CLOUD, toTeam: LAPTOP, fromBots: laptop.bots, toBots: cloud.bots };
+      // To a computer My Cloud lets go first; to My Cloud, My Cloud takes it first; carried, the place it leaves lets go first.
+      const leavesFirst = () => journal.toLaptop || carried;
       const holdFrom = async () => {
-        const answer = await sides().from.hold("scout", sides().fromTeam, { lapse: true }) as { movedTo: { at: number; held?: string[] } };
+        const answer = await sides().from.hold("scout", sides().fromTeam, { lapse: leavesFirst() }) as { movedTo: { at: number; held?: string[] } };
         expect(answer.movedTo, `seed ${seed}`).toBeTruthy();
         const fresh = answer.movedTo.at !== journal.at;
         Object.assign(journal, { at: answer.movedTo.at, on: answer.movedTo.held ?? [] });
@@ -445,12 +471,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         // The renewal a move makes before it switches: a new `at` means the bot worked meanwhile, so it copies again.
         else if (journal.phase === "check") journal.phase = await holdFrom() ? "copy" : "switch1";
         else if (journal.phase === "switch1") {
-          // To a computer My Cloud lets go first; to My Cloud, My Cloud takes it first.
-          const first = journal.toLaptop ? from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
-          if ("refused" in first) { expect(journal.toLaptop && !from.state("scout")!.holding, `seed ${seed}: ${first.refused}`).toBe(true); journal.phase = "freeze"; }
+          const first = leavesFirst() ? from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
+          if ("refused" in first) { expect(leavesFirst() && !from.state("scout")!.holding, `seed ${seed}: ${first.refused}`).toBe(true); journal.phase = "freeze"; }
           else journal.phase = "switch2";
         } else {
-          const second = journal.toLaptop ? await to.arrived("scout", toTeam, journal.on) : from.moved("scout", fromTeam);
+          const second = leavesFirst() ? await to.arrived("scout", toTeam, journal.on) : from.moved("scout", fromTeam);
           expect(second, `seed ${seed}`).not.toHaveProperty("refused");
           Object.assign(journal, { toLaptop: !journal.toLaptop, phase: "begin", at: 0, on: [], trips: journal.trips + 1 });
         }
@@ -467,7 +492,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         else if (roll < 0.87) { onCloud = cloud.again(); onLaptop = laptop.again(); check("a crash"); }
         else if (!["switch1", "switch2"].includes(journal.phase)) {
           // A try that stops before the switch lets go of both holds and begins again.
-          await sides().from.release("scout"); await sides().to.release("scout");
+          await sides().from.release("scout", null, { elsewhere: carried }); await sides().to.release("scout", null, { elsewhere: carried });
           journal.phase = "begin"; check("a stopped try");
         }
       }

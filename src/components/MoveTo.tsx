@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import type { LivingPlace, LivingPlaceKind } from "@/lib/lives-on";
-import { codeCameLine, HERE, moveOfRow, placeMoveLine, refreshPlaceMoves, rowMoveText, targetLine, usePlaceMoves, type PlaceMoveView } from "@/lib/place-move";
+import { codeCameLine, HERE, moveOfRow, placeMoveLine, refreshPlaceMoves, rowMoveText, targetDetail, targetKind, usePlaceMoves, type PlaceMoveView } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { PlaceRow } from "./LivesOn";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
@@ -22,7 +22,7 @@ const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove 
 const placeOf = (key: string, kind: LivingPlaceKind, name: string | null): LivingPlace => ({ key, kind, name, here: false, make: null });
 const then = (work: Promise<unknown> | undefined) => { void work?.then(refreshPlaceMoves, refreshPlaceMoves); };
 
-/** The places a bot of this computer can move to: My Cloud, then each server of the person's own, dimmed with why while
+/** The places a bot of this computer can move to: My Cloud, then each server and other computer of the person's own, dimmed with why while
  * it can't take the bot. None while the switch is off, for the helper every place has, or for a bot on its way. */
 export function moveToRows({ bot, toCloud, toPlace, onPicked }: {
   bot: Bot; toCloud: ReturnType<typeof useMoveToMyCloud>; toPlace: ReturnType<typeof useMoveToPlace>; onPicked(): void;
@@ -32,8 +32,8 @@ export function moveToRows({ bot, toCloud, toPlace, onPicked }: {
   if (toCloud.can(bot)) rows.push(<PlaceRow key="cloud" place={placeOf("cloud", "my-cloud", null)} title={t("cloudSetup.myCloud")} detail={t("livesOn.cloud")}
     data={{ "data-move-to": "cloud" }} onClick={() => { onPicked(); toCloud.ask(bot); }} />);
   for (const target of toPlace.places(bot)) {
-    rows.push(<PlaceRow key={target.key} place={placeOf(target.key, "own-server", target.name)} title={target.name} busy={toPlace.reading === target.key}
-      disabled={bot.chiefOfStaff === true || target.state !== "ready"} detail={bot.chiefOfStaff ? t("placeMove.chiefStays") : targetLine(target) ?? t("livesOn.server")}
+    rows.push(<PlaceRow key={target.key} place={placeOf(target.key, targetKind(target), target.name)} title={target.name} busy={toPlace.reading === target.key}
+      disabled={bot.chiefOfStaff === true || target.state !== "ready"} detail={bot.chiefOfStaff ? t("placeMove.chiefStays") : targetDetail(target)}
       data={{ "data-move-to": target.key, "data-place-move-state": target.state }} onClick={() => { void toPlace.ask(bot, target).then(onPicked); }} />);
   }
   return rows;
@@ -48,8 +48,8 @@ export function backRows({ bot, back, onPicked }: { bot: Bot | null; back: Retur
     data={{ "data-move-to": HERE }} onClick={() => { onPicked(); back.ask(bot); }} />,
   ...back.onward(bot).map((target) => {
     const cloud = target.key === "cloud";
-    return <PlaceRow key={target.key} place={placeOf(target.key, cloud ? "my-cloud" : "own-server", cloud ? null : target.name)} title={cloud ? t("cloudSetup.myCloud") : target.name}
-      disabled={target.state !== "ready"} detail={cloud ? t("livesOn.cloud") : targetLine(target) ?? t("livesOn.server")}
+    return <PlaceRow key={target.key} place={placeOf(target.key, targetKind(target), cloud ? null : target.name)} title={cloud ? t("cloudSetup.myCloud") : target.name}
+      disabled={target.state !== "ready"} detail={targetDetail(target)}
       data={{ "data-move-to": target.key, "data-place-move-state": target.state }} onClick={() => { onPicked(); back.ask(bot, target); }} />;
   })];
 }

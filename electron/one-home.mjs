@@ -184,6 +184,7 @@ export function arrivedCounts(here, there) {
  *   send: { move(options?: { final?: boolean, files?: boolean }): Promise<unknown>, check(): Promise<{ ok: boolean }>, switches(): Record<string, boolean>, snapshot(): any },
  *   local: { freeze(origin: string): Promise<{ frozen: true } | { busy: string, what?: string }>, unfreeze(options?: { automations?: "off" }): Promise<void>, frozen(): Promise<boolean>, json(route: string): Promise<any>,
  *     call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }>,
+ *     leave?(on: boolean): Promise<{ busy: string } | null>,
  *     marker?(): Promise<{ frozen: boolean, cloud?: string, place?: string }> },
  *   gone?(origin: string): Promise<"deleted" | "ended" | null>,
  *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }>, close(): Promise<void> }>,
@@ -217,6 +218,8 @@ export function arrivedCounts(here, there) {
  * and kept only until it is deleted); null for anything else, and while it can't be asked. `cloud().verified`: the Admin
  * answered this sign-in just now (connected). `local.marker()`: this computer's freeze marker. `lease`: one computer at a
  * time runs the heavy part of a move into My Cloud (move-lease.mjs); `take()` is null once this one does, else who does.
+ * `local.leave(on)`: this computer's server is told that every bot here is on its way, before the first is copied, so no
+ * other computer's move takes one or brings one; it answers with the bot another computer's move holds now, else null.
  * `choosing`: no first move starts yet, as the person is asked which bots go; the line says so with phase "choose".
  */
 export function createOneHome(deps) {
@@ -318,6 +321,24 @@ export function createOneHome(deps) {
     return true;
   }
 
+  /** Another computer's move holds one of this computer's bots: this one waits until that is over. Otherwise none takes
+   * one from here on, until this move is over (`stayHere`). */
+  let toldLeaving = null;
+  async function heldElsewhere() {
+    const busy = (await deps.local.leave?.(true))?.busy;
+    if (busy === undefined) { toldLeaving = true; return false; }
+    waitingFor = busy;
+    waitingWhat = "bot";
+    await letGo();
+    later(BUSY_POLL_MS);
+    return true;
+  }
+  /** No move takes this computer's bots away any more: others may move them again. */
+  async function stayHere() {
+    if (toldLeaving === false) return;
+    try { await deps.local.leave?.(false); toldLeaving = false; } catch (error) { log(`one home: this computer's server hears later that its bots stay (${error?.message ?? error})`); }
+  }
+
   const letGo = () => deps.lease?.release().catch(() => {});
 
   /** Lifts this computer's freeze; true once it is lifted. */
@@ -351,6 +372,7 @@ export function createOneHome(deps) {
   async function copy(journal) {
     waitingFor = waitingWhat = null;
     if (await queued()) return null;
+    try { if (await heldElsewhere()) return null; } catch (error) { return failed({ ...journal, updating: undefined }, error, false); }
     try { await deps.send.move(); }
     catch (error) { return error?.code === "outdated" ? (await letGo(), updating(journal, error)) : failed({ ...journal, updating: undefined }, error, false); }
     await letGo();
@@ -377,7 +399,11 @@ export function createOneHome(deps) {
 
   async function freeze(journal) {
     let answer;
-    try { answer = await deps.local.freeze(journal.cloud.origin); }
+    try {
+      // Asked again: a bot another computer was already bringing here arrives first, and goes with the rest.
+      if (await heldElsewhere()) { write({ ...journal, phase: "wait" }); return null; }
+      answer = await deps.local.freeze(journal.cloud.origin);
+    }
     catch (error) { return failed(journal, error, true); }
     if (record(answer) && typeof answer.busy === "string") {
       // The server names what holds the move, and lets go of anything that is not a turn answering now within half an
@@ -904,6 +930,7 @@ export function createOneHome(deps) {
       } while (again && !closed);
       const journal = read();
       if (!journal || journal.paused || !MOVING.has(journal.phase)) { await letGo(); await deps.release?.(); }
+      if (!journal || journal.paused || (!MOVING.has(journal.phase) && !AWAY.has(journal.phase))) await stayHere();
     })().finally(() => { running = null; publish(); });
     return running;
   }

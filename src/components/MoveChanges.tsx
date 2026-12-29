@@ -2,7 +2,7 @@
 // person can let them use on this computer from My Cloud. Nothing is lent here: the choice goes with Move, and main asks
 // its own dialog before commands are lent. Phrasing content only: it sits inside the confirm's paragraph.
 import { useEffect, useState, type ReactNode } from "react";
-import type { MoveChoice, MoveFacts, MoveLending } from "../../shared/move-changes.ts";
+import type { MoveChangeLine, MoveChoice, MoveFacts, MoveLending } from "../../shared/move-changes.ts";
 import { MOVE_LINES_SHOWN, defaultMoveChoice, moveChanges, moveOffers } from "../../shared/move-changes.ts";
 import { t } from "@/lib/i18n";
 import { moveChangeText } from "@/lib/move-changes";
@@ -37,6 +37,34 @@ export type MoveOptions = { folder?: boolean; code?: boolean; commands: boolean;
 
 /** How long the chooser waits after a tick before it reads what the choice changes. */
 const READ_AFTER_MS = 250;
+
+/** The two lines that matter most of what moving this one bot changes, and those of its code, with its working folder lent as
+ * a move without this step's choices lends it. `code`: its project goes along. `reading`: it is not known yet whether it
+ * does, and Move waits for that. */
+export function useMoveChangeLines(id: string | null): { lines: string[]; code: boolean; reading: boolean } {
+  const [known, setKnown] = useState<{ id: string; value: Known | null } | null>(null);
+  const [code, setCode] = useState<{ id: string; value: Exclude<MoveFacts["code"], "reading"> | null } | null>(null);
+  const together = togetherState(usePlacesTogether());
+  useEffect(() => {
+    const read = id ? bridge()?.moveChanges : undefined;
+    if (!id || !read) return;
+    let alive = true;
+    void read([id]).catch(() => null).then((value) => { if (alive) setKnown({ id, value }); });
+    void bridge()?.moveCode?.([id]).catch(() => null).then((value) => { if (alive) setCode({ id, value }); });
+    return () => { alive = false; };
+  }, [id]);
+  const said = known && known.id === id ? known.value : null;
+  if (!said) return { lines: [], code: false, reading: Boolean(id && bridge()?.moveChanges) && known?.id !== id };
+  // Without a folder there is no code to wait for.
+  const reading = Boolean(bridge()?.moveCode && said.facts.folders > 0 && code?.id !== id);
+  const goes = code?.id === id ? code.value ?? undefined : undefined;
+  const value: Known = { ...said, facts: { ...said.facts, ...(reading ? { code: "reading" as const } : goes ? { code: goes } : {}) } };
+  const lending: MoveLending = { ...value.lending, together };
+  // Code never goes without its line: those all show, beside the two others.
+  const ofCode = (line: MoveChangeLine) => line.kind === "code" || line.kind === "reading";
+  const lines = moveChanges(value.facts, lending, defaultMoveChoice(value.facts, lending)), others = lines.filter((line) => !ofCode(line)).slice(0, 2);
+  return { lines: lines.filter((line) => ofCode(line) || others.includes(line)).map((line) => moveChangeText(line, value.facts)), code: (goes?.goes ?? 0) > 0, reading };
+}
 
 /** What moving `ids` changes, as the confirm or the chooser shows it; `bot` names the one bot moving. `choice` is what the
  * person lets them use, which the caller passes to Move; what they set themselves stays set while the bots ticked change.
