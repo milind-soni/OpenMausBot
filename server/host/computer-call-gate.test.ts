@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createComputerCallGate, takesAsked } from "./computer-call-gate.ts";
+import { createComputerCallGate, fromEarlierTurn, takesAsked } from "./computer-call-gate.ts";
 import type { AutoVmClaimSlot } from "../auto-vm-claims.ts";
 import { botsWorking } from "../bots-working.ts";
 import { Store } from "../store.ts";
@@ -65,6 +65,17 @@ it.each([
   ["takes=9007199254740993", [undefined, true]],
 ])("reads what a check asks about takes from %j", (query, asked) => {
   expect(takesAsked(new URLSearchParams(query))).toEqual(asked);
+});
+
+it.each([
+  ["99", 100, true],
+  ["100", 100, true],
+  ["101", 100, false],
+  [null, 100, false],
+  ["soon", 100, false],
+  ["99", undefined, false],
+])("knows a call of an earlier turn by when it was sent: at %j in a turn begun at %s", (arrived, turnStartedAt, earlier) => {
+  expect(fromEarlierTurn(arrived, { turnStartedAt })).toBe(earlier);
 });
 
 describe.each(["conversation", "room"] as const)("a call in a %s that asks to use the person's computer", (where) => {

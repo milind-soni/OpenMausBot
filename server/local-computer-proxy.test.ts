@@ -220,7 +220,7 @@ readline.createInterface({input: process.stdin}).on("line", (line) => {
         const first = await rpc(1);
         expect(posts).toHaveLength(1);
         expect(first.at).toBeGreaterThanOrEqual(posts[0].at + 250);
-        expect(posts[0].path).toBe("/api/internal/computer/journal");
+        expect(posts[0].path).toMatch(/^\/api\/internal\/computer\/journal\?arrived=\d+$/);
         expect(posts[0].auth).toBe("Bearer journal-fixture-token");
         expect(posts[0].body).toEqual({
           tool: "anything", arguments: { query: "x" },
