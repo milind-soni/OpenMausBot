@@ -14873,6 +14873,8 @@
   "placeMove.line.finishingHere": "Menyelesaikan pemindahan {bot} ke komputer ini…",
   "placeMove.line.cancellingHere": "Membatalkan pemindahan {bot} ke komputer ini…",
   "placeMove.relay.carries": "Komputer ini yang membawanya, jadi biarkan tetap menyala sampai pemindahan selesai.",
+  "placeMove.homeComputer": "Hanya berjalan saat komputer itu menyala",
+  "placeMove.confirm.homeComputer": "{bot} bekerja di sana hanya saat komputer itu menyala.",
   "placeMove.relay.webhooksOff": "Webhook-nya tetap mati di {place} sampai Anda menyalakannya.",
   "placeMove.line.failedRelay": "{bot} belum bisa pindah ke {place}. Bot ini tetap bekerja di {from}.",
   "placeMove.row.moving": "Pindah ke {place}…",

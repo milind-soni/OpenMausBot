@@ -14089,6 +14089,8 @@
   "placeMove.line.finishingHere": "{bot} のこのコンピューターへの移動を仕上げています…",
   "placeMove.line.cancellingHere": "{bot} のこのコンピューターへの移動をキャンセル中…",
   "placeMove.relay.carries": "このコンピューターが運ぶので、移動が終わるまでスリープさせないでください。",
+  "placeMove.homeComputer": "そのコンピューターの電源が入っている間だけ動作します",
+  "placeMove.confirm.homeComputer": "{bot} がそこで働くのは、そのコンピューターの電源が入っている間だけです。",
   "placeMove.relay.webhooksOff": "Webhook はオンにするまで、{place} ではオフのままです。",
   "placeMove.line.failedRelay": "{bot} はまだ {place} に移動できませんでした。{from} で動き続けています。",
   "placeMove.row.moving": "{place} に移動中…",

@@ -72,7 +72,7 @@ export function createBotMoveRoutes({ moves, enabled, owner, dataDir, store }: B
       return state ? json(res, 200, { v: 1, ...state }) : json(res, 404, { error: "This bot is no longer here." });
     }
     if (method === "DELETE") {
-      const released = await moves.release(bot);
+      const released = await moves.release(bot, { elsewhere: auth.kind === "session" });
       return "refused" in released ? json(res, 409, { error: released.refused }) : json(res, 200, { v: 1, released: true });
     }
     if (method !== "POST") return json(res, 405, { error: "method not allowed" });

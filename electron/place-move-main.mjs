@@ -55,7 +55,7 @@ export function computerPlace({ localRequest, installation, name, environmentId 
   return build((route, init) => localRequest(route, timed(init)));
 }
 
-/** A server of the person's own as a place of a move: this window's sign-in there, proved to be its owner's each time
+/** A server of the person's own, or another computer of theirs, as a place of a move: this window's sign-in there, proved to be its owner's each time
  * a session opens. `place`: as own-places.mjs lists it for main. */
 export function serverPlace({ key, place, fetch: fetchImpl, t = nativeText.englishText.t }) {
   const chosen = { origin: place.origin, environmentId: place.environmentId, name: place.name };
@@ -152,8 +152,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   const destination = (key) => {
     if (!KEY.test(String(key))) return null;
     const places = ownPlaces(), place = places?.place(key) ?? null;
-    // A computer at home takes a bot only from its own app: only a server is a place to move to.
-    if (place && (places.places() ?? []).find((listed) => listed.key === key)?.kind !== "own-server") return null;
     // After a start the places are listed again once the window is in front: a move that waits asks for that look.
     if (!place) places?.look?.();
     return place ? serverPlace({ key, place, fetch: fetchImpl, t }) : null;
@@ -264,15 +262,16 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   const watch = setInterval(() => { if (moves.moving().length) sweep(); }, KNOWN_MS / 4);
   watch.unref?.();
 
-  /** The servers of the person's own a bot of this computer could move to, each with why not when it can't. */
+  /** The servers and other computers of the person's own a bot of this computer could move to, each with why not when it
+   * can't. */
   async function targets() {
     await readSelf();
     const here = self ? { here: { name: self.name } } : {};
     if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), ...here };
-    const listed = (ownPlaces()?.places() ?? []).filter((place) => !place.off && place.kind === "own-server");
-    const places = await Promise.all(listed.map(async (place) => ({ key: place.key, name: place.name, state: place.state === "ready" ? await takesBots(place.key) : "offline" })));
+    const listed = (ownPlaces()?.places() ?? []).filter((place) => !place.off);
+    const places = await Promise.all(listed.map(async (place) => ({ key: place.key, kind: place.kind, name: place.name, state: place.state === "ready" ? await takesBots(place.key) : "offline" })));
     // My Cloud is asked only when a move begins: each ask of it costs one of the Admin's codes.
-    const sources = [...places, ...(cloud() ? [{ key: CLOUD, name: t("cloudSetup.myCloud"), state: "ready" }] : [])];
+    const sources = [...places, ...(cloud() ? [{ key: CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: "ready" }] : [])];
     return { on: true, places, sources, moves: moves.views(), ...here };
   }
 

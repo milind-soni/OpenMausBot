@@ -14544,6 +14544,8 @@
   "placeMove.line.finishingHere": "جارٍ إكمال نقل {bot} إلى هذا الكمبيوتر…",
   "placeMove.line.cancellingHere": "جارٍ إلغاء نقل {bot} إلى هذا الكمبيوتر…",
   "placeMove.relay.carries": "يتولّى هذا الكمبيوتر عملية النقل، لذا أبقِه قيد التشغيل حتى تكتمل.",
+  "placeMove.homeComputer": "يعمل فقط عندما يكون ذلك الكمبيوتر قيد التشغيل",
+  "placeMove.confirm.homeComputer": "يعمل {bot} هناك فقط عندما يكون ذلك الكمبيوتر قيد التشغيل.",
   "placeMove.relay.webhooksOff": "تبقى خطافات الويب الخاصة به متوقفة على {place} حتى تشغّلها.",
   "placeMove.line.failedRelay": "تعذّر نقل {bot} إلى {place} حتى الآن. لا يزال يعمل على {from}.",
   "placeMove.row.moving": "جارٍ النقل إلى {place}…",

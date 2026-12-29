@@ -5589,6 +5589,8 @@
   "placeMove.line.finishingHere": "{bot} का इस कंप्यूटर पर आना पूरा हो रहा है…",
   "placeMove.line.cancellingHere": "{bot} का इस कंप्यूटर पर आना रद्द हो रहा है…",
   "placeMove.relay.carries": "यह कंप्यूटर इसे ले जाता है, इसलिए काम पूरा होने तक इसे जगाए रखें।",
+  "placeMove.homeComputer": "तभी काम करता है जब वह कंप्यूटर चालू हो",
+  "placeMove.confirm.homeComputer": "{bot} वहाँ तभी काम करता है जब वह कंप्यूटर चालू हो।",
   "placeMove.relay.webhooksOff": "इसके वेबहुक {place} पर तब तक बंद रहते हैं जब तक आप उन्हें चालू न करें।",
   "placeMove.line.failedRelay": "{bot} अभी {place} पर नहीं जा सका। यह {from} पर काम करता रहेगा।",
   "placeMove.row.moving": "{place} पर ले जाया जा रहा है…",

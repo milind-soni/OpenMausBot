@@ -13,9 +13,11 @@
 //
 // A hold that asks to lapse (`lapse`) lets the bot go on by itself unless it is held again within HOLD_LAPSE_MS: the
 // computer that runs a move may sleep half-way, and the bot then goes on working where it is. Only the hold of a bot
-// leaving My Cloud or a server of the person's own lapses, and such a place is the side that switches first, so before
-// its switch the bot is live there and nowhere else. A computer's hold, and a returning hold anywhere, never lapses: by
-// the time it would, the other side may already have switched, and letting go then would make two live copies, or none.
+// leaving a place another computer moves it from lapses, and such a place is the side that switches first, so before
+// its switch the bot is live there and nowhere else. A hold a computer's own app asks for, and a returning hold anywhere,
+// never lapses: by the time it would, the other side may already have switched, and letting go then would make two live
+// copies, or none. The two kinds never mix on a computer: while one holds a bot the other is refused, and a computer
+// elsewhere lets go only of a hold of its own kind.
 //
 // A server only its one owner signs in to holds and takes one bot too (`selfKind: "server"`), named `place-s<8 hex>` by
 // the key the bot link knows it by. A move with such a server at either end asks with states of its own
@@ -64,8 +66,7 @@ export interface BotMovesDeps {
   busy(botId: string): boolean;
   now?: () => number;
   /** What this server is: My Cloud (the default), one of the person's computers, or a server of their own. On a computer
-   * or a server what arrives keeps webhooks, app events and new command MCP servers off; only a computer's hold never
-   * lapses. */
+   * or a server what arrives keeps webhooks, app events and new command MCP servers off. */
   selfKind?: "computer" | "server" | "cloud";
   /** Nobody but its one owner can sign in here (own-home.ts takesMove). Read on every ask. */
   takesMove?(): boolean;
@@ -248,7 +249,7 @@ export function createBotMoves(deps: BotMovesDeps) {
     //
     // For the engine that runs a move (slice B): holding again after a lapse is not a renewal but a new hold, with a new
     // `at`, and the bot may have worked in between; whenever the `at` it gets back changes, the move copies again before
-    // it switches. `lapse` is honoured only on My Cloud's hold of a bot leaving it (see the top of this file).
+    // it switches.
     async hold(botId: string, team: Team, { lapse = false, back = false }: { lapse?: boolean; back?: boolean } = {}): Promise<HoldAnswer> {
       const bot = deps.store.bot(botId);
       if (!bot) return { refused: "This bot is no longer here." };
@@ -258,9 +259,9 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (lapsed(movedOf(bot)) && ready(movedOf(bot)!.held ?? [])) await moves.release(botId);
       const held = movedOf(deps.store.bot(botId) ?? bot);
       if (back) return holdReturning(deps.store.bot(botId) ?? bot, held, team);
-      lapse &&= selfKind !== "computer";
       if (held?.back) return { refused: botMoveRefusal(bot)! };
       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
+      if (held && selfKind === "computer" && lapse !== (held.lapseAt !== undefined)) return { refused: botMoveRefusal(bot)! };
       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       if (!held && deps.busy(botId)) return { busy: bot.name };
       const off = held?.held ?? [];
@@ -277,11 +278,13 @@ export function createBotMoves(deps: BotMovesDeps) {
       return { movedTo: movedOf(deps.store.bot(botId))! };
     },
     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. A bot that was coming
-     * back is the line of where it lives again, nothing of it switched on: it is live there. */
-    async release(botId: string): Promise<{ released: true } | { refused: string }> {
+     * back is the line of where it lives again, nothing of it switched on: it is live there. `elsewhere`: another
+     * computer asks, which holds a computer's bot only with a hold that lapses; one this computer's own app holds is left. */
+    async release(botId: string, { elsewhere = false }: { elsewhere?: boolean } = {}): Promise<{ released: true } | { refused: string }> {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
+      if (elsewhere && selfKind === "computer" && held.state === "moving" && !held.back && held.lapseAt === undefined) return { released: true };
       if (held.state === "moved") return { refused: botMoveRefusal(bot)! };
       if (held.back) {
         // What it had here before stays known, so a later try still tells what is new here.

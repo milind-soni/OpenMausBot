@@ -5931,6 +5931,8 @@
   "placeMove.line.finishingHere": "Umzug von {bot} auf diesen Computer wird abgeschlossen…",
   "placeMove.line.cancellingHere": "Umzug von {bot} auf diesen Computer wird abgebrochen…",
   "placeMove.relay.carries": "Dieser Computer trägt den Umzug, also lass ihn wach, bis er fertig ist.",
+  "placeMove.homeComputer": "Funktioniert nur, solange dieser andere Computer an ist",
+  "placeMove.confirm.homeComputer": "{bot} arbeitet dort nur, solange dieser andere Computer an ist.",
   "placeMove.relay.webhooksOff": "Seine Webhooks bleiben auf {place} aus, bis du sie einschaltest.",
   "placeMove.line.failedRelay": "{bot} konnte noch nicht auf {place} umziehen. Es arbeitet weiter auf {from}.",
   "placeMove.row.moving": "Zieht auf {place} um…",

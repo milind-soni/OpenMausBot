@@ -491,7 +491,14 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
      * and both must end. */
     async function releaseBoth() {
       const unanswered = (error) => ({ ok: false, status: 0, body: { error: sentence(error?.message) ?? "No answer." } });
-      const line = moveOf(botId)?.there ? await Promise.resolve().then(async () => (await found().session()).call("DELETE", route)).catch(unanswered) : { ok: true, status: 200, body: null };
+      const letLineGo = async () => {
+        const session = await found().session(), gone = await session.call("DELETE", route);
+        if (gone.status !== 409) return gone;
+        // Let go of already, by a pass that failed before this one: it is the line of where the bot lives again.
+        const kept = await session.call("GET", route);
+        return kept.ok && kept.body?.movedTo?.state === "moved" && kept.body.movedTo.back !== true ? kept : gone;
+      };
+      const line = moveOf(botId)?.there ? await Promise.resolve().then(letLineGo).catch(unanswered) : { ok: true, status: 200, body: null };
       const freed = await Promise.resolve().then(async () => answer(await (await mine().session()).fetch(route, { method: "DELETE" }))).catch(unanswered);
       if (freed.ok) note(botId, { holdAt: undefined });
       if (!freed.ok || line.ok || line.status === 404) return freed;

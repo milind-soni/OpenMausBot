@@ -14537,6 +14537,8 @@
   "placeMove.line.finishingHere": "Verplaatsing van {bot} naar deze computer wordt afgerond…",
   "placeMove.line.cancellingHere": "Verplaatsing van {bot} naar deze computer wordt geannuleerd…",
   "placeMove.relay.carries": "Deze computer verzorgt de overdracht, dus houd hem wakker tot de verplaatsing klaar is.",
+  "placeMove.homeComputer": "Werkt alleen als die computer aan staat",
+  "placeMove.confirm.homeComputer": "{bot} werkt daar alleen als die computer aan staat.",
   "placeMove.relay.webhooksOff": "De webhooks blijven op {place} uit tot je ze aanzet.",
   "placeMove.line.failedRelay": "{bot} kon nog niet naar {place} worden verplaatst. De bot werkt nog op {from}.",
   "placeMove.row.moving": "Wordt naar {place} verplaatst…",

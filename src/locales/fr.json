@@ -5729,6 +5729,8 @@
   "placeMove.line.finishingHere": "Fin du déplacement de {bot} vers cet ordinateur…",
   "placeMove.line.cancellingHere": "Annulation du déplacement de {bot} vers cet ordinateur…",
   "placeMove.relay.carries": "Cet ordinateur porte le déplacement : gardez-le éveillé jusqu'à la fin.",
+  "placeMove.homeComputer": "Fonctionne seulement quand cet autre ordinateur est allumé",
+  "placeMove.confirm.homeComputer": "{bot} n'y travaille que lorsque cet autre ordinateur est allumé.",
   "placeMove.relay.webhooksOff": "Ses webhooks restent désactivés sur {place} jusqu'à ce que vous les activiez.",
   "placeMove.line.failedRelay": "{bot} n'a pas encore pu passer sur {place}. Il continue de travailler sur {from}.",
   "placeMove.row.moving": "Déplacement vers {place}…",

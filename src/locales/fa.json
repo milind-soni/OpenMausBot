@@ -3122,6 +3122,8 @@
   "placeMove.line.finishingHere": "در حال تمام کردن انتقال {bot} به این کامپیوتر…",
   "placeMove.line.cancellingHere": "در حال لغو انتقال {bot} به این کامپیوتر…",
   "placeMove.relay.carries": "این کامپیوتر انتقال را انجام می‌دهد، پس تا پایان آن بیدار نگهش دارید.",
+  "placeMove.homeComputer": "فقط تا وقتی آن رایانه روشن است کار می‌کند",
+  "placeMove.confirm.homeComputer": "{bot} آنجا فقط تا وقتی آن کامپیوتر روشن است کار می‌کند.",
   "placeMove.relay.webhooksOff": "وب‌هوک‌هایش روی {place} خاموش می‌مانند تا وقتی روشنشان کنید.",
   "placeMove.line.failedRelay": "{bot} هنوز نتوانست به {place} منتقل شود. همچنان روی {from} کار می‌کند.",
   "placeMove.row.moving": "در حال انتقال به {place}…",

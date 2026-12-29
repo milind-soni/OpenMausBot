@@ -116,9 +116,18 @@ export interface CloudSendFixture {
   addDesk(options: { label: string }): Promise<CloudSendDesk>;
   /** A server of the person's own (`openmausbot serve`, nothing of MausBot Cloud), paired with this app as a pairing link
    * pairs it. `clock`: a file holding how many ms its clock runs ahead, read every 100 ms: a server that saw time pass
-   * while this computer slept, so what it does at intervals came due meanwhile. */
-  addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string }): Promise<OwnServer>;
+   * while this computer slept, so what it does at intervals came due meanwhile. `computer`: another computer of the
+   * person's instead, whose own desktop app runs it (`own`: a request of that app, as its owner). */
+  addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean }): Promise<AddedServer>;
   close(): Promise<void>;
+}
+
+export interface AddedServer extends OwnServer {
+  /** With `computer`: a request of that computer's own desktop app, as main there sends it. */
+  own?: OwnServer["as"];
+  /** It is killed (a computer switched off), and started again at the same address on the same data. */
+  stop(): Promise<void>;
+  start(): Promise<void>;
 }
 
 export interface CloudSendAccount {
@@ -552,26 +561,36 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   const reopened = () => { main.close(); main = wire(); };
   const desks: Array<{ close(): void }> = [];
   const servers: OwnServer[] = [];
-  async function addServer(name: string, { env: more = {}, clock }: { env?: NodeJS.ProcessEnv; clock?: string } = {}): Promise<OwnServer> {
+  async function addServer(name: string, { env: more = {}, clock, computer = false }: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean } = {}): Promise<AddedServer> {
     const port = await freePortBlock([0, 1]), base = `http://127.0.0.1:${port}`, home = `server-${servers.length + 1}`;
     const ahead = clock ? ["--import", `data:text/javascript,${encodeURIComponent(`import { readFileSync } from "node:fs"; const { setInterval: every, clearInterval: clear } = globalThis, real = Date.now, repeated = new Map(); let ahead = 0;
       globalThis.setInterval = (work, ms, ...given) => { const timer = every(work, ms, ...given); repeated.set(timer, { ms, run: () => work(...given) }); return timer; };
       globalThis.clearInterval = globalThis.clearTimeout = (timer) => { repeated.delete(timer); clear(timer); };
       const look = () => { let passed = -ahead; try { ahead = Number(readFileSync(${JSON.stringify(clock)}, "utf8")) || 0; } catch {} passed += ahead; for (const { ms, run } of [...repeated.values()]) if (ms <= passed) run(); };
       look(); every(look, 100).unref(); Date.now = () => real() + ahead;`)}`] : [];
-    await start(home, { OMB_ENVIRONMENT_LABEL: name, ...more }, port, ahead);
+    const capability = randomBytes(32).toString("base64url"), owner = computer ? { "x-openmausbot-desktop-owner": capability } : {};
+    const startIt = async () => {
+      const child = await start(home, { OMB_ENVIRONMENT_LABEL: name, ...(computer ? { OMB_DESKTOP_PARENT: "1" } : {}), ...more }, port, [...ahead, ...(computer ? ["--import", parentPort] : [])], computer);
+      if (!computer) return child;
+      child.send({ type: "openmausbot:desktop-mutation-token", token: capability });
+      for (let tries = 0; (await fetch(`${base}/api/bots`, { headers: owner })).status !== 200 && tries < 50; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+      return child;
+    };
+    let child = await startIt();
     // `openmausbot pair` on that server, then the link opened in this app: a session of the admin scope.
-    const minted = await fetch(`${base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "My desktop" }) });
+    const minted = await fetch(`${base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json", ...owner }, body: JSON.stringify({ label: "My desktop" }) });
     const code = ((await minted.json()) as { code: string }).code;
     const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, label: "OpenMausBot app" }) });
     const token = ((await paired.json()) as { token: string }).token;
     if (typeof token !== "string") throw new Error(`could not pair with ${name}`);
-    const as: OwnServer["as"] = async (method, path, body) => {
-      const response = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    const side = (who: Record<string, string>): OwnServer["as"] => async (method, path, body) => {
+      const response = await fetch(`${base}${path}`, { method, headers: { ...who, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: response.status, body: parse(await response.text()) };
     };
-    const server: OwnServer = { name, base, dataDir: join(root, home, ".openmausbot"), token, as, place: { id: `place-${servers.length + 1}`, kind: "remote", name, origin: base } };
+    const as = side({ authorization: `Bearer ${token}` });
+    const server: AddedServer = { name, base, dataDir: join(root, home, ".openmausbot"), token, as, ...(computer ? { own: side(owner as Record<string, string>) } : {}),
+      stop: () => waitForExit(child, { signal: "SIGKILL" }).then(() => {}), start: async () => { child = await startIt(); }, place: { id: `place-${servers.length + 1}`, kind: "remote", name, origin: base } };
     servers.push(server);
     return server;
   }

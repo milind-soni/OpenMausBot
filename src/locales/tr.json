@@ -14221,6 +14221,8 @@
   "placeMove.line.finishingHere": "{bot} botunun bu bilgisayara taşınması tamamlanıyor…",
   "placeMove.line.cancellingHere": "{bot} botunun bu bilgisayara taşınması iptal ediliyor…",
   "placeMove.relay.carries": "Taşımayı bu bilgisayar yapıyor, bu yüzden taşıma bitene kadar uyanık tut.",
+  "placeMove.homeComputer": "Yalnızca o bilgisayar açıkken çalışır",
+  "placeMove.confirm.homeComputer": "{bot} orada yalnızca o bilgisayar açıkken çalışır.",
   "placeMove.relay.webhooksOff": "Webhook'ları sen açana kadar {place} üzerinde kapalı kalır.",
   "placeMove.line.failedRelay": "{bot} henüz {place} üzerine taşınamadı. {from} üzerinde çalışmaya devam ediyor.",
   "placeMove.row.moving": "{place} sunucusuna taşınıyor…",

@@ -7856,6 +7856,8 @@
   "placeMove.line.finishingHere": "Đang hoàn tất việc chuyển {bot} về máy tính này…",
   "placeMove.line.cancellingHere": "Đang hủy việc chuyển {bot} về máy tính này…",
   "placeMove.relay.carries": "Máy tính này mang bot đi, nên hãy giữ máy thức cho đến khi chuyển xong.",
+  "placeMove.homeComputer": "Chỉ hoạt động khi máy tính đó đang bật",
+  "placeMove.confirm.homeComputer": "{bot} chỉ làm việc ở đó khi máy tính đó đang bật.",
   "placeMove.relay.webhooksOff": "Webhook của nó vẫn tắt trên {place} cho đến khi bạn bật lên.",
   "placeMove.line.failedRelay": "Chưa thể chuyển {bot} sang {place}. Bot vẫn làm việc trên {from}.",
   "placeMove.row.moving": "Đang chuyển sang {place}…",

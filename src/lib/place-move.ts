@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 
 /** `update`: on a release from before a server took one bot. `shared`: someone else can sign in there. */
-export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline" }
+export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline"; kind?: "my-cloud" | "own-server" | "home-computer" }
 
 export interface PlaceMoveView {
   bot: { id: string; name: string };
@@ -121,6 +121,15 @@ export function targetLine(target: PlaceMoveTarget): string | null {
   if (target.state === "shared") return t("placeMove.shared", { place: target.name });
   if (target.state === "offline") return t("livesOn.offline");
   return null;
+}
+
+export const targetKind = (target: PlaceMoveTarget) => target.kind ?? (target.key === MY_CLOUD ? "my-cloud" as const : "own-server" as const);
+
+/** A place's second line where a bot can go: why it can't take one now, or when a bot works there. */
+export function targetDetail(target: PlaceMoveTarget): string {
+  const kind = targetKind(target);
+  if (kind === "my-cloud") return t("livesOn.cloud");
+  return targetLine(target) ?? t(kind === "home-computer" ? "placeMove.homeComputer" : "livesOn.server");
 }
 
 const percentOf = (view: PlaceMoveView): number | null => (view.progress && view.progress.total > 0 ? Math.min(99, Math.floor(view.progress.done / view.progress.total * 100)) : null);

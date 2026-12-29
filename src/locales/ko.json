@@ -9219,6 +9219,8 @@
   "placeMove.line.finishingHere": "{bot}의 이 컴퓨터 이동을 마무리하는 중…",
   "placeMove.line.cancellingHere": "{bot}의 이 컴퓨터 이동을 취소하는 중…",
   "placeMove.relay.carries": "이 컴퓨터가 옮기므로 이동이 끝날 때까지 잠자기 상태가 되지 않게 해 주세요.",
+  "placeMove.homeComputer": "그 컴퓨터가 켜져 있을 때만 작동합니다",
+  "placeMove.confirm.homeComputer": "{bot}은(는) 그 컴퓨터가 켜져 있을 때만 거기서 일해요.",
   "placeMove.relay.webhooksOff": "웹훅은 직접 켜기 전까지 {place}에서 꺼진 상태로 있어요.",
   "placeMove.line.failedRelay": "{bot}을(를) 아직 {place}(으)로 옮기지 못했어요. {from}에서 계속 일하고 있어요.",
   "placeMove.row.moving": "{place}(으)로 옮기는 중…",

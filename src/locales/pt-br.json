@@ -14751,6 +14751,8 @@
   "placeMove.line.finishingHere": "Terminando a mudança de {bot} para este computador…",
   "placeMove.line.cancellingHere": "Cancelando a mudança de {bot} para este computador…",
   "placeMove.relay.carries": "Este computador leva o bot, então mantenha-o acordado até a mudança terminar.",
+  "placeMove.homeComputer": "Funciona só enquanto aquele computador estiver ligado",
+  "placeMove.confirm.homeComputer": "{bot} trabalha lá só enquanto aquele computador estiver ligado.",
   "placeMove.relay.webhooksOff": "Os webhooks dele ficam desligados em {place} até você ligá-los.",
   "placeMove.line.failedRelay": "{bot} ainda não conseguiu ir para {place}. Ele continua trabalhando em {from}.",
   "placeMove.row.moving": "Indo para {place}…",

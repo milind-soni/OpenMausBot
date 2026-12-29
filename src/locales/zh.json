@@ -13678,6 +13678,8 @@
   "placeMove.line.finishingHere": "正在完成 {bot} 到这台电脑的移动…",
   "placeMove.line.cancellingHere": "正在取消 {bot} 到这台电脑的移动…",
   "placeMove.relay.carries": "由这台电脑负责搬移，所以在完成前请让它保持唤醒。",
+  "placeMove.homeComputer": "只有那台电脑开着时才能运行",
+  "placeMove.confirm.homeComputer": "只有那台电脑开着时，{bot} 才能在那里工作。",
   "placeMove.relay.webhooksOff": "它的 Webhook 在 {place} 上会保持关闭，直到你开启为止。",
   "placeMove.line.failedRelay": "{bot} 暂时还无法移到 {place}。它仍在 {from} 上运行。",
   "placeMove.row.moving": "正在移到 {place}…",

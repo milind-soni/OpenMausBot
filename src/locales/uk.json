@@ -5982,6 +5982,8 @@
   "placeMove.line.finishingHere": "Завершуємо перенесення бота {bot} на цей комп'ютер…",
   "placeMove.line.cancellingHere": "Скасовуємо перенесення бота {bot} на цей комп'ютер…",
   "placeMove.relay.carries": "Перенесення йде через цей комп'ютер, тож не давайте йому заснути, доки воно не завершиться.",
+  "placeMove.homeComputer": "Працює, лише поки той комп'ютер увімкнено",
+  "placeMove.confirm.homeComputer": "{bot} працює там, лише поки той комп'ютер увімкнено.",
   "placeMove.relay.webhooksOff": "Його вебхуки залишаються вимкненими на {place}, доки ви їх не ввімкнете.",
   "placeMove.line.failedRelay": "{bot} поки не вдалося перенести на {place}. Він далі працює на {from}.",
   "placeMove.row.moving": "Переїжджає на {place}…",
