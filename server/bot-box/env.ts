@@ -74,7 +74,8 @@ export function boxEnvironmentAllows(name: string, deny: ReadonlySet<string> = n
   if (BOX_ENV_NEVER.has(name) || BOX_ENV_NEVER_PREFIXES.some((prefix) => name.startsWith(prefix))) return false;
   if (allow.has(name) && !name.startsWith("OMB_")) return true;
   if (deny.has(name) || BOX_ENV_OWN_ENGINE_ONLY.has(name)) return false;
-  if (name.startsWith("OMB_")) return BOX_ENV_OMB_NAMES.has(name) || BOX_ENV_OMB_PREFIXES.some((prefix) => name.startsWith(prefix));
+  // A gate's upstream that is too long for one variable comes in numbered parts (mcp-private-config.ts).
+  if (name.startsWith("OMB_")) return BOX_ENV_OMB_NAMES.has(name.replace(/^(OMB_GATE_UPSTREAM)_\d+$/, "$1")) || BOX_ENV_OMB_PREFIXES.some((prefix) => name.startsWith(prefix));
   return BOX_ENV_NAMES.has(name) || BOX_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
