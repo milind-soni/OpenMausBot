@@ -1,5 +1,5 @@
+import { randomFillSync } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { Header } from "tar";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { provideGithubSignIn } from "./github/token.ts";
@@ -192,14 +192,23 @@ describe("reading a pack nobody vouches for", () => {
     expect([...files].map(([path, content]) => [path, content.toString()])).toEqual([["good.md", "good"]]);
   });
 
+  // Noise now and then keeps it below tar's own limit of 1,000 to 1.
+  const bomb = () => {
+    const content = Buffer.alloc(256 * 1_048_576);
+    for (let at = 0; at < content.length; at += 1_048_576) randomFillSync(content, at, 256);
+    return packed([{ path: "b-1/big.bin", type: "File", content }]);
+  };
+
   it("stops at the unpacked limit, long before a small pack has grown to its full size", async () => {
-    const header = Buffer.alloc(512), megabytes = 2_048;
-    new Header({ path: "b-1/big.bin", type: "File", size: megabytes * 1_048_576, mode: 0o644, mtime: new Date(0) }).encode(header);
-    const zeros = gzipSync(Buffer.alloc(1_048_576));
-    const bomb = Buffer.concat([gzipSync(header), ...Array.from({ length: megabytes }, () => zeros)]), seen = { pieces: 0 };
-    await expect(filesInPack(inPieces(bomb, 1_000, seen), new Map(), ROOMY)).rejects.toThrow("unpacks to more");
-    expect(bomb.length).toBeLessThan(3_000_000);
-    expect(seen.pieces).toBeLessThan(bomb.length / 1_000 / 10);
+    const pack = bomb(), seen = { pieces: 0 };
+    await expect(filesInPack(inPieces(pack, 1_000, seen), new Map(), ROOMY)).rejects.toThrow("unpacks to more");
+    expect(pack.length).toBeLessThan(400_000);
+    expect(seen.pieces).toBeLessThan(pack.length / 1_000 / 4);
+  });
+
+  it("refuses a pack that is packed twice", async () => {
+    const twice = gzipSync(bomb());
+    for (const size of [1, 1_000]) await expect(filesInPack(inPieces(twice, size), new Map(), ROOMY)).rejects.toThrow("TAR_ENTRY_INVALID");
   });
 
   it("stops at the entry limit", async () => {

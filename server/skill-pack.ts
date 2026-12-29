@@ -1,7 +1,7 @@
 // The files of a GitHub repository out of its packed download, read as it comes in and never unpacked to disk.
 import { createHash } from "node:crypto";
-import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+
+import type { Codec } from "tar";
 
 export const gitBlobSha = (bytes: Uint8Array): string => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
@@ -11,17 +11,24 @@ export interface PackLimits {
   entries: number;
 }
 
-async function* unpacked(packed: AsyncIterable<Uint8Array>, maxBytes: number): AsyncGenerator<Uint8Array> {
-  const gunzip = createGunzip();
-  // A failure destroys `gunzip` with it, so the loop below throws it too.
-  pipeline(packed, gunzip).catch(() => {});
-  let bytes = 0;
-  for await (const chunk of gunzip as AsyncIterable<Uint8Array>) {
-    bytes += chunk.length;
-    if (bytes > maxBytes) throw new Error("the pack unpacks to more than its listing says");
-    yield chunk;
-  }
-}
+/** Security: tar's gzip support, counted and used on every pack. Tar would otherwise use its own, uncounted, on whatever
+ * starts as gzip. So a pack is unpacked once, and one packed twice is no tar file. */
+const counted = (gzip: Codec, maxBytes: number): Codec => ({
+  ...gzip,
+  detect: () => true,
+  decompress: () => {
+    const { readable, writable } = gzip.decompress();
+    let bytes = 0;
+    const counter = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.length;
+        if (bytes > maxBytes) throw new Error("the pack unpacks to more than its listing says");
+        controller.enqueue(chunk);
+      },
+    });
+    return { writable, readable: readable.pipeThrough(counter) };
+  },
+});
 
 /** The `wanted` files (by repository path) that the pack holds unchanged. Rejects a pack that is broken or passes `limits`,
  * at the chunk that does. Security: only the first plain file of a wanted path and size is read, and given when its git blob
@@ -31,11 +38,11 @@ export async function filesInPack(
   wanted: ReadonlyMap<string, { sha: string; size: number }>,
   limits: PackLimits,
 ): Promise<Map<string, Buffer>> {
-  const { entries } = await import("tar");
+  const { entries, gzip } = await import("tar");
   const files = new Map<string, Buffer>();
   const missing = new Map(wanted);
   let read = 0;
-  for await (const entry of entries(unpacked(packed, limits.bytes), { strict: true })) {
+  for await (const entry of entries(packed, { strict: true, codecs: [counted(gzip, limits.bytes)], maxDecompressionRatio: Infinity })) {
     if (++read > limits.entries) throw new Error("the pack holds more entries than its listing says");
     // GitHub puts everything in one folder named after the repository and commit.
     const path = entry.path.slice(entry.path.indexOf("/") + 1);
