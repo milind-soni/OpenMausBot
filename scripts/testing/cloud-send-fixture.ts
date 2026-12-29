@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLoginHandoffClient, type ConnectionAsk } from "../../electron/cloud-logins.mjs";
 import { createCloudSend, type CloudCopyState, type CloudCopyView, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
 import { openOwnerSession } from "../../electron/cloud-send-main.mjs";
+import { createOwnPlaces } from "../../electron/own-places.mjs";
 import { BACKGROUND_HEADERS } from "../../electron/cloud-power.mjs";
 import { installOneHome } from "../../electron/one-home-main.mjs";
 import type { OneHomeView } from "../../electron/one-home.mjs";
@@ -97,6 +98,10 @@ export interface CloudSendFixture {
    * its journal, and a look at each write before it lands. */
   placeMove: { kick(): Promise<void>; views(): any[] };
   placeJournalFile: string;
+  /** The cards bots put up to move (move-asks-main.mjs): a look at each write of their journal before it lands. */
+  beforeAsksJournalWrite: ((value: any) => void) | null;
+  /** With `ownPlaces`: waits until every server added is listed as ready. */
+  placesKnown(): Promise<void>;
   beforePlaceJournalWrite: ((value: any) => void) | null;
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
@@ -118,7 +123,7 @@ export interface CloudSendFixture {
    * pairs it. `clock`: a file holding how many ms its clock runs ahead, read every 100 ms: a server that saw time pass
    * while this computer slept, so what it does at intervals came due meanwhile. `computer`: another computer of the
    * person's instead, whose own desktop app runs it (`own`: a request of that app, as its owner). */
-  addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean }): Promise<AddedServer>;
+  addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean; engine?: string }): Promise<AddedServer>;
   close(): Promise<void>;
 }
 
@@ -247,6 +252,8 @@ export async function launchCloudSendFixture(options: {
   desktopEngine?: string;
   /** My Cloud's plan disk and the Admin's grow, as main gives them to a move. */
   space?: { disk(): unknown; grow(sizeGb: number): Promise<unknown> };
+  /** The servers a test adds are this app's own places, as they are for main (own-places.mjs): `placesKnown` waits for them. */
+  ownPlaces?: boolean;
   /** False: My Cloud's own Claude is signed out, as on a new Cloud. */
   cloudSignedIn?: boolean;
 }): Promise<CloudSendFixture> {
@@ -264,7 +271,7 @@ export async function launchCloudSendFixture(options: {
   }
 }
 
-async function startCloudSendFixture({ onePasswordToken, cloudOnePasswordToken = onePasswordToken, onePasswordItems = [], bitwarden, toolCalls = 0, broker, env = {}, cloudEnv = {}, cloudExecArgv = [], cloudEngine = "", desktopEngine = "", space, cloudSignedIn = true, team }: Parameters<typeof launchCloudSendFixture>[0],
+async function startCloudSendFixture({ onePasswordToken, cloudOnePasswordToken = onePasswordToken, onePasswordItems = [], bitwarden, toolCalls = 0, broker, env = {}, cloudEnv = {}, cloudExecArgv = [], cloudEngine = "", desktopEngine = "", space, cloudSignedIn = true, team, ownPlaces = false }: Parameters<typeof launchCloudSendFixture>[0],
   root: string, children: Set<ChildProcess>, release: () => Promise<void>): Promise<CloudSendFixture> {
   const secret = randomBytes(32).toString("base64url");
   const ownerCapability = randomBytes(32).toString("base64url");
@@ -484,12 +491,18 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   };
   const spies: CloudSendFixture["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
   const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
-    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"] };
+    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"], beforeAsksJournalWrite: null as CloudSendFixture["beforeAsksJournalWrite"] };
+  const servers: OwnServer[] = [];
   const chatRequests: CloudSendFixture["chatRequests"] = [];
   const sessions: CloudSendFixture["sessions"] = [];
   const throughEdge = (bearer: string | null) => async (url: string | URL | Request, init: RequestInit = {}) => {
     const forged = fixture.intercept?.(String(url), init);
     if (forged) return forged;
+    const server = bearer ? servers.find((added) => String(url).startsWith(`${added.base}/`)) : undefined;
+    if (server) {
+      const sent = init.headers as Record<string, string> | undefined;
+      return fetch(url, { ...init, headers: { ...sent, ...(init.credentials !== "omit" && !sent?.authorization ? { authorization: `Bearer ${server.token}` } : {}) } });
+    }
     if (String(url).endsWith("/api/cloud-send/chats") && init.method === "POST" && typeof init.body === "string") {
       chatRequests.push((JSON.parse(init.body) as { conversations: Array<{ threadId: string; rows: unknown[] }> }).conversations.map((entry) => ({ threadId: entry.threadId, rows: entry.rows.length })));
     }
@@ -500,7 +513,21 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     }
     return remember(await fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, ...EDGE, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) } }));
   };
+  let own: ReturnType<typeof createOwnPlaces> | null = null;
+  const desktopOwner = async (route: string, init: RequestInit = {}) => remember(await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } }));
+  const listPlaces = () => {
+    own?.close();
+    const seen = join(root, "places-seen.json");
+    own = createOwnPlaces({ environments: () => servers.map((server) => server.place), fetch: throughEdge(owner) as typeof fetch, local: desktopOwner, rows: () => ({ bots: [], sections: [], newBot: false }),
+      seen: { read: () => { try { return JSON.parse(readFileSync(seen, "utf8")); } catch { return null; } }, write: (value: unknown) => { writeFileSync(seen, JSON.stringify(value ?? null)); } },
+      account: () => "person", switchedOn: () => true, focused: () => true, changed: () => {} });
+  };
   const wire = () => installOneHome({
+    ...(ownPlaces ? { ownPlaces: () => own } : {}),
+    asksJournal: {
+      read: () => { try { return JSON.parse(readFileSync(join(root, "move-asks.json"), "utf8")); } catch { return null; } },
+      write: (value: unknown) => { fixture.beforeAsksJournalWrite?.(value); writeFileSync(join(root, "move-asks.json.tmp"), JSON.stringify(value ?? null)); renameSync(join(root, "move-asks.json.tmp"), join(root, "move-asks.json")); },
+    },
     ipcMain: { handle: (channel, handler) => { handlers.set(channel, handler); } },
     cloudPage: (event) => (event as { page?: "local" | "cloud" })?.page ?? null,
     server: () => port,
@@ -560,8 +587,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   });
   const reopened = () => { main.close(); main = wire(); };
   const desks: Array<{ close(): void }> = [];
-  const servers: OwnServer[] = [];
-  async function addServer(name: string, { env: more = {}, clock, computer = false }: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean } = {}): Promise<AddedServer> {
+  async function addServer(name: string, { env: more = {}, clock, computer = false, engine }: { env?: NodeJS.ProcessEnv; clock?: string; computer?: boolean; engine?: string } = {}): Promise<AddedServer> {
     const port = await freePortBlock([0, 1]), base = `http://127.0.0.1:${port}`, home = `server-${servers.length + 1}`;
     const ahead = clock ? ["--import", `data:text/javascript,${encodeURIComponent(`import { readFileSync } from "node:fs"; const { setInterval: every, clearInterval: clear } = globalThis, real = Date.now, repeated = new Map(); let ahead = 0;
       globalThis.setInterval = (work, ms, ...given) => { const timer = every(work, ms, ...given); repeated.set(timer, { ms, run: () => work(...given) }); return timer; };
@@ -570,7 +596,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       look(); every(look, 100).unref(); Date.now = () => real() + ahead;`)}`] : [];
     const capability = randomBytes(32).toString("base64url"), owner = computer ? { "x-openmausbot-desktop-owner": capability } : {};
     const startIt = async () => {
-      const child = await start(home, { OMB_ENVIRONMENT_LABEL: name, ...(computer ? { OMB_DESKTOP_PARENT: "1" } : {}), ...more }, port, [...ahead, ...(computer ? ["--import", parentPort] : [])], computer);
+      const child = await start(home, { OMB_ENVIRONMENT_LABEL: name, ...(computer ? { OMB_DESKTOP_PARENT: "1" } : {}), ...more }, port, [...ahead, ...(computer ? ["--import", parentPort] : [])], computer, onePasswordToken, 0, engine);
       if (!computer) return child;
       child.send({ type: "openmausbot:desktop-mutation-token", token: capability });
       for (let tries = 0; (await fetch(`${base}/api/bots`, { headers: owner })).status !== 200 && tries < 50; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -690,6 +716,14 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     placeJournalFile,
     get beforePlaceJournalWrite() { return fixture.beforePlaceJournalWrite; },
     set beforePlaceJournalWrite(hook) { fixture.beforePlaceJournalWrite = hook; },
+    get beforeAsksJournalWrite() { return fixture.beforeAsksJournalWrite; },
+    set beforeAsksJournalWrite(hook) { fixture.beforeAsksJournalWrite = hook; },
+    async placesKnown() {
+      listPlaces();
+      const ready = () => (own?.places() ?? []).filter((place: { state: string }) => place.state === "ready").length;
+      for (let tries = 0; tries < 200 && ready() < servers.length; tries++) { own!.look(); await own!.settled(); await new Promise((resolve) => setTimeout(resolve, 100)); }
+      if (ready() < servers.length) throw new Error(`places listed: ${JSON.stringify(own?.places())}`);
+    },
     get intercept() { return fixture.intercept; },
     set intercept(hook) { fixture.intercept = hook; },
     oneHome: { kick: () => main.kick(), view: () => main.view(), away: () => main.away() },
@@ -729,6 +763,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     addServer,
     async close() {
       if (!alone) main.close();
+      own?.close();
       for (const desk of desks) desk.close();
       await release();
     },

@@ -49,6 +49,8 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   ownPlaces?(): unknown;
   openPlace?(place: { id: string }): void;
   placeJournal?: { read(): unknown; write(value: unknown): void };
+  /** The cards on their way to a move (move-asks-main.mjs), move-asks.json beside journalFile by default. */
+  asksJournal?: { read(): unknown; write(value: unknown): void };
   /** This computer's own data folder, the frozen copy's: given, turning keep on can take a profile that holds the moved
    * bots as home, and the frozen copy is never deleted while one does (one-home-stayed.mjs). */
   dataDir?(): string;

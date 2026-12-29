@@ -150,6 +150,7 @@ async function answer(response) {
  *   ownPlaces?(): unknown,
  *   openPlace?(place: { id: string }): void,
  *   placeJournal?: { read(): unknown, write(value: unknown): void },
+ *   asksJournal?: { read(): unknown, write(value: unknown): void },
  *   linkKeyFile?(): string | null,
  *   now?(): number,
  * }} deps `now`: the clock the copy's offer reads (cloud-copy.mjs), Date.now by default. `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
@@ -164,7 +165,7 @@ async function answer(response) {
  * is the one this computer's page shows. The rest are installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, now = Date.now, ...sendDeps }) {
+  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, asksJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, now = Date.now, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -304,7 +305,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   // A bot asked in chat to move, and the person's yes on its card: from there through the moves above (move-asks-main.mjs).
   const asks = createMoveAsks({
-    journal: jsonFile(() => join(dirname(journalFile()), "move-asks.json")), livesOn: placeMove.livesOn, open: placeMove.open, changed: tellPage, log, t,
+    journal: asksJournal ?? jsonFile(() => join(dirname(journalFile()), "move-asks.json")), livesOn: placeMove.livesOn, open: placeMove.open, changed: tellPage, log, t,
     async places() {
       const { places, more, here } = await placeMove.targets();
       return [{ key: "computer", kind: "this-computer", name: here?.name ?? t("place.local"), state: "ready" },
