@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import "../server-line-packs.ts";
 import { createDepartmentWall } from "../department-wall.ts";
 import { setDepartmentWall } from "../peer-roster.ts";
-import { outsideRoomNote, refusedRow, sentRow } from "./handoff-sent.ts";
+import { outsideRoomNote, refusedRow, sentRow, teammateResultRow, WAIT_CARD_CLOSED_REASON } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
 const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
@@ -89,5 +90,16 @@ describe("a refused hand-off's row", () => {
     setDepartmentWall(createDepartmentWall({ bots: () => [atlas, finder], coordination: () => ({ enabled: false, mode: "all" }), rules: () => ({ bots: { atlas: { never: ["finder"] } } }) }));
     expect(refusedRow(undefined, atlas, finder).handoffRefused).toEqual({ botId: "finder", name: "Finder", reason: "rules" });
     setDepartmentWall(null);
+  });
+});
+
+describe("teammateResultRow", () => {
+  it("says a stopped teammate was stopped, and keeps the reason for work that ended without a Stop", () => {
+    const row = (language: string, cause: string) =>
+      teammateResultRow(language, { status: "cancelled", outcome: "stopped", outcomeDetail: cause, result: cause }, "Writer", undefined, undefined);
+    expect(row("en", "Stopped by user")).toBe("Writer — stopped");
+    expect(row("pt-br", "Stopped by user")).toBe("Writer — interrompido");
+    expect(row("en", WAIT_CARD_CLOSED_REASON)).toBe("Writer — cancelled: The card it waited on was replaced or closed");
+    expect(row("en", "Its room closed")).toBe("Writer — cancelled: Its room closed");
   });
 });

@@ -497,7 +497,7 @@ describe("internal mcp_server route, Full access", () => {
     expect(stored("linear")?.enabled).toBe(false);
   });
 
-  it("a non-admin on a Team Cloud is refused with \"Ask a workspace admin to add it.\" for add, update, enable, disable, sign_out and remove", async () => {
+  it("a non-admin on a Team Cloud is refused with \"Ask a workspace admin to add it.\" for add, update, enable, disable, sign_out, remove and test", async () => {
     const probe = probeWith({ ok: true, tools: [] });
     const { post, cfg } = fixture({ admin: false, servers: { linear } });
     const before = structuredClone(cfg.mcpServers);
@@ -508,6 +508,7 @@ describe("internal mcp_server route, Full access", () => {
       { action: "disable", name: "linear" },
       { action: "sign_out", name: "linear" },
       { action: "remove", name: "linear" },
+      { action: "test", name: "linear" },
     ]) {
       expect(await post(payload), payload.action).toEqual({ status: 403, body: { error: ASK_ADMIN } });
     }

@@ -157,7 +157,7 @@ Then run `node hello.mjs` again. To read the log:
 cd /opt/openmausbot && sudo docker compose logs omb --tail 200 | grep 'turn=.*failed: '
 ```
 
-Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy` or `usage_limit`. Treat a word you don’t know as `internal`. In TypeScript, `failure` isn’t in the types of 0.2.0-rc.3 yet.
+Only your backend gets the word; a customer’s session sees `failed` alone, or `failed` with `busy` or `usage_limit`. Treat a word you don’t know as `internal`. In TypeScript, `failure` is typed from SDK 0.2.0-rc.5.
 
 ### Put a chat box in your product
 

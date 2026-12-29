@@ -209,7 +209,7 @@ const featureConfigSchema = z.object({
   skillsLibrary: z.boolean().optional(),
   shareLearnedSkills: z.enum(["off", "ask", "auto"]).optional(),
   /** Memory upkeep also reads a member bot's room turns. Off unless true. */
-  roomMemoryCapture: z.boolean().optional(),
+  roomMemoryCapture: z.boolean().optional(), automationCanvas: z.boolean().optional(), // automationCanvas: an automation also opens as a canvas of its trigger, bot and results. Off unless true.
   /** Room jobs to several members run side by side, each in a thread of its own. On unless false. */
   parallelRoomJobs: z.boolean().optional(),
   acpPlanLines: z.boolean().optional(), // An ACP agent's plan as activity lines. Off unless true.
@@ -332,7 +332,7 @@ const appConfigSchema = z.object({
   rooms: roomConfigSchema.optional(),
   mcp: mcpConfigSchema.optional(),
   context: z.object({
-    compactAt: z.number().positive().max(10_000_000).optional(),
+    compactAt: z.number().positive().max(10_000_000).optional(), summaryTimeoutMs: z.number().int().min(1).max(1_800_000).optional(),
     autoCompact: z.boolean().optional(),
   }).extend(roomContextSettings).extend(replaySettings).optional(),
   /** Memory upkeep timing, for bots with Memory upkeep switched on. */
@@ -426,7 +426,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   live?: LiveConfig;
   profile?: { name?: string; email?: string; aboutMe?: string; avatarUrl?: string }; everyBotRules?: string;
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number }; burst?: { maxParallel?: number };
-  context?: { rebuildBytes?: number; compactAt?: number; autoCompact?: boolean; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
+  context?: { rebuildBytes?: number; compactAt?: number; summaryTimeoutMs?: number; autoCompact?: boolean; roomCompactAt?: number; roomSessions?: boolean; replayToolHistory?: boolean };
   vpsIdle?: z.infer<typeof vpsIdleConfigSchema>; localVm?: { mode?: "shared" | "per-bot" | "pool"; maxInstances?: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean; memoryGb?: number; cpus?: number };
   browserProfiles?: BrowserProfile[];
   browserEngine?: BrowserEngineConfig;

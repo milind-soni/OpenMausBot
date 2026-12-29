@@ -105,8 +105,8 @@ export function acpModelCatalog(input: {
       if (context?.superseded) return false;
       const index = models.options.findIndex((option) => option.id === model);
       if (index < 0) return false;
-      const current = models.options[index];
-      if (sameVariants(current.variants, variants)) return false;
+      const { variantsUnconfirmed, ...current } = models.options[index];
+      if (!variantsUnconfirmed && sameVariants(current.variants, variants)) return false;
       const nextOption = { ...current, variants };
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
       carryModelReadMarks(models, next);
@@ -145,7 +145,7 @@ function withEarlierVariants(catalog: ModelCatalog, earlier: ModelCatalog): Mode
   const variants = new Map(earlier.options.flatMap((option) => option.variants !== undefined ? [[option.id, option.variants] as const] : []));
   return {
     ...catalog,
-    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id)! }),
+    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id)!, variantsUnconfirmed: true }),
   };
 }
 

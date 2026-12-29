@@ -15,7 +15,6 @@ import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "@/lib/places";
 import type { PlacesTogetherState } from "@/lib/places-together";
 import type { SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
-import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import type { PlaceMoveView } from "@/lib/place-move";
 import { BotSettingsDialog } from "@/components/BotSettingsDialog";
@@ -160,7 +159,6 @@ function Gallery() {
     <StoreContext.Provider value={value as never}>
       {params.get("panel") === "only" ? <div className="flex h-dvh w-full overflow-hidden bg-app text-ink [&>*]:w-full">{selected && <BotSettingsDialog key="settings" bot={selected} />}</div> :
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" style={width ? { width } : undefined}>
-        {!onePlace && <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>}
         <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
         <main className="relative flex min-w-0 flex-1 flex-col bg-canvas max-sm:hidden">
           {selected && <div className="flex h-[50px] shrink-0 items-center gap-2 px-4"><BotAvatar bot={selected} size={24} /><span className="truncate text-[14px] font-medium text-ink">{selected.name}</span></div>}

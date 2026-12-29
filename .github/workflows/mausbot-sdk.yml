@@ -3,7 +3,7 @@ name: SDK npm package
 # Builds, tests and proves @mausbot/sdk (packages/mausbot-sdk), then publishes it to npm.
 #
 # - Push a tag mausbot-sdk-v<version>, where <version> is packages/mausbot-sdk/package.json's version and the tagged
-#   commit is on main, to publish it. A prerelease (a version with a hyphen, like 0.2.0-rc.4) goes out under the
+#   commit is on main, to publish it. A prerelease (a version with a hyphen, like 0.2.0-rc.5) goes out under the
 #   dist-tag `next`; a plain version under `latest`, applied by npm itself so it never moves `latest` backwards. A
 #   version npm already has stops the run before anything is published.
 # - Run it by hand (Actions → SDK npm package → Run workflow) for a dry run: it does everything up to
@@ -197,7 +197,8 @@ jobs:
           name: mausbot-sdk-package
           path: ${{ runner.temp }}/sdk/mausbot-sdk-*.tgz
           if-no-files-found: error
-          retention-days: 1
+          # GitHub lets the approval of the publish job wait this long.
+          retention-days: 30
 
   dry-run:
     name: check the registry, npm dry run

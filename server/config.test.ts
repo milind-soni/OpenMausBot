@@ -119,12 +119,15 @@ describe("configuration boundaries", () => {
     }
   });
   it("validates context budgets and keeps changes independent of provider reload", () => {
-    const context = { autoCompact: false, compactAt: 0.7, rebuildBytes: 32_000 };
+    const context = { autoCompact: false, compactAt: 0.7, summaryTimeoutMs: 90_000, rebuildBytes: 32_000 };
     expect(parseStoredConfig({ context })).toEqual({ context });
     expect(parseConfigPatch({ context })).toEqual({ context });
     expect(reloaded({ context })).toEqual([]);
     for (const value of [0, -1, "10", null, Infinity]) {
       expect(() => parseConfigPatch({ context: { compactAt: value } })).toThrow();
+    }
+    for (const value of [0, -1, 1.5, "10", null, 1_800_001]) {
+      expect(() => parseConfigPatch({ context: { summaryTimeoutMs: value } })).toThrow();
     }
     for (const value of [512, 1_024.1, 1_000_001]) {
       expect(() => parseConfigPatch({ context: { rebuildBytes: value } })).toThrow();
@@ -2050,8 +2053,8 @@ describe("credential env preference", () => {
 
   it("persists a context change without losing the other context preferences", () => {
     saveConfig({ context: { rebuildBytes: 32_000, autoCompact: false } });
-    saveConfig({ context: { compactAt: 0.75 } });
-    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, autoCompact: false, compactAt: 0.75 });
+    saveConfig({ context: { compactAt: 0.75, summaryTimeoutMs: 90_000 } });
+    expect(loadConfig().context).toEqual({ rebuildBytes: 32_000, autoCompact: false, compactAt: 0.75, summaryTimeoutMs: 90_000 });
   });
 
   it("persists the replay tool-history switch beside the other context preferences", () => {

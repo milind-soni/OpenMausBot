@@ -210,5 +210,6 @@ export function restartNote(n: Assignment, children: readonly Assignment[], name
       : child.status === "completed" ? "resumed once in place and told to check what it had already done"
       : `set to resume once but ended ${child.status} before finishing, so it may be partly done: see its result`})`);
   const teammates = cut.length ? `A restart cut these teammates' turns: ${cut.join("; ")}. Check their results as usual.` : "";
-  return own || teammates ? `${[own, teammates].filter(Boolean).join(" ")}\n` : "";
+  const care = own ? "If a command of that turn may itself have caused the restart, for example by using up the memory, don't run it the same way again." : "";
+  return own || teammates ? `${[own, care, teammates].filter(Boolean).join(" ")}\n` : "";
 }
