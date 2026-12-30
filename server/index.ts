@@ -6473,7 +6473,7 @@ bus.subscribe((event: RuntimeEvent) => {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId, check && ((reply) => settleTask(check, reply, () => store.activePath(event.threadId))));
         if (check && terminal?.turnSucceeded === false) { verified = false; lastReply.set(event.threadId, terminal.text ?? ""); }
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: verified, ...modelSwitchFor(() => store.activePath(event.threadId), terminal.id, event.ok && !stopped && !internal && !replayed && requestOwner?.turnId === completedTurnId ? turnRanOn({ sentTo: requestOwner.dispatchedSelection, endedOn: event.providerInstanceId, session: sessionTurnModels.of(event.threadId, completedTurnId), quickModel: quickFallback.routedModel(event.threadId) }) : undefined) });
-        if (terminal && verified && !stopped && !internal && !replayed && requestOwner?.recoveringRowId) settleRecovery(store, event.threadId, requestOwner, terminal);
+        if (terminal && verified && !stopped && !internal && !replayed && requestOwner?.recoveringRowIds) settleRecovery(store, event.threadId, requestOwner, terminal);
         if (bot && event.ok) store.suggestTaskLink(bot.id, event.threadId, store.activePath(event.threadId)
           .filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === completedTurnId)
           .map((message) => message.text ?? "").join("\n"));

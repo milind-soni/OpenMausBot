@@ -6,7 +6,7 @@ import type { DirectLine } from "../direct-send.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { recoveredFailure, createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
+import { recoveredFailures, createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
@@ -91,14 +91,15 @@ export function recoveryTarget(
 }
 
 export function requestRecovery(
-  previous: Pick<QuotaRequest, "messageId" | "recoveringRowId" | "failureRowId"> | undefined,
+  previous: Pick<QuotaRequest, "messageId" | "recoveringRowIds" | "failureRowId"> | undefined,
   messageId: string | undefined,
   options?: Pick<QuotaRequest, "attemptedRecoveryModels" | "recoveryLimits">,
 ) {
   const { attemptedRecoveryModels, recoveryLimits } = options ?? {};
-  const recoveringRowId = attemptedRecoveryModels?.length && messageId && previous?.messageId === messageId
-    ? previous.recoveringRowId ?? previous.failureRowId : undefined;
-  return { messageId, attemptedRecoveryModels, recoveryLimits, recoveringRowId };
+  const recoveringRowIds = attemptedRecoveryModels?.length && messageId && previous?.messageId === messageId
+    ? new Set(previous.recoveringRowIds) : undefined;
+  if (previous?.failureRowId) recoveringRowIds?.add(previous.failureRowId);
+  return { messageId, attemptedRecoveryModels, recoveryLimits, recoveringRowIds: recoveringRowIds?.size ? recoveringRowIds : undefined };
 }
 
 export function recordFailure(owner: QuotaRequest | undefined, replayed: boolean, turnId: string | undefined, row: Message) {
@@ -106,6 +107,7 @@ export function recordFailure(owner: QuotaRequest | undefined, replayed: boolean
 }
 
 export function settleRecovery(store: Store, threadId: string, owner: QuotaRequest, reply: Message) {
-  const row = recoveredFailure(owner, reply, store.activePath(threadId));
-  if (row?.tool) store.patchMessage(threadId, row.id, { tool: { ...row.tool, terminal: false } });
+  for (const row of recoveredFailures(owner, reply, store.activePath(threadId))) {
+    if (row.tool) store.patchMessage(threadId, row.id, { tool: { ...row.tool, terminal: false } });
+  }
 }

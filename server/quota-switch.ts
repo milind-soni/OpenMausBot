@@ -32,7 +32,7 @@ export interface QuotaSwitchEngine {
 export interface QuotaRequest {
   dispatchedSelection?: ModelSelection;
   failureRowId?: string;
-  recoveringRowId?: string;
+  recoveringRowIds?: ReadonlySet<string>;
   attemptedRecoveryModels?: readonly ModelSelection[];
   recoveryLimits?: RecoveryLimit[];
   generations: ReadonlySet<string>;
@@ -76,11 +76,12 @@ export function canRecoverPartial(request: QuotaRequest, event: SettledTurn, pat
     row.requestMessageId === ask.id && row.text?.trim() && !row.attachments?.length && !row.tool && !row.card && !row.automation);
 }
 
-export function recoveredFailure(request: QuotaRequest, reply: Message, path: readonly Message[]): Message | undefined {
-  if (request.stopped || !request.recoveringRowId || !request.messageId || !request.turnId ||
+export function recoveredFailures(request: QuotaRequest, reply: Message, path: readonly Message[]): Message[] {
+  const ids = request.recoveringRowIds;
+  if (request.stopped || !ids || !request.messageId || !request.turnId ||
     reply.turnId !== request.turnId || reply.requestMessageId !== request.messageId || !reply.text?.trim() ||
-    path.findLast(row => row.role === "user")?.id !== request.messageId) return;
-  return path.find(row => row.id === request.recoveringRowId && row.requestMessageId === request.messageId &&
+    path.findLast(row => row.role === "user")?.id !== request.messageId) return [];
+  return path.filter(row => ids.has(row.id) && row.requestMessageId === request.messageId &&
     row.kind === "activity" && row.tool?.terminal === true && row.tool.ok === false && !row.tool.itemId);
 }
 
