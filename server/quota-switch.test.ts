@@ -225,13 +225,28 @@ describe("quota switch", () => {
       const settled = new Promise<void>(resolve => { settle = resolve; });
       const switched = quota.turnFailed(bot, event, false, settled);
       expect(quota.recoveryPending(event.threadId)).toBe(available);
-      const file = incidentAfterRecovery(event, switched, report);
+      const file = incidentAfterRecovery(event, switched, report, () => requests.get(event.threadId));
       settle();
       const filed = file();
       expect(report).not.toHaveBeenCalled();
       await filed;
       expect(quota.recoveryPending(event.threadId)).toBe(false);
       expect(report).toHaveBeenCalledTimes(available ? 0 : 1);
+    });
+
+    it.each(["stopped", "replaced", "removed", "advanced", "unchanged"])("checks the original request before filing a delayed incident (%s)", async change => {
+      const { event, request } = partial();
+      const report = vi.fn();
+      const result = Promise.withResolvers<Message | null>();
+      const file = incidentAfterRecovery(event, result.promise, report, () => requests.get(event.threadId));
+      const filed = file();
+      if (change === "stopped") request.stopped = true;
+      if (change === "replaced") requests.set(event.threadId, { ...request });
+      if (change === "removed") requests.delete(event.threadId);
+      if (change === "advanced") request.turnId = "next";
+      result.resolve(null);
+      await filed;
+      expect(report).toHaveBeenCalledTimes(change === "unchanged" ? 1 : 0);
     });
 
     it.each([503, "timeout"] as const)("replays partial %s once without recording a limit", async status => {

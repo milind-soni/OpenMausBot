@@ -44,10 +44,12 @@ export interface QuotaRequest {
 
 export type SettledTurn = Parameters<TurnStops["failureCause"]>[0] & { [partialProviderFailure]?: PartialProviderFailure };
 
-export function incidentAfterRecovery(event: SettledTurn, switched: Promise<Message | null>, report: () => void) {
+export function incidentAfterRecovery(event: SettledTurn, switched: Promise<Message | null>, report: () => void, current: () => QuotaRequest | undefined) {
   if (event[partialProviderFailure] === undefined) return report;
+  const owner = current();
   return async () => {
-    if (await switched === null) report();
+    if (await switched !== null) return;
+    if (owner && current() === owner && !owner.stopped && owner.turnId === event.turnId) report();
   };
 }
 
