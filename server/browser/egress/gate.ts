@@ -221,7 +221,10 @@ export function familiesInTurn(addresses: readonly ResolvedAddress[]): ResolvedA
   return order;
 }
 
-export function connectChecked(port: number, checked: readonly ResolvedAddress[], track: (socket: Socket) => Socket, client: Duplex, staggerMs = 250, giveUpMs = 0): Promise<Socket> {
+// Chrome 151 waits up to 30 s for SOCKS CONNECT. An unanswered iframe can outlast agent-browser 0.45's 25 s load deadline and hold back window.onload.
+const BROWSER_CONNECT_MS = 10_000;
+
+export function connectChecked(port: number, checked: readonly ResolvedAddress[], track: (socket: Socket) => Socket, client: Duplex, staggerMs = 250, giveUpMs = BROWSER_CONNECT_MS): Promise<Socket> {
   const addresses = familiesInTurn(checked);
   return new Promise((resolve, reject) => {
     const inFlight = new Set<Socket>();
