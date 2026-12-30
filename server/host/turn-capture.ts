@@ -1,3 +1,4 @@
+import type { SideJobs } from "../side-jobs.ts";
 import { allowTurnCapture, createFeedbackChecks } from "../chat-feedback.ts";
 import { ownersWords } from "../message-origin.ts";
 import { roomCaptureTurn } from "./room-capture.ts";
@@ -59,4 +60,17 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot, ow
   }
 
   return { feedbackCheck, captureTurnFor, captureRoomTurnFor, roomCaptureAllowed, canLearnFromTurn };
+}
+
+export function feedbackWriter(
+  botForThread: (botId: string, threadId: string) => BotRecord | null,
+  memoryOn: (bot: BotRecord, threadId: string) => boolean,
+  jobs: SideJobs,
+  askedBy: (threadId: string) => string | undefined,
+): TurnCaptureDeps["writer"] {
+  return (botId, threadId) => {
+    const bot = botForThread(botId, threadId);
+    if (!bot || !memoryOn(bot, threadId)) return null;
+    return jobs.text("chat-feedback", botId, { threadId, modelSelection: bot.modelSelection, askedBy: askedBy(threadId), ownOnly: true });
+  };
 }

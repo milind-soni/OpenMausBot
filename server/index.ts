@@ -129,7 +129,7 @@ import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection, reliedOnEngines, workflowCompareModel } from "./side-jobs.ts";
-import { createTurnCapture } from "./host/turn-capture.ts";
+import { createTurnCapture, feedbackWriter } from "./host/turn-capture.ts";
 import { heldBySkill } from "./memory-capture.ts";
 import { createMissedRules, skillCardInTurns } from "./missed-rules.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
@@ -355,9 +355,8 @@ import {
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { memoryDate, readMemoryTopic, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
-import { comingBackApplies, createComingBack, previousPersonMessageAt } from "./host/coming-back.ts";
-import { USUAL_ASKS_FILE } from "./usual-asks.ts";
+import { memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { comingBackApplies, returningOwnerNotes } from "./host/coming-back.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -4970,23 +4969,10 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
 
 const { feedbackCheck, captureTurnFor, captureRoomTurnFor, roomCaptureAllowed, canLearnFromTurn } = createTurnCapture({
   store, ownerSent, roomFeedsBot, roomEnabled: () => roomMemoryCaptureEnabled(cfg) && !CLOUD_HOME,
-  writer: (botId, threadId) => {
-    const bot = botForThread(botId, threadId);
-    if (!bot || !builtInMemoryOn(bot, threadId)) return null;
-    return sideJobs.text("chat-feedback", botId, { threadId, modelSelection: bot.modelSelection, askedBy: askedBy.conversation(threadId), ownOnly: true });
-  },
+  writer: feedbackWriter(botForThread, builtInMemoryOn, sideJobs, askedBy.conversation),
 });
 const missedRules = createMissedRules({ path: join(DATA_DIR, "missed-rules.json"), held: (botId, evidence) => heldBySkill([evidence], personRuleSkillTexts(teamHost.baseBotId(botId))) });
-const comingBack = createComingBack({
-  readUsual: (botId) => readMemoryTopic(teamHost.baseBotId(botId), USUAL_ASKS_FILE), missed: { note: (botId) => missedRules.note(teamHost.baseBotId(botId)) },
-  previousAt: (botId, threadId) => {
-    const personAt = (id: string) => store.activePath(id).filter((message) => message.role === "user" && !message.automated && !message.relayed && message.via !== "api" && ownerSent(message.sender)).map((message) => message.at);
-    const main = store.bot(botId)?.threadId;
-    return previousPersonMessageAt(
-      [...store.tasks(botId).filter((task) => task.threadId !== threadId && !task.routineRunId).flatMap((task) => personAt(task.threadId).slice(-1)), ...(main && main !== threadId ? personAt(main) : [])],
-      personAt(threadId));
-  },
-});
+const comingBack = returningOwnerNotes(store, ownerSent, teamHost.baseBotId, missedRules);
 const memoryBots = () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id) && builtInMemoryOn(bot)); }; const memoryUpkeep = createMemoryUpkeep({
   bots: memoryBots,
   bot: (id) => { const bot = store.bot(teamHost.baseBotId(id)); return bot && builtInMemoryOn(bot) ? bot : undefined; },
