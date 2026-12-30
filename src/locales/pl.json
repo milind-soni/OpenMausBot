@@ -5135,6 +5135,7 @@
   "connectors.tab.connected": "Połączone",
   "connectors.searchPlaceholder": "Szukaj aplikacji",
   "connectors.notConfigured": "Połączone aplikacje są tymczasowo niedostępne. Spróbuj ponownie po ponownym uruchomieniu hosta lub skonfiguruj tam usługę połączenia.",
+  "connectors.serviceRetrying": "Nie można teraz połączyć się z usługą połączonych aplikacji. MausBot sam ponawia próby, a ta strona zaktualizuje się, gdy znów zaczną działać.",
   "connectors.openSettings": "Otwórz ustawienia",
   "connectors.featuredBefore": "Wyświetlane są wyróżnione aplikacje.",
   "connectors.updateKey": "Zaktualizuj klucz połączonych aplikacji",

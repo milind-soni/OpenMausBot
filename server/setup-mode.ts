@@ -33,7 +33,7 @@ function folderClause(cwd: string | undefined): string {
 export type SetupConnectedApps =
   | { state: "available" }
   | { state: "off"; noTools: boolean }
-  | { state: "not-configured"; host: "server" | "desktop" | "cloud" }
+  | { state: "not-configured"; host: "server" | "desktop" | "cloud"; retrying?: true }
   | { state: "unsupported" };
 
 export function connectedAppsForSetup(input: {
@@ -43,11 +43,13 @@ export function connectedAppsForSetup(input: {
   enabled: boolean;
   grants: Record<string, unknown> | undefined;
   host: "server" | "desktop" | "cloud";
+  /** The desktop app is still trying to reach the connected-apps service by itself. */
+  retrying?: boolean;
 }): SetupConnectedApps {
   const noTools = input.grants !== undefined && Object.keys(input.grants).length === 0;
   if (input.mounted && !noTools) return { state: "available" };
   if (!input.engine) return { state: "unsupported" };
-  if (!input.configured) return { state: "not-configured", host: input.host };
+  if (!input.configured) return { state: "not-configured", host: input.host, ...(input.retrying ? { retrying: true } : {}) };
   if (!input.enabled || noTools) return { state: "off", noTools };
   return { state: "not-configured", host: input.host };
 }
@@ -65,6 +67,7 @@ function connectedAppsClause(apps: SetupConnectedApps): string {
         : ` Connected apps are switched off for you, ${NO_APP} ask the user to turn on Connected apps in your settings under Access, then tell you to go on; you can start the connection after that.`;
     case "not-configured":
       if (apps.host === "cloud") return ` Connected apps come with their MausBot Cloud plan but are not answering right now, ${NO_APP} say so in one sentence and suggest trying again in a few minutes.`;
+      if (apps.host === "desktop" && apps.retrying) return ` Connected apps cannot be reached right now, ${NO_APP} say so in one sentence: OpenMausBot keeps trying by itself, so they can check the internet connection and ask again in a minute, or add their own ${KEY_PLACE}.`;
       if (apps.host === "desktop") return ` Connected apps are not answering right now, ${NO_APP} say so in one sentence: restarting OpenMausBot usually brings them back, or they can add their own ${KEY_PLACE}.`;
       return ` Connected apps are not set up here, ${NO_APP} say so in one sentence: they are set up by adding a ${KEY_PLACE}.`;
     case "unsupported":

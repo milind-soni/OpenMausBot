@@ -7074,6 +7074,7 @@
   "connectors.tab.connected": "Terhubung",
   "connectors.searchPlaceholder": "Cari aplikasi",
   "connectors.notConfigured": "Aplikasi terhubung untuk sementara tidak tersedia. Coba lagi setelah memulai ulang host, atau konfigurasikan layanan koneksi di sana.",
+  "connectors.serviceRetrying": "Aplikasi terhubung tidak dapat dijangkau saat ini. MausBot terus mencoba sendiri, dan halaman ini diperbarui saat aplikasi berfungsi lagi.",
   "connectors.setupTitle": "Aplikasi terhubung belum disiapkan",
   "connectors.setupNeeded": "Tambahkan kunci project di Pengaturan untuk menghubungkan Gmail, Slack, dan lainnya.",
   "connectors.setupNeededRemote": "Tambahkan kunci project di bagian Aplikasi terhubung self-host pada pengaturan host.",

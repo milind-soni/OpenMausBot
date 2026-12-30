@@ -7105,6 +7105,7 @@
   "connectors.tab.connected": "المتصلة",
   "connectors.searchPlaceholder": "البحث في التطبيقات",
   "connectors.notConfigured": "التطبيقات المتصلة غير متاحة مؤقتًا. أعد المحاولة بعد إعادة تشغيل المضيف، أو اضبط خدمة الاتصال هناك.",
+  "connectors.serviceRetrying": "يتعذر الوصول إلى التطبيقات المتصلة الآن. يواصل MausBot المحاولة من تلقاء نفسه، وتتحدث هذه الصفحة عندما تعود للعمل.",
   "connectors.setupTitle": "لم يتم إعداد التطبيقات المتصلة بعد",
   "connectors.setupNeeded": "أضف مفتاح مشروع في الإعدادات لربط Gmail وSlack والمزيد.",
   "connectors.setupNeededRemote": "أضف مفتاح مشروع ضمن «استضافة ذاتية للتطبيقات المتصلة» في إعدادات المضيف.",

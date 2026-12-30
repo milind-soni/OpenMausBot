@@ -6554,6 +6554,7 @@
   "connectors.tab.connected": "เชื่อมต่อแล้ว",
   "connectors.searchPlaceholder": "ค้นหาแอป",
   "connectors.notConfigured": "แอปที่เชื่อมต่อใช้ไม่ได้ชั่วคราว ลองอีกครั้งหลังรีสตาร์ตโฮสต์ หรือตั้งค่าบริการเชื่อมต่อที่โฮสต์",
+  "connectors.serviceRetrying": "ขณะนี้เข้าถึงแอปที่เชื่อมต่อไม่ได้ MausBot จะลองใหม่เองไปเรื่อย ๆ และหน้านี้จะอัปเดตเมื่อแอปกลับมาใช้งานได้",
   "connectors.openSettings": "เปิดการตั้งค่า",
   "connectors.featuredBefore": "กำลังแสดงแอปแนะนำ",
   "connectors.updateKey": "อัปเดตคีย์แอปที่เชื่อมต่อ",

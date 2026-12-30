@@ -6468,6 +6468,7 @@
   "connectors.tab.connected": "Connesse",
   "connectors.searchPlaceholder": "Cerca app",
   "connectors.notConfigured": "Le app connesse sono temporaneamente non disponibili. Riprova dopo aver riavviato l'host, oppure configura lì il servizio di connessione.",
+  "connectors.serviceRetrying": "Al momento le app connesse non sono raggiungibili. MausBot continua a riprovare da solo e questa pagina si aggiorna quando tornano a funzionare.",
   "connectors.openSettings": "Apri impostazioni",
   "connectors.featuredBefore": "Mostro le app in evidenza.",
   "connectors.updateKey": "Aggiorna la chiave delle app connesse",
