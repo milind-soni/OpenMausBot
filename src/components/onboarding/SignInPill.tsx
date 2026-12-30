@@ -47,8 +47,8 @@ function claudeTerminal(instance: InstanceInfo | undefined, way: ClaudeSignInWay
 
 /** One AI connected from the first screen's pill: installed (when the app installs it), signed in on the provider's
  * page, and the code pasted or shown in the same place. A finished sign-in refreshes the AIs, where the welcome's test
- * message takes over. `place` names the first-run flow for usage analytics. */
-export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null) {
+ * message takes over (`onSignedIn`). `place` names the first-run flow for usage analytics. */
+export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null, onSignedIn?: (instanceId: string) => void) {
   const { refreshInstances, refreshModels } = useStoreActions();
   const way = useClaudeSignInWay();
   const terminal = claudeTerminal(instance, way);
@@ -70,8 +70,10 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
       method === "browser-pkce" ? "browser" : method === "paste-code" ? "code" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(id); } catch {}
-    if (live.current) setSlot({ kind: "start" });
-  }, [id, provider, method, refreshInstances, refreshModels]);
+    if (!live.current) return;
+    setSlot({ kind: "start" });
+    onSignedIn?.(id);
+  }, [id, provider, method, refreshInstances, refreshModels, onSignedIn]);
 
   const fail = (cause: unknown) => {
     if (!live.current) return;
@@ -98,7 +100,8 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
       if (terminal) {
         try {
           await api(`${base}/auth/terminal`, { method: "POST", body: JSON.stringify({}) });
-          return setSlot({ kind: "terminal" });
+          // The CLI already reports the refused login as signed in, so its status can't say when the new one is done.
+          return setSlot({ kind: signedIn ? "start" : "terminal" });
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 500 || method !== "paste-code") throw error;
         }
