@@ -9,11 +9,17 @@ export function samePickedModel(choice: ModelSelection | undefined, task: Pick<T
   return choice !== undefined && sameModelSelection(task?.openedBy?.pickedModel, choice);
 }
 
+/** Whether the thread still runs on the model its hand-off chose: a turn of that hand-off then never recovers onto another one. */
+export function pickedHandoffOnChosenModel(task: Pick<TaskRecord, "modelSelection" | "openedBy"> | undefined): boolean {
+  const picked = task?.openedBy?.pickedModel;
+  return picked !== undefined && sameModelSelection(task?.modelSelection, picked);
+}
+
 export function coordinateModelChoice(
   call: { modelSelection?: unknown; thread: string; answers?: string; amend?: boolean },
   options: { inRoom: boolean; check(raw: unknown): CoordinateModelCheck },
 ): { selection?: ModelSelection; error?: string } {
-  if (call.modelSelection === undefined) return {};
+  if (call.modelSelection === undefined || call.modelSelection === null) return {};
   if (call.thread !== "new") return { error: 'coordinate_bots model_selection works only with thread "new": it picks the model of a new thread on the teammate.' };
   if (call.answers || call.amend) return { error: "coordinate_bots model_selection cannot be combined with answers or amend: it picks the model of a new thread." };
   if (options.inRoom) return { error: "coordinate_bots model_selection works only on a new direct thread, not in a room." };

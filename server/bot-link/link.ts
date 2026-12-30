@@ -574,6 +574,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const receipts: PeerDeliveryReceipt[] = [];
     const refused: string[] = [];
     const targets = [...new Map([...away.values()].map((remote) => [linkedId(remote.peer, remote.bot.id), remote])).values()];
+    if (call.modelSelection && here.length > 0) { const place = placeName(targets[0]!.peer); return { status: 409, body: { error: `That does not reach ${place} yet: model_selection works only on teammates on this server; leave it out for a bot on ${place}` } }; }
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();
     const rootId = (context.parentId ? coordinator.node(context.parentId)?.rootId : undefined) ?? context.generation;

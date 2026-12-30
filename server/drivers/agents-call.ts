@@ -166,7 +166,7 @@ function modelSelectionArgument(raw: unknown, tool: string): { selection: Record
   if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
     || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
     || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
-    return { error: `${tool} model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.` };
+    return { error: `${tool} model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model. Copy the ids from list_models, for example: {"model_selection":{"instanceId":"codex","model":"gpt-5"}}` };
   }
   return { selection: { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) } };
 }
@@ -307,7 +307,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       };
     }
     let modelSelection: Record<string, string> | undefined;
-    if (args.model_selection !== undefined) {
+    if (args.model_selection !== undefined && args.model_selection !== null && args.model_selection !== "") {
       const parsed = modelSelectionArgument(args.model_selection, "coordinate_bots");
       if ("error" in parsed) return { text: parsed.error, isError: true };
       modelSelection = parsed.selection;

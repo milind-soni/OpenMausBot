@@ -13,11 +13,12 @@ const drivers: Record<string, string> = { claude: "claudeAgent", codex: "codex" 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
 
 /** The host's wiring (index.ts): a turn's level has its floors applied, and only the owner may raise one. */
-function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string>; givesWay?: (selection: ModelSelection, botModel: ModelSelection) => "unavailable" | "signed-out" | null } = {}) {
+function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string>; givesWay?: (selection: ModelSelection, botModel: ModelSelection) => "unavailable" | "signed-out" | null; unavailable?: (selection: ModelSelection) => "unavailable" | "signed-out" | null } = {}) {
   const store = new Store(claude);
   const own = createOwnThreads({
     store, registry: { instances: () => [], cliTarget: (id) => ({ driverKind: drivers[id]! }) }, node: () => undefined,
-    current: () => undefined, proposalRefusal: () => null, givesWay: (selection, botModel) => options.givesWay?.(selection, botModel) ?? null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
+    current: () => undefined, proposalRefusal: () => null, givesWay: (selection, botModel) => options.givesWay?.(selection, botModel) ?? null,
+    unavailable: (selection) => options.unavailable?.(selection) ?? null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
     // sourceApprovalMode: a guest's or a fenced turn (`floored`) and a Bot API thread run at Ask, whatever the thread says.
     sourceLevel: (botId, threadId) => options.floored?.has(threadId) || store.taskByThread(botId, threadId)?.botApi
       ? "ask" : approvalModeFor(store.projectBotForTask(botId, threadId)!),
@@ -227,5 +228,26 @@ describe("a model picked for a coordinate_bots thread is not swapped out", () =>
     const reloaded = new Store(claude);
     expect(reloaded.taskByThread(bot.id, picked.threadId)?.openedBy?.pickedModel).toEqual(codex);
     expect(reloaded.taskByThread(bot.id, fallback.threadId)?.openedBy?.pickedModel).toBeUndefined();
+  });
+
+  it("refuses an explicit choice whose own engine is disabled or signed out, even when givesWay is null", () => {
+    const h = host({ givesWay: () => null, unavailable: (selection) => selection.instanceId === "codex" ? "signed-out" : null });
+    const bot = botAt(h.store, "ask", "Helper");
+    h.store.patchBot(bot.id, { modelSelection: codex });
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    expect(h.own.pickedRefusal(codex, h.store.bot(bot.id)!)).toContain("its engine is signed out");
+    expect(h.own.refusal(codex, h.store.bot(bot.id)!)).toBeNull();
+    expect(h.own.swapRefusal(h.store.bot(bot.id)!, picked.threadId, false)).toContain("its engine is signed out");
+  });
+
+  it("fails a picked thread that was moved off its choice before it answered, and lets one moved later run", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it. Nothing ran on another model in its place");
+    h.store.appendMessage(picked.threadId, { role: "bot", kind: "text", text: "Reviewed." });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -100,7 +100,7 @@ it("opens a new teammate thread on the model this call picks, without changing t
   expect(sent.receipts).toHaveLength(1);
   const handed = sent.receipts[0].threadId as string;
   expect(await task(helper, handed)).toMatchObject({ title: "Independent review", modelSelection: opus, followsBotModel: false });
-  expect(sent.receipts[0].detail.startsWith("on Verification fixture · Claude Opus 5: ")).toBe(true);
+  expect(sent.receipts[0].detail.endsWith(" · Verification fixture · Claude Opus 5")).toBe(true);
   expect(sent.receipts[0].detail).not.toContain("Claude Opus 5".repeat(2));
   const after = await profile(helper);
   expect(after).toMatchObject({ modelSelection: before.modelSelection, approvalMode: before.approvalMode });
@@ -116,7 +116,7 @@ it("keeps today's behaviour when model_selection is left out", async () => {
     botIds: [helper], message: "Do this on the bot's usual model.", thread: "new", reply: "none",
   }, await mint(chief, (await profile(chief)).threadId));
   expect(await task(helper, sent.receipts[0].threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
-  expect(sent.receipts[0].detail.startsWith("on ")).toBe(false);
+  expect(sent.receipts[0].detail).not.toContain("Verification fixture · Claude Sonnet 5");
 }, 60_000);
 
 it("refuses an explicit model for standings, answers, amendments, unknown models and rooms without opening a thread", async () => {
@@ -188,9 +188,27 @@ it("keeps one thread and says already sent for a repeat with the same explicit m
   const first = await ok("POST", "/api/internal/coordinate-bots", { botIds: [picked], message: "Same picked brief.", thread: "new", reply: "none", modelSelection: opus }, token);
   const repeat = await ok("POST", "/api/internal/coordinate-bots", { botIds: [picked], message: "Same picked brief.", thread: "new", reply: "none", modelSelection: opus }, token);
   expect(repeat.receipts[0].threadId).toBe(first.receipts[0].threadId);
-  expect(repeat.receipts[0].detail).toContain("already sent");
+  expect(repeat.receipts[0].detail.startsWith("already sent")).toBe(true);
+  expect(repeat.receipts[0].detail).toContain("Verification fixture · Claude Opus 5");
   expect((await profile(picked)).tasks).toHaveLength(before + 1);
   expect(await task(picked, first.receipts[0].threadId)).toMatchObject({ modelSelection: opus, followsBotModel: false });
+}, 60_000);
+
+it("recognises a repeat with the same picked model and new files as the same work", async () => {
+  const chief = await newBot("Picked files chief");
+  const helper = await newBot("Picked files helper");
+  const folder = join((session.info as { dataDir: string }).dataDir, "workspaces", chief);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "first.txt"), "first");
+  writeFileSync(join(folder, "second.txt"), "second");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const message = "Same picked brief with new files.";
+  const first = await ok("POST", "/api/internal/coordinate-bots", { botIds: [helper], message, thread: "new", reply: "none", modelSelection: opus, files: ["first.txt"] }, token);
+  expect(first.files).toContain("Passed first.txt to @Picked files helper");
+  const repeat = await ok("POST", "/api/internal/coordinate-bots", { botIds: [helper], message, thread: "new", reply: "none", modelSelection: opus, files: ["second.txt"] }, token);
+  expect(repeat.receipts[0].threadId).toBe(first.receipts[0].threadId);
+  expect(repeat.receipts[0].detail.startsWith("already sent")).toBe(true);
+  expect(repeat.files).toContain("Not passed to @Picked files helper: the same work is already with them and was not sent again, so these files did not go.");
 }, 60_000);
 
 // Claude offers low through max. ultra is a real effort level the live engine rejects.
@@ -389,7 +407,7 @@ describe("a coordinate_bots model selection that cannot run on every recipient",
   beforeAll(async () => {
     fixture = await launchVerificationServer(
       { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY },
-      undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, ["codex"], undefined, undefined,
       (config) => {
         config.instances.spare = {
           driver: "claudeAgent", displayName: "Spare Claude", enabled: false,
@@ -414,16 +432,35 @@ describe("a coordinate_bots model selection that cannot run on every recipient",
     expect((await profile(helper)).tasks).toHaveLength(before);
   }, hostTimeout(60_000));
 
+  it("refuses an explicit model whose own engine cannot run even when it equals the bot default", async () => {
+    const { api, ok, profile, mint, newBot } = use();
+    const chief = await newBot("Default unusable chief");
+    const helper = await newBot("Default unusable helper");
+    await ok("PATCH", `/api/bots/${helper}/tasks/${(await profile(helper)).threadId}`, { modelSelection: spare, updateBotDefault: true });
+    expect(await profile(helper)).toMatchObject({ modelSelection: spare });
+    const before = (await profile(helper)).tasks.length;
+    const refused = await api("POST", "/api/internal/coordinate-bots", {
+      botIds: [helper], message: "Review on its default spare engine.", thread: "new", reply: "none", modelSelection: spare,
+    }, await mint(chief, (await profile(chief)).threadId));
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(String(refused.body.error)).toContain("Default unusable helper");
+    expect(String(refused.body.error)).toContain("can't run now");
+    expect((await profile(helper)).tasks).toHaveLength(before);
+  }, hostTimeout(60_000));
+
   it("validates every recipient before opening any thread", async () => {
     const { api, ok, profile, mint, newBot } = use();
     const chief = await newBot("All or nothing chief");
     const good = await newBot("All or nothing good");
     const bad = await newBot("All or nothing bad");
-    await ok("PATCH", `/api/bots/${good}/tasks/${(await profile(good)).threadId}`, { modelSelection: spare, updateBotDefault: true });
-    expect(await profile(good)).toMatchObject({ modelSelection: spare });
+    await ok("PATCH", `/api/bots/${bad}`, { approvalMode: "edits" });
+    const codex = {
+      instanceId: "codex",
+      model: (await ok("GET", "/api/instances")).instances.find((entry: { instanceId: string }) => entry.instanceId === "codex").models.default as string,
+    };
     const goodBefore = (await profile(good)).tasks.length, badBefore = (await profile(bad)).tasks.length;
     const refused = await api("POST", "/api/internal/coordinate-bots", {
-      botIds: [good, bad], message: "Review on the spare engine everywhere.", thread: "new", reply: "none", modelSelection: spare,
+      botIds: [good, bad], message: "Review on Codex for everyone.", thread: "new", reply: "none", modelSelection: codex,
     }, await mint(chief, (await profile(chief)).threadId));
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(String(refused.body.error)).toContain("All or nothing bad");

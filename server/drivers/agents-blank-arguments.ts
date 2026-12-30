@@ -28,7 +28,15 @@ function withoutBlank(record: Json, keys: readonly string[], blank: (value: unkn
 /** Strict tool-calling engines fill every optional field, so a model choice arrives with effort and variant both set to
  * "" or null; the receiver reads either as a choice and refuses ("choose either a model variant or an effort level"). */
 function withoutBlankModelChoice(selection: unknown): unknown {
-  return jsonRecord(selection) ? withoutBlank(selection, ["effort", "variant"]) : selection;
+  let choice = selection;
+  if (typeof choice === "string") {
+    try {
+      const parsed: unknown = JSON.parse(choice);
+      if (jsonRecord(parsed)) choice = parsed;
+    } catch { /* left for the tool's own refusal */ }
+  }
+  if (typeof choice === "string") return choice.trim();
+  return jsonRecord(choice) ? withoutBlank(choice, ["effort", "variant"]) : choice;
 }
 
 /** Same for team setup: a create also carries a blank botId and an update a blank key, which the receiver refuses as

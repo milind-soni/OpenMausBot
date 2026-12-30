@@ -145,6 +145,16 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
     expect(s.coordinator.children("gen-1")).toEqual([]);
   });
 
+  it("refuses the whole call before sending when model_selection is mixed with a remote teammate", async () => {
+    const s = setup();
+    local.mockClear();
+    const result = await s.remote.coordinate(call([REMOTE, "Builder"], { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }), s.context, local);
+    expect(result.status).toBe(409);
+    expect(String(result.body.error)).toContain("model_selection works only on teammates on this server");
+    expect(local).not.toHaveBeenCalled();
+    expect(s.coordinator.children("gen-1")).toEqual([]);
+  });
+
   it("says files stay here, since they do not reach another server", async () => {
     const s = setup();
     const result = await s.remote.coordinate(call([REMOTE], { files: [{ kind: "file", path: "/tmp/a.txt", name: "a.txt", mime: "text/plain", bytes: 3 }] }), s.context, local);

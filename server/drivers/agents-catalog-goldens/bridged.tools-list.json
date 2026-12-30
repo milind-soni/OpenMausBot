@@ -76,27 +76,8 @@
             "description": "With thread \"new\": its short sidebar name."
           },
           "model_selection": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "instanceId": {
-                "type": "string"
-              },
-              "model": {
-                "type": "string"
-              },
-              "effort": {
-                "type": "string"
-              },
-              "variant": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "instanceId",
-              "model"
-            ],
-            "description": "Only with thread \"new\": ids (and effort or variant) as list_models gives them; this thread only."
+            "type": "string",
+            "description": "With thread \"new\": its model from list_models, as JSON: {\"instanceId\":\"codex\",\"model\":\"gpt-5\"}, plus effort or variant."
           },
           "in_my_folder": {
             "type": "boolean",
