@@ -89,6 +89,14 @@ export function turnOnOneConversation(routines: Routine[]): number {
   return kept.length;
 }
 
+/** Turns on remembering the last run for routines that keep one conversation and were saved before that came with it: their
+ * runs no longer read each other. Once per routines.json, like `turnOnOneConversation`, so one turned off afterwards stays off. */
+export function turnOnContinuity(routines: Routine[]): number {
+  const kept = routines.filter((routine) => routine.continuity === undefined && routine.sameConversation === true && (routine.target ?? "bot") === "bot");
+  for (const routine of kept) routine.continuity = true;
+  return kept.length;
+}
+
 /** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
  * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
  * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */
@@ -120,7 +128,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (runOn === "cloud" && attachments.length > 0) {
     throw new Error("Attachments can only run on this computer until cloud file staging is available");
   }
-  const continuity = input.continuity === true;
+  let continuity = input.continuity === true;
   if (input.overlap !== undefined && input.overlap !== "skip" && input.overlap !== "queue") {
     throw new Error("Choose skip or queue for overlapping runs");
   }
@@ -164,6 +172,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   if (script && botIds) throw userErrorThrown("serverError.routine.script");
   if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
+  // Each run of such a routine starts a new session (routine-same-conversation.ts), so the last run's report is what it knows of it.
+  if (creating && input.continuity === undefined && sameConversation && !roomTarget) continuity = true;
   return {
     name,
     prompt,
