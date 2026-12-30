@@ -533,14 +533,15 @@ export function createOneHome(deps) {
   async function steady(journal, cloud, waiting) {
     const next = await settle(journal, cloud);
     if (cloud?.ended) return ended(next, cloud);
+    if (waiting && deps.version && next.version !== deps.version) later(next.retryAt - now());
     // Not while this computer's own copy isn't the server answering: it goes as soon as it is, rather than an hour later.
     if (!waiting && !next.forgot && deps.version && next.version !== deps.version && cloud?.ready && deps.ownCopy?.() !== false) {
       try {
         // A bot an older app's move left as a line on My Cloud is live nowhere, as this computer is frozen: it arrives now.
         const top = await lines.land(next, { done: true });
         await deps.send.move({ final: true, files: false });
-        write({ ...top, version: deps.version, retryAt: undefined });
-      } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); write({ ...(read() ?? next), retryAt: now() + HOUR }); }
+        write({ ...top, version: deps.version, retryAt: undefined, failedTries: undefined });
+      } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); later(write(lines.waits(read() ?? next, error)).retryAt - now()); }
     }
     return null;
   }

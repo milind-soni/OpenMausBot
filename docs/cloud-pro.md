@@ -2933,7 +2933,9 @@ that stops before that leaves the line as it was. It holds the line of a stopped
 move the same way. A line an older app's move left is made live at a newer app's
 first start: what changed on My Cloud since that move stays, the rest goes there
 from the frozen copy, and what doesn't arrive after three tries is named on the
-done line. Once this computer's bots are home again, such a bot is shown here,
+done line. A try whose sending or check breaks counts too; one in which My Cloud
+can't be reached doesn't, and the wait after each that failed grows from an hour
+to twelve. Once this computer's bots are home again, such a bot is shown here,
 looked at once per app version. The bot's project code isn't carried by **Move
 everything**, so a bot that had a checkout of its own on My Cloud works in that
 one again, as it was left.

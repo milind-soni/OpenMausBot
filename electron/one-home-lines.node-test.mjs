@@ -129,3 +129,81 @@ test("once a move or a repair has looked for lines, one that names a server is t
   assert.deepEqual(asked, ["GET /api/bots?messages=0"]);
   assert.equal(journal.linesAt, "2");
 });
+
+/** A move that is over with one line left on My Cloud, and a repair whose pass and check do as `send` says; `down`: My Cloud
+ * gives no answer at all. `next()`: the try that is due. */
+function repair({ send, down = () => false, frozen = () => true }) {
+  const bot = line("b1"), seen = { journal: { v: 1, phase: "done", doneAt: 200 }, asked: [], log: [], passes: 0, now: 1_000 };
+  const lines = createMoveLines({
+    version: "2", installation: async () => "me", now: () => seen.now, write: (value) => (seen.journal = value), otherAccount: () => false, log: (said) => seen.log.push(said), later: () => {},
+    local: { frozen: async () => frozen(seen), json: async (path) => (path.startsWith("/api/bots") ? { bots: [{ id: "b1", name: "Vic" }] } : { record: {} }), call: async () => reply(200, { scope: "s" }) },
+    session: async () => {
+      if (down(seen)) throw new Error("fetch failed");
+      return { close: async () => {}, call: async (method, path, body) => {
+        if (path.startsWith("/api/bots")) return reply(200, { bots: [bot] });
+        if (method === "GET") return reply(200, { movedTo: bot.movedTo ?? null });
+        seen.asked.push(body?.state ?? method);
+        if (body?.state === "returning") bot.movedTo = { ...bot.movedTo, state: "moving", back: true };
+        if (body?.state === "arrived") delete bot.movedTo;
+        return reply(200);
+      } };
+    },
+    send: { move: async () => { seen.passes++; return send.move ? send.move(seen) : { result: {} }; }, check: async () => (send.check ? send.check(seen) : { ok: true }) },
+  });
+  return { seen, live: () => !bot.movedTo, next: async () => {
+    try { seen.journal = await lines.land(seen.journal, { done: true }); return 0; }
+    catch (error) { seen.journal = lines.waits(seen.journal, error); const wait = seen.journal.retryAt - seen.now; seen.now = seen.journal.retryAt; return wait / HOUR; }
+  } };
+}
+const broken = () => { throw new Error("My Cloud did not check the chats."); };
+const SOME = { label: "Vic", error: "Some of it didn't reach My Cloud." };
+
+test("a repair whose check, pass or both always break ends as a short one does: live after a few tries, further and further apart, with what is missing named", async () => {
+  const files = { ok: false, names: { b1: "Vic" }, gaps: { files: ["workspaces/b1/report.md"] } };
+  for (const [send, left] of [
+    [{ check: broken }, [SOME]],
+    [{ move: broken, check: broken }, [SOME]],
+    [{ move: () => ({ result: { refused: [{ key: "bot:b1", label: "Vic", parts: ["soul"] }] } }), check: broken }, [{ label: "Vic", error: "Some of its settings didn't reach My Cloud." }, SOME]],
+    [{ move: broken, check: () => files }, [{ label: "Vic", error: "One of its files didn't reach My Cloud." }]],
+    [{ move: broken }, undefined],
+  ]) {
+    const { seen, live, next } = repair({ send });
+    seen.journal.told = true;
+    assert.deepEqual([await next(), live(), await next(), live(), await next(), live()], [1, false, 2, false, 0, true]);
+    assert.deepEqual([seen.journal.left, seen.journal.told], [left, left ? undefined : true]);
+    assert.deepEqual([seen.journal.lines, seen.journal.lineTries], [undefined, undefined]);
+    assert.equal(seen.passes, 3, "a pass that broke is not sent again in the same try");
+    assert.match(seen.log.at(-1), /goes on without what never arrived/u);
+  }
+});
+
+test("while My Cloud can't be reached a repair waits and uses up no try, also when it goes away in the middle", async () => {
+  let up = true;
+  const { seen, live, next } = repair({ down: () => !up, send: { move: () => { if (seen.passes <= 5) { up = false; throw new Error("fetch failed"); } return { result: {} }; } } });
+  for (let round = 0; round < 5; round++) { up = true; assert.equal(await next(), 1); }
+  up = false;
+  for (let round = 0; round < 5; round++) assert.equal(await next(), 1);
+  assert.deepEqual([live(), seen.journal.lineTries, seen.journal.failedTries, seen.journal.left], [false, undefined, undefined, undefined]);
+  up = true;
+  assert.equal(await next(), 0);
+  assert.deepEqual([live(), seen.journal.left], [true, undefined]);
+});
+
+test("a bot whose repair broke is not made live on My Cloud once this computer is open again: it would be live in both", async () => {
+  let frozen = true;
+  const { seen, live, next } = repair({ frozen: () => frozen, send: { check: () => { if (seen.passes === 3) frozen = false; return broken(); } } });
+  for (let round = 0; round < 5; round++) await next();
+  assert.deepEqual([live(), seen.passes, seen.asked.includes("arrived")], [false, 3, false]);
+  frozen = true;
+  await next();
+  assert.deepEqual([live(), seen.passes], [true, 3]);
+});
+
+test("a repair or top-up that always fails asks My Cloud twice a day at most, and hourly while it can't be reached", async () => {
+  const waits = [];
+  let journal = { phase: "done" };
+  const own = createMoveLines({ local: {}, session: async () => { throw new Error("not asked"); }, send: {}, write: (value) => value, otherAccount: () => false, log: () => {}, later: () => {}, now: () => 0 });
+  for (let round = 0; round < 7; round++) { journal = own.waits(journal, new Error("refused")); waits.push(journal.retryAt / HOUR); }
+  assert.deepEqual(waits, [1, 2, 4, 8, 12, 12, 12]);
+  assert.equal(own.waits(journal, Object.assign(new Error("away"), { unreached: true })).retryAt / HOUR, 1);
+});
