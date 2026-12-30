@@ -1,6 +1,7 @@
 // "Forget X" reaches every note a bot keeps: MEMORY.md, its topic notes and their archive. About me is forgotten by the caller.
 import { join } from "node:path";
 
+import type { ResolvedSender } from "../shared/wire.ts";
 import type { AboutMe } from "./about-me.ts";
 import { parseMemoryEntries, passageMatcher } from "./memory-entries.ts";
 import { clearForgotten, rememberForgotten } from "./profile-learned.ts";
@@ -67,9 +68,10 @@ export function forgetInNotes(botId: string, mentions: (text: string) => boolean
 }
 
 /** The person's own words started this turn: not another person's, not another bot's, not a room's. */
-export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string; sender?: unknown; peerAsk?: unknown }>): boolean {
+export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string; sender?: ResolvedSender; peerAsk?: unknown }>,
+  ownerSent: (sender: ResolvedSender | undefined) => boolean): boolean {
   const asked = path.findLast((message) => message.role === "user" && message.kind === "text");
-  return Boolean(asked) && !asked!.sender && !asked!.peerAsk;
+  return Boolean(asked) && ownerSent(asked!.sender) && !asked!.peerAsk;
 }
 
 export type BotMemoryResult = MemoryUpdateResult | { ok: true; forgotten: string[]; aboutMe: string[] }
