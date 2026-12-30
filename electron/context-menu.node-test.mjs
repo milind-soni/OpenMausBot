@@ -309,6 +309,19 @@ test("only the initiating window can claim a media click and redirects are cance
   } finally { done(); }
 });
 
+test("Save As preserves an exact link that already carries a media click tag", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents } = mediaDownloads(dir);
+    const url = VIDEO + "&ombOpen=12345678-1234-4123-8123-123456789abc";
+    assert.equal(downloads.start(webContents, url, "save"), true);
+    const item = downloadItem({ url });
+    assert.equal(downloads.claim(item, webContents), true);
+    assert.equal(item.cancelled, false);
+    assert.ok(item.dialogOptions);
+  } finally { done(); }
+});
+
 test("media clicks cannot overwrite pending saves or open after expiry", () => {
   const { dir, done } = scratch();
   try {

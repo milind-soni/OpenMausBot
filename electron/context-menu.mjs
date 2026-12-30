@@ -159,7 +159,7 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
     },
     claim(item, sender) {
       const url = item.getURLChain?.()[0] ?? item.getURL();
-      const key = url.replace(/(\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file\?media=[\w-]{43})&ombOpen=[0-9a-f-]{36}$/, "$1");
+      const key = pending.has(url) ? url : url.replace(/(\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file\?media=[\w-]{43})&ombOpen=[0-9a-f-]{36}$/, "$1");
       const intent = pending.get(key);
       if (key !== url && (intent?.target !== url || intent.sender !== sender)) {
         item.cancel();
