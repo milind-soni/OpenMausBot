@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,6 +20,7 @@ afterEach(() => {
 const START = new Date(2026, 7, 17, 8, 0, 0).getTime();
 const SECOND = 1_000;
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const ROUTING = "stream error: workspace routing discovery failed: error sending request";
 const STALL = "No activity for 20 minutes — the routine was stopped";
 const SIGNED_OUT = "Not logged in · Please run /login";
@@ -399,6 +400,65 @@ describe("an unattended run only its owner can fix", () => {
     h.complete(fixed.threadId!);
     const fourth = await h.start(h.manager.listRoutines().find((routine) => routine.name === "Inbox sweep")!.id);
     h.fail(fourth.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
+    expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
+  });
+
+  it("tells the owner again about once a day, with the count, while runs keep failing on the same cause", async () => {
+    const h = harness();
+    const routine = h.routine();
+    const signedOut = async () => {
+      const run = await h.start(routine.id);
+      h.fail(run.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
+      return h.failed.at(-1)!.alert;
+    };
+    expect(await signedOut()).toEqual({ detail: SIGN_IN_ACTION });
+    await h.advance(30 * MINUTE);
+    expect(await signedOut()).toBeNull();
+    h.restart();
+    // Half an hour early on the next day, then on time the day after: a reminder on each day.
+    await h.advance(23 * HOUR);
+    expect(await signedOut()).toEqual({ detail: `This bot could not run 3 times since Aug 17. ${SIGN_IN_ACTION}` });
+    expect(await signedOut()).toBeNull();
+    await h.advance(24 * HOUR + 30 * MINUTE);
+    expect(await signedOut()).toEqual({ detail: `This bot could not run 5 times since Aug 17. ${SIGN_IN_ACTION}` });
+  });
+
+  it("starts over once a run gets through, also one that then waits on teammates", async () => {
+    const h = harness();
+    const routine = h.routine();
+    const signedOut = async () => {
+      const run = await h.start(routine.id);
+      h.fail(run.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
+      return h.failed.at(-1)!.alert;
+    };
+    expect(await signedOut()).toEqual({ detail: SIGN_IN_ACTION });
+    h.options.hasPendingDelegations = () => true;
+    const waiting = await h.start(routine.id);
+    h.complete(waiting.threadId!);
+    expect(h.run(waiting.id).status).toBe("waiting");
+    h.manager.cancelRun(waiting.id);
+    expect(await signedOut()).toEqual({ detail: SIGN_IN_ACTION });
+  });
+
+  it("does not let a brief's own silent run use up the notice another routine would send", async () => {
+    const h = harness();
+    const brief = h.manager.create({ name: "Morning brief", prompt: "Write the brief", botId: "maus-1", deliver: "brief", schedule: { type: "daily", time: "09:00", weekdays: [3] } });
+    const silent = await h.start(brief.id);
+    h.fail(silent.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
+    expect(h.run(silent.id)).toMatchObject({ status: "failed", deliver: "brief" });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
+    expect(h.failed.map(({ alert }) => alert)).toEqual([null, { detail: SIGN_IN_ACTION }]);
+  });
+
+  it("tells the owner once more after an update from a notice saved without a count", async () => {
+    const h = harness();
+    const routine = h.routine();
+    const saved = JSON.parse(readFileSync(h.options.file!, "utf8"));
+    writeFileSync(h.options.file!, JSON.stringify({ ...saved, ownerNotices: [{ botId: "maus-1", cause: "signed_out", at: START - 9 * 24 * HOUR }] }));
+    h.restart();
+    const run = await h.start(routine.id);
+    h.fail(run.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
   });
 
