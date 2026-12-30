@@ -1,5 +1,5 @@
 import type { Dispatch } from "react";
-import { noteNewChatLanding, noteUnsentNewChat, unsentNewChat } from "@/lib/drafts";
+import { noteNewChatLanding, noteUnsentNewChat, unsentNewChats, type UnsentNewChat } from "@/lib/drafts";
 import { isBotLimitRefusal } from "@/lib/bot-limit";
 import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
@@ -41,14 +41,17 @@ const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const unsentIn = (botId: string) => unsentNewChat(`bot:${botId}:${newChatThreadId(botId)}`);
+const unsentIn = (botId: string) => unsentNewChats(`bot:${botId}:${newChatThreadId(botId)}`);
+/** The folder a blank chat belongs to; none once the person has deleted that folder. */
+const folderOf = (bot: Pick<Bot, "projects">, chat?: UnsentNewChat) => bot.projects?.find((project) => project.id === chat?.projectId)?.id;
+const unsentInFolder = (bot: Pick<Bot, "id" | "projects">, projectId?: string) => unsentIn(bot.id).findLast((left) => left && folderOf(bot, left) === projectId);
 
 /** Opens the bot's blank chat again, as it was left, when a message sent there still waits to be sent; false when none does. */
 export function reopenUnsentNewChat(dispatch: (action: Action) => void, bot: Pick<Bot, "id" | "projects">): boolean {
-  const left = unsentIn(bot.id);
-  if (!left) return false;
-  dispatch({ type: "newTask", botId: bot.id, projectId: bot.projects?.find((project) => project.id === left.projectId)?.id });
-  for (const action of left.held as HeldAction[]) dispatch(action);
+  const waiting = unsentIn(bot.id);
+  if (!waiting.length) return false;
+  const projectId = folderOf(bot, waiting[0]);
+  dispatch({ type: "newTask", botId: bot.id, projectId, left: unsentInFolder(bot, projectId) });
   return true;
 }
 
@@ -64,11 +67,12 @@ export function reduceNewChat(state: AppState, action: Action): [state: AppState
     return [{ ...state, newChat: action.pending ? { ...rest, pending: action.pending } : rest }, true];
   }
   if (action.type === "newTask" && action.cwd === undefined) {
-    if (open?.botId !== action.botId) return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: [] } }, false];
+    const left = action.left?.held as HeldAction[] | undefined;
+    if (open?.botId !== action.botId) return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: left ?? [] } }, false];
     if (open.projectId === action.projectId) return [state, false];
     // Another folder is a blank chat of its own: the conversation made ahead for the last one, or still being made by its
     // first send, stays out of it.
-    return [{ ...state, newChat: { session: action.blankChat ?? open.session, botId: action.botId, projectId: action.projectId, held: open.held } }, false];
+    return [{ ...state, newChat: { session: action.blankChat ?? open.session, botId: action.botId, projectId: action.projectId, held: left ?? open.held } }, false];
   }
   if ("threadId" in action && isNewChatThread(action.threadId)) {
     const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "updateTask");
@@ -195,16 +199,19 @@ export function createNewChat(effects: Effects) {
     }).catch(() => {});
     return made;
   };
+  const openBlank = (botId: string, projectId: string | undefined, left?: UnsentNewChat) => {
+    effects.navigated(botId);
+    effects.rawDispatch({ type: "newTask", botId, projectId, blankChat: ++sessions, left });
+    if (left?.key) keys.set(sessions, left.key);
+  };
   const run = (action: Action): boolean => {
+    const state = effects.state(), open = state.newChat;
     if (action.type === "newTask" && action.cwd === undefined) {
-      effects.navigated(action.botId);
-      const waitingKey = unsentIn(action.botId)?.key;
-      effects.rawDispatch({ ...action, blankChat: ++sessions });
-      if (waitingKey) keys.set(sessions, waitingKey);
+      const bot = state.bots.find((candidate) => candidate.id === action.botId);
+      openBlank(action.botId, action.projectId, action.left ?? (bot && unsentInFolder(bot, action.projectId)));
       focusComposer();
       return true;
     }
-    const state = effects.state(), open = state.newChat;
     if (action.type === "prepareNewChat" || action.type === "retryNewChat") {
       if (open?.botId !== action.botId) return true;
       if (action.type === "retryNewChat") {
@@ -219,6 +226,13 @@ export function createNewChat(effects: Effects) {
     }
     const intoBlank = action.type === "send" && open?.botId === action.botId && action.threadId === state.bots.find((bot) => bot.id === action.botId)?.threadId;
     if (!intoBlank && !("threadId" in action && isNewChatThread(action.threadId))) return false;
+    if (action.type === "send" && action.newChat && open?.botId === action.botId) {
+      const { newChat: left, ...again } = action, bot = state.bots.find((candidate) => candidate.id === action.botId), folder = bot && folderOf(bot, left);
+      if (folder !== open.projectId) {
+        openBlank(action.botId, folder, left);
+        return run(again);
+      }
+    }
     const conversationFor = (botId: string) => open?.botId === botId ? making.get(open.session) ?? make(open) : null;
     if (action.type === "makeNewChat") {
       const made = conversationFor(action.botId);

@@ -583,6 +583,9 @@ type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | 
  * conversation once, whichever page asks for it. */
 export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string };
 
+/** The blank chat of each send still waiting. A full or blocked store cannot lose it. */
+const blankChats = new Map<string, UnsentNewChat>();
+
 /** Who this page sends as; null until the server has said who is signed in. */
 let sender: string | null = null;
 const senderListeners = new Set<() => void>();
@@ -630,6 +633,7 @@ function storeUnsentSends(sends: UnsentSend[]): void {
 }
 
 function dropUnsentSend(sendId: string): void {
+  blankChats.delete(sendId);
   const sends = storedUnsentSends();
   const kept = sends.filter((send) => send.sendId !== sendId);
   if (kept.length < sends.length) storeUnsentSends(kept);
@@ -653,20 +657,18 @@ export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): 
     followUp: sent.followUp,
     pointed: sent.pointed,
     commentIds: sent.commentIds,
-    newChat: sent.newChat ?? stored.find((send) => send.sendId === sent.sendId)?.newChat,
+    newChat: sent.newChat ?? blankChats.get(sent.sendId),
   }]);
 }
 
 export function noteUnsentNewChat(sendId: string, newChat: UnsentNewChat): void {
+  blankChats.set(sendId, newChat);
   const stored = storedUnsentSends();
   if (stored.some((send) => send.sendId === sendId)) storeUnsentSends(stored.map((send) => send.sendId === sendId ? { ...send, newChat } : send));
 }
 
-/** The blank chat whose message still waits to be sent again beside this draft, or null when none does. */
-export function unsentNewChat(draftId: string): UnsentNewChat | null {
-  const [waiting] = failedComposerSends(draftId);
-  return waiting ? waiting.newChat ?? { held: [] } : null;
-}
+/** The blank chat of each message still waiting to be sent again beside this draft, oldest first. */
+export const unsentNewChats = (draftId: string) => failedComposerSends(draftId).map((waiting) => waiting.newChat);
 
 /** The server has this send: nothing offers to send it again. */
 export function confirmSend(sendId: string): void {
@@ -680,7 +682,7 @@ export function rememberFailedComposerSend(
   id: string,
   input: FailedComposerSendInput,
 ): FailedComposerSend {
-  const newChat = input.newChat ?? storedUnsentSends().find((send) => send.sendId === input.sendId)?.newChat;
+  const newChat = input.newChat ?? blankChats.get(input.sendId);
   const failed = { ...input, newChat, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
   failedSends.set(id, [...failedComposerSends(id), failed]);
   holdUnsentSend(id, failed);
