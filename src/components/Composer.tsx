@@ -207,7 +207,7 @@ export function Composer({
     [draftId, setAttachments],
   );
   const restoreDraft = useCallback(
-    /** `keepBeside`: the send's pointed parts no longer fit back into the message box, so it waits beside it. */
+    /** `keepBeside`: its blank chat is off screen or its pointed parts no longer fit back into the message box, so it waits beside it. */
     (sent: ComposerDraftSnapshot, keepBeside = false) => {
       const outcome = recoverFailedComposerSend(sent, keepBeside);
       if (outcome === "restored") {
@@ -631,7 +631,7 @@ export function Composer({
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
-        onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
+        onError: (left) => { if (restoreDraft(sending, left || (points ? !points.fits() : false)) === "restored") points?.restore(); },
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }

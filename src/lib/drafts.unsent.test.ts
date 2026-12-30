@@ -2,11 +2,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposerSendSnapshot } from "./drafts";
 
-const relaunch = async () => {
+const page = () => {
   vi.resetModules();
   return import("./drafts");
 };
-type Drafts = Awaited<ReturnType<typeof relaunch>>;
+type Drafts = Awaited<ReturnType<typeof page>>;
+const relaunch = async (who = "ada") => {
+  const drafts = await page();
+  drafts.showUnsentSendsOf(who);
+  return drafts;
+};
 
 const draftId = "bot:pepper:thread";
 const requestText = 'Read this\n<attached-file path="/tmp/orders.csv" name="orders.csv" />';
@@ -76,6 +81,36 @@ describe("a send the server has not confirmed", () => {
     drafts = await relaunch();
     expect(waiting(drafts, blank)).toEqual([]);
     expect(drafts.failedComposerSends("bot:pepper:made")).toEqual([expect.objectContaining({ sendId: "first", threadId: "made" })]);
+  });
+
+  it("is offered to nobody else on the same browser, and again to its sender", async () => {
+    drafts.holdUnsentSend(draftId, snapshot("ada's"));
+    const bob = await relaunch("bob");
+    expect(waiting(bob)).toEqual([]);
+    bob.holdUnsentSend(draftId, snapshot("bob's"));
+    expect(waiting(await page()), "nobody is known to be signed in").toEqual([]);
+    expect(waiting(await relaunch("bob"))).toEqual(["bob's"]);
+    expect(waiting(await relaunch())).toEqual(["ada's"]);
+  });
+
+  it("stays its sender's when closing the page ends the request, and never turns into a draft for the next person", async () => {
+    drafts.holdUnsentSend(draftId, snapshot("ada's"));
+    window.dispatchEvent(new Event("beforeunload"));
+    drafts.recoverFailedComposerSend(snapshot("ada's"));
+    drafts.saveDrafts();
+    const bob = await relaunch("bob");
+    expect(waiting(bob)).toEqual([]);
+    expect(bob.getDraft(localStorage, draftId)).toBe("");
+    expect(waiting(await relaunch())).toEqual(["ada's"]);
+  });
+
+  it("belongs to whoever the server then says is signed in, when it was sent before that answer", async () => {
+    const early = await page();
+    early.holdUnsentSend(draftId, snapshot("early"));
+    early.showUnsentSendsOf("bob");
+    expect(waiting(early), "it is still on its way").toEqual([]);
+    expect(waiting(await relaunch())).toEqual([]);
+    expect(waiting(await relaunch("bob"))).toEqual(["early"]);
   });
 
   it("drops the oldest when the messages together outgrow their share of storage", async () => {

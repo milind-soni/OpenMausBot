@@ -109,6 +109,9 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 const page = (globalThis as { window?: Partial<EventTarget> }).window;
 page?.addEventListener?.("blur", saveDrafts);
 page?.addEventListener?.("pagehide", saveDrafts);
+/** A page that closes, reloads or signs out ends its own requests: those sends were not refused. */
+let closing = false;
+page?.addEventListener?.("beforeunload", () => { closing = true; });
 
 function saveLater(): void {
   clearTimeout(saveTimer);
@@ -574,7 +577,36 @@ export function failedComposerSends(id: string): FailedComposerSend[] {
 }
 
 /** A send the server has not confirmed, kept where a reload or a relaunch finds it. */
-type UnsentSend = FailedComposerSendInput & { draftId: string };
+type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | null; newChat?: UnsentNewChat };
+/** The blank chat a send was made in: its folder, and the choices its conversation still needs. */
+export type UnsentNewChat = { projectId?: string; held: readonly object[] };
+
+/** Who this page sends as; null until the server has said who is signed in. */
+let sender: string | null = null;
+const senderListeners = new Set<() => void>();
+const heldBeforeSender = new Set<string>();
+
+/** Security: a browser profile can be shared, so a saved message is offered only to the person who sent it, on the server
+ * it was sent to. Everyone else's stay saved, unseen. */
+export function showUnsentSendsOf(who: string): void {
+  if (sender !== null) return;
+  sender = who;
+  const stored = storedUnsentSends();
+  for (const { draftId, ...send } of stored) {
+    if (send.sender !== who) continue;
+    failedSends.set(draftId, [...failedComposerSends(draftId), { ...send, id: send.sendId }]);
+    publishFailedSends(draftId);
+  }
+  if (heldBeforeSender.size) storeUnsentSends(stored.map((send) => heldBeforeSender.has(send.sendId) ? { ...send, sender: who } : send));
+  for (const listener of senderListeners) listener();
+}
+
+export function useUnsentSendsShown(): boolean {
+  return useSyncExternalStore((listener) => {
+    senderListeners.add(listener);
+    return () => senderListeners.delete(listener);
+  }, () => sender !== null, () => false);
+}
 
 function storedUnsentSends(): UnsentSend[] {
   try {
@@ -604,8 +636,11 @@ function dropUnsentSend(sendId: string): void {
 /** Keeps a send until `confirmSend`: a page that closes first shows it again beside its draft, with a Retry that
  * carries the same send identity. */
 export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): void {
-  storeUnsentSends([...storedUnsentSends().filter((send) => send.sendId !== sent.sendId), {
+  const stored = storedUnsentSends();
+  if (sender === null) heldBeforeSender.add(sent.sendId);
+  storeUnsentSends([...stored.filter((send) => send.sendId !== sent.sendId), {
     draftId,
+    sender,
     sendId: sent.sendId,
     text: sent.text,
     requestText: sent.requestText,
@@ -616,7 +651,19 @@ export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): 
     followUp: sent.followUp,
     pointed: sent.pointed,
     commentIds: sent.commentIds,
+    newChat: stored.find((send) => send.sendId === sent.sendId)?.newChat,
   }]);
+}
+
+export function noteUnsentNewChat(sendId: string, newChat: UnsentNewChat): void {
+  const stored = storedUnsentSends();
+  if (stored.some((send) => send.sendId === sendId)) storeUnsentSends(stored.map((send) => send.sendId === sendId ? { ...send, newChat } : send));
+}
+
+/** The blank chat whose message still waits to be sent again beside this draft, or null when none does. */
+export function unsentNewChat(draftId: string): UnsentNewChat | null {
+  const [waiting] = failedComposerSends(draftId);
+  return waiting ? storedUnsentSends().find((send) => send.sendId === waiting.sendId)?.newChat ?? { held: [] } : null;
 }
 
 /** The server has this send: nothing offers to send it again. */
@@ -660,11 +707,11 @@ function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
   return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
 }
 
-/** A failed send goes back into its untouched draft, or beside an edited one with a Retry. `keepBeside` sends it beside
+/** A failed send goes back into its untouched draft, or beside an edited one, or when the page closes, with a Retry. `keepBeside` sends it beside
  * the draft anyway, for a send whose pointed parts no longer fit back into the message box. */
 export function recoverFailedComposerSend(sent: ComposerSendSnapshot, keepBeside = false): "restored" | "outbox" {
   sent = landedSend(sent);
-  if (keepBeside || draftRevision(sent.draftId) !== sent.revision) {
+  if (keepBeside || closing || draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,
       text: sent.text,
@@ -826,8 +873,4 @@ export function useComposerDraft(
     [store, id],
   );
   return [text, setText, attachments, setAttachments];
-}
-
-for (const { draftId, ...send } of storedUnsentSends()) {
-  failedSends.set(draftId, [...failedComposerSends(draftId), { ...send, id: send.sendId }]);
 }
