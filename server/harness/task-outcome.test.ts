@@ -77,6 +77,9 @@ it("keeps interrupted operations uncertain, excludes other origins and skips ord
   const call: Message = { id: "s", at: 2, kind: "activity", role: "bot", tool: { name: "Submit" } };
   expect(resumeProgress("Resume", "b", undefined, () => [request, call, current])).toContain("Submit unconfirmed");
   expect(resumeProgress("Resume", "b", undefined, () => [{ ...request, origin: "api" }, call, current])).toBe("");
+  const replay = resumeProgress("Resume", "b", undefined, () => [request, call, current], "User: " + request.text);
+  expect(replay).not.toContain(request.text);
+  expect(replay).toContain("Submit unconfirmed");
   expect(resumeProgress("Hello", "b", undefined, () => { throw new Error("unexpected lookup"); })).toBe("");
   expect(taskCheck("bot", "t", "a", "Explain CSV", undefined, false)).toBeUndefined();
 });
