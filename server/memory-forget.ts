@@ -1,6 +1,7 @@
 // "Forget X" reaches every note a bot keeps: MEMORY.md, its topic notes and their archive. About me is forgotten by the caller.
 import { join } from "node:path";
 
+import { ownersWords, type WordsFrom } from "./message-origin.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { AboutMe } from "./about-me.ts";
 import { parseMemoryEntries, passageMatcher } from "./memory-entries.ts";
@@ -72,10 +73,10 @@ export function forgetInNotes(botId: string, mentions: (text: string) => boolean
 }
 
 /** The person's own words started this turn: not another person's, not another bot's, not a room's. */
-export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string; sender?: ResolvedSender; peerAsk?: unknown }>,
+export function ownersOwnAsk(path: ReadonlyArray<WordsFrom & { automated?: boolean; relayed?: boolean; via?: string; role: string; kind?: string; sender?: ResolvedSender; peerAsk?: unknown }>,
   ownerSent: (sender: ResolvedSender | undefined) => boolean): boolean {
   const asked = path.findLast((message) => message.role === "user" && message.kind === "text");
-  return Boolean(asked) && ownerSent(asked!.sender) && !asked!.peerAsk;
+  return !!asked && !asked.peerAsk && !asked.automated && !asked.relayed && asked.via !== "api" && ownerSent(asked.sender) && ownersWords(asked, ownerSent);
 }
 
 export type BotMemoryResult = MemoryUpdateResult | { ok: true; forgotten: string[]; aboutMe: string[] }

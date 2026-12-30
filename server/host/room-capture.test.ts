@@ -10,6 +10,14 @@ const said = (text: string, sender?: Message["sender"]): Message => ({ id: text,
 const reply: Message = { id: "reply", at: 2, role: "bot", kind: "text", text: "Noted.", turnId: "t1", from: { botId: "bot", name: "Scout", color: "" } };
 
 describe("a room turn's capture", () => {
+  it("excludes dismissed feedback, other people's reruns and unattended input", () => {
+    const message = said("Always do this", phone);
+    for (const patch of [{ skipMemoryCapture: true }, { wordsFrom: teammate }, { relayed: true }, { automated: true }, { via: "api" as const }]) {
+      expect(roomCaptureTurn([{ ...message, ...patch }, reply], "bot", "t1", ownerSent)).toBeNull();
+    }
+    expect(roomCaptureTurn([message, { ...reply, skipMemoryCapture: true }], "bot", "t1", ownerSent)).toBeNull();
+  });
+
   it("files a line from the owner's paired phone as the person's, and a teammate's as another's", () => {
     const turn = roomCaptureTurn([said("I moved to Bangalore", phone), said("Ship it Friday", teammate), reply], "bot", "t1", ownerSent);
     expect(turn?.room).toEqual([

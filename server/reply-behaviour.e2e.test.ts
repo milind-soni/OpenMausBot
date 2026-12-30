@@ -17,6 +17,7 @@ it("remembers at once, learns only what the person said, forgets everywhere, and
   const routes = join(scratch, "routes.json");
   const learnerLog = join(scratch, "learner.jsonl");
   writeFileSync(routes, JSON.stringify({
+    "Classify the intent of the latest human turn": JSON.stringify({ kind: "ordinary", preference: "" }),
     // What a careless learner proposes after the friction run's chats: two guesses and two things the person said.
     [CAPTURE_MARKER]: JSON.stringify([
       { text: "The person works at a 10-person startup", kind: "fact", evidence: "for a 10-person startup", aboutUser: true, confidence: 0.9 },
