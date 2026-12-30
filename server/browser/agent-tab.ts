@@ -31,6 +31,7 @@ export async function connect(command: AgentCommand, url?: string) {
 }
 
 export async function recoverDocument(command: AgentCommand, { url, timeoutMs }: { url: string; timeoutMs: number }, current: () => boolean, remainingMs?: () => number) {
+  if (!current()) return false;
   const page = await connect(command, url);
   if (!page) return false;
   const { connection, tab } = page;
@@ -41,11 +42,10 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
     if (frames.main?.url !== url || !tree.frame.loaderId) return false;
     // A retry in a replacement document could modify the wrong page. Bind recovery to a single isolated execution context.
     const contextId = await frames.world(tree.frame.id);
-    const budgetMs = Math.min(6_000, remainingMs?.() ?? 6_000);
-    if (!current() || budgetMs < 1_000) return false;
+    const deadline = Date.now() + 15_000;
     // Chrome 151 can block both parsing and pointer input on a pending stylesheet.
     // Disabling it until paint lets parsing resume without cancelling scripts or the stylesheet request.
-    const expression = `(async () => {
+    const expression = (remaining: number) => `(async () => {
       const here = () => location.href === ${JSON.stringify(url)} && document.visibilityState === "visible";
       const parsed = () => !!performance.getEntriesByType("navigation")[0]?.domContentLoadedEventEnd;
       if (!here() || performance.now() < ${timeoutMs} || !document.body) return false;
@@ -54,7 +54,8 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
         Array.from(document.querySelectorAll('link[rel~="stylesheet" i][href]:not([rel~="alternate" i])'))
           .filter(link => !link.sheet && !link.disabled && matchMedia(link.media || "all").matches);
       if (!blocked.length && !painted && !parsed()) return false;
-      const waitMs = painted && !parsed() ? ${budgetMs - 1_000} : 750;
+      const waitingForScripts = painted && document.readyState === "interactive" && !parsed();
+      const waitMs = Math.min(${remaining}, waitingForScripts ? 1_000 : painted && !parsed() ? 5_000 : 750);
       try {
         for (const link of blocked) link.disabled = true;
         return await new Promise(resolve => {
@@ -65,7 +66,7 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
           };
           const afterParse = () => requestAnimationFrame(() => requestAnimationFrame(() =>
             finish(here() && parsed() && document.body?.getClientRects().length > 0)));
-          const timer = setTimeout(() => finish(false), waitMs);
+          const timer = setTimeout(() => finish(waitingForScripts && here() ? "pending" : false), waitMs);
           if (parsed()) afterParse();
           else document.addEventListener("DOMContentLoaded", afterParse, { once: true });
         });
@@ -73,8 +74,15 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
         for (const link of blocked) link.disabled = false;
       }
     })()`;
-    const answer = await session.send<{ result: { value?: unknown } }>("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, { timeoutMs: budgetMs });
-    return answer.result.value === true && current() && await activeTab(command, url) === tab && current();
+    while (current()) {
+      const remaining = Math.min(deadline - Date.now(), (remainingMs?.() ?? Infinity) - 1_000);
+      if (remaining <= 0) break;
+      const { result } = await session.send<{ result: { value?: unknown } }>("Runtime.evaluate", {
+        expression: expression(remaining), contextId, awaitPromise: true, returnByValue: true,
+      }, { timeoutMs: Math.min(5_000, remaining) + 1_000 });
+      if (result.value !== "pending") return result.value === true && current() && await activeTab(command, url) === tab && current();
+    }
+    return false;
   } finally {
     connection.close();
   }

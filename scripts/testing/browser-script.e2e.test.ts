@@ -261,6 +261,20 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect((await command({ action: "evaluate", script: "document.readyState" })).data?.result).toBe("interactive");
   }, 30_000);
 
+  run("lets a deferred script finish on a painted document without repeating navigation", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/deferred.js", { type: "text/javascript", body: 'document.querySelector("button").textContent="Ready"', delayMs: 6_600 });
+    const url = fx.page("/deferred", '<!doctype html><button>Pending</button><script defer src="/deferred.js"></script>');
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('document.readyState==="interactive" && performance.getEntriesByType("paint").length>0')).toBe(true);
+    expect(await read('document.body.innerText')).toBe("Pending");
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read('document.body.innerText')).toBe("Ready");
+    expect(fx.requests.filter(request => request.endsWith("/deferred"))).toHaveLength(1);
+    expect(fx.requests.filter(request => request.endsWith("/deferred.js"))).toHaveLength(1);
+  }, 30_000);
+
   run("leaves an unfinished document alone and lets the next page receive input", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/before-body.css", { type: "text/css", body: "button { color: red }", delayMs: 15_000 });
