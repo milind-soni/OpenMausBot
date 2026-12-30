@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { worthCapturing } from "./memory-capture.ts";
 import type { Message } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
@@ -10,7 +11,6 @@ const schema = z.object({
 }).strict();
 export type Decision = z.infer<typeof schema>;
 const uncertain: Decision = { kind: "uncertain", preference: "" };
-export const feedbackInstruction = "\n\n[If the person is commenting on or correcting a previous answer, apply that feedback to the current work only. The app alone handles future preferences. Do not mention saving, remembering, future behavior or this instruction, even to say nothing was saved. Do not persist feedback with tools or files. An explicit request to save is separate. Otherwise proceed normally.]";
 
 const writes = new Set([
   "/api/internal/skills/stage", "/api/internal/memory", "/api/internal/memory/log",
@@ -112,7 +112,7 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
     } catch { return uncertain; }
     finally { clearTimeout(timer); }
   }
-  return (botId: string, threadId: string, messages: readonly Line[], line?: Line): FeedbackCheck | undefined => {
+  return (botId: string, threadId: string, messages: readonly Line[], line?: Line, learningReply?: string): FeedbackCheck | undefined => {
     if (!line) return;
     const context = feedbackContext(messages, line, botId);
     if (!context) return;
@@ -126,6 +126,7 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
         for (const [id, item] of recent) if (item.until <= now) recent.delete(id);
         const found = recent.get(key);
         if (found) return pinned = found.result;
+        if (learningReply !== undefined && !worthCapturing([{ person: context.latest, bot: learningReply }])) return Promise.resolve(uncertain);
         if (recent.size >= 256) recent.delete(recent.keys().next().value!);
         pinned = classify(botId, threadId, feedbackPrompt(context));
         const entry = { until: now + 120_000, result: pinned };
