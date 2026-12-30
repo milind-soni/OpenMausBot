@@ -38,14 +38,17 @@ export const ACTION_SELECTOR = [
   ...Array.from(ACTION_ROLES, role => `[role~="${role}" i]`),
 ].join(",");
 
-export const SUBMISSION = `button => {
-  const form = button.form;
-  if (!form || !["submit", "image"].includes(button.type)) return;
-  const read = (key, fallback) => button.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
+export const ACTION_BINDING = `element => {
+  if (element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value]);
+  if (element.matches('[role~="tab" i]')) return element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim();
+  const form = element.form;
+  if (!form || !["submit", "image"].includes(element.type)) return;
+  const read = (key, fallback) => element.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
   const path = read("action", "");
   let url = path || location.href;
   try { url = new URL(url, document.baseURI).href; } catch {}
-  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", "")]);
+  const value = element.name && element.type === "submit" ? element.value : null;
+  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", ""), element.name, value]);
 }`;
 
 export interface AXName {
@@ -84,12 +87,11 @@ export const ACTION_DETAILS = `action => {
   details.name = name;
   details.row = (${ROW_LABEL})(action);
   if (action.matches("a[href]")) details.url = action.href;
-  details.submission = (${SUBMISSION})(action);
+  details.actionBinding = (${ACTION_BINDING})(action);
   const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
   const visible = text && text.replace(${COUNT}, "") === name ? name : text;
   details.caption = visible;
   details.role = (${ACTION_ROLE})(action);
-  const option = choice ? [action.name, action.value] : null;
-  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.submission, action.getAttribute("formaction"), option]);
+  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);
   return details;
 }`;

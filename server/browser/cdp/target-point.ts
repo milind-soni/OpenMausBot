@@ -9,7 +9,7 @@ import type { NodeHandle } from "./refs.ts";
 type Probe =
   | { problem: "gone" | "hidden" | "moving" | "disabled" }
   | { problem: "covered"; covering: string }
-  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; submission?: string };
+  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
 
 export interface PointerGuard {
   retryMove?: boolean;
@@ -360,7 +360,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     if (guard.identity !== undefined && guard.identity !== identity) throw changed();
     if (handle.rowName && probe.row !== handle.rowName) throw changed();
     if (handle.linkUrl && probe.url !== handle.linkUrl) throw changed();
-    if (handle.submission && probe.submission !== handle.submission) throw changed();
+    if (handle.actionBinding && probe.actionBinding !== handle.actionBinding) throw changed();
     const differentName = handle.actionName && probe.name !== undefined && handle.actionName !== probe.name;
     const differentRole = handle.actionRole && handle.actionRole !== probe.role;
     const differentCaption = handle.actionCaption !== undefined && handle.actionCaption !== probe.caption;

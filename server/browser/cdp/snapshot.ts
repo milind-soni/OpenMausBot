@@ -1,5 +1,5 @@
 import type { CdpSession } from "./connection.ts";
-import { actionCaption, ACTION_ROLES, INTERACTIVE, SUBMISSION, type AXName } from "./controls.ts";
+import { actionCaption, ACTION_BINDING, ACTION_ROLES, CHOICE_SELECTOR, INTERACTIVE, type AXName } from "./controls.ts";
 import { messageOf } from "./errors.ts";
 import { valueInWorld } from "./evaluate.ts";
 import type { FrameRecord, FrameTree } from "./frames.ts";
@@ -42,7 +42,7 @@ interface Item {
   children: Item[];
   pointer: boolean;
   customControl: boolean;
-  submission?: string;
+  actionBinding?: string;
   caption?: string;
   sensitive: boolean;
   unreadableFrame?: string;
@@ -193,41 +193,42 @@ async function batchStyles(session: CdpSession, contextId: number, group: string
   return checked;
 }
 
-const FORM_ACTIONS = `(() => {
-  if (!document.forms.length) return [];
-  const submission = ${SUBMISSION};
+const ACTION_BINDINGS = `(() => {
+  const binding = ${ACTION_BINDING};
   const targets = [];
-  for (const element of document.querySelectorAll("button, input[type=submit], input[type=image]")) {
-    const value = submission(element);
+  const choices = '${CHOICE_SELECTOR},[role~="tab" i]';
+  const selector = document.forms.length ? choices + ",button,input[type=submit],input[type=image]" : choices;
+  for (const element of document.querySelectorAll(selector)) {
+    const value = binding(element);
     if (value) targets.push([element, value]);
     if (targets.length === ${MAX_LINES}) break;
   }
   return targets;
 })()`;
 
-async function readSubmissions(frames: FrameTree, frameId: string, buttons: Map<number, Item>): Promise<void> {
+async function readActionBindings(frames: FrameTree, frameId: string, controls: Map<number, Item>): Promise<void> {
   type Action = { value?: [{ value?: { backendNodeId?: number } }, { value?: string }] };
   await frames.inWorld(frameId, async (session, contextId) => {
     const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Action[] } } }>("Runtime.evaluate", {
-      expression: FORM_ACTIONS, contextId,
+      expression: ACTION_BINDINGS, contextId,
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
     }, { readOnly: true });
     if (result.objectId) void session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
     for (const action of result.deepSerializedValue?.value ?? []) {
-      const button = buttons.get(action.value?.[0].value?.backendNodeId ?? -1);
-      if (button) button.submission = action.value?.[1].value;
+      const control = controls.get(action.value?.[0].value?.backendNodeId ?? -1);
+      if (control) control.actionBinding = action.value?.[1].value;
     }
   });
 }
 
 async function readStyles(frames: FrameTree, items: Item[]): Promise<void> {
   const byFrame = new Map<string, Item[]>();
-  const buttons = new Map<string, Map<number, Item>>();
+  const controls = new Map<string, Map<number, Item>>();
   const visit = (item: Item) => {
-    if (item.role === "button" && item.backendNodeId !== null) {
-      const group = buttons.get(item.frameId) ?? new Map<number, Item>();
+    if (item.backendNodeId !== null && ["button", "tab", "checkbox", "radio"].includes(item.role)) {
+      const group = controls.get(item.frameId) ?? new Map<number, Item>();
       group.set(item.backendNodeId, item);
-      buttons.set(item.frameId, group);
+      controls.set(item.frameId, group);
     }
     const candidate = item.backendNodeId !== null && (STYLE_CANDIDATES.has(item.role) || (VALUED.has(item.role) && item.value !== ""));
     if (candidate) {
@@ -238,7 +239,7 @@ async function readStyles(frames: FrameTree, items: Item[]): Promise<void> {
     for (const child of item.children) visit(child);
   };
   for (const item of items) visit(item);
-  const submissions = [...buttons].map(([frameId, group]) => readSubmissions(frames, frameId, group).catch(() => {}));
+  const bindings = [...controls].map(([frameId, group]) => readActionBindings(frames, frameId, group).catch(() => {}));
   await Promise.all([...byFrame].map(async ([frameId, items]) => {
     const list = items.filter((item, index) => index < MAX_STYLE_CHECKS_PER_FRAME || VALUED.has(item.role));
     try {
@@ -270,7 +271,7 @@ async function readStyles(frames: FrameTree, items: Item[]): Promise<void> {
       });
     } catch {}
   }));
-  await Promise.all(submissions);
+  await Promise.all(bindings);
 }
 
 function states(item: Item): string {
@@ -321,7 +322,7 @@ function render(item: Item, depth: number, refs: RefTable, options: SnapshotOpti
     ...(action ? { actionRole: item.role, actionCaption: item.caption } : {}),
     ...(action && rowName && rowName.length < NAME_CHARS ? { rowName } : {}),
     ...(typeof url === "string" && url ? { linkUrl: url } : {}),
-    ...(item.submission ? { submission: item.submission } : {}),
+    ...(item.actionBinding ? { actionBinding: item.actionBinding } : {}),
     ...(action && item.name && item.name.length < NAME_CHARS ? { actionName: item.name } : {}),
   }) : null;
   const parts = [`${indent}- ${role}`];

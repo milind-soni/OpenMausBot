@@ -26,6 +26,17 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it.each([
+    { kind: "submit value", tag: '<form onsubmit="event.preventDefault()"><button name="task" value="open" id="invoice" data-pick="target">Open invoice</button></form>', change: 'invoice.value="delete"' },
+    { kind: "checkbox", tag: '<input id="invoice" type="checkbox" name="account" value="23" aria-label="Open invoice" data-pick="target">', change: 'invoice.value="24"' },
+    { kind: "radio", tag: '<input id="invoice" type="radio" name="choice" aria-label="Open invoice" data-pick="target">', change: 'invoice.name="other"' },
+    { kind: "tab", tag: '<button role="tab" aria-controls="first" id="invoice" data-pick="target">Open invoice</button><div id="first"></div><div id="second"></div>', change: 'invoice.setAttribute("aria-controls","second")' },
+  ])("rejects a changed action behind the same $kind label", async ({ kind, tag, change }) => {
+    const afterSnapshot = change + ';invoice.dataset.pick="other"';
+    const result = await exerciseTarget(fx, page, run.trace, { name: kind, html: tag, afterSnapshot, refuse: "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
   it.each(["#choice", 'text="Select this"', 'xpath=//button[@id="choice"]'])("uses the isolated frame directly for %s", async (selector) => {
     await page.navigate(fx.page("/isolated-query", `<button id="choice" onclick="if (event.isTrusted) document.title='Selected'">Select this</button>
       <button onclick="document.title='Wrong'">Something else</button>

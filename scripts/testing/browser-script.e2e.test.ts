@@ -325,6 +325,24 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:13"');
   }, 30_000);
 
+  for (const { kind, body, change } of [
+    { kind: "submitter", body: '<form onsubmit="event.preventDefault()"><button id="take" name="task" value="save">Continue</button></form>', change: 'take.value="delete"' },
+    { kind: "tab", body: '<button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div><div id="second"></div>', change: 'take.setAttribute("aria-controls","second")' },
+  ]) {
+    run(`refuses a changed action behind a ${kind} with the same name`, async () => {
+      const url = fx.page("/change-" + kind, `<!doctype html><title>Ready</title>${body}
+        <script>take.onpointerdown=()=>document.title="Pressed"</script>`);
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const ref = /"Continue".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      const changed = await call("agent_browser_eval", { script: change });
+      expect(changed.isError, textOf(changed)).not.toBe(true);
+      const stale = await call("agent_browser_click", { selector: "@" + ref });
+      expect(stale.isError, textOf(stale)).toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+    }, 30_000);
+  }
+
   run("does not let a replacement icon button inherit the original ref", async () => {
     const url = fx.page("/icon-actions", `<!doctype html><title>Ready</title>
       <button id="icon" onpointerdown="document.title='Pressed'"><svg width="24" height="24"></svg></button>`);
