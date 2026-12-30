@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, PlugZap, RefreshCw, X } from "lucide-react";
 
+import { SIGN_IN_WATCH_MS } from "../../shared/connect-link";
 import { FIRST_HOUR_OFFER_KEY } from "../../shared/person-wait";
 import { api, type Bot, type Message } from "@/state/store";
 import { ApiError } from "@/state/api";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { AUTHORIZATION_LINK_MS, reserveConnectionPage, reusableConnectionUrl, type PendingAuthorization } from "@/lib/connector-oauth";
+import { reserveConnectionPage, reusableConnectionUrl, type PendingAuthorization } from "@/lib/connector-oauth";
 import { accountAliasTaken, requiresAccountAlias } from "@/lib/connector-status";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { cn } from "@/lib/cn";
@@ -16,8 +17,6 @@ import { ConnectorAlsoUseful } from "./ConnectorAlsoUseful";
 import { GithubChatCard } from "./github/GithubChatCard";
 
 const STATUS_CHECK_MS = 4_000;
-/** Composio marks an unfinished account EXPIRED shortly after its link lapses; the card keeps asking until it can say so. */
-const STATUS_WATCH_MS = AUTHORIZATION_LINK_MS + 2 * 60 * 1_000;
 
 type ConnectorCardProps = { botId: string; color?: Bot["color"]; threadId: string; message: Message; onSettled?: () => void };
 
@@ -85,7 +84,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
         .catch(() => {});
     };
     const timer = setInterval(() => {
-      if (Date.now() - startedAt >= STATUS_WATCH_MS) clearInterval(timer);
+      if (Date.now() - startedAt >= SIGN_IN_WATCH_MS) clearInterval(timer);
       else check();
     }, STATUS_CHECK_MS);
     const onReturn = () => {

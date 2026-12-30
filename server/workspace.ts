@@ -1,4 +1,5 @@
 // Per-bot workspaces (~/.openmausbot/workspaces/<botId>/) that double as file-based memory.
+import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -204,12 +205,17 @@ export function readMemoryFile(botId: string) {
   return { text: raw, truncated: memoryOverBudget(raw) };
 }
 
-export function writeMemoryFile(botId: string, text: string): void {
+export function writeMemoryFile(botId: string, text: string): string {
   ensureWorkspace(botId);
   // Atomic: the bot's own file tools and the next prompt read this file from other processes.
   // Redacted where every server-side write funnels: memory re-enters every prompt and travels in backups.
-  writeFileAtomic(join(workspaceDir(botId), "MEMORY.md"), redactSecretsInText(text, botId), { mode: 0o600 });
+  const path = join(workspaceDir(botId), "MEMORY.md");
+  const expected = redactSecretsInText(text, botId);
+  writeFileAtomic(path, expected, { mode: 0o600 });
+  const saved = readMemoryText(path);
+  if (saved !== expected) throw new Error("Could not confirm the saved memory. Read it again before retrying.");
   indexWrittenMemoryFile(botId, "MEMORY.md");
+  return createHash("sha256").update(saved).digest("hex");
 }
 
 function indexWrittenMemoryFile(botId: string, relativePath: string): void {
@@ -286,7 +292,7 @@ export interface MemoryUpdateOptions {
 
 export type MemoryUpdateResult =
   /** `unstruck`: the archived entry a supersede saved over but could not strike, because it changed before the strike. */
-  | { ok: true; truncated: boolean; entry?: string; moved: string[]; undated?: string[]; unstruck?: string }
+  | { ok: true; revision?: string; truncated: boolean; entry?: string; moved: string[]; undated?: string[]; unstruck?: string }
   | { ok: false; error: string; code: "invalid" | "conflict" };
 
 export function memoryDate(now: Date = new Date()): string {
@@ -436,12 +442,12 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const { next, entry } = edit;
   const room = makeRoom(next, today, entry);
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
-  if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
-  writeMemoryFile(botId, room.text);
+  if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)), { skipRepeatedMove: true });
+  const revision = writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
   const unstruck = archived && !strikeArchived(botId, archived, today) ? archived.entry.raw : undefined;
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
-  return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}), ...(unstruck ? { unstruck } : {}) };
+  return { ok: true, revision, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}), ...(unstruck ? { unstruck } : {}) };
 }
 
 export interface ArchiveFile {
@@ -542,12 +548,16 @@ function makeRoom(text: string, today: string, keep: string | undefined): { text
 }
 
 /** An unreadable archive fails the write instead of being replaced. */
-export function appendMemoryArchive(botId: string, lines: readonly string[]): void {
+export function appendMemoryArchive(botId: string, lines: readonly string[], options?: { skipRepeatedMove: boolean }): void {
   let head = "";
   try {
     head = readMemoryText(join(workspaceDir(botId), "memory", ARCHIVE_TOPIC));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (options?.skipRepeatedMove) {
+    const block = redactSecretsInText(lines.join("\n") + "\n", botId);
+    if (head === block || head.endsWith("\n" + block)) return;
   }
   writeMemoryTopic(botId, ARCHIVE_TOPIC, `${head}${head && !head.endsWith("\n") ? "\n" : ""}${lines.join("\n")}\n`);
 }

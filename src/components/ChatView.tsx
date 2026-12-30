@@ -99,7 +99,7 @@ import { ChatBackdrop, GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { PagePaneContext } from "./app/PageTools";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { useAwaitingTurn } from "@/hooks/use-awaiting-turn"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider"; import { useTabsFrameOnRoot } from "@/hooks/use-tabs-frame-on-root";
-import { NewMessagesDivider } from "./NewMessagesDivider";
+import { NewMessagesDivider } from "./NewMessagesDivider"; import { withModelSwitch } from "./ModelSwitchRow"; import { modelSwitchesByStart } from "@/lib/model-switch";
 import { unreadMessageIds } from "@/lib/unread-divider"; import { UnreadContextOverlay } from "./UnreadContextOverlay";
 import { addCitationToDraft, appendComposerDraft, useReplyDraft } from "@/lib/drafts";
 import { botLineText, localDay, transcriptLookups, type TranscriptLookups } from "@/lib/transcript-derivations"; import { DaySeparator } from "./DaySeparator"; import { MediaRow } from "./MediaCard"; import { workingFileStrips } from "@/lib/media-card"; import { TranscriptImageQueueProvider } from "./TranscriptImageQueue";
@@ -463,7 +463,7 @@ const MessagesList = memo(function MessagesList({
   // A finished turn keeps the bot's progress lines and folds only its tool steps under "Worked for", in both modes.
   const items = useMemo(() => groupTranscript(messages), [messages, locale]), earlier = useMemo(() => earlierAnswers(messages), [messages]), fixes = useMemo(() => fixLines(messages), [messages]);
   const drawnFrom = useMemo(() => drawFrom ? Math.max(0, itemIndexOf(items, drawFrom)) : 0, [items, drawFrom]);
-  const newestMessageId = messages.at(-1)?.id, rowKeys = useMemo(() => transcriptRowKeys(messages), [messages]), strips = useMemo(() => workingFileStrips(messages), [messages]);
+  const newestMessageId = messages.at(-1)?.id, rowKeys = useMemo(() => transcriptRowKeys(messages), [messages]), strips = useMemo(() => workingFileStrips(messages), [messages]), modelSwitches = useMemo(() => modelSwitchesByStart(messages), [messages]);
   let newestUserMessageId: string | undefined;
   for (let i = messages.length - 1; i >= 0 && !newestUserMessageId; i--) {
     if (messages[i]!.role === "user") newestUserMessageId = messages[i]!.id;
@@ -487,7 +487,7 @@ const MessagesList = memo(function MessagesList({
         const prev = previous && (previous.kind === "message" ? previous.message : previous.messages.at(-1));
         const first = item.kind === "message" ? item.message : item.messages[0];
         const newDay = needsStamp(prev, first, simple);
-        const divider = dividerAbove(item.kind === "message" ? [item.message] : item.messages);
+        const divider = withModelSwitch(modelSwitches.get(first.id), dividerAbove(item.kind === "message" ? [item.message] : item.messages));
         if (i < drawnFrom) return null;
         if (item.kind === "turn" || item.kind === "run") {
           if (!showToolCalls) return divider && <div key={item.id} className="contents">{divider}</div>;
@@ -950,7 +950,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             simple={!advanced} close={shell}
             className={cn(!advanced && presenceUnderBubble && (shell ? TEAM_STACKED : SIMPLE_STACKED))}
             label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
-            visible={presenceVisible} threadId={bot.threadId}
+            visible={presenceVisible} threadId={bot.threadId} placed={isPlaceId(bot.id)}
             {...now}
             milestones={waiting && !shell ? progress.summary : undefined}
             voice={waiting && !shell && mayWrite && speakReady(tts, bot.voice, localVoice) ? <ProgressVoice key={bot.threadId} bot={bot} text={progress.speech} tts={tts} localVoice={localVoice} /> : undefined}

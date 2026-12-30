@@ -15,7 +15,7 @@ const SHOWN: Record<keyof OptionCardData, boolean> = {
   title: true, subtitle: true, summaryCode: true, summaryParams: true, options: true, fixedOptions: true, questionRequest: true, requestType: true, requestId: true, tool: true,
   held: true, heldCode: true, commandAllowlist: true, outboundRequest: true, yourComputer: true, approvalScope: true, allowKey: true, allowSession: true, allowTurn: true,
   answered: true, answeredText: true, answeredBy: true, dismissed: true, expired: true, stopped: true, autoApplied: true, undone: true,
-  accessRequest: false, appSettingRequest: false, appTriggerRequest: false, computerAsk: false, lendingLift: false, mcpRequest: false, modelRequest: false, outsideWrite: false,
+  accessRequest: false, appSettingRequest: false, appTriggerRequest: false, computerAsk: false, lendingLift: false, mcpRequest: false, modelRequest: false, moveAsk: false, outsideWrite: false,
   profileRequest: false, quotaSwitch: false, routineRequest: false, skillBatch: false, skillRequest: false, teamMemoryRequest: false, teamSetupRequest: false, waitRequest: false, webhookRequest: false,
 };
 const allShown = (card: Rec): boolean => Object.entries(card).every(([part, value]) => !value || SHOWN[part as keyof OptionCardData] === true);

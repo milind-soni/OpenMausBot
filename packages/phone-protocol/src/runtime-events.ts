@@ -21,6 +21,13 @@ export interface ModelVariantState {
   currentValue?: string;
 }
 
+/** A slash command an active session advertises for the current conversation. */
+export interface SessionSlashCommand {
+  name: string;
+  description: string;
+  input?: { hint: string };
+}
+
 // A subset of upstream's ProviderRuntimeEvent union, sharing one base. `raw`
 // carries the native protocol message behind the normalization.
 export interface RuntimeEventBase {
@@ -54,6 +61,7 @@ export type RuntimeEvent = RuntimeEventBase &
         startup?: { initMs: number; mcp?: Array<{ server: string; ms: number }> };
       }
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
+    | { type: "session.commands"; commands: SessionSlashCommand[] }
     | { type: "session.exited"; reason?: string }
     | {
         type: "turn.started";
@@ -252,7 +260,7 @@ export type RuntimeEvent = RuntimeEventBase &
     // `setup`: fixed by installing or configuring something, not by retrying.
     // `terminal`: the complete turn failed, not a transient error.
     // `claudeUpdate`: this Claude Code is too old for the model.
-    // `trialCredit`: the trial's Claude credit refused the call.
+    // `trialCredit`: the Cloud's Claude credit, a trial's or a plan's, refused the call.
     // `stalled`: the engine went silent and the turn was stopped as stuck.
     // `limitResetsAt`: epoch ms when the usage limit refusing this account resets, when the engine says.
     // `limit`: a usage limit refused this turn: the account's on this engine ("engine"), one model's own window

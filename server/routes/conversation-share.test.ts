@@ -181,14 +181,13 @@ describe("someone leaving while a save fails", () => {
     expect(readFileSync(file, "utf8")).toBe("{ last");
   });
 
-  it("keeps a repaired copy that is too big to take back, and ends nothing until then", () => {
+  it("takes back a repaired copy of any size", () => {
     const file = join(dir, CONVERSATION_SHARES_FILE), at = 1;
     writeFileSync(`${file}.unreadable`, JSON.stringify(Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`old-${n}`, { owner: ben, with: "team", at }]))));
     writeFileSync(file, JSON.stringify({ notes: { owner: rui, with: ana, at } }));
     const { shares, leave } = started();
-    expect(shares.readers("notes")).toEqual([rui, ana]);
-    expect(leave).toThrow("can't be read");
-    expect(Object.keys(JSON.parse(readFileSync(`${file}.unreadable`, "utf8")) as object)).toHaveLength(50_000);
+    leave();
+    expect([shares.readers("notes"), shares.get("old-0")?.owner, readdirSync(dir).some((name) => name.includes(".unreadable"))]).toEqual([[rui, ana], ben, false]);
   });
 
   it("ends nothing until every file it kept can be read, and then takes them all back", () => {

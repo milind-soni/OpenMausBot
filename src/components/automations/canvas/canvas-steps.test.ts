@@ -67,6 +67,12 @@ describe("the words a canvas search reads", () => {
     expect(matchingSteps("nothing new", texts(automation({}), run({ report: { state: "quiet" } })))).toEqual(["trigger"]);
     expect(matchingSteps("nothing new", texts(automation({}), run({ threadId: "work", report: { state: "quiet" } })))).toEqual(["bot", "result"]);
   });
+
+  it("finds a run that posted in another chat by those words, never as nothing new", () => {
+    const posted = texts(automation({}), run({ threadId: "work", report: { state: "quiet", postedElsewhere: true } }));
+    expect(matchingSteps("posted in another chat", posted)).toEqual(["bot", "result"]);
+    expect(matchingSteps("nothing new", posted)).toEqual([]);
+  });
 });
 
 describe("where the next results go", () => {

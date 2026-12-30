@@ -443,4 +443,22 @@ describe("tasks", () => {
     expect(existsSync(join(EVENTS_DIR, `${b.threadId}.ndjson`))).toBe(true);
     expect(events.filter((e) => e.type === "thread.deleted" || e.type === "bot")).toEqual([]);
   });
+
+  it.each(["bot", "room"])("deleting a %s takes all its conversations out of the database together", async (kind) => {
+    const { store } = await freshStore();
+    const bot = store.createBot();
+    const room = kind === "room" ? store.createGroup("Ops", [bot.id]) : null;
+    const more = [1, 2].map(() => (room ? store.createGroupTask(room.id) : store.createTask(bot.id))!.threadId);
+    const all = [(room ? room.tasks!.at(-1)! : store.tasks(bot.id).at(-1)!).threadId, ...more];
+    const kept = store.createBot().threadId;
+    for (const id of [...all, kept]) store.appendMessage(id, { role: "user", kind: "text", text: "hello" });
+    const { lastRowAt } = await import("./message-db.ts");
+    const leftAtEachDeletion: string[][] = [];
+    store.onChange((change) => { if (change.type === "thread.deleted") leftAtEachDeletion.push(all.filter((id) => lastRowAt(id) !== undefined)); });
+
+    if (room) store.deleteGroup(room.id); else store.deleteBot(bot.id);
+
+    expect(leftAtEachDeletion).toEqual([[], [], []]);
+    expect(lastRowAt(kept)).toBeDefined();
+  });
 });

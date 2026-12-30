@@ -152,6 +152,9 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     checkTrouble: typeof routine.checkTrouble === "string" && routine.checkTrouble ? routine.checkTrouble.slice(0, 300) : undefined,
     checkTroubleCode: typeof routine.checkTrouble === "string" && routine.checkTrouble && typeof routine.checkTroubleCode === "string" ? routine.checkTroubleCode.slice(0, 80) : undefined,
     wakeAt: instant(routine.wakeAt),
+    // A file from before these were kept: a time that moved counts as a change, and a changed script as a chat's.
+    editedAt: instant(routine.editedAt) ?? routine.updatedAt,
+    scriptFromChat: routine.scriptFromChat === true || (routine.editedAt === undefined && routine.script && routine.updatedAt !== routine.createdAt) ? true : undefined,
     heldFor: isRoutineHoldCause(routine.heldFor) ? routine.heldFor : undefined,
     computer: routineComputer(routine.computer, { target, runOn: routine.runOn }),
     script: target === "bot" ? loadScript(routine.script) : undefined,
@@ -159,7 +162,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "scriptFromChat", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);

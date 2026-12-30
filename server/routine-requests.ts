@@ -1087,7 +1087,7 @@ export class RoutineRequestService {
           const patch = operation.action === "update"
             ? { ...restorePatch(undo.before!, now), ...(appliedMembers && members ? { botIds: [...members] } : {}) }
             : { enabled: undo.before?.enabled ?? (operation.action === "pause") };
-          if (!this.routines.update(routineId, patch, undefined, members ? args.requestId : undefined)) return stale;
+          if (!this.routines.update(routineId, patch, undefined, true, members ? args.requestId : undefined)) return stale;
           if (members) {
             const failure = restoreWriter(receipt?.outsideEdit ? "outside" : "regular");
             if (failure) return failure;

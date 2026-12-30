@@ -13,6 +13,8 @@ const SHA = /^[a-f0-9]{64}$/u;
 const FILE_PATH = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/[^\0]{1,3800}$/u;
 /** A part of a file, as My Cloud takes one (server/cloud-send-files.ts). */
 const FILE_PART_BYTES = 8 * 1024 * 1024;
+/** How many names beside a file there one file tries. */
+const NAMES_BESIDE = 50;
 const SETTINGS_BATCH = 500;
 /** How long My Cloud may take to list a bot's files: longer the more bytes it may have to hash. */
 const LISTING_MS = 2 * 60_000;
@@ -36,45 +38,96 @@ export function mergeRoutines(rows) {
   }
 }
 
-/** The name a file arriving beside My Cloud's own different one takes: "notes (MacBook Air).md". */
-export function keptBoth(path, label) {
+/** The name a file arriving beside My Cloud's own different one takes: "notes (MacBook Air).md", and "notes (MacBook
+ * Air 2).md" while that name is another file's. */
+export function keptBoth(path, label, nth = 1) {
   const at = path.lastIndexOf("/");
   const folder = path.slice(0, at + 1), name = path.slice(at + 1);
   const dot = name.lastIndexOf(".");
   const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
   const computer = String(label ?? "").replace(/[^\p{L}\p{N} ._'-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "this computer";
-  return `${folder}${stem} (${computer})${extension}`;
+  // A letter the cut would split goes whole: the name stays one fileArrived knows.
+  const numbered = nth > 1 ? `${computer.slice(0, 59 - String(nth).length).replace(/[\ud800-\udbff]$/u, "").trimEnd()} ${nth}` : computer;
+  return `${folder}${stem} (${numbered})${extension}`;
 }
 
-/** Whether My Cloud holds this file of this computer's: the same bytes at its path or under its kept-both name. */
-export function fileArrived(file, there) {
+/** One spelling for every name one of the two disks takes for the same (`folds`, server/cloud-send-files.ts foldsNames),
+ * or null when both tell every name apart, as a server too old to say counts. `loosely`: also for letters only some disks
+ * take for one, "ß" and "ss" or "ﬁ" and "fi" (a Mac's does). That says the same bytes are there, and nothing else: a file
+ * never takes the place of one with such a name, both are kept. */
+export function foldFor(...sides) {
+  const folds = (what) => sides.some((side) => side?.folds?.[what] === true);
+  const letters = folds("case"), accents = folds("accents");
+  // Letter by letter, and "ı" is not "i".
+  const cased = (name) => name.replace(/[^ıß]/gu, (letter) => { const upper = letter.toUpperCase(); return upper.length === letter.length ? upper.toLowerCase() : letter; });
+  const written = (name) => name.split("ı").map((part) => part.toUpperCase().toLowerCase()).join("ı");
+  const spelled = accents ? (name) => name.normalize("NFC") : (name) => name;
+  if (!letters) return accents ? spelled : null;
+  return (path, loosely = false) => { const one = cased(spelled(path)); return spelled(loosely ? written(one) : one); };
+}
+/** `fold` for whether a file's bytes are there (foldFor `loosely`). */
+export const loose = (fold) => fold && ((path) => fold(path, true));
+
+/** Whether My Cloud holds this file of this computer's: the same bytes at its path or under its kept-both name, by one
+ * spelling of either (`fold`). */
+export function fileArrived(file, there, fold = null) {
   if (there.get(file.path)?.sha256 === file.sha256) return true;
+  const same = fold ?? ((path) => path);
   const at = file.path.lastIndexOf("/");
   const name = file.path.slice(at + 1), dot = name.lastIndexOf(".");
-  const prefix = `${file.path.slice(0, at + 1)}${dot > 0 ? name.slice(0, dot) : name} (`;
-  const suffix = `)${dot > 0 ? name.slice(dot) : ""}`;
-  for (const [path, held] of there) {
-    if (held.sha256 !== file.sha256 || !path.startsWith(prefix) || !path.endsWith(suffix)) continue;
+  const prefix = same(`${file.path.slice(0, at + 1)}${dot > 0 ? name.slice(0, dot) : name} (`);
+  const suffix = same(`)${dot > 0 ? name.slice(dot) : ""}`);
+  for (const [spelled, held] of there) {
+    if (held.sha256 !== file.sha256) continue;
+    const path = same(spelled);
+    if (fold && path === same(file.path)) return true;
+    if (!path.startsWith(prefix) || !path.endsWith(suffix)) continue;
     const computer = path.slice(prefix.length, -suffix.length);
     // keptBoth trims before truncating, so a 60-character label can end with a space. Restore a continuation so
     // validating an already generated name preserves that boundary space without accepting other noncanonical names.
     // A Unicode letter split at that boundary becomes U+FFFD in the upload URL; validate its prefix with a normal ending.
     const label = computer.length === 60 && computer.endsWith("\ufffd") ? `${computer.slice(0, -1)}x` : computer;
-    if (keptBoth(file.path, label.length === 60 ? `${label}x` : label) === `${prefix}${label}${suffix}`) return true;
+    if (same(keptBoth(file.path, label.length === 60 ? `${label}x` : label)) === `${prefix}${label}${suffix}`) return true;
   }
   return false;
 }
 
-/** Each file a move sends, and how: a new path, one the move put there and that changed only here (`replace`), or kept
- * beside My Cloud's own different file (`kept`). */
-export function planFiles(here, there, sent, label) {
+/** Whether what a bot kept at this path, in the place it is coming back to, is older than the file that arrives (`came`: what
+ * a move last put there, server/move-files-came.ts): the bot left with that very file, or it is untouched since a move put
+ * it there, or the bot brings it along beside its own. Anything else may be the person's own work since, or is from
+ * before that was written down: nobody can say, so both are kept. A date never says it: a file can be given any. */
+const outgrown = (file, held, here, fold) => file.came === held.sha256 || held.came === held.sha256 || fileArrived(held, here, fold);
+
+/** Each file a move sends, and how: a new path, one in place of what the move put there and nobody changed since
+ * (`replace`, with the hash it takes the place of), or kept beside My Cloud's own different file (`kept`). `returning`: the
+ * bots coming back there, whose own older file is set aside for the one that arrives (server/cloud-send-files.ts). `fold`: a file one of the two places
+ * knows under another spelling of the same name is that file, and keeps the name it has there. */
+export function planFiles(here, there, sent, label, returning = new Set(), fold = null) {
+  const mine = new Map(here.map((file) => [file.path, file]));
+  const spellings = fold ? Map.groupBy(here, (file) => fold(file.path)) : null;
+  const spelled = fold ? Map.groupBy([...there.values()].filter((held) => !mine.has(held.path)), (held) => fold(held.path)) : null;
+  /** What My Cloud has at this path: under another spelling, only when one file here and one there have that name. */
+  const heldAt = (path) => { const others = there.has(path) ? null : spelled?.get(fold(path)); return others?.length === 1 && spellings.get(fold(path)).length === 1 ? others[0] : there.get(path); };
+  // Two files here whose names only some disks take for one both go; the disk there says whether it holds both.
+  const sameBytes = loose(fold), alike = sameBytes ? Map.groupBy(here, (file) => sameBytes(file.path)) : null;
+  const arrived = (file) => fileArrived(file, there, alike?.get(sameBytes(file.path)).length === 1 ? sameBytes : fold);
+  const taken = new Set(mine.keys());
+  /** A name beside that is no other file's, or that holds what an earlier pass put beside for this one. */
+  const beside = (file) => {
+    for (let nth = 1; ; nth++) {
+      const to = keptBoth(file.path, label, nth), held = there.get(to);
+      if (taken.has(to) || (held && sent[to] !== held.sha256)) continue;
+      taken.add(to);
+      return { ...file, to, ...(held ? { mode: "replace", expect: held.sha256 } : { mode: "new" }), kept: true };
+    }
+  };
   const plan = [];
   for (const file of here) {
-    if (fileArrived(file, there)) continue;
-    const held = there.get(file.path);
+    if (arrived(file)) continue;
+    const held = heldAt(file.path);
     if (!held) plan.push({ ...file, to: file.path, mode: "new" });
-    else if (sent[file.path] === held.sha256) plan.push({ ...file, to: file.path, mode: "replace", expect: held.sha256 });
-    else plan.push({ ...file, to: keptBoth(file.path, label), mode: "new", kept: true });
+    else if (sent[held.path] === held.sha256 || (returning.has(ownerOf(file.path)) && outgrown(file, held, mine, fold))) plan.push({ ...file, to: held.path, mode: "replace", expect: held.sha256 });
+    else plan.push(beside(file));
   }
   return plan;
 }
@@ -253,9 +306,10 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     return grown === "grown" ? null : grown === "full" ? "My Cloud does not have enough space for this computer's files." : "My Cloud could not make room for this computer's files just now. It tries again next time.";
   }
 
-  /** One file in parts, from where My Cloud's copy ends; on a conflict, once more beside My Cloud's own file. */
-  async function sendFile(ctx, file, label) {
-    let to = file.to, mode = file.mode, expect = file.expect, offset = 0, kept = Boolean(file.kept);
+  /** One file in parts, from where My Cloud's copy ends; on a conflict, once more beside My Cloud's own file, under the
+   * first name that is free there and no other file's here (`names`). */
+  async function sendFile(ctx, file, label, names) {
+    let to = file.to, mode = file.mode, expect = file.expect, offset = 0, kept = Boolean(file.kept), nth = 0;
     for (let rounds = 0; rounds < 100_000; rounds++) {
       const length = Math.min(FILE_PART_BYTES, file.size - offset);
       const bytes = length > 0 ? await localBytes(`/api/cloud-send/files?path=${encodeURIComponent(file.path)}&offset=${offset}&length=${length}`) : new Uint8Array();
@@ -264,7 +318,7 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       const answer = await ctx.session.upload(`/api/cloud-send/files?${query}`, bytes, "application/octet-stream");
       if (answer.status === 201) return { to, kept };
       if (answer.ok && Number.isSafeInteger(answer.body?.received)) { offset = answer.body.received; continue; }
-      if (answer.status === 409 && answer.body?.conflict === true && !kept) { to = keptBoth(file.path, label); mode = "new"; expect = undefined; kept = true; continue; }
+      if (answer.status === 409 && answer.body?.conflict === true && nth < NAMES_BESIDE) { do to = keptBoth(file.path, label, ++nth); while (names.has(to)); mode = "new"; expect = undefined; kept = true; continue; }
       if (answer.status === 409 && Number.isSafeInteger(answer.body?.received)) { offset = Math.min(answer.body.received, file.size); continue; }
       throw new Error(refusal(answer, "My Cloud could not take this file."));
     }
@@ -280,24 +334,46 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const asks = scopedRoute.includes("bot=") ? [[scopedRoute, here.reduce((sum, file) => sum + file.size, 0)]]
       : [...bytes].map(([bot, size]) => [`/api/cloud-send/files?bot=${bot}`, size]);
     if (!asks.length) asks.push([carried.size && !scopedRoute.includes("bot=") ? `/api/cloud-send/files?bot=${[...carried][0]}` : scopedRoute, 0]);
-    const files = [];
-    let space = null;
+    const files = [], folds = {};
+    let space = null, respells = true;
     for (const [route, size] of asks) {
       const listed = await ctx.session.call("GET", route, undefined, { timeoutMs: Math.min(LISTING_MAX_MS, LISTING_MS + Math.round(size / 20_000)) });
       if (!listed.ok) throw new Error(refusal(listed, "My Cloud did not list its files."));
       files.push(...parseFiles(listed.body));
       if (record(listed.body?.space)) space = listed.body.space;
+      Object.assign(folds, listed.body?.folds);
+      respells &&= listed.body?.respells === true;
     }
-    return { there: new Map(files.map((file) => [file.path, file])), space };
+    return { there: new Map(files.map((file) => [file.path, file])), space, folds, respells };
+  }
+
+  /** The files of bots coming back (`returning`) that were renamed here only in case or accents since the bot was last there
+   * (`was`), given that name there too: on a disk that tells the two apart a folder would be split between them. One that
+   * can't be keeps its name; what the file holds is planned like any other's. */
+  async function respell(ctx, here, there, sent, returning) {
+    const renamed = here.filter((file) => typeof file.was === "string" && returning.has(ownerOf(file.path)) && !there.has(file.path) && there.has(file.was));
+    await together(renamed, () => 0, async ({ path, was }) => {
+      const held = there.get(was);
+      const answer = await ctx.session.upload(`/api/cloud-send/files?${new URLSearchParams({ path, was, sha256: held.sha256 })}`, new Uint8Array(), "application/octet-stream");
+      if (answer.status === 409 && answer.body?.respelled === false) return;
+      // Not known to be done or not: planned by either name it could be stored under the wrong one.
+      if (!answer.ok) throw new Error(refusal(answer, "My Cloud could not take this file."));
+      there.delete(was);
+      there.set(path, { ...held, path });
+      if (sent[was]) { sent[path] = sent[was]; delete sent[was]; persist(); }
+    });
   }
 
   /** The bots' files My Cloud lacks, once it has room for them and for the attachments still to go. */
   async function moveFiles(ctx, bots, label) {
     const carried = new Set(bots.map((bot) => bot.id));
-    const here = parseFiles(await localJson(scoped("/api/cloud-send/files"), { timeoutMs: LOCAL_LISTING_MS })).filter((file) => carried.has(ownerOf(file.path)));
-    const { there, space: measured } = await cloudFiles(ctx, here, carried);
+    const own = await localJson(scoped("/api/cloud-send/files"), { timeoutMs: LOCAL_LISTING_MS });
+    const here = parseFiles(own).filter((file) => carried.has(ownerOf(file.path)));
+    const { there, space: measured, folds, respells } = await cloudFiles(ctx, here, carried);
     const kept = entry(ctx.origin);
-    const plan = planFiles(here, there, kept.files, label);
+    const returning = new Set(bots.filter((bot) => ctx.cloudItems?.get(`bot:${bot.id}`)?.returning).map((bot) => bot.id));
+    if (respells) await respell(ctx, here, there, kept.files, returning);
+    const plan = planFiles(here, there, kept.files, label, returning, foldFor(own, { folds }));
     ctx.result.files = { sent: 0, kept: 0 };
     const bytes = plan.reduce((sum, file) => sum + file.size, 0) + await missingAttachmentBytes(ctx);
     if (measured && bytes) {
@@ -305,10 +381,11 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       if (short) return void failed(ctx, "files", "files", "Files", short);
     }
     progress(plan.length ? { done: 0, total: plan.length } : null);
+    const names = new Set(here.map((file) => file.path));
     let done = 0;
     const sendOne = async (file) => {
       try {
-        const stored = await sendFile(ctx, file, label);
+        const stored = await sendFile(ctx, file, label, names);
         kept.files[stored.to] = file.sha256;
         ctx.result.files.sent++;
         if (stored.kept) ctx.result.files.kept++;
@@ -316,12 +393,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       } catch (error) { failed(ctx, `file:${file.path}`, "files", file.path.split("/").pop(), error?.message); }
       progress({ done: ++done, total: plan.length });
     };
-    // A name beside My Cloud's file can also be another file's own: only the other one can still take a new name.
-    const paths = new Set(plan.map((file) => file.path));
-    const namesFirst = (file) => file.kept || paths.has(keptBoth(file.path, label));
-    for (const file of plan.filter(namesFirst).sort((a, b) => a.path.length - b.path.length)) await sendOne(file);
     // My Cloud gathers a file's parts by its bytes' hash, not its path: two files of the same bytes at once would mix.
-    const sameBytes = [...Map.groupBy(plan.filter((file) => !namesFirst(file)), (file) => file.sha256).values()];
+    const sameBytes = [...Map.groupBy(plan, (file) => file.sha256).values()];
     await together(sameBytes, ([file]) => file.size, async (files) => { for (const file of files) await sendOne(file); });
   }
 

@@ -45,6 +45,8 @@ export function refusalText(error: unknown, limits: { uploadMax: number; cap: nu
   const code = typeof body?.code === "string" ? body.code as TeamFilesRefusal : null;
   if (code === "too_large") return t("teamFiles.error.tooLarge", { mb: Math.round(limits.uploadMax / 1024 ** 2) });
   if (code === "full") return t("teamFiles.error.full", { gb: Math.round(limits.cap / 1024 ** 3) });
+  // A 413 without the server's own reason: something in front of the server takes less in one request than the server does.
+  if (!code && (error as { status?: unknown } | null)?.status === 413) return t("error.plain.tooLarge");
   const reason = code && REFUSALS[code];
   return reason ? t(reason) : otherwise;
 }

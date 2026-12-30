@@ -137,6 +137,7 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
   let compat: Server;
   let compatUrl = "";
   let compatAnswer: "hang" | "ping" | "steps" | "limit" = "hang";
+  let hangingQuestions = 0;
 
   const waitUntil = async (predicate: () => Promise<boolean>, timeout: number, what: string): Promise<void> => {
     const deadline = Date.now() + timeout;
@@ -253,7 +254,10 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
         res.end(JSON.stringify({ data: [{ id: "fake-model" }] }));
         return;
       }
-      if (compatAnswer === "hang") return;
+      if (compatAnswer === "hang") {
+        if (req.url?.endsWith("/chat/completions")) hangingQuestions++;
+        return;
+      }
       if (compatAnswer === "limit") {
         res.writeHead(429, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: { message: "Rate limit reached for fake-model: 30 requests per minute" } }));
@@ -1008,14 +1012,15 @@ describe("routine comms e2e on the job runtime (fake ACP fleet)", () => {
       await hideAll();
       const helper = await named("Helper", { modelSelection: { instanceId: "helperCompat", model: "fake-model" } });
       const asker = await named("Asker", { modelSelection: DELEGATOR });
+      const askedBefore = hangingQuestions;
 
       expect((await startRoutine(asker.id, "hey @Helper please pick this up")).status).toBe(201);
       await waitUntil(async () => {
         const helperBot = await bot(helper.id);
-        return Boolean(helperBot.busy) && assignments(helper.id, asker.id)[0]?.status === "running";
+        return hangingQuestions > askedBefore && Boolean(helperBot.busy) && assignments(helper.id, asker.id)[0]?.status === "running";
       }, 30_000, "delegated hanging turn never started");
 
-      const reload = await api("PUT", "/api/config", { openaiCompat: { key: "compat_reload_test", url: compatUrl } });
+      const reload = await api("PUT", "/api/config", { openaiCompat: { key: `compat_reload_${randomUUID()}`, url: compatUrl } });
       expect(reload.status).toBe(200);
 
       let askerBot: any;

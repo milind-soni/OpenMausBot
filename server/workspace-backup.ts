@@ -23,7 +23,7 @@ import {
   assertLocalAuthOutsideSnapshot, backupRoot, copyRegular, countRoster, databaseCounts, ensurePrivateDir, entryExists,
   excluded, EXCLUDED, EXCLUSION_NOTES, folder, forbiddenArchivePath, hashFile, jobPath, keptInPlace,
   MAX_METADATA_BYTES, MAX_WORKSPACE_BACKUP_BYTES, MAX_WORKSPACE_BACKUP_FILES, MAX_WORKSPACE_BACKUP_UPLOAD_BYTES,
-  passwordKey, preserved, privateJson, privateText, record, RESTORE_WARNING, UUID_V4 as ID, writeJson,
+  passwordKey, preserved, privateJson, privateText, record, RESTORE_WARNING, syncFiles, UUID_V4 as ID, writeJson,
 } from "./workspace-backup-common.ts";
 import { isV2BackupFile, MAX_V2_INDEX_BYTES } from "./workspace-backup-v2-format.ts";
 import { forEachStagedV2Entry, isV2StagedManifest, stageV2WorkspaceBackup, validateStagedV2, validateV2Index, type StagedV2Manifest } from "./workspace-backup-restore-v2.ts";
@@ -234,7 +234,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
               writeJson(destination, value);
             }
             copied = { size: lstatSync(destination).size, mode: 0o600, sha256: hashFile(destination) };
-          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination, false, copyScratch);
+          } else copied = copyRegular(SNAPSHOT_DATABASES[path] ? join(snapshot, SNAPSHOT_DATABASES[path]) : source, destination, copyScratch);
           bytes += copied.size;
           if (DATA_TABLES.test(path)) dataBytes += copied.size;
           if (bytes > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes, dataBytes);
@@ -541,6 +541,8 @@ function rollback(dataDir: string, journal: RestoreJournal): void {
   }
 }
 
+const FILES_SYNCED_TOGETHER = 1_000;
+
 function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest, purpose: "trial" | "install"): string {
   assertLocalAuthOutsideSnapshot(dataDir, [], manifest.summary.scope === "core-only");
   const job = jobPath(dataDir, id);
@@ -553,6 +555,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   const legacyMessageFiles: string[] = [];
   const preparedDirs = new Set<string>([prepared]);
   const copyScratch = Buffer.allocUnsafe(256 * 1024);
+  const written: string[] = [];
   forEachAnyStagedEntry(stagedDir, manifest, (entry) => {
     if (!kept(entry)) return;
     const destination = join(prepared, entry.path);
@@ -561,10 +564,12 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
       return;
     }
     ensurePrivateDir(dirname(destination), prepared, preparedDirs);
-    if (copyRegular(join(stagedDir, "data", entry.path), destination, purpose === "install", copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
+    if (copyRegular(join(stagedDir, "data", entry.path), destination, copyScratch).sha256 !== entry.sha256) throw new Error("A workspace backup file failed its checksum.");
+    if (purpose === "install" && written.push(destination) === FILES_SYNCED_TOGETHER) syncFiles(written.splice(0));
     if (entry.size <= MAX_METADATA_BYTES && INSTRUCTION_FILE.test(entry.path)) instructionFiles.push({ path: entry.path, size: entry.size, mode: entry.mode });
     if (/^messages-[^/]+\.json$/.test(entry.path)) legacyMessageFiles.push(entry.path);
   });
+  syncFiles(written);
   foldLegacySidecars(prepared);
   const changeJson = (name: string, change: (value: unknown) => void, read: (path: string) => unknown = privateJson) => {
     const path = join(prepared, name);

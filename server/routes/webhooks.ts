@@ -12,6 +12,8 @@ export interface WebhookRouteDeps {
   webhooks: WebhookManager;
   ingress: () => { available: boolean; baseUrl: string; error?: string };
   visible: (auth: RequestAuth) => { everything: boolean; bot(id: string): boolean; group(id: string): boolean };
+  /** On a team, the person a webhook made by this request is the work of. */
+  maker?: (auth: RequestAuth) => string | undefined;
 }
 
 /** What the owner's paired phone may send to make or change a webhook: the fields the desktop's own editor sends. A room
@@ -20,7 +22,7 @@ const PAIRED_DEVICE_WEBHOOK_FIELDS: ReadonlySet<string> = new Set(["name", "prom
 const pairedDeviceWebhookViolation = (body: unknown) =>
   !body || typeof body !== "object" || Array.isArray(body) ? "body" : Object.keys(body).find((key) => !PAIRED_DEVICE_WEBHOOK_FIELDS.has(key)) ?? null;
 
-export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRouteDeps): RouteHandler {
+export function createWebhookRoutes({ webhooks, ingress, visible, maker }: WebhookRouteDeps): RouteHandler {
   const withCredential = (webhook: { endpointId: string }, secret: string) => {
     const status = ingress();
     return { ingress: status, credential: webhookCredential(status.baseUrl, webhook.endpointId, secret) };
@@ -39,7 +41,7 @@ export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRoute
       // Security: on a Team Cloud an admin may not see another person's own MausBot; a webhook into it is answered
       // exactly as one into a bot that does not exist.
       if (body && typeof body === "object" && !Array.isArray(body) && !webhookVisible(body, visible(auth))) body.botId = randomUUID();
-      const created = webhooks.create(body);
+      const created = webhooks.create(body, maker?.(auth));
       return json(res, 201, { webhook: created.webhook, ...withCredential(created.webhook, created.secret) });
     }
     const match = path.match(/^\/api\/webhooks\/([\w-]+)(?:\/(rotate|test|address))?$/);
@@ -75,7 +77,14 @@ export function createWebhookRoutes({ webhooks, ingress, visible }: WebhookRoute
         const next = { botId: cleaned(asked.botId ?? known.botId), groupId: cleaned(asked.groupId === undefined ? known.groupId : asked.groupId) };
         if (!webhookVisible(next, visible(auth))) return json(res, 404, { error: "no such webhook" });
       }
-      const webhook = webhooks.update(id, patch);
+      // Taken over as a routine is (routes/routines.ts): one that is nobody's, or whose maker lost the bot or can't use the
+      // one it is moved to, is theirs once they write its instructions, and nobody's when they only turn it on.
+      const barred = webhooks.barred(id), nobodys = webhooks.work(id)?.maker === null, person = maker?.(auth);
+      const webhook = webhooks.update(id, patch, () => {
+        if (!nobodys && !barred && !webhooks.barred(id)) return undefined;
+        if (person && asked && "prompt" in asked) return person;
+        return !nobodys && asked?.enabled === true ? null : undefined;
+      });
       return webhook ? json(res, 200, { webhook }) : json(res, 404, { error: "no such webhook" });
     }
     if (!match[2] && method === "DELETE") {

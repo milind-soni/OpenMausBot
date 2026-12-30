@@ -51,8 +51,9 @@ export interface BotMemoryRouteDeps {
   /** Team Cloud only: the signed-in person's own layer of this bot's memory (`/memory/mine`); null for anyone else. */
   ownLayer?(auth: RequestAuth, botId: string): string | null;
   /** A conversation's own notes (`/memory/thread/<thread>`): `owns` when it is one of this bot's conversations, `scoped`
-   * when its saves default to its notes. */
-  threadNotes?: { owns(botId: string, threadId: string): boolean; scoped(botId: string, threadId: string): boolean };
+   * when its saves default to its notes, `visible` when this caller may see that conversation (a Team Cloud member's
+   * private chat stays hidden from everyone else, Owner and admin included). */
+  threadNotes?: { owns(botId: string, threadId: string): boolean; scoped(botId: string, threadId: string): boolean; visible?(auth: RequestAuth, threadId: string): boolean };
 }
 
 /** A conversation's notes are kept out of the journal, which outlives a deleted conversation and travels in a move. */
@@ -191,7 +192,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
     m = path.match(/^\/api\/bots\/([\w-]+)\/memory\/thread\/([\w-]+)$/);
     if (m && ["GET", "PUT", "DELETE"].includes(method)) {
       const botId = m[1]!, threadId = m[2]!;
-      if (!deps.bot(botId) || !deps.threadNotes?.owns(botId, threadId)) return json(res, 404, { error: "no such conversation" });
+      if (!deps.bot(botId) || !deps.threadNotes?.owns(botId, threadId) || (deps.threadNotes.visible && !deps.threadNotes.visible(auth, threadId))) return json(res, 404, { error: "no such conversation" });
       const notesPath = threadNotesPath(threadId), scoped = deps.threadNotes.scoped(botId, threadId);
       try {
         if (method === "GET") return json(res, 200, { ...readMemoryDoc(botId, notesPath), scoped });

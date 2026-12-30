@@ -18,6 +18,7 @@ export interface DirectApp {
   context?: string;
   fromApp?: Message["fromApp"];
   pointed?: Message["pointed"];
+  wordsFrom?: Message["wordsFrom"];
   /** A page from the person's browser came with what it says: the line is for the bot, never an answer to parked work. */
   attachedPage?: true;
   /** `context` is only the tab the person is on (its address and title): the line still counts as their own words. */
@@ -163,7 +164,7 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
       sendId,
-      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers,
+      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, wordsFrom: app?.wordsFrom, mentions, tagAnswers,
       reason: decision.reason,
       prompt: host.prompt(),
       sender,

@@ -333,4 +333,17 @@ describe("a conversation's own notes through the route table", () => {
     expect((await put(`${base}/api/bots/bot-123/memory/file`, { path: "memory/threads/acme.md", text: "x" })).status).toBe(400);
     expect((await fetch(`${await serve()}/api/bots/bot-123/memory/thread/acme`)).status).toBe(404);
   });
+
+  it("answers as missing for a conversation this caller may not see, for reads and writes alike", async () => {
+    const hidden = { ...threadNotes, visible: (_auth: RequestAuth, threadId: string) => threadId !== "theirs" };
+    const base = await serve({ threadNotes: hidden });
+    expect((await fetch(`${base}/api/bots/bot-123/memory/thread/acme`)).status).toBe(200);
+    for (const request of [
+      () => fetch(`${base}/api/bots/bot-123/memory/thread/theirs`),
+      () => put(`${base}/api/bots/bot-123/memory/thread/theirs`, { text: "x" }),
+      () => fetch(`${base}/api/bots/bot-123/memory/thread/theirs`, { method: "DELETE" }),
+    ]) {
+      expect((await request()).status).toBe(404);
+    }
+  });
 });
