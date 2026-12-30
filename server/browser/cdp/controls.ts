@@ -39,16 +39,16 @@ export const ACTION_SELECTOR = [
 ].join(",");
 
 export const ACTION_BINDING = `element => {
-  if (element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value]);
-  if (element.matches('[role~="tab" i]')) return element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim();
+  const panel = element.matches('[role~="tab" i]') ? element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim() : undefined;
+  if (element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value, panel]);
   const form = element.form;
-  if (!form || !["submit", "image"].includes(element.type)) return;
+  if (!form || !["submit", "image"].includes(element.type)) return panel && JSON.stringify([panel]);
   const read = (key, fallback) => element.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
   const path = read("action", "");
   let url = path || location.href;
   try { url = new URL(url, document.baseURI).href; } catch {}
   const value = element.name && element.type === "submit" ? element.value : null;
-  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", ""), element.name, value]);
+  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", ""), element.name, value, panel]);
 }`;
 
 export interface AXName {

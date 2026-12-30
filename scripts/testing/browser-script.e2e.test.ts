@@ -342,9 +342,10 @@ describe("a browser script on agent-browser and its Chrome", () => {
   for (const { kind, body, change } of [
     { kind: "submitter", body: '<form onsubmit="event.preventDefault()"><button id="take" name="task" value="save">Continue</button></form>', change: 'take.value="delete"' },
     { kind: "tab", body: '<button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div><div id="second"></div>', change: 'take.setAttribute("aria-controls","second")' },
+    { kind: "submitting tab", body: '<form action="/save" onsubmit="event.preventDefault()"><button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div></form>', change: 'take.form.action="/remove"' },
   ]) {
     run(`refuses a changed action behind a ${kind} with the same name`, async () => {
-      const url = fx.page("/change-" + kind, `<!doctype html><title>Ready</title>${body}
+      const url = fx.page("/change-" + kind.replaceAll(" ", "-"), `<!doctype html><title>Ready</title>${body}
         <script>take.onpointerdown=()=>document.title="Pressed"</script>`);
       const tree = textOf(await call("agent_browser_open", { url }));
       const ref = /"Continue".*?ref=(e\d+)/u.exec(tree)?.[1];

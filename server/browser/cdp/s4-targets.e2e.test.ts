@@ -31,6 +31,7 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     { kind: "checkbox", tag: '<input id="invoice" type="checkbox" name="account" value="23" aria-label="Open invoice" data-pick="target">', change: 'invoice.value="24"' },
     { kind: "radio", tag: '<input id="invoice" type="radio" name="choice" aria-label="Open invoice" data-pick="target">', change: 'invoice.name="other"' },
     { kind: "tab", tag: '<button role="tab" aria-controls="first" id="invoice" data-pick="target">Open invoice</button><div id="first"></div><div id="second"></div>', change: 'invoice.setAttribute("aria-controls","second")' },
+    { kind: "submitting tab", tag: '<form action="/save" onsubmit="event.preventDefault()"><button role="tab" id="invoice" aria-controls="first" data-pick="target">Open invoice</button><div id="first"></div></form>', change: 'invoice.form.action="/remove"' },
   ])("rejects a changed action behind the same $kind label", async ({ kind, tag, change }) => {
     const afterSnapshot = change + ';invoice.dataset.pick="other"';
     const result = await exerciseTarget(fx, page, run.trace, { name: kind, html: tag, afterSnapshot, refuse: "stale-ref" }, 500);
