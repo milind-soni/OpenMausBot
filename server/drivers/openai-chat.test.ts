@@ -1578,7 +1578,7 @@ describe("partial reply provider failure", () => {
     expect(Reflect.get(end!, partialProviderFailure)).toBe(code);
   });
   it.each([429, 503])("keeps a safety refusal terminal even with status %i", async code => {
-    const blocked = failed(code).replace("provider unavailable", "blocked by our safety systems");
+    const blocked = failed(code).replace("provider unavailable", "diagnostic ".repeat(30) + "blocked by our safety systems");
     const events = await runTurn(() => sse(partial + blocked));
     const end = events.find(event => event.type === "turn.completed");
     expect(end).toMatchObject({ ok: false });

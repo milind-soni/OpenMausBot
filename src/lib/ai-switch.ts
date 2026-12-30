@@ -110,6 +110,7 @@ function beginSwitch(held: SwitchedTurn, action: SetModel, showError: (message: 
 
 /** The rescue row's own pick in a room, for the bot that stayed quiet. */
 export function switchRoomAi(turn: Required<SwitchedTurn>, bot: Bot, selection: SetModel["selection"], showError: (message: string) => void): void {
+  if (sameAi(bot.modelSelection, selection)) return;
   beginSwitch(turn, { type: "setModel", botId: bot.id, threadId: bot.threadId, updateBotDefault: true, selection }, showError);
 }
 
@@ -214,9 +215,13 @@ function resend(chats: Chats, turn: SwitchedTurn, { id, text = "", replyToId }: 
   if (!room) return { type: "editMessage", botId, threadId, messageId: id, text };
   const members = (roomOf(chats, turn)?.memberIds ?? []).flatMap((memberId) => chats.bots.find((bot) => bot.id === memberId) ?? []);
   const asked = members.filter((bot) => room.askIds.includes(bot.id));
-  const tagged = resolveMentions(text, members, room.askIds).bots;
+  const omit = new Set<number>();
+  const tagged = resolveMentions(text, members, room.askIds, (at, targets) => {
+    if (!targets.some((target) => room.askIds.includes(target.id))) omit.add(at);
+  }).bots;
+  const message = omit.size ? text.replace(/@/g, (mark, at) => omit.has(at) ? "" : mark) : text;
   const tags = asked.length === members.length ? [] : asked.filter((bot) => !tagged.includes(bot)).map((bot) => `@${bot.name} `);
-  return { type: "sendGroup", groupId: room.groupId, threadId, text: `${tags.join("")}${text}`, mentions: room.askIds, ...(replyToId ? { replyToId } : {}) };
+  return { type: "sendGroup", groupId: room.groupId, threadId, text: `${tags.join("")}${message}`, mentions: room.askIds, ...(replyToId ? { replyToId } : {}) };
 }
 
 /** A switch that resets Custom approval to Ask, from a client without the trusted desktop bridge: the server refuses it. */
@@ -272,7 +277,10 @@ export function useAiSwitchKeeper(input: Chats & { dispatch: (action: Action) =>
         setPending(key, null);
         if (saved) latest.current.dispatch({ type: "botPatched", bot: saved as never });
         if (kept) latest.current.dispatch(kept);
-        if (again) latest.current.dispatch(resend(latest.current, entry.intent, again));
+        const current = entry.intent.room ? resendable(entry, chatOf(latest.current, entry.intent)) : again;
+        if (again && current && current.text === again.text && !threadBusy(latest.current, entry)) {
+          latest.current.dispatch(resend(latest.current, entry.intent, current));
+        }
       }, (error: unknown) => {
         if (pending.get(key) !== entry) return;
         if (refusedAsWorking(error) && entry.refused + 1 < MAX_REFUSALS) {

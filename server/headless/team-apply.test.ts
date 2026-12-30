@@ -459,6 +459,8 @@ describe("team apply", () => {
     const plain = state.routines.find((routine) => routine.id === "r-plain")!;
     const exported = exportRoutines([{ ...plain, sameConversation: true, continuity: false }], [{ id: botId, name: "Room Lead" }], (text) => text, []);
     expect(exported[0]).toMatchObject({ sameConversation: true, continuity: false });
+    const separate = exportRoutines([{ ...plain, sameConversation: false, continuity: true }], [{ id: botId, name: "Room Lead" }], (text) => text, []);
+    expect(separate[0]).toMatchObject({ sameConversation: false, continuity: true });
   });
 
   it("prunes only routines a team file can hold: never the duplicate, script, check or non-cron ones export skips", async () => {

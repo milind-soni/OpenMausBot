@@ -165,7 +165,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (script && botIds) throw userErrorThrown("serverError.routine.script");
   if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
   // Each run of such a routine starts a new session (routine-same-conversation.ts), so the last run's report is what it knows of it.
-  if (creating && input.continuity === undefined && sameConversation && !roomTarget) continuity = true;
+  if (creating && input.continuity === undefined && sameConversation && schedule.type !== "event" && !roomTarget) continuity = true;
   return {
     name,
     prompt,

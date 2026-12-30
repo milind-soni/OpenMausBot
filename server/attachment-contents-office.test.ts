@@ -67,7 +67,7 @@ describe("Office files and files with no reader, for an engine that cannot open 
   it("reads inline strings, formulas nobody calculated, date styles and the 1904 calendar", () => {
     const styles = `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd&quot; of &quot;mmm\\ yyyy"/><numFmt numFmtId="165" formatCode="[h]:mm"/><numFmt numFmtId="166" formatCode="#,##0 &quot;days&quot;"/></numFmts>`
       + `<cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="20"/><xf numFmtId="22"/></cellXfs></styleSheet>`;
-    const rows = `<row r="1"><c r="B1" t="inlineStr"><is><t>two\nlines</t></is></c><c r="C1"><f>SUM(A1:A9)</f></c><c r="D1"><f>1+1</f><v>2</v></c></row>`
+    const rows = `<row r="1"><c r = 'B1' t = 'inlineStr'><is><t title="a > b">two\nlines</t><rPh><t>phonetics</t></rPh></is></c><c r="C1"><f>SUM(A1:A9)</f></c><c r="D1"><f>1+1</f><v>2</v></c></row>`
       + `<row r="2"><c r="A2" s="1"><v>44561</v></c><c r="B2" s="2"><v>1.5</v></c><c r="C2" s="3"><v>30</v></c><c r="D2" s="4"><v>0.5</v></c><c r="E2" s="5"><v>44561.25</v></c><c r="F2"><v>44561</v></c></row>`
       + `<row><c><v>7</v></c><c/><c><v>8</v></c></row>`;
     const [today] = read(attach(`${ID}.xlsx`, xlsx(rows, [{ name: "xl/styles.xml", data: styles }])));

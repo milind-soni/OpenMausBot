@@ -63,13 +63,17 @@ interface Token { text: string; tag: string; name: string; opens: boolean; close
 
 /** Security: linear on any input, because `<` never occurs inside a tag. A document type is skipped, so an entity it
  * defines is never expanded or fetched. */
-const TOKEN = /<([^<>]*)>|([^<]+)/g;
+const TOKEN = /<((?:[^<>"']|"[^"<]*"|'[^'<]*')*)>|([^<]+)/g;
+const XML_ATTRIBUTE = /\s([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const LOCAL_NAME = /^\/?(?:[^\s:/]+:)?([^\s/]*)/;
 
 function* tokens(xml: string): Generator<Token> {
   for (const [, tag, text] of xml.matchAll(TOKEN)) {
     if (text !== undefined) yield { text: decodeXml(text), tag: "", name: "", opens: false, closes: false };
-    else if (tag) yield { text: "", tag, name: LOCAL_NAME.exec(tag)![1]!, opens: tag[0] !== "/" && !tag.endsWith("/"), closes: tag[0] === "/" };
+    else if (tag) {
+      const normalized = tag.replace(XML_ATTRIBUTE, (_, key, double, single) => ` ${key}="${double ?? single.replaceAll('"', "&quot;")}"`);
+      yield { text: "", tag: normalized, name: LOCAL_NAME.exec(tag)![1]!, opens: tag[0] !== "/" && !tag.endsWith("/"), closes: tag[0] === "/" };
+    }
   }
 }
 
@@ -242,9 +246,11 @@ const columnOf = (letters: string) => [...letters].reduce((column, letter) => co
 
 /** A sheet's rows as tab-separated values, each cell in its own column. */
 function sheetRows(xml: string, room: number, show: (cell: { type: string; style: number; value: string }) => string): string {
-  let out = "", line = "", tabs = 0, at = -1, cell = "", value = "", formula = "", inside = "";
+  let out = "", line = "", tabs = 0, at = -1, cell = "", value = "", formula = "", inside = "", phonetic = false;
   for (const { text, tag, name, opens, closes } of tokens(xml)) {
     if (out.length + line.length > room) break;
+    if (name === "rPh") phonetic = opens;
+    if (phonetic) continue;
     if (inside === "f") formula += text;
     else if (inside) value += text;
     if (name === "v" || name === "t" || name === "f") inside = opens ? name : "";

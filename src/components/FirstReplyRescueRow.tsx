@@ -23,7 +23,7 @@ function RoomSwitchAi({ rescue, bot, group }: { rescue: FirstReplyRescue; bot: B
   const dispatch = useStoreDispatch(), ownerOrAdmin = useOwnerOrAdmin();
   const otherAi = useStoreSelector((state) => state.instances.some((instance) => instance.instanceId !== rescue.instanceId && instanceCanRun(instance)));
   const { threadId, turnId, requestMessageId } = rescue;
-  if (!requestMessageId || !otherAi || ownerOrAdmin === false || approvalModeFor(bot) === "custom") return null;
+  if (!requestMessageId || !otherAi || ownerOrAdmin === false || ["custom", "edits"].includes(approvalModeFor(bot))) return null;
   const waiting = roomThreadQueue(group, threadId).filter((entry) => !entry.assignmentId).map((entry) => entry.botId);
   return (
     <BackupChooser main bot={bot} current={bot.modelSelection} exclude={NOTHING} className={pill}

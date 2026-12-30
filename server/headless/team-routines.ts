@@ -250,7 +250,7 @@ export function exportRoutines(
       prompt: clean(String(routine.prompt ?? ""), `${label} prompt`),
       enabled: Boolean(routine.enabled),
       ...(routine.overlap === "queue" ? { overlap: "queue" } : {}),
-      ...(routine.sameConversation ? { sameConversation: true } : {}),
+      sameConversation: Boolean(routine.sameConversation),
       ...(routine.sameConversation || routine.continuity ? { continuity: Boolean(routine.continuity) } : {}),
       ...(routine.runOn && routine.runOn !== "maus" ? { runOn: routine.runOn } : {}),
       ...(routine.timeoutMinutes !== undefined ? { timeoutMinutes: routine.timeoutMinutes } : {}),

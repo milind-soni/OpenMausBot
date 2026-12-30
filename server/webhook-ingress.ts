@@ -195,10 +195,8 @@ export function advertisedWebhookBase(raw: string): string {
 }
 
 export function webhookReach(baseUrl: string): WebhookReach {
-  const { protocol, hostname } = new URL(baseUrl);
+  const { hostname } = new URL(baseUrl);
   if (isLoopbackHost(hostname)) return "computer";
-  // Tailscale Funnel publishes a *.ts.net name on the internet, over https only.
-  if (protocol === "https:" && /\.ts\.net\.?$/.test(hostname)) return "internet";
   return isPrivateHost(hostname) ? "network" : "internet";
 }
 

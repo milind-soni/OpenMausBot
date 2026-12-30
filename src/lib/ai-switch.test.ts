@@ -334,6 +334,7 @@ describe("Switch AI in a room", () => {
   });
 
   it.each([
+    ["does not ask a bot that already answered a second time", "@Maus @Scout Plan my week", "@Maus Scout Plan my week"],
     ["tags the quiet bot when the others already answered", "Plan my week", "@Maus Plan my week"],
     ["keeps the person's words when they already tag it", "@maus plan my week", "@maus plan my week"],
   ])("%s", async (_why, text, sent) => {

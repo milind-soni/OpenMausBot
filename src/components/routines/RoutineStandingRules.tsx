@@ -53,7 +53,7 @@ export function RoutineStandingRules({ value, onChange, indented }: { value: str
           <Plus size={14} aria-hidden="true" />
         </button>
       </div>
-      <p id={help} className="text-[11px] leading-relaxed text-ink-secondary">{t("routines.rules.help")}</p>
+      <p id={help} className="text-[12px] leading-relaxed text-ink-secondary">{t("routines.rules.help")}</p>
     </div>
   );
 }

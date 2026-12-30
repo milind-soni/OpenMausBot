@@ -2,7 +2,7 @@
 export const STANDING_HEADING = "Rules for every run:";
 
 const HEADING = /^\s*(?:#+\s*)?\**rules for every run:?\**\s*$/i;
-const BULLET = /^\s*[-*•] ?(.*)$/;
+const BULLET = /^[-*•] ?([\s\S]*)$/;
 
 /** A routine's instructions are one text for the engine. Where they end with the heading and bullets under it, the
  * bullets are the person's lasting rules and the rest is the body: the form shows the two apart. Anything else under
