@@ -351,9 +351,10 @@ function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string
     if (offset > pos) buf.push(text.slice(pos, offset));
     if (buf.full()) break;
     const span = text.slice(offset, end);
-    const lead = span.match(/^\s*/)?.[0] ?? "";
-    const trail = span.match(/\s*$/)?.[0] ?? "";
-    const inner = span.slice(lead.length, span.length - trail.length);
+    const trimmedStart = span.trimStart();
+    const lead = span.slice(0, span.length - trimmedStart.length);
+    const inner = trimmedStart.trimEnd();
+    const trail = trimmedStart.slice(inner.length);
     if (!inner || inner === url) {
       buf.push(span);
     } else {

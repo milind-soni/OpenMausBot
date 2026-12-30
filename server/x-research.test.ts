@@ -403,6 +403,27 @@ describe("toPost", () => {
     });
     expect(trailingLinked?.articleMarkdown).toBe("[a](https://example.com)\n\nNEXT");
 
+    // A LINK range with heavy leading whitespace must avoid quadratic regex backtracking.
+    const paddedLinkStart = performance.now();
+    const paddedLink = toPost({
+      id: "99",
+      authorUsername: "maus",
+      text: "https://t.co/article99",
+      article: {
+        title: "Padded Link",
+        content_state: {
+          blocks: [{
+            type: "unstyled",
+            text: `${" ".repeat(40_000)}a`,
+            entityRanges: [{ key: 0, offset: 0, length: 40_001 }],
+          }],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: "https://example.com" } } }],
+        },
+      },
+    });
+    expect(performance.now() - paddedLinkStart).toBeLessThan(200);
+    expect(paddedLink?.articleMarkdown).toBe("[a](https://example.com)");
+
     // Trailing whitespace on a code-block must be discarded without closing off subsequent blocks.
     const trailingCode = toPost({
       id: "98",
