@@ -271,6 +271,12 @@ describe("custom MCP probe", () => {
       expect(output).toBe("sent [redacted] alone [redacted] nested [redacted]\nquoted [redacted] [redacted]");
     });
 
+    it("masks short credentials and values following runner options", async () => {
+      expect(await printed(`console.error("credential xyz and option opaque-example");`, {
+        env: { PASSWORD: "xyz" }, args: ["--registry-token", "opaque-example", "notes-mcpp"],
+      })).toBe("credential [redacted] and option [redacted]");
+    });
+
     it("leaves an ordinary word that is also a setting readable, and masks it when its name may stand for a secret", async () => {
       expect(await printed(`console.error("npm error in production", "user postgres", "mode stdio");`, {
         env: { LOG_LEVEL: "error", DB_PASS: "postgres" }, args: ["--mode", "stdio", "--stage=production"],

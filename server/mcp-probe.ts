@@ -161,7 +161,9 @@ function configuredSecrets(name: string, value: string): string[] {
   try { json = JSON.parse(value); } catch { /* most values are not JSON */ }
   const held = json && typeof json === "object" ? Object.entries(json).flatMap(([key, each]) =>
     configuredSecrets(holdsSecret(name) ? name : key, typeof each === "string" ? each : JSON.stringify(each))) : [];
-  const parts = valueSecrets(value).filter((part) => holdsSecret(name) || !ORDINARY_WORD.test(part));
+  const parts = holdsSecret(name)
+    ? [value.trim(), ...valueSecrets(value)]
+    : valueSecrets(value).filter((part) => !ORDINARY_WORD.test(part));
   if (!value.includes("://") || !URL.canParse(value)) return [...held, ...parts];
   const { username, password } = new URL(value);
   return [...held, ...parts, ...urlSecrets(value), ...[username, password, converted(username, decodeURIComponent), converted(password, decodeURIComponent)].filter((part) => part.length >= 4)];
@@ -173,9 +175,17 @@ const VERSION = /^(?:python)?\d[\d.]*$/u;
 /** Every configured value a command server was started with, but for option names and the package a package runner was told
  * to run: without its name, "not found" says nothing. */
 function commandSecrets(server: StoredStdioMcpServer): Record<string, string> {
-  const ran = packageRunnerArgs(server)?.find((arg) => !arg.startsWith("-") && !arg.includes("://") && !RUNNER_COMMANDS.has(arg) && !VERSION.test(arg));
+  const args = packageRunnerArgs(server);
+  let packageIndex = -1;
+  for (let i = 0; args && i < args.length; i++) {
+    const arg = args[i]!;
+    if (RUNNER_COMMANDS.has(arg) || arg === "-y" || arg === "--yes") continue;
+    if (arg === "--python" && VERSION.test(args[i + 1] ?? "")) { i++; continue; }
+    if (/^(?:@[\w.-]+\/)?[\w][\w.-]*(?:@[\w.-]+)?$/u.test(arg)) packageIndex = server.args.length - args.length + i;
+    break;
+  }
   const given = server.args.flatMap((arg, index): Array<[string, string]> => {
-    if (arg === ran) return [];
+    if (index === packageIndex) return [];
     const [, name = "", assigned = ""] = /^([^=:]*)[=:](.*)$/su.exec(arg) ?? [];
     const option = server.args[index - 1] ?? "";
     return [[option.startsWith("--") ? option : "", arg.startsWith("-") ? "" : arg], [name, assigned], ["", /^-[^-](.*)$/su.exec(arg)?.[1] ?? ""]];

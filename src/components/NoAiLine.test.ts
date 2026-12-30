@@ -50,6 +50,7 @@ describe("the line above the message box while a bot has no AI", () => {
     expect(line()?.textContent).toContain("Maus needs an AI to answer. Connect one you already use, or install OpenCode to use its free models.");
     act(() => line()!.querySelector("button")!.click());
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Connect an AI");
+    expect(host.querySelector('[role="dialog"]')?.closest(".ui-scrim")?.classList.contains("pointer-events-auto")).toBe(true);
   });
 
   it("goes once the bot has an AI, and leaves an open dialog to finish", () => {

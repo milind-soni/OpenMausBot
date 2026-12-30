@@ -203,7 +203,7 @@ export function ConnectAiDialog({ hosted = false, tested, onChoose, onClose }: {
   useDialogOpened(useConnectAiPlace());
   return (
     <div
-      className="ui-scrim fixed inset-0 z-[60] flex items-center justify-center p-4"
+      className="ui-scrim pointer-events-auto fixed inset-0 z-[60] flex items-center justify-center p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div
