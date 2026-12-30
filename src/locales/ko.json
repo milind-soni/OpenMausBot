@@ -15700,5 +15700,5 @@
   "backup.coreOnlyLabel": "핵심 상태만(대화 작업 폴더와 비공개 데스크톱 홈 폴더 제외)",
   "backup.coreOnlyPreviewNotice": "핵심 상태만 담은 백업: 복원해도 이 컴퓨터에 있는 대화 작업 폴더와 비공개 데스크톱 홈 폴더는 그대로 남아요.",
   "settings.externalMemory.hindsight.allChats": "모든 1:1 채팅에서 저장",
-  "settings.externalMemory.hindsight.allChatsHint": "끔: 각 봇의 메인 대화만 자동으로 저장됩니다. 켬: 모든 1:1 채팅도 저장되며, 저장된 내용은 다른 채팅에서도 떠올릴 수 있습니다."
+  "settings.externalMemory.hindsight.allChatsHint": "1:1 채팅용입니다. 끔: 각 봇의 메인 대화만 자동으로 저장됩니다. 켬: 모든 1:1 채팅도 저장되며, 저장된 내용은 다른 채팅에서도 떠올릴 수 있습니다."
 }

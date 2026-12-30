@@ -9180,5 +9180,5 @@
   "liveConnection.offlineBrief": "Jesteś offline.",
   "liveConnection.helpBrief": "Nadal brak połączenia.",
   "settings.externalMemory.hindsight.allChats": "Zapisuj ze wszystkich rozmów jeden na jeden",
-  "settings.externalMemory.hindsight.allChatsHint": "Wyłączone: automatycznie zapisywana jest tylko główna rozmowa każdego bota. Włączone: zapisywana jest też każda rozmowa jeden na jeden, a to, co zapisano, można przypomnieć w innych."
+  "settings.externalMemory.hindsight.allChatsHint": "Dla rozmów jeden na jeden. Wyłączone: automatycznie zapisywana jest tylko główna rozmowa każdego bota. Włączone: zapisywana jest też każda rozmowa jeden na jeden, a to, co zapisano, można przypomnieć w innych."
 }

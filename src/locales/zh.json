@@ -14210,5 +14210,5 @@
   "backup.coreOnlyLabel": "仅核心状态（不包括对话工作文件夹和私有桌面主文件夹）",
   "backup.coreOnlyPreviewNotice": "仅核心备份：恢复时会保留这台电脑上现有的对话工作文件夹和私有桌面主文件夹。",
   "settings.externalMemory.hindsight.allChats": "保存所有一对一会话",
-  "settings.externalMemory.hindsight.allChatsHint": "关闭：只自动保存每个机器人的主对话。开启：每个一对一会话也会保存，保存的内容可以在其他会话中被回忆。"
+  "settings.externalMemory.hindsight.allChatsHint": "适用于一对一会话。关闭：只自动保存每个机器人的主对话。开启：每个一对一会话也会保存，保存的内容可以在其他会话中被回忆。"
 }

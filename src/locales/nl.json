@@ -15161,5 +15161,5 @@
   "skins.tagline.christmas-day": "Verse sneeuw onder witte toppen, in bessenrood. Kerstmans sleeafdaling optioneel.",
   "hindsightOffer.body": "Hindsight, onze partner, onthoudt wat belangrijk is uit het hoofdgesprek van een bot, zodat je bots verdergaan waar je was gebleven.",
   "settings.externalMemory.hindsight.allChats": "Opslaan uit alle één-op-één-gesprekken",
-  "settings.externalMemory.hindsight.allChatsHint": "Uit: alleen het hoofdgesprek van elke bot wordt automatisch opgeslagen. Aan: elk één-op-één-gesprek wordt ook opgeslagen, en wat is opgeslagen kan in de andere worden opgehaald."
+  "settings.externalMemory.hindsight.allChatsHint": "Voor één-op-één-gesprekken. Uit: alleen het hoofdgesprek van elke bot wordt automatisch opgeslagen. Aan: elk één-op-één-gesprek wordt ook opgeslagen, en wat is opgeslagen kan in de andere worden opgehaald."
 }

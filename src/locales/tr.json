@@ -14702,5 +14702,5 @@
   "hindsightOffer.setUp": "Kur",
   "voice.microphone.lost": "Seçtiğin mikrofonun bağlantısı kesildi, bu yüzden arama seni duymuyor. Onu yeniden bağla ya da Ayarlar'dan başka bir mikrofon seç, sonra aramayı yeniden başlat.",
   "settings.externalMemory.hindsight.allChats": "Tüm bire bir sohbetlerden kaydet",
-  "settings.externalMemory.hindsight.allChatsHint": "Kapalı: yalnızca her botun ana konuşması otomatik kaydedilir. Açık: her bire bir sohbet de kaydedilir ve kaydedilenler diğer sohbetlerde hatırlanabilir."
+  "settings.externalMemory.hindsight.allChatsHint": "Bire bir sohbetler için. Kapalı: yalnızca her botun ana konuşması otomatik kaydedilir. Açık: her bire bir sohbet de kaydedilir ve kaydedilenler diğer sohbetlerde hatırlanabilir."
 }

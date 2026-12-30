@@ -15097,5 +15097,5 @@
   "routines.misfireMaxDelayLabel": "仅当错过不超过",
   "voice.microphone.lost": "你選的麥克風已中斷連接，所以通話聽不到你。請重新接上，或在設定中選擇其他麥克風，然後重新開始通話。",
   "settings.externalMemory.hindsight.allChats": "儲存所有一對一會話",
-  "settings.externalMemory.hindsight.allChatsHint": "關閉：只自動儲存每個機器人的主要對話。開啟：每個一對一會話也會儲存，儲存的內容可以在其他會話中被回憶。"
+  "settings.externalMemory.hindsight.allChatsHint": "適用於一對一會話。關閉：只自動儲存每個機器人的主要對話。開啟：每個一對一會話也會儲存，儲存的內容可以在其他會話中被回憶。"
 }

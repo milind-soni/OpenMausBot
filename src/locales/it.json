@@ -14496,5 +14496,5 @@
   "hindsightOffer.setUp": "Configura",
   "voice.microphone.lost": "Il microfono scelto si è scollegato, quindi la chiamata non ti sente. Ricollegalo o scegli un altro microfono nelle Impostazioni, poi riavvia la chiamata.",
   "settings.externalMemory.hindsight.allChats": "Salva da tutte le chat individuali",
-  "settings.externalMemory.hindsight.allChatsHint": "Disattivato: viene salvata automaticamente solo la conversazione principale di ogni bot. Attivato: viene salvata anche ogni chat individuale e ciò che è salvato può essere richiamato nelle altre."
+  "settings.externalMemory.hindsight.allChatsHint": "Per le chat individuali. Disattivato: viene salvata automaticamente solo la conversazione principale di ogni bot. Attivato: viene salvata anche ogni chat individuale e ciò che è salvato può essere richiamato nelle altre."
 }

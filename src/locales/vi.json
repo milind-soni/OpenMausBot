@@ -8205,5 +8205,5 @@
   "liveConnection.helpBrief": "Vẫn chưa kết nối được.",
   "botAccess.browser.enabled": "Bot này có trình duyệt và thông tin đăng nhập riêng. Bot có thể mở lại trình duyệt sau khi bạn đóng. Để ngăn việc này, hãy dừng lượt đang chạy nếu có rồi tắt tùy chọn này.",
   "settings.externalMemory.hindsight.allChats": "Lưu từ mọi cuộc trò chuyện một-một",
-  "settings.externalMemory.hindsight.allChatsHint": "Tắt: chỉ cuộc trò chuyện chính của mỗi bot được lưu tự động. Bật: mọi cuộc trò chuyện một-một cũng được lưu, và nội dung đã lưu có thể được nhớ lại trong các cuộc trò chuyện khác."
+  "settings.externalMemory.hindsight.allChatsHint": "Dành cho các cuộc trò chuyện một-một. Tắt: chỉ cuộc trò chuyện chính của mỗi bot được lưu tự động. Bật: mọi cuộc trò chuyện một-một cũng được lưu, và nội dung đã lưu có thể được nhớ lại trong các cuộc trò chuyện khác."
 }

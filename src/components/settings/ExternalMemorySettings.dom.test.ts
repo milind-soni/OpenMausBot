@@ -110,6 +110,7 @@ it("offers replacing the bot's own memory, one shared bank and saving all one-to
   expect(container.textContent).toContain("Use instead of each bot's own memory");
   expect(container.textContent).toContain("One shared bank for all bots");
   expect(container.textContent).toContain("Save from all one-to-one chats");
+  expect(container.textContent).toContain("For one-to-one chats.");
   expect(container.textContent).toContain("what is saved can be recalled in the others");
 });
 

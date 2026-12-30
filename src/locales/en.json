@@ -14583,7 +14583,7 @@
   "settings.externalMemory.hindsight.sharedHint": "Off: each bot has its own Hindsight bank.",
   "settings.externalMemory.hindsight.sharedOn": "On: every bot reads and writes the same bank. Memories saved in each bot's own bank stay in your Hindsight account but aren't used until you switch this off.",
   "settings.externalMemory.hindsight.allChats": "Save from all one-to-one chats",
-  "settings.externalMemory.hindsight.allChatsHint": "Off: only each bot's main conversation is saved automatically. On: every one-to-one chat is saved too, and what is saved can be recalled in the others.",
+  "settings.externalMemory.hindsight.allChatsHint": "For one-to-one chats. Off: only each bot's main conversation is saved automatically. On: every one-to-one chat is saved too, and what is saved can be recalled in the others.",
   "skillBurger.pill.cooking": "Cooking… {count}",
   "skillBurger.pill.add": "Save as skill",
   "skillBurger.pill.running": "Running… {count}",

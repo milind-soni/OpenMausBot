@@ -15229,5 +15229,5 @@
   "call.turns.repeatBusy": "O bot estava ocupado. Suas palavras não foram enviadas. Repita, por favor.",
   "voice.microphone.lost": "O microfone escolhido foi desconectado, então a chamada não está ouvindo você. Conecte-o de novo ou escolha outro microfone em Configurações e comece a chamada de novo.",
   "settings.externalMemory.hindsight.allChats": "Salvar de todas as conversas individuais",
-  "settings.externalMemory.hindsight.allChatsHint": "Desativado: só a conversa principal de cada bot é salva automaticamente. Ativado: cada conversa individual também é salva, e o que foi salvo pode ser lembrado nas outras."
+  "settings.externalMemory.hindsight.allChatsHint": "Para conversas individuais. Desativado: só a conversa principal de cada bot é salva automaticamente. Ativado: cada conversa individual também é salva, e o que foi salvo pode ser lembrado nas outras."
 }

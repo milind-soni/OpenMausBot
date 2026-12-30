@@ -14320,5 +14320,5 @@
   "hindsightOffer.setUp": "設定する",
   "voice.microphone.lost": "選択したマイクの接続が切れたため、通話にあなたの声が届きません。もう一度接続するか、設定で別のマイクを選んでから、通話を始め直してください。",
   "settings.externalMemory.hindsight.allChats": "すべての 1 対 1 チャットから保存",
-  "settings.externalMemory.hindsight.allChatsHint": "オフ: 各ボットのメインの会話だけが自動的に保存されます。オン: すべての 1 対 1 チャットも保存され、保存された内容は他のチャットでも思い出せます。"
+  "settings.externalMemory.hindsight.allChatsHint": "1 対 1 チャット向けです。オフ: 各ボットのメインの会話だけが自動的に保存されます。オン: すべての 1 対 1 チャットも保存され、保存された内容は他のチャットでも思い出せます。"
 }
