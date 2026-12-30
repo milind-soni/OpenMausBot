@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withoutAttachmentContents } from "../attachment-contents.ts";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import type { TextHistoryTrim } from "./chat-size-limit.ts";
@@ -88,7 +89,7 @@ export function createChatReplay() {
       const trim = found.matched.at(-1)?.trim;
       const record = (request: Pick<DeliveredUserMessage, "text" | "sent" | "volatile">): DeliveredUserMessage => {
         for (const earlier of found.matched) delete earlier.trim;
-        const kept = { ...request, after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
+        const kept = { ...request, text: withoutAttachmentContents(request.text), after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
         keepRecent(delivered, conversation, [...found.matched, kept]);
         return kept;
       };
