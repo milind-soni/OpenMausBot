@@ -285,7 +285,7 @@ test("the project the card said goes along does so after a restart too; one it s
   w.open();
   await w.asks.kick();
   await w.settle();
-  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work", said: GOES.said }]);
   const silent = world();
   silent.code = GOES;
   await silent.asks.accept({ ...CARD, code: null }, SERVER);
@@ -315,7 +315,7 @@ test("what the card did not say of the project goes nowhere before it did: anoth
     assert.deepEqual([w.begun, state(w, "computer"), w.cards.computer.error, parseMoveAsks(w.journal)], [0, "asking", fresh, []]);
     // Shown and agreed to: it goes, and so does less than what was said.
     await w.asks.accept({ ...CARD, code: now.said }, SERVER);
-    assert.deepEqual([w.begun, w.took], [1, { folder: now.folder }]);
+    assert.deepEqual([w.begun, w.took], [1, { folder: now.folder, said: now.said }]);
   }
   const w = world();
   w.code = GOES;
@@ -334,6 +334,22 @@ test("a card that asked again has a new name, and a copy of the chat that went a
   assert.deepEqual([state(w, "computer"), w.cards.computer.wentOn, state(w, SERVER), w.went, parseMoveAsks(w.journal)], ["moved", true, "moved", 1, []]);
 });
 
+test("a line longer than a card keeps is agreed to as the card shows it, on the page and on a phone", async () => {
+  const long = `The code in ~/${"x".repeat(600)} goes along.`, LONG = { ...GOES, lines: [long], said: [long] };
+  const w = world();
+  w.code = LONG;
+  await w.asks.accept({ ...CARD, code: LONG.said }, SERVER);
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work", said: [long] }]);
+  const phone = world();
+  phone.code = LONG;
+  await phone.asks.kick();
+  assert.deepEqual(phone.cards.computer.code, { goes: true, lines: [long.slice(0, 500)] }, "a card takes no longer one");
+  Object.assign(phone.cards.computer, { state: "waiting", by: "env-computer", phone: true });
+  await phone.asks.kick();
+  await phone.settle();
+  assert.equal(phone.begun, 1);
+});
+
 test("a phone learns what of the project goes along with the place, and its yes takes just that", async () => {
   const w = world();
   w.code = GOES;
@@ -344,7 +360,7 @@ test("a phone learns what of the project goes along with the place, and its yes 
   Object.assign(w.cards.computer, { state: "waiting", by: "env-computer", phone: true });
   await w.asks.kick();
   await w.settle();
-  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work" }]);
+  assert.deepEqual([w.begun, w.took], [1, { folder: "~/work", said: GOES.said }]);
   // Its yes is to what the card said then, held against what is read as the move starts.
   const late = world({ ask: { state: "waiting", note: "Go on.", place: CLOUD, by: "env-computer", phone: true, code: { goes: true, lines: GOES.said } } });
   late.code = WARNED;

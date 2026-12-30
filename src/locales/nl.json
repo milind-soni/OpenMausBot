@@ -12054,6 +12054,7 @@
   "native.placeMove.relay.unchecked": "Volgens {place} staat {bot} op {other}, maar dat kan nu niet worden gecontroleerd. Er is niets verplaatst; probeer het opnieuw zodra {other} bereikbaar is.",
   "native.moveCode.goes": "De code in {folder} gaat mee, met de wijzigingen die nog niet zijn gecommit. Bestanden die Git negeert en .env-bestanden blijven achter.",
   "native.moveCode.refused": "{bot} is niet verplaatst, omdat de code niet meer mee kan. {reason} Start de verplaatsing opnieuw om {bot} zonder code te verplaatsen.",
+  "native.moveCode.changed": "{bot} is niet verplaatst, omdat is veranderd wat er meegaat. {reason} Start de verplaatsing opnieuw om {bot} hiermee te verplaatsen.",
   "native.moveCode.stays.none": "{folder} blijft waar het is: het is geen Git-project met een commit.",
   "native.moveCode.stays.home": "{folder} blijft waar het is: een thuismap gaat niet mee.",
   "native.moveCode.stays.shared": "{folder} blijft waar het is: {other} werkt er ook in.",

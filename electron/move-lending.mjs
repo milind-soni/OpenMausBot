@@ -40,3 +40,6 @@ export function shownFolder(folder, home, platform = process.platform) {
   if (typeof folder !== "string" || !folder || platform === "win32" || !home) return folder;
   return insideFolder(folder, home, platform) ? `~${folder.slice(home.replace(/\/+$/u, "").length)}` : folder;
 }
+
+/** A folder on another place, as the page calls it: by its own name, as the path there says nothing here. */
+export const folderName = (folder) => (typeof folder === "string" ? folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? null : null);

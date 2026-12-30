@@ -41,7 +41,7 @@ import { homedir } from "node:os";
 
 import { createCloudSend } from "./cloud-send.mjs";
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
-import { shownFolder } from "./move-lending.mjs";
+import { folderName, shownFolder } from "./move-lending.mjs";
 import { createTeamMove, ownHold, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -105,6 +105,7 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   liveThere: "native.placeMove.relay.liveThere",
   unchecked: "native.placeMove.relay.unchecked",
   code: "native.moveCode.refused",
+  codeChanged: "native.moveCode.changed",
 });
 
 /** A place's own word that it moves one bot. A computer has to say 2: before that, another computer's hold on its bots
@@ -337,9 +338,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!asked.ok || typeof asked.body?.scope !== "string") throw noAnswer(fromKey, asked.status);
       return (token = asked.body.scope);
     };
-    const code = typeof move.project?.id === "string" ? createCodeCarrier({ botId, id: move.project.id, source: here.get, target: there.get, sleep: gate.sleep, log,
+    const code = typeof move.project?.id === "string" ? createCodeCarrier({ botId, id: move.project.id, source: here.get, target: there.get, sleep: gate.sleep, log, t, called: (folder) => (fromKey === COMPUTER ? shownFolder(folder, homedir()) : folderName(folder)),
       kept: { read: () => moveOf(botId)?.project, write: (change) => { note(botId, (now) => ({ ...now, project: { ...now.project, ...change } })); } },
-      refuse: (look) => refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) }) }) : null;
+      refuse: (look) => (look.now ? refuse("codeChanged", { bot: move.bot.name, reason: look.now.join(" ") }) : refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) })) }) : null;
     const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
       local: botOnlyRead(source),
@@ -750,7 +751,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
    * app remembers, so that the person can close the line and move the bot without it. */
   const unmoved = new Map();
   /** Another try is asked for: what failed before does not count. */
-  const forget = (only) => { for (const move of moves()) if ((only === null || move.bot.id === only) && move.stopped && record(move.project)) note(move.bot.id, { project: { id: move.project.id, folder: move.project.folder } }); };
+  const forget = (only) => { for (const move of moves()) if ((only === null || move.bot.id === only) && move.stopped && record(move.project)) note(move.bot.id, { project: { id: move.project.id, folder: move.project.folder, ...(move.project.agreed ? { agreed: move.project.agreed } : {}) } }); };
 
   const count = (value) => value.toLocaleString("en-US");
   const gb = (bytes) => (bytes >= GB ? `${Math.max(1, Math.round(bytes / GB * 10) / 10)} GB` : `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`);
@@ -811,7 +812,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     views: () => moves().filter((move) => !move.told && record(move.to) && record(move.from)).map(shown),
     /** Starts moving `bot` to the place with `key` from the place with the key `from` (this computer's, unless said); one
      * already on its way there goes on. Neither end may be this computer: then it carries the bot between the two.
-     * `code`: the person agreed that the project in `code.folder` (as they read it) goes along. */
+     * `code`: the person agreed that the project in `code.folder` (as they read it) goes along, by the lines in `code.said`. */
     start({ bot, key, from: fromKey = COMPUTER, code = null }) {
       const origin = resolve(fromKey), place = resolve(key);
       if (!ID.test(String(bot?.id ?? "")) || typeof bot.name !== "string") throw refuse("gone", { bot: "", place: place?.name ?? "" });
@@ -830,7 +831,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const kept = parseTeamMoves(journal.read());
       journal.write({ v: 1, moves: [...kept.moves.filter((move) => move.bot.id !== bot.id && !(move.phase === "done" && move.told)),
         { bot: { id: bot.id, name: bot.name }, team: { id: place.id, name: place.name }, to: { key, environmentId: place.environmentId },
-          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, ...(typeof code?.folder === "string" ? { project: { id: randomUUID(), folder: code.folder.slice(0, 300) } } : {}), phase: "copy", startedAt: now() }] });
+          from: { id: origin.id, name: origin.name, ...(fromKey === COMPUTER ? {} : { key: fromKey, environmentId: origin.environmentId }) }, ...(typeof code?.folder === "string" ? { project: { id: randomUUID(), folder: code.folder.slice(0, 300), ...(Array.isArray(code.said) ? { agreed: code.said } : {}) } } : {}), phase: "copy", startedAt: now() }] });
       onChange();
       return engine.kick();
     },
