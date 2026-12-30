@@ -30,9 +30,6 @@ export function lookForGrokBot(): Promise<GrokLook> {
 /** A published Grok Bot template that already has this connector. Empty while none is published. */
 export const MAUSBOT_GROK_TEMPLATE_URL = "";
 
-/** Sent to any Grok Bot after the MausBot connector is added. */
-export const GROK_MOVE_CONNECTOR_PROMPT = "Use the MausBot connector to move all my bots to MausBot, with their pages and files.";
-
 /** A task Grok Bot handed off through the link, as the app shows it. */
 export interface GrokHandoff {
   title: string;

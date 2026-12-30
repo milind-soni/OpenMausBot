@@ -7,8 +7,7 @@ const f = vi.hoisted(() => ({ state: {} as Record<string, unknown>, dispatch: vi
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch }), api: f.api }));
 vi.mock("@/lib/analytics", () => ({ track: f.track }));
 
-import { setLocale } from "@/lib/i18n";
-import { GROK_MOVE_CONNECTOR_PROMPT } from "@/lib/grok-move";
+import { setLocale, t } from "@/lib/i18n";
 import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { GROK_BOT_MARK_PATH } from "./GrokBotMark";
@@ -295,7 +294,7 @@ describe("Move from Grok Bot", () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Link for Grok Bot"]')!.value).toBe(link);
     expect(shown()).toContain("open Connect apps, choose Add a custom connector at the bottom, name it MausBot, paste this as the Server URL, then choose Add plugin");
     expect(shown()).toContain("Then send this to any of your Grok Bots:");
-    expect(shown()).toContain(GROK_MOVE_CONNECTOR_PROMPT);
+    expect(shown()).toContain(t("grokMove.connect.askPrompt"));
     expect(button("Add the MausBot bot in Grok Bot")).toBeUndefined();
     expect(host.querySelector("[data-grok-move-template]")).toBeNull();
     expect(openExternal).not.toHaveBeenCalled();
@@ -550,10 +549,10 @@ describe("Move from Grok Bot", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     try {
       await open();
-      expect(shown()).toContain(GROK_MOVE_CONNECTOR_PROMPT);
+      expect(shown()).toContain(t("grokMove.connect.askPrompt"));
       await act(async () => button("Copy the request")!.click());
       await tick();
-      expect(writeText).toHaveBeenLastCalledWith(GROK_MOVE_CONNECTOR_PROMPT);
+      expect(writeText).toHaveBeenLastCalledWith(t("grokMove.connect.askPrompt"));
       expect(host.querySelector("[data-grok-move-copy-ask]")!.textContent).toBe("Copied");
     } finally {
       if (before) Object.defineProperty(navigator, "clipboard", before);

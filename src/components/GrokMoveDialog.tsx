@@ -5,7 +5,7 @@ import { track } from "@/lib/analytics";
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
-import { foundExports, GROK_MOVE_CONNECTOR_PROMPT, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokAsset, type GrokBrought, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport, type GrokWaiting } from "@/lib/grok-move";
+import { foundExports, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokAsset, type GrokBrought, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport, type GrokWaiting } from "@/lib/grok-move";
 import { t } from "@/lib/i18n";
 import { localSetupImport } from "@/lib/setup-import";
 import { api } from "@/state/store";
@@ -78,7 +78,8 @@ const POLL_MS = 3_000;
 function ConnectGrokBot({ url, reach, names, error, busy, onConnect, onUse }: {
   url: string | undefined; reach: GrokConnector["reach"]; names: readonly string[]; error: boolean; busy: boolean; onConnect: () => void; onUse: () => void;
 }) {
-  const { state: copied, copy } = useCopyFeedback(GROK_MOVE_CONNECTOR_PROMPT);
+  const ask = t("grokMove.connect.askPrompt");
+  const { state: copied, copy } = useCopyFeedback(ask);
   const arrived = names.length > 0 && (
     <div data-grok-move-arrived role="status" className="mt-1 flex w-full items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2">
       <span className="min-w-0 break-words text-[13px] text-ink">{t("grokMove.connect.arrived", { names: names.join(", ") })}</span>
@@ -94,7 +95,7 @@ function ConnectGrokBot({ url, reach, names, error, busy, onConnect, onUse }: {
           <GrokLink url={url} />
           {reach !== "connected" && <p role="status" data-grok-move-reach={reach} className={LINE}>{t(grokReachLine(reach))}</p>}
           <p className={LINE}>{t("grokMove.connect.ask")}</p>
-          <p data-grok-move-ask className={LINE}>{GROK_MOVE_CONNECTOR_PROMPT}</p>
+          <p data-grok-move-ask className={LINE}>{ask}</p>
           <button type="button" data-grok-move-copy-ask onClick={copy} className={cn(SECONDARY, "mt-1 inline-flex items-center gap-2")}>
             {copied === "copied" ? <Check size={15} /> : <Copy size={15} />}
             {copied === "copied" ? t("grokMove.copied") : copied === "failed" ? t("grokMove.copyFailed") : t("grokMove.connect.copyAsk")}
