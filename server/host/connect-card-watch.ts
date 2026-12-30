@@ -33,12 +33,13 @@ interface Watch {
 
 const waits = (card: ConnectorCardData | undefined, watch: Watch): card is ConnectorCardData =>
   card?.status === "authorizing" && card.slug === watch.slug && card.alias === watch.alias
-  && !card.dismissed && !card.superseded && !card.stopped && !card.resumed;
+  && !card.dismissed && !card.superseded && !card.resumed;
 
 const dueAt = (watch: Watch): number =>
   watch.askedAt + (watch.askedAt - watch.pressedAt < EAGER_FOR_MS ? QUIET_MS : LATER_QUIET_MS);
 
-/** Asks whether a pressed Connect card's sign-in finished while no screen asks. */
+/** Asks whether a pressed Connect card's sign-in finished while no screen asks. A stopped card is followed too: its
+ * connection is kept, and nothing is parked on it to carry on. */
 export function createConnectCardWatch<Status>(deps: ConnectCardWatchDeps<Status>) {
   const watches = new Map<string, Watch>();
   let timer: ReturnType<typeof setTimeout> | undefined;

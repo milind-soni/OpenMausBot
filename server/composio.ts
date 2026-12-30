@@ -44,7 +44,7 @@ export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type B
 export type { ConnectorToolListing } from "./connector-tools-cache.ts";
 export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, projectApiKey, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
-import { connectionStarted, forgetInventory, inventoryDiffers, ownerChanges, ownerMayDiffer, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
+import { connectionStarted, forgetInventory, inventoryDiffers, ownerChanges, ownerMayDiffer, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt, ownerChanges } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
 
 function toolkitBase() {

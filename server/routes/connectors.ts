@@ -18,7 +18,7 @@ type ConnectionStatusMap = Awaited<ReturnType<typeof Composio.connectionStatus>>
 
 export interface ConnectorRouteDeps {
   cfg(): AppConfig;
-  composio: Pick<typeof Composio, "connectorAvailability" | "listConnectorTools" | "connectionStatus" | "CURATED_SLUGS" | "authorizeService" | "removeAccount" | "removeService" | "normalizeAccountAlias" | "connectionsOwner">;
+  composio: Pick<typeof Composio, "connectorAvailability" | "listConnectorTools" | "connectionStatus" | "CURATED_SLUGS" | "authorizeService" | "removeAccount" | "removeService" | "normalizeAccountAlias" | "connectionsOwner" | "ownerChanges">;
   nativeTools(): Record<string, unknown>;
   connectCardSettle: {
     services(status: ConnectionStatusMap): void;
@@ -201,10 +201,12 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       const alias = composio.normalizeAccountAlias(typeof body.alias === "string" ? body.alias : undefined) ?? connector.alias;
       const authorizing: ConnectorCardData = { ...connector, alias, status: "authorizing", error: undefined, dismissed: false };
       deps.patchMessage(threadId, message.id, { connector: authorizing });
-      const owner = composio.connectionsOwner(cfg);
+      const ownerChanges = composio.ownerChanges();
       try {
         const started = await composio.authorizeService(cfg, connector.slug, alias);
-        watch.pressed(at, authorizing, () => composio.connectionsOwner(deps.cfg()) === owner && pressStands(deps, auth, at, connector.slug));
+        // Read only now: starting a sign-in can give a project key its first Composio user.
+        const owner = composio.connectionsOwner(cfg);
+        watch.pressed(at, authorizing, () => composio.ownerChanges() === ownerChanges && composio.connectionsOwner(deps.cfg()) === owner && pressStands(deps, auth, at, connector.slug));
         deps.routineHoldsConnections("added");
         deps.connectionHealth.added("app", connector.slug, auth.kind === "session" ? auth.session.email ?? null : null);
         return json(res, 200, started);

@@ -13,7 +13,7 @@ function setup(own: { status: number; body: unknown } | null = null) {
   const record = vi.fn(), known = new Set<string>();
   const route = createConnectorRoutes({
     cfg: () => ({}), appRefusal: () => null, routineHoldsConnections: () => {}, record,
-    composio: { connectionsOwner: () => "ada", authorizeService: async () => ({ url: "https://sign-in.example" }), removeService: async () => ({ removed: 1 }) },
+    composio: { connectionsOwner: () => "ada", ownerChanges: () => 0, authorizeService: async () => ({ url: "https://sign-in.example" }), removeService: async () => ({ removed: 1 }) },
     settingsApps: { authorize: async () => own, remove: async () => own },
     connectionHealth: { added: (_kind: "app", slug: string) => !known.has(slug) && Boolean(known.add(slug)), removed: (_kind: "app", slug: string) => { known.delete(slug); } },
   } as unknown as ConnectorRouteDeps);
@@ -54,7 +54,7 @@ function cardSetup(connector: Partial<ConnectorCardData> = {}) {
   const settled = vi.fn();
   const route = createConnectorRoutes({
     cfg: () => ({}), appRefusal: () => null,
-    composio: { connectionStatus: composioAnswer, authorizeService: composioAnswer, normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => "ada" },
+    composio: { connectionStatus: composioAnswer, authorizeService: composioAnswer, normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => "ada", ownerChanges: () => 0 },
     mayCarryOn: () => false,
     connectorMessage: () => card && { id: "card-1", kind: "connector", connector: card } as WireMessage,
     patchMessage, connectCardSettle: { card: settled },
@@ -158,13 +158,14 @@ describe("a sign-in finished with nobody looking at its card", () => {
 
   function pressed(connector: Partial<ConnectorCardData> = {}) {
     const cards = new Map<string, ConnectorCardData>([["card-1", { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "request-1", ...connector }]]);
-    const world = { account: { status: "INITIATED" } as Account, owner: "ada", session: true, scopes: ["admin"], sees: true, level: "chat", hidden: false, refused: null as string | null, ready: true, down: false };
+    const world = { account: { status: "INITIATED" } as Account, owner: "ada", ownerChanges: 0, duringSignIn: () => {}, session: true, scopes: ["admin"], sees: true, level: "chat", hidden: false, refused: null as string | null, ready: true, down: false };
     const carriedOn = vi.fn(), settled = vi.fn(), reads = vi.fn();
     let held: Promise<void> | null = null;
     const route = createConnectorRoutes({
       cfg: () => ({}), appRefusal: () => world.refused, routineHoldsConnections: () => {}, connectionHealth: { added: () => false },
       composio: {
-        authorizeService: async () => ({ url: "https://sign-in.example" }), normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => world.owner,
+        authorizeService: async () => { world.duringSignIn(); return { url: "https://sign-in.example" }; },
+        normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => world.owner, ownerChanges: () => world.ownerChanges,
         connectionStatus: async (_cfg: unknown, slugs: string[]) => {
           reads(slugs);
           await held;
@@ -180,7 +181,7 @@ describe("a sign-in finished with nobody looking at its card", () => {
       patchMessage: (_thread: string, id: string, patch: Partial<WireMessage>) => { cards.set(id, patch.connector!); },
       connectCardSettle: { card: settled },
       maybeResumeConnectors: (_thread: string, key: string) => {
-        for (const [id, card] of cards) if (card.resumeKey === key && card.status === "connected" && !card.resumed) { cards.set(id, { ...card, resumed: true }); carriedOn(key); }
+        for (const [id, card] of cards) if (card.resumeKey === key && card.status === "connected" && !card.resumed && !card.stopped) { cards.set(id, { ...card, resumed: true }); carriedOn(key); }
         return true;
       },
     } as unknown as ConnectorRouteDeps);
@@ -268,7 +269,6 @@ describe("a sign-in finished with nobody looking at its card", () => {
   const ends: Array<[string, (h: ReturnType<typeof pressed>) => void]> = [
     ["the card was dismissed", (h) => h.change({ dismissed: true })],
     ["a newer card replaced it", (h) => h.change({ superseded: true })],
-    ["Stop was pressed", (h) => h.change({ stopped: true })],
     ["it is for another account now", (h) => h.change({ alias: "work" })],
     ["the chat or bot is gone", (h) => { h.cards.clear(); }],
     ["the apps are another person's", (h) => { h.world.owner = "grace"; }],
@@ -302,6 +302,28 @@ describe("a sign-in finished with nobody looking at its card", () => {
     expect(h.carriedOn).not.toHaveBeenCalled();
     expect(h.settled).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the connection of a stopped card, as an open card does, and carries nothing on", async () => {
+    const h = pressed();
+    await h.connect();
+    h.change({ stopped: true });
+    h.world.account = { status: "ACTIVE" };
+    await vi.advanceTimersByTimeAsync(15 * MINUTE);
+    expect(h.cards.get("card-1")).toMatchObject({ status: "connected", stopped: true });
+    expect(h.reads).toHaveBeenCalledOnce();
+    expect(h.carriedOn).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("carries on when starting the sign-in gave the key its first Composio user, not when it moved to another", async () => {
+    const first = pressed(), moved = pressed();
+    first.world.duringSignIn = () => { first.world.owner = "ada, named"; };
+    moved.world.duringSignIn = () => { moved.world.owner = "grace"; moved.world.ownerChanges += 1; };
+    for (const h of [first, moved]) { h.world.account = { status: "ACTIVE" }; await h.connect(); }
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(first.carriedOn).toHaveBeenCalledOnce();
+    expect(moved.carriedOn).not.toHaveBeenCalled();
   });
 
   it("does not take another account of the same app for the one asked for", async () => {
