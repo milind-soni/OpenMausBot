@@ -131,6 +131,40 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
+  run("returns late dialog fields in the first view and leaves an identical background field alone", async () => {
+    let snapshots = 0;
+    let insert = false;
+    const dialog = '<section role="dialog"><input aria-label="Find"></section>';
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      const reply = await relayCommand(spec, session, command, ms);
+      if (command.action === "snapshot" && ++snapshots === 1 && insert) {
+        const script = `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(dialog)})`;
+        expect((await relayCommand(spec, session, { action: "evaluate", script }, ms)).success).toBe(true);
+      }
+      return reply;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/warm-input", "<title>Ready</title>") });
+      for (const late of [true, false]) {
+        insert = late;
+        snapshots = 0;
+        const path = late ? "/late-input" : "/existing-input";
+        const url = host.fx.page(path, '<title>Search</title><input aria-label="Find" value="Keep">' + (late ? "" : dialog));
+        const tree = textOf(await host.call("agent_browser_open", { url }));
+        const refs = Array.from(tree.matchAll(/textbox "Find".*?ref=(e\d+)/gu), m => m[1]);
+        expect(refs, tree).toHaveLength(2);
+        expect(snapshots).toBe(late ? 2 : 1);
+        expect(host.fx.requests.filter(request => request.endsWith(path))).toHaveLength(1);
+        const fill = await host.call("agent_browser_fill", { selector: "@" + refs[1], text: "Invoices" });
+        expect(fill.isError, textOf(fill)).not.toBe(true);
+        const values = await host.call("agent_browser_eval", { script: 'Array.from(document.querySelectorAll("input"), field => field.value)' });
+        expect(JSON.parse(textOf(values))).toEqual(["Keep", "Invoices"]);
+      }
+    } finally {
+      await host.close();
+    }
+  }, 30_000);
+
   run("refreshes late dialog controls once in the isolated page, even when a label repeats", async () => {
     let inject = "";
     let snapshots = 0;

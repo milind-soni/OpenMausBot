@@ -2,7 +2,7 @@ import { TransportError } from "../browser-lost-call.ts";
 import { daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET } from "../browser-tool-shape.ts";
 import type { RelayCommand } from "../browser-runtime.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_LABEL, ACTION_ROLE, ACTION_SELECTOR } from "./cdp/controls.ts";
+import { ACTION_LABEL, ACTION_ROLE, ACTION_SELECTOR, FIELD_LABEL, FIELD_ROLES } from "./cdp/controls.ts";
 
 type PageCommand = { action: "navigate"; url: string } | { action: "snapshot"; compact: boolean; interactive: true };
 
@@ -47,6 +47,12 @@ interface DialogInventory {
   overflow?: boolean;
 }
 
+const dialogFields = [...FIELD_ROLES, "listbox"];
+const dialogSelector = [
+  ACTION_SELECTOR, "input", "select", "textarea",
+  ...dialogFields.map(role => `[role~="${role}" i]`),
+].join(",");
+
 const OPENING_CONTROLS = `(() => {
   const dialog = 'dialog[open],[role="dialog" i],[role="alertdialog" i],[aria-modal="true" i]';
   const hidden = '[inert],[aria-hidden="true" i]';
@@ -58,10 +64,24 @@ const OPENING_CONTROLS = `(() => {
     }
   };
   visit(document, false);
-  const actions = '${ACTION_SELECTOR}';
+  const actions = '${dialogSelector}';
   const visible = node => node.checkVisibility({ visibilityProperty: true }) && !node.closest(hidden);
   const label = ${ACTION_LABEL};
-  const roleOf = ${ACTION_ROLE};
+  const fieldLabel = ${FIELD_LABEL};
+  const fields = new Set(${JSON.stringify(dialogFields)});
+  const nameOf = (node, role) => fields.has(role) ? fieldLabel(node) : label(node).name;
+  const actionRole = ${ACTION_ROLE};
+  const roleOf = node => {
+    const role = actionRole(node);
+    if (role) return role;
+    if (node.localName === "select") return node.multiple || node.size > 1 ? "listbox" : "combobox";
+    if (node.localName === "textarea") return "textbox";
+    if (node.localName !== "input") return;
+    if (node.list) return "combobox";
+    if (node.type === "number") return "spinbutton";
+    if (node.type === "search") return "searchbox";
+    if (["text", "email", "tel", "url", "password"].includes(node.type)) return "textbox";
+  };
   const insideDialog = new Set();
   const roles = new Set();
   const seen = new Map();
@@ -71,7 +91,8 @@ const OPENING_CONTROLS = `(() => {
     for (const node of root.querySelectorAll(inside ? actions : ":is(" + dialog + ") :is(" + actions + ")")) {
       if (!visible(node)) continue;
       const role = roleOf(node);
-      const { name } = label(node);
+      if (!role) continue;
+      const name = nameOf(node, role);
       const key = JSON.stringify([role, name]);
       insideDialog.add(node);
       roles.add(role);
@@ -91,7 +112,7 @@ const OPENING_CONTROLS = `(() => {
       if (insideDialog.has(node)) continue;
       const role = roleOf(node);
       if (!roles.has(role) || !visible(node)) continue;
-      const item = seen.get(JSON.stringify([role, label(node).name]));
+      const item = seen.get(JSON.stringify([role, nameOf(node, role)]));
       if (item) item.count++;
     }
   }

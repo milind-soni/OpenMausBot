@@ -76,10 +76,14 @@ export const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbut
 
 export const FIELD_SELECTOR = 'input:not([type=hidden],[type=radio],[type=checkbox],[type=button],[type=image],[type=submit],[type=reset],[type=file],[type=color],[type=range]),textarea,[contenteditable]:not([contenteditable=false i])';
 
-const FIELD_DETAILS = `(element, record, hint) => {
+export const FIELD_LABEL = `(element, hint) => {
   const text = (${LABELLED_BY})(element) || element.getAttribute("aria-label") ||
     Array.from(element.labels || [], label => label.innerText).join(" ") || element.title || element.placeholder || hint || "";
-  const name = text.replace(/\\s+/g, " ").trim().slice(0, 512);
+  return text.replace(/\\s+/g, " ").trim().slice(0, 512);
+}`;
+
+const FIELD_DETAILS = `(element, record, hint) => {
+  const name = (${FIELD_LABEL})(element, hint);
   const form = element.form;
   return JSON.stringify([element.localName, element.type, element.name, element.getAttribute("role"), name,
     record, form && (${FORM_TARGET})(element, form, location.href.split("#", 1)[0])]);
