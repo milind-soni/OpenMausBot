@@ -264,8 +264,8 @@ function escapeLinkUrl(url: string): string {
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
-function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string, Row>): string {
-  if (!Array.isArray(rawRanges) || !rawRanges.length || !entities.size) return text;
+function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string, Row>, remainingUnits: number): string {
+  if (!Array.isArray(rawRanges) || !rawRanges.length || !entities.size) return text.trim();
   const ranges: Array<{ offset: number; end: number; url: string }> = [];
   for (const range of rawRanges) {
     if (!isRow(range)) continue;
@@ -283,7 +283,7 @@ function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string
     if (end < text.length && isLowSurrogate(text.charCodeAt(end)) && isHighSurrogate(text.charCodeAt(end - 1))) continue;
     ranges.push({ offset, end, url });
   }
-  if (!ranges.length) return text;
+  if (!ranges.length) return text.trim();
   ranges.sort((a, b) => a.offset - b.offset || b.end - a.end);
   const kept: typeof ranges = [];
   let cursor = 0;
@@ -292,17 +292,64 @@ function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string
     kept.push(range);
     cursor = range.end;
   }
-  let out = text;
-  for (let i = kept.length - 1; i >= 0; i--) {
-    const { offset, end, url } = kept[i]!;
-    const span = out.slice(offset, end);
+
+  const budget = Math.max(0, remainingUnits);
+  const parts: string[] = [];
+  let seenNonSpace = false;
+  let emitted = 0;
+  let truncated = false;
+  const appendChunk = (chunk: string) => {
+    if (!chunk) return;
+    if (emitted > budget) {
+      truncated = true;
+      return;
+    }
+    let slice = chunk;
+    if (!seenNonSpace) {
+      const firstNonSpace = slice.search(/\S/);
+      if (firstNonSpace === -1) return;
+      seenNonSpace = true;
+      if (firstNonSpace > 0) slice = slice.slice(firstNonSpace);
+    }
+    const room = budget - emitted + 1;
+    if (slice.length > room) {
+      const cut = room > 0 && isHighSurrogate(slice.charCodeAt(room - 1)) ? room + 1 : room;
+      parts.push(slice.slice(0, cut));
+      emitted += cut;
+      truncated = true;
+    } else {
+      parts.push(slice);
+      emitted += slice.length;
+    }
+  };
+
+  let pos = 0;
+  for (const { offset, end, url } of kept) {
+    if (emitted > budget) {
+      truncated = true;
+      break;
+    }
+    if (offset > pos) appendChunk(text.slice(pos, offset));
+    if (emitted > budget) {
+      truncated = true;
+      break;
+    }
+    const span = text.slice(offset, end);
     const lead = span.match(/^\s*/)?.[0] ?? "";
     const trail = span.match(/\s*$/)?.[0] ?? "";
     const inner = span.slice(lead.length, span.length - trail.length);
-    if (!inner || inner === url) continue;
-    out = `${out.slice(0, offset)}${lead}[${escapeLinkLabel(inner)}](${escapeLinkUrl(url)})${trail}${out.slice(end)}`;
+    if (!inner || inner === url) {
+      appendChunk(span);
+    } else {
+      appendChunk(lead);
+      appendChunk(`[${escapeLinkLabel(inner)}](${escapeLinkUrl(url)})`);
+      appendChunk(trail);
+    }
+    pos = end;
   }
-  return out;
+  if (pos < text.length) appendChunk(text.slice(pos));
+  const joined = parts.join("");
+  return truncated ? joined : joined.trimEnd();
 }
 
 function entityMarkdown(entity: Row): string | undefined {
@@ -336,6 +383,8 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
   let prevKind: "ul" | "ol" | "block" | null = null;
   let codeLines: string[] = [];
   let codeChars = 0;
+  let codeHasNonSpace = false;
+  let codeTruncated = false;
   let orderedIndex = 0;
 
   const push = (kind: "ul" | "ol" | "block", chunk: string) => {
@@ -354,10 +403,15 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
 
   const flushCode = () => {
     if (!codeLines.length) return;
-    const code = codeLines.join("\n").trimEnd();
+    const raw = codeLines.join("\n");
+    const hasContent = codeHasNonSpace;
+    const wasTruncated = codeTruncated;
     codeLines = [];
     codeChars = 0;
-    if (!code) return;
+    codeHasNonSpace = false;
+    codeTruncated = false;
+    if (!hasContent) return;
+    const code = wasTruncated ? raw : raw.trimEnd();
     const fence = codeFenceFor(code);
     push("block", `${fence}\n${code}\n${fence}`);
   };
@@ -369,10 +423,21 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
     const text = typeof rawBlock.text === "string" ? rawBlock.text : "";
     if (type === "code-block") {
       orderedIndex = 0;
+      if (!codeHasNonSpace && /\S/.test(text)) codeHasNonSpace = true;
       if (codeChars <= maxUnits) {
         const line = text.replace(/\r\n/g, "\n");
-        codeLines.push(line);
-        codeChars += line.length + 1;
+        const room = maxUnits - codeChars + 1;
+        if (line.length > room) {
+          const cut = room > 0 && isHighSurrogate(line.charCodeAt(room - 1)) ? room + 1 : room;
+          codeLines.push(line.slice(0, cut));
+          codeChars += cut + 1;
+          codeTruncated = true;
+        } else {
+          codeLines.push(line);
+          codeChars += line.length + 1;
+        }
+      } else {
+        codeTruncated = true;
       }
       continue;
     }
@@ -404,8 +469,7 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
       continue;
     }
 
-    const linked = applyInlineLinks(text, rawBlock.entityRanges, entities);
-    const trimmed = linked.trim();
+    const trimmed = applyInlineLinks(text, rawBlock.entityRanges, entities, Math.max(0, maxUnits - out.length + 2));
     if (!trimmed) continue;
     if (type === "header-one") push("block", `# ${trimmed}`);
     else if (type === "header-two") push("block", `## ${trimmed}`);

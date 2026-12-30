@@ -362,6 +362,62 @@ describe("toPost", () => {
       },
     });
     expect(repeated?.articleMarkdown).toBe(`${"x".repeat(1_500)}…`);
+
+    // 5,000 one-character inline LINK ranges sharing a ~2,000-character URL must stay fast and bounded.
+    const longUrl = `https://example.com/${"p".repeat(1_980)}`;
+    const started = performance.now();
+    const linkHeavy = toPost({
+      id: "94",
+      authorUsername: "maus",
+      text: "https://t.co/article94",
+      article: {
+        title: "Link Heavy",
+        content_state: {
+          blocks: [{
+            type: "unstyled",
+            text: `   ${"a".repeat(5_000)}`,
+            entityRanges: Array.from({ length: 5_000 }, (_, i) => ({ key: 0, offset: i + 3, length: 1 })),
+          }],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: longUrl } } }],
+        },
+      },
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(linkHeavy?.articleMarkdown).toBe(`${`[a](${longUrl})`.slice(0, 1_500)}…`);
+
+    // A code-block run whose leading whitespace crosses the bound still emits a fenced prefix when later code is non-empty,
+    // while genuinely whitespace-only runs emit nothing.
+    const paddedCode = toPost({
+      id: "95",
+      authorUsername: "maus",
+      text: "https://t.co/article95",
+      article: {
+        title: "Padded Code",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: " ".repeat(3_003) },
+            { type: "code-block", text: "hello" },
+          ],
+        },
+      },
+    });
+    expect(paddedCode?.articleMarkdown).toBe(`\`\`\`\n${" ".repeat(1_496)}…`);
+
+    const blankCode = toPost({
+      id: "96",
+      authorUsername: "maus",
+      text: "https://t.co/article96",
+      article: {
+        title: "Blank Code",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: " ".repeat(3_003) },
+            { type: "code-block", text: "   " },
+          ],
+        },
+      },
+    });
+    expect(blankCode?.articleMarkdown).toBeUndefined();
   });
 });
 
