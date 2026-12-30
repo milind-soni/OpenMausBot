@@ -99,7 +99,9 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
   const moving = () => move()?.view() ?? null;
   /** The notice either page gets, with the one-time move's line when there is one. */
   const notice = (snapshot) => {
-    const line = moving(), team = pageOf() === "cloud" ? teamMove()?.view() ?? null : null, bots = pageOf() === "local" ? botMove()?.view() ?? null : null;
+    // Where a project lies on this computer is for its own page only.
+    const { code, ...rest } = moving() ?? {}, line = rest.phase ? { ...rest, ...(code && pageOf() === "local" ? { code } : {}) } : null;
+    const team = pageOf() === "cloud" ? teamMove()?.view() ?? null : null, bots = pageOf() === "local" ? botMove()?.view() ?? null : null;
     const copied = pageOf() === "local" ? copy()?.view() ?? null : null;
     return { ...sendNotice(snapshot), ...(line ? { move: line } : {}), ...(team ? { teamMove: team } : {}), ...(bots ? { botMove: bots } : {}), ...(copied ? { copy: copied } : {}) };
   };

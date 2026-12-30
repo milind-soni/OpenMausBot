@@ -3,10 +3,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { createCodeCarrier, lookAtCode, codeThere } from "../../electron/move-code.mjs";
+import { codeSaid, createCodeCarrier, lookAtCode, codeThere } from "../../electron/move-code.mjs";
 import { commit, digest, put, repository, run, state, temporary } from "../move-code/testing.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { BotRecord } from "../store.ts";
@@ -130,6 +130,18 @@ it("waits a while and then says it is working, and the same ask gets the one ans
   expect((await from.call("POST", `${ROUTE}/look`, ask)).body).toMatchObject({ goes: true, name: "app", branch: "main" });
 });
 
+it("a step that waits reads the older commits for a short time, a move and its pack for a longer one", async () => {
+  put(src, ".env", "KEY=1"); commit(src, "in"); rmSync(join(src, ".env")); commit(src, "out");
+  const there = await codeThere(BOT, await place("garage", "server", { ...coming }));
+  const said = async (name: string, historyMs: BotMoveCodeDeps["historyMs"]) => {
+    const from = await place(name, "computer", { cwd: src }, { historyMs });
+    const ask = async (what: string, more: object) => { const { history, unchecked } = (await from.call("POST", `${ROUTE}/${what}`, { v: 1, ask: `${what}-${Object.keys(more).length}`, there, ...more })).body; return history ?? (unchecked ? "unchecked" : "none"); };
+    return [await ask("look", {}), await ask("look", { moving: true }), await ask("pack", { id: "move-1" })];
+  };
+  expect(await said("short", { step: 0 })).toEqual(["unchecked", ".env", ".env"]);
+  expect(await said("long", { moving: 0 })).toEqual([".env", "unchecked", "unchecked"]);
+});
+
 it("a move that ended without a word leaves its files a day at most", async () => {
   const from = await place("laptop", "computer", { cwd: src }), to = await place("garage", "server", { ...coming });
   const code = carrier(from, to, "lost");
@@ -142,3 +154,30 @@ it("a move that ended without a word leaves its files a day at most", async () =
   expect(left.map((folder) => existsSync(folder))).toEqual([false, false]);
   expect(readFileSync(join(src, "a.txt"), "utf8")).toBe("one\n");
 });
+
+it("what a pack holds is held against the yes by the pack itself, whatever happened since the look, from a server that says so and from one before that", async () => {
+  const names = { folder: "app", from: null, place: "Garage" }, agreed = codeSaid({ goes: true }, names, src), to = await place("garage", "server", { ...coming });
+  const from = await place("laptop", "computer", { cwd: src });
+  for (const [n, old] of [false, true].entries()) for (const [change, now] of [[() => { put(src, `${n}.env`, "KEY=1"); commit(src, "in"); rmSync(join(src, `${n}.env`)); commit(src, "out"); }, /^Older commits in app contain /u],
+    [() => { from.bot.cwd = repository(join(root, `other-${n}`, "app")); }, /^The code in app goes along/u]] as const) {
+    const was = state(src).head;
+    let packed = false, sent = 0;
+    const source = { ...from, call: async (method: string, route: string, body?: unknown) => {
+      if (route.startsWith("/api/bots")) return { ok: true, status: 200, body: { bots: [from.bot] } };
+      if (route.endsWith("/pack") && !packed) { packed = true; change(); }
+      const said = await from.call(method, route, body);
+      if (old && route.endsWith("/pack") && said.body?.goes) { delete said.body.folder; delete said.body.history; }
+      return said;
+    } };
+    const target = { ...to, call: (method: string, route: string, body?: unknown) => { if (route.endsWith("/stage")) sent++; return to.call(method, route, body); }, upload: (route: string, bytes: Uint8Array) => { sent++; return to.upload(route, bytes); } };
+    const kept: Record<string, unknown> = { agreed };
+    const code = createCodeCarrier({ botId: BOT, id: `move-${n}`, source: async () => source, target: async () => target, sleep: async () => {}, called: (folder) => basename(folder),
+      refuse: (look) => new Error(look.now ? look.now.join(" ") : look.why), kept: { read: () => kept, write: (more) => Object.assign(kept, more) } });
+    await code.prepare();
+    await expect(code.carry()).rejects.toThrow(now);
+    expect([packed, sent]).toEqual([true, 0]);
+    await code.drop();
+    from.bot.cwd = src;
+    run(src, "reset", "-q", "--hard", was);
+  }
+}, 120_000);

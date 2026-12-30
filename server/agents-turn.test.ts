@@ -73,6 +73,10 @@ describe("one conversation's agents tools", () => {
     const moves = { moveAsk: true };
     expect(await names({ ...CHAT, host: { ...CHAT.host, ...moves } })).toContain("ask_to_move");
     for (const conversation of [CHAT, { ...CHAT, botDriven: true, host: { ...CHAT.host, ...moves } }, { ...ROOM, host: { ...ROOM.host, ...moves } }]) expect(await names(conversation)).not.toContain("ask_to_move");
+    const tool = async (moveAsk: true | "offer") => (JSON.parse((await everyTurn({ ...CHAT, host: { ...CHAT.host, moveAsk } }))[0]!.wire) as { tools: Array<{ name: string }> }).tools.find((one) => one.name === "ask_to_move");
+    expect(await tool("offer"), "MausBot's has nothing to fill in").toMatchObject({ inputSchema: { properties: {} } });
+    // Everyone has a MausBot, and pays for its tools in every chat with it.
+    expect(JSON.stringify(await tool("offer")).length).toBeLessThan(JSON.stringify(await tool(true)).length / 2);
   });
 
   it("lists a direct chat select_computer and the wait tools and a room none, and both the skill tools while authoring is on", async () => {

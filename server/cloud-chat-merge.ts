@@ -6,6 +6,7 @@ import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync } from "node:f
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
+import { moveAskText } from "../shared/move-ask.ts";
 import { movesThreadToTop } from "../shared/wire.ts";
 import { cleanupStaleAttachmentPartials } from "./attachments.ts";
 import { stampOwner, type CloudOwner } from "./cloud-owner-lines.ts";
@@ -362,6 +363,12 @@ function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord
   return room;
 }
 
+/** A card that only offers a My Cloud is over in a chat that came here: its rows go once, so where it was asked can't say so later. */
+function offerOver(row: Message): Message {
+  const ask = row.card?.moveAsk;
+  return ask?.state === "asking" && (ask.stays || (ask.offer && !ask.place)) ? { ...row, card: { ...row.card!, title: moveAskText("computerAsk.state.ended"), subtitle: "", options: [], dismissed: true, moveAsk: { ...ask, state: "ended" } } } : row;
+}
+
 /**
  * Adds each sent conversation's rows the way a copy's are added (planChatMerge), one conversation at a time, so rows
  * one conversation shares never make another look deleted. Attachments arrived before, under their own names. Only the
@@ -375,7 +382,7 @@ export function addSentChats(store: ChatStore, dataDir: string, sourceDataDir: s
   for (const conversation of sent) {
     if (busy(conversation.threadId)) { result.waiting.push(conversation.threadId); continue; }
     // A routine line's owner tag is this server's own record (cloud-lending.ts ownersRoutineLine): no sent row keeps one.
-    const rows = conversation.rows.map(({ ownerRoutineId: _ownerRoutineId, ...row }) => row);
+    const rows = conversation.rows.map(({ ownerRoutineId: _ownerRoutineId, ...row }) => offerOver(row));
     const arriving = { ...conversation, rows: owner ? stampOwner(rows, owner) : rows };
     const from = conversation.room === undefined ? botSide(store, arriving) : roomSide(store, arriving);
     if (from === "waiting" || from === "removed") { result[from].push(conversation.threadId); continue; }

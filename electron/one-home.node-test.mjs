@@ -112,7 +112,7 @@ test("a new buyer's move runs every phase and ends with home on My Cloud, this c
   assert.equal(w.checked, 1);
   assert.equal(w.server.frozen, true, "this computer's copy stays frozen for good");
   assert.deepEqual(w.switchedOn().sort(), ["/api/calendar-calls/c1", "/api/routines/r1", "/api/webhooks/w1"], "only what was on here, and nothing off");
-  assert.deepEqual(w.cloudCalls.find(([, route]) => route === "/api/cloud-send/arrived")?.[2], { v: 1, computer: "MacBook Air", webhooks: ["w1"] });
+  assert.deepEqual(w.cloudCalls.find(([, route]) => route === "/api/cloud-send/arrived")?.[2], { v: 1, computer: "MacBook Air", webhooks: ["w1"], bots: ["b1", "b2"] });
   assert.deepEqual(w.lent, [["/Users/p/code/shop"]], "lent once, with each bot's own project folder");
   assert.equal(w.phone.stopped, 0, "a phone paired here hears from the frozen copy where its bots went, and reaches a workspace of this computer's own once one is open");
   assert.deepEqual(w.opened, ["cloud"]);
@@ -468,7 +468,7 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   assert.equal(w.restarted, 1, "the app opens again to finish the restore");
   await w.relaunch().kick();
   assert.deepEqual(w.localCalls.map(([method, route, body]) => [method, route, body]).sort(), [["PATCH", "/api/routines/r1", { enabled: true }], ["PATCH", "/api/routines/r9", { enabled: true }],
-    ["POST", "/api/cloud-send/home", { v: 1 }]], "and the bots whose webhooks moved say their address is here again");
+    ["POST", "/api/cloud-send/home", { v: 1, restore: w.journal.restoreId }]], "and the bots whose webhooks moved say their address is here again");
   assert.equal(w.journal.switchBack, undefined);
   assert.deepEqual(w.home.view(), { phase: "back" });
   w.home.seen();
@@ -625,6 +625,17 @@ test("a top-up after the move is done never sends workspace files, and a failed 
   await again.tick();
   assert.equal(again.journal.version, "0.1.122");
   assert.deepEqual(again.moveAsks.slice(-2), [{ final: true, files: false }, { final: true, files: false }]);
+});
+
+test("a wait longer than the longest is over: this computer's clock was set back since it began", async () => {
+  for (const [wait, went] of [[365 * 24 * 60 * 60_000, true], [FROZEN_RETRY_MAX_MS + 1, true], [FROZEN_RETRY_MAX_MS, false]]) {
+    const w = world();
+    await w.home.kick();
+    w.version = "0.1.122";
+    w.journal = { ...w.journal, retryAt: w.now() + wait };
+    await w.relaunch().kick();
+    assert.deepEqual([w.journal.version, w.journal.retryAt], went ? ["0.1.122", undefined] : ["0.1.121", w.now() + wait]);
+  }
 });
 
 test("one home reads the Admin's word: a ready Cloud the account may move to, and a held one that ended", () => {

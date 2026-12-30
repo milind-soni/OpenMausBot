@@ -28,7 +28,7 @@ function world({ checks = [], passes = [], freeze = [], begin = [], done = [], m
           w.opens++;
           return {
             engine: {
-              async move(options) { const kind = options?.final ? "final" : "copy"; w.calls.push(kind); const fail = passes.shift(); if (fail) throw new Error(fail); },
+              async move(options) { const kind = options?.final ? "final" : "copy"; w.calls.push(kind); const fail = passes.shift(); if (fail) throw fail instanceof Error ? fail : new Error(fail); },
               async check() { w.calls.push("check"); return { ok: checks.length ? checks.shift() : true }; },
             },
             myCloud: {
@@ -93,6 +93,18 @@ test("a failure before the hold tries again later and never touches My Cloud's b
   assert.deepEqual(held.calls, ["begin", "copy", "POST /api/bot-moves/scout-1 moving", "final", "DELETE /api/bot-moves/scout-1?team=team-acme&state=moving"]);
   assert.equal(held.held, false);
   assert.equal(phase(held), "copy");
+});
+
+test("a last pass that would take something the person did not agree to lets the bot go on at once, and is not tried again by itself", async () => {
+  const w = world({ passes: [null, Object.assign(new Error("Something else would go."), { final: true, refused: true })] });
+  await w.moves.start({ bot: SCOUT, team: ACME });
+  assert.deepEqual([w.held, phase(w), w.journal.moves[0].stopped, w.journal.moves[0].retryAt, w.journal.moves[0].error], [false, "copy", true, undefined, "Something else would go."]);
+  const calls = w.calls.length;
+  w.advance(3_600_000);
+  await w.tick();
+  assert.equal(w.calls.length, calls);
+  await w.moves.retry();
+  assert.equal(phase(w), "done");
 });
 
 test("a check that keeps finding something missing passes three times at most, then lets the bot go on on My Cloud", async () => {
