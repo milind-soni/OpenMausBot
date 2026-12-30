@@ -7,7 +7,7 @@ import { reportLines, runCases } from "./live.ts";
 import type { DreamCase } from "./score.ts";
 
 const cases = JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8")) as DreamCase[];
-const empty = JSON.stringify({ learned: [], outdated: [], ideas: [] });
+const empty = JSON.stringify({ learned: [], outdated: [] });
 
 describe("the live dream runner, on a fake model", () => {
   it("sends each case the dream's real prompt and scores the answer", async () => {

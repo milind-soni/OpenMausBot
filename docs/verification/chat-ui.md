@@ -278,6 +278,20 @@ fake Codex app-server, and `FAKE_CODEX_COMMAND`, `FAKE_CODEX_COMMAND_OUTPUT`
 script its command. A bot moved to the `codex` instance then shows `last
 output just now` and the command's last two lines in the card.
 
+When the turn has sent nothing at all for two minutes, the line says so in both
+modes ("nothing new for 3 min"), counted from its last frame, never from before
+the turn. It says nothing while no turn has started (a room waiting for a member
+busy elsewhere), the bot waits for the person's answer or the connection is down,
+and counts again after a reconnect that had to reload the chat. For a bot in another
+place (My Cloud or an own server) that place's stream must also have brought a frame
+or a ping in the last 40 seconds, and the count starts again after any gap in it.
+These replies say one sentence and then go silent for 15 minutes:
+
+```sh
+FAKE_CLAUDE_REPLIES='[["I will build it now.","Done."]]' FAKE_CLAUDE_STREAM_CADENCE=400:900000 \
+FAKE_CLAUDE_TOOL_CALLS='[]' node --experimental-strip-types scripts/control-omb.ts ui launch --mode happy
+```
+
 ## A reply as it streams
 
 The bot's words appear as they arrive, keyed by the id the server streams each

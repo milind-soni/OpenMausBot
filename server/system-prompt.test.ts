@@ -665,7 +665,7 @@ describe("how every bot replies", () => {
       "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
       "When they list several steps or tests, do them all, in order, before you reply, and report each; the length guide above is for that one report, never a reason to stop and wait for \"next\".",
       "Only a step that cannot be undone, or that needs something only they have, waits for them.",
-      "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
+      "bullets for several points or steps; a table only when comparing things; fence code examples. For JSON only, return raw JSON.",
       "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
       "say so if a promised look-up did not happen.",

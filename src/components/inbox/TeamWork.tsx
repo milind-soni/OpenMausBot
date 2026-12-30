@@ -1,3 +1,7 @@
+import {FindingPreview} from "@/components/workflows/FindingPreview";
+import { RepeatSummary } from "@/components/workflows/RepeatSummary";
+import { TeachResult } from "@/components/workflows/TeachResult";
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useRef, useState } from "react";
 import { closeInbox, readInboxLine, selectInboxWork, type TeamWorkView } from "@/state/inbox";
 import { ArrowLeft, ArrowUpRight, Bot, CheckCircle2, Circle, CircleAlert, FileText, Plus, Search, Sparkles } from "lucide-react";
@@ -178,6 +182,10 @@ export function TeamWork({ view, work, retry }: { view: TeamWorkView; work: Room
         <div className="flex flex-col gap-4 [overflow-wrap:anywhere]">
           <div>
             <h3 dir="auto" className="text-[18px] font-semibold leading-snug">{selected.title}</h3>
+            {selected.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: selected.groupId, threadId: selected.threadId }} updatedAt={selected.updatedAt} /> : null}
+            {last && <FindingPreview origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}}/>}
+            {last && selected.state==="done" && <RepeatSummary origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}}/>}
+            {last && selected.handoff?.deliveries.some(d=>d.feedback) && <TeachResult key={selected.threadId+selected.updatedAt} origin={{kind:"work",threadId:selected.threadId,groupId:selected.groupId,deliveryAt:last.at}} feedback={changes ? last.feedback : undefined} />}
             <p className="mt-1 text-[13px] text-ink-secondary">{[
               !personalReview && !changes && status(selected),
               !last && t("home.by", { name: selected.createdBy.name }),

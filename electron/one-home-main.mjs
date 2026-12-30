@@ -313,9 +313,12 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     const client = account(), mine = oneHomeCloud(client?.state());
     return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
   };
-  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
+  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, cloudTakes: cloudTakesBots, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
-    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId), settle: () => botMove.settle() },
+    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId),
+      // What a stopped move left there of the bot, once it was seen to: "silent", My Cloud didn't say that it is this
+      // computer's line; "refused", it said that it isn't; null, nothing is left to see to.
+      settle: async (botId) => { await botMove.settle(); const mark = send.halfway()[botId]; return !mark || mark.line ? null : mark.refused ? "refused" : "silent"; } },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => tellPage(),
@@ -339,18 +342,21 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return [{ key: "computer", kind: "this-computer", name: here?.name ?? t("place.local"), state: "ready" },
         ...(more?.cloud && (more.cloud !== "setup" || await sendDeps.sellsCloud?.() !== false) ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
     },
-    begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code.folder } : {}) : placeMove.begin(botId, key, code)),
-    agreed: (botId, key) => placeMove.agreed(botId, key) ?? (key === "cloud" && agreedCode.has(botId) ? { folder: agreedCode.get(botId) } : null),
+    begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code } : {}) : placeMove.begin(botId, key, code)),
     async code(botId, key, words) {
       if (!await fromHere(botId, key)) return placeMove.code(botId, key, words);
-      const { goes, lines } = await codeOf([botId], words);
-      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, ...(goes[botId] ? { folder: goes[botId] } : {}) } : null;
+      const { goes, lines, said } = await codeOf([botId], words);
+      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, said, ...(goes[botId] ? { folder: goes[botId].folder } : {}) } : null;
     },
     moving(botId) {
       const view = cardMove(botId);
       return view ? { key: view.to.key, name: view.to.name, ...(view.state === "refused" ? { refused: view.error ?? t("native.placeMove.failed", { bot: view.bot.name, place: view.to.name }) } : {}) } : null;
     },
+    // A sign-in that can't be checked now says nothing; only one that was read does.
+    sold: () => { const state = account()?.state(); return state?.status === "connected" && !noCloudYet(state); },
+    copies: () => !cloudTakesBots() && copy.state().available,
     letGo: (botId) => { botMove.letGo(botId); placeMove.cancel(botId); },
+    refuses: (from, key) => (from === "computer" ? null : placeMove.shut(key)),
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({
@@ -441,7 +447,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return !(chooses && choice.read()?.answered !== true && (await botsHere()).length > 1);
     },
     frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
-    bots: async () => (await botsHere()).length,
+    // What a copy would carry: MausBot too, once the person wrote to it.
+    bots: async () => (await local.json("/api/cloud-send?move=1"))?.items?.filter((item) => item?.kind === "bot" && !item.unspoken).length ?? 0,
     counts: async () => {
       const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
       return countCopy(items?.items, chats?.conversations, send.forCopy());
@@ -501,11 +508,12 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   sendDeps.ipcMain.handle("cloud-send:bot-choices", onPage("cloud-send:bot-choices", async () => ({ bots: (await botsHere()).map((bot) => ({ id: bot.id, name: bot.name })) })));
   // What moving these bots changes for them, before the person presses Move: their setup from this computer's server,
   // and what this computer lends My Cloud now.
-  /** The folder, as the step named it, of each bot whose code the step last said goes along, by the bot's id. */
+  /** The folder, as the step named it, of each bot whose code the step last said goes along, and the lines that said so, by
+   * the bot's id. */
   const agreedCode = new Map();
   async function codeOf(ids, words = t) {
     const all = (await local.json("/api/bots?messages=0"))?.bots ?? [];
-    const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()) }] : []; });
+    const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()), cwd: bot.cwd ?? null }] : []; });
     const mine = oneHomeCloud(account()?.state());
     const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
       signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;
@@ -530,7 +538,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     try {
       const code = await codeOf(asked);
       goes = code.goes;
-      return { goes: Object.keys(goes).length, lines: code.lines };
+      return { goes: Object.keys(goes).length, lines: code.lines, ...(code.said.length ? { said: code.said } : {}) };
     } catch (error) {
       log(`bot move: code not read (${error?.message ?? error})`);
       return null;
@@ -540,7 +548,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // step showed it, and are whenever it says nothing); `commands` asks main's own dialog, which defaults to Cancel, to let
   // the person's Clouds run commands here, unless they may already; `code`: the page, or the card, said that code goes
   // along. A grant that fails is said on the move's own line.
-  // `agreed`: the folder of each bot whose code goes along: what the step said as Move was pressed, whatever is read of the
+  // `agreed`: the folder of each bot whose code goes along, and the lines that said so: what the step said as Move was pressed, whatever is read of the
   // bots from here on, or what a card kept.
   async function moveBots(ids, options, agreed = Object.fromEntries(agreedCode)) {
     const code = options?.code === true ? agreed : {};

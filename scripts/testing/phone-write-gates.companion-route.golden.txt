@@ -1,4 +1,4 @@
-10017 bodies; each one not listed: saver
+10141 bodies; each one not listed: saver
 harness	{"opencodeGo":{"providerKeys":{"VENICE_API_KEY":"k"}}}
 harness	{"decider":{"enabled":false}}
 harness	{"decider":{"provider":"openrouter","openrouterModel":"a/b","openrouterApi":"decisions"}}
@@ -1469,6 +1469,8 @@ harness	{"hindsight":{"enabled":true},"profile":{}}
 harness	{"hindsight":{"enabled":true},"privacy":{"usageData":false}}
 harness	{"hindsight":{"enabled":true},"privacy":{"usageData":"no"}}
 harness	{"hindsight":{"enabled":true},"features":{"threadTabs":true}}
+harness	{"hindsight":{"enabled":true},"features":{"suggestions":"more"}}
+harness	{"hindsight":{"enabled":true},"features":{"suggestions":"lots"}}
 harness	{"hindsight":{"enabled":true},"features":{"pointAndAsk":true}}
 harness	{"hindsight":{"enabled":true},"imageGen":{"maxPerTurn":2}}
 harness	{"hindsight":{"enabled":true},"imageGen":{"key":"k"}}
@@ -1484,6 +1486,8 @@ harness	{"profile":{"aboutMe":"x"},"hindsight":{"enabled":true}}
 harness	{"profile":{"aboutMe":"x"},"privacy":{"usageData":false}}
 harness	{"profile":{"aboutMe":"x"},"privacy":{"usageData":"no"}}
 harness	{"profile":{"aboutMe":"x"},"features":{"threadTabs":true}}
+harness	{"profile":{"aboutMe":"x"},"features":{"suggestions":"more"}}
+harness	{"profile":{"aboutMe":"x"},"features":{"suggestions":"lots"}}
 harness	{"profile":{"aboutMe":"x"},"features":{"pointAndAsk":true}}
 harness	{"profile":{"aboutMe":"x"},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{"aboutMe":"x"},"imageGen":{"key":"k"}}
@@ -1499,6 +1503,8 @@ harness	{"profile":{"name":"n"},"hindsight":{"enabled":true}}
 harness	{"profile":{"name":"n"},"privacy":{"usageData":false}}
 harness	{"profile":{"name":"n"},"privacy":{"usageData":"no"}}
 harness	{"profile":{"name":"n"},"features":{"threadTabs":true}}
+harness	{"profile":{"name":"n"},"features":{"suggestions":"more"}}
+harness	{"profile":{"name":"n"},"features":{"suggestions":"lots"}}
 harness	{"profile":{"name":"n"},"features":{"pointAndAsk":true}}
 harness	{"profile":{"name":"n"},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{"name":"n"},"imageGen":{"key":"k"}}
@@ -1514,6 +1520,8 @@ harness	{"profile":{},"hindsight":{"enabled":true}}
 harness	{"profile":{},"privacy":{"usageData":false}}
 harness	{"profile":{},"privacy":{"usageData":"no"}}
 harness	{"profile":{},"features":{"threadTabs":true}}
+harness	{"profile":{},"features":{"suggestions":"more"}}
+harness	{"profile":{},"features":{"suggestions":"lots"}}
 harness	{"profile":{},"features":{"pointAndAsk":true}}
 harness	{"profile":{},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{},"imageGen":{"key":"k"}}
@@ -1530,6 +1538,8 @@ harness	{"privacy":{"usageData":false},"profile":{"aboutMe":"x"}}
 harness	{"privacy":{"usageData":false},"profile":{"name":"n"}}
 harness	{"privacy":{"usageData":false},"profile":{}}
 harness	{"privacy":{"usageData":false},"features":{"threadTabs":true}}
+harness	{"privacy":{"usageData":false},"features":{"suggestions":"more"}}
+harness	{"privacy":{"usageData":false},"features":{"suggestions":"lots"}}
 harness	{"privacy":{"usageData":false},"features":{"pointAndAsk":true}}
 harness	{"privacy":{"usageData":false},"imageGen":{"maxPerTurn":2}}
 harness	{"privacy":{"usageData":false},"imageGen":{"key":"k"}}
@@ -1546,6 +1556,8 @@ harness	{"privacy":{"usageData":"no"},"profile":{"aboutMe":"x"}}
 harness	{"privacy":{"usageData":"no"},"profile":{"name":"n"}}
 harness	{"privacy":{"usageData":"no"},"profile":{}}
 harness	{"privacy":{"usageData":"no"},"features":{"threadTabs":true}}
+harness	{"privacy":{"usageData":"no"},"features":{"suggestions":"more"}}
+harness	{"privacy":{"usageData":"no"},"features":{"suggestions":"lots"}}
 harness	{"privacy":{"usageData":"no"},"features":{"pointAndAsk":true}}
 harness	{"privacy":{"usageData":"no"},"imageGen":{"maxPerTurn":2}}
 harness	{"privacy":{"usageData":"no"},"imageGen":{"key":"k"}}
@@ -1573,6 +1585,38 @@ harness	{"features":{"threadTabs":true},"decider":{"enabled":true}}
 harness	{"features":{"threadTabs":true},"automaticRecovery":{"enabled":false}}
 harness	{"features":{"threadTabs":true},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
 harness	{"features":{"threadTabs":true},"everyBotRules":"be kind"}
+harness	{"features":{"suggestions":"more"},"hindsight":{"enabled":true}}
+harness	{"features":{"suggestions":"more"},"profile":{"aboutMe":"x"}}
+harness	{"features":{"suggestions":"more"},"profile":{"name":"n"}}
+harness	{"features":{"suggestions":"more"},"profile":{}}
+harness	{"features":{"suggestions":"more"},"privacy":{"usageData":false}}
+harness	{"features":{"suggestions":"more"},"privacy":{"usageData":"no"}}
+harness	{"features":{"suggestions":"more"},"imageGen":{"maxPerTurn":2}}
+harness	{"features":{"suggestions":"more"},"imageGen":{"key":"k"}}
+harness	{"features":{"suggestions":"more"},"imageGen":{"provider":"custom"}}
+harness	{"features":{"suggestions":"more"},"videoGen":{"dailyUsd":5}}
+harness	{"features":{"suggestions":"more"},"videoGen":{"key":"k"}}
+harness	{"features":{"suggestions":"more"},"tts":{"voice":"v"}}
+harness	{"features":{"suggestions":"more"},"decider":{"enabled":true}}
+harness	{"features":{"suggestions":"more"},"automaticRecovery":{"enabled":false}}
+harness	{"features":{"suggestions":"more"},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
+harness	{"features":{"suggestions":"more"},"everyBotRules":"be kind"}
+harness	{"features":{"suggestions":"lots"},"hindsight":{"enabled":true}}
+harness	{"features":{"suggestions":"lots"},"profile":{"aboutMe":"x"}}
+harness	{"features":{"suggestions":"lots"},"profile":{"name":"n"}}
+harness	{"features":{"suggestions":"lots"},"profile":{}}
+harness	{"features":{"suggestions":"lots"},"privacy":{"usageData":false}}
+harness	{"features":{"suggestions":"lots"},"privacy":{"usageData":"no"}}
+harness	{"features":{"suggestions":"lots"},"imageGen":{"maxPerTurn":2}}
+harness	{"features":{"suggestions":"lots"},"imageGen":{"key":"k"}}
+harness	{"features":{"suggestions":"lots"},"imageGen":{"provider":"custom"}}
+harness	{"features":{"suggestions":"lots"},"videoGen":{"dailyUsd":5}}
+harness	{"features":{"suggestions":"lots"},"videoGen":{"key":"k"}}
+harness	{"features":{"suggestions":"lots"},"tts":{"voice":"v"}}
+harness	{"features":{"suggestions":"lots"},"decider":{"enabled":true}}
+harness	{"features":{"suggestions":"lots"},"automaticRecovery":{"enabled":false}}
+harness	{"features":{"suggestions":"lots"},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
+harness	{"features":{"suggestions":"lots"},"everyBotRules":"be kind"}
 harness	{"features":{"pointAndAsk":true},"hindsight":{"enabled":true}}
 harness	{"features":{"pointAndAsk":true},"profile":{"aboutMe":"x"}}
 harness	{"features":{"pointAndAsk":true},"profile":{"name":"n"}}
@@ -1596,6 +1640,8 @@ harness	{"imageGen":{"maxPerTurn":2},"profile":{}}
 harness	{"imageGen":{"maxPerTurn":2},"privacy":{"usageData":false}}
 harness	{"imageGen":{"maxPerTurn":2},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"threadTabs":true}}
+harness	{"imageGen":{"maxPerTurn":2},"features":{"suggestions":"more"}}
+harness	{"imageGen":{"maxPerTurn":2},"features":{"suggestions":"lots"}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"maxPerTurn":2},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"maxPerTurn":2},"videoGen":{"key":"k"}}
@@ -1611,6 +1657,8 @@ harness	{"imageGen":{"key":"k"},"profile":{}}
 harness	{"imageGen":{"key":"k"},"privacy":{"usageData":false}}
 harness	{"imageGen":{"key":"k"},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"key":"k"},"features":{"threadTabs":true}}
+harness	{"imageGen":{"key":"k"},"features":{"suggestions":"more"}}
+harness	{"imageGen":{"key":"k"},"features":{"suggestions":"lots"}}
 harness	{"imageGen":{"key":"k"},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"key":"k"},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"key":"k"},"videoGen":{"key":"k"}}
@@ -1626,6 +1674,8 @@ harness	{"imageGen":{"provider":"custom"},"profile":{}}
 harness	{"imageGen":{"provider":"custom"},"privacy":{"usageData":false}}
 harness	{"imageGen":{"provider":"custom"},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"provider":"custom"},"features":{"threadTabs":true}}
+harness	{"imageGen":{"provider":"custom"},"features":{"suggestions":"more"}}
+harness	{"imageGen":{"provider":"custom"},"features":{"suggestions":"lots"}}
 harness	{"imageGen":{"provider":"custom"},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"provider":"custom"},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"provider":"custom"},"videoGen":{"key":"k"}}
@@ -1641,6 +1691,8 @@ harness	{"videoGen":{"dailyUsd":5},"profile":{}}
 harness	{"videoGen":{"dailyUsd":5},"privacy":{"usageData":false}}
 harness	{"videoGen":{"dailyUsd":5},"privacy":{"usageData":"no"}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"threadTabs":true}}
+harness	{"videoGen":{"dailyUsd":5},"features":{"suggestions":"more"}}
+harness	{"videoGen":{"dailyUsd":5},"features":{"suggestions":"lots"}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"pointAndAsk":true}}
 harness	{"videoGen":{"dailyUsd":5},"imageGen":{"maxPerTurn":2}}
 harness	{"videoGen":{"dailyUsd":5},"imageGen":{"key":"k"}}
@@ -1657,6 +1709,8 @@ harness	{"videoGen":{"key":"k"},"profile":{}}
 harness	{"videoGen":{"key":"k"},"privacy":{"usageData":false}}
 harness	{"videoGen":{"key":"k"},"privacy":{"usageData":"no"}}
 harness	{"videoGen":{"key":"k"},"features":{"threadTabs":true}}
+harness	{"videoGen":{"key":"k"},"features":{"suggestions":"more"}}
+harness	{"videoGen":{"key":"k"},"features":{"suggestions":"lots"}}
 harness	{"videoGen":{"key":"k"},"features":{"pointAndAsk":true}}
 harness	{"videoGen":{"key":"k"},"imageGen":{"maxPerTurn":2}}
 harness	{"videoGen":{"key":"k"},"imageGen":{"key":"k"}}
@@ -1673,6 +1727,8 @@ harness	{"tts":{"voice":"v"},"profile":{}}
 harness	{"tts":{"voice":"v"},"privacy":{"usageData":false}}
 harness	{"tts":{"voice":"v"},"privacy":{"usageData":"no"}}
 harness	{"tts":{"voice":"v"},"features":{"threadTabs":true}}
+harness	{"tts":{"voice":"v"},"features":{"suggestions":"more"}}
+harness	{"tts":{"voice":"v"},"features":{"suggestions":"lots"}}
 harness	{"tts":{"voice":"v"},"features":{"pointAndAsk":true}}
 harness	{"tts":{"voice":"v"},"imageGen":{"maxPerTurn":2}}
 harness	{"tts":{"voice":"v"},"imageGen":{"key":"k"}}
@@ -1690,6 +1746,8 @@ harness	{"decider":{"enabled":true},"profile":{}}
 harness	{"decider":{"enabled":true},"privacy":{"usageData":false}}
 harness	{"decider":{"enabled":true},"privacy":{"usageData":"no"}}
 harness	{"decider":{"enabled":true},"features":{"threadTabs":true}}
+harness	{"decider":{"enabled":true},"features":{"suggestions":"more"}}
+harness	{"decider":{"enabled":true},"features":{"suggestions":"lots"}}
 harness	{"decider":{"enabled":true},"features":{"pointAndAsk":true}}
 harness	{"decider":{"enabled":true},"imageGen":{"maxPerTurn":2}}
 harness	{"decider":{"enabled":true},"imageGen":{"key":"k"}}
@@ -1707,6 +1765,8 @@ harness	{"automaticRecovery":{"enabled":false},"profile":{}}
 harness	{"automaticRecovery":{"enabled":false},"privacy":{"usageData":false}}
 harness	{"automaticRecovery":{"enabled":false},"privacy":{"usageData":"no"}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"threadTabs":true}}
+harness	{"automaticRecovery":{"enabled":false},"features":{"suggestions":"more"}}
+harness	{"automaticRecovery":{"enabled":false},"features":{"suggestions":"lots"}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"pointAndAsk":true}}
 harness	{"automaticRecovery":{"enabled":false},"imageGen":{"maxPerTurn":2}}
 harness	{"automaticRecovery":{"enabled":false},"imageGen":{"key":"k"}}
@@ -1724,6 +1784,8 @@ harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"profile":{}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"privacy":{"usageData":false}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"privacy":{"usageData":"no"}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"threadTabs":true}}
+harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"suggestions":"more"}}
+harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"suggestions":"lots"}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"pointAndAsk":true}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"imageGen":{"maxPerTurn":2}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"imageGen":{"key":"k"}}
@@ -1741,6 +1803,8 @@ harness	{"everyBotRules":"be kind","profile":{}}
 harness	{"everyBotRules":"be kind","privacy":{"usageData":false}}
 harness	{"everyBotRules":"be kind","privacy":{"usageData":"no"}}
 harness	{"everyBotRules":"be kind","features":{"threadTabs":true}}
+harness	{"everyBotRules":"be kind","features":{"suggestions":"more"}}
+harness	{"everyBotRules":"be kind","features":{"suggestions":"lots"}}
 harness	{"everyBotRules":"be kind","features":{"pointAndAsk":true}}
 harness	{"everyBotRules":"be kind","imageGen":{"maxPerTurn":2}}
 harness	{"everyBotRules":"be kind","imageGen":{"key":"k"}}

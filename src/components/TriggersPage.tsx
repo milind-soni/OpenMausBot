@@ -1,3 +1,4 @@
+import { ExampleRun } from "./workflows/ExampleRun";
 import { imeComposing } from "@/lib/send-key";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
@@ -46,7 +47,7 @@ const NO_BOTS: Bot[] = [];
 export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpenRoom: (id: string) => void }) {
   const state = useStoreSelector((s) => ({
     routinesFocus: s.routinesFocus, routines: s.routines, webhooks: s.webhooks, routineRuns: s.routineRuns, routineRunsSince: s.routineRunsSince, sections: s.sections,
-    routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
+    teamMode: Boolean(s.config?.team), routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
   }), sameFields), bots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const actions = useAllAutomationActions(), shell = useTeamShell();
   useMinuteTick();
@@ -179,6 +180,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
               <FolderFilter folders={folders} />
+              <ExampleRun team={state.teamMode} {...(botFilter!=="all"?{botId:botFilter}:{})}/>
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />
               {state.routinesUnreadable && <div role="alert" className="mb-4 rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
               {all.length === 0 && state.routinesUnreadable ? null : all.length === 0 && (!state.hydrated || state.routinesLoadState === "loading") ? (

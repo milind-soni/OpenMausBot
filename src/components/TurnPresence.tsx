@@ -5,7 +5,10 @@ import { cn } from "@/lib/cn";
 import { WorkingTimer } from "@/components/WorkingIndicator";
 import { phraseAt, phraseHoldMs } from "@/lib/live-activity";
 import { quietText, silenceText } from "@/lib/now-steps";
-import { silentSince } from "@/state/turn-status";
+import { placeStreamLive } from "@/lib/place-chat";
+import { useOnline } from "@/lib/use-online";
+import { useStoreSelector } from "@/state/store-select";
+import { useSilentSince } from "@/state/turn-status";
 import { t } from "@/lib/i18n";
 import { formatElapsed } from "@/lib/working-time";
 import type { StepQuiet } from "../../shared/turn-progress";
@@ -69,11 +72,14 @@ function QuietPart({ quiet }: { quiet: StepQuiet }) {
   return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
-/** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw. */
-function SilencePart({ threadId }: { threadId: string }) {
+/** "nothing new for 5 min" when the whole turn has gone silent; until then, and while that cannot be known (no turn has
+ * started, or the connection is down), `children`. */
+function SilencePart({ threadId, since, placed, children }: { threadId: string; since: number | null; placed: boolean; children?: ReactNode }) {
   const now = useSharedClock(15_000);
-  const text = silenceText(silentSince(threadId), now);
-  return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
+  const connected = useStoreSelector((state) => state.connected), online = useOnline();
+  const lastFrame = useSilentSince(threadId);
+  const text = since !== null && connected && online && (!placed || placeStreamLive(now)) ? silenceText(Math.max(lastFrame, since), now) : undefined;
+  return text ? <><Dot /><span data-turn-silent="" className="shrink-0 text-[12px] text-ink-tertiary">{text}</span></> : children;
 }
 
 /** The turn's live status line: "Working · 1m 12s · Running scrape.py · busy, no output yet". The lead word and the
@@ -96,6 +102,7 @@ export function TurnPresence({
   hover,
   quiet,
   threadId,
+  placed = false,
   stepCount,
   milestones,
   voice,
@@ -122,6 +129,8 @@ export function TurnPresence({
   quiet?: StepQuiet;
   /** The thread whose live frames tell whether the turn has gone silent. */
   threadId?: string;
+  /** The bot lives in another place, so its frames come on that place's stream and not on this page's own. */
+  placed?: boolean;
   /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
   stepCount?: number;
   milestones?: string;
@@ -193,6 +202,9 @@ export function TurnPresence({
   const rowHeight = close ? "h-7" : PRESENCE_ROW_HEIGHT;
   const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
   if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(rowHeight, className)} /> : null;
+  // A notice there already says what the turn waits for (memory, its place in the line).
+  const silentThread = phase?.startsWith("notice:") ? undefined : threadId;
+  const stepsDone = milestones && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -202,8 +214,7 @@ export function TurnPresence({
           <span>{label ?? t("chat.typing")}</span>
         )}
       </span>
-      {milestones && !quiet && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>}
-      {now && quiet && <QuietPart quiet={quiet} />}
+      {quiet ? now && <QuietPart quiet={quiet} /> : silentThread ? <SilencePart threadId={silentThread} since={since} placed={placed}>{stepsDone}</SilencePart> : stepsDone}
     </span>
   ) : showWorking ? (
     <span id={statusId} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 leading-none" data-turn-status>
@@ -240,7 +251,7 @@ export function TurnPresence({
           {quiet && <QuietPart quiet={quiet} />}
         </>
       )}
-      {threadId && !quiet && <SilencePart threadId={threadId} />}
+      {silentThread && !quiet && <SilencePart threadId={silentThread} since={since} placed={placed} />}
     </span>
   ) : null;
   return (

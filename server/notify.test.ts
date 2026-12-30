@@ -14,6 +14,17 @@ describe("buildNotification", () => {
     expect(buildNotification("question", bot, bot.threadId, "Which?", { denial })?.denial).toBeUndefined();
   });
 
+  it("titles a suggestion, and says what an urgent one is about", () => {
+    expect(buildNotification("suggestion", bot, "thread-1", "The report is ready to send")).toEqual({
+      kind: "suggestion", botId: "bot-1", botName: "Scout", threadId: "thread-1", title: "Scout has a suggestion", body: "The report is ready to send",
+    });
+    for (const [urgent, title] of [["today", "Scout: due today"], ["tomorrow", "Scout: due tomorrow"], ["clash", "Scout: two plans clash"]] as const) {
+      expect(buildNotification("suggestion", bot, "thread-1", "Pay the invoice", { urgent })).toMatchObject({ kind: "suggestion", title, urgent });
+      expect(buildNotification("suggestion", { ...bot, notifications: false }, "thread-1", "Pay the invoice", { urgent })).toBeNull();
+    }
+    expect(buildNotification("suggestion", { ...bot, notifications: false }, "thread-1", "The report is ready to send")).toBeNull();
+  });
+
   it("words a room banner with the room's name", () => {
     expect(buildNotification("question", bot, "thread-1", "Which file?", { group: { id: "g1", name: "Launch" } })?.title)
       .toBe("Scout in Launch has a question");

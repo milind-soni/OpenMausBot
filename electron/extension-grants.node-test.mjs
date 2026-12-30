@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createExtensionLoginMain, createGrantIssuers, createGrantRecord, extensionIds, gatherGrants, grantPlaces, lendingIdFor, MAUSBOT_DEVELOPMENT_ID, placeKey } from "./extension-grants.mjs";
+import { createExtensionLoginMain, createGrantIssuers, createGrantRecord, extensionIds, gatherGrants, grantPlaces, lendingIdFor, MAUSBOT_DEVELOPMENT_ID, MAUSBOT_PRODUCTION_ID, placeKey } from "./extension-grants.mjs";
 
 const MBX = "mbx_" + "A".repeat(22);
 const memory = (initial = null) => { let value = initial; return { read: () => value, write: (next) => { value = JSON.parse(JSON.stringify(next)); }, peek: () => value }; };
@@ -26,10 +26,19 @@ const issuer = (over = {}) => {
   };
 };
 
-test("lets in the development build only in a development app, unless told which", () => {
-  assert.equal(extensionIds({}, false), MAUSBOT_DEVELOPMENT_ID);
-  assert.equal(extensionIds({}, true), "");
-  assert.equal(extensionIds({ OMB_EXTENSION_IDS: "abc" }, true), "abc");
+test("an explicit allowlist replaces the defaults, including an empty list to disable pairing", () => {
+  const custom = "abcdefghijklmnopabcdefghijklmnop";
+  for (const packaged of [false, true]) {
+    assert.equal(extensionIds({ OMB_EXTENSION_IDS: custom }, packaged), custom);
+    assert.equal(extensionIds({ OMB_EXTENSION_IDS: "" }, packaged), "");
+  }
+});
+
+test("only a development app trusts the pilot by default", () => {
+  assert.match(MAUSBOT_PRODUCTION_ID, /^[a-p]{32}$/);
+  assert.notEqual(MAUSBOT_PRODUCTION_ID, MAUSBOT_DEVELOPMENT_ID);
+  assert.deepEqual(extensionIds({}, false).split(","), [MAUSBOT_PRODUCTION_ID, MAUSBOT_DEVELOPMENT_ID]);
+  assert.equal(extensionIds({}, true), MAUSBOT_PRODUCTION_ID);
 });
 
 test("pairs servers now, leaves Clouds for when they open, and sends other workspaces to the app", async () => {

@@ -174,6 +174,16 @@ describe("each Bot's pages and files, sent through the link", () => {
   const file = (bot: string, name: string): GrokAsset => ({ kind: "file", bot, name });
   const asked = () => fixture.requests.filter(([path]) => path === ASSETS);
 
+  it("keeps files and pages with the full source name when two bot names share their first 100 characters", () => {
+    const prefix = "A".repeat(100);
+    const a = prefix + "1", b = prefix + "2";
+    const preview = previewGrokMove(bots({ ...DESK, name: a }, { ...DESK, name: b }), facts({ assets: [page(a, "Sales"), file(b, "b.txt")] }));
+    expect(preview.noSetup).toEqual([]);
+    expect(preview.plans).toMatchObject([{ name: a, pages: ["Sales"], files: 0 }, { name: b, pages: [], files: 1 }]);
+    expect(new Set(preview.plans.map((plan) => plan.packageId)).size).toBe(2);
+    expect(preview.plans.every((plan) => plan.addedAs.length <= 100)).toBe(true);
+  });
+
   it("the preview names each Bot's pages and counts its files, for a new Bot, one moved before, and one whose setup was let go", () => {
     const first = previewGrokMove(bots(DESK), facts()).plans[0]!;
     const assets = [page("desk", "Sales"), page("Desk", "Visits"), file("Desk", "a.txt"), page("Scout", "Leads"), file("Nobody", "b.txt"), file("nobody", "c.txt")];

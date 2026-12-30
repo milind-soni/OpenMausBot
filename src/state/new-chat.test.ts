@@ -3,9 +3,9 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
+import { confirmSend, getDraft, holdUnsentSend, recoverFailedComposerSend, rememberFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
-import { newChatBot, newChatThreadId } from "./new-chat";
+import { newChatBot, newChatThreadId, reopenUnsentNewChat } from "./new-chat";
 import { ownChatStarted, setTeamChats } from "./team-chats";
 import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
@@ -364,6 +364,23 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
   });
 
+  it("puts a first message that failed again after a retry back in the conversation the retry made", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    openBlank();
+    send("Hi", { onError: () => {
+      recoverFailedComposerSend({
+        draftId: `bot:bot:${DRAFT}`, revision: 0, attachments: [], sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT,
+      });
+    } });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("remade", ["a", "remade"]) }, 201));
+    rejectMessage = true;
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(getDraft(localStorage, "bot:bot:remade")).toBe("Hi"));
+    expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
+  });
+
   it("keeps a first message that could not make its conversation on screen, says so, and sends it again on retry", async () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
@@ -519,6 +536,39 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(failed).not.toHaveBeenCalled();
     flushSync(() => dispatch({ type: "select", id: "other" }));
     await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(failed).toHaveBeenCalledWith(true);
+  });
+
+  it("opens again as it was left, in its folder and with its choices, for a first message still to be sent", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    const draftId = `bot:bot:${DRAFT}`, unsent = { sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT };
+    openBlank("trips");
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "ask" } }));
+    holdUnsentSend(draftId, unsent);
+    send("Hi", { onError: () => rememberFailedComposerSend(draftId, unsent) });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await settle();
+
+    expect(reopenUnsentNewChat(dispatch, other)).toBe(false);
+    flushSync(() => { expect(reopenUnsentNewChat(dispatch, { ...pepper(), projects: [{ id: "trips", name: "Trips" }] })).toBe(true); });
+    expect(state.newChat).toMatchObject({ botId: "bot", projectId: "trips" });
+    expect(newChatBot(pepper(), state.newChat).approvalMode).toBe("ask");
+    flushSync(() => { reopenUnsentNewChat(dispatch, pepper()); });
+    expect(state.newChat?.projectId, "a folder deleted since").toBeUndefined();
+    confirmSend("send-Hi");
+  });
+
+  it("opens the conversation another tab delivered the failed first message into", async () => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    send("Hi");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    createAnswer = null;
+    FixtureEventSource.current.send({ kind: "message", threadId: "made", message: { ...line("their-copy"), sendId: "send-Hi" } });
+    await vi.waitFor(() => expect(pepper().threadId).toBe("made"));
+    expect(state.newChat).toBeNull();
+    expect(new Set(creates.map((made) => made.sendId)).size).toBe(1);
   });
 
   it("shows the first message at once, before its conversation is made", async () => {

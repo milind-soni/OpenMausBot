@@ -36,7 +36,7 @@ function place(kind: Kind, { scout = "none" as "live" | "none", takesMove = true
   const routines = [{ id: "brief", name: "Morning brief", botId: "scout", enabled: scout === "live" }];
   const hooks = [{ id: "orders", name: "Orders", botId: "scout", enabled: false }];
   const events = [{ id: "mail", name: "New mail", botId: "scout", enabled: false }];
-  const removed: string[] = [];
+  const removed: string[] = [], landed: string[] = [];
   const deps = {
     store: { bot: (id: string) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id: string, patch: object) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord,
       get bots() { return [...bots.values()] as unknown as BotRecord[]; } },
@@ -47,11 +47,11 @@ function place(kind: Kind, { scout = "none" as "live" | "none", takesMove = true
     waits: () => null, busy: () => false, now: () => clock, selfKind: kind, takesMove: () => open.takesMove,
     ...(kind === "server" ? { self: GARAGE_ID } : {}),
     mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"] }),
-    arrivals: arrivalsFile(dir),
+    arrivals: arrivalsFile(dir), landed: (id: string) => { landed.push(id); },
   };
   /** The move makes the bot here, held from its first write (POST /api/bots `arriving`). */
   const arrive = (from: { id: string; name: string }) => { bots.set("scout", { id: "scout", name: "Scout", hidden: true, mcpServers: ["notes", "shell"], movedTo: arrivalMark(from, clock) }); };
-  return { kind, team: TEAMS[kind], moves: createBotMoves(deps), bots, routines, hooks, events, removed, open, arrive, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
+  return { kind, landed, team: TEAMS[kind], moves: createBotMoves(deps), bots, routines, hooks, events, removed, open, arrive, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
 }
 type Place = ReturnType<typeof place>;
 const scoutOf = (at: Place) => at.bots.get("scout");
@@ -134,7 +134,9 @@ describe("a server of the person's own as a place a bot moves to and from", () =
     const garage = place("server");
     garage.arrive(TEAMS.computer);
     expect(live(garage), "held from its first write").toBe(false);
+    expect(garage.landed).toEqual([]);
     const arrived = await garage.moves.arrived("scout", TEAMS.computer, ["routine:brief", "webhook:orders", "app-event:mail"]);
+    expect(garage.landed).toEqual(["scout"]);
     expect(arrived).toMatchObject({ arrived: { place: "server", from: TEAMS.computer, on: { routines: [{ id: "brief", name: "Morning brief" }], webhooks: [], appEvents: [] },
       offHere: { webhooks: [{ id: "orders", name: "Orders" }], appEvents: [{ id: "mail", name: "New mail" }], mcpServers: ["notes", "shell"] } } });
     expect([live(garage), garage.routines[0]!.enabled, garage.hooks[0]!.enabled, garage.events[0]!.enabled, scoutOf(garage)!.mcpServers]).toEqual([true, true, false, false, []]);

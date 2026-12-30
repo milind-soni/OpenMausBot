@@ -11,7 +11,7 @@ describe("features that say one line about themselves", () => {
   });
 
   it("speak only while they are on", () => {
-    expect(selfHelpFeatureLines({ features: {} } as AppConfig)).toEqual([]);
-    expect(selfHelpFeatureLines({ features: { skillReview: true } } as AppConfig)).toEqual([SELF_HELP_FEATURES.find((feature) => feature.id === "skillReview")!.line]);
+    expect(selfHelpFeatureLines({ features: { skillReview: false } } as AppConfig)).toEqual([]);
+    expect(selfHelpFeatureLines({ features: {} } as AppConfig)).toEqual([SELF_HELP_FEATURES.find((feature) => feature.id === "skillReview")!.line]);
   });
 });

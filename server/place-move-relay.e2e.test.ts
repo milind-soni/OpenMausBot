@@ -60,6 +60,8 @@ interface Main {
 let main: Main;
 /** Each one-time code the fake Admin gave main for My Cloud. */
 let grants = 0;
+/** Whether the Admin lets this person's bots move to My Cloud. */
+let cloudTakes = true;
 /** How far main's own clock runs ahead. */
 let skew = 0;
 
@@ -108,7 +110,7 @@ function wire(): Main {
   const moves = installPlaceMove({
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler); } }, cloudPage: () => "local",
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(laptopEnv),
-    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }),
+    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }), cloudTakes: () => cloudTakes,
     journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50, now: () => Date.now() + skew,
     // A place out of reach is looked for again after a quarter of a second, not of a minute.
     timers: { set: (work: () => void, ms: number) => setTimeout(work, Math.min(ms, 250)), clear: clearTimeout },
@@ -174,7 +176,7 @@ beforeAll(async () => {
   await placesKnown();
 }, hostTimeout(240_000));
 afterAll(async () => { main?.close(); await fx?.close(); });
-afterEach((context) => { down.clear(); if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
+afterEach((context) => { down.clear(); cloudTakes = true; if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
 
 it("My Cloud, the servers and this computer each say they take part in a move of one bot, as nobody else can sign in to them", async () => {
   for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(base === fx.desktopBase ? 2 : 1);
@@ -261,6 +263,33 @@ it("server to My Cloud and on to the other server: My Cloud takes it with one co
   // One for each move with My Cloud at one end, and one to check, before the garage's line is pointed on, that the bot is
   // not live on My Cloud, which that line named.
   expect(grants, "My Cloud's session is opened again only for a move that needs it").toBeLessThanOrEqual(3);
+}, hostTimeout(600_000));
+
+it("a move to My Cloud begins only while the Admin lets this person's bots move there; one under way finishes, and the way back stays open", async () => {
+  const { bot } = await onGarage("Nia"), refused = "My Cloud can't move bots to or from your servers yet. Try again once it has updated itself, or once only you can sign in to it.";
+  const listed = async () => ((await main.page("place-move:state")) as { sources: Array<{ key: string; state: string; onward?: false }> }).sources.find((place) => place.key === "cloud");
+  cloudTakes = false;
+  grants = 0;
+  expect(await listed()).toMatchObject({ state: "ready", onward: false });
+  expect(await main.page("place-move:facts", bot.id, "cloud")).toBeNull();
+  await expect(main.page("place-move:start", bot.id, "cloud")).rejects.toThrow(refused);
+  expect([view(bot.id), await where(bot.id), grants], "nothing began, and My Cloud was not asked").toEqual([null, "garage", 0]);
+
+  cloudTakes = true;
+  expect(await listed()).not.toHaveProperty("onward");
+  main.beforeJournalWrite = (value) => { if ((value as { moves: Array<{ phase: string }> }).moves.some((move) => move.phase === "freeze")) cloudTakes = false; };
+  await moveTo(bot, "cloud");
+  main.beforeJournalWrite = null;
+  expect([cloudTakes, await where(bot.id)], "under way, it went on").toEqual([false, "cloud"]);
+
+  await moveTo(bot, studioKey);
+  expect(await where(bot.id)).toBe("studio");
+  await expect(main.page("place-move:start", bot.id, "cloud")).rejects.toThrow(refused);
+  cloudTakes = true;
+  await moveTo(bot, "cloud");
+  cloudTakes = false;
+  await moveTo(bot, "computer");
+  expect(await where(bot.id)).toBe("computer");
 }, hostTimeout(600_000));
 
 it("this computer sleeps half-way: the server's hold lapses, the bot goes on working there and is never stranded; on waking the move carries what it did meanwhile", async () => {

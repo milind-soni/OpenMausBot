@@ -246,10 +246,70 @@ it("a bot a person copied to My Cloud, before the move or after it stopped, stay
   expect([await where(before.bot.id), await where(after.id)]).toEqual(["here+cloud", "here+cloud"]);
 }, hostTimeout(300_000));
 
+/** The marks of the copies a stopped move left on My Cloud, as this app's file keeps them, by bot. */
+const sendFile = () => join(fx.root, "cloud-send.json");
+const marksIn = (kept: { clouds: Record<string, { halfway?: Record<string, { line?: true }> }> }) => Object.assign({}, ...Object.values(kept.clouds).map((cloud) => cloud.halfway ?? {})) as Record<string, { line?: true }>;
+const atMyCloud = (bot: Bot, url: string) => url.startsWith(fx.cloudBase) && new URL(url).pathname === `/api/bot-moves/${bot.id}`;
+/** A bot on the server whose copy on My Cloud, left by a move that stopped, is this computer's line by My Cloud's word,
+ * which the app was closed before it could write down. */
+async function unwritten(name: string) {
+  const bot = await halfway(name);
+  await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  await toGarage(bot);
+  await ends(() => placeView(bot.id)?.state, "done");
+  await quiet();
+  const kept = JSON.parse(readFileSync(sendFile(), "utf8"));
+  delete marksIn(kept)[bot.id]!.line;
+  await fx.relaunch();
+  writeFileSync(sendFile(), JSON.stringify(kept));
+  await fx.relaunch();
+  await garageReady();
+  return bot;
+}
+
+it("a leftover not written down as a line, one failed look at My Cloud, and the app killed as the bot arrives there: it is live on My Cloud alone", async () => {
+  const bot = await unwritten("Vic");
+  expect(marksIn(JSON.parse(readFileSync(sendFile(), "utf8")))[bot.id], "nobody wrote it down since").toEqual({ team: expect.any(String) });
+  let failed = 0, killed = false;
+  fx.intercept = (url, init) => {
+    if (killed) throw new Error("the app is gone");
+    if (atMyCloud(bot, url) && (init.method ?? "GET") === "GET" && !failed) { failed += 1; throw new TypeError("fetch failed"); }
+    if (atMyCloud(bot, url) && String(init.body ?? "").includes("arrived")) queueMicrotask(() => { killed = true; });
+    return null;
+  };
+  await fx.call("place-move:start", "local", bot.id, "cloud");
+  await expect.poll(() => placeView(bot.id)?.state, { timeout: 60_000, interval: 50 }).toBe("failed");
+  expect([placeView(bot.id)!.error, await where(bot.id), await lineOf(bot)], "nothing began").toEqual(["My Cloud can't be reached. The move goes on when it's back.", "garage", THIS_COMPUTER]);
+  // What the move does by itself two minutes later.
+  await fx.call("place-move:retry", "local", bot.id);
+  await expect.poll(() => killed, { timeout: 120_000, interval: 20 }).toBe(true);
+  await expect.poll(async () => live(await botOn(fx.onCloud, bot.id)), { timeout: 30_000, interval: 50 }).toBe(true);
+  expect(failed).toBe(1);
+  await fx.relaunch();
+  fx.intercept = null;
+  await garageReady();
+  await fx.oneHome.kick();
+  await expect.poll(async () => { await fx.call("place-move:retry", "local", bot.id); return placeView(bot.id)?.state ?? "done"; }, { timeout: 60_000, interval: 1_000 }).toBe("done").catch(async (error) => { throw new Error(`live: "${await where(bot.id)}"`, { cause: error }); });
+  await nowhereTwice(bot, "cloud");
+}, hostTimeout(400_000));
+
 it("Move everything after a move that stopped half-way: the bot is live on My Cloud, not a line of the computer it left", async () => {
   const bot = await halfway("Uma");
   await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  // Stopped once more, just before its switch: the bot is live here alone, and its line there is as it was.
+  let failed = false;
+  fx.intercept = (url) => {
+    const phase = existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "";
+    if (phase !== "final" || !new URL(url).pathname.startsWith("/api/cloud-send")) return null;
+    failed = true;
+    return new Response("{}", { status: 503 });
+  };
   await fx.call("cloud-send:move-everything", "local");
+  await expect.poll(async () => { await fx.oneHome.kick(); return failed; }, { timeout: 200_000, interval: 300 }).toBe(true);
+  await expect.poll(() => where(bot.id), { timeout: 60_000, interval: 200 }).toBe("here");
+  await expect.poll(() => lineOf(bot), { timeout: 60_000, interval: 200 }).toEqual(THIS_COMPUTER);
+  fx.intercept = null;
+  await fx.call("cloud-send:move-retry", "local");
   await expect.poll(async () => { await fx.oneHome.kick(); return existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string }).phase : ""; }, { timeout: 200_000, interval: 500 }).toBe("done");
   expect(live(await botOn(fx.onCloud, bot.id))).toBe(true);
   expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);

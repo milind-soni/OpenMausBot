@@ -46,7 +46,7 @@ export function backgroundIsolated(inheritsUserConfig: boolean, boxOn: boolean):
   return !inheritsUserConfig || boxOn;
 }
 
-export function backgroundTextResult(ran: ClaudeOnceResult, model: string, onUsage?: (usage: TextGenerationUsage) => void): string {
+export function backgroundTextResult(ran: ClaudeOnceResult, model: string, onUsage?: (usage: TextGenerationUsage) => void, requireModel = false): string {
   const result = ran.result as { is_error?: unknown; result?: unknown; usage?: Record<string, unknown>; total_cost_usd?: unknown; modelUsage?: unknown } | null;
   if (!result) throw new Error(ran.error === "output exceeded the limit" ? "Claude review output exceeded 1 MB" : ran.error === "Claude review timed out" || ran.error === "Claude review aborted" ? ran.error : ran.stderr.trim() || ran.error || `Claude review exited ${ran.code}`);
   if (onUsage) {
@@ -57,6 +57,7 @@ export function backgroundTextResult(ran: ClaudeOnceResult, model: string, onUsa
     const usedModels = result.modelUsage && typeof result.modelUsage === "object" && !Array.isArray(result.modelUsage)
       ? Object.keys(result.modelUsage) : [];
     onUsage({
+      ...(requireModel && usedModels.length !== 1 && { modelUnconfirmed: true as const }),
       model: usedModels.length === 1 ? usedModels[0]! : usedModels.find(candidate => candidate === model || candidate.startsWith(`${model}-`)) ?? model,
       input: inputs.length ? inputs.reduce((sum, value) => sum + value, 0) : undefined,
       output: count(result.usage?.output_tokens),
