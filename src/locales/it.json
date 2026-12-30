@@ -14447,7 +14447,7 @@
   "cloudCopy.offer.title": "Copiare i tuoi bot su My Cloud?",
   "cloudCopy.offer.line": "I tuoi bot vanno su My Cloud con chat, memoria, skill, file e automazioni. Su questo computer non cambia nulla: i tuoi bot restano qui e continuano a lavorare.",
   "cloudCopy.offer.automations": "Routine, webhook, chiamate ed eventi delle app arrivano disattivati su My Cloud, così nulla viene eseguito due volte. Dopo vedrai quali sono attivi qui, per attivare lì quelli che vuoi.",
-  "cloudCopy.offer.signIns": "Gli strumenti a cui hai effettuato l'accesso con un account proprio restano connessi solo su questo computer. Accedi di nuovo su My Cloud quando ti servono lì.",
+  "cloudCopy.offer.signIns": "Gli strumenti che hanno un account tutto loro restano connessi solo su questo computer. Accedi di nuovo su My Cloud quando ti servono lì.",
   "cloudCopy.offer.copy": "Copia i miei bot",
   "cloudCopy.offer.later": "Puoi copiarli più tardi in Impostazioni → Importa ed esporta → Copia su My Cloud.",
   "cloudCopy.offer.failed": "Impossibile avviare la copia. Riprova.",

@@ -42,6 +42,25 @@ beforeAll(async () => {
 }, hostTimeout(240_000));
 afterAll(async () => { if (fx) fx.interceptLocal = null; await fx?.close(); rmSync(files, { force: true }); });
 
+it("a MausBot the person was introduced to and never wrote to is no reason to offer a copy; another bot of theirs is", async () => {
+  // What finishing the first run, or closing the welcome card, leaves on it.
+  expect((await fx.local("PATCH", `/api/bots/${maus.id}`, { welcomed: true })).status).toBe(200);
+  const listed = async () => ((await fx.local("GET", "/api/cloud-send?move=1")).body.items as Array<{ kind: string; id: string; unspoken?: true }>).filter((item) => item.kind === "bot").map((item) => [item.id, item.unspoken]);
+  expect(await listed()).toEqual([[maus.id, true]]);
+  fx.account.state = { ...bought, machine: { ...bought.machine!, moves: false } };
+  await fx.copy.look();
+  expect(fx.copy.view()).toBeNull();
+  const other = (await fx.local("POST", "/api/bots", { name: "Ember" })).body.bot as Bot;
+  expect((await fx.local("PATCH", `/api/bots/${other.id}`, { soul: "Be brief." })).status).toBe(200);
+  expect(await listed()).toEqual(expect.arrayContaining([[maus.id, true], [other.id, undefined]]));
+  await fx.copy.look();
+  expect(fx.copy.view()).toEqual({ phase: "offer" });
+  expect((await fx.local("DELETE", `/api/bots/${other.id}`)).status).toBe(200);
+  await fx.copy.look();
+  expect(fx.copy.view()).toBeNull();
+  fx.account.state = FREE as never;
+}, hostTimeout(60_000));
+
 it("someone who has a My Cloud, and keeps this computer's bots here, gets no card: MausBot names the one there", async () => {
   fx.account.state = bought;
   await fx.call("one-home:keep-set", "local", true);

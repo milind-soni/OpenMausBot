@@ -72,7 +72,7 @@ const PLACES_MS = 5_000;
 /** For every bot: whether My Cloud will take a move is known only once it is there, a copy always goes. */
 const OFFERED = "They have no My Cloud yet, so a card in this chat shows them one: bots there work while this computer is off. It moves nothing: don't say or promise that you or this work go there. Say in one or two short sentences that you work only while this computer is on and stay here, and that once their My Cloud is ready they can copy you there with your chats and memory; then end your turn.";
 /** Where a copy is made, by the names the app gives it. */
-const COPIES = "they can copy their bots to My Cloud, with their chats and memory, and those work there while this computer is off: Settings → Import & export → Copy to My Cloud, then Copy my bots to My Cloud";
+const COPIES = "they can copy their bots to My Cloud, with their chats and memory, and those work there while this computer is off: in the app on this computer, Settings → Import & export → Copy to My Cloud, then Copy my bots to My Cloud";
 const COPY_INSTEAD = `No card was shown: you can't move to My Cloud. Say in one or two short sentences that you work only while this computer is on and stay here, and that ${COPIES}. Promise nothing else, and go on here.`;
 /** A My Cloud offer answered Not now isn't put up again for as long as the Cloud popup rests (src/lib/cloud-popup.ts). */
 const OFFER_REST_MS = 14 * 24 * 60 * 60_000;
@@ -101,7 +101,7 @@ const place = z.object({
   key: z.string().regex(/^(?:computer|cloud|s[0-9a-f]{8})$/u), kind: z.enum(["my-cloud", "own-server", "home-computer", "this-computer"]), name: z.string().trim().min(1).max(80),
 });
 /** The person's own words, without what they quoted or attached, name My Cloud. */
-const namesMyCloud = (text: string | undefined): boolean => /\b(?:my|mausbot) cloud\b/iu.test((text ?? "").replace(/<(attached[-_]\w+)\b[^>]*>(?:[\s\S]*?<\/\1>)?/gu, " ").replace(/^\s*>.*$/gmu, " "));
+const namesMyCloud = (text: string | undefined): boolean => /(?<!\bno to )\b(?:my|mausbot) cloud\b(?! (?:storage|drive))/iu.test((text ?? "").replace(/<(attached[-_]\w+)\b[^>]*>(?:[\s\S]*?<\/\1>)?/gu, " ").replace(/^\s*>.*$/gmu, " "));
 /** Nothing on this card is a move: it shows a My Cloud, and no place is known the bot could go to. */
 const offersOnly = (ask: MoveAskCard): boolean => ask.stays === true || (ask.offer === true && !ask.place);
 const MY_CLOUD: MovePlace = { key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" };

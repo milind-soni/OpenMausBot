@@ -456,6 +456,9 @@ test("in the app: the copy is there with moves off, only on this computer's page
     await main.copy.look();
     assert.equal(main.copy.view(), null, "nothing a copy would carry: a MausBot nobody used stays out of it");
     assert.deepEqual(described, []);
+    carried = [{ kind: "bot", key: "bot:maus", id: "maus", unspoken: true }];
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "nor for a MausBot the person was only introduced to");
     carried = [{ kind: "bot", key: "bot:maus", id: "maus" }, { kind: "skill", key: "skill:maus:notes", bot: "maus" }];
     await main.copy.look();
     assert.deepEqual(main.copy.view(), { phase: "offer" }, "MausBot alone, once it was used, is worth a copy");

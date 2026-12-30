@@ -211,7 +211,7 @@ describe("MausBot and a Chief of Staff, which go nowhere by themselves", () => {
     f.world.now += 13 * 24 * 60 * 60_000;
     expect(f.raiseWith([SETUP], {}).body.text).toContain("Don't bring up MausBot Cloud");
     expect(f.card()).toHaveLength(1);
-    for (const text of ["Deploy it to Google Cloud and keep going", "Then put it in the cloud", "> Keep your bots working with MausBot Cloud\nno, just keep going", 'Sum this up: <attached-file path="/tmp/my cloud.txt" name="my cloud.txt" />', "<attached_file name='x'>my cloud is up</attached_file> go on"]) {
+    for (const text of ["Deploy it to Google Cloud and keep going", "Then put it in the cloud", "> Keep your bots working with MausBot Cloud\nno, just keep going", 'Sum this up: <attached-file path="/tmp/my cloud.txt" name="my cloud.txt" />', "<attached_file name='x'>my cloud is up</attached_file> go on", "I said no to MausBot Cloud, just keep going", "Put it in my cloud storage"]) {
       again(text);
       expect(f.raiseWith([SETUP], {}).body.text, text).toContain("Don't bring up MausBot Cloud");
     }
