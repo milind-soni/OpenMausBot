@@ -29,18 +29,20 @@ async function sameProject(one: GitWhere, other: GitWhere): Promise<boolean> {
   return await known(one, other) || await known(other, one);
 }
 
-/** Each folder on the way to `path` is a real one, never a link. */
+/** Each folder on the way to `path` is a real one, never a link, and no repository of its own: that one's Git would show the
+ * file, whatever the project around it ignores. */
 async function plainWay(top: string, path: string): Promise<boolean> {
   let at = top;
   for (const part of path.split("/").slice(0, -1)) {
     at = join(at, part);
     if (!(await lstat(at).catch(() => null))?.isDirectory()) return false;
+    if (await lstat(join(at, ".git")).catch(() => null)) return false;
   }
   return true;
 }
 
 /** Copies the environment files of `mine` that `theirs` has none of. `scratch`: a folder of this call's own, on the same
- * disk; each file is whole there before it gets its name. */
+ * disk; each file is whole there before it gets its name. One that can't be copied stops no other, and is thrown at the end. */
 export async function bringEnvironment(mine: string, theirs: string, scratch: string): Promise<void> {
   const until = Date.now() + TIME_MS, from = await checkout(mine, until), to = await checkout(theirs, until);
   if (!from || !to || !(await sameProject(from, to))) return;
@@ -48,20 +50,25 @@ export async function bringEnvironment(mine: string, theirs: string, scratch: st
   const held = parts(await git(from, ["ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"])).filter((path) => !path.endsWith("/") && envPath(path));
   const free: string[] = [];
   for (const path of held) {
-    if (!(await plainWay(from.cwd, path)) || !(await lstat(join(from.cwd, path))).isFile()) continue;
+    if (!(await plainWay(from.cwd, path)) || !(await lstat(join(from.cwd, path)).catch(() => null))?.isFile()) continue;
     if (await plainWay(to.cwd, path) && !(await lstat(join(to.cwd, path)).catch(() => null))) free.push(path);
   }
   if (!free.length) return;
   // Answers 1 when it ignores none. A path in its index is never named, so one it tracks is left as it is.
   const ignored = parts(await git(to, ["check-ignore", "-z", "--stdin"], { input: `${free.join("\0")}\0`, allow: [1] }));
+  // What a try cut short left there.
+  await rm(scratch, { recursive: true, force: true });
   await mkdir(scratch, { recursive: true, mode: 0o700 });
+  let failed: unknown = null;
   for (const path of ignored) {
-    const copy = join(scratch, "env"), { mode } = await lstat(join(from.cwd, path));
+    const copy = join(scratch, "env");
     try {
+      const { mode } = await lstat(join(from.cwd, path));
       await copyFile(join(from.cwd, path), copy, constants.COPYFILE_EXCL);
       await chmod(copy, mode & 0o777);
       // Never over a file that got there meanwhile.
       await link(copy, join(to.cwd, path)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
-    } finally { await rm(copy, { force: true }); }
+    } catch (error) { failed ??= error; } finally { await rm(copy, { force: true }); }
   }
+  if (failed) throw failed;
 }
