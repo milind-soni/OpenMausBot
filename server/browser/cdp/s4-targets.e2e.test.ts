@@ -32,6 +32,12 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     { kind: "radio", tag: '<input id="invoice" type="radio" name="choice" aria-label="Open invoice" data-pick="target">', change: 'invoice.name="other"' },
     { kind: "tab", tag: '<button role="tab" aria-controls="first" id="invoice" data-pick="target">Open invoice</button><div id="first"></div><div id="second"></div>', change: 'invoice.setAttribute("aria-controls","second")' },
     { kind: "submitting tab", tag: '<form action="/save" onsubmit="event.preventDefault()"><button role="tab" id="invoice" aria-controls="first" data-pick="target">Open invoice</button><div id="first"></div></form>', change: 'invoice.form.action="/remove"' },
+    { kind: "menu item", tag: '<div role="menu"><div role="menuitem" id="invoice" aria-controls="first" data-pick="target">Open invoice</div></div>', change: 'invoice.setAttribute("aria-controls","second")' },
+    { kind: "form owner", tag: '<form id="one"><button id="invoice" data-pick="target">Open invoice</button></form><form id="two"></form>', change: 'two.append(invoice)' },
+    { kind: "link download", tag: '<a href="#invoice" id="invoice" data-pick="target">Open invoice</a>', change: 'invoice.setAttribute("download","file.txt")' },
+    { kind: "account", tag: '<div role="group" id="account" aria-label="Birch"><button id="invoice" data-pick="target">Open invoice</button></div>', change: 'account.setAttribute("aria-label","Maple")' },
+    { kind: "marked up cell", tag: '<table><tr><td><strong id="account">Birch</strong></td><td><button id="invoice" data-pick="target">Open invoice</button></td></tr></table>', change: 'account.textContent="Maple"' },
+    { kind: "controlled panel", tag: '<button id="invoice" data-pick="target" aria-controls="first">Open invoice</button><div id="first"></div><div id="next"></div>', change: 'invoice.setAttribute("aria-controls","next")' },
     { kind: "new form", tag: '<form id="order" onsubmit="event.preventDefault()"></form><button id="invoice" data-pick="target">Open invoice</button>', change: 'invoice.setAttribute("form","order")' },
     { kind: "new panel", tag: '<button role="tab" id="invoice" data-pick="target">Open invoice</button><div id="first"></div>', change: 'invoice.setAttribute("aria-controls","first")' },
     { kind: "switch", tag: '<input role="switch" id="invoice" type="checkbox" name="account" value="23" aria-label="Open invoice" data-pick="target">', change: 'invoice.value="24"' },
@@ -412,6 +418,21 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     const next = await page.snapshot();
     expect(next.tree).toContain("Invoices");
     expect(next.tree).not.toContain("753951");
+  });
+
+  it("keeps visible custom controls after hidden items and masks sensitive values", async () => {
+    const hidden = '<p tabindex="0">Draft</p>'.repeat(680);
+    const notes = "<p>Invoice details</p>".repeat(340);
+    await page.navigate(fx.page("/hidden-list", `<aside hidden>${hidden}</aside>${notes}
+      <form action="/pay"><button id="pay">Pay</button><input value="174260" autocomplete="one-time-code"></form>
+      <div style="cursor:pointer" onclick="document.title='opened'">Review invoice</div>`));
+    const { tree } = await page.snapshot();
+    expect(tree).not.toMatch(/174260|Draft/u);
+    expect(tree).toContain("••••");
+    const ref = /\[ref=(e\d+)\] \[cursor=pointer\]: Review invoice/u.exec(tree)?.[1];
+    expect(ref, tree.slice(-240)).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.evaluate("document.title")).toBe("opened");
   });
 
   it("keeps the actions after a grid of static cells", async () => {

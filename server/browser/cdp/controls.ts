@@ -19,11 +19,20 @@ export const BUTTON_TEXT = `element => {
   return caption.trim() ? caption : element.innerText || element.textContent || "";
 }`;
 
-export const ROW_LABEL = `element => {
-  const row = element.closest('tr, [role="row"]');
+const LABELLED_BY = `element => element.getAttribute("aria-labelledby")?.trim().split(/\\s+/).map(id => {
+  const node = element.getRootNode().getElementById(id);
+  return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
+}).join(" ")`;
+
+const RECORD_LABEL = `element => {
+  const row = element.closest('tr, [role="row" i]');
   const header = row?.querySelector(':scope > th:not([scope="col"]), :scope > [role="rowheader"]')
     ?? row?.querySelector(':scope > :is(td,[role="cell"],[role="gridcell"]):first-child');
-  return (header?.getAttribute("aria-label") || header?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  if (header) return (header.getAttribute("aria-label") || header.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  const group = element.closest('fieldset, :is(form,section,article,li,[role="form" i],[role="region" i],[role="group" i],[role="radiogroup" i],[role="article" i],[role="listitem" i]):is([aria-label],[aria-labelledby])');
+  if (!group) return "";
+  const name = (${LABELLED_BY})(group) || group.getAttribute("aria-label") || group.querySelector(":scope > legend")?.innerText;
+  return (name || "").replace(/\\s+/g, " ").trim().slice(0, 200);
 }`;
 
 export const ACTION_ROLES = new Set([
@@ -38,18 +47,28 @@ export const ACTION_SELECTOR = [
   ...Array.from(ACTION_ROLES, role => `[role~="${role}" i]`),
 ].join(",");
 
-export const ACTION_BINDING = `element => {
-  const panel = element.hasAttribute('aria-controls') && element.matches('[role~="tab" i]') ? element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim() : undefined;
-  if (element.localName === "input" && element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value, panel]);
-  const form = element.form;
-  if (!form || !["submit", "image"].includes(element.type)) return panel && JSON.stringify([panel]);
-  const read = (key, fallback) => element.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
-  const path = read("action", "");
-  let url = path || location.href;
+const FORM_TARGET = `(element, form) => {
+  const attribute = key => Element.prototype.getAttribute.call(form, key);
+  const read = (key, fallback) => element.getAttribute("form" + key) ?? attribute(key) ?? fallback;
+  let url = read("action", "") || location.href;
   try { url = new URL(url, document.baseURI).href; } catch {}
-  const value = element.name && element.type === "submit" ? element.value : null;
-  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", ""), element.name, value, panel]);
+  return [attribute("id"), url, read("method", "get").toLowerCase(), read("target", "")];
 }`;
+
+const BINDING = `(element, record) => {
+  const panel = element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim();
+  const popover = element.getAttribute("popovertarget");
+  const download = element.localName === "a" ? element.getAttribute("download") : null;
+  const context = record || panel || popover || download !== null
+    ? [record, panel, popover, popover && (element.getAttribute("popovertargetaction") || "toggle"), download] : null;
+  const choice = element.localName === "input" && element.matches("${CHOICE_SELECTOR}");
+  const form = element.form;
+  if (!choice && (!form || !["submit", "image"].includes(element.type))) return context && JSON.stringify(context);
+  const value = choice || (element.name && element.type === "submit") ? element.value : null;
+  return JSON.stringify([element.name, value, form && (${FORM_TARGET})(element, form), context]);
+}`;
+
+export const ACTION_BINDING = `element => (${BINDING})(element, (${RECORD_LABEL})(element))`;
 
 export interface AXName {
   value?: unknown;
@@ -72,11 +91,7 @@ export const ACTION_ROLE = `node => node.getAttribute("role")?.trim().toLowerCas
     node.matches("${CHOICE_SELECTOR}") ? node.type : node.matches("${BUTTON_SELECTOR}") ? "button" : "")`;
 
 export const ACTION_LABEL = `action => {
-  const labelledBy = action.getAttribute("aria-labelledby");
-  const references = labelledBy?.trim().split(/\\s+/).map(id => {
-    const node = action.getRootNode().getElementById(id);
-    return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
-  }).join(" ");
+  const references = (${LABELLED_BY})(action);
   const label = references || action.getAttribute("aria-label");
   const input = action.localName === "input";
   const choice = input && action.matches("${CHOICE_SELECTOR}");
@@ -91,9 +106,9 @@ export const ACTION_LABEL = `action => {
 
 export const ACTION_DETAILS = `action => {
   const details = (${ACTION_LABEL})(action);
-  details.row = (${ROW_LABEL})(action);
+  details.row = (${RECORD_LABEL})(action);
   if (action.localName === "a" && action.hasAttribute("href")) details.url = action.href;
-  details.actionBinding = (${ACTION_BINDING})(action);
+  details.actionBinding = (${BINDING})(action, details.row);
   details.role = (${ACTION_ROLE})(action);
   details.identity = JSON.stringify([details.name, details.caption, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);
   return details;

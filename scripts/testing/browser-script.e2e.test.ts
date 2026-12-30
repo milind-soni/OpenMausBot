@@ -426,6 +426,15 @@ describe("a browser script on agent-browser and its Chrome", () => {
   for (const { kind, body, change } of [
     { kind: "submitter", body: '<form onsubmit="event.preventDefault()"><button id="take" name="task" value="save">Continue</button></form>', change: 'take.value="delete"' },
     { kind: "tab", body: '<button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div><div id="second"></div>', change: 'take.setAttribute("aria-controls","second")' },
+    { kind: "fieldset", body: '<fieldset><legend id="account">Birch</legend><button id="take">Continue</button></fieldset>', change: 'account.textContent="Maple"' },
+    { kind: "group", body: '<h2 id="account">Birch</h2><section role="group" aria-labelledby="account"><button id="take">Continue</button></section>', change: 'account.textContent="Maple"' },
+    { kind: "disclosure", body: '<button id="take" aria-controls="one">Continue</button><section id="one"></section><section id="two"></section>', change: 'take.setAttribute("aria-controls","two")' },
+    { kind: "popover", body: '<button id="take" popovertarget="one">Continue</button><div id="one" popover></div><div id="two" popover></div>', change: 'take.setAttribute("popovertarget","two")' },
+    { kind: "form owner", body: '<form id="one"><button id="take">Continue</button></form><form id="two"></form>', change: 'two.append(take)' },
+    { kind: "radio destination", body: '<form id="one" action="/add"><input id="take" type="radio" aria-label="Continue"></form>', change: 'one.action="/remove"' },
+    { kind: "region", body: '<h2 id="account">Birch</h2><section aria-labelledby="account"><button id="take">Continue</button></section>', change: 'account.textContent="Maple"' },
+    { kind: "radio owner", body: '<form id="one"></form><form id="two"></form><input id="take" type="radio" form="one" aria-label="Continue">', change: 'take.setAttribute("form","two")' },
+    { kind: "download", body: '<a id="take" href="#next">Continue</a>', change: 'take.setAttribute("download","file.txt")' },
     { kind: "submitting tab", body: '<form action="/save" onsubmit="event.preventDefault()"><button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div></form>', change: 'take.form.action="/remove"' },
   ]) {
     run(`refuses a changed action behind a ${kind} with the same name`, async () => {
@@ -441,6 +450,28 @@ describe("a browser script on agent-browser and its Chrome", () => {
       expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
     }, 30_000);
   }
+
+  run("rejects a link moved to a different record on hover and accepts a fresh reference", async () => {
+    await fixture.resetMouse();
+    const url = fx.page("/new-account", `<!doctype html><title>Ready</title>
+      <article id="account" aria-label="Birch"><a id="take" href="#details">Details</a></article>
+      <script>
+        take.onpointerenter=()=>account.setAttribute("aria-label","Maple");
+        take.onpointerdown=e=>{ if(e.isTrusted) document.title+="!" };
+        take.onclick=e=>{ e.preventDefault(); if(e.isTrusted) document.title+=account.getAttribute("aria-label") };
+      </script>`);
+    const click = (tree: string) => {
+      const ref = /link "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      return call("agent_browser_click", { selector: "@" + ref });
+    };
+    const stale = await click(textOf(await call("agent_browser_open", { url })));
+    expect(stale.isError, textOf(stale)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+    const fresh = await click(textOf(await call("agent_browser_snapshot", {})));
+    expect(fresh.isError, textOf(fresh)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready!Maple"');
+  }, 30_000);
 
   run("does not let a replacement icon button inherit the original ref", async () => {
     const url = fx.page("/icon-actions", `<!doctype html><title>Ready</title>
