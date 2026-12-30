@@ -392,6 +392,7 @@ function entityMarkdown(entity: Row): string | undefined {
 function renderDraftJsMarkdown(content: unknown, limit: number): string | undefined {
   if (!isRow(content) || !Array.isArray(content.blocks)) return undefined;
   const entities = readEntityMap(content.entityMap ?? content.entity_map);
+  const renderedEntities = new Map<string, string | undefined>();
   // Each Unicode code point uses at most 2 UTF-16 code units, so stopping past `2 * limit + 2`
   // guarantees `clip(..., limit)` sees the exact prefix while bounding memory on repeated entities.
   const maxUnits = Math.max(0, limit) * 2 + 2;
@@ -453,7 +454,8 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
         if (key === undefined || seen.has(key)) continue;
         seen.add(key);
         const entity = entities.get(key);
-        const rendered = entity ? entityMarkdown(entity) : undefined;
+        if (entity && !renderedEntities.has(key)) renderedEntities.set(key, entityMarkdown(entity));
+        const rendered = renderedEntities.get(key);
         if (rendered) {
           push("block", rendered);
           emitted = true;

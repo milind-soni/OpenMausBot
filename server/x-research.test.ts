@@ -363,6 +363,18 @@ describe("toPost", () => {
     });
     expect(repeated?.articleMarkdown).toBe(`${"x".repeat(1_500)}…`);
 
+    let reads = 0;
+    const empty = toPost({
+      id: "94", authorUsername: "maus", text: "Empty block",
+      article: { title: "Empty", content_state: {
+        blocks: Array.from({ length: 100 }, () => ({ type: "atomic", text: " ", entityRanges: [{ key: 0 }] })),
+        entityMap: [{ key: "0", value: { type: "CODE_BLOCK", data: { get code() { reads++; return "   "; } } } }],
+      } },
+    });
+    expect(empty?.articleMarkdown).toBeUndefined();
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(2);
+
     // 5,000 one-character inline LINK ranges sharing a ~2,000-character URL must stay fast and bounded.
     const longUrl = `https://example.com/${"p".repeat(1_980)}`;
     const started = performance.now();

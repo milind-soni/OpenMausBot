@@ -161,13 +161,14 @@ export function previewGrokMove(bots: readonly GrokBot[], facts: GrokPreviewFact
   for (const bot of bots) {
     try {
       const plan = grokMovePlan(bot, { timeZone: facts.timeZone, takenServers: servers });
+      const name = bot.name || plan.name;
       const here = installed.get(movedKey(plan.packageId));
       if (here) {
-        preview.moved.push({ name: plan.name, botId: here, ...(plan.handover ? { handover: plan.handover } : {}), ...waiting(plan.name) });
+        preview.moved.push({ name, botId: here, ...(plan.handover ? { handover: plan.handover } : {}), ...waiting(name) });
         continue;
       }
       for (const connection of plan.document.package.connections ?? []) servers.add(connection.key);
-      preview.plans.push({ ...plan, addedAs: takeImportName(plan.name, names), ...waiting(plan.name) });
+      preview.plans.push({ ...plan, name, addedAs: takeImportName(plan.name, names), ...waiting(name) });
       imported.add(bot.name);
     } catch {
       preview.unreadable.push(bot.name);

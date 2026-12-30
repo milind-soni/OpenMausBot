@@ -30,9 +30,12 @@ import { MAX_QUESTIONS, parseProtocolAskQuestions, pickedOptionLabels, questionA
 function withGrokEfforts(catalog: ModelCatalog): ModelCatalog {
   return {
     ...catalog,
-    options: catalog.options.map((model) => !model.custom && !model.effortLevels && (model.id === "grok-4.6" || model.id === "grok-4.7")
-      ? { ...model, effortLevels: ["low", "medium", "high", "xhigh"] as const }
-      : model),
+    options: catalog.options.map((model) => {
+      if (model.custom || !/^grok-4\.[567]$/.test(model.id)) return model;
+      const contextWindow = model.contextWindow ?? 500_000;
+      if (model.effortLevels || model.id === "grok-4.5") return { ...model, contextWindow };
+      return { ...model, contextWindow, effortLevels: ["low", "medium", "high", "xhigh"] as const };
+    }),
   };
 }
 

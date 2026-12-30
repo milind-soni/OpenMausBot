@@ -29,6 +29,9 @@ it("uses Grok's 500k window for a size-less reading unless the engine supplies a
   expect(contextWindowFor("grok-4.5")).toBe(500_000);
   expect(contextWindowFor("grok-4.7")).toBe(500_000);
   expect(contextWindowFor("grok-4.60")).toBe(256_000);
+  const managed = { default: model, options: [{ id: model, label: model }] };
+  expect(contextWindowFor(model, managed)).toBe(256_000);
+  expect(contextWindowFor(model, managed, 300_000)).toBe(300_000);
   expect(contextWindowFor("grok-4.6-local")).toBe(256_000);
   const catalog = { default: model, options: [{ id: model, label: "Grok 4.6", contextWindow: 200_000 }] };
   expect(contextWindowFor(model, catalog)).toBe(200_000);
