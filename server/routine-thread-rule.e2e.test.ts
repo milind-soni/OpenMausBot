@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { STANDING_HEADING } from "../shared/standing-rules.ts";
 
 it("a rule the person gives in a routine's conversation goes into the routine, so the next run is sent it", async () => {
   const fixture = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
@@ -43,6 +44,7 @@ it("a rule the person gives in a routine's conversation goes into the routine, s
     await cli("wait", "--bot", bot.id, "--task", first.threadId, "--timeout", "20");
     const told = evidence().at(-1);
     expect(told.system).toContain(`holds the runs of your automation "Signup report" (trigger id ${routine.id})`);
+    expect(told.system).toContain(`under a last line that reads "${STANDING_HEADING}"`);
 
     const second = await runOnce("Two new signups.");
     expect(second.threadId).toBe(first.threadId);

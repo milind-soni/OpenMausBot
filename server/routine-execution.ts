@@ -1,4 +1,5 @@
 import { stopCause } from "./drivers/engine-errors.ts";
+import { STANDING_HEADING } from "../shared/standing-rules.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { waitsToWakeAgain } from "./routine-wake-retry.ts";
 import type { Routine, RoutineContextAttachment, RoutineRun, RoutineRunOn, RoutineRunTrigger } from "./routines.ts";
@@ -66,7 +67,7 @@ export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine
 /** For a person's own turn in a conversation that holds a routine's runs. A rule said there lives only in that conversation: no
  * memory capture reads it, and a summary drops it, while the routine's instructions are sent whole on every run. */
 export function routineThreadRulePrompt(routine: { id: string; name: string }): string {
-  return ` This conversation holds the runs of your automation ${JSON.stringify(routine.name)} (trigger id ${routine.id}). When the person tells you here how its runs should go from now on ("from now on…", "always…", "never…", "next time…", or a lasting correction of what a run did), put it in that automation's own instructions in this same turn, before you reply: read them in full with trigger_info, then use trigger action update with all of them and the person's rule added in their own words. For this automation that is the place for the rule, not a skill and not memory: its instructions reach every run whole, and a rule kept only in this conversation is lost when the conversation is summarized. Say in one line that you changed the automation. A request about this one run changes nothing.`;
+  return ` This conversation holds the runs of your automation ${JSON.stringify(routine.name)} (trigger id ${routine.id}). When the person tells you here how its runs should go from now on ("from now on…", "always…", "never…", "next time…", or a lasting correction of what a run did), put it in that automation's own instructions in this same turn, before you reply: read them in full with trigger_info, then use trigger action update with all of them unchanged and the person's rule added in their own words as one "- " line at the very end, under a last line that reads "${STANDING_HEADING}" (write that line once, when it is not there yet; the person sees the lines under it as a list they can edit). For this automation that is the place for the rule, not a skill and not memory: its instructions reach every run whole, and a rule kept only in this conversation is lost when the conversation is summarized. Say in one line that you changed the automation. A request about this one run changes nothing.`;
 }
 
 export function composeExecutionPrompt(

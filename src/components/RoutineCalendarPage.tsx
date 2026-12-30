@@ -31,7 +31,7 @@ import { BotAvatar } from "@/components/Avatar";
 import { useBotEditor } from "./bot-settings/BotEditorContext";
 import { pathForFile } from "@/components/ComposerAttachments";
 import { previousResultsThread, ResultsDestination, resultsOfPlace, RoutineAudience } from "@/components/routines/ResultsDestination";
-import { RoutineOptionCheckbox } from "@/components/routines/RoutineOptionCheckbox";
+import { RoutineOptionCheckbox } from "@/components/routines/RoutineOptionCheckbox"; import { RoutineStandingRules } from "@/components/routines/RoutineStandingRules"; import { joinStanding, splitStanding } from "../../shared/standing-rules";
 import { CronScheduleFields, CronSchedulePreview } from "@/components/routines/CronScheduleFields";
 import { cronChoiceFor, cronDraftFor, cronEditorValue, isCronChoice, type CronChoice } from "@/components/routines/cron-editor";
 import { partlyDone, routineRunLabel, routineRunsOn, routineRunText, routineRunTime, routineScheduleState } from "@/lib/routine-display";
@@ -347,7 +347,7 @@ export function EventEditor({
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
   const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage; const ownerBotId = isRoomMessage && selectedRoom && !roomMembers.some((bot) => bot.id === botIds[0]) ? preferredRoomLead(selectedRoom, state.bots, botIds[0])?.id ?? "" : botIds[0] ?? "";
   const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset" && keptBots.length < 2;
-  const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
+  const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none", ruled = kind === "routine" && routineTarget === "bot";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
   const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
   const cloudHome = state.config?.cloudHome === true;
@@ -941,12 +941,12 @@ export function EventEditor({
             </div>
           </div>
 
-          {advanced && modelControl}
-          {advanced && resultsControl}{advanced && pushLineControl}
+          {advanced && modelControl}{advanced && resultsControl}{advanced && pushLineControl}
           <div className="flex items-start gap-4">
             <FileText size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
-            <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomMessage ? t("routines.editor.roomMessagePlaceholder") : isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
+            <textarea value={ruled ? splitStanding(description).body : description} onChange={(event) => setDescription(ruled ? joinStanding(event.target.value, splitStanding(description).rules) : event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomMessage ? t("routines.editor.roomMessagePlaceholder") : isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
           </div>
+          {ruled && <RoutineStandingRules value={description} onChange={setDescription} indented />}
           {kind === "routine" && existingRoutine?.checks && <RoutineCheckAccountsField checks={existingRoutine.checks} scopes={bots.find((bot) => bot.id === botIds[0])?.connectorScopes} value={checkAccounts} onChange={setCheckAccounts} />}
           {kind === "routine" && routineTarget === "bot" && recurrence !== "none" && <RoutineOptionCheckbox label={t("routines.continuityLabel")} help={t("routines.continuityHelp")} checked={continuity} onChange={setContinuity} indented={advanced} />}
           {showSameConversation && <RoutineOptionCheckbox label={t("routines.sameConversationLabel")} help={t("routines.sameConversationHelp")} checked={sameConversation} onChange={setSameConversation} indented={advanced} />}
