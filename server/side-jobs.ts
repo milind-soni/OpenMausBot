@@ -355,7 +355,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
     if (job === "chat-feedback" || job === "workflow-compare") {
-      const choose = (current: SideJobBot) => meetingSelection(at.modelSelection
+      const choose = (current: SideJobBot) => ownModelSelection(at.modelSelection
         ? { ...current, modelSelection: at.modelSelection } : current, own);
       const selected = choose(bot);
       const compare = own.generateComparisonText ?? own.generateText;
