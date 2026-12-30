@@ -64,8 +64,9 @@ export function createConnectCardWatch<Status>(deps: ConnectCardWatchDeps<Status
 
   async function ask(): Promise<void> {
     asking = true;
-    const ready = deps.ready();
+    let ready = false;
     try {
+      ready = deps.ready();
       const waiting = [...watches].flatMap(([key, watch]) => {
         const card = open(key, watch);
         return card ? [{ key, watch, card }] : [];

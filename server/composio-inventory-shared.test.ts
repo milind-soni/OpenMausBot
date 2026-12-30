@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { forgetInventories } from "./composio-inventory-cache.ts";
 import { adoptComposioShare } from "./composio-share.ts";
-import { authorizeService, connectionChanges, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
+import { authorizeService, connectionChanges, connectionsOwner, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
 let fake: FakeCatalogService;
@@ -69,6 +69,15 @@ describe("the connected-apps inventory the Apps page reads", () => {
     fake.connected = { gmail: { connected: true, status: "ACTIVE" }, slack: { connected: false, status: "INITIATED" } };
     expect((await sharedConnectedInventory({})).services).toHaveProperty("slack");
     expect(reads()).toBe(2);
+  });
+
+  it("belongs to someone else once another user's apps were taken over under the same token, not once a connection changes", async () => {
+    const owner = connectionsOwner({});
+    await authorizeService({}, "slack");
+    await removeAccount({}, "gmail", "ca_fixture");
+    expect(connectionsOwner({})).toBe(owner);
+    await adoptComposioShare({}, "code");
+    expect(connectionsOwner({})).not.toBe(owner);
   });
 
   it("marks when a connection was started, and not when one is removed", async () => {

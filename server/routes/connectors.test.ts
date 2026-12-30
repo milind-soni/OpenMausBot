@@ -238,12 +238,11 @@ describe("a sign-in finished with nobody looking at its card", () => {
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
     expect(h.reads).toHaveBeenCalledTimes(12);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
-    const abandoned = h.reads.mock.calls.length;
-    expect(abandoned).toBeLessThanOrEqual(32);
+    expect(h.reads).toHaveBeenCalledTimes(31);
     expect(vi.getTimerCount()).toBe(0);
     h.world.account = { status: "ACTIVE" };
     await vi.advanceTimersByTimeAsync(60 * MINUTE);
-    expect(h.reads).toHaveBeenCalledTimes(abandoned);
+    expect(h.reads).toHaveBeenCalledTimes(31);
     expect(h.carriedOn).not.toHaveBeenCalled();
   });
 
