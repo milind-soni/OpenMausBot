@@ -1,10 +1,10 @@
-# Cua Driver 0.63.3 third-party notices
+# Cua Driver 0.88.1 third-party notices
 
-OpenMausBot redistributes two executables from the official Cua Driver 0.63.3 Linux x64 release: `cua-driver` and `cua-cursor-theme`.
+OpenMausBot redistributes two executables from the official Cua Driver 0.88.1 Linux x64 release: `cua-driver` and `cua-cursor-theme`.
 
-- Upstream source commit: [`4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`](https://github.com/trycua/cua/commit/4d37ba81f116c42285254bfcd6c8bc0c784ec8e2)
-- Upstream `Cargo.lock` SHA-256: `e08b5e11ca901174a50b1f02fe3c8df2ad44d7bb89f399b28e9ce72008e68973`
-- Release archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`
+- Upstream source commit: [`3dd9b2cb23741fd0ddd2727b51afb965645d43b3`](https://github.com/trycua/cua/commit/3dd9b2cb23741fd0ddd2727b51afb965645d43b3)
+- Upstream `Cargo.lock` SHA-256: `2245edbe46a19ae78f52b7aa876af42958357b0307b2a9c133a0e27791c2ac94`
+- Release archive SHA-256: `04d8bfce3fbd1dca1fbdf67aeea07f5825764c9aa2a5f3d141c62d455ed66b23`
 - Cua's eleven workspace components remain under the accompanying MIT `LICENSE.md`.
 - The embedded Inter 4.001 font remains under the accompanying SIL OFL 1.1 `Inter-OFL-1.1.txt`.
 - Full license texts and attribution for all 388 crates.io packages and Inter are in `THIRD_PARTY_LICENSES.html`.
@@ -36,14 +36,14 @@ The registry inventory is the union of two root-scoped `cargo-about 0.8.4` graph
 
 | Package | Version | License |
 |---|---:|---|
-| cua-cursor-motion | 0.63.3 | MIT |
-| cua-driver | 0.63.3 | MIT |
-| cua-driver-contract | 0.63.3 | MIT |
-| cua-driver-core | 0.63.3 | MIT |
-| cua-driver-sdk | 0.63.3 | MIT |
-| cursor-overlay | 0.63.3 | MIT |
-| cursor-theme-cli | 0.63.3 | MIT |
-| platform-linux | 0.63.3 | MIT |
+| cua-cursor-motion | 0.88.1 | MIT |
+| cua-driver | 0.88.1 | MIT |
+| cua-driver-contract | 0.88.1 | MIT |
+| cua-driver-core | 0.88.1 | MIT |
+| cua-driver-sdk | 0.88.1 | MIT |
+| cursor-overlay | 0.88.1 | MIT |
+| cursor-theme-cli | 0.88.1 | MIT |
+| platform-linux | 0.88.1 | MIT |
 | cua-agent-setup | 0.31.1 | MIT |
 | cua-home | 0.31.1 | MIT |
 | cua-telemetry | 0.31.1 | MIT |
