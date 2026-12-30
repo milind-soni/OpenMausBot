@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, verificationServerArgs, verificationServerEnvironment, type VerificationServer } from "../scripts/control-omb.ts";
+import { callTool, toolCallContextFromEnv } from "./drivers/agents-call.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -107,6 +108,25 @@ it("opens a new teammate thread on the model this call picks, without changing t
   expect(after.alwaysAllow).toEqual(before.alwaysAllow);
   expect(after.newThreadModel).toBe(before.newThreadModel);
   expect(await task(helper, before.threadId)).toMatchObject({ modelSelection: before.modelSelection });
+}, 60_000);
+
+it("takes the choice as the JSON text the tool asks for, and refuses text it cannot read without opening a thread", async () => {
+  const chief = await newBot("JSON chief");
+  const helper = await newBot("JSON helper");
+  const threadId = (await profile(chief)).threadId;
+  const context = toolCallContextFromEnv({ OMB_HARNESS_URL: session.info.url, OMB_COMMS_TOKEN: await mint(chief, threadId), OMB_BOT_ID: chief, OMB_THREAD_ID: threadId });
+  const before = (await profile(helper)).tasks.length;
+  const hand = (model_selection: unknown) => callTool("coordinate_bots", { bot_ids: [helper], message: "Review it from JSON.", thread: "new", reply: "none", model_selection }, context);
+  for (const bad of ['{"instanceId":"claude",', '["claude"]', "claude-opus-5"]) {
+    const refused = await hand(bad);
+    expect(refused.isError, bad).toBe(true);
+    expect(refused.text).toContain('{"model_selection":{"instanceId":"codex","model":"gpt-5"}}');
+  }
+  expect((await profile(helper)).tasks).toHaveLength(before);
+  const sent = await hand(JSON.stringify({ ...opus, variant: "" }));
+  expect(sent.isError, sent.text).toBeFalsy();
+  const opened = (await profile(helper)).tasks.filter((row: any) => row.openedBy?.pickedModel);
+  expect(opened).toEqual([expect.objectContaining({ modelSelection: opus })]);
 }, 60_000);
 
 it("keeps today's behaviour when model_selection is left out", async () => {
