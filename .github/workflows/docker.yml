@@ -620,7 +620,17 @@ jobs:
             test "$(inside -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
             test "$(inside --interface "$ip" -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
           done
+          # An address the machine got after its start (a machine resumed elsewhere).
+          docker network create omb-late-ci >/dev/null
+          docker network connect omb-late-ci rewritten
+          late=$(docker inspect -f '{{(index .NetworkSettings.Networks "omb-late-ci").IPAddress}}' rewritten)
+          test -n "$late" && test "$late" != "$ip"
+          for at in 127.0.0.1 "$late"; do
+            test "$(inside --interface "$late" -H "Host: $host" "http://$at:8080/")" = 200
+            test "$(inside --interface "$late" -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
+          done
           docker rm -f rewritten >/dev/null
+          docker network rm omb-late-ci >/dev/null
           # Unset, the same proxy gets no page and a healthy health check, as before.
           run_home plain 18087
           test "$(code -H 'Host: 10.1.2.3:8080' -H 'CF-Connecting-IP: 203.0.113.50' http://127.0.0.1:18087/)" = 403
