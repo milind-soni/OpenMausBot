@@ -38,16 +38,20 @@ const WATCH_PRESS = `(token, point, permitted) => {
     delete globalThis[slot];
     return blocked;
   };
-  const timer = setTimeout(finish, 250);
+  let timer = setTimeout(finish, 250);
   globalThis[slot] = { token, finish };
   const intercept = event => {
-    if (!event.isTrusted || event.button !== 0 || Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
+    if (!event.isTrusted) return;
+    if (started && event.type === "pointerdown") return listeners.abort();
+    if (event.button !== 0 || Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
     if (event.type === "pointerdown") {
-      if (event.pointerType !== "mouse" || started) {
+      if (event.pointerType !== "mouse") {
         listeners.abort();
         return;
       }
       started = true;
+      clearTimeout(timer);
+      timer = setTimeout(finish, 15_000);
       if (!permitted(event, true)) blocked = "press";
     } else if (!started) return;
     else if (!blocked && (event.type === "pointerup" || event.type === "click") && !permitted(event, false)) {

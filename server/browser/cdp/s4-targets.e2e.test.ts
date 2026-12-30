@@ -374,6 +374,23 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("[document.title,location.hash]")).toEqual(["Log!", ""]);
   });
 
+  it.each(["before", "after"])("keeps the destination check through a delay %s mouse release", async (when) => {
+    await page.navigate(fx.page("/held-link", `<!doctype html><title>Log</title>
+      <a id="take" href="#view" onpointerdown="document.title+='!';this.href='#remove'" onclick="document.title+='Clicked'">Review</a>`));
+    const release = page.mouse.up.bind(page.mouse);
+    const hold = vi.spyOn(page.mouse, "up").mockImplementationOnce(async options => {
+      if (when === "before") await new Promise(resolve => setTimeout(resolve, 400));
+      await release(options);
+      if (when === "after") await new Promise(resolve => setTimeout(resolve, 400));
+    });
+    try {
+      await expect(page.click({ selector: "#take" })).rejects.toThrow(/press may have taken effect/u);
+    } finally {
+      hold.mockRestore();
+    }
+    expect(await page.evaluate("[document.title,location.hash]")).toEqual(["Log!", ""]);
+  });
+
   it("allows a disclosure to expand and attach its panel on press", async () => {
     await page.navigate(fx.page("/expand", `<!doctype html><title>Ready</title>
       <button id="details" aria-expanded="false" onclick="if(event.isTrusted)document.title='Opened'">Details</button>
