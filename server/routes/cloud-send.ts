@@ -30,6 +30,7 @@ import { threadHeads } from "../message-db.ts";
 import type { LineLanguage } from "../server-lines.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
+import type { WebhookReach } from "../../shared/webhooks.ts";
 import type { BotRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -50,6 +51,8 @@ export interface CloudSendRouteDeps extends Pick<CloudSendSources, "appVersion" 
   connectionsMoved?(language?: string): void;
   /** What only a move carries: automations, skill extras and bot fields, memory, and bot files. */
   move?: MoveKindsDeps & Omit<MoveMemoryDeps, "bot" | "owner">;
+  /** Who can send to this server's webhook addresses. */
+  webhookReach?(): WebhookReach | undefined;
   /** This server's automations, which a Cloud home stops for a computer whose bots go home to it. */
   automations?: MoveAutomations;
   /** A team's server: nothing of one person's computer moves in, and every send or move route answers this but to a
@@ -109,7 +112,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     if (move && home && await moveLeaseRoute({ leases, owner: move.owner }, ctx)) return;
     if (move && home && await arrivedRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks, owner: move.owner, lineLanguage: deps.lineLanguage ?? (() => deps.config().language), ...(deps.connectionsMoved ? { stayed: deps.connectionsMoved } : {}) }, ctx)) return;
     if (move && deps.cloudHome && deps.automations && await automationsOffRoute({ automations: deps.automations, owner: move.owner }, ctx)) return;
-    if (move && !deps.cloudHome && await homeRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks }, ctx)) return;
+    if (move && !deps.cloudHome && await homeRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks, webhookReach: deps.webhookReach }, ctx)) return;
     if (path === "/api/cloud-send/manifest") {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
       if (!deps.chats) return json(res, 404, { error: "not found" });

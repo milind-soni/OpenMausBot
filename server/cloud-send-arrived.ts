@@ -15,6 +15,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
 import type { Store } from "./store.ts";
 import type { WebhookManager } from "./webhooks.ts";
+import type { WebhookReach } from "../shared/webhooks.ts";
 
 const FILE = "moved-from.json";
 
@@ -32,9 +33,12 @@ export function movedFrom(dataDir: string): MovedFrom | null {
 export const webhookMovedLine = (name: string, place = "My Cloud", language?: string) =>
   serverLine(language, "server.moves.webhookMoved", { name, place });
 
-export const webhookHomeLine = (name: string) => chatNotice("chat.notice.webhookHome", { name });
+type HomeNotice = "chat.notice.webhookHome" | "chat.notice.webhookHomeLocal";
+const homeNotice = (reach: WebhookReach = "internet"): HomeNotice => reach === "internet" ? "chat.notice.webhookHome" : "chat.notice.webhookHomeLocal";
 
-const botLine = (key: "chat.notice.webhookHome", name: string) =>
+export const webhookHomeLine = (name: string, reach?: WebhookReach) => chatNotice(homeNotice(reach), { name });
+
+const botLine = (key: HomeNotice, name: string) =>
   ({ role: "bot" as const, kind: "text" as const, text: chatNotice(key, { name }), textCode: key, textParams: { name } });
 
 export interface ArrivedDeps {
@@ -83,7 +87,7 @@ const homeBody = z.object({ v: z.literal(1), webhooks: webhookIds.optional() });
  * on My Cloud that its webhook had a new address says once that it has an address here again; `webhooks`: only these, the
  * ones this computer brought, when My Cloud goes on with other computers' bots. The record of where the bots came from
  * came home with them and goes now. False when the path is not this route. */
-export async function homeRoute(deps: Omit<ArrivedDeps, "owner">, { req, res, path, method, json, readBody }: RouteContext): Promise<boolean> {
+export async function homeRoute(deps: Omit<ArrivedDeps, "owner"> & { webhookReach?(): WebhookReach | undefined }, { req, res, path, method, json, readBody }: RouteContext): Promise<boolean> {
   if (path !== "/api/cloud-send/home") return false;
   if (method !== "POST") { req.resume(); json(res, 405, { error: "method not allowed" }); return true; }
   const body = homeBody.safeParse(await readBody(req, 64 * 1024));
@@ -98,7 +102,7 @@ export async function homeRoute(deps: Omit<ArrivedDeps, "owner">, { req, res, pa
   });
   // Gone before the lines go: coming home again after a crash here never has a bot say it twice.
   rmSync(join(deps.dataDir, FILE), { force: true });
-  for (const line of telling) deps.store.appendMessage(line.threadId, botLine("chat.notice.webhookHome", line.name));
+  for (const line of telling) deps.store.appendMessage(line.threadId, botLine(homeNotice(deps.webhookReach?.()), line.name));
   json(res, 200, { v: 1, told: telling.length });
   return true;
 }
