@@ -362,18 +362,16 @@ const bridge = {
       act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
         ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
       onUnread: (cb) => {
-        const handler = (_event, unread) => cb(railNews(unread));
-        ipcRenderer.on("rail:unread", handler);
+        const unsubscribe = hear("rail:unread", railNews)(cb);
         // The foot loads after the rail's page, and main may have told it already.
         if (railUnread !== null) cb(railUnread);
-        return () => ipcRenderer.removeListener("rail:unread", handler);
+        return unsubscribe;
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
       onTabs: (cb) => {
-        const handler = (_event, room) => cb(tabsRoomOf(room));
-        ipcRenderer.on("rail:tabs", handler);
+        const unsubscribe = hear("rail:tabs", tabsRoomOf)(cb);
         cb(railTabs);
-        return () => ipcRenderer.removeListener("rail:tabs", handler);
+        return unsubscribe;
       },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
