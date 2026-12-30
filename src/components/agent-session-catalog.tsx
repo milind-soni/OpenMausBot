@@ -3,6 +3,7 @@ import { History } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import type { ImportAgent } from "@/state/import-agent-session";
+import { OpenClawMark } from "./OpenClawMark";
 import {
   AntigravityMark,
   ClaudeMark,
@@ -45,6 +46,7 @@ const AGENT_CATALOG: Readonly<Record<string, AgentCatalogEntry>> = {
     renderIcon: () => <OpenCodeMark size={16} />,
     companionAgents: ["opencode"],
   },
+  openclaw: { labelKey: "agentSessions.openclaw", renderIcon: () => <OpenClawMark size={16} /> },
 };
 
 export function getAgentLabel(id: ImportAgent, fallbackLabels?: ReadonlyMap<ImportAgent, string>): string {

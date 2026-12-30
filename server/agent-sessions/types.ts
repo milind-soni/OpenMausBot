@@ -10,6 +10,7 @@ export const AGENT_SESSION_AGENTS = [
   "hermes",
   "opencode",
   "opencode2",
+  "openclaw",
 ] as const;
 export type BuiltInAgentSessionAgent = (typeof AGENT_SESSION_AGENTS)[number];
 export type AgentSessionAgent = BuiltInAgentSessionAgent | (string & {});

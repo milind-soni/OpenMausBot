@@ -6,6 +6,7 @@ import { DeepSeekSessionProvider } from "./deepseek.ts";
 import { GrokSessionProvider } from "./grok.ts";
 import { HermesSessionProvider } from "./hermes.ts";
 import { MuseSessionProvider } from "./muse.ts";
+import { OpenClawSessionProvider } from "./openclaw.ts";
 import { OpenCodeSessionProvider } from "./opencode.ts";
 import { OpenCode2SessionProvider } from "./opencode2.ts";
 import { PiSessionProvider } from "./pi.ts";
@@ -22,5 +23,6 @@ export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
     HermesSessionProvider,
     OpenCodeSessionProvider,
     OpenCode2SessionProvider,
+    OpenClawSessionProvider,
   ]);
 }

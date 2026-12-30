@@ -1,7 +1,7 @@
 # Import a terminal agent session
 
 A conversation started in Claude Code, Codex, Pi, Antigravity, Muse Code,
-DeepSeek Harness, Grok, Hermes, OpenCode, or OpenCode 2 on this
+DeepSeek Harness, Grok, Hermes, OpenCode, OpenCode 2, or OpenClaw on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -17,7 +17,7 @@ modes. It appears for any bot running on a registered agent driver (`claudeAgent
 `grokBuild`, `hermesAgent`, `opencodeGo`). The dialog lists the CLI's own sessions for each
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
-a sort (last updated or created) sit above the list. The filter lists all
+a sort (last updated or created) sit above the list. The filter lists all eleven
 built-in agents with the bot's own agent chosen first (and both OpenCode and
 OpenCode 2 selected together for an OpenCode bot); choosing others shows
 their sessions with a line that they will open as a new conversation on this bot. The dialog opens with the newest 250
@@ -112,7 +112,15 @@ a conversation already holds is not offered again.
   and OpenCode 2.4 `session_part` rows (`parent_id IS NULL`, `time_archived IS
   NULL`) using covering-index discovery aggregates and lazy `session_part`
   hydration, resuming natively on `opencodeGo` bots alongside OpenCode V1.
-- The filter menu lists all built-in agents as multi-select checkboxes with
+- The OpenClaw list scans `<OPENCLAW_STATE_DIR>/agents/<agentId>/sessions/*.jsonl`
+  (merging legacy `~/.clawdbot/agents` beside `~/.openclaw/agents` while
+  skipping non-`sessions` subdirs, compaction checkpoints, trajectories, and
+  reset/deleted archives), enriches metadata from `sessions.json` while
+  excluding subagent/archived/cron rows, resolves OpenClaw's message-graph tree
+  with `type: "leaf"` navigation controls and `appendMode: "side"` exclusions
+  using adaptive edge windows and zero-allocation Buffer line pre-filtering,
+  and imports as cross-agent transcript replay into any eligible bot.
+- The filter menu lists all eleven built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
   The bot's own agent is checked first; checking another combines their sessions
@@ -312,8 +320,9 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, OpenCode 2). A bot
-  whose engine has no registered provider shows no import entry.
+- Any agent outside the eleven registered providers (Claude Code, Codex, Pi,
+  Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, OpenCode 2,
+  OpenClaw). A bot whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the
   copy and the cursor, but the fixture does not run a Codex turn, so the real

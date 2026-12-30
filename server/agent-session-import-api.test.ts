@@ -306,7 +306,7 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
   }
 }, 90_000);
 
-it("lists, searches, and imports Pi, DeepSeek Harness, Hermes, and OpenCode 2 sessions in an isolated fixture", async () => {
+it("lists, searches, and imports Pi, DeepSeek Harness, Hermes, OpenCode 2, and OpenClaw sessions in an isolated fixture", async () => {
   const fixture = await launchVerificationServer({ ...process.env });
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -367,13 +367,23 @@ it("lists, searches, and imports Pi, DeepSeek Harness, Hermes, and OpenCode 2 se
     ocDb.prepare("INSERT INTO session_part VALUES (?, ?, 0, 'text', 1796029303000, 1796029303000, ?)").run("m2", ocId, JSON.stringify({ type: "text", text: "OpenCode 2 remembered PELICAN." }));
     ocDb.close();
 
+    // Seed OpenClaw session under fixture HOME/.openclaw/agents/main/sessions.
+    const openclawSession = "22222222-2222-4222-8222-222222222222";
+    const openclawDir = join(home, ".openclaw", "agents", "main", "sessions");
+    mkdirSync(openclawDir, { recursive: true });
+    writeFileSync(join(openclawDir, `${openclawSession}.jsonl`), [
+      { type: "session", version: 3, id: openclawSession, cwd: project, timestamp: "2026-11-30T09:05:00.000Z" },
+      { type: "message", id: "cu1", parentId: null, timestamp: "2026-11-30T09:05:01.000Z", message: { role: "user", content: "OpenClaw prompt for PELICAN." } },
+      { type: "message", id: "ca1", parentId: "cu1", timestamp: "2026-11-30T09:05:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "OpenClaw remembered PELICAN." }] } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
     const { bot } = (await api("POST", "/api/bots", { name: "Multi-agent importer" })).body;
 
-    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek,hermes,opencode2&q=PELICAN`);
+    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek,hermes,opencode2,openclaw&q=PELICAN`);
     expect(combined.status).toBe(200);
-    expect(combined.body.total).toBe(4);
+    expect(combined.body.total).toBe(5);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok", "hermes", "opencode", "opencode2",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok", "hermes", "opencode", "opencode2", "openclaw",
     ]);
 
     const importedDsh = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" });
@@ -399,6 +409,14 @@ it("lists, searches, and imports Pi, DeepSeek Harness, Hermes, and OpenCode 2 se
     expect(ocMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
       ["user", "text", "OpenCode 2 prompt for PELICAN."],
       ["bot", "text", "OpenCode 2 remembered PELICAN."],
+    ]);
+
+    const importedClaw = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "openclaw", sessionId: openclawSession });
+    expect(importedClaw.status).toBe(201);
+    const clawMessages = (await api("GET", `/api/threads/${importedClaw.body.task.threadId}/messages?limit=20`)).body.messages;
+    expect(clawMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
+      ["user", "text", "OpenClaw prompt for PELICAN."],
+      ["bot", "text", "OpenClaw remembered PELICAN."],
     ]);
   } finally {
     await fixture.close();

@@ -140,12 +140,13 @@ describe("importing a terminal agent session", () => {
     await expect.poll(() => evaluate(`document.querySelector('[role="menu"]')?.textContent.includes('Claude Code') ?? false`), { timeout: 5_000 }).toBe(true);
     expect(await evaluate(`(() => {
       const items = [...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')];
-      return items.length === 10
+      return items.length === 11
         && items.every((item) => item.children[1]?.querySelector('svg'))
         && items.some((item) => (item.textContent || '').includes('Claude Code') && item.getAttribute('aria-checked') === 'true')
         && items.some((item) => (item.textContent || '').includes('Codex') && item.getAttribute('aria-checked') === 'false')
         && items.some((item) => (item.textContent || '').includes('Hermes') && item.getAttribute('aria-checked') === 'false')
-        && items.some((item) => (item.textContent || '').includes('OpenCode 2') && item.getAttribute('aria-checked') === 'false'); })()`)).toBe(true);
+        && items.some((item) => (item.textContent || '').includes('OpenCode 2') && item.getAttribute('aria-checked') === 'false')
+        && items.some((item) => (item.textContent || '').includes('OpenClaw') && item.getAttribute('aria-checked') === 'false'); })()`)).toBe(true);
     // Multi-select Codex alongside Claude Code (menu stays open and combines both agents).
     expect(await evaluate(`(() => {
       const item = [...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')].find((node) => (node.textContent || '').includes('Codex'));
@@ -154,7 +155,7 @@ describe("importing a terminal agent session", () => {
     await expect.poll(() => evaluate(`(() => {
       const items = [...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')];
       const checked = items.filter((item) => item.getAttribute('aria-checked') === 'true');
-      return items.length === 10 && checked.length === 2; })()`), { timeout: 5_000 }).toBe(true);
+      return items.length === 11 && checked.length === 2; })()`), { timeout: 5_000 }).toBe(true);
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("250 / 507 sessions");
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("Codex terminal session");
     await expect.poll(() => evaluate(`document.querySelector('[role="dialog"]')?.textContent.includes('This bot runs Claude Code') ?? false`), { timeout: 5_000 }).toBe(true);
@@ -165,7 +166,7 @@ describe("importing a terminal agent session", () => {
       return Boolean(clear); })()`)).toBe(true);
     await expect.poll(() => evaluate(`(() => {
       const items = [...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')];
-      return items.length === 10 && items.every((item) => item.getAttribute('aria-checked') === 'false'); })()`), { timeout: 5_000 }).toBe(true);
+      return items.length === 11 && items.every((item) => item.getAttribute('aria-checked') === 'false'); })()`), { timeout: 5_000 }).toBe(true);
     await expect.poll(snapshot, { timeout: 10_000 }).toContain("No agents selected.");
     // Re-select Claude Code only and close the menu.
     expect(await evaluate(`(() => {
@@ -231,7 +232,7 @@ describe("importing a terminal agent session", () => {
     expect(await evaluate(`(() => { const button = ${filters}; button?.click(); return Boolean(button); })()`)).toBe(true);
     await expect.poll(() => evaluate(`(() => {
       const items = [...document.querySelectorAll('[role="menu"] [role="menuitemcheckbox"]')];
-      return items.length === 10
+      return items.length === 11
         && items.some((item) => (item.textContent || '').includes('Claude Code') && item.getAttribute('aria-checked') === 'false')
         && items.some((item) => (item.textContent || '').includes('Codex') && item.getAttribute('aria-checked') === 'true'); })()`), { timeout: 5_000 }).toBe(true);
     expect(await evaluate(`(() => { const button = ${filters}; button?.click(); return Boolean(button); })()`)).toBe(true);

@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, Hermes, OpenCode, and OpenCode 2 sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, Hermes, OpenCode, OpenCode 2, and OpenClaw sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -648,6 +648,14 @@ describe("AgentSessionSearch", () => {
     ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)").run("vp1", "vm1", ocV1Id, 1793537001000, 1793537001000, JSON.stringify({ type: "text", text: "OpenCode V1 shared token ALBATROSS" }));
     ocDb.close();
 
+    const openclawHome = join(root, ".openclaw");
+    const openclawDir = join(openclawHome, "agents", "main", "sessions");
+    mkdirSync(openclawDir, { recursive: true });
+    writeFileSync(join(openclawDir, `${FIRST}.jsonl`), [
+      { type: "session", version: 3, id: FIRST, cwd: sharedDir, timestamp: "2026-11-01T14:00:00.000Z" },
+      { type: "message", id: "ocu1", parentId: null, timestamp: "2026-11-01T14:00:01.000Z", message: { role: "user", content: "OpenClaw shared token ALBATROSS" } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
     const targets = [
       { agent: "pi", home: piHome },
       { agent: "antigravity", home: geminiHome },
@@ -657,6 +665,7 @@ describe("AgentSessionSearch", () => {
       { agent: "hermes", home: hermesHome },
       { agent: "opencode", home: opencodeHome },
       { agent: "opencode2", home: opencodeHome },
+      { agent: "openclaw", home: openclawHome },
     ] as const;
 
     for (const target of targets) {
@@ -664,11 +673,11 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(8);
+    expect(combined?.total).toBe(9);
     expect(combined?.sessions.map((s) => s.agent).sort()).toEqual([
-      "antigravity", "deepseek", "grok", "hermes", "muse", "opencode", "opencode2", "pi",
+      "antigravity", "deepseek", "grok", "hermes", "muse", "openclaw", "opencode", "opencode2", "pi",
     ]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 8)).toBe(true);
+    expect(combined?.sessions.every((s) => s.projectSessions === 9)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");
