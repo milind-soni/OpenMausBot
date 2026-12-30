@@ -75,7 +75,7 @@ const AWAY = new Set(["switch", "done", "keeping"]);
 const MOVING = new Set(["copy", "wait", "freeze", "final", "check", "switch"]);
 /** The phases a restart of this app would cut into: from the wait for the quiet moment to the switch. */
 const CUT_SHORT = new Set(["wait", ...FROZEN, "switch"]);
-import { AUTOMATION, watched, switchOn, automationsOn, keptSwitches } from "./one-home-switches.mjs";
+import { parseKeep, AUTOMATION, watched, switchOn, automationsOn, keptSwitches } from "./one-home-switches.mjs";
 export { switchOn, automationsOn, keptSwitches };
 
 /** At most this many ids of a kind in the log line. */
@@ -136,7 +136,7 @@ export const awayIn = (journal) => AWAY.has(journal?.phase ?? "");
  * computer opened again. */
 export const underWay = (journal) => journal?.phase === "keeping" && Boolean(journal.offThere || journal.thawed);
 
-export { parseKeep } from "./one-home-switches.mjs";
+export { parseKeep };
 
 /** What arrived, in counts a person recognises: only what both sides hold, this computer's manifest against My Cloud's. */
 export function arrivedCounts(here, there) {
