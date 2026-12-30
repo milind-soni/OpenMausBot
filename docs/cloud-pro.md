@@ -1443,12 +1443,14 @@ so a client's own `X-Forwarded-For` or `Cf-Connecting-IP` changes nothing.
 name, so behind such a proxy every page would be 403 while `/api/health`, which
 also answers by address, says all is well. With the setting, a request gets the
 public name before the edge's host rules when it comes from an address in
-`OMB_CLOUD_TRUSTED_PROXIES`, carries the client address header, and does not
-come from the machine itself: not from loopback, not from an address the
-machine had at start, not from the address it connected to. Such a local
-request keeps its own `Host` (403 for a wrong one) and is counted as itself
-whatever client it names, so a bot's process can neither pass as an outside
-visitor nor clear a lockout. This rests on the machine's port being reachable
+`OMB_CLOUD_TRUSTED_PROXIES`, carries the client address header, and comes
+neither from loopback, nor from an address the machine had at start, nor in on
+loopback, nor from the very address it connected to. Such a local request keeps
+its own `Host` (403 for a wrong one) and is counted as itself whatever client it
+names. One local case is left: a process that connects from an address the
+machine got after its start to another of its own can name a client, which
+changes only whose lockout its failed codes count toward, never who is signed
+in. All this rests on the machine's port being reachable
 only through the proxy: name the proxy's own address if other machines share
 its private network. The proxy's original name is lost, so every name it
 forwards to the home is served as the public one.

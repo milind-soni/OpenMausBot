@@ -8,7 +8,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startRewritingProxy, visit, visitThroughProxy, wrongPairing } from "../scripts/testing/edge-host-check.mjs";
+import { signedPairing, startRewritingProxy, visit, visitThroughProxy, wrongPairing } from "../scripts/testing/edge-host-check.mjs";
 import { cloudHomeConfiguration } from "./cloud-home.ts";
 import { cloudHomeChildEnvironments, edgeHostRule } from "./cloud-home-start.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -22,6 +22,13 @@ const contract: NodeJS.ProcessEnv = {
   OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${NAME}`,
 };
 const behindProxy = { OMB_CLOUD_TRUSTED_PROXIES: "private_ranges", OMB_CLOUD_CLIENT_IP_HEADER: "CF-Connecting-IP", OMB_CLOUD_EDGE_HOST_REWRITTEN: "1" };
+/** The rule for a test whose proxy stands on this very machine: it connects from the machine's own address and in on loopback,
+ * both refused by design, so those two parts are taken out. The image's workflow tries the rule whole. */
+const ruleForLocalProxy = (host = NAME) => {
+  const rule = edgeHostRule(behindProxy, host, []), without = rule.replace(" || {http.request.local.host}.startsWith('127.')", "");
+  expect(without).not.toBe(rule);
+  return without;
+};
 const edgeEnvironment = (env: NodeJS.ProcessEnv) => cloudHomeChildEnvironments(cloudHomeConfiguration({ ...contract, ...env })!, { ...contract, PATH: "/usr/bin:/bin", ...env }, "/data").edge;
 
 it("writes the rule only when it is asked for, and refuses settings it does not go with", () => {
@@ -34,11 +41,15 @@ it("writes the rule only when it is asked for, and refuses settings it does not 
   expect(edgeEnvironment({ OMB_CLOUD_EDGE_HOST_RULE: "respond 200" })).not.toHaveProperty("OMB_CLOUD_EDGE_HOST_RULE");
   expect(edgeEnvironment(behindProxy).OMB_CLOUD_EDGE_HOST_RULE).toBe(edgeHostRule(behindProxy, NAME));
   expect(edgeHostRule(behindProxy, NAME, ["10.1.2.3", "fd00::5", "') || true"])).toBe([
-    "@fromHere expression `remote_ip('127.0.0.0/8', '::1', '10.1.2.3', 'fd00::5') || {http.request.remote.host} == {http.request.local.host}`",
+    "@fromHere expression `remote_ip('127.0.0.0/8', '::1', '10.1.2.3', 'fd00::5') || {http.request.remote.host} == {http.request.local.host} || {http.request.local.host}.startsWith('127.') || {http.request.local.host} == '::1'`",
     "vars @fromHere client_ip {remote_host}",
     "@hostRewritten {", "\tremote_ip private_ranges", "\theader CF-Connecting-IP *", "\texpression `{client_ip} != {remote_host}`", "}",
     `request_header @hostRewritten Host ${NAME}`,
   ].join("\n"));
+  // The public address's port stays, as in a browser's own Origin; the host rules compare the name alone.
+  const withPort = edgeEnvironment({ ...behindProxy, OMB_PUBLIC_URL: `https://${NAME}:8443` });
+  expect(withPort.OMB_CLOUD_EDGE_HOST_RULE).toMatch(/\nrequest_header @hostRewritten Host home\.example\.test:8443$/);
+  expect(withPort.OMB_CLOUD_PUBLIC_HOST).toBe(NAME);
   expect(() => edgeHostRule({ ...behindProxy, OMB_CLOUD_EDGE_HOST_REWRITTEN: "yes" }, NAME)).toThrow(/must be 1/);
   expect(() => edgeHostRule({ OMB_CLOUD_EDGE_HOST_REWRITTEN: "1" }, NAME)).toThrow(/needs OMB_CLOUD_TRUSTED_PROXIES/);
   expect(() => edgeHostRule({ ...behindProxy, OMB_CLOUD_EDGE_TLS: "1" }, NAME)).toThrow(/not with OMB_CLOUD_EDGE_TLS/);
@@ -130,10 +141,8 @@ describe.skipIf(!caddyBin)("the real edge", () => {
     }
   });
 
-  // The proxy connects from this machine's own private address, which the rule refuses by design: it is told of no own
-  // address here, and still knows its loopback and the address each connection came in on.
   it.skipIf(!lan)("answers a page, pairing, sign-in, webhook, upload, event stream and WebSocket through the proxy", async () => {
-    const env = { ...edgeEnvironment(behindProxy), OMB_CLOUD_EDGE_HOST_RULE: edgeHostRule(behindProxy, NAME, []) };
+    const env = { ...edgeEnvironment(behindProxy), OMB_CLOUD_EDGE_HOST_RULE: ruleForLocalProxy() };
     const edge = await startEdge(env), through = await throughProxy(edge);
     const passed = await visitThroughProxy({ port: through.port, name: NAME, secret });
     expect(passed).toEqual(expect.arrayContaining(["a page", "a signed pairing", "a sign-in sets a Secure cookie", "a webhook", "a 3 MB upload", "the event stream, not held back", "a WebSocket"]));
@@ -143,8 +152,25 @@ describe.skipIf(!caddyBin)("the real edge", () => {
     const nameless = await throughProxy(edge, false);
     expect((await visit(nameless, "GET", "/")).status).toBe(403);
     expect((await visit(nameless, "GET", "/api/health")).status).toBe(200);
-    // An address the machine got after its start is known by the connection alone.
-    expect((await visit({ port: edge, host: lan, localAddress: lan }, "GET", "/", { headers: { host: "elsewhere.example.test", "cf-connecting-ip": "203.0.113.50" } })).status).toBe(403);
+  }, 60_000);
+
+  it.skipIf(!lan)("keeps the public address's port, so the home's own page passes the origin check", async () => {
+    const address = `${NAME}:8443`, origin = `https://${address}`;
+    const edge = await startEdge({ ...edgeEnvironment({ ...behindProxy, OMB_PUBLIC_URL: origin }), OMB_CLOUD_EDGE_HOST_RULE: ruleForLocalProxy(address) });
+    const through = await throughProxy(edge);
+    const window = await visit(through, "POST", "/api/cloud/pairing", signedPairing(secret));
+    const signedIn = await visit(through, "POST", "/api/auth/pair", { headers: { "content-type": "application/json", origin }, body: JSON.stringify({ code: window.json.code, cookie: true }) });
+    const cookie = String(signedIn.headers["set-cookie"]).split(";")[0]!;
+    const change = (from: string) => visit(through, "POST", "/api/files?name=port.bin", { headers: { cookie, origin: from, "content-type": "application/octet-stream" }, body: "port" });
+    expect((await change(origin)).status).toBe(201);
+    expect((await change(`https://${NAME}`)).status).toBe(403);
+  }, 60_000);
+
+  it.skipIf(!lan)("refuses a wrong name from an address the machine got after its start, to loopback and to itself", async () => {
+    const edge = await startEdge({ ...edgeEnvironment(behindProxy), OMB_CLOUD_EDGE_HOST_RULE: edgeHostRule(behindProxy, NAME, []) });
+    for (const host of ["127.0.0.1", lan!]) {
+      expect((await visit({ port: edge, host, localAddress: lan }, "GET", "/", { headers: { host: "elsewhere.example.test", "cf-connecting-ip": "203.0.113.50" } })).status, host).toBe(403);
+    }
   }, 60_000);
 
   it("refuses a wrong name from the machine itself, whatever client it names, and counts it as itself", async () => {
