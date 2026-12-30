@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { worthCapturing } from "./memory-capture.ts";
 import type { Message } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
@@ -111,7 +112,7 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
     } catch { return uncertain; }
     finally { clearTimeout(timer); }
   }
-  return (botId: string, threadId: string, messages: readonly Line[], line?: Line): FeedbackCheck | undefined => {
+  return (botId: string, threadId: string, messages: readonly Line[], line?: Line, learningReply?: string): FeedbackCheck | undefined => {
     if (!line) return;
     const context = feedbackContext(messages, line, botId);
     if (!context) return;
@@ -125,6 +126,7 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
         for (const [id, item] of recent) if (item.until <= now) recent.delete(id);
         const found = recent.get(key);
         if (found) return pinned = found.result;
+        if (learningReply !== undefined && !worthCapturing([{ person: context.latest, bot: learningReply }])) return Promise.resolve(uncertain);
         if (recent.size >= 256) recent.delete(recent.keys().next().value!);
         pinned = classify(botId, threadId, feedbackPrompt(context));
         const entry = { until: now + 120_000, result: pinned };

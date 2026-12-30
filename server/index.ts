@@ -5194,7 +5194,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (counts && allowed) {
       const steps = turnToolSteps(messages, event.turnId, bot.id, Boolean(room));
       const line = messages.findLast(m => m.role === "user");
-      const check = skillReviewEnabled(cfg) && (steps || signal) && signal !== "asked" ? feedbackCheck(bot.id, event.threadId, messages, line) : undefined;
+      const check = skillReviewEnabled(cfg) && (steps || signal) && signal !== "asked" ? feedbackCheck(bot.id, event.threadId, messages, line, reply?.text) : undefined;
       if (check) {
         void check.decide().then(decision => {
           if (!protectsFeedback(decision) && store.activePath(event.threadId).findLast(m => m.role === "user")?.id === line?.id) {

@@ -72,7 +72,7 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot, ow
     const reply = messages[index]!;
     const line = messages.slice(0, index).findLast(m => m.role === "user" && m.kind === "text");
     if (!line || line.skipMemoryCapture || reply.skipMemoryCapture) return false;
-    const check = feedbackCheck(botId, threadId, messages, line);
+    const check = feedbackCheck(botId, threadId, messages, line, reply.text);
     if (!check) return true;
     // Explicit saves use the reviewed preference. A later memory sweep must not
     // relearn the raw correction after the person dismisses or undoes it.
