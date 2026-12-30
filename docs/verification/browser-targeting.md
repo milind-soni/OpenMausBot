@@ -18,7 +18,8 @@ export OMB_CDP_E2E=1
 export OMB_UI_E2E=1
 
 pnpm exec vitest run server/browser/cdp/s4-targets.e2e.test.ts \
-  scripts/testing/browser-script.e2e.test.ts --maxWorkers=1
+  scripts/testing/browser-script.e2e.test.ts server/browser/egress/gate.test.ts \
+  server/browser/pane/pane.test.ts --maxWorkers=1
 pnpm --silent bench:agent-browser-targets 3 all > agent.json
 pnpm --silent bench:browser-targets 3 500 all > chrome.json
 ```
@@ -39,6 +40,23 @@ timeout. The agent-browser fixture uses its regular action timeout.
 Both scripts write one JSON document to standard output. A failed scenario
 makes the process exit with status 1 **after** it writes the results. Keep
 that file. A missing or incomplete file is a harness failure.
+
+## Check page readiness and control identity
+
+The integration tests cover pages that finish loading while the first snapshot
+is in flight. They check the controls returned by the open call, the number of
+requests for the document and the first trusted press. A delayed page can
+need one more snapshot. A repeat navigation would risk running the page's
+startup actions twice.
+
+The action tests change the value submitted by a button, the option behind a
+checkbox or radio, and the panel controlled by a tab. A reference captured
+before one of these changes should fail without a press. The pane tests check
+that each selector lookup uses the isolated context created for its own tab.
+
+The network tests distinguish a connection that never answers from a long
+response on an established connection. The default ten-second deadline applies
+only while connecting. Tests with an explicit connection budget use that budget.
 
 ## Compare a change
 
@@ -98,3 +116,19 @@ to the Chrome driver's `snapshotMs`. A negative time delta is faster.
 These cases deliberately include difficult pages. They test the browser
 implementation once given a specific target. Model selection of a target,
 user account state and live-site reliability require separate evaluation.
+
+## Check public pages separately
+
+Choose signed-out pages and reversible actions before testing. Write down the
+expected control, its initial state and the state that proves the action
+worked. Record whether it appeared in the initial view, how many additional
+snapshots were needed and which element actually received input. For navigation
+across origins, verify the destination and record when the original page's
+event log was unavailable.
+
+Alternate which version opens each page first. Count blocked pages, timeouts,
+missing controls and steps that could not be reached. Compare timings on
+matched successes and separately report all attempts, including failures.
+Report the number of faster and slower pairs and the median of the paired
+differences. This median can differ from the difference between two pooled
+medians, especially when the sample includes a few slow sites.
