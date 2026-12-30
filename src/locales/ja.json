@@ -2929,6 +2929,7 @@
   "chat.error.signedOut": "{name} にまだサインインしていません。下でサインインしてから、メッセージをもう一度送信してください。",
   "chat.notice.signIn": "サインイン",
   "chat.notice.signInHint": "AI の設定を開いて、もう一度サインイン",
+  "chat.noAi.line": "{bot} が返答するには AI が必要です。すでにお使いの AI を接続するか、OpenCode をインストールして無料のモデルを使ってください。",
   "chat.error.pastUsageLimit": "過去の利用制限通知（リセット時刻は経過しています。現在の利用状況を確認）",
   "chat.error.details": "詳細",
   "chat.error.streamDroppedContinue": "すでに実行された内容を確認してから、残りの作業だけをこのチャットで改めて送ってください。",

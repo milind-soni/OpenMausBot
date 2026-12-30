@@ -9181,6 +9181,7 @@
   "chat.cloudSignIn.button": "Zaloguj się do {name}",
   "chat.notice.signIn": "Zaloguj się",
   "chat.notice.signInHint": "Otwórz ustawienia AI, aby zalogować się ponownie",
+  "chat.noAi.line": "{bot} potrzebuje AI, aby odpowiedzieć. Podłącz AI, którego już używasz, albo zainstaluj OpenCode, aby korzystać z jego darmowych modeli.",
   "chat.notice.cloudNotSignedIn": "{name} nie jest jeszcze zalogowany w My Cloud.",
   "chat.notice.teamCloudNotSignedIn": "{name} nie jest jeszcze zalogowany w {team}.",
   "chat.notice.cloudNotSignedInResends": "{name} nie jest jeszcze zalogowany w My Cloud. Po zalogowaniu wiadomość zostanie wysłana ponownie automatycznie.",

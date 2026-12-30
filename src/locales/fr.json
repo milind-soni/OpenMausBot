@@ -6091,6 +6091,7 @@
   "chat.cloudSignIn.button": "Se connecter à {name}",
   "chat.notice.signIn": "Se connecter",
   "chat.notice.signInHint": "Ouvrir les paramètres d'IA pour se reconnecter",
+  "chat.noAi.line": "{bot} a besoin d'une IA pour répondre. Connectez-en une que vous utilisez déjà, ou installez OpenCode pour utiliser ses modèles gratuits.",
   "chat.notice.cloudNotSignedIn": "{name} n’est pas encore connecté sur Mon Cloud.",
   "chat.notice.teamCloudNotSignedIn": "{name} n’est pas encore connecté sur {team}.",
   "chat.notice.cloudNotSignedInResends": "{name} n’est pas encore connecté sur Mon Cloud. Dès que vous vous connectez, votre message est renvoyé automatiquement.",

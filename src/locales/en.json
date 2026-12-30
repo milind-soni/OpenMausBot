@@ -3419,6 +3419,7 @@
   "chat.cloudSignIn.button": "Sign in to {name}",
   "chat.notice.signIn": "Sign in",
   "chat.notice.signInHint": "Open AI settings to sign in again",
+  "chat.noAi.line": "{bot} needs an AI to answer. Connect one you already use, or install OpenCode to use its free models.",
   "chat.error.pastUsageLimit": "Past usage-limit notice (reset time passed; check current usage)",
   "chat.error.details": "Details",
   "chat.error.streamDroppedContinue": "Check what already ran, then send a follow-up in this chat with only the work that remains.",

@@ -15621,6 +15621,7 @@
   "point.chip.trail": "궤적",
   "chat.notice.signIn": "로그인",
   "chat.notice.signInHint": "AI 설정을 열어 다시 로그인하세요",
+  "chat.noAi.line": "{bot}에게는 답할 수 있는 AI가 필요합니다. 이미 사용 중인 AI를 연결하거나 OpenCode를 설치해 무료 모델을 사용하세요.",
   "native.talk.setUpFirst": "먼저 MausBot을 설정한 뒤 다시 시도하세요.",
   "native.talk.movedToCloud": "MausBot이 이제 내 클라우드에 있어요. 거기서 말하세요",
   "native.talk.permissions": "말하려면 마이크와 음성 인식 접근 권한이 필요해요 — 시스템 설정 → 개인정보 보호 및 보안.",

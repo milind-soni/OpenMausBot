@@ -3186,6 +3186,7 @@
   "chat.error.signedOut": "{name} belum masuk. Masuk di bawah, lalu kirim ulang pesan Anda.",
   "chat.notice.signIn": "Masuk",
   "chat.notice.signInHint": "Buka pengaturan AI untuk masuk kembali",
+  "chat.noAi.line": "{bot} memerlukan AI untuk menjawab. Hubungkan AI yang sudah Anda gunakan, atau instal OpenCode untuk memakai model gratisnya.",
   "chat.error.pastUsageLimit": "Pemberitahuan batas penggunaan sebelumnya (waktu reset telah lewat; periksa penggunaan saat ini)",
   "chat.error.details": "Detail",
   "chat.error.streamDroppedContinue": "Periksa apa yang sudah dijalankan, lalu kirim pesan lanjutan di percakapan ini hanya dengan pekerjaan yang tersisa.",

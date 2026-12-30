@@ -7183,6 +7183,7 @@
   "chat.turnStoppedBy": "{name} đã dừng việc này.",
   "chat.notice.signIn": "Đăng nhập",
   "chat.notice.signInHint": "Mở Cài đặt AI để đăng nhập lại",
+  "chat.noAi.line": "{bot} cần một AI để trả lời. Hãy kết nối AI bạn đang dùng, hoặc cài đặt OpenCode để dùng các mô hình miễn phí.",
   "chat.error.partial": "Hoàn tất một phần. Câu trả lời đã về nhưng một bước không chạy, hãy kiểm tra bước đó trước khi dùng kết quả.",
   "chat.error.partialPreview": "Hoàn tất một phần: một bước không chạy",
   "chat.cloudGuest.ownerApproves": "Chủ sở hữu của Cloud này phải phê duyệt. Cuộc trò chuyện do người khác bắt đầu luôn hỏi trước, bất kể mức truy cập của bot, vì bot dùng trình duyệt và các lần đăng nhập của chủ sở hữu.",
