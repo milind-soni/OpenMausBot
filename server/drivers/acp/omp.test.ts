@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { PROVIDER_CREDENTIAL_ENV } from "../../credential-env.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
@@ -100,6 +101,16 @@ describe("OMP ACP driver", () => {
     const { instance } = await create();
     expect(instance.models).toEqual({ default: "agent-default", options: [{ id: "agent-default", label: "OMP default (configured)", custom: true }] });
     expect(instance.modelsUnconfirmed).toBe(true);
+  });
+
+  it("does not treat fx's Vercel credentials as an OMP provider key", async () => {
+    const { instance } = await create({
+      ...Object.fromEntries(PROVIDER_CREDENTIAL_ENV.map((name) => [name, ""])),
+      AI_GATEWAY_API_KEY: "fixture", VERCEL_OIDC_TOKEN: "fixture",
+    });
+    const snapshot = await instance.snapshot();
+    expect(snapshot).toMatchObject({ state: "available", authenticated: true });
+    expect(snapshot.account).toBeUndefined();
   });
 
   it("runs `omp acp` with its local credentials and the picked model", async () => {

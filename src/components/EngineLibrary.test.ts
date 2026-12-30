@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
-import { EngineCard, EngineSections, engineReady } from "./EngineLibrary";
+import { EngineCard, EngineSections, engineReady, providerName } from "./EngineLibrary";
 import { InstanceProviderMark } from "./ProviderIcons";
 
 vi.mock("@/state/store", async (importOriginal) => ({
@@ -42,6 +42,15 @@ describe("engine library", () => {
     expect(engineReady({ ...cline, snapshot: { state: "available" } })).toBe(false);
     expect(renderToStaticMarkup(createElement(EngineCard, { instance: cline, children: null }))).toContain("Sign-in required");
     expect(engineReady({ ...cline, snapshot: { state: "available", authenticated: true } })).toBe(true);
+  });
+
+  it("keeps fx in setup until its sign-in is verified", () => {
+    const fx = instance({ instanceId: "fx", driverKind: "fxAgent", displayName: "fx", access: "custom",
+      snapshot: { state: "available", authenticated: false } });
+    expect(providerName(fx)).toBe("Vercel");
+    expect(engineReady(fx)).toBe(false);
+    expect(engineReady({ ...fx, snapshot: { state: "available" } })).toBe(false);
+    expect(engineReady({ ...fx, snapshot: { state: "available", authenticated: true } })).toBe(true);
   });
 
   it("uses an accessible disclosure and keeps controls mounted while collapsed", () => {

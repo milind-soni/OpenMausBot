@@ -7,7 +7,7 @@ import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { InstanceProviderMark, PresetProviderMark } from "./ProviderIcons";
-import { hasSavedApiKey, needsCli, needsSignIn } from "./EngineSetup";
+import { hasSavedApiKey, needsCli, needsSignIn, unverifiedInstall } from "./EngineSetup";
 import { MENU_META, MENU_ROW } from "./menu-recipe";
 import { Select } from "./Select";
 
@@ -16,6 +16,7 @@ type ModelOption = InstanceInfo["models"]["options"][number];
 export function engineStatus(instance: InstanceInfo): string {
   if (needsCli(instance)) return t("model.setupRequired");
   if (needsSignIn(instance)) return t("model.signInRequired");
+  if (unverifiedInstall(instance)) return t("model.setupRequired");
   return instance.snapshot.version ?? t("model.ready");
 }
 

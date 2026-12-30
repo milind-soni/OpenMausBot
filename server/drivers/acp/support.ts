@@ -80,8 +80,8 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   deviceSignIn?: DeviceSignIn; browserSignIn?: AcpBrowserSignInSpec;
   /** CLI argv AFTER the binary name to enter ACP stdio mode. */
   spawnArgs(config: AcpConfig, turn: SendTurnInput): string[]; /** Plan usage through the engine's own CLI, from the same executable and env as its turns. */ readPlanUsage?(env: Record<string, string | undefined>, config: AcpConfig, instanceId: string, allowEnv: readonly string[]): Promise<unknown>;
-  /** Provider credential variables this ACP child is allowed to inherit. */
-  credentialEnv?: readonly string[];
+  /** Provider credential variables this ACP child is allowed to inherit, and own-engine box env (`boxAllowEnv`). */
+  credentialEnv?: readonly string[]; boxAllowEnv?: readonly string[];
   /** Select the model through a session config option instead of argv (opencode's ACP subcommand
    *  takes no -m). The agent must confirm it before the prompt. */
   selectModel?: AcpModelSelection;

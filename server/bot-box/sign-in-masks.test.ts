@@ -30,6 +30,11 @@ function volume(name: string) {
     codexConfig: join(home, ".codex", "config.toml"),
     grok: join(home, ".grok", "auth.json"),
     gemini: join(home, ".gemini", "oauth_creds.json"),
+    fx: join(home, ".fx", "auth.json"),
+    fxLogins: join(home, ".fx", "logins.json"),
+    fxLoginEntry: join(home, ".fx", "logins", "user-team.json"),
+    fxCredential: join(home, ".fx", "credentials", "acct-1.json"),
+    fxKey: join(home, ".fx", "api-key"),
     opencode: join(home, ".local", "share", "opencode", "auth.json"),
     pi: join(home, ".pi", "agent", "auth.json"),
     muse: join(home, ".config", "muse", "auth.json"),
@@ -128,6 +133,66 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, signIns.claude)).toBe("none");
   });
 
+  it("only fx can use the saved fx login store and gateway key, and a custom FX_HOME hides the default store", () => {
+    const fx = cloud.plan({ env: { HOME: home }, engine: "fxAgent" });
+    const other = cloud.plan({ env: { HOME: home }, engine: "ompAgent" });
+    for (const file of [signIns.fx, signIns.fxLogins, signIns.fxLoginEntry, signIns.fxCredential, signIns.fxKey]) {
+      expect(visibleInBox(fx, file), file).toBe("rw");
+      expect(visibleInBox(other, file), file).toBe("none");
+    }
+    expect(visibleInBox(fx, signIns.gemini)).toBe("none");
+
+    const customFxHome = join(home, ".fx-work");
+    const customFiles = [
+      join(customFxHome, "logins.json"),
+      join(customFxHome, "logins", "work-team.json"),
+      join(customFxHome, "credentials", "acct-work.json"),
+      join(customFxHome, "api-key"),
+    ];
+    for (const file of customFiles) put(file, `{"token":"${file}"}`);
+    const workPlan = cloud.plan({ env: { HOME: home, FX_HOME: customFxHome }, engine: "fxAgent" });
+    for (const file of customFiles) expect(visibleInBox(workPlan, file), file).toBe("rw");
+    for (const file of [signIns.fx, signIns.fxLogins, signIns.fxLoginEntry, signIns.fxCredential, signIns.fxKey]) {
+      expect(visibleInBox(workPlan, file), `default ${file}`).toBe("none");
+    }
+    for (const [label, engine] of [["ompAgent", "ompAgent"], ["claudeAgent", "claudeAgent"], ["unnamed", undefined]] as const) {
+      const otherWorkPlan = cloud.plan({ env: { HOME: home, FX_HOME: customFxHome }, ...(engine ? { engine } : {}) });
+      for (const file of customFiles) expect(visibleInBox(otherWorkPlan, file), `${label} custom ${file}`).toBe("none");
+      for (const file of [signIns.fx, signIns.fxLogins, signIns.fxLoginEntry, signIns.fxCredential, signIns.fxKey]) {
+        expect(visibleInBox(otherWorkPlan, file), `${label} default ${file}`).toBe("none");
+      }
+    }
+
+    const externalFxHome = join(root, "srv-fx-account");
+    const externalFiles = [
+      join(externalFxHome, "logins.json"),
+      join(externalFxHome, "credentials", "acct-ext.json"),
+    ];
+    for (const file of externalFiles) put(file, `{"token":"${file}"}`);
+    const externalPlan = cloud.plan({ env: { HOME: home, FX_HOME: externalFxHome }, engine: "fxAgent" });
+    const otherExternalPlan = cloud.plan({ env: { HOME: home, FX_HOME: externalFxHome }, engine: "ompAgent" });
+    const unnamedExternalPlan = cloud.plan({ env: { HOME: home, FX_HOME: externalFxHome } });
+    for (const file of externalFiles) {
+      expect(visibleInBox(externalPlan, file), file).toBe("rw");
+      expect(visibleInBox(otherExternalPlan, file), `other ${file}`).toBe("none");
+      expect(visibleInBox(unnamedExternalPlan, file), `unnamed ${file}`).toBe("none");
+    }
+    for (const file of [signIns.fx, signIns.fxLogins, signIns.fxLoginEntry, signIns.fxCredential, signIns.fxKey]) {
+      expect(visibleInBox(externalPlan, file), `default ${file}`).toBe("none");
+    }
+    const configuredInData = cloud.plan({ env: { HOME: home, FX_HOME: join(dataDir, "fx-secret") }, engine: "fxAgent", configured: true });
+    expect(visibleInBox(configuredInData, join(dataDir, "fx-secret", "logins.json"))).toBe("none");
+
+    const runner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge: { socat: null, bridgeScript: "/bridge.js", node: "/node" }, setup: cloud.setup, denyEnv: new Set() });
+    const fxWrapped = runner.wrap({ command: "fx", args: ["acp"], cwd: cloud.cwd, env: { HOME: home, FX_HOME: customFxHome }, engine: "fxAgent", allowEnv: ["FX_HOME"] });
+    const ompWrapped = runner.wrap({ command: "omp", args: ["acp"], cwd: cloud.cwd, env: { HOME: home, FX_HOME: customFxHome }, engine: "ompAgent" });
+    const unnamedWrapped = runner.wrap({ command: "sh", args: [], cwd: cloud.cwd, env: { HOME: home, FX_HOME: customFxHome } });
+    expect(fxWrapped.env.FX_HOME).toBe(customFxHome);
+    expect(fxWrapped.unbrokered).toEqual([]);
+    expect(ompWrapped.env.FX_HOME).toBeUndefined();
+    expect(unnamedWrapped.env.FX_HOME).toBeUndefined();
+  });
+
   it("a Copilot bot keeps the login `copilot login` left on this server, and no other engine's bot reads it", () => {
     const plan = cloud.plan({ env: { HOME: home }, engine: "copilotAgent" });
     expect(visibleInBox(plan, signIns.copilot)).toBe("rw");
@@ -159,6 +224,12 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(pi, planted.signIns.codex)).toBe("none");
     const codex = planted.plan({ env: { HOME: planted.home, CODEX_HOME: own }, engine: "codex" });
     expect(visibleInBox(codex, planted.signIns.claude)).toBe("none");
+    const customFx = join(planted.home, ".fx-planted");
+    put(join(customFx, "auth.json"), '{"token":"fx-custom"}');
+    rmSync(join(planted.home, ".pi", "agent"), { recursive: true });
+    symlinkSync(customFx, join(planted.home, ".pi", "agent"));
+    const piToCustomFx = planted.plan({ env: { HOME: planted.home, FX_HOME: customFx }, engine: "piAgent" });
+    expect(visibleInBox(piToCustomFx, join(customFx, "auth.json"))).toBe("none");
   });
 
   it("keeps an engine's own login reached through a linked folder, and masks under HOME as the box has it when HOME is a link", () => {
@@ -175,7 +246,7 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     symlinkSync(cloud.home, alias);
     const masks = signInMasks({ home: alias, dataDir: join(alias, ".openmausbot"), env: { HOME: alias }, engine: "claudeAgent" });
     expect(masks.masked).toContain(join(alias, ".codex", "auth.json"));
-    expect(masks.hidden).toEqual([join(alias, ".omb-edge")]);
+    expect(masks.hidden).toEqual([join(alias, ".omb-edge"), join(alias, ".fx", "logins"), join(alias, ".fx", "credentials")]);
     const plan = planBox({ ...cloud.setup, home: alias, dataDir: join(alias, ".openmausbot") }, { command: "claude", args: [], env: { HOME: alias }, engine: "claudeAgent" }, masks);
     expect(visibleInBox(plan, join(alias, ".codex", "auth.json"))).toBe("none");
     expect(visibleInBox(plan, join(alias, ".omb-edge", "caddy", "certificates", "site.key"))).toBe("none");
@@ -240,12 +311,14 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   it("names every engine by a driver that exists, and the edge's certificate folder as the server's alone", () => {
     const kinds = new Set(BUILT_IN_DRIVERS.map((driver) => driver.driverKind));
     for (const folder of ENGINE_FOLDERS) for (const kind of folder.drivers) expect(kinds.has(kind), kind).toBe(true);
-    expect(signInMasks({ home, dataDir, env: { HOME: home } }).hidden).toEqual([join(home, ".omb-edge")]);
+    expect(signInMasks({ home, dataDir, env: { HOME: home } }).hidden).toEqual([
+      join(home, ".omb-edge"), join(home, ".fx", "logins"), join(home, ".fx", "credentials"),
+    ]);
     expect(readdirSync(home)).toContain(".omb-edge");
   });
 
   it("every boxed spawn of an engine that signs in in HOME names its engine, or its bots would lose their login", () => {
-    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/session-pool.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
+    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/session-pool.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts", "acp/fx.ts"];
     let checked = 0;
     for (const file of files) {
       const source = readFileSync(join(import.meta.dirname, "..", "drivers", file), "utf8");

@@ -2,6 +2,8 @@
 // the workspace credentials and every OMB_CLOUD_ setting before a spawn (server/config.ts stripWorkspaceCredentialEnv);
 // this is the second gate, applied at the box boundary, so a name a driver forgot never reaches a bot's shell.
 
+import { VERCEL_CREDENTIAL_ENV } from "../credential-env.ts";
+
 /** Names a bot's engine, its tools and the proxies OpenMausBot starts inside the box may read. */
 export const BOX_ENV_NAMES: ReadonlySet<string> = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "HOSTNAME", "PWD",
@@ -14,6 +16,7 @@ export const BOX_ENV_NAMES: ReadonlySet<string> = new Set([
   // Antigravity's native CLI keeps each profile's Google sign-in in that profile's own file only while this is set
   // (server/drivers/antigravity-acp.ts sets a fixed value); without it, it waits on an OS keyring the box does not have.
   "SSH_CONNECTION",
+  "FX_DISABLE_KEYCHAIN", "FX_AUTO_UPGRADE", "FX_HERDR", "FX_PROVIDER", "FX_MODEL", "FX_REVIEW_MODEL",
   // The engines' own telemetry opt-outs, set while usage data is off.
   "QWEN_TELEMETRY_ENABLED", "QWEN_USAGE_STATISTICS_ENABLED",
 ]);
@@ -62,9 +65,9 @@ export const BOX_ENV_NEVER: ReadonlySet<string> = new Set([
 ]);
 export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["OMB_CLOUD_"];
 
-/** Inherited keys that belong to one engine: they pass only into a spawn that lists them in `allow` (its driver's
- * credentialEnv), so a boxed Codex never gets Qoder's token. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "COPILOT_GITHUB_TOKEN"]);
+/** Inherited variables that belong to one engine: they pass only into a spawn that lists them in `allow` (its driver's
+ * credentialEnv or boxAllowEnv), so a boxed Codex never gets Qoder's token or fx's FX_HOME. */
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "COPILOT_GITHUB_TOKEN", ...VERCEL_CREDENTIAL_ENV, "FX_HOME"]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads

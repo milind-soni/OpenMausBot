@@ -215,12 +215,12 @@ export class BoxRunner {
     // A process the bot's conversations share belongs to none of them.
     const threadId = request.botThreads ? null : ids?.threadId ?? null;
     const minted = broker.mintForProcess({ botId: plan.botId, threadId, grants: {} });
-    const rewrite = brokerRewrite(env, minted.token, broker.port);
+    const rewrite = brokerRewrite(env, minted.token, broker.port, request.engine);
     broker.revoke(minted.token);
     const github = boxGithubGit(request.botThreads ? null : this.conversation(request).threadId, [request.cwd, request.conversationFolder].filter((folder): folder is string => Boolean(folder)));
     if (!Object.keys(rewrite.grants).length && !github) return { env, token: null, release: () => {}, unbrokered: rewrite.unbrokered };
     const granted = broker.mintForProcess({ botId: plan.botId, threadId, grants: { ...rewrite.grants, ...(github ? { [GITHUB_GRANT]: github.grant } : {}) } });
-    const again = brokerRewrite(env, granted.token, broker.port);
+    const again = brokerRewrite(env, granted.token, broker.port, request.engine);
     const out = github ? { ...again.env, ...github.env({ port: broker.port, token: granted.token }) } : again.env;
     return { env: out, token: granted.token, release: () => broker.revoke(granted.token), unbrokered: again.unbrokered };
   }

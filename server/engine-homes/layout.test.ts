@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { audienceBrowserSuffix } from "../browser/audience.ts";
+import { planBox } from "../bot-box/plan.ts";
 import { audienceHome, audienceHomeKey, audienceHomes, homedSpawn } from "./layout.ts";
+import { linkSignInFolder } from "./sign-ins.ts";
 import { chatgptAccountHome } from "../drivers/codex-account-home.ts";
 
 const linux = describe.skipIf(process.platform === "win32");
@@ -40,9 +42,11 @@ linux("an audience's engine home", () => {
     expect(homed.shared.some((file) => file.target.endsWith(".copilot/settings.json"))).toBe(false);
     // Kimi renames each refresh into its credentials folder, so that folder (and its refresh lock's) is linked whole; its
     // sign-in files are copied only where a link cannot be made.
-    expect(homed.signInFolders.map(({ source, target }) => ({ source, target }))).toEqual([
+    expect(homed.signInFolders.map(({ source, target, noSymlink }) => ({ source, target, ...(noSymlink ? { noSymlink } : {}) }))).toEqual([
       { source: "/data/.kimi-code/credentials", target: `${bob}/.kimi-code/credentials` },
       { source: "/data/.kimi-code/oauth", target: `${bob}/.kimi-code/oauth` },
+      { source: "/data/.fx/logins", target: `${bob}/.fx/logins`, noSymlink: true },
+      { source: "/data/.fx/credentials", target: `${bob}/.fx/credentials`, noSymlink: true },
     ]);
     for (const file of ["kimi-code.json", "kimi-code-env-0e4f99c69cc27850.json"]) {
       expect(homed.signInFolders[0]!.files).toContainEqual({ source: `/data/.kimi-code/credentials/${file}`, target: `${bob}/.kimi-code/credentials/${file}` });
@@ -88,6 +92,46 @@ linux("an audience's engine home", () => {
     expect(homed.folders).toContain(homed.env.PI_CODING_AGENT_DIR);
     expect(homed.shared).toContainEqual({ source: `${own}/auth.json`, target: `${homed.env.PI_CODING_AGENT_DIR}/auth.json` });
     expect(homedSpawn({ HOME: serverHome, PI_CODING_AGENT_DIR: "/data/.pi-work" }, { dataDir, serverHome, home: bob }).env.PI_CODING_AGENT_DIR).toBe(`${bob}/.pi-work`);
+  });
+
+  it("plans fx's multi-account login store with private no-symlink folders and keeps settings.json per audience", () => {
+    const homed = homedSpawn({ HOME: serverHome }, { dataDir, serverHome, home: bob });
+    for (const file of ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"]) {
+      expect(homed.shared).toContainEqual({ source: `/data/.fx/${file}`, target: `${bob}/.fx/${file}` });
+    }
+    expect(homed.shared.some((file) => file.target.endsWith("/.fx/settings.json"))).toBe(false);
+    const fxFolders = homed.signInFolders.filter((folder) => folder.source.startsWith("/data/.fx/"));
+    expect(fxFolders).toEqual([
+      { source: "/data/.fx/logins", target: `${bob}/.fx/logins`, files: [], noSymlink: true },
+      { source: "/data/.fx/credentials", target: `${bob}/.fx/credentials`, files: [], noSymlink: true },
+    ]);
+
+    const boxPlan = planBox(
+      { dataDir, home: serverHome, codeRoots: [], engineRoots: [], bridges: [] },
+      { command: "fx", args: ["acp"], cwd: bob, env: homed.env, home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders },
+    );
+    expect(boxPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/logins", target: `${bob}/.fx/logins`, optional: true });
+    expect(boxPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/credentials", target: `${bob}/.fx/credentials`, optional: true });
+
+    const custom = homedSpawn({ HOME: serverHome, FX_HOME: "/data/.fx-work" }, { dataDir, serverHome, home: bob });
+    expect(custom.env.FX_HOME).toBe(`${bob}/.fx-work`);
+    expect(custom.shared).toContainEqual({ source: "/data/.fx-work/logins.json", target: `${bob}/.fx-work/logins.json` });
+    expect(custom.signInFolders).toContainEqual({ source: "/data/.fx-work/credentials", target: `${bob}/.fx-work/credentials`, files: [], noSymlink: true });
+
+    const scratch = mkdtempSync(join(tmpdir(), "omb-fx-layout-"));
+    try {
+      const teamDir = join(scratch, "server", ".fx", "credentials");
+      const audDir = join(scratch, "bob", ".fx", "credentials");
+      mkdirSync(teamDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(teamDir, "acct-1.json"), '{"version":2}\n', { mode: 0o600 });
+      expect(linkSignInFolder({ source: teamDir, target: audDir, noSymlink: true })).toBe("linked");
+      expect(lstatSync(audDir).isSymbolicLink()).toBe(false);
+      expect(lstatSync(audDir).isDirectory()).toBe(true);
+      expect(statSync(audDir).mode & 0o777).toBe(0o700);
+      expect(readFileSync(join(audDir, "acct-1.json"), "utf8")).toBe('{"version":2}\n');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 
   it("an environment already in an engine home is the server's again, so nothing is moved twice", () => {

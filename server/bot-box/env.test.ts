@@ -152,6 +152,16 @@ describe("the box's environment allow-list", () => {
     expect(boxEnvironment({ SSH_CONNECTION: "203.0.113.7 51234 10.0.0.5 22", PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
   });
 
+  it("passes fx settings separately from FX_HOME and the Vercel credentials its driver requests", () => {
+    const settings = { FX_PROVIDER: "gateway", FX_MODEL: "model", FX_REVIEW_MODEL: "review",
+      FX_AUTO_UPGRADE: "0", FX_HERDR: "0", FX_DISABLE_KEYCHAIN: "1" };
+    const ownOnly = { FX_HOME: "/fx", AI_GATEWAY_API_KEY: "fixture", VERCEL_OIDC_TOKEN: "fixture" };
+    const env = { ...settings, ...ownOnly, FX_UNKNOWN: "unlisted" };
+    expect(boxEnvironment(env)).toEqual(settings);
+    const allow = new Set(spawnAllowEnv({}, env, Object.keys(ownOnly)));
+    expect(boxEnvironment(env, new Set(), allow)).toEqual({ ...settings, ...ownOnly });
+  });
+
   it("keeps the keys one spawn vouches for, under any name, past the allow-list and the deny, never past the never-list or OMB_", () => {
     const deny = new Set(["OPENCODE_API_KEY", "OMB_COMPOSIO_BROKER_TOKEN"]);
     const allow = new Set(["NANO_GPT_API_KEY", "OPENCODE_API_KEY", "OMB_LICENSE_KEY", "OMB_CLOUD_AI_TOKEN", "OMB_COMPOSIO_BROKER_TOKEN"]);

@@ -159,6 +159,26 @@ describe("the team's sign-in folder in an audience's home", () => {
     expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
     expect(statSync(teamFolder).isDirectory()).toBe(true);
   });
+
+  it("reconciles peer refreshes and clears copied noSymlink credential folders when the team folder disappears", () => {
+    const fxTeam = join(root, "server", ".fx", "credentials");
+    const fxAlice = join(root, "alice", ".fx", "credentials");
+    const fxBob = join(root, "bob", ".fx", "credentials");
+    write(join(fxTeam, "acct-1.json"), JSON.stringify({ revision: 1 }), 120_000);
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("linked");
+    expect(lstatSync(fxAlice).isDirectory()).toBe(true);
+    expect(lstatSync(fxAlice).isSymbolicLink()).toBe(false);
+
+    write(join(fxAlice, "acct-1.json"), JSON.stringify({ revision: 2 }), SETTLED_MS + 500);
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true }, Date.now(), [fxAlice])).toBe("linked");
+    expect([fxAlice, fxTeam, fxBob].map((dir) => JSON.parse(readFileSync(join(dir, "acct-1.json"), "utf8")).revision)).toEqual([2, 2, 2]);
+
+    rmSync(dirname(fxTeam), { recursive: true, force: true });
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("absent");
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true })).toBe("absent");
+    expect(existsSync(fxAlice)).toBe(false);
+    expect(existsSync(fxBob)).toBe(false);
+  });
 });
 
 describe("a copy of the team's sign-in", () => {

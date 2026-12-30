@@ -3,6 +3,7 @@ import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
 import { forgetHiddenModelsForTest, hiddenModelKey } from "./hidden-models";
 import { modelName, nameBesideMark, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
+import { heldSnapshot } from "../../server/harness/probe-hold";
 
 vi.hoisted(() => {
   vi.stubGlobal("window", {});
@@ -537,5 +538,35 @@ describe("custom Claude endpoint", () => {
 
   it("lists the endpoint's own models and none of Claude's", () => {
     expect(rows(menu([endpoint]), 0)).toEqual(["deepseek-chat", "deepseek-reasoner"]);
+  });
+});
+
+describe("verified sign-in custom engines", () => {
+  const fxWith = (snapshot: InstanceInfo["snapshot"]) => engine(
+    "fx",
+    "fxAgent",
+    "fx",
+    "custom",
+    [{ id: "agent-default", label: "fx default", custom: true }],
+    { models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] }, snapshot },
+  );
+
+  it("blocks signed-out and unverified fx from Simple AI picks and allows signed-in fx", () => {
+    const signedOut = menu([claude(), fxWith({ state: "available", version: "0.0.21", authenticated: false })]);
+    const signedOutAi = signedOut.ais.find((ai) => ai.instance.instanceId === "fx");
+    expect(signedOutAi?.pick).toBeUndefined();
+    expect(signedOutAi?.meta).toBe("Sign-in required");
+    expect(signedOut.groups.find((group) => group.instance.instanceId === "fx")?.body).toEqual({ kind: "signIn" });
+
+    const unverified = menu([claude(), fxWith(heldSnapshot(undefined, { state: "unavailable", busy: true }, () => true))]);
+    const unverifiedAi = unverified.ais.find((ai) => ai.instance.instanceId === "fx");
+    expect(unverifiedAi?.pick).toBeUndefined();
+    expect(unverifiedAi?.meta).toBe("Setup required");
+    expect(unverified.groups.find((group) => group.instance.instanceId === "fx")?.body).toEqual({ kind: "setUp" });
+
+    const signedIn = menu([claude(), fxWith({ state: "available", version: "0.0.21", authenticated: true })]);
+    const signedInAi = signedIn.ais.find((ai) => ai.instance.instanceId === "fx");
+    expect(signedInAi?.pick).toBe("agent-default");
+    expect(signedInAi?.meta).toBeUndefined();
   });
 });

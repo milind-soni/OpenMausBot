@@ -55,6 +55,9 @@ export interface EngineFolder {
    * Team Cloud each audience's is a link to the team's folder itself (sign-ins.ts), as a copy would keep a refresh token the
    * team's has since spent, and a box can rename into a bound folder but not over a bound file. */
   folders?: readonly string[];
+  /** True when the engine opens `folders` with `follow_symlinks = false` and requires private `0o700` directories rather
+   * than symlinks: a box bind-mounts the team's folder directly at the audience target, and non-boxed runs sync real dirs. */
+  noSymlinkFolders?: boolean;
 }
 
 /** kimi-code 2.4.1 (resolveKimiCodeOAuthKey) names a kimi.ai sign-in after its region's OAuth host and API address. */
@@ -70,6 +73,12 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
     // kimi-code 2.5.2 (FileTokenStorage.save) renames a refresh into place and throws when it cannot; its refresh lock
     // (oauth/<name>.lock) has to be one for every audience too.
     folders: ["credentials", "oauth"] },
+  // fx 0.0.21 (oauth_session.zig) keeps multi-account entries in logins/<key>.json and tokens in credentials/<id>.json,
+  // opening ~/.fx, logins/, and credentials/ with follow_symlinks=false and mode 0o700. settings.json stays per-audience.
+  { env: "FX_HOME", home: ".fx", drivers: ["fxAgent"],
+    shared: ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"],
+    folders: ["logins", "credentials"],
+    noSymlinkFolders: true },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },
   { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.loginkeychain", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["muse/auth.json"], drivers: ["museCode"] },
@@ -107,6 +116,8 @@ export interface HomedSpawn {
 export interface SignInFolder extends SharedFile {
   /** Its `shared` files, kept as copies like any other where the folder cannot be linked. */
   files: SharedFile[];
+  /** True when the engine rejects symlinks for this folder and requires a direct bind mount / real `0o700` directory. */
+  noSymlink?: boolean;
 }
 
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
@@ -140,7 +151,7 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
     const target = set ? out[folder.env!]! : join(home, folder.home);
     if (under(source, engineHomesRoot(dataDir))) continue;
     for (const name of folder.folders ?? []) {
-      const entry: SignInFolder = { source: join(source, name), target: join(target, name), files: [] };
+      const entry: SignInFolder = { source: join(source, name), target: join(target, name), files: [], ...(folder.noSymlinkFolders ? { noSymlink: true } : {}) };
       if (!signInFolders.some((known) => known.target === entry.target)) signInFolders.push(entry);
     }
     for (const file of folder.shared) {

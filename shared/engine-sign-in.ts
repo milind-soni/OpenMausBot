@@ -15,3 +15,8 @@ export function keyOnlyEngine(instance: {
   if (!savedKey || instance.managed) return false;
   return instance.driverKind !== "claudeAgent" || Boolean(instance.snapshot.version);
 }
+
+/** Engines whose sign-in is verified by the driver and never inferred from `access: "custom"` or an installed binary. */
+export function requiresVerifiedSignIn(instance: { driverKind: string }): boolean {
+  return instance.driverKind === "clineAgent" || instance.driverKind === "fxAgent";
+}

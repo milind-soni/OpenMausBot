@@ -88,8 +88,11 @@ export function onWorkspaceServer(url: unknown, workspaceUrl: string | undefined
   return typeof url !== "string" || !url.trim() || bare(url) === bare(workspaceUrl || "https://openrouter.ai/api/v1");
 }
 
+export const VERCEL_CREDENTIAL_ENV = ["AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"] as const;
+
 /** Env a provider CLI may read as its billing identity; a foreign key must never move a subscription CLI onto API billing. */
 export const PROVIDER_CREDENTIAL_ENV = [
+  ...VERCEL_CREDENTIAL_ENV,
   "CLINE_API_KEY",
   "ANTHROPIC_API_KEY",
   "FACTORY_API_KEY",

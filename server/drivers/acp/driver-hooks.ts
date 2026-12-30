@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 
 import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
+import type { AcpMcpServer } from "../turn-mcp.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpElicitationSupport } from "./elicitation.ts";
 import type { AcpHost } from "./host.ts";
@@ -39,7 +40,7 @@ export interface AcpDriverHooks {
   processStarted?(child: ChildProcess, instanceId: string): void;
   /** Extra session/new, session/load and session/resume parameters, from the agent's initialize answer. `system` is the
    * session's system prompt when sessionSystemPrompt holds; `mcpServers` is the session's resolved MCP server list. */
-  sessionSetupParams?(initializeResult: unknown, system?: string, mcpServers?: ReadonlyArray<{ name: string }>): Record<string, unknown>;
+  sessionSetupParams?(initializeResult: unknown, system?: string, mcpServers?: readonly AcpMcpServer[], cwd?: string): Record<string, unknown>;
   /** Whether this instance's agent takes the system prompt through sessionSetupParams instead of in the prompt text, where
    * it would read words of it as the person's commands. A changed system prompt then loads the live session again. */
   sessionSystemPrompt?(initializeResult: unknown, instanceId: string): boolean;

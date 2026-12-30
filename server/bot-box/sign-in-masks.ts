@@ -5,7 +5,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { ENGINE_FOLDERS } from "../engine-homes/layout.ts";
+import { ENGINE_FOLDERS, type EngineFolder } from "../engine-homes/layout.ts";
 import { under, type SignInMasks } from "./plan.ts";
 
 /** Folders in the server's HOME only the server reads: the edge's TLS certificate and ACME account. */
@@ -37,13 +37,15 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   const spawnHome = input.env.HOME && isAbsolute(input.env.HOME) ? input.env.HOME : input.home;
   const lexical = (path: string) => under(resolve(path), resolve(input.home)) ? join(home, relative(resolve(input.home), resolve(path))) : resolve(path);
   const inHome = (path: string) => under(path, home) && !under(path, dataDir);
-  const candidates = new Set<string>();
-  for (const folder of ENGINE_FOLDERS) {
+  const bases = (folder: EngineFolder): string[] => {
+    const defaultBase = join(home, folder.home);
     const named = folder.env ? input.env[folder.env] : undefined;
-    const bases = named && isAbsolute(named) ? [join(home, folder.home), lexical(named)] : [join(home, folder.home)];
-    for (const base of bases) for (const name of folder.shared) candidates.add(join(base, name));
-  }
-  const ownFiles = new Set<string>(), aliases = new Set<string>();
+    const customBase = named && isAbsolute(named) ? lexical(named) : null;
+    return customBase && customBase !== defaultBase ? [defaultBase, customBase] : [defaultBase];
+  };
+  const fileCandidates = ENGINE_FOLDERS.flatMap((folder) => bases(folder).flatMap((base) => folder.shared.map((name) => join(base, name))));
+  const folderCandidates = ENGINE_FOLDERS.flatMap((folder) => bases(folder).flatMap((base) => (folder.folders ?? []).map((name) => join(base, name))));
+  const ownFiles = new Set<string>(), ownFolders = new Set<string>(), aliases = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
     const named = folder.env ? input.env[folder.env] : undefined;
@@ -52,25 +54,36 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
       // Security: the folders are a bot's to write, so a link is followed only to this same file in HOME (MausBot's own
       // engine folder linking the person's login) or through a linked folder, never to another engine's sign-in.
-      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !candidates.has(real);
+      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !fileCandidates.includes(real);
       if (real && (real === lexical(path) || real === fallback || throughFolder)) { ownFiles.add(real); aliases.add(lexical(path)); }
       // The driver's own sign-in check also takes the HOME default where the folder is a shared XDG one.
       if (folder.env?.startsWith("XDG_") && fs.realpath(fallback) === fallback) ownFiles.add(fallback);
     }
+    for (const name of folder.folders ?? []) {
+      const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
+      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !folderCandidates.includes(real);
+      if (real && fs.isDirectory(real) && (real === lexical(path) || real === fallback || throughFolder)) { ownFolders.add(real); aliases.add(lexical(path)); }
+    }
   }
   const own = [...ownFiles].filter((path) => inHome(path) && fs.isFile(path));
   const masked: string[] = [];
-  for (const alias of candidates) {
+  for (const alias of fileCandidates) {
     const real = fs.realpath(alias);
     if (!real || !inHome(real) || !fs.isFile(real)) continue;
     aliases.add(alias);
     if (!ownFiles.has(real) && !masked.includes(real)) masked.push(real);
   }
   const hidden = serverOnlyHomePaths(home, dataDir, fs);
+  for (const alias of folderCandidates) {
+    const real = fs.realpath(alias);
+    if (!real || !inHome(real) || !fs.isDirectory(real)) continue;
+    aliases.add(alias);
+    if (!ownFolders.has(real) && !hidden.includes(real)) hidden.push(real);
+  }
   // Security: every folder between HOME and a sign-in, and between HOME and each name it is reached by, is a mount point
   // too, so a bot cannot rename one away and leave the file at a path the next box does not mask.
   const folders = new Set<string>();
-  for (const file of [...own, ...masked, ...[...aliases].filter(inHome)]) {
+  for (const file of [...own, ...masked, ...hidden, ...[...aliases].filter(inHome)]) {
     for (let folder = dirname(file); folder !== home && under(folder, home); folder = dirname(folder)) if (fs.isDirectory(folder)) folders.add(folder);
   }
   const inBox = (path: string) => join(resolve(input.home), relative(home, path));

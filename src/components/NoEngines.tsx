@@ -8,6 +8,7 @@ import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { splitEngineRail } from "@/lib/engine-rail";
 import { t } from "@/lib/i18n";
 import { productName } from "../lib/brand";
+import { requiresVerifiedSignIn } from "../../shared/engine-sign-in";
 import { openKeySettings } from "./keys/key-focus";
 
 export function NoEngines() {
@@ -70,7 +71,7 @@ export function NoEngines() {
                 </div>
                 <EngineSetup
                   instance={instance}
-                  intent={instance.access === "custom" ? "inject" : "cloud"}
+                  intent={instance.access === "custom" && !requiresVerifiedSignIn(instance) ? "inject" : "cloud"}
                   className="mt-0.5"
                 />
               </div>

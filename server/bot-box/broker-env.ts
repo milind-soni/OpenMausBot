@@ -1,6 +1,7 @@
 // What of a spawn's environment the broker takes over: each provider key becomes a per-process token, and the provider's
 // base URL points at the broker, which adds the real key for the provider's fixed upstream. Pure, so tests can check the
 // rewrite line by line; the box runtime mints the token and applies the result.
+import { VERCEL_CREDENTIAL_ENV } from "../credential-env.ts";
 import type { BrokerGrant } from "./broker.ts";
 import { brokerUrl } from "./broker.ts";
 
@@ -31,7 +32,7 @@ export const BROKERED_PROVIDERS: readonly BrokeredProvider[] = [
 export const UNBROKERED_KEY_ENV: readonly string[] = [
   "XAI_API_KEY", "MISTRAL_API_KEY", "CEREBRAS_API_KEY", "GROQ_API_KEY", "GREENFERENCE_API_KEY", "MODELGO_API_KEY", "META_API_KEY", "MINIMAX_API_KEY", "KIMI_API_KEY", "MOONSHOT_API_KEY",
   "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "FACTORY_API_KEY", "CLINE_API_KEY", "OPENCODE_API_KEY", "OPENROUTER_API_KEY",
-  "QODER_PERSONAL_ACCESS_TOKEN",
+  "QODER_PERSONAL_ACCESS_TOKEN", ...VERCEL_CREDENTIAL_ENV,
 ];
 
 export interface BrokerRewrite {
@@ -60,7 +61,7 @@ export function usableUpstream(value: string | undefined, fallback: string): str
  * The rewrite for one spawn: `token` is the per-process token the caller minted (the grants here are what it gets), and
  * `port` the broker's port inside the box. Nothing changes for an environment that holds no brokered key.
  */
-export function brokerRewrite(env: Record<string, string>, token: string, port: number): BrokerRewrite {
+export function brokerRewrite(env: Record<string, string>, token: string, port: number, engine?: string): BrokerRewrite {
   const out = { ...env };
   const grants: Record<string, BrokerGrant> = {};
   // Keys that share a base URL (ANTHROPIC_API_KEY + ANTHROPIC_AUTH_TOKEN, GEMINI_ + GOOGLE_API_KEY) share its grant: the
@@ -76,7 +77,10 @@ export function brokerRewrite(env: Record<string, string>, token: string, port: 
       out[provider.keyEnv] = token;
       continue;
     }
-    const upstream = usableUpstream(out[provider.baseUrlEnv], provider.defaultUpstream);
+    const configuredBase = provider.baseUrlEnv === "GOOGLE_GEMINI_BASE_URL" && engine === "fxAgent"
+      ? out.GOOGLE_GEMINI_BASE_URL ?? out.FX_TEST_GEMINI_BASE_URL
+      : out[provider.baseUrlEnv];
+    const upstream = usableUpstream(configuredBase, provider.defaultUpstream);
     // A base URL that already points at this broker (a re-wrap) keeps its grant's upstream unknown: refuse by leaving the key.
     if (/^http:\/\/127\.0\.0\.1:\d+\/b\//.test(upstream)) continue;
     const value = provider.header === "authorization" ? `Bearer ${key}` : key;
@@ -84,6 +88,11 @@ export function brokerRewrite(env: Record<string, string>, token: string, port: 
     out[provider.keyEnv] = token;
     out[provider.baseUrlEnv] = brokerUrl(port, token, provider.name);
     routed[provider.baseUrlEnv] = provider.name;
+  }
+  if (engine === "fxAgent" && routed.GOOGLE_GEMINI_BASE_URL) {
+    // fx 0.0.21 (src/gateway/google_gemini.zig) ignores GOOGLE_GEMINI_BASE_URL and reads FX_TEST_GEMINI_BASE_URL
+    // for loopback HTTP overrides when sending x-goog-api-key to /v1beta/interactions and /v1beta/models.
+    out.FX_TEST_GEMINI_BASE_URL = out.GOOGLE_GEMINI_BASE_URL!;
   }
   const unbrokered = UNBROKERED_KEY_ENV.filter((name) => out[name] && !isToken(out[name]!));
   return { env: out, grants, unbrokered };

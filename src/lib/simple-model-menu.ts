@@ -1,5 +1,5 @@
 import type { InstanceInfo, ModelSelection } from "@/state/store";
-import { needsCli, needsSignIn } from "@/components/EngineSetup";
+import { needsCli, needsSignIn, needsVerifiedAuth } from "@/components/EngineSetup";
 import { t } from "./i18n";
 import { modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
@@ -155,9 +155,10 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
 }
 
 function listedModels(instance: InstanceInfo, expandVariants: boolean, hidden: ReadonlySet<string>, keepId?: string) {
-  const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
-  const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
-  const localOptions = instance.models.options.filter((option) => option.custom);
+  const verifiedBlocked = needsVerifiedAuth(instance);
+  const signedOut = (verifiedBlocked || !isCustomOnly(instance)) && needsSignIn(instance);
+  const own = signedOut || verifiedBlocked ? [] : instance.models.options.filter((option) => !option.custom);
+  const localOptions = verifiedBlocked ? [] : instance.models.options.filter((option) => option.custom);
   const listed = expandVariants ? modelChoices(instance, own) : own;
   const official = splitHiddenModels(listed, instance.instanceId, hidden, keepId);
   const localSplit = splitHiddenModels(localOptions, instance.instanceId, hidden, keepId);
@@ -202,6 +203,7 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
   if (option?.needsCliUpdate) return { ...row, meta: t("engines.updateClaude"), warning: true, blocked: true };
   if (active.policy) return { ...row, meta: t("policy.managedBy", { organization: active.policy.organizationName }), warning: true };
   if (needsCli(active)) return { ...row, meta: t("model.setupRequired"), warning: true };
+  if (needsVerifiedAuth(active)) return { ...row, meta: t(needsSignIn(active) ? "model.signInRequired" : "model.setupRequired"), warning: true };
   if (needsSignIn(active) && !isCustomOnly(active) && !option?.custom) return { ...row, meta: t("model.signInRequired"), warning: true };
   if (bot.follows === true) return { ...row, meta: t("model.simple.botsModel", { name: bot.name }) };
   const family = signInFamily(active);
@@ -217,7 +219,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
-  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsCli(instance));
+  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsCli(instance) && !needsVerifiedAuth(instance));
   const search = pickable.reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0) > (input.paged ? PAGED_SEARCH_AFTER : SIMPLE_SEARCH_AFTER)
     || pickable.some(takesTypedModels);
   const query = search ? input.query.trim() : "";
@@ -225,6 +227,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const ai = { instance, label: heading(instance, listed).label, current: instance === current };
     if (instance.policy) return { ...ai, meta: t("policy.managedBy", { organization: instance.policy.organizationName }) };
     if (needsCli(instance)) return { ...ai, meta: t("model.setupRequired") };
+    if (needsVerifiedAuth(instance)) return { ...ai, meta: t(needsSignIn(instance) ? "model.signInRequired" : "model.setupRequired") };
     const { signedOut, all } = models.get(instance.instanceId)!;
     const open = all.filter((option) => !option.orgBlocked && option.needsCliUpdate === undefined).map((option: ModelChoice) => option.nativeModel ?? option.id);
     const pick = open.includes(instance.models.default) ? instance.models.default : open[0];
@@ -236,6 +239,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
     if (instance.policy) return query ? null : { kind: "policy", organization: instance.policy.organizationName, ...(instance.policy.team ? { team: true } : {}) };
     if (needsCli(instance)) return query ? null : { kind: "setUp" };
+    if (needsVerifiedAuth(instance)) return query ? null : { kind: needsSignIn(instance) ? "signIn" : "setUp" };
     const { signedOut, own, all, hiddenOptions } = models.get(instance.instanceId)!;
     if (all.length === 0 && hiddenOptions.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;

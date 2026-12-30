@@ -459,3 +459,17 @@ linuxBox("a file a connected app saved for a conversation (app-file-save.ts)", (
     expect(visibleInBox(box({ cwd: join(dataDir, "task-workspaces", "bot-b", "thread-1") }), saved)).toBe("none");
   });
 });
+
+linuxBox("external FX_HOME mount scoping", () => {
+  it("mounts an external FX_HOME only for fxAgent, never for other engines or unnamed spawns", () => {
+    const externalFxHome = "/srv/fx-account";
+    const file = join(externalFxHome, "logins.json");
+    const env = { PATH: "/usr/bin", HOME: home, FX_HOME: externalFxHome };
+    const fxPlan = planBox(setup(), { command: "fx", args: ["acp"], cwd, env, engine: "fxAgent" });
+    const otherPlan = planBox(setup(), { command: "claude", args: [], cwd, env, engine: "claudeAgent" });
+    const unnamedPlan = planBox(setup(), { command: "sh", args: [], cwd, env });
+    expect(visibleInBox(fxPlan, file)).toBe("rw");
+    expect(visibleInBox(otherPlan, file)).toBe("none");
+    expect(visibleInBox(unnamedPlan, file)).toBe("none");
+  });
+});

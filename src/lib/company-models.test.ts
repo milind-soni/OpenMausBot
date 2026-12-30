@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
-import { companyInstanceFor, isCompanyInstance, planCompanySwitch, selectionCanRun } from "./company-models";
+import { companyInstanceFor, instanceCanRun, isCompanyInstance, planCompanySwitch, selectionCanRun } from "./company-models";
 
 const managed = { organizationId: "fixture-org", organizationName: "Fixture Company" };
 function instance(instanceId: string, driverKind: string, snapshot: InstanceInfo["snapshot"], extra: Partial<InstanceInfo> = {}): InstanceInfo {
@@ -71,5 +71,18 @@ describe("Company switch planning", () => {
   it("treats a signed-out engine's custom models as still able to run", () => {
     expect(selectionCanRun({ instanceId: "claude", model: "local/qwen" }, [signedOutClaude])).toBe(true);
     expect(selectionCanRun({ instanceId: "claude", model: "sonnet" }, [signedOutClaude])).toBe(false);
+  });
+
+  it("gates fx on verified sign-in before custom-engine and custom-model fallbacks", () => {
+    const fxModel = { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] };
+    const signedOutFx = instance("fx", "fxAgent", { state: "available", authenticated: false }, { access: "custom", models: fxModel });
+    const unverifiedFx = instance("fx", "fxAgent", { state: "available" }, { access: "custom", models: fxModel });
+    const signedInFx = instance("fx", "fxAgent", { state: "available", authenticated: true }, { access: "custom", models: fxModel });
+    expect(instanceCanRun(signedOutFx)).toBe(false);
+    expect(selectionCanRun({ instanceId: "fx", model: "agent-default" }, [signedOutFx])).toBe(false);
+    expect(instanceCanRun(unverifiedFx)).toBe(false);
+    expect(selectionCanRun({ instanceId: "fx", model: "agent-default" }, [unverifiedFx])).toBe(false);
+    expect(instanceCanRun(signedInFx)).toBe(true);
+    expect(selectionCanRun({ instanceId: "fx", model: "agent-default" }, [signedInFx])).toBe(true);
   });
 });

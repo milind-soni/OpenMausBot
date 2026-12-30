@@ -45,7 +45,7 @@ export function hasNativeAutoReview(driverKind: string | undefined): boolean {
   // dsh's session model reviews requests to leave workspace-write and sends denials to the user.
   // Antigravity's `auto` session mode reviews actions natively; older runtimes fail closed to `default`.
   // GitHub Copilot's `assisted` mode asks one of its own models about each action, and the person when that says no.
-  return ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent", "copilotAgent"].includes(driverKind ?? "");
+  return ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "qwenAgent", "fxAgent", "deepseekAgent", "copilotAgent"].includes(driverKind ?? "");
 }
 
 const APPROVAL_RANK: Record<ApprovalMode, number> = { ask: 0, edits: 1, auto: 2, full: 3, custom: 4 };

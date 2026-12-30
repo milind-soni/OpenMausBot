@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -62,6 +62,29 @@ describe("engine homes at run time", () => {
     expect(homes.within("t-owner", () => homes.forSpawn({ HOME: home }))!.home).toBe(audienceHome(dataDir, "member:p_olive"));
     expect(homes.within("t-bob", () => homes.scope())).not.toBe(homes.within("t-owner", () => homes.scope()));
     expect(existsSync(join(dataDir, "engine-homes", ".migrated"))).toBe(true);
+  });
+
+  it("propagates settled fx noSymlink credential refreshes across audiences and clears copies after team .fx removal", () => {
+    const putRevision = (dir: string, revision: number) => {
+      const file = join(dir, ".fx", "credentials", "acct-1.json");
+      mkdirSync(join(dir, ".fx", "credentials"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ revision }), { mode: 0o600 });
+      utimesSync(file, revision * 100, revision * 100);
+    };
+    putRevision(home, 1);
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const env = { HOME: home };
+    const bob = homes.within("t-bob", () => homes.forSpawn(env)!.home);
+    putRevision(bob, 2);
+    const owner = homes.within("t-owner", () => homes.forSpawn(env)!.home);
+    expect([bob, home, owner].map((dir) => JSON.parse(readFileSync(join(dir, ".fx", "credentials", "acct-1.json"), "utf8")).revision)).toEqual([2, 2, 2]);
+
+    rmSync(join(home, ".fx"), { recursive: true, force: true });
+    homes.within("t-bob", () => homes.forSpawn(env));
+    homes.within("t-owner", () => homes.forSpawn(env));
+    expect(existsSync(join(bob, ".fx", "credentials"))).toBe(false);
+    expect(existsSync(join(owner, ".fx", "credentials"))).toBe(false);
   });
 
   it("wrap every turn, keep-warm ping and warm summary in its conversation", async () => {

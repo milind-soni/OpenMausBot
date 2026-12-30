@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
 import { EnginesSettings } from "./EnginesSettings";
+import { NoEngines } from "./NoEngines";
+import { heldSnapshot } from "../../server/harness/probe-hold";
 import { accountActions } from "./EngineAccounts";
 import { AntigravityFreeSpace, formatDiskSize } from "./AntigravityFreeSpace";
 
@@ -656,5 +658,63 @@ describe("Settings → Engines → custom Claude endpoints", () => {
     const html = renderToStaticMarkup(createElement(EnginesSettings));
     expect(html).toContain("data-claude-bedrock-endpoints");
     expect(html).toContain('data-claude-bedrock="claude-bedrock-1"');
+  });
+
+  it("offers fx login rather than reinstall when fx is installed and signed out", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux", remoteClient: { active: false } } });
+    vi.stubGlobal("navigator", { userAgent: "Linux" });
+    fixture.instances = [{
+      instanceId: "fx",
+      driverKind: "fxAgent",
+      displayName: "fx",
+      access: "custom",
+      cliDefault: "fx",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+      install: {
+        platform: "linux",
+        command: {
+          darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+          linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+        },
+        docsUrl: "https://github.com/vercel-labs/fx",
+        signInCommand: "fx login",
+      },
+      snapshot: { state: "available", version: "0.0.21", authenticated: false },
+    }];
+    fixture.bots = [];
+    const html = renderToStaticMarkup(createElement(EnginesSettings));
+    expect(html).toContain("fx login");
+    expect(html).not.toContain("fx.sh/setup.sh");
+    expect(html).not.toContain("No cloud sign-in required.");
+  });
+
+  it("shows recheck rather than the installer in Settings and NoEngines when fx is unverified", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux", remoteClient: { active: false } } });
+    vi.stubGlobal("navigator", { userAgent: "Linux" });
+    fixture.instances = [{
+      instanceId: "fx",
+      driverKind: "fxAgent",
+      displayName: "fx",
+      access: "custom",
+      cliDefault: "fx",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+      install: {
+        platform: "linux",
+        command: {
+          darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+          linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+        },
+        docsUrl: "https://github.com/vercel-labs/fx",
+        signInCommand: "fx login",
+      },
+      snapshot: heldSnapshot(undefined, { state: "unavailable", busy: true }, () => true),
+    }];
+    fixture.bots = [];
+    for (const view of [EnginesSettings, NoEngines]) {
+      const html = renderToStaticMarkup(createElement(view));
+      expect(html).toContain("Check again");
+      expect(html).not.toContain("fx.sh/setup.sh");
+      expect(html).not.toContain("fx login");
+    }
   });
 });

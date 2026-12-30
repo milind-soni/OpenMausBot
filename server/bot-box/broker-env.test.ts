@@ -25,6 +25,35 @@ describe("the broker's rewrite of a spawn's environment", () => {
     for (const key of ["sk-ant-real", "sk-openai-real", "gm-real"]) expect(JSON.stringify(env)).not.toContain(key);
   });
 
+  it("reports the Vercel credentials fx reads directly", () => {
+    const env = { AI_GATEWAY_API_KEY: "fixture", VERCEL_OIDC_TOKEN: "fixture" };
+    expect(brokerRewrite(env, token, 18080)).toEqual({ env, grants: {}, unbrokered: Object.keys(env) });
+  });
+
+  it("points fxAgent's FX_TEST_GEMINI_BASE_URL at the broker when GEMINI_API_KEY is brokered", () => {
+    const expectedUrl = `http://127.0.0.1:18080/b/${token}/gemini`;
+    const fx = brokerRewrite({ GEMINI_API_KEY: "real-gemini-key" }, token, 18080, "fxAgent");
+    expect(fx.env).toEqual({
+      GEMINI_API_KEY: token,
+      GOOGLE_GEMINI_BASE_URL: expectedUrl,
+      FX_TEST_GEMINI_BASE_URL: expectedUrl,
+    });
+    expect(fx.grants).toEqual({
+      gemini: { upstream: "https://generativelanguage.googleapis.com", headers: { "x-goog-api-key": "real-gemini-key" } },
+    });
+    expect(fx.unbrokered).toEqual([]);
+
+    const other = brokerRewrite({ GEMINI_API_KEY: "real-gemini-key" }, token, 18080, "geminiAgent");
+    expect(other.env.FX_TEST_GEMINI_BASE_URL).toBeUndefined();
+
+    const alreadyBrokered = brokerRewrite({
+      GEMINI_API_KEY: "real-gemini-key",
+      FX_TEST_GEMINI_BASE_URL: `http://127.0.0.1:18080/b/${token}/gemini`,
+    }, token, 18080, "fxAgent");
+    expect(alreadyBrokered.grants).toEqual({});
+    expect(alreadyBrokered.env.GEMINI_API_KEY).toBe("real-gemini-key");
+  });
+
   it("changes nothing without a key, and leaves a token or a broker address alone", () => {
     expect(brokerRewrite({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://proxy.example" }, token, 1)).toEqual({ env: { PATH: "/usr/bin", ANTHROPIC_BASE_URL: "https://proxy.example" }, grants: {}, unbrokered: [] });
     const already = { ANTHROPIC_API_KEY: token, ANTHROPIC_BASE_URL: `http://127.0.0.1:18080/b/${token}/anthropic` };

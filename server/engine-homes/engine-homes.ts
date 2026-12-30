@@ -103,12 +103,13 @@ export class EngineHomes {
     const homed = homedSpawn(env, { dataDir: setup.dataDir, serverHome: setup.serverHome, home });
     for (const folder of homed.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const others = audienceHomes(setup.dataDir).filter((dir) => dir !== home);
+    const peersOf = (target: string) => others.map((dir) => join(dir, relative(home, target)));
     // A folder that could not be linked keeps copies of its sign-ins, bound file by file in a box, as before.
     const linked = homed.signInFolders.filter((folder) => {
-      try { const link = linkSignInFolder(folder); return link === "linked" || link === "same"; } catch { return false; }
+      try { const link = linkSignInFolder(folder, Date.now(), peersOf(folder.target)); return link === "linked" || link === "same"; } catch { return false; }
     });
     const shared = [...homed.shared, ...homed.signInFolders.filter((folder) => !linked.includes(folder)).flatMap((folder) => folder.files)];
-    syncSignIns(shared, (target) => others.map((dir) => join(dir, relative(home, target))));
+    syncSignIns(shared, peersOf);
     settleOwnSignIns(homed.personal, this.#own(setup, setup.audienceOf(threadId)));
     return { ...homed, shared, signInFolders: linked };
   }

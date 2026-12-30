@@ -25,7 +25,7 @@ import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 import { PaidPlanNotice } from "./PaidPlanNotice";
 import { SwitchCopilotAccount } from "./CopilotAccount";
-import { keyOnlyEngine } from "../../shared/engine-sign-in";
+import { keyOnlyEngine, requiresVerifiedSignIn } from "../../shared/engine-sign-in";
 
 function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
   return snapshot?.reason ? localizedEngineCliReason(snapshot.reason, snapshot.reasonCode) : undefined;
@@ -33,6 +33,16 @@ function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): 
 
 export function needsSignIn(instance: InstanceInfo | undefined): boolean {
   return instance?.snapshot.state === "available" && instance.snapshot.authenticated === false;
+}
+
+export function unverifiedInstall(instance: InstanceInfo | undefined): boolean {
+  return Boolean(instance && instance.snapshot.state === "available"
+    && (instance.snapshot.unverified === true
+      || (requiresVerifiedSignIn(instance) && instance.snapshot.authenticated === undefined)));
+}
+
+export function needsVerifiedAuth(instance: InstanceInfo | undefined): boolean {
+  return Boolean(instance && requiresVerifiedSignIn(instance) && (needsSignIn(instance) || unverifiedInstall(instance)));
 }
 
 export function offersSignIn(instance: InstanceInfo | undefined): boolean {
@@ -707,7 +717,8 @@ export function EngineSetup({
   const install = instance.install;
   const installCommand = installCommandFor(install);
   const signInCommand = install?.signInCommand;
-  const signInOnly = intent === "cloud" && needsSignIn(instance);
+  const effectiveIntent = intent === "inject" && requiresVerifiedSignIn(instance) ? "cloud" : intent;
+  const signInOnly = effectiveIntent === "cloud" && needsSignIn(instance);
   const nodeMissing = !signInOnly && install?.needsNode === true && !install.server;
   /** On a Cloud, an engine the app can't install there and that isn't installed: nothing the person can run will. */
   const cloudCantInstall = cloudHome && !signInOnly && needsCli(instance) && !install?.server && !install?.managed;
@@ -734,7 +745,7 @@ export function EngineSetup({
       : install?.managed
       ? t("engineSetup.managedSignIn")
       : t("engineSetup.terminalSignInCheck")
-    : intent === "inject"
+    : effectiveIntent === "inject"
       ? t("engineSetup.injectDesc")
       : install?.server && instance.driverKind === "opencodeGo"
         ? t("cloudSignIn.opencodeHint")
@@ -758,6 +769,16 @@ export function EngineSetup({
 
   if (apiKeySetup(instance)) {
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
+  }
+
+  if (unverifiedInstall(instance)) {
+    return (
+      <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
+        <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
+        <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.invalidStatus")}</p>
+        <div className="mt-2"><CheckEnginesAgain /></div>
+      </div>
+    );
   }
 
   // A Team Cloud member's own Claude sign-in has nothing to install: the server hides install details from members.
