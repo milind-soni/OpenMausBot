@@ -38,25 +38,31 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
     const frames = new FrameTree(session, tree.frame.id);
     frames.adopt(tree);
     if (frames.main?.url !== url || !tree.frame.loaderId) return false;
-    // Bind the stop to one isolated execution context. A retry in a replacement document could cancel a different navigation.
+    // A retry in a replacement document could modify the wrong page. Bind recovery to a single isolated execution context.
     const contextId = await frames.world(tree.frame.id);
     if (!current()) return false;
-    // In Chrome 151 a pending stylesheet can prevent first paint after DOMContentLoaded and block Input.dispatchMouseEvent.
-    const expression = `(() => {
+    // Chrome 151 can block both parsing and pointer input on a pending stylesheet.
+    // Disabling it until paint lets parsing resume without cancelling scripts or the stylesheet request.
+    const expression = `(async () => {
       const here = () => location.href === ${JSON.stringify(url)} && document.visibilityState === "visible";
-      if (!here() || performance.now() < ${timeoutMs} || !document.body ||
-          !performance.getEntriesByType("navigation")[0]?.domContentLoadedEventEnd) return false;
-      if (document.readyState !== "complete" && !performance.getEntriesByType("paint").length &&
-          Array.from(document.querySelectorAll('link[rel~="stylesheet"]')).some(link => !link.sheet && !link.disabled && matchMedia(link.media || "all").matches)) {
-        window.stop();
+      const parsed = () => !!performance.getEntriesByType("navigation")[0]?.domContentLoadedEventEnd;
+      if (!here() || performance.now() < ${timeoutMs} || !document.body) return false;
+      const blocked = document.readyState === "complete" || performance.getEntriesByType("paint").length ? [] :
+        Array.from(document.querySelectorAll('link[rel~="stylesheet" i][href]:not([rel~="alternate" i])'))
+          .filter(link => !link.sheet && !link.disabled && matchMedia(link.media || "all").matches);
+      if (!blocked.length && !parsed()) return false;
+      try {
+        for (const link of blocked) link.disabled = true;
+        return await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 750);
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve(here() && parsed() && document.body?.getClientRects().length > 0);
+          }));
+        });
+      } finally {
+        for (const link of blocked) link.disabled = false;
       }
-      return new Promise(resolve => {
-        const timer = setTimeout(() => resolve(false), 750);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          clearTimeout(timer);
-          resolve(here() && document.readyState !== "loading" && document.body?.getClientRects().length > 0);
-        }));
-      });
     })()`;
     const answer = await session.send<{ result: { value?: unknown } }>("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true });
     return answer.result.value === true && current() && await activeTab(command, url) === tab && current();

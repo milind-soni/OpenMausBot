@@ -68,6 +68,23 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/held.css"))).toHaveLength(1);
   }, 60_000);
 
+  run("unblocks a script after the body starts and lets the stylesheet finish", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 6_000);
+    fx.route("/delayed.css", { type: "text/css", body: "#after { color: rgb(7, 8, 9) }", delayMs: 2_000 });
+    const url = fx.page("/blocked-script", `<!doctype html><title>Loading</title>
+      <link rel="stylesheet" href="/delayed.css"><button>Before</button>
+      <script>document.title="Parsed"</script><button id="after">After</button>`);
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('document.body?.innerText')).toBe("Before");
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read('[document.title, document.readyState, document.querySelector("link").disabled]')).toEqual(["Parsed", "interactive", false]);
+    await fixture.resetMouse();
+    expect((await command({ action: "waitforloadstate", state: "load", timeout: 5_000 })).success).toBe(true);
+    expect(await read('getComputedStyle(document.getElementById("after")).color')).toBe("rgb(7, 8, 9)");
+    expect(fx.requests.filter(request => request.endsWith("/delayed.css"))).toHaveLength(1);
+  }, 30_000);
+
   run("leaves a slow image loading and refuses another address, a fresh document and a takeover", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/held.svg", { type: "image/svg+xml", body: "<svg/>", delayMs: 15_000 });
