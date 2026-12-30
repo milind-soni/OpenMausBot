@@ -75,6 +75,32 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("Log11");
   }, 60_000);
 
+  run("presses the visible menu in a responsive navigation bar with a hidden attribute", async () => {
+    const url = fx.page("/responsive-nav", `<!doctype html><title>Ready</title>
+      <style>@media (min-width: 600px) { nav[hidden] { display: flex } }</style>
+      <nav hidden><button onclick="document.title='Menu'"><span>Planets</span></button></nav>
+      <button role="tab" onclick="document.title='Tab'">Planets</button>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Planets".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Menu"');
+  }, 60_000);
+
+  run("refuses a hidden menu copy that takes the visible menu's place after the snapshot", async () => {
+    const url = fx.page("/replaced-nav", `<!doctype html><title>Ready</title>
+      <nav><button onclick="document.title='Menu'">Planets</button></nav>
+      <nav hidden><button onpointerdown="document.title='Wrong'">Planets</button></nav>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Planets".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: 'document.querySelector("nav").remove(); document.querySelector("nav").hidden = false' });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+  }, 60_000);
+
   run("keeps the named action when its decorative counter changes", async () => {
     const url = fx.page("/counter", '<!doctype html><button onclick="document.title=42">Continue <span aria-hidden="true">1</span></button>');
     const tree = textOf(await call("agent_browser_open", { url }));

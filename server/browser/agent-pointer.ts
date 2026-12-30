@@ -92,7 +92,7 @@ async function frameTargets(frames: FrameTree, ownerBox?: Record<string, unknown
 const INDEX = "Symbol.for('omb.snapshot.nodes')";
 
 const RECORD = `element => {
-  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[hidden],[inert],[aria-hidden="true"]')) return null;
+  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert],[aria-hidden="true"]')) return null;
   return (${ACTION_DETAILS})(element).identity;
 }`;
 const SAME_TARGET = `function (id, box, token) {
