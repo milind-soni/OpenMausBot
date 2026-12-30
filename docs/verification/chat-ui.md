@@ -280,7 +280,10 @@ output just now` and the command's last two lines in the card.
 
 When the turn has sent nothing at all for two minutes, the line says so in both
 modes ("nothing new for 3 min"), counted from its last frame, never from before
-the turn. These replies say one sentence and then go silent for 15 minutes:
+the turn. It says nothing while no turn has started (a room waiting for a member
+busy elsewhere) or the connection is down, and counts again after a reconnect that
+had to reload the chat. These replies say one sentence and then go silent for 15
+minutes:
 
 ```sh
 FAKE_CLAUDE_REPLIES='[["I will build it now.","Done."]]' FAKE_CLAUDE_STREAM_CADENCE=400:900000 \

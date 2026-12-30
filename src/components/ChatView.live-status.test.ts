@@ -10,10 +10,11 @@ import type { ModelPicker } from "./ModelPicker";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const dispatch = vi.hoisted(() => vi.fn());
+const stream = vi.hoisted(() => ({ connected: true }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] },
+    state: { ...original.initialState, connected: stream.connected, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] },
     dispatch,
   }) };
 });
@@ -42,6 +43,7 @@ vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: (_props: Compon
 
 const { ChatView } = await import("./ChatView");
 const { noteTurnEvent, resetTurnLive } = await import("@/state/turn-status");
+const { publishMissedFrames } = await import("@/lib/live-events");
 const { useActivityFocus } = await import("@/lib/activity-focus");
 
 const THREAD = "selected";
@@ -82,6 +84,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mode.advanced = true;
+  stream.connected = true;
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -201,6 +204,51 @@ describe("Simple mode's working line", () => {
     expect(host.querySelector("[data-turn-silent]")).toBeNull();
     act(() => void vi.advanceTimersByTime(3 * 60_000));
     expect(host.querySelector("[data-turn-silent]")?.textContent).toBe("nothing new for 3 min");
+  });
+
+  it.each([true, false])("says only what the turn waits for while it waits for its place (advanced: %s)", (advanced) => {
+    mode.advanced = advanced;
+    const wait: Message = { id: "wait", role: "bot", kind: "activity", at: started + 72_000, tool: { name: "notice:Waiting for memory on this Cloud. Running now: 2. Ahead of this one: 0." } };
+    render(busyBot([ask, wait]));
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(statusLine()).toContain("Waiting for memory on this Cloud.");
+    expect(host.querySelector("[data-turn-silent]")).toBeNull();
+  });
+
+  describe.each([true, false])("a reply after a long pause (advanced: %s)", (advanced) => {
+    const words = (delta: string) => engine({ type: "content.delta", streamKind: "assistant_text", delta } as Partial<RuntimeEvent>);
+    const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+    beforeEach(() => {
+      mode.advanced = advanced;
+      engine({ type: "turn.started" });
+      words("I'll build");
+      render(busyBot([ask]));
+      act(() => void vi.advanceTimersByTime(5 * 60_000));
+      expect(silence()).toBe("nothing new for 5 min");
+    });
+
+    it("stops saying nothing new came with the next word of the same reply", () => {
+      words(" the dashboard");
+      expect(silence()).toBeUndefined();
+    });
+
+    it("counts again from a reconnect that had to catch up, since what came meanwhile was not seen", () => {
+      act(() => publishMissedFrames());
+      expect(silence()).toBeUndefined();
+      act(() => void vi.advanceTimersByTime(3 * 60_000));
+      expect(silence()).toBe("nothing new for 3 min");
+    });
+
+    it("says nothing about silence while the connection is down, and keeps the count when nothing was missed", () => {
+      stream.connected = false;
+      render(busyBot([ask]));
+      expect(silence()).toBeUndefined();
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(silence()).toBeUndefined();
+      stream.connected = true;
+      render(busyBot([ask]));
+      expect(silence()).toBe("nothing new for 6 min");
+    });
   });
 });
 

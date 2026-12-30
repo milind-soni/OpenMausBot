@@ -4,7 +4,7 @@ import type { ServerFrame } from "../../shared/wire";
 import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingFrame } from "./cloud-power";
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
-import { noteTurnEvent } from "@/state/turn-status";
+import { forgetSilence, noteTurnEvent } from "@/state/turn-status";
 import { forgetSessionCommands, noteSessionCommandsEvent } from "@/state/session-commands";
 import { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
 
@@ -141,6 +141,7 @@ export function publishLiveFrame(frame: ServerFrame): void {
 export function publishMissedFrames(): void {
   forgetLiveReplies();
   forgetSessionCommands();
+  forgetSilence();
   for (const listener of liveFrameListeners) listener.onMissedFrames?.();
 }
 

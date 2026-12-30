@@ -19,6 +19,7 @@ import { placeFrame } from "./live-events";
 import { t } from "./i18n";
 import { openOtherPlaceBot, ownServerName } from "./places-together";
 import { api } from "@/state/api";
+import { forgetSilence } from "@/state/turn-status";
 import type { Action, Bot } from "@/state/store";
 
 export { isPlaceId };
@@ -184,7 +185,7 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
       let frame: { kind?: unknown; resumed?: unknown; state?: unknown };
       try { frame = JSON.parse(event.data); } catch { return; }
       if (frame.kind === "ping") return;
-      if (frame.kind === "hello") { if (frame.resumed !== true) void reread(key); return; }
+      if (frame.kind === "hello") { if (frame.resumed !== true) { forgetSilence(); void reread(key); } return; }
       if (frame.kind === "power") {
         if (frame.state === "sleeping") close();
         return;
