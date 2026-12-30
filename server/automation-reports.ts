@@ -566,7 +566,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           noteQuiet(run);
           if (target) settleAsks(run, target.threadId);
         }
-        else if (bot) deps.notify("done", bot, run.threadId, noted.text, noted.question === undefined ? run : { ...run, pushLine: undefined });
+        else {
+          // The run's own report went elsewhere: a note with no chat to go to does not undo that.
+          if (marks.get(run.id) === "posted") noteQuiet(run);
+          if (bot) deps.notify("done", bot, run.threadId, noted.text, noted.question === undefined ? run : { ...run, pushLine: undefined });
+        }
         marks.delete(run.id);
       }
     },

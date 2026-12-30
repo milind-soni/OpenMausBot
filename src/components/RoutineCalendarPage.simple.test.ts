@@ -497,9 +497,9 @@ describe("routine editor", () => {
     expect(JSON.parse(off.body)).toMatchObject({ pauseAfterFiring: false });
   });
 
-  it("hides Pause after firing once for limit-reset once and brief delivery routines", () => {
+  it("hides Pause after firing once for limit-reset and brief delivery routines", () => {
     expect(editor({ ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "once", at: null } })).not.toContain("Pause after firing once");
-    expect(editor({ ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset", at: null } })).toContain("Pause after firing once");
+    expect(editor({ ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset", at: null } })).not.toContain("Pause after firing once");
     expect(editor({ ...routine, deliver: "brief" })).not.toContain("Pause after firing once");
   });
 

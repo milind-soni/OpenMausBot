@@ -1,6 +1,6 @@
 /** Routine wire shapes: the routine and run records as they ride the REST
  * snapshot and the `routine` / `routine.run` live frames. */
-import { runsOnce, type LimitResetSchedule, type LimitResetScheduleInput } from "./limit-reset.ts";
+import { type LimitResetSchedule, type LimitResetScheduleInput } from "./limit-reset.ts";
 import type { RoutineCronSchedule } from "./routine-schedule.ts";
 import type { ModelSelection } from "./wire.ts";
 import type { ServerTextParams } from "./server-text.ts";
@@ -113,9 +113,10 @@ export type RoutineAccess = "read-and-draft";
 /** Where a routine's results go. `brief`: they become rows of the main agent's brief, not chat lines of their own. */
 export type RoutineDelivery = "brief";
 
-/** Whether a routine's alert can pause it after firing once: a bot's recurring timed automation that reports into chat. */
-export function canPauseAfterFiring(routine: { target?: RoutineTarget; schedule: { type: string; repeat?: unknown }; deliver?: RoutineDelivery | null }): boolean {
-  return (routine.target ?? "bot") === "bot" && routine.schedule.type !== "event" && !runsOnce(routine.schedule) && routine.deliver !== "brief";
+/** Whether a routine's alert can pause it after firing once: a bot's recurring timed automation that reports into chat.
+ * A limit-reset one continues a conversation there, so it has no alert of its own. */
+export function canPauseAfterFiring(routine: { target?: RoutineTarget; schedule: { type: string }; deliver?: RoutineDelivery | null }): boolean {
+  return (routine.target ?? "bot") === "bot" && routine.schedule.type !== "event" && routine.schedule.type !== "once" && routine.schedule.type !== "limit_reset" && routine.deliver !== "brief";
 }
 
 /** Why OpenMausBot paused a routine by itself, after its owner left: no AI of theirs is signed in here any more, they

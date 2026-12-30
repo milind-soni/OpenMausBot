@@ -349,7 +349,7 @@ export function EventEditor({
   const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset" && keptBots.length < 2;
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
-  const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true); const showPauseAfterFiring = kind === "routine" && routineTarget === "bot" && recurrence !== "none" && !(recurrence === "limit_reset" && limitReset.repeat === "once") && existingRoutine?.deliver !== "brief";
+  const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true); const showPauseAfterFiring = kind === "routine" && routineTarget === "bot" && recurrence !== "none" && recurrence !== "limit_reset" && existingRoutine?.deliver !== "brief";
   const cloudHome = state.config?.cloudHome === true;
   const at = fromLocalDateAndTime(date, startTime, existingRoutine || existingCall ? initialAt : undefined);
   const endAt = at + durationMinutes * 60_000;

@@ -75,7 +75,7 @@ describe("pausing an automation after firing once", () => {
     const resetOnce = h.manager.create(routineInput({ name: "Reset once", pauseAfterFiring: true, schedule: { type: "limit_reset", engine: "test", repeat: "once" } }));
     expect(resetOnce.pauseAfterFiring).toBeUndefined();
     const resetEvery = h.manager.create(routineInput({ name: "Reset every", pauseAfterFiring: true, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset" } }));
-    expect(resetEvery.pauseAfterFiring).toBe(true);
+    expect(resetEvery.pauseAfterFiring).toBeUndefined();
     const brief = h.manager.create(routineInput({ name: "Brief", pauseAfterFiring: true, deliver: "brief" }));
     expect(brief.pauseAfterFiring).toBeUndefined();
     const on = h.manager.create(routineInput({ name: "On", pauseAfterFiring: true }));
@@ -91,7 +91,7 @@ describe("pausing an automation after firing once", () => {
     const current = h.manager.routineById(on.id)!;
     expect(loadRoutine({ ...current, deliver: "brief" }, START)?.pauseAfterFiring).toBeUndefined();
     expect(loadRoutine({ ...current, schedule: { type: "limit_reset", engine: "test", repeat: "once", at: null } }, START)?.pauseAfterFiring).toBeUndefined();
-    expect(loadRoutine({ ...current, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset", at: null } }, START)?.pauseAfterFiring).toBe(true);
+    expect(loadRoutine({ ...current, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset", at: null } }, START)?.pauseAfterFiring).toBeUndefined();
     expect(h.manager.update(on.id, { schedule: { type: "once", at: START + 2 * 60_000 } })?.pauseAfterFiring).toBeUndefined();
   });
 

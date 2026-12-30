@@ -573,6 +573,23 @@ describe("automation reports", () => {
     expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
   });
 
+  it("counts a report sent elsewhere when the results chat is archived and the app adds a note", () => {
+    const notes = new Map<string, string>();
+    const f = fixture({ notes });
+    const archived = f.store.createTask(f.bot.id, "Old results", false)!.threadId;
+    f.store.patchTask(f.bot.id, archived, { archivedAt: Date.now() });
+    const run = f.finished("NOTHING NEW", "Inbox brief", { resultsThreadId: archived });
+    f.reports.postedElsewhere({ ...run, status: "running" });
+    notes.set(run.id, "A note from the app.");
+    f.reports.runSettled({ ...run }, `turn-${run.id}`);
+    expect(f.notified).toHaveLength(1);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet", postedElsewhere: true });
+    const plain = f.finished("NOTHING NEW", "Inbox brief", { resultsThreadId: archived });
+    notes.set(plain.id, "A note from the app.");
+    f.reports.runSettled({ ...plain }, `turn-${plain.id}`);
+    expect(f.runs.get(plain.id)!.report).toBeUndefined();
+  });
+
   it("marks note-only reports as notes while a real reply with a note and an external note delivery remain alerts", () => {
     const notes = new Map<string, string>();
     const f = fixture({ notes });
