@@ -48,16 +48,13 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), entryPages()],
+  plugins: [react(), tailwindcss(), entryPages(), pageFiles()],
   build: {
     rollupOptions: {
       input: { index: page("./index.html"), ...Object.fromEntries(ENTRY_PAGES.map((name) => [name, page(`./${name}.html`)])) },
       output: {
         // Browsers run a module worker only when it is served as JavaScript, and web servers often have no type for .mjs.
         assetFileNames: ({ names }) => `assets/[name]-[hash]${names.some((name) => name.endsWith(".mjs")) ? ".js" : "[extname]"}`,
-        // Chunks under this size join a chunk loaded with them.
-        experimentalMinChunkSize: 10_000,
-        ...pageFiles(),
       },
     },
   },
