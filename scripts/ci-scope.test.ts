@@ -554,6 +554,7 @@ describe("CI outputs", () => {
       "server/question-cards.e2e.test.ts",
       "server/recall-memory-layers.e2e.test.ts",
       "server/self-hosted-member-profile.e2e.test.ts",
+      "server/session-person.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
       "server/team-archive-read.e2e.test.ts",

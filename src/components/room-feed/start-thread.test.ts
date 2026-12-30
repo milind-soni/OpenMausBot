@@ -12,7 +12,7 @@ describe("a line sent from the room feed", () => {
     const dispatch = vi.fn();
     const line = send();
     expect(await startFeedThread(line, dispatch, request as never)).toBe("new");
-    expect(request).toHaveBeenCalledWith("/api/groups/room/tasks", { method: "POST", body: JSON.stringify({ activate: false }) });
+    expect(request).toHaveBeenCalledWith("/api/groups/room/tasks", { method: "POST", body: JSON.stringify({ activate: false, sendId: line.sendId }) });
     expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "groupPatched", group: { id: "room", threadId: "current" } },
       { type: "openForkPanel", kind: "group", ownerId: "room", threadId: "new" },
