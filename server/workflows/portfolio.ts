@@ -35,7 +35,7 @@ function owned(access:PortfolioAccess,id:string) {
 }
 
 function definition(source:PortfolioSource) {
-  const {id:_id,updatedAt:_at,createdAt:_created,enabled:_on,nextRunAt:_next,
+  const {id:_id,updatedAt:_at,createdAt:_created,editedAt:_edited,enabled:_on,nextRunAt:_next,
     weekRuns:_week,warning:_warning,failureStreak:_fails,noStartStreak:_starts,lastReportedThreadId:_last,
     skippedRuns:_skips,lastSkippedAt:_skip,...settings}=source.routine;
   return decisionKey(canonical([source.scope,source.binding.owner,source.departmentKey,source.material,source.sources,settings]));
