@@ -8,6 +8,11 @@ describe("readWidgetText", () => {
     expect(readWidgetText(fields)).toEqual(fields);
   });
 
+  it("keeps a suggestion card's keys and no other word of the setting", () => {
+    expect(readWidgetText({ label: { key: "suggestion.card.continue" } })).toEqual({ label: { key: "suggestion.card.continue" } });
+    expect(readWidgetText({ label: { key: "suggestion.level.more" } })).toBeUndefined();
+  });
+
   it("drops any other key, a malformed param, a moment of no known style and nesting past its depth", () => {
     expect(readWidgetText({ value: { key: "settings.title" } })).toBeUndefined();
     expect(readWidgetText({ value: { key: "brief.card.more", params: { count: { x: 1 } } } })).toBeUndefined();

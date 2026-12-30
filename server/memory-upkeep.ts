@@ -69,7 +69,7 @@ export interface UpkeepDeps {
   restoreTurn?: (botId: string, threadId: string, turnId: string) => CaptureTurn | null;
   /** The person's chats with a bot since a time, for a dream; without it a bot cannot dream. */
   conversations?: (botId: string, since: number) => DreamConversation[];
-  /** The one bot that dreams tonight, if any: its ideas go into the person's brief. */
+  /** The one bot that dreams tonight, if any. */
   dreamer?: () => string | undefined;
   quietMs: () => number;
   tidyHour: () => number;
@@ -108,7 +108,6 @@ export interface DreamReport {
   conversations: number;
   learned: { text: string; where: string }[];
   outdated: { was: string; now: string }[];
-  ideas: string[];
   aboutMe: number;
   note?: string;
 }
@@ -263,8 +262,6 @@ function callBytes(batch: CaptureBatch): number {
   return said + replied;
 }
 
-/** A dream's ideas are offered until the next day's dream; older ones are dropped. */
-export const IDEAS_FOR_MS = 24 * 60 * 60_000;
 export const NO_DREAM_ENGINE = "This bot's engine cannot make the background model call a dream uses.";
 export const NO_TEXT_ENGINE = "This bot's engine cannot make the quick background model call upkeep uses, so only expired notes and exact duplicates are tidied.";
 
@@ -276,8 +273,6 @@ export interface MemoryUpkeep {
   capture(batch: CaptureBatch): Promise<CaptureReport>;
   tidy(botId: string): Promise<TidyReport>;
   dream(botId: string): Promise<DreamReport>;
-  /** The last dream's ideas while they are fresh, with how many chats it read. */
-  ideas(botId: string): { ideas: string[]; conversations: number };
   status(botId: string): { lastTidy?: TidyReport; lastCapture?: CaptureReport; lastDream?: DreamReport; modelSteps: boolean; memoryModel?: MemoryModelStatus };
   tick(): Promise<void>;
   start(): void;
@@ -782,7 +777,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const started = generation;
     const bot = deps.bot(botId);
     const at = now().getTime();
-    const report = (note: string, conversations = 0): DreamReport => ({ at, conversations, learned: [], outdated: [], ideas: [], aboutMe: 0, note });
+    const report = (note: string, conversations = 0): DreamReport => ({ at, conversations, learned: [], outdated: [], aboutMe: 0, note });
     if (cancelled(started) || !upkeepEnabled(bot)) return report("Memory upkeep is off or paused, so nothing was read.");
     if (!deps.conversations) return report("Dreaming is not available here.");
     const engine = deps.engine(botId);
@@ -842,12 +837,11 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       conversations: conversations.length,
       learned: written.kept,
       outdated: written.outdated,
-      ideas: dreamt.ideas.map((idea) => idea.text),
       aboutMe,
       ...(written.stale ? { note: "The notes changed during the dream, so outdated notes wait for the next one." } : {}),
     };
     record(botId, { lastDream: done, dreamedTo: at });
-    log(`memory upkeep: ${bot.name} (${botId}) dreamt over ${conversations.length} chats — ${done.learned.length} learned, ${done.outdated.length} updated, ${done.ideas.length} idea(s), ${aboutMe} for About me`);
+    log(`memory upkeep: ${bot.name} (${botId}) dreamt over ${conversations.length} chats — ${done.learned.length} learned, ${done.outdated.length} updated, ${aboutMe} for About me`);
     return done;
   }
 
@@ -927,10 +921,6 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     capture: (batch) => new Promise<CaptureReport>((resolve, reject) => enqueue({ batch, done: { resolve, reject } })),
     tidy,
     dream,
-    ideas(botId) {
-      const last = loaded().bots[botId]?.lastDream;
-      return last && now().getTime() - last.at < IDEAS_FOR_MS ? { ideas: last.ideas, conversations: last.conversations } : { ideas: [], conversations: 0 };
-    },
     status(botId) {
       const { lastTidy, lastCapture, lastDream, lastModel } = loaded().bots[botId] ?? {};
       const engine = deps.engine(botId);

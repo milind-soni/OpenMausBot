@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?, routineReports?, reportsWithoutChat?}`. The
+   botChannels?, mutedBots?, routineReports?, suggestions?, reportsWithoutChat?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -84,16 +84,18 @@ person.
    `notify` frame as today. For each registered phone, it checks:
    - is phone push switched on;
    - is this one of the kinds a closed app is woken for: an **approval**, a
-     **question**, a **sign-in** request, or a **finished reply** (`done`);
-   - did this phone ask for this kind (its own Settings switches);
+     **question**, a **sign-in** request, a **finished reply** (`done`), a
+     bot's **suggestion** or the **brief** (both sent as `done`);
+   - did this phone ask for this kind (its own Settings switches; see
+     "Suggestions and the brief");
    - does this phone hold a live event stream right now, one it has not said
      it is away from (then it gets the frame the normal way, and no push);
    - would this phone have been shown this frame at all (the same audience rule
      the event stream uses: bot visibility, rooms, admin-only frames, a Team
      Cloud's per-person frames);
    - has it had a push for the same kind and conversation in the last
-     10 seconds, or 60 pushes in the last hour (40 for a finished reply; see
-     "Rate limits").
+     10 seconds, or 60 pushes in the last hour (40 for a finished reply, an
+     ordinary suggestion or a brief; see "Rate limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
    names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
@@ -136,6 +138,24 @@ What the lock screen reads, by kind:
 - finished reply: "Scout finished"
 - finished run of a routine with a line of its own: "Scout: Morning brief is
   ready"
+- a bot's suggestion: "Scout has a suggestion"; an urgent one: "Scout: due
+  today", "Scout: due tomorrow" or "Scout: two plans clash"
+- the brief: "MausBot has something for you"
+
+**Suggestions and the brief.** The relay, the Admin and released phones know
+neither kind, so both go out as `done`, with a title made from the bot's name.
+What the suggestion or the brief says never leaves the server this way.
+
+- An ordinary suggestion and the brief go only to a phone that registered
+  `done`.
+- `suggestions: false` stops every suggestion, urgent ones too, and one still
+  waiting for a retry. The brief is not a suggestion and still arrives.
+- An urgent suggestion counts as an ask: it has the whole hour's 60, and its own
+  10 seconds beside a finished reply in the same chat. It also reaches a phone
+  without `done` that sent `suggestions: true`, because that phone has a switch
+  of its own for it. A phone that never sent the field gets none without `done`.
+- The readback always lists `device.suggestions`, true when the phone sent
+  nothing. A phone sends the field only to a computer whose readback lists it.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can
@@ -270,9 +290,10 @@ nothing, because the computer is no longer saved.
 
 **Rate limits.** On the server: one push per phone, kind and conversation in
 10 seconds, and 60 pushes per phone an hour, alerts and Live Activity changes
-together, the same as the control plane allows a token. Finished replies and
-activity changes stop at 40 in that hour, so a bot looping finished replies
-leaves the last 20 for approvals, questions and sign-ins. When the relay answers
+together, the same as the control plane allows a token. Finished replies,
+ordinary suggestions, briefs and activity changes stop at 40 in that hour, so a
+bot looping finished replies leaves the last 20 for approvals, questions,
+sign-ins and urgent suggestions. When the relay answers
 `429`, only that phone is left alone for the wait it names (a minute) and only
 its waiting pushes are dropped; every other phone's go on. In the control
 plane: 600 sends per installation and 60 per token per hour, 120 registrations
@@ -447,8 +468,8 @@ start themselves, in the chat the bot rang from.
   `app.config.ts`); a development build shows them as ordinary alerts.
 - On Android a push uses the app's existing channels: `approval_question`
   (high importance) for approvals, questions and sign-ins, and `bot_messages`
-  for finished replies. A phone that never opened the new app has no channels
-  yet and shows the push in the default channel.
+  for finished replies, suggestions and the brief. A phone that never opened the
+  new app has no channels yet and shows the push in the default channel.
 - An Android phone can name the bots it made a channel of their own for
   (`botChannels`, ids). A push for one of those bots then goes out with
   `botChannel: true`, and the control plane sends a finished reply on
