@@ -22,7 +22,7 @@ import { formatUpdatedAt, isArchived, threadRecency, threadUpdatedLabel } from "
 
 const LIST_ID = "sidebar-recent-list";
 const RECENT_ROWS = 6;
-const PREVIEW_ROWS = 3;
+const PREVIEW_ROWS = 5;
 const ROW_CLASS = "flex min-h-8 w-full items-center gap-2 rounded-lg pe-3 ps-6 text-start text-[13px] leading-[18px] hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus max-md:min-h-11 touch:min-h-10";
 
 export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEmail, welcoming, selectedId, onOpen }: {
