@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Message } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
-type Line = Pick<Message, "id" | "sendId" | "setupOffer" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
+type Line = Pick<Message, "id" | "sendId" | "origin" | "via" | "relayed" | "aside" | "setupOffer" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
 type Exchange = { role: "user" | "bot"; text: string };
 const schema = z.object({
   kind: z.enum(["feedback", "temporary", "ordinary", "save", "uncertain"]),
@@ -31,7 +31,8 @@ function excerpt(text: string, limit: number) {
 
 export function feedbackContext(messages: readonly Line[], line: Line, botId: string) {
   if (!line.sendId || !line.text?.trim() || line.role !== "user" || line.kind !== "text" || line.channelMode === "goal" ||
-      line.peerAsk || line.automated || line.fromApp || line.relay) return;
+      line.peerAsk || line.automated || line.fromApp || line.relay || line.relayed || line.aside ||
+      line.via === "api" || (line.origin !== undefined && line.origin !== "client")) return;
   const end = messages.findLastIndex(m => m.id === line.id);
   let index = end - 1;
   for (; index >= 0; index--) {

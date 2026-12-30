@@ -13,6 +13,14 @@ it("does not classify the first request as feedback on a setup greeting", () => 
   expect(feedbackContext([greeting, ...history], line, "bot")?.answerId).toBe(answer.id);
 });
 
+it("keeps API messages out of personal feedback, including in a room", () => {
+  for (const outside of [{ ...line, via: "api" as const }, { ...line, origin: "api" as const }]) {
+    expect(feedbackContext([ask, answer, outside], outside, "bot")).toBeUndefined();
+  }
+  const client = { ...line, origin: "client" as const };
+  expect(feedbackContext([ask, answer, client], client, "bot")?.answerId).toBe(answer.id);
+});
+
 it("takes earlier turns up to the addressed answer, excluding future replies and tool results", () => {
   expect(feedbackContext([...history, { ...answer, id: "later" }], line, "bot")).toEqual({
     earlier: [{ role: ask.role, text: ask.text }], answerId: answer.id, answer: answer.text, latest: line.text,
