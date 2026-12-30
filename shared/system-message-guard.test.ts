@@ -198,5 +198,11 @@ Anything else?`;
     expect(stripLeakedSystemHarnessMessages(raw)).toBe("if ready:\n        run()");
     expect(stripLeakedSystemHarnessMessages("<SYSTEM_MESSAGE>only leaked</SYSTEM_MESSAGE>", { preserveIndentation: true })).toBe("");
     expect(stripLeakedSystemHarnessMessages("   \n\t\n  ", { preserveIndentation: true })).toBe("");
+    expect(stripLeakedSystemHarnessMessages("    code\r\n\r\nhard break  \r\n  \r\n", { preserveIndentation: true })).toBe("    code\r\n\r\nhard break  ");
+
+    const manyCrlf = `Start${"\r\n".repeat(20_000)}End`;
+    expect(stripLeakedSystemHarnessMessages(manyCrlf, { preserveIndentation: true })).toBe(manyCrlf);
+    const manyLf = `Start${"\n".repeat(20_000)}End`;
+    expect(stripLeakedSystemHarnessMessages(manyLf, { preserveIndentation: true })).toBe(manyLf);
   });
 });

@@ -1,5 +1,6 @@
 import type { Message } from "@/state/store";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence";
+import { trimBlankLines } from "../../shared/system-message-guard";
 import { splitTranscriptAttachments } from "./composer-attachments";
 import { copyText } from "./copy-text";
 
@@ -169,7 +170,7 @@ export function formatReplyMarkdown({ text, author, at }: ExportReplyOptions): s
     "",
     "---",
     "",
-    closeUnfinishedCodeFence(text.replace(/^(?:[ \t]*(?:\r\n?|\n))+/, "").replace(/(?:(?:\r\n?|\n)[ \t]*)+$/, "")),
+    closeUnfinishedCodeFence(trimBlankLines(text)),
     "",
   ].join("\n");
 }

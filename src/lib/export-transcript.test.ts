@@ -232,6 +232,9 @@ describe("export-transcript", () => {
     const sanitizedMarkdown = formatReplyMarkdown({ text: cleaned, author: "Coder", at: 1 });
     expect(sanitizedMarkdown).not.toContain("<SYSTEM_MESSAGE>");
     expect(fromMarkdown(sanitizedMarkdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
+
+    const manyCrlf = `Start${"\r\n".repeat(20_000)}End`;
+    expect(formatReplyMarkdown({ text: manyCrlf, author: "Coder", at: 1 })).toContain(manyCrlf);
   });
 
   it("names a reply file after its sender and the time it was sent", () => {
