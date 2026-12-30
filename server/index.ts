@@ -191,7 +191,7 @@ import { ComputerControl } from "./computer-control.ts"; import { createSharedVm
 import { resetPathCache } from "./env-path.ts";
 import { registerEnginesBinDir } from "./engine-install.ts"; import { keepsLoadedEngine } from "./engine-entry.ts"; import { antigravityInUse, engineUpdatesFor } from "./engine-updates-host.ts"; import { cliUpdatesFor } from "./cli-updates.ts";
 import { appendUsage, completedTurnRows, createSessionTurnModels, flushUsageLedger, openCodeBilling, queuedTurnTrigger, usageRecordOf, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts"; import { createPostTurnHook } from "./post-turn-hook.ts";
-import { createTraceRecorder } from "./usage-trace/recorder.ts";
+import { createTraceRecorder } from "./usage-trace/recorder.ts"; import { afterCompactionContext } from "./compaction-resend.ts";
 import { GroupUsageReader } from "./group-thread-usage.ts";
 import { ledgerCost } from "./model-prices.ts";
 import type { SellPrices } from "./prices.ts";
@@ -330,7 +330,7 @@ import { createTtsRoutes } from "./routes/tts.ts";
 import { spokenTurn, turnStartLogLine } from "./turn-log.ts";
 import { TurnStops, logFailedTurn, outwardActions, stoppedTurnOutcome } from "./turn-outcome.ts";
 import { buildRecoveryText, buildTurnContext, replaysNatively } from "./turn-context.ts"; import { resumePlan } from "./resume-plan.ts"; import { retryPreservesLiveSession } from "./retry-live-session.ts";
-import { isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart } from "./fresh-start.ts";
+import { isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart, startFresh } from "./fresh-start.ts"; import { startsFreshEachRun } from "./routine-same-conversation.ts";
 import { conversationImage, extractContinuationImages, extractReplayImages, extractTurnImages, nativeClips, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
 import { generateThreadTitle } from "./thread-title-generate.ts"; import { createAutomaticThreadTitles, type ThreadTitleGate } from "./host/thread-titles.ts"; import { createHandedThreadTitle } from "./host/handed-thread-title.ts"; import { handedMainThread, postHandedLine, writeHandedLine, type HandedLineDeps } from "./host/handed-line.ts";
@@ -461,7 +461,7 @@ import { screenFrameHash, screenPictureTool, screenSurfaceForTool, screenTouchin
 import { routineScriptChecks } from "./host/routine-script-host.ts";
 import { awaitsScriptApproval } from "../shared/routine-request.ts";
 import { asSchedule, RoutineRequestService } from "./routine-requests.ts"; import { sendRoutineResolution } from "./host/routine-resolution.ts"; import { ownerSpokeOnly } from "./cloud-routine-level.ts"; import { routineRunCard, routineRunFallbackText } from "./routine-run-card.ts"; import { isScheduledRun } from "./routine-occurrences.ts";
-import { activeRoutinesContext } from "./active-routines-context.ts";
+import { activeRoutinesContext } from "./active-routines-context.ts"; import { routineThreadRulePrompt } from "./routine-execution.ts";
 import { createRefusedHandoffs } from "./host/refused-handoffs.ts"; import { createRefusedLending } from "./host/refused-lending.ts"; import { automationContextText, createAutomationReports, newestAutomationLines, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts"; import { createAutomationDestinations } from "./automation-destinations.ts"; import { createTeamRoutines } from "./host/team-routines.ts"; import { forgetMember } from "./bot-owners.ts"; import { createProactive } from "./host/proactive.ts"; import { createFirstHourHooks, startFirstHour, welcomeDonePatch } from "./host/first-hour-host.ts"; import { greetingMessage } from "./host/first-hour.ts"; import { READ_AND_DRAFT_PARTS, READ_AND_DRAFT_REFUSAL, READ_AND_DRAFT_TOOLS, recordsAnswer } from "./read-and-draft.ts"; import { createPresenceRoutes } from "./routes/presence.ts"; import { needsYouNow } from "./today.ts"; import { createTeamPresenceHost } from "./host/team-presence-host.ts";
 import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts"; import { loadPlanUsage, planAccountsFromInstances, planUsageFromEngines } from "./plan-usage.ts"; import { PendingProviderChanges, createFailoverRestoreScheduler, LimitFailovers, recoveryPolicy, type RecoveryLimit } from "./limit-failover.ts"; import { createLimitResetRoutes, type LimitResetRouteDeps } from "./routes/limit-resets.ts"; import { continueAfterLimitEnabled, createContinueAfterLimit } from "./host/continue-after-limit.ts";
 import { parseTriggerRequest, triggerTarget } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
@@ -2004,7 +2004,8 @@ function settleDirectFollowup(generation: string | undefined, outcome: DirectTur
 const directTurnBots = new Map<string, BotRecord>();
 const outputRequest = (threadId: string, turnId?: string) => { const owner = directRequestOwners.get(threadId); return owner && !owner.stopped && owner.generation === directTurnGenerationByThread.get(threadId) && owner.turnId && (!turnId || turnId === owner.turnId) ? owner : undefined; };
 const outputRequestMessageId = (threadId: string, turnId?: string) => { const owner = outputRequest(threadId, turnId); return owner?.reportAnchor?.messageId ?? owner?.messageId; };
-const turnPromptBytes = new Map<string, { stable: number; volatile: number }>();
+const turnPromptBytes = new Map<string, { stable: number; volatile: number }>(), turnVolatile = new Map<string, string>(); // the changing half each running turn was sent, for the hook after a compaction
+const routineThreadRule = (botId: string, threadId: string): string => { const routine = routines?.listRoutines().find((item) => item.id === routines?.runForThread(threadId)?.routineId); return routine?.botId === botId && routine.target === "bot" ? routineThreadRulePrompt(routine) : ""; };
 const sessionTurnModels = createSessionTurnModels();
 
 function logStableDrift(threadId: string, botId: string, sections: readonly PromptSection[]): void {
@@ -5301,9 +5302,9 @@ function ingestEngineHook(capability: Pick<InternalCapability, "botId" | "thread
     const bot = store.bot(capability.botId);
     const digests = sinceFreshStart(store.activePath(threadId)).filter((m) => m.kind === "digest" && m.digest).slice(-DIGESTS_AFTER_COMPACTION);
     chip(`context compacted — re-sent the last ${digests.length} digest${digests.length === 1 ? "" : "s"}`);
-    if (!digests.length) return { ok: true };
-    const context = digests.map((m) => digestPromptLine(m.digest!, m.from?.name ?? store.bot(m.digest!.botId)?.name ?? bot?.name ?? "the bot", botApiThread(threadId))).join("\n");
-    return { ok: true, context };
+    const run = routines?.runForThread(threadId), context = afterCompactionContext({ volatile: turnVolatile.get(threadId), routinePrompt: run?.status === "running" ? run.prompt : undefined,
+      digests: digests.map((m) => digestPromptLine(m.digest!, m.from?.name ?? store.bot(m.digest!.botId)?.name ?? bot?.name ?? "the bot", botApiThread(threadId))) });
+    return context ? { ok: true, context } : { ok: true };
   }
   if (name === "PostToolUseFailure") return shellTimeoutHookResult(payload);
   if (name !== "PostToolUse") return { ok: true, ignored: name || "unknown" };
@@ -6568,7 +6569,7 @@ bus.subscribe((event: RuntimeEvent) => {
         store.patchTask(bot.id, event.threadId, { lastContextModel: Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0
           ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined });
         const promptBytes = turnPromptBytes.get(event.threadId);
-        turnPromptBytes.delete(event.threadId);
+        turnPromptBytes.delete(event.threadId); turnVolatile.delete(event.threadId);
         const booked = {
           botId: bot.id,
           botName: bot.name,
@@ -6626,7 +6627,7 @@ bus.subscribe((event: RuntimeEvent) => {
         const selection = roomLimits.selectionOf(event.threadId) ?? speakingBot?.modelSelection;
         roomMemberContexts.record(event.threadId, speaker.botId, compactionReading(registry.get(event.providerInstanceId ?? selection?.instanceId ?? "")?.adapter.capabilities, lastContext), selection?.model, selection && registry.get(selection.instanceId)?.models);
         const promptBytes = turnPromptBytes.get(event.threadId);
-        turnPromptBytes.delete(event.threadId);
+        turnPromptBytes.delete(event.threadId); turnVolatile.delete(event.threadId);
         const booked = {
           botId: speaker.botId, botName: speaker.name,
           threadId: event.threadId,
@@ -8084,6 +8085,7 @@ async function beginTurn(
           title: (id) => store.taskByThread(bot.id, id)?.title ?? store.groupByThread(id)?.name,
         }) : "" },
         { id: "routine-execution", label: "Routine execution", text: opts?.automationSource === "schedule" || opts?.automationSource === "manual" || opts?.automationSource === "startup" ? (confined ? READ_ONLY_ROUTINE_EXECUTION_PROMPT : ROUTINE_EXECUTION_PROMPT) : "" },
+        { id: "routine-thread-rule", label: "Rules for this automation", text: !opts?.automationSource && integrations.agents && !confined ? routineThreadRule(bot.id, threadId) : "" },
         { id: "profile", label: "Profile changes", text: profilePrompt },
         { id: "learn", label: "Skill authoring", text: learnPrompt },
         { id: "section-context", label: "Section context", text: sectionContextSystemPrompt(bot.section) },
@@ -8101,7 +8103,7 @@ async function beginTurn(
         { id: "automation-reply", label: "Automation reply", text: opts?.automationSource && automationReports.reportsElsewhere(threadId) ? AUTOMATION_REPLY_PROMPT : "" },
         { id: "mentions", label: "Mentions", text: (tagged.length ? taggedSection(tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", "), commsDepth === 0 && !store.groupByThread(threadId), opts?.tagAnswers === true) : "") + placesElsewhere.mentioned(providerText, store.bots, botLink.reaches) },
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages") }); setup.lap("prompt");
-      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
+      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) }); turnVolatile.set(threadId, prompt.volatile);
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
       // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
       const recallConversations = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
@@ -8418,6 +8420,8 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
     const execution = store.taskByThread(run.botId, run.threadId);
     const freshExecution = execution && run.status === "running" && (run.sameConversation ? execution.routineRunId !== run.id /* takes the conversation over */ : !execution.routineRunId && store.messagesFor(run.threadId).length === 0);
     if (execution && freshExecution) {
+      // shortcut: a run that starts while the person's own turn is still going in this conversation joins it as before; start it fresh too once runs wait for that turn
+      if (startsFreshEachRun(run) && store.messagesFor(run.threadId).length > 0 && !threadBusy(run.botId, run.threadId)) startFresh(store, run.botId, run.threadId, "harness");
       store.patchTask(run.botId, run.threadId, { routineRunId: run.id, unread: false });
     } else if (execution?.routineRunId === run.id && execution.unread) {
       store.patchTask(run.botId, run.threadId, { unread: false });
@@ -9987,7 +9991,7 @@ async function runClaimedGroupMemberTurn(
     providerDispatched = true;
     try {
       clearHeldReplay(group.id, bot.id, heldReplay.messageIds);
-      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
+      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) }); turnVolatile.set(threadId, roomSystem.volatile);
       turnMountedMcp.record(threadId, Object.keys(integrations.custom ?? {}));
       runningTurnEngines.set(threadId, instance); cloudSignIn.ran(threadId, instance.instanceId);
       const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
