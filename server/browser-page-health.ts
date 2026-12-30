@@ -174,16 +174,17 @@ export class PageHealthReader {
   pageSite(session: string): string | null { return this.sessions.get(session)?.site ?? null; }
 
   /** Null when a read failed: unknown, never "nothing". */
-  async read(session: string, read: RelayRead, thread: string | null, fresh = false, botId?: string): Promise<HealthDelta | null> {
+  async read(session: string, read: RelayRead, thread: string | null, fresh = false, botId?: string, transport: "local" | "remote" = "local"): Promise<HealthDelta | null> {
     const state = this.state(session);
     if (fresh) {
       if (!state.console.ready) state.console = { ready: true, count: 0, tail: [] };
       if (!state.errors.ready) state.errors = { ready: true, count: 0, tail: [] };
     }
     const noting = !state.console.ready;
-    const consoleAnswer = await read({ action: "console" });
-    const errorsAnswer = consoleAnswer?.success ? await read({ action: "errors" }) : null;
-    const requestsAnswer = errorsAnswer?.success ? await read({ action: "requests", status: "400-599" }) : null;
+    const messagesRead = read({ action: "console" });
+    const errorsRead = transport === "local" || (await messagesRead)?.success ? read({ action: "errors" }) : null;
+    const requestsRead = transport === "local" || (await errorsRead)?.success ? read({ action: "requests", status: "400-599" }) : null;
+    const [consoleAnswer, errorsAnswer, requestsAnswer] = await Promise.all([messagesRead, errorsRead, requestsRead]);
     if (!consoleAnswer?.success || !errorsAnswer?.success || !requestsAnswer?.success) return null;
     const messages = Array.isArray(consoleAnswer.data?.messages) ? consoleAnswer.data.messages : [];
     const errors = Array.isArray(errorsAnswer.data?.errors) ? errorsAnswer.data.errors : [];

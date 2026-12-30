@@ -541,7 +541,7 @@ export class BrowserSteps {
       state.noDaemon = !probe && state.aliveBefore === false;
       if (!probe?.connected || !state.action) return state;
       const read = this.reader(target, probe);
-      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId);
+      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId, probe.remote ? "remote" : "local");
       await this.health.clear(call.session, read);
       if (ON_TARGET.has(call.tool) && typeof call.args.selector === "string" && call.args.selector) {
         state.disabled = (await read({ action: "isenabled", selector: call.args.selector }))?.data?.enabled === false;
@@ -638,7 +638,7 @@ export class BrowserSteps {
         this.inputLog.record({ who: "bot", reason: "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
       }
       this.health.setPage(call.session, page?.url ?? null, page?.loadedAt ?? null);
-      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId);
+      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId, probe.remote ? "remote" : "local");
       if (this.ports.takeStarted(call.session)) await this.started(call, steps, true, out);
       const pageHost = this.health.pageHost(call.session);
       const late = state.late ? this.health.visible(call.session, state.late) : null;
