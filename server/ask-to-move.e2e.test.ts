@@ -153,6 +153,30 @@ it("this app and its server are killed at every step: the move ends the same, wi
   }
 }, hostTimeout(900_000));
 
+it("the app starts again before it knows the account: a yes to My Cloud waits, from this computer and from the one at home, and goes on once it is known", async () => {
+  const bot = await made("Vera"), signedIn = fx.account.state;
+  for (const [from, to, key, text] of [[fx.local, home.own!, homeKey, "TO-HOME now."], [home.own!, fx.onCloud, "cloud", "TO-CLOUD now."], [fx.onCloud, fx.local, "computer", "COME-BACK now."], [fx.local, fx.onCloud, "cloud", "TO-CLOUD now."]] as const) {
+    const times = await wentOn(from, bot), card = await asked(from, bot, text);
+    if (key !== "cloud") { await yes(card, bot, key); await over(bot, from, to, times + 1); continue; }
+    let dead = false;
+    // Killed before its move begins: the yes is written down, and nothing of the move is.
+    fx.beforeAsksJournalWrite = (value) => { if (dead || (value?.asks ?? []).some((entry: { botId: string; phase: string }) => entry.botId === bot.id && entry.phase === "start")) { dead = true; throw new Error("killed"); } };
+    await yes(card, bot, key).catch(() => {});
+    await expect.poll(() => dead, { timeout: 60_000, interval: 25 }).toBe(true);
+    fx.account.state = { status: "signed-out", message: "restoring" } as never;
+    await fx.relaunch();
+    fx.beforeAsksJournalWrite = null;
+    await fx.placesKnown();
+    await fx.oneHome.kick();
+    await expect.poll(() => journal().find((entry) => entry.botId === bot.id)?.phase, { timeout: 60_000, interval: 50 }).toBe("start");
+    await sleep(3_000);
+    expect([(await ask(from, bot))?.state, (await ask(from, bot))?.error, journal().find((entry) => entry.botId === bot.id)?.phase]).toEqual(["moving", undefined, "start"]);
+    fx.account.state = signedIn;
+    await fx.oneHome.kick();
+    await over(bot, from, to, times + 1);
+  }
+}, hostTimeout(600_000));
+
 it("My Cloud can't take it, so on the same card it goes to the computer at home instead: that move is the one the card follows", async () => {
   const bot = await made("Eve"), card = await asked(fx.local, bot, "PLANE: carry on over there.");
   fx.interceptLocal = (route) => (route.startsWith("/api/cloud-send?move=1") ? new Response(JSON.stringify({ v: 1, items: [] }), { status: 200, headers: { "Content-Type": "application/json" } }) : null);

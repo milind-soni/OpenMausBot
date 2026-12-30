@@ -15,6 +15,9 @@
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/gu, " ").slice(0, 300) : null);
 
+/** What a move says of a bot nobody used since it was made, which the list of what goes along leaves out (server/cloud-send.ts `unused`). */
+export const NOTHING_TO_MOVE = "These bots have nothing to move yet.";
+
 const MINUTE = 60_000;
 export const CHECK_PASSES = 3;
 export const RETRY_MS = [2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE];

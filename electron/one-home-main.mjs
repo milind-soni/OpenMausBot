@@ -92,6 +92,10 @@ export function oneHomeCloud(state) {
   };
 }
 
+/** Whether nobody can say yet what this sign-in has: while the app reads it at its start, signs in, or can't have it checked
+ * now. Never for a person who is signed out or has to sign in again. */
+export const accountUnknown = (state) => !state || ["connecting", "unavailable"].includes(state.status) || (state.status === "signed-out" && state.message === "restoring");
+
 /** Whether a person with this sign-in has no My Cloud yet and may get one: signed out, signed in with no plan (also while
  * they pay for one), or one they bought that is still being set up. False for everyone it would be wrong to offer one: in
  * a team or invited to one, a Cloud or plan of their own in any other state, and a sign-in that can't be checked now. */
@@ -354,6 +358,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     letGo: (botId) => { botMove.letGo(botId); placeMove.cancel(botId); },
     refuses: (from, key) => (from === "computer" ? null : placeMove.shut(key)),
+    unknown: (from, key) => [from, key].includes("cloud") && accountUnknown(account()?.state()),
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({

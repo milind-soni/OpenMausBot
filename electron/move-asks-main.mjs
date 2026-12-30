@@ -42,6 +42,7 @@ export function parseMoveAsks(value) {
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
  *   refuses?(from: string, key: string): string | null,
+ *   unknown?(from: string, key: string): boolean,
  *   changed?(): void,
  *   lookMs?: number,
  *   now?(): number,
@@ -53,9 +54,10 @@ export function parseMoveAsks(value) {
  * throws the sentence that refuses it; `code`: the folder whose project goes along. `code`: what would be said of the bot's
  * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
- * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `changed`: the page asks again.
+ * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `unknown`: nobody can say
+ * yet, as while the app starts: the yes waits for it. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, moving, letGo, refuses = () => null, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, moving, letGo, refuses = () => null, unknown = () => false, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -133,6 +135,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       if (going && !going.refused) {
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
+      // A place that is still not known after a week is refused below, so the card asks again.
+      if (unknown(entry.at, entry.to.key) && now() - (entry.at0 ?? 0) <= GIVE_UP_MS) return again(entry);
       try {
         const no = refuses(entry.at, entry.to.key);
         if (no) throw new Error(no);

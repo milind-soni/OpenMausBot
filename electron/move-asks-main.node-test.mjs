@@ -77,6 +77,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
       },
       code: async (_botId, key, words) => { w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said } : w.code; },
       refuses: (from, key) => w.shut?.(from, key) ?? null,
+      unknown: () => w.unknown === true,
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
       now: () => clock, timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1); } },
       log: (line) => w.logs.push(line),
@@ -275,6 +276,34 @@ test("a move that may not begin from where the bot lives is said at once, and at
   w.arrive();
   await w.wake();
   assert.equal(state(w, "cloud"), "moved");
+});
+
+test("a yes waits while nobody can say yet whether the move may begin, over a restart too, and goes on once it is known", async () => {
+  const w = world();
+  w.busy = true;
+  await w.asks.accept(CARD, "cloud");
+  Object.assign(w, { busy: false, unknown: true, engine: "refuses" });
+  w.open();
+  await w.asks.kick();
+  await w.settle();
+  await w.wake();
+  assert.deepEqual([state(w, "computer"), w.begun, parseMoveAsks(w.journal)[0].phase], ["moving", 0, "start"]);
+  Object.assign(w, { unknown: false, engine: "goes" });
+  await w.asks.kick();
+  await w.settle();
+  assert.deepEqual([w.begun, parseMoveAsks(w.journal)[0].phase], [1, "move"]);
+  w.arrive();
+  await w.wake();
+  assert.deepEqual([state(w, "cloud"), w.went], ["moved", 1]);
+});
+
+test("a place still not known after a week: the card asks again, and never stays on its way", async () => {
+  const w = world();
+  w.busy = true;
+  await w.asks.accept(CARD, SERVER);
+  Object.assign(w, { busy: false, unknown: true, engine: "refuses" });
+  for (let i = 0; i < 2_100 && state(w, "computer") !== "asking"; i++) await w.wake();
+  assert.deepEqual([state(w, "computer"), w.begun, parseMoveAsks(w.journal).length], ["asking", 0, 0]);
 });
 
 test("a tool that waits is told every place but this computer, before there is a card", async () => {

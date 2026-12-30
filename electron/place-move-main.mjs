@@ -457,8 +457,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     // One that stopped is over once the bot is on its way to My Cloud.
     for (const id of moves.moving()) if (toCloud.has(id) && !moves.going(id)) moves.cancel(id);
     const asked = ID.test(String(botId ?? "")) ? String(botId) : null;
-    // One to My Cloud that stopped would begin again.
-    const over = moves.views().filter((view) => view.state === "refused" && shut(view.to.key)).map((view) => view.bot.id);
+    // One to My Cloud that stopped would begin again: only once it is known that it may.
+    const over = moves.views().filter((view) => view.state === "refused" && view.to.key === CLOUD && !cloudTakes()).map((view) => view.bot.id);
     if (!over.length) void moves.retry(asked);
     else for (const id of asked ? [asked] : moves.moving()) if (!over.includes(id)) void moves.retry(id);
     return { moves: moves.views() };
