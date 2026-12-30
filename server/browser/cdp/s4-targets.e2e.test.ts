@@ -57,6 +57,19 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(changed, JSON.stringify(changed)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it.each(["open", "closed"])("confirms the actual press inside a nested %s root under a closed host", async (mode) => {
+    const html = `<div id="host" data-pick="target"></div><script>
+      const outer = host.attachShadow({ mode: "closed" });
+      outer.innerHTML = '<section></section><button>Other</button>';
+      const inner = outer.firstChild.attachShadow({ mode: "${mode}" });
+      inner.innerHTML = '<button>Open invoice</button>';
+      inner.addEventListener("click", event => { if (event.isTrusted) document.title = "Opened"; });
+    </script>`;
+    const result = await exerciseTarget(fx, page, run.trace, { name: mode, html }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+    expect(await page.evaluate("document.title")).toBe("Opened");
+  });
+
   it.each(["#choice", 'text="Select this"', 'xpath=//button[@id="choice"]'])("uses the isolated frame directly for %s", async (selector) => {
     await page.navigate(fx.page("/isolated-query", `<button id="choice" onclick="if (event.isTrusted) document.title='Selected'">Select this</button>
       <button onclick="document.title='Wrong'">Something else</button>

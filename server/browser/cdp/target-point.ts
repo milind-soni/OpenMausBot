@@ -223,7 +223,11 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
     if (token && !result.armed) {
       const received = event => {
         const hit = event.composedPath()[0];
-        return receives(hit) || (root.mode === "closed" && hit === root.host && receives(root.elementFromPoint(event.clientX, event.clientY)));
+        if (receives(hit)) return true;
+        for (let scope = root; scope.host; scope = scope.host.getRootNode()) {
+          if (scope.mode === "closed" && hit === scope.host) return receives(root.elementFromPoint(event.clientX, event.clientY));
+        }
+        return false;
       };
       if (!wantEnabled) {
         result.armed = true;
