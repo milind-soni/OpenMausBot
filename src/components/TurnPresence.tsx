@@ -69,8 +69,7 @@ function QuietPart({ quiet }: { quiet: StepQuiet }) {
   return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
-/** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw, never from
- * before the turn. `children` stand in its place until then. */
+/** "nothing new for 5 min" when the whole turn has gone silent; until then, `children`. */
 function SilencePart({ threadId, since, children }: { threadId: string; since: number | null; children?: ReactNode }) {
   const now = useSharedClock(15_000);
   const text = silenceText(Math.max(silentSince(threadId), since ?? 0), now);
@@ -121,7 +120,7 @@ export function TurnPresence({
   /** The whole command, query or address behind the phrase. */
   hover?: string;
   quiet?: StepQuiet;
-  /** The thread whose live frames tell whether the turn has gone silent; left out while no turn runs. */
+  /** The thread whose live frames tell whether the turn has gone silent. */
   threadId?: string;
   /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
   stepCount?: number;
