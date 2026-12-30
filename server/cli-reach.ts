@@ -1,6 +1,7 @@
 // How other devices reach a server `openmausbot serve` started, and the lines that say so. A route is chosen by a flag
 // (or the saved setup); the link always uses the first one in ROUTE_ORDER.
 import { allowedServerOrigin, isLoopbackHost } from "../electron/server-address.mjs";
+import type { CommandWriter } from "./cli-invocation.ts";
 import { readBoundedJson } from "./drivers/openai-chat-fetch.ts";
 import { reachableAddresses, type ReachableAddresses } from "./lan-address.ts";
 
@@ -82,31 +83,35 @@ const NOTE: Record<Route, string> = {
 const NO_NAME_HINT = "           This server's DNS may have cached the name as missing from just before the record existed. If the address already opens from another device, wait a few minutes (up to the zone's negative TTL), then check again.";
 
 /** The Reach line (and its fix, when the address doesn't answer as this server). `check` is absent for the LAN. */
-export function reachLines(route: Route, origin: string, port: number, prefix: string, check?: ReachCheck): string[] {
-  const lines = reachProblemLines(route, origin, port, prefix, check);
+export function reachLines(route: Route, origin: string, port: number, command: CommandWriter, check?: ReachCheck): string[] {
+  const lines = reachProblemLines(route, origin, port, command, check);
   return check && !check.ok && check.kind === "unreachable" && check.reason === "no such name yet" ? [...lines, NO_NAME_HINT] : lines;
 }
 
-function reachProblemLines(route: Route, origin: string, port: number, prefix: string, check?: ReachCheck): string[] {
+function reachProblemLines(route: Route, origin: string, port: number, command: CommandWriter, check?: ReachCheck): string[] {
   if (!check) return [`Reach    ${origin}   ${NOTE[route]}`.trimEnd()];
   if (check.ok) return [`Reach    ${origin}   ✓ answers as this server (${clock(check.at)})${NOTE[route] ? ` · ${NOTE[route]}` : ""}`];
   if (check.kind === "other-server") return [`Reach    ✗ ${origin} answers as a different server.`, `           Check your tunnel or proxy points at this machine's port ${port}.`];
   if (route === "domain") return [`Reach    … ${origin} doesn't answer yet (${check.reason ?? "no answer"}).`, "           Check the domain's DNS points at this machine and ports 80 and 443 are open; the certificate follows."];
-  return [`Reach    ✗ ${origin} doesn't reach this server (${check.reason ?? "no answer"}).`, `           Point your tunnel or proxy at http://127.0.0.1:${port} (on another machine: add --lan and use this machine's address), then run: ${prefix} account status`];
+  return [`Reach    ✗ ${origin} doesn't reach this server (${check.reason ?? "no answer"}).`, `           Point your tunnel or proxy at http://127.0.0.1:${port} (on another machine: add --lan and use this machine's address), then run: ${command("account status")}`];
 }
 
 /** `serve` with no way in: nothing to pair from elsewhere yet, so no code; the ways in, as commands that paste. */
-export function noRouteLines(port: number, prefix: string): string[] {
+export function noRouteLines(port: number, command: CommandWriter, takesPairCommand: boolean): string[] {
+  const ways: Array<[command: string, note: string]> = [
+    [command("serve --public-url https://…"), "you already have HTTPS in front (cloudflared, Caddy)"],
+    [command("serve --domain maus.example.com"), "we get the certificate (ports 80, 443)"],
+    [command("serve --tailscale"), "your tailnet (needs Tailscale)"],
+    [command("serve --lan"), "this network only, not encrypted"],
+    [command("serve --tunnel"), `a free MausBot web address; sign in first: ${command("account login")}`],
+  ];
+  const widest = Math.max(...ways.map(([way]) => way.length));
   return [
     `Listening on 127.0.0.1:${port}, reachable from this machine only.`,
     "",
     "Pick a way in and run again:",
-    `  ${prefix} serve --public-url https://…     you already have HTTPS in front (cloudflared, Caddy)`,
-    `  ${prefix} serve --domain maus.example.com  we get the certificate (ports 80, 443)`,
-    `  ${prefix} serve --tailscale                your tailnet (needs Tailscale)`,
-    `  ${prefix} serve --lan                      this network only, not encrypted`,
-    `  ${prefix} serve --tunnel                   a free MausBot web address; sign in first: ${prefix} login`,
-    `Sign in from a browser on this machine with the link from: ${prefix} pair`,
+    ...ways.map(([way, note]) => `  ${way.padEnd(widest)}  ${note}`),
+    ...(takesPairCommand ? ["", "Only for a browser on this machine? Leave this running, and in a second terminal make its sign-in link:", `  ${command("pair")}`] : []),
   ];
 }
 

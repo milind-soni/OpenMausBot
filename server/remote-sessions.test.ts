@@ -180,6 +180,7 @@ beforeAll(async () => {
       OMB_PUBLIC_URL: `${PUBLIC_URL}/`,
       OMB_APP_VERSION: "9.9.9-test",
       OMB_ENVIRONMENT_LABEL: "cab mini",
+      OMB_TERMINAL_START: "1",
       OMB_BROWSER_CONNECTION: join(home, "browser-test-connection.json"),
       // Slow heartbeat: the revocation test must prove the revoke itself ends the stream.
       OMB_SSE_HEARTBEAT_MS: "4000",
@@ -257,7 +258,7 @@ describe("before pairing", () => {
 
   it("keeps the owner's loopback path untouched", async () => {
     expect((await call("/api/bots")).status).toBe(200);
-    expect((await call("/.well-known/openmausbot/environment")).body).toMatchObject({ label: "cab mini", version: "9.9.9-test", platform: process.platform });
+    expect((await call("/.well-known/openmausbot/environment")).body).toMatchObject({ label: "cab mini", version: "9.9.9-test", platform: process.platform, capabilities: { terminalStart: true } });
     const me = await call("/api/auth/session");
     expect(me.body).toMatchObject({ kind: "loopback", scopes: ["admin", "client"] });
     const ticket = await call("/api/auth/stream-ticket", { method: "POST" });

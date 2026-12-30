@@ -49,7 +49,6 @@
   "server/host/first-hour-host.ts",
   "server/host/gmail-drafts.ts",
   "server/host/line-labels.ts",
-  "server/host/mcp-chat.ts",
   "server/host/meetings-host.ts",
   "server/host/member-own-bot.ts",
   "server/host/name-lookup-process.ts",
