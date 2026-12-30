@@ -22,6 +22,7 @@ import { ThreadRenameField } from "./room-feed/ThreadRenameField";
 import { canRenameBotThread, canRenameGroupThread } from "./thread-rename";
 import { useThreadRenameMenu } from "./ThreadContextMenu";
 import { formatUpdatedAt, isArchived, threadRecency, threadUpdatedLabel } from "./SidebarThreadRow";
+import { useSidebarView } from "@/lib/sidebar-view";
 
 const LIST_ID = "sidebar-recent-list";
 const RECENT_ROWS = 6;
@@ -68,6 +69,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
     status === "finished" &&
     !(selectedId === owner.id && task.threadId === (openRoomThread ?? owner.threadId)));
   const visible = fold && !showAll ? entries.slice(0, PREVIEW_ROWS) : entries;
+  const compact = useSidebarView().compact;
   const list = useThreadRenameMenu(visible, {
     keyOf: ({ owner, task }) => `${owner.id}:${task.threadId}`,
     titleOf: ({ task }) => task.title ? localizedTaskTitle(task.title) : t("task.untitledChat"),
@@ -118,12 +120,12 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
             {...readAheadIntent(owner.id, task.threadId)}
             className={cn(ROW_CLASS, current && rowSelectedSurface)}>
             <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
-            <span className={cn("min-w-0 flex-1", active && "py-1")}>
+            <span className={cn("min-w-0 flex-1", active && !compact && "py-1")}>
               <span className="flex items-center gap-1.5">
                 <span className="min-w-0 flex-1 truncate"><bdi>{generic ? owner.name : title}</bdi></span>
                 <span dir="auto" className="max-w-[40%] truncate text-[12px] text-ink-secondary">{generic ? title : owner.name}</span>
               </span>
-              {active ? <span className="flex items-center gap-2 text-[12px] leading-4 text-ink-secondary">
+              {active && !compact ? <span className="flex items-center gap-2 text-[12px] leading-4 text-ink-secondary">
                 <span className="flex-1 truncate">{activity}</span>
                 {stamp && <time dateTime={new Date(at).toISOString()} title={stamp}>{threadUpdatedLabel(at, now)}</time>}
               </span> : <span className="sr-only">{label}</span>}

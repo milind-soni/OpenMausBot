@@ -26,7 +26,7 @@ export interface ProfileEditRightDeps {
   level(person: TeamMember, botId: string): BotAccessLevel;
   /** Everyone whose words the turn works on; null: a line that names nobody. */
   behind(turn: Turn): ReadonlyArray<string | null>;
-  /** The person a schedule is the work of, and the bots it runs. */
+  /** The person a schedule or a webhook is the work of, and the bots it reaches. */
   routine(id: string): { author: string | null; botIds: readonly string[] } | undefined;
   /** The routine whose run this turn is. */
   running(threadId: string): string | undefined;
@@ -62,7 +62,7 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
     lost,
     /** Whether everyone the turn works for may see the bot. */
     sees: (turn: Turn, botId: string): boolean => everyoneMay(turn, (person) => deps.level(person, botId) !== "none"),
-    /** Whether the person a routine is the work of may no longer use a bot it runs. */
+    /** Whether the person a routine or a webhook is the work of may no longer use a bot it reaches. */
     barred(routineId: string): boolean {
       const routine = deps.routine(routineId);
       return routine?.botIds.some((botId) => lost(routine.author, botId)) === true;
@@ -86,9 +86,13 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
       return [...new Set([botId, ...(routine?.botIds ?? [])])].map((id) => needs(turn, id, own ? "chat" : "edit")).find((refused) => refused !== null) ?? null;
     },
     /** Why this turn may not have a Chief's setup done, or null. */
-    setup(turn: Turn, { operations, deletion }: Pick<TeamSetupRequest, "operations" | "deletion">): string | null {
+    setup(turn: Turn, { operations, deletion, renameTeams, deleteEmptyTeams, sectionOrder }: Pick<TeamSetupRequest, "operations" | "deletion" | "renameTeams" | "deleteEmptyTeams" | "sectionOrder">): string | null {
+      const isAdmin = (person: TeamMember) => person.role === "owner" || person.role === "admin";
+      if ((renameTeams?.length || deleteEmptyTeams?.length || sectionOrder?.length) && !everyoneMay(turn, isAdmin)) {
+        return forBot("Only an admin can rename, delete, or reorder departments.");
+      }
       const deleted = deletion && deps.bot(deletion.botId);
-      const mayDelete = (person: TeamMember) => person.role === "owner" || person.role === "admin"
+      const mayDelete = (person: TeamMember) => isAdmin(person)
         || (deleted != null && botOwner(deleted) === person.email && !sharedBeyondOwner(deleted));
       if (deleted && !everyoneMay(turn, mayDelete)) return forBot(`Only an admin can delete ${deleted.name}, or its owner while nobody else can use it.`);
       return operations.filter(({ action }) => action === "update").map(({ botId }) => edit(turn, botId)).find((refused) => refused !== null) ?? null;

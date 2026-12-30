@@ -155,15 +155,18 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...(input.sharedComputers === true && input.cloudHome === true && input.cloudTeam !== true ? { myChromeLink: true as const, computerAsks: true as const } : {}),
       // copyChief: a copy's Chief rule is decided here (server/cloud-send-kinds.ts applyBotFields).
       ...(input.cloudHome === true ? { cloudHome: true as const, move: 1 as const, copyChief: 1 as const } : {}),
-      ...(input.ownHome === true && input.cloudHome !== true ? { move: 1 as const, botMove: 1 as const } : {}),
+      ...(input.ownHome === true && input.cloudHome !== true ? { move: 1 as const, botMove: input.desktopManaged ? 2 as const : 1 as const } : {}),
       // My Cloud takes part in a move of one bot with a server of the person's own only while nobody else can sign in there.
       ...(input.cloudHome === true && input.cloudTeam !== true && input.cloudBotMove === true ? { botMove: 1 as const } : {}),
       ...(input.botLink === true && input.cloudTeam !== true ? { botLink: 3 as const, ...(input.cloudHome === true ? { botLinkInvite: 1 as const } : !input.desktopManaged ? { botLinkDial: 1 as const } : {}), ...(!input.desktopManaged ? { botLinkCommands: 1 as const } : {}) } : {}),
       ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged ? { moveBack: 1 as const } : {}),
+      ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged || input.ownHome === true ? { botCode: 1 as const } : {}),
       ...(input.cloudHome === true && input.cloudTeam === true ? { cloudTeam: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       ...(input.desktopManaged ? {} : { install: serverInstall() }),
       emailSignIn: input.emailSignIn === true,
+      // The phone app signs in by emailed code too (POST /api/auth/email/app-verify with platform ios or android).
+      ...(input.emailSignIn === true ? { phoneEmail: 1 as const } : {}),
       jobs: true,
       // Never advertised where no extension is trusted: OMB_EXTENSION_IDS unset trusts none.
       ...((input.desktopManaged && input.extensionLogin === true) || input.extensionTrusted === true || input.emailApp === true || input.hostedApp === true || input.link === true ? {

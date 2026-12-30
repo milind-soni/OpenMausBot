@@ -132,6 +132,7 @@ function observe(call: Call) {
       while (!options.signal?.aborted) {
         const page = await read(() => events(after, { ...options, wait: 20 }));
         for (const change of page.events) {
+          if (options.signal?.aborted) return;
           after = change.cursor;
           yield change;
         }

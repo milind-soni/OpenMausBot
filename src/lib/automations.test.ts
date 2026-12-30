@@ -26,6 +26,17 @@ const run = (status: RoutineRun["status"], startedAt: number, extra: Partial<Rou
 });
 const automation = (runs: RoutineRun[], overrides: Partial<Routine> = {}): Automation => automationsFrom({ routines: [routine(overrides)], webhooks: [], runs })[0]!;
 
+it("keeps each automation's runs newest first without reordering the store or breaking ties", () => {
+  const early = run("completed", NOW - 1);
+  const hook = run("completed", NOW, { routineId: "hook" });
+  const first = run("completed", NOW);
+  const second = run("queued", NOW, { startedAt: undefined });
+  const runs = [early, hook, first, second];
+  const list = automationsFrom({ routines: [routine(), routine({ id: "empty" })], webhooks: [webhook()], runs });
+  expect(list.map((item) => item.runs)).toEqual([[first, second, early], [], [hook]]);
+  expect(runs).toEqual([early, hook, first, second]);
+});
+
 describe("the plain sentence", () => {
   it("says when, who and what for a schedule, turning the instructions into a short phrase addressed to the person", () => {
     expect(automationSentence(automation([]), "Scout")).toBe("Every weekday at 9 AM, Scout sends you a summary of your inbox");
@@ -46,6 +57,16 @@ describe("the plain sentence", () => {
     expect(doesPhrase("Reply to each new lead")).toBe("replies to each new lead");
     expect(doesPhrase("Watch the build")).toBe("watches the build");
     expect(doesPhrase("Summarize the inbox and post the three priorities")).toBe("summarizes the inbox and posts the three priorities");
+  });
+
+  it("reads a web address, a time or a version as part of the sentence", () => {
+    expect(doesPhrase("Check https://news.example.com and send me the top five")).toBe("checks https://news.example.com and sends you the top five");
+    expect(doesPhrase("Summarize new posts on my.example.com. Then post them")).toBe("summarizes new posts on my.example.com");
+    expect(doesPhrase("Send me the 9:30 standup notes")).toBe("sends you the 9:30 standup notes");
+    expect(doesPhrase("Compare Node.js 22.4 with my version: be brief")).toBe("compares Node.js 22.4 with your version");
+    expect(doesPhrase("Check my.中国 for updates")).toBe("checks my.中国 for updates");
+    expect(doesPhrase("Notify me/my team when the build fails")).toBe("notifies you/your team when the build fails");
+    expect(doesPhrase("Check the inbox... then post a summary"), "a run of dots ends it like one").toBe("checks the inbox");
   });
 
   it("keeps a first word that is a name or an acronym as it is: no lowercase letter put in, no verb made of it", () => {
@@ -268,6 +289,11 @@ describe("order and the grey line", () => {
 
   it("says a run that found nothing to tell found nothing new, whatever its last words were", () => {
     expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.\nNOTHING NEW", report: { state: "quiet" } }), NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Nothing new" });
+  });
+
+  it("says a run posted in another chat when that is where its result went", () => {
+    const posted = run("completed", at(0, 9, 2), { output: "Posted today's plan in #family.", report: { state: "quiet", postedElsewhere: true } });
+    expect(runLine(posted, NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Posted in another chat" });
   });
 });
 

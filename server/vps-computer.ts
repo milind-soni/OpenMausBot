@@ -24,6 +24,7 @@ import { applyResourcesBeforeStart, DEFAULT_DESKTOP_RESOURCES, PIDS_LIMIT, raise
 import { DATA_DIR, isValidSshAlias, vpsResources, vpsSshAlias, type AppConfig } from "./config.ts";
 import { augmentedPath } from "./env-path.ts";
 import { COMMAND_TIMEOUT_KILL_GRACE_MS, defaultRunner, VpsHostUnreachableError, type VpsCommandRunner } from "./vps-command.ts";
+import { previewArgs } from "./vps-preview.ts";
 export { defaultRunner, VpsHostUnreachableError, type VpsCommandOptions, type VpsCommandRunner } from "./vps-command.ts";
 import { prepareVpsSsh } from "./vps-ssh.ts";
 import { loadEnvironmentId } from "./environment.ts";
@@ -51,15 +52,6 @@ const CONTAINER_ID = /^[a-f0-9]{12,64}$/i;
 const FULL_CONTAINER_ID = /^[a-f0-9]{64}$/i;
 const MANAGED_VPS_CONTAINER_NAME = /^openmausbot-vps-[a-z0-9]{1,12}-[a-f0-9]{12}$/;
 const IMAGE_ID = /^sha256:[a-f0-9]{64}$/i;
-const SCREENSHOT_PATH = "/tmp/openmausbot-vps-preview.png";
-// The Cua XFCE base ships Pillow in /opt/venv; a container without it returns the original PNG.
-const SCREENSHOT_TRANSFER = `/opt/venv/bin/python -I -c 'import base64, io, sys
-from PIL import Image
-with Image.open(sys.argv[1]) as image:
-    image.thumbnail((1280, 1280))
-    output = io.BytesIO()
-    image.convert("RGB").save(output, format="JPEG", quality=70)
-sys.stdout.write(base64.b64encode(output.getvalue()).decode("ascii"))' "$1" 2>/dev/null || { base64 < "$1" | tr -d "\\n"; }`;
 const VIEWER_VERSION = "1";
 const lifecycleLocks = new Map<string, Promise<void>>();
 
@@ -77,9 +69,8 @@ const STATUS_CACHE_TTL_MS = 10_000;
 const statusCache = new Map<string, { status: VpsComputerStatus; expiresAt: number }>(); /** The last inspection of a bot's VPS computer, however old, and when it ran: never a new one. */ export function lastVpsStatus(cfg: AppConfig, botId: string): { status: VpsComputerStatus; at: number } | null { const key = vpsLockKey(snapshotVpsConfig(cfg), botId), hit = key ? statusCache.get(key) : undefined; return hit ? { status: hit.status, at: hit.expiresAt - STATUS_CACHE_TTL_MS } : null; }
 const pendingStatuses = new Map<string, Promise<VpsComputerStatus>>();
 const pendingProvisions = new Map<string, Promise<VpsComputerStatus>>();
-const SCREENSHOT_BUDGET_MS = 45_000;
-const SCREENSHOT_CLEANUP_BUDGET_MS = 10_000;
-const PREPARATION_LOCK_TIMEOUT_MS = SCREENSHOT_BUDGET_MS + LOCK_ACQUIRE_TIMEOUT_MS;
+const SCREENSHOT_BUDGET_MS = 35_000;
+const PREPARATION_LOCK_TIMEOUT_MS = 50_000;
 type VpsScreenshot = { png: string; format: "png" | "jpeg" };
 const pendingScreenshots = new Map<string, Promise<VpsScreenshot>>();
 const viewerConnections = new Map<string, VpsViewerConnection>();
@@ -1126,19 +1117,18 @@ export async function vpsComputerScreenshot(
   if (pending) return pending;
   const cacheable = runner === defaultRunner;
   const deadline = Date.now() + SCREENSHOT_BUDGET_MS;
-  const workDeadline = deadline - SCREENSHOT_CLEANUP_BUDGET_MS;
   let budgetExpired = false;
   const timeoutError = () => Object.assign(new Error("The VPS screen preview timed out. Retry the preview when the connection recovers."), { status: 504 });
   // Await the runner's termination grace: racing it would release the lock before cleanup.
   const boundedRunner: VpsCommandRunner = async (args, options = {}) => {
-    const remaining = workDeadline - Date.now() - COMMAND_TIMEOUT_KILL_GRACE_MS;
+    const remaining = deadline - Date.now() - COMMAND_TIMEOUT_KILL_GRACE_MS;
     if (remaining <= 0) { budgetExpired = true; throw timeoutError(); }
     try {
       const result = await runner(args, { ...options, timeoutMs: Math.min(options.timeoutMs ?? 120_000, remaining) });
-      if (Date.now() >= workDeadline) { budgetExpired = true; throw timeoutError(); }
+      if (Date.now() >= deadline) { budgetExpired = true; throw timeoutError(); }
       return result;
     } catch (error) {
-      if (Date.now() >= workDeadline - COMMAND_TIMEOUT_KILL_GRACE_MS) budgetExpired = true;
+      if (Date.now() >= deadline - COMMAND_TIMEOUT_KILL_GRACE_MS) budgetExpired = true;
       throw budgetExpired ? timeoutError() : error;
     }
   };
@@ -1156,7 +1146,7 @@ export async function vpsComputerScreenshot(
               statusTimer = setTimeout(() => {
                 invalidateVpsStatus(key);
                 reject(timeoutError());
-              }, Math.max(0, workDeadline - Date.now()));
+              }, Math.max(0, deadline - Date.now()));
               statusTimer.unref?.();
             }),
           ]).finally(() => { if (statusTimer) clearTimeout(statusTimer); })
@@ -1176,40 +1166,13 @@ export async function vpsComputerScreenshot(
     }
     let frame: VpsScreenshot;
     try {
-      await boundedRunner(
-        vpsDockerArgs(
-          alias,
-          cuaExecArgs(
-            ["call", "get_desktop_state", "{}", "--socket", CUA_SOCKET, "--screenshot-out-file", SCREENSHOT_PATH],
-            { container: containerRef },
-          ),
-        ),
-        { timeoutMs: 30_000 },
-      );
-      const encoded = (await boundedRunner(vpsDockerArgs(alias, [
-        "exec",
-        "-u",
-        "cua",
-        "-e",
-        "HOME=/home/cua",
-        containerRef,
-        "sh",
-        "-c",
-        SCREENSHOT_TRANSFER,
-        "openmausbot-preview",
-        SCREENSHOT_PATH,
-      ]), { timeoutMs: 30_000 })).stdout.trim();
+      const encoded = (await boundedRunner(vpsDockerArgs(alias, previewArgs(containerRef)), { timeoutMs: 30_000 })).stdout.trim();
       const checked = wholeScreenshot(Buffer.from(encoded, "base64"));
       if (!checked.ok) throw Object.assign(new Error("Cua Driver returned an incomplete VPS screenshot"), { status: 502 });
       frame = { png: encoded, format: checked.mime === "image/jpeg" ? "jpeg" : "png" };
     } catch (error) {
       if (cacheable) statusCache.delete(key);
       throw error;
-    } finally {
-      const cleanupMs = Math.min(5_000, deadline - Date.now() - COMMAND_TIMEOUT_KILL_GRACE_MS);
-      if (cleanupMs > 0) await runner(vpsDockerArgs(alias, ["exec", "-u", "cua", containerRef, "rm", "-f", SCREENSHOT_PATH]), {
-        timeoutMs: cleanupMs,
-      }).catch(() => {});
     }
     if (cacheable) statusCache.set(key, { status, expiresAt: Date.now() + STATUS_CACHE_TTL_MS });
     return frame;

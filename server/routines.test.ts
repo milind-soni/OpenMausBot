@@ -878,6 +878,20 @@ describe("cron routines use the existing persistent scheduler", () => {
     expect(h.manager.listRoutines()[0].nextRunAt).toBe(Date.parse("2026-11-01T09:00:00Z"));
   });
 
+  it("holds summaries only for the bot with a routine due soon or already running", async () => {
+    const h = harness(start);
+    const routine = h.manager.create(input());
+    const at = routine.nextRunAt!;
+    expect(h.manager.holdsSummary("maus-1", at - 60_001, 60_000)).toBe(false);
+    expect(h.manager.holdsSummary("maus-1", at - 60_000, 60_000)).toBe(true);
+    expect(h.manager.holdsSummary("maus-2", at, 60_000)).toBe(false);
+    h.setNow(at);
+    await h.manager.tick();
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
+    expect(h.manager.holdsSummary("maus-1", at, 60_000)).toBe(true);
+    expect(h.manager.holdsSummary("maus-2", at, 60_000)).toBe(false);
+  });
+
   it("asks the computer to stay awake for the hour before a due routine, and leaves a started run to its bot's turn", async () => {
     const h = harness(start);
     expect(h.manager.wakeHold()).toEqual({ hold: false });
@@ -4880,4 +4894,16 @@ describe("one routine as it is held (server/routines.ts)", () => {
     }
     expect(h.manager.routineHeld("missing")).toBeUndefined();
   });
+});
+
+it("records the revision after allocating results and consuming a one-shot schedule", async () => {
+  const at = Date.parse("2026-10-01T21:26:00Z");
+  const h = harness(at);
+  h.options.resolveResultsThread = () => ({ threadId: "results" });
+  h.manager.create({ name: "Brief", prompt: "Summarize", botId: "maus-1", schedule: { type: "once", at: at + 1000 } });
+  h.setNow(at + 1000);
+  await h.manager.tick();
+  const saved = h.manager.listRoutines()[0]!;
+  expect(saved.enabled).toBe(false);
+  expect(h.manager.listRuns()[0]).toMatchObject({ resultsThreadId: "results", routineRevision: saved.updatedAt });
 });

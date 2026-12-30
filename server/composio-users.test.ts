@@ -396,6 +396,14 @@ describe("an install upgraded from v0.1.195", () => {
 });
 
 describe("a switch", () => {
+  it("counts as a connection change, so a routine's next check looks at the apps it brought", async () => {
+    accounts = [account("default", "gmail")];
+    const { call } = routes(await installed("openmausbot_mine"));
+    const before = composio.connectionChanges();
+    expect((await call("POST", { userId: "default" })).status).toBe(200);
+    expect(composio.connectionChanges()).toBeGreaterThan(before);
+  });
+
   it("is not undone by the next Apps refresh after the person switches back to a user with no apps", async () => {
     accounts = [account("default", "gmail")];
     const cfg = await installed("openmausbot_empty");

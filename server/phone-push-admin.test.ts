@@ -12,7 +12,7 @@ import { PhonePush, PhonePushAccessSource, RELAY_UNAVAILABLE_PAUSE_MS, phonePush
 /** The bodies and the signature vector the Admin's tests read from their own copy of this file (openmaus-cloud
  * tests/fixtures/cloud-home-push.json): both copies must hash to this. */
 const FIXTURE_FILE = new URL("../cloudflare/control-plane/test/fixtures/cloud-home-push.json", import.meta.url);
-const FIXTURE_SHA256 = "1cac2c96498e57fb2527813f84be74d453f77d058a4499674afab69f5c3da47d";
+const FIXTURE_SHA256 = "595f67daf6b99303fb72b78b4be79986f41b23a1c655d2cde573461ab5de9983";
 
 const ADMIN = "https://cloud.mausbot.test";
 const SECRET = "home-bootstrap-secret-0123456789abcdefghijklmnopq";

@@ -30,7 +30,8 @@ async function until(what: () => Promise<boolean> | boolean, label: string, ms =
     await sleep(150);
   }
 }
-const evidence = (planPath: string): any[] => (existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+/** What the scripted engines wrote down. The last line may still be being written, so only finished lines count. */
+const evidence = (planPath: string): any[] => (existsSync(`${planPath}.evidence.jsonl`) ? readFileSync(`${planPath}.evidence.jsonl`, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line)) : []);
 
 /** A stand-in for My Cloud: the real server as a Cloud home, with its owner's app signed in as the Admin pairs it. */
 async function bootCloud() {

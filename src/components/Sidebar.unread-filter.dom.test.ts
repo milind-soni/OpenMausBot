@@ -85,9 +85,9 @@ describe("the sidebar's Unread filter", () => {
   it("counts unread and waiting bots and moves no row while it is closed", async () => {
     await render([bot("ann"), bot("ben"), bot("cal"), bot("dee"), bot("eve")]);
     const rows = ids();
-    expect(filter().dataset.sidebarUnreadFilter).toBe("0");
-    expect(filter().getAttribute("aria-pressed")).toBe("false");
+    expect(filter(), "no row while there is nothing to read").toBeNull();
     await render(plain);
+    expect(filter().getAttribute("aria-pressed")).toBe("false");
     expect(ids()).toEqual(rows);
     expect(filter().dataset.sidebarUnreadFilter).toBe("3");
     expect(filter().getAttribute("aria-label")).toBe("Unread, 3");
@@ -117,6 +117,9 @@ describe("the sidebar's Unread filter", () => {
     await render([bot("ann"), bot("ben")], "ann");
     expect(ids()).toEqual([]);
     expect(host.textContent).toContain("All read");
+    await click();
+    expect(filter(), "closed with nothing to read, the row goes").toBeNull();
+    expect(ids()).toEqual(["ann", "ben"]);
   });
 
   it("releases the read bot when a blank chat opens with that same bot", async () => {
@@ -291,7 +294,7 @@ describe("the sidebar's Unread filter", () => {
 
     it("leaves an archived conversation's wait out", async () => {
       await render([bot("ann")], "", [room("old", 10, { tasks: [{ threadId: "old-t", title: "Chat", createdAt: 1, archivedAt: 5, activity: "waiting-on-you" }] })]);
-      expect(filter().dataset.sidebarUnreadFilter).toBe("0");
+      expect(filter()).toBeNull();
     });
 
     it("keeps an opened room until another conversation is open", async () => {

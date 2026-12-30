@@ -21,6 +21,8 @@ export function enabledMcpMounts(names: readonly string[], config: unknown, scop
 export type McpStartupTracker = {
   /** Records one `mcpServer/startupStatus/updated` params object. */
   record(update: unknown): void;
+  /** The servers whose startup failed so far, by mount name. */
+  failed(): string[];
   /**
    * Waits until every named server reported a settled state or `timeoutMs` passed: true. False when
    * the wait was aborted or the app-server exited first, so the turn must not start.
@@ -46,6 +48,7 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
       states.set(record.name, record.status);
       for (const wake of waiters) wake();
     },
+    failed: () => [...states].flatMap(([name, state]) => (state === "failed" ? [name] : [])),
     async settled(names, signal, timeoutMs = MCP_STARTUP_WAIT_MS) {
       const stop = AbortSignal.any([signal, exited.signal]);
       const done = () => names.every((name) => SETTLED_STATES.has(states.get(name) ?? ""));

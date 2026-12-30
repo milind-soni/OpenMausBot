@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  customServerGate, gateQueryTools, gateServer, hasOwnResultBudget, limitUngatedOutput, mcpStdioServer, resultBudget, serverResultBudget,
+  connectsItself, customServerGate, gateQueryTools, gateServer, hasOwnResultBudget, limitUngatedOutput, mcpStdioServer, resultBudget, serverResultBudget,
   UNGATED_MCP_OUTPUT_TOKENS,
 } from "./mcp-gate-config.ts";
 import { DEFAULT_RESULT_BUDGET } from "./mcp-trim.ts";
@@ -85,6 +85,15 @@ describe("tool directory configuration", () => {
       ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "NO_PROXY", "SSL_CERT_FILE", "no_proxy", record].sort());
     const gated = gateServer({ name: "whop", server: remote, threadId: "disposable-thread", budget: 0, toolScope: { allow: [] }, sourceEnv })!;
     expect(JSON.parse(gated.env.OMB_GATE_UPSTREAM).env).toMatchObject({ HTTPS_PROXY: "http://proxy.example.test:3128", NODE_USE_ENV_PROXY: "1" });
+  });
+
+  it("knows which addresses a mount connects to itself and which only a proxy does", () => {
+    const secure = "https://mcp.example.test/mcp", plain = "http://mcp.example.test/mcp", proxy = "http://proxy.example.test:3128";
+    expect([secure, plain].map((url) => connectsItself(url, {}))).toEqual([true, true]);
+    expect([secure, plain].map((url) => connectsItself(url, { HTTPS_PROXY: proxy }))).toEqual([false, true]);
+    expect([secure, plain].map((url) => connectsItself(url, { http_proxy: proxy }))).toEqual([false, false]);
+    expect(connectsItself(plain, { HTTP_PROXY: proxy, NO_PROXY: "example.test" })).toBe(true);
+    expect(["https://localhost:3845/mcp", "https://[::1]/mcp", "http://127.0.0.1:3845/mcp"].map((url) => connectsItself(url, { HTTPS_PROXY: proxy, HTTP_PROXY: proxy }))).toEqual([true, true, true]);
   });
 
   // Node 24's fetch hangs on a plain http:// request through an env proxy; https:// goes through CONNECT.

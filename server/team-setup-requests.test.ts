@@ -23,10 +23,15 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   };
   const chief = bot("Clive", { chiefOfStaff: true, managedSections: ["Engineering"] });
   const peer = bot("Ada");
-  const apply = vi.fn((request: TeamSetupRequest, _approval?: string): TeamSetupResult => {
+  const apply = vi.fn((request: TeamSetupRequest, _approval?: string, mcpOptIns?: ReadonlyMap<string, readonly string[]>): TeamSetupResult => {
     const result: TeamSetupResult = { state: "applied", newTeams: request.newTeams, bots: request.operations.map((op) => {
       const target = bots.find((item) => item.id === op.botId) ?? bot(op.botId);
       Object.assign(target, op.fields);
+      if (op.fields.mcpServers !== undefined) {
+        if (!Array.isArray(target.mcpServers)) delete target.mcpServers;
+        const picks = mcpOptIns?.get(target.id);
+        if (picks?.length) target.mcpOptIns = [...picks]; else delete target.mcpOptIns;
+      }
       return { id: target.id, name: target.name, action: op.action === "create" ? "created" : "updated" };
     }) };
     chief.lastTeamSetupReceipt = { requestId: request.requestId, result }; return result;
@@ -52,14 +57,16 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const targetBusy = vi.fn((id: string, _sourceThreadId?: string) => Boolean(store.bot(id)?.busy));
   const validateChange = vi.fn();
   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
+  const selectedOnly = new Set<string>();
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority,
     canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, autoApply, validateChange,
     mcpServerProblem: (name, botId) => {
-      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" },
+      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, vinted: {}, "clive-notes": { bot: "Clive" },
         ...Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`server${i}`, {}])) };
       if (!servers[name]) return "no such server";
       return !servers[name].bot || servers[name].bot === botId ? null : "that server belongs to another bot";
     },
+    selectedOnly: (name) => selectedOnly.has(name),
     validateModel: (selection, current) => {
       if (!({ claude: ["sonnet", "opus"], codex: ["gpt-fixture"] }[selection.instanceId]?.includes(selection.model))) return "Model is not in the current catalog";
       return current?.approvalMode === "full" && selection.instanceId !== current.modelSelection.instanceId ? "Existing permissions are incompatible" : null;
@@ -69,7 +76,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const propose = (operations: unknown[], newTeams: string[] = []) => service.propose({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const submit = (operations: unknown[], newTeams: string[] = []) => service.submit({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const resolve = (requestId: string, behavior = "allow") => service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior });
-  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, canPersist, removeSource: () => { sourceExists = false; } };
+  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, selectedOnly, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, canPersist, removeSource: () => { sourceExists = false; } };
 }
 const specialist = (key: string, section: string, modelSelection = { instanceId: "claude", model: "sonnet" }) => ({ action: "create", key,
   fields: { name: key, title: "Specialist", soul: "Finish the assigned work.", section, modelSelection } });
@@ -79,7 +86,7 @@ describe("reviewed Chief team setup", () => {
     const h = harness(undefined, () => "auto");
     const request = h.propose([specialist("Analyst", "Engineering")]);
     expect((await h.resolve(request.requestId))?.result.state).toBe("applied");
-    expect(h.apply).toHaveBeenCalledWith(expect.objectContaining({ requestId: request.requestId }), "auto");
+    expect(h.apply).toHaveBeenCalledWith(expect.objectContaining({ requestId: request.requestId }), "auto", undefined);
   });
 
   it("reviews promotion in an authorized team without changing anything on denial", async () => {
@@ -241,7 +248,7 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { model: "gpt" } }]))
       .toThrow(/^operations\.0\.fields: Unrecognized key: "model"\. It takes chiefOfStaff, name, title, description, soul, soulAppend, cwd, section, modelSelection, fallback, mcpServers\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Requested", operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }], teams: [] } }))
-      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^Unrecognized key: "teams"\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
   });
   it("names where a wrong action or a missing fields object is, for a model shown a shortened schema", () => {
     const h = harness();
@@ -252,7 +259,9 @@ describe("reviewed Chief team setup", () => {
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { modelSelection: { instanceId: "codex" } } }]))
       .toThrow(/^operations\.0\.fields\.modelSelection\.model: .+\. It takes instanceId, model, effort, variant\.$/);
     expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { operations: [{ action: "update", botId: h.peer.id, fields: { title: "Lead" } }] } }))
-      .toThrow(/^reason: .+\. It takes reason, newTeams, operations\.$/);
+      .toThrow(/^reason: .+\. It takes reason, newTeams, renameTeams, deleteEmptyTeams, sectionOrder, operations\.$/);
+    expect(() => h.service.propose({ botId: h.chief.id, threadId: h.chief.threadId, plan: { reason: "Rename", renameTeams: [{ old: "Work", to: "Ops" }] } }))
+      .toThrow(/It takes from, to\.$/);
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { section: "x".repeat(61) } }])).toThrow(/^operations\.0\.fields\.section: [^.]+$/);
   });
   it("rejects unknown models, foreign teams, missing specialists and duplicate names", () => {
@@ -698,6 +707,110 @@ describe("a bot's MCP servers in team setup", () => {
     expect(h.peer.mcpServers).toEqual(["linear", "hindsight"]);
     expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: response.requestId })).toMatchObject({ state: "undone" });
     expect(Array.isArray(h.apply.mock.calls.at(-1)![0].operations[0].fields.mcpServers)).toBe(false);
+  });
+  const setup = async (h: ReturnType<typeof harness>, mcpServers: string[]) => {
+    const { requestId, applied } = await h.submit([{ action: "update", botId: h.peer.id, fields: { mcpServers } }]);
+    expect(applied).toBe(true);
+    return requestId;
+  };
+  const undo = (h: ReturnType<typeof harness>, requestId: string) => h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId });
+  const selection = (bot: BotRecord) => ({ mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns });
+  it("leaves the servers a bot was picked for beside its new list, and Undo gives them back", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    h.peer.mcpOptIns = ["vinted"];
+    const requestId = await setup(h, ["linear"]);
+    expect(selection(h.peer)).toEqual({ mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(h.messages[0].card?.held).toBeUndefined();
+  });
+  it("gives a bot back a list that named a selected-only server while the bot is still picked for it", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    h.peer.mcpServers = ["linear", "vinted"];
+    const requestId = await setup(h, ["hindsight"]);
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: ["linear", "vinted"], mcpOptIns: undefined });
+    expect(h.messages[0].card?.held).toBeUndefined();
+  });
+  it.each([
+    ["its list", { mcpServers: ["linear", "vinted"] }, { mcpServers: ["linear"], mcpOptIns: undefined }],
+    ["its picks", { mcpOptIns: ["vinted", "airtable"] }, { mcpServers: undefined, mcpOptIns: ["airtable"] }],
+  ])("does not give back a server from %s once other bots were chosen for it, and the card says so", async (_label, before, after) => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted").add("airtable");
+    Object.assign(h.peer, before);
+    const requestId = await setup(h, ["hindsight"]);
+    h.peer.mcpOptIns = h.peer.mcpOptIns?.filter((name) => name !== "vinted");
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual(after);
+    expect(h.messages[0].card).toMatchObject({ undone: true, held: "@Ada did not get vinted back: after this setup that server was replaced or its bots were chosen again." });
+  });
+  it("undoes two setups of one bot, the later one first", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    h.peer.mcpOptIns = ["vinted"];
+    const first = await setup(h, ["linear"]), second = await setup(h, ["hindsight"]);
+    expect(await undo(h, first)).toMatchObject({ state: "invalid", stale: true });
+    expect(await undo(h, second)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    expect(await undo(h, first)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+  });
+  it("finishes an Undo that put the servers back and then could not note it", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    h.peer.mcpOptIns = ["vinted"];
+    const requestId = await setup(h, ["linear"]);
+    vi.spyOn(h.store, "patchMessage").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(undo(h, requestId)).rejects.toThrow("disk full");
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(h.messages[0].card?.undone).toBeUndefined();
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(h.messages[0].card).toMatchObject({ undone: true });
+  });
+  it("leaves the picks a bot was given since a setup saved by a version that knew none", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access"); h.selectedOnly.add("vinted");
+    const requestId = await setup(h, ["linear"]);
+    const saved = h.messages[0].card!.teamSetupRequest!.undo!;
+    delete saved.selections;
+    for (const entry of saved.before) delete entry.mcpOptIns;
+    delete h.peer.mcpServers;
+    h.peer.mcpOptIns = ["vinted"];
+    expect(await undo(h, requestId)).toMatchObject({ state: "undone" });
+    expect(selection(h.peer)).toEqual({ mcpServers: undefined, mcpOptIns: ["vinted"] });
+  });
+  it("keeps no picks beside a list a person confirmed on the card, which has no Undo", async () => {
+    const h = harness(); h.selectedOnly.add("vinted");
+    h.peer.mcpOptIns = ["vinted"];
+    const card = h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["linear"] } }]);
+    expect((await h.resolve(card.requestId))?.result.state).toBe("applied");
+    expect(selection(h.peer)).toEqual({ mcpServers: ["linear"], mcpOptIns: undefined });
+  });
+  it("refuses Undo as stale when a bot's list moved while a bot the setup created was being deleted", async () => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    const { requestId } = await h.submit([specialist("Mira", "Work"), { action: "update", botId: h.peer.id, fields: { mcpServers: ["linear"] } }]);
+    const remove = h.deleteBot.getMockImplementation()!;
+    h.deleteBot.mockImplementationOnce(async (...args) => { await remove(...args); h.peer.mcpServers = ["linear", "hindsight"]; });
+    expect(await undo(h, requestId)).toMatchObject({ state: "invalid", stale: true });
+    expect(h.peer.mcpServers).toEqual(["linear", "hindsight"]);
+    expect(h.messages[0].card?.undone).toBeUndefined();
+  });
+  it.each([
+    ["the list", (bot: BotRecord) => { bot.mcpServers = ["linear", "hindsight"]; }],
+    ["the grants", (bot: BotRecord) => { bot.mcpOptIns = ["vinted"]; delete bot.mcpServers; }],
+  ])("refuses Undo as stale once %s moved after the setup, and changes nothing", async (_label, moved) => {
+    const h = harness(); h.autoApply.mockReturnValue("full-access");
+    const response = await h.submit([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["linear"] } }]);
+    moved(h.peer);
+    const before = structuredClone({ mcpServers: h.peer.mcpServers, mcpOptIns: h.peer.mcpOptIns });
+    expect(await h.service.undo({ botId: h.chief.id, threadId: h.chief.threadId, requestId: response.requestId })).toMatchObject({ state: "invalid", stale: true });
+    expect({ mcpServers: h.peer.mcpServers, mcpOptIns: h.peer.mcpOptIns }).toEqual(before);
+  });
+  it("cancels a card when only the bot's grants changed after it was shown", async () => {
+    const h = harness();
+    h.peer.mcpOptIns = ["vinted"];
+    const card = h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: ["hindsight"] } }]);
+    h.peer.mcpOptIns = [];
+    expect((await h.resolve(card.requestId))?.result.state).toBe("cancelled");
+    expect(h.peer.mcpServers).toBeUndefined();
   });
   it("waits on the person's card below Full Access, like the plan's other changes, then applies the list they confirmed", async () => {
     const h = harness();

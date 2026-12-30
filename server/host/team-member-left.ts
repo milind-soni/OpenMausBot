@@ -5,7 +5,9 @@
 // engine home (its transcripts), their "About you", their own connections and saved secrets, their own browsers, and every session and
 // phone of theirs. Nothing of it is handed to an admin. A routine they wrote for a shared place keeps running as nobody's,
 // and admin activity says so. Security invariant: it never becomes anyone else's work, since what they wrote would then
-// act with that person's rights.
+// act with that person's rights. One they wrote in a chat shared with one person is switched off before that chat becomes
+// the other's alone, for the same reason. A webhook they made is switched off too, as they still know its address: an
+// admin turns it on again, and admin activity names it.
 // They come off every bot's sharing and "Looked after by" (what they looked after falls to the Admins), so joining again
 // restores nothing, and one admin activity row says who left, in counts. The Admin tells this machine with a signed
 // request (`POST /api/cloud/team/member-left`, cloud-signed.ts).
@@ -51,8 +53,11 @@ export interface TeamMemberLeftDeps {
   openedBy(person: string): string[];
   /** The person a conversation is private to (audience.ts), else null. */
   privateTo(threadId: string): string | null;
-  /** Their conversations shared with one person become that person's own, before their private chats go. */
+  /** Their conversations shared with one person become that person's own, before anything of theirs is deleted; throws when it
+   * can't say which those are. */
   sharesLeft?(person: string): void;
+  /** How many conversations are closed to everyone because nothing proves whose they are: some may be this person's. */
+  closedConversations?(): number;
   prepareFolderRemoval(person: string): void;
   /** Ends every session and open pairing code of this address; how many sessions ended. */
   revokeSessions(email: string): number;
@@ -74,9 +79,13 @@ export interface TeamMemberLeftDeps {
   /** The secrets they typed into cards in their own chats (vault-store.ts). */
   forgetSecrets(person: string): void;
   /** Every routine: `home` is the person whose private chat it lives in (routine-home.ts), `writer` who last wrote it,
-   * `files` the attachments/ names it carries. */
+   * `files` the attachments/ names it carries. Throws while they can't be read. */
   routines(): ReadonlyArray<{ id: string; name: string; botId: string; home: string | null; writer: string | undefined; files: readonly string[] }>;
   deleteRoutine(id: string): void;
+  /** Switches a routine off. */
+  pauseRoutine?(id: string): void;
+  /** Switches off the webhooks they made, nobody's from then on; the ones that were on. Throws until that is saved. */
+  webhooksLeft?(person: string): ReadonlyArray<{ id: string; name: string; botId: string }>;
   /** The routine is nobody's from now on, and stops reporting into a chat of `left`, the person who left. */
   handRoutine(id: string, left: string): void;
   /** Takes the address off every bot's sharing and "Looked after by"; how many bots they looked after. */
@@ -96,17 +105,51 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     deps.prepareFolderRemoval(person);
     const sessions = deps.revokeSessions(email);
     const address = email.trim().toLowerCase();
-    const botsHandedBack = deps.forgetOnBots(address);
+    const theirBots = () => deps.store.bots.filter((candidate) => candidate.defaultBot && defaultBotPerson(candidate) === address);
+    const failed: unknown[] = [];
+    // Webhooks and routines before they come off the bots, which switches off what is still theirs on a bot they had by name.
+    try {
+      for (const { id, name, botId } of deps.webhooksLeft?.(person) ?? []) {
+        if (theirBots().some((bot) => bot.id === botId)) continue;
+        deps.record({ category: "webhook", action: "webhook.update", target: { kind: "webhook", id, name }, changed: ["enabled"], before: { enabled: true }, after: { enabled: false } });
+      }
+    } catch (failure) {
+      failed.push(failure);
+    }
     // Before their chats go: which routine lives in one is read from those chats.
-    const everyRoutine = deps.routines();
+    let everyRoutine: ReturnType<TeamMemberLeftDeps["routines"]> = [];
+    try {
+      everyRoutine = deps.routines();
+    } catch (failure) {
+      failed.push(failure);
+    }
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);
     const written = everyRoutine.filter((routine) => routine.home === null && routine.writer === person);
-    for (const routine of written) {
+    const besideOthers = everyRoutine.filter((routine) => routine.home !== null && routine.home !== person && routine.writer === person);
+    for (const routine of besideOthers) try {
+      deps.pauseRoutine?.(routine.id);
+    } catch (failure) {
+      failed.push(failure);
+    }
+    for (const routine of written) try {
       deps.handRoutine(routine.id, person);
       deps.record({ category: "bot", action: "routine.handover", target: { kind: "routine", id: routine.id, name: routine.name }, after: { owner: null } });
+    } catch (failure) {
+      failed.push(failure);
+    }
+    let botsHandedBack = 0;
+    try {
+      botsHandedBack = deps.forgetOnBots(address);
+      if (failed.length) throw failed[0];
+      deps.sharesLeft?.(person);
+    } catch (error) {
+      // The request comes again, for as long as it takes: until then nothing of theirs acts for somebody who is gone.
+      for (const routine of ownRoutines) try { deps.pauseRoutine?.(routine.id); } catch (failure) {
+        console.error(`routine ${routine.id} of somebody who left could not be paused: ${failure instanceof Error ? failure.message : String(failure)}`);
+      }
+      throw error;
     }
     for (const routine of ownRoutines) deps.deleteRoutine(routine.id);
-    deps.sharesLeft?.(person);
     const mine = new Set(deps.openedBy(person).filter((threadId) => deps.privateTo(threadId) === person));
     let chats = 0;
     const files = new Set<string>([...memberUploads(deps.dataDir, person), ...ownRoutines.flatMap((routine) => routine.files)]);
@@ -115,7 +158,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     };
     let bots = 0;
     let botsKept = 0;
-    for (const bot of deps.store.bots.filter((candidate) => candidate.defaultBot && defaultBotPerson(candidate) === address)) {
+    for (const bot of theirBots()) {
       const threads = (bot.tasks ?? []).map((task) => task.threadId);
       threads.forEach(noteFiles);
       await deps.stopBot(bot.id).catch(() => {});
@@ -163,8 +206,9 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     await Promise.resolve(deps.forgetConnections(person)).catch((error: unknown) => { console.warn(`[team] a leaving member's connections were not all removed: ${error instanceof Error ? error.message : String(error)}`); });
     try { deps.forgetSecrets(person); } catch (error) { console.warn(`[team] a leaving member's saved secrets were not removed: ${error instanceof Error ? error.message : String(error)}`); }
     const browsers = await deps.eraseBrowsers(memberAudience(person)).catch(() => false);
+    const closed = deps.closedConversations?.() ?? 0;
     // Counts of shared things only: nothing here says what was theirs alone.
-    deps.record({ category: "people", action: "member.left", target: { kind: "person", name: address }, after: { botsHandedBack, routinesHandedOver: written.length } });
+    deps.record({ category: "people", action: "member.left", target: { kind: "person", name: address }, after: { botsHandedBack, routinesHandedOver: written.length, ...(closed ? { closedConversations: closed } : {}) } });
     return { chats, layers, sessions, files: removed, browsers, bots, botsKept, routines: ownRoutines.length, routinesHandedOver: written.length, botsHandedBack };
   };
 }

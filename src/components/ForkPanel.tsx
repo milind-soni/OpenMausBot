@@ -11,6 +11,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { t } from "@/lib/i18n";
 import { ChatView } from "./ChatView";
 import { GroupView } from "./GroupView";
+import { QuickActionsInMenuContext } from "./message-menu";
 import { openInboxWork } from "@/state/inbox";
 import { RoomTopicsDrawer } from "./room-feed/RoomTopicsDrawer";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
@@ -173,9 +174,11 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
               {t("chat.retry")}
             </button>
           </div>
-          : openedBot ? <ChatView key={panel.threadId} bot={openedBot} inForkPanel />
-            : openedGroup ? <GroupView key={panel.threadId} group={openedGroup} inForkPanel bare={beside} />
-              : <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>}
+          : <QuickActionsInMenuContext value={!inPlace}>
+            {openedBot ? <ChatView key={panel.threadId} bot={openedBot} inForkPanel />
+              : openedGroup ? <GroupView key={panel.threadId} group={openedGroup} inForkPanel bare={beside} />
+                : <p className="p-4 text-sm text-ink-secondary">{t("chat.forkUnavailable")}</p>}
+          </QuickActionsInMenuContext>}
       </div>
       {topicsOpen && group && <RoomTopicsDrawer group={group} work={works} selected={panel.threadId} trigger={topicsRef} onPick={pickTopic} onClose={closeTopics} />}
     </aside>

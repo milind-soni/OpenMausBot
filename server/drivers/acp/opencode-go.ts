@@ -17,10 +17,10 @@ import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
-import { disableOpenCodeAutomations, parseJsonc } from "./opencode-config.ts";
+import { disableOpenCodeAutomations, disableOpenCodeSubagents, parseJsonc } from "./opencode-config.ts";
 import { catalogPrices, isFreeOfGoLimit, preferredOpenCodeFallback, preferredOpenCodeModel } from "./opencode-free-models.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
-import { parseVersionTriple, versionFromProbe } from "./version-probe.ts";
+import { parseVersionTriple, versionAtLeast, versionFromProbe } from "./version-probe.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../../../shared/opencode-model-id.ts";
 import {
   declareLiveOpenCodeModels,
@@ -83,6 +83,12 @@ export function isOpenCodeV2OrNewer(version: string | null | undefined): boolean
   return parsed !== null && parsed[0] >= 2;
 }
 
+/** From 2.3.0 OpenCode's own subagents always run in the background; before it, their result comes back in the turn. */
+export function openCodeSubagentsRunInBackground(version: string | null | undefined): boolean {
+  const parsed = version ? parseVersionTriple(version) : null;
+  return parsed !== null && versionAtLeast(parsed, [2, 3, 0]);
+}
+
 const VERSION_PROBE_TIMEOUT_MS = 15_000;
 const FALLBACK_VERSION_TTL_MS = 5 * 60_000;
 const OPAQUE_WINDOWS_SHIM = /\.(?:cmd|bat)$/iu;
@@ -141,6 +147,8 @@ function probeOpenCodeVersion(cli: string, env: OpenCodeEnv, allowEnv: readonly 
 function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly string[], instanceId?: string, active?: DiscoveryContext): DiscoveryContext {
   // OpenCode configs can reference arbitrary {env:NAME} values, including credentials.
   const entries = Object.keys(env).filter((name) => {
+    // Installing or updating any other engine changes PATH; an instance's OpenCode and its logins stay the same.
+    if (instanceId !== undefined && name === "PATH") return false;
     // Claude Agent SDK 0.3.321 sets these process-wide on first use, even while other engines are starting.
     if (instanceId !== undefined && (name === "CLAUDE_AGENT_SDK_VERSION" || name === "NoDefaultCurrentDirectoryInExePath") && !allowEnv.includes(name)) return false;
     return env[name] !== undefined;
@@ -358,19 +366,19 @@ export async function discoverOpenCodeModels(
   const allowEnv = options.allowEnv ?? [];
   const { context, cache } = discoveryState(environment, cli, allowEnv);
   if (context.superseded || context.cache !== cache) return NO_MODELS;
-  const [refreshed, version] = await Promise.all([
-    options.refresh ? refreshOpenCodeModelCache(cli, environment, allowEnv) : Promise.resolve(false),
-    probeOpenCodeVersion(cli, environment, allowEnv),
-  ]);
+  const version = await probeOpenCodeVersion(cli, environment, allowEnv);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
+  const sessionOnly = isOpenCodeV2OrNewer(version);
+  const refreshed = options.refresh && !sessionOnly && await refreshOpenCodeModelCache(cli, environment, allowEnv);
   if (context.superseded || context.cache !== cache) return NO_MODELS;
   const settleMs = options.refresh && !refreshed
     ? options.settleMs ?? SELF_REFRESH_SETTLE_MS
     : 0;
   // A listing ends long before a catalog refetch would: it reads the cache, unless it waits for OpenCode 2's own refetch.
   const listing = settleMs ? { ...environment } : { ...environment, OPENCODE_DISABLE_MODELS_FETCH: "1" };
-  if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(listing);
+  if (sessionOnly) disableOpenCodeAutomations(listing);
   const probeSession = () => probeOpenCodeSession(cli, listing, DISCOVERY_TIMEOUT_MS, settleMs, allowEnv);
-  const readMetadata = () => runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
+  const readMetadata = () => sessionOnly ? Promise.resolve(null) : runOpenCodeModelsVerbose(cli, listing, allowEnv).then(parseOpenCodeModels);
   let [session, verbose] = await Promise.allSettled([probeSession(), readMetadata()]);
   // Two OpenCode processes starting together in a fresh home race to create its database and one fails
   // (1 in 8 fresh homes). A timed-out half is not retried.
@@ -805,6 +813,7 @@ const support = (
     resolveCommand: async (env, config) => {
       const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
       if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
+      if (openCodeSubagentsRunInBackground(version)) disableOpenCodeSubagents(env);
       return { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
@@ -848,13 +857,13 @@ const support = (
       const cache = currentCache();
       let catalog: ModelCatalog | undefined;
       try {
-        if (fresh) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
         const owns = () => cache !== undefined && cache === currentCache() && started === generation;
         await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now, owns });
         if (!owns()) return NO_MODELS;
         environment.OPENCODE_CONFIG_CONTENT = preparedContexts.get(environment)!.config;
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
+        if (fresh && catalog.options.length) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
         const merged = await mergeLocalInject(catalog, environment);
         carryModelReadMarks(catalog, merged);
         return merged;

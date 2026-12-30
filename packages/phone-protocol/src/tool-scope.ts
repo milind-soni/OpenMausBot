@@ -1,4 +1,5 @@
 import { agentsCallIdentities } from "./agents-tool-names.ts";
+import { computerToolRefusals } from "./computer-file-tools.ts";
 import { PHONE_STEP_TOOLS } from "./phone-steps.ts";
 
 export type ToolScope = {
@@ -70,8 +71,9 @@ function matches(selector: string, tool: ToolIdentity, names: readonly string[] 
 }
 
 function permitsNamed(scope: ToolScope | undefined, tool: ToolIdentity, names: readonly string[]): boolean {
+  const refusing = tool.kind === "mcp" && tool.server === "computer" ? computerToolRefusals(tool.name) : names;
   return (scope?.allow === undefined || scope.allow.some((selector) => matches(selector, tool, names)))
-    && !scope?.deny?.some((selector) => matches(selector, tool, names));
+    && !scope?.deny?.some((selector) => matches(selector, tool, refusing));
 }
 
 function permits(scope: ToolScope | undefined, tool: ToolIdentity, args?: unknown): boolean {

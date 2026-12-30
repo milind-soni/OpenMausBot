@@ -47,6 +47,31 @@ const OPTIONS = { dataDir: "/srv/mausbot", port: 8799 };
 const byId = (checks: HostCheck[], id: string) => checks.find((check) => check.id === id);
 
 describe("doctor --host", () => {
+  it.each(["stop", "kill"])("warns without failing for a loaded service with OOMPolicy=%s", async (policy) => {
+    const host = probe();
+    const run = host.run;
+    host.run = async (command, args) => {
+      if (command !== "systemctl") return run(command, args);
+      expect(args).toEqual(["show", "openmausbot.service", "--property=LoadState,OOMPolicy"]);
+      return { ok: true, missing: false, stdout: `OOMPolicy=${policy}\nLoadState=loaded\n`, stderr: "" };
+    };
+    const checks = await checkHost(host, OPTIONS);
+    expect(byId(checks, "oom-policy")).toMatchObject({
+      status: "warn", message: expect.stringContaining(`OOMPolicy=${policy}`), fix: expect.stringContaining("OOMPolicy=continue"),
+    });
+    expect(hostReport(checks).exitCode).toBe(0);
+  });
+
+  it.each([
+    { ok: true, stdout: "LoadState=loaded\nOOMPolicy=continue" },
+    { ok: true, stdout: "LoadState=not-found\nOOMPolicy=stop" },
+    { ok: true, stdout: "LoadState=loaded\nOOMPolicy=unknown" },
+    { ok: false, stdout: "LoadState=loaded\nOOMPolicy=kill" },
+    { ok: false, missing: true, stdout: "" },
+  ])("omits a safe or unavailable service policy (%j)", async (systemctl) => {
+    expect(byId(await checkHost(probe({ commands: { systemctl } }), OPTIONS), "oom-policy")).toBeUndefined();
+  });
+
   it("passes a healthy server, one line per check", async () => {
     const report = hostReport(await checkHost(probe(), OPTIONS));
     expect(report.exitCode).toBe(0);

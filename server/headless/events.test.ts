@@ -4,7 +4,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { DEFAULT_EVENT_KINDS, frameThreads, sseFrames, wantFrame } from "./events.ts";
+import { DEFAULT_EVENT_KINDS, frameThreads, wantFrame } from "./events.ts";
+import { sseFrames } from "./follow.ts";
 import { runHeadless } from "./main.ts";
 import type { HeadlessIo } from "./output.ts";
 

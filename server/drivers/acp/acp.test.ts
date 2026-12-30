@@ -3130,6 +3130,7 @@ describe("ACP turns (fake CLI)", () => {
         vi.useRealTimers();
       }
       // The close reason is only logged.
+      await flushNativeLog("t-pool-idle");
       expect(readFileSync(join(NATIVE_DIR, "t-pool-idle.ndjson"), "utf8")).toContain('"close":"idle"');
       expect(launches()).toBe(1);
 

@@ -67,6 +67,14 @@ describe("one conversation's agents tools", () => {
     expect(botDrivenConversation(undefined)).toBe(false);
   });
 
+  it("lists ask_to_move only in a bot's own chat with its person, for a bot that can move", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name);
+    const moves = { moveAsk: true };
+    expect(await names({ ...CHAT, host: { ...CHAT.host, ...moves } })).toContain("ask_to_move");
+    for (const conversation of [CHAT, { ...CHAT, botDriven: true, host: { ...CHAT.host, ...moves } }, { ...ROOM, host: { ...ROOM.host, ...moves } }]) expect(await names(conversation)).not.toContain("ask_to_move");
+  });
+
   it("lists a direct chat select_computer and the wait tools and a room none, and both the skill tools while authoring is on", async () => {
     const names = async (conversation: AgentsConversation) =>
       (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name);
@@ -100,6 +108,15 @@ describe("one conversation's agents tools", () => {
     expect(await names({ ...ROOM, host: on })).toEqual(all);
     expect(await names({ ...ROOM, bot: { ...CHAT.bot, memoryEnabled: false }, host: on })).toEqual(all);
     expect(await names({ ...ROOM, host: HOST })).toEqual([]);
+    expect(await names(CHAT)).toEqual([]);
+  });
+
+  it("lists call_phone in a direct chat while the owner has a phone bots may ring, never in a room", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool === "call_phone");
+    const on = { ...HOST, callPhone: true };
+    expect(await names({ ...CHAT, host: on })).toEqual(["call_phone"]);
+    expect(await names({ ...ROOM, host: on })).toEqual([]);
     expect(await names(CHAT)).toEqual([]);
   });
 

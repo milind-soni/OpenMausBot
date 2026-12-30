@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { engineInstallRoots } from "../engine-roots.ts";
@@ -46,6 +48,19 @@ describe("explicit read-only grants", () => {
 });
 
 linuxBox("the box plan", () => {
+  it("shows the paths among a configured server's arguments that do not travel on its command line, and skips what is no path", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-plan-args-")), dataDir = join(root, "data"), program = join(dataDir, "workspaces", "bot-a", "tools", "server.py");
+    try {
+      mkdirSync(dirname(program), { recursive: true });
+      writeFileSync(program, "");
+      const configuredArgs = ["-c", `/${"x".repeat(4_000)}`, program, join(dataDir, "config.json")];
+      const plan = planBox({ ...setup(), dataDir, home: join(root, "home") }, { command: "node", args: ["/app/mcp-start.js"], env: {}, configured: true, configuredArgs });
+      expect(visibleInBox(plan, program)).toBe("ro");
+      expect(visibleInBox(plan, join(dataDir, "config.json"))).toBe("none");
+      expect(bwrapArgs(plan).every((arg) => arg.length < 1_000)).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("does not restore a configured engine home from a private box path", () => {
     const profile = "/tmp/hermes-existing";
     const plan = planBox(setup(), { command: "/usr/local/bin/hermes", args: ["acp"], cwd,

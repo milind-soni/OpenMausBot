@@ -14,6 +14,7 @@ import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { pairFile } from "../electron/place-move.mjs";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import type { OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = CloudSendFixture["local"];
@@ -42,6 +43,7 @@ async function turn(side: Side, bot: Bot, text: string) {
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routinesOf = async (side: Side, botId: string) => ((await side("GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
 const hooksOf = async (side: Side, botId: string) => ((await side("GET", "/api/webhooks")).body.webhooks as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
@@ -175,7 +177,7 @@ afterAll(async () => { main?.close(); await fx?.close(); });
 afterEach((context) => { down.clear(); if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
 
 it("My Cloud, the servers and this computer each say they take part in a move of one bot, as nobody else can sign in to them", async () => {
-  for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(1);
+  for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(base === fx.desktopBase ? 2 : 1);
 }, hostTimeout(30_000));
 
 it("server to server: the bot goes with what it did there, nothing of the person's goes, this computer keeps none of it and its line names where it lives; live in one place at every step", async () => {

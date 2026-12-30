@@ -8,7 +8,8 @@ import { intlLocale, t } from "@/lib/i18n";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
-import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
+import { safeHttpUrl } from "@/lib/app-links";
+import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInOffered, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
 import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
 import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
@@ -23,6 +24,7 @@ import { openKeySettings } from "./keys/key-focus";
 import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 import { PaidPlanNotice } from "./PaidPlanNotice";
+import { SwitchCopilotAccount } from "./CopilotAccount";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
 
 function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
@@ -384,8 +386,10 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
   });
 
   const openLink = async (link: string) => {
-    if (window.ogb?.openExternal) await window.ogb.openExternal(link);
-    else window.open(link, "_blank", "noopener,noreferrer");
+    const safe = safeHttpUrl(link);
+    if (!safe) return;
+    if (window.ogb?.openExternal) await window.ogb.openExternal(safe);
+    else window.open(safe, "_blank", "noopener,noreferrer");
   };
 
   const signedIn = async () => {
@@ -703,7 +707,7 @@ export function EngineSetup({
   const cloudCantInstall = cloudHome && !signInOnly && needsCli(instance) && !install?.server && !install?.managed;
   /** A Cloud's "not installed" reason only says to install it in a terminal or use Set CLI; the card says what to do instead. */
   const cloudReasonHidden = cloudCantInstall || (cloudHome && !signInOnly && Boolean(install?.server) && instance.snapshot.notEngineCli !== true);
-  const deviceSignIn = signInOnly && instance.authentication?.method === "device-code";
+  const deviceSignIn = signInOnly && deviceSignInOffered(instance);
   const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
   const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);
@@ -755,7 +759,7 @@ export function EngineSetup({
         <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
         {instance.snapshot.ollama
           ? <div className="mt-1 flex flex-col items-start gap-2"><OllamaStatusLine status={instance.snapshot.ollama} /><CheckEnginesAgain /></div>
-          : instance.snapshot.paidPlanRequired ? <PaidPlanNotice method={instance.snapshot.paidPlanRequired} />
+          : instance.snapshot.paidPlanRequired ? <><PaidPlanNotice provider={provider} method={instance.snapshot.paidPlanRequired} /><SwitchCopilotAccount instance={instance} /></>
           : <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
               {instance.snapshot.authenticationUnavailableReason ?? localizedEngineReason(instance.snapshot) ?? t("engineSetup.noReason")}
             </p>}

@@ -13,4 +13,5 @@ export declare function foldKey(path: string): string;
 export declare function clashPath(path: string, at: number, taken: (path: string) => boolean, label?: string): string;
 export declare function safeFolderName(name: string, taken: ReadonlySet<string>): string;
 export declare function cloudReserveBytes(totalBytes: number): number;
+export declare function listHash(files: ReadonlyArray<{ path: string; sha256: string }>): string;
 export declare function neverFromCloud(path: string): boolean;

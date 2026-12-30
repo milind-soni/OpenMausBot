@@ -1,10 +1,15 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { RESULTS_JUST_ME } from "../../shared/routines.ts";
+import { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import { CLOUD_NOBODY_KEY, CLOUD_OUTSIDE_KEY } from "../cloud-sharing.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Routine } from "../routines.ts";
+import { closedKey } from "../thread-starters.ts";
 import { createTeamRoutines, type TeamRoutinesDeps } from "./team-routines.ts";
 
 const BOB = "bob@acme.test", bob = personKey({ id: "", email: BOB });
@@ -21,19 +26,23 @@ function fixture(team = true) {
   const writers = new Map<string, string>();
   const opened: Array<[string, string, string]> = [];
   const listed: Routine[] = [];
+  const file = { unreadable: false };
+  const webhooks = new Map<string, { maker: string | null; botId: string; groupId?: string }>();
   const deps: TeamRoutinesDeps = {
     team,
     privateTo: (threadId) => starters.get(threadId) ?? null,
     task: (_botId, threadId) => tasks.find((task) => task.threadId === threadId),
     ownBot: (botId) => (botId === "bobs-mausbot" ? bob : null),
-    routines: () => ({ listRoutines: () => listed }) as never,
-    authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {} },
+    routines: () => ({ listRoutines: () => listed, schedulerState: () => ({ unreadable: file.unreadable }) }) as never,
+    authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {}, persist: () => {} },
     withWriter: (_writer, work) => work(),
     tasks: () => tasks,
     openChat: (botId, title, person) => { opened.push([botId, title, person]); starters.set("new-chat", person); return "new-chat"; },
     threadRefusal: () => "On this Cloud you can only change conversations you started.",
+    roomBots: (groupId) => (groupId === "launch" ? ["scout", "ledger"] : undefined),
+    webhook: (id) => webhooks.get(id),
   };
-  return { host: createTeamRoutines(deps), writers, opened, tasks, listed };
+  return { host: createTeamRoutines(deps), starters, writers, opened, tasks, listed, webhooks, file };
 }
 const routine = (fields: Partial<Routine>) => ({ id: "r1", name: "Standup", botId: "scout", ...fields }) as Routine;
 
@@ -57,6 +66,21 @@ describe("createTeamRoutines", () => {
     expect(host.forTemplates().map((one) => one.id)).toEqual(["shared"]);
   });
 
+  it("says whose a routine or a webhook is, with every bot of the group chat it is for", () => {
+    const { host, listed, writers, webhooks } = fixture();
+    listed.push(routine({ id: "daily", resultsThreadId: "main" }), routine({ id: "goal", target: "room-goal", groupId: "launch" }));
+    writers.set("daily", bob).set("goal", bob);
+    webhooks.set("orders", { maker: bob, botId: "scout" }).set("news", { maker: bob, botId: "scout", groupId: "launch" })
+      .set("gone-room", { maker: bob, botId: "scout", groupId: "deleted" }).set("older", { maker: null, botId: "scout" });
+    expect(host.work("daily")).toEqual({ author: bob, botIds: ["scout"] });
+    expect(host.work("goal")).toEqual({ author: bob, botIds: ["scout", "ledger"] });
+    expect(host.work("orders")).toEqual({ author: bob, botIds: ["scout"] });
+    expect(new Set(host.work("news")!.botIds)).toEqual(new Set(["scout", "ledger"]));
+    expect(host.work("gone-room")).toEqual({ author: bob, botIds: ["scout"] });
+    expect(host.work("older")).toEqual({ author: null, botIds: ["scout"] });
+    expect(host.work("neither")).toBeUndefined();
+  });
+
   it("moves results that sit outside where the routine lives, a shared one's old private results chat included", () => {
     const { host } = fixture();
     expect(host.reportsElsewhere(routine({ resultsThreadId: "bob-old-results" })), "a shared routine, its writer's old chat").toBe(true);
@@ -64,6 +88,15 @@ describe("createTeamRoutines", () => {
     expect(host.reportsElsewhere(routine({ sourceThreadId: "bob-chat", resultsThreadId: "main" })), "a private one into the shared chat").toBe(true);
     expect(host.reportsElsewhere(routine({ resultsThreadId: "bob-chat" }))).toBe(false);
     expect(fixture(false).host.reportsElsewhere(routine({ resultsThreadId: "bob-old-results" }))).toBe(false);
+  });
+
+  it("knows a routine whose home is closed to everyone, and gives one that only reported into a closed chat another", () => {
+    const { host, starters, listed } = fixture();
+    for (const threadId of ["bob-chat", "bob-old-results"]) starters.set(threadId, closedKey(threadId));
+    listed.push(routine({ id: "asked-there", sourceThreadId: "bob-chat" }), routine({ id: "reports-there", resultsThreadId: "bob-old-results" }), routine({ id: "shared" }));
+    expect(["asked-there", "reports-there", "shared", "gone"].map(host.homeClosed)).toEqual([true, false, false, false]);
+    expect(["asked-there", "reports-there", "shared", "gone"].map(host.usesClosed)).toEqual([true, true, false, false]);
+    expect(host.reportsElsewhere(listed[1]!)).toBe(true);
   });
 
   it("lets a member point results at any chat they read, refuses another person's MausBot, and keeps the Cloud's rule off a team", () => {
@@ -107,10 +140,36 @@ describe("createTeamRoutines", () => {
     expect(fixture(false).host.justMe(session(BOB), unsaid)).toBe(unsaid);
   });
 
+  it("tells a leave that the routines can't be read, never that there are none", () => {
+    const { host, listed, file } = fixture();
+    listed.push(routine({ id: "r1" }));
+    expect(host.leaving.routines().map((one) => one.id)).toEqual(["r1"]);
+    file.unreadable = true;
+    expect(() => host.leaving.routines()).toThrow(/could not be read/);
+  });
+
   it("never falls back to the shared place when no private chat can be opened", () => {
     const starters = new Map<string, string>();
     const host = createTeamRoutines({ team: true, privateTo: (threadId) => starters.get(threadId) ?? null, task: () => undefined, routines: () => null, authors: null,
       withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
     expect(host.justMe(session(BOB), { botId: "scout", name: "Kumquat" })).toMatchObject({ resultsThreadId: RESULTS_JUST_ME });
   });
+});
+
+it("keeps a shared routine handed over while that can't be saved, and saves it when the leave is asked again", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-handover-")), file = join(dir, "authors.json"), authors = createCloudRoutineAuthors(file);
+  const host = createTeamRoutines({ team: true, privateTo: () => null, task: () => undefined, routines: () => ({ listRoutines: () => [routine({})], schedulerState: () => ({ unreadable: false }) }) as never, authors,
+    withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
+  const leaving = () => host.leaving.routines().filter((one) => one.writer === bob).map((one) => one.id);
+  authors.wrote("r1", bob);
+  const saved = readFileSync(file);
+  rmSync(file);
+  mkdirSync(file);
+  expect(() => host.leaving.handRoutine("r1", bob)).toThrow();
+  expect([authors.writer("r1"), leaving()]).toEqual([CLOUD_NOBODY_KEY, ["r1"]]);
+  rmSync(file, { recursive: true });
+  writeFileSync(file, saved);
+  host.leaving.handRoutine("r1", bob);
+  expect([leaving(), createCloudRoutineAuthors(file).writer("r1")]).toEqual([[], CLOUD_NOBODY_KEY]);
+  rmSync(dir, { recursive: true, force: true });
 });

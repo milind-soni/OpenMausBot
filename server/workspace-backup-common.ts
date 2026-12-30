@@ -32,7 +32,7 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "team-slack-messages.json", "team-direct",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
   "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups",
-  "decider-log",
+  "decider-log", "phone-notifications.json",
   "cloud-owner.json", "cloud-limits.json",
   "sync",
   "claude-user-skills",
@@ -215,7 +215,7 @@ export function passwordKey(password: string, salt: Buffer): Promise<Buffer> {
   }));
 }
 
-export function copyRegular(source: string, destination: string, sync = true, scratch?: Buffer): { size: number; mode: number; sha256: string } {
+export function copyRegular(source: string, destination: string, scratch?: Buffer): { size: number; mode: number; sha256: string } {
   const input = openSync(source, OPEN_READ_FLAGS);
   let output: number | undefined;
   try {
@@ -241,11 +241,19 @@ export function copyRegular(source: string, destination: string, sync = true, sc
       current.ino !== before.ino || current.dev !== before.dev || current.isSymbolicLink()) {
       throw new Error("A workspace file changed during backup. Stop its writer and retry.");
     }
-    if (sync) fsyncSync(output);
     return { size, mode, sha256: hash.digest("hex") };
   } finally {
     closeSync(input);
     if (output !== undefined) closeSync(output);
+  }
+}
+
+/** Forces each file to disk, for many files written just before. On APFS (macOS 26) forcing a file right after creating it
+ * takes about 4 ms every time; of files created together only the first one does. */
+export function syncFiles(paths: readonly string[]): void {
+  for (const path of paths) {
+    const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
+    try { fsyncSync(fd); } finally { closeSync(fd); }
   }
 }
 

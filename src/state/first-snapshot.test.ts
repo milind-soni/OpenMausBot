@@ -516,3 +516,52 @@ describe("a store opened with a started snapshot", () => {
     });
   });
 });
+
+describe("returning to a warm desktop workspace", () => {
+  const key = "a".repeat(64), digest = "b".repeat(64), validator = "c".repeat(64);
+  const confirmed = () => new Response(null, { status: 204, headers: {
+    "x-omb-warm": key, "x-omb-digest": digest, "x-omb-cursor": "run:9",
+  } });
+  afterEach(() => { delete window.ogb; dropFirstSnapshot(); });
+  it("keeps the first answer and resumes the same bots from the newly confirmed cursor", async () => {
+    let tail: string | undefined;
+    const warm = vi.fn(async (op: string, proof?: string, value?: string) => {
+      if (op === "validator") return tail ? validator : null;
+      if (op === "save") tail = value;
+      if (op === "read" && proof === key && value === digest) return tail ?? null;
+      return null;
+    });
+    Object.assign(window, { ogb: { workspaces: { warm } } });
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ cursor: "run:1", bots: [bot("é")], groups: [] }),
+      { headers: { "x-omb-warm": key } })).mockResolvedValueOnce(confirmed());
+    vi.stubGlobal("fetch", fetch);
+    startFirstSnapshot();
+    const read = () => readChatSnapshot(() => ({ selectedId: "" }), undefined, vi.fn() as never);
+    expect((await read()).bots[0]!.id).toBe("é");
+    expect(tail).not.toContain("run:1");
+    startFirstSnapshot();
+    const opened = vi.fn();
+    openWithFirstSnapshot(() => true, async () => { expect((await read()).bots[0]!.id).toBe("é"); return true; }, opened);
+    await settle();
+    expect(opened).toHaveBeenCalledExactlyOnceWith("run:9");
+    expect(fetch.mock.calls[1]![1].headers["x-omb-warm"]).toBe(validator);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries once without a validator on eviction and never reads after a refusal", async () => {
+    const warm = vi.fn(async (action: string) => action === "validator" ? validator : null);
+    Object.assign(window, { ogb: { workspaces: { warm } } });
+    const fetch = vi.fn().mockResolvedValueOnce(confirmed())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ cursor: "run:10", bots: [], groups: [] })))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    vi.stubGlobal("fetch", fetch);
+    startFirstSnapshot();
+    expect((await readChatSnapshot(() => ({ selectedId: "" }), undefined, vi.fn() as never)).bots).toEqual([]);
+    expect(fetch.mock.calls[1]![1].headers["x-omb-warm"]).toBeUndefined();
+    warm.mockClear();
+    startFirstSnapshot();
+    await settle();
+    expect(warm.mock.calls).toEqual([["validator"], ["drop"]]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});

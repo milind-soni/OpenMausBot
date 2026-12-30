@@ -20,6 +20,8 @@ import { useCloudGuest } from "@/lib/cloud-guest";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
 import { mcpRequestActionLabel } from "@/lib/mcp-request-label";
+import { moveAskTitle } from "@/lib/move-ask";
+import { MoveAskRow } from "./MoveAsk";
 import { TriggerCard } from "./TriggerCard";
 import { CardHint } from "./CardHint";
 
@@ -367,6 +369,9 @@ const TEXT_TAG =
 const TEXT_ACTION =
   "inline-flex h-6 items-center rounded-full px-2 hover:bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 
+/** A command without the reason its agent gave, which the opened row still has. */
+const withoutReason = (detail: string): string => detail.split("\nReason: ")[0]!;
+
 function firstLineOf(text: string): string {
   const line = text.split("\n", 1)[0] ?? "";
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
@@ -429,7 +434,7 @@ function CompactApprovalRow({
               onClick={toggle}
               className={cn(APPROVAL_CODE_CHIP, "text-left hover:bg-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus")}
             >
-              <span className="truncate">{detail}</span>
+              <span className="truncate">{withoutReason(detail)}</span>
             </button>
           </span>
         )}
@@ -514,6 +519,8 @@ export function ApprovalCard({
         })
     : undefined;
 
+  if (card.moveAsk && card.moveAsk.state !== "asking") return <MoveAskRow message={message} name={bot?.name ?? t("approval.someone")} threadId={threadId} />;
+  if (card.moveAsk) return <CompactApprovalRow header={moveAskTitle(bot?.name ?? t("approval.someone"), card.moveAsk.place)} detail="" showDetailInline={false} allowed={false} byVoice={null} waiting answeredBelow />;
   const turnOn = computerAskWords(card, bot?.name ?? t("approval.someone"));
   if (turnOn) {
     const state = card.computerAsk?.state;

@@ -16,6 +16,7 @@ import { afterPaint } from "@/lib/after-paint";
 import { keepsReadingPlace } from "@/lib/drafts";
 import { useFocusMessage } from "@/lib/focus-message";
 import { settleNearScreen } from "@/lib/on-screen";
+import { onRowGrown } from "@/lib/row-growth";
 import {
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_SIZE,
@@ -62,6 +63,9 @@ const WIDGETS_WITH_OWN_ARROW_KEYS = '[role="menu"], [role="menubar"], [role="lis
 
 const gapBelow = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
 const atEndOf = (el: HTMLElement | null) => !el || gapBelow(el) < BOTTOM_FOLLOW_THRESHOLD;
+/** Where the reader was before the commit just made. One that leaves the content shorter than that has had the browser
+ * pull scrollTop back to the new end, and `lastTop`, the last scroll seen, is where they were. */
+const topBefore = (el: HTMLElement, lastTop: number) => gapBelow(el) <= 1 && lastTop > el.scrollTop ? lastTop : el.scrollTop;
 
 interface TranscriptVisit {
   key: string;
@@ -106,6 +110,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   transcriptShown = true,
   hasMore = false,
   rests,
+  tailAnchor,
 }: {
   ownerId: string;
   threadId: string;
@@ -115,6 +120,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   hasMore?: boolean;
   /** A card work rests on until the person answers it; the newest one stays drawn when the window has left it behind. */
   rests?: (row: T) => boolean;
+  /** A row that draws independently, even when the steps after it are hidden or folded together. */
+  tailAnchor?: (row: T) => boolean;
 }) {
   const focusMessage = useStoreSelector((state) => state.focusMessage);
   const olderPending = useStoreSelector((state) => Boolean(state.loadingOlder[threadId]));
@@ -131,6 +138,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
    * much as the first one still drawn moved, so a step drawn a few frames later keeps where the reader has scrolled since.
    */
   const anchor = useRef<{ key: string; rows: { rowId: string; contentTop: number }[]; height: number; from: TranscriptWindowBounds | null } | null>(null);
+  const extraAnchorId = useRef<string | undefined>(undefined);
   const restingCardId = useRef<string | undefined>(undefined);
   /** `from`: the window a step drawn in a transition leaves; commits that still draw it are not the step's. */
   const holdRow = (from: TranscriptWindowBounds | null = null) => {
@@ -163,6 +171,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const el = scrollRef.current, list = transcriptRef.current;
     if (!el || !list) return next;
     const shown = rowsInView(el, list, restingCardId.current)
+      .filter((row) => row.rowId !== extraAnchorId.current)
       .map((row) => messages.findIndex((message) => message.id === row.rowId))
       .filter((index) => index >= 0);
     if (shown.length === 0) return next;
@@ -209,13 +218,25 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     endIndex,
   } = useMemo(() => {
     const range = resolveTranscriptWindow(messages, transcriptWindow.start, TRANSCRIPT_WINDOW_SIZE, transcriptWindow.end);
-    return { ...range, visible: withRestingCard(messages, range.visible, range.startIndex, rests) };
-  }, [messages, transcriptWindow.start, transcriptWindow.end, rests]);
+    // Keep the last independent row alongside a tail made entirely of hidden or folded steps.
+    // Leave the paging bounds intact so even a very long run can be inspected one window at a time.
+    let prefix = range.startIndex;
+    if (tailAnchor && prefix > 0) {
+      for (let i = range.endIndex - 1; i >= 0; i--) {
+        if (!tailAnchor(messages[i]!)) continue;
+        prefix = Math.min(prefix, i);
+        break;
+      }
+    }
+    const visible = prefix < range.startIndex ? [messages[prefix]!, ...range.visible] : range.visible;
+    return { ...range, visible: withRestingCard(messages, visible, prefix, rests) };
+  }, [messages, transcriptWindow.start, transcriptWindow.end, rests, tailAnchor]);
   // A switch that opens at the end draws the newest rows first; the rows above them follow after that frame is painted.
   const [firstFrame, setFirstFrame] = useState<{ key: string; from: string } | null>(null);
   if (switched) {
     const jumping = Boolean(focusMessage && !focusMessage.consumed && focusMessage.threadId === threadId);
-    const from = current.restore || jumping ? undefined : firstFrameRow(resolveTranscriptWindow(messages, next.start, TRANSCRIPT_WINDOW_SIZE, next.end).visible);
+    const opening = resolveTranscriptWindow(messages, next.start, TRANSCRIPT_WINDOW_SIZE, next.end).visible;
+    const from = current.restore || jumping || (tailAnchor && !opening.some(tailAnchor)) ? undefined : firstFrameRow(opening);
     if (firstFrame?.key !== transcriptKey || firstFrame.from !== from) setFirstFrame(from ? { key: transcriptKey, from } : null);
   }
   const drawFrom = firstFrame?.key === transcriptKey ? firstFrame.from : undefined;
@@ -244,6 +265,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const windowRef = useRef(transcriptWindow);
   windowRef.current = transcriptWindow;
   restingCardId.current = windowedMessages[0] && windowedMessages[0] !== messages[startIndex] ? windowedMessages[0].id : undefined;
+  extraAnchorId.current = restingCardId.current && windowedMessages[1] !== messages[startIndex] ? windowedMessages[1]?.id : undefined;
   const drawnBounds: TranscriptWindowBounds = { start: startIndex, end: laterCount > 0 ? endIndex : null };
   const laterRef = useRef(laterCount);
   laterRef.current = laterCount;
@@ -305,6 +327,27 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (el && !followBottomGrowth(el, keepEnd, followRef.current && smoothFollow())) noteLeftEnd();
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
+
+  /** Moves the view by as much as a row wholly above it grew, so what is being read stays put (scroll anchoring is off
+   * here). A following transcript is left to the growth handling above: moving it would end a glide on its way. */
+  const holdBelow = useCallback((row: Element, by: number) => {
+    const el = scrollRef.current;
+    if (!el || followRef.current) return;
+    const box = row.getBoundingClientRect(), contentTop = box.top + el.scrollTop - el.getBoundingClientRect().top;
+    const before = topBefore(el, lastTop.current);
+    if (contentTop + box.height - by > before + 1) return;
+    el.scrollTop = lastTop.current = before + by;
+    // A step on its way moves the view by all its rows moved since it began: this much is already done.
+    if (filling.current) filling.current.height += by;
+    const held = anchor.current;
+    if (!held) return;
+    held.height += by;
+    for (const shown of held.rows) if (shown.contentTop > contentTop) shown.contentTop += by;
+  }, []);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    return el && transcriptShown ? onRowGrown(el, holdBelow) : undefined;
+  }, [transcriptShown, transcriptKey, holdBelow]);
 
   // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
   // from the Cite card while reading an older message.
@@ -382,10 +425,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
         break;
       }
     }
-    // Rows let go above the reader can leave the content shorter than where they were, and the browser has already
-    // pulled scrollTop back to the new end; the last scroll seen is where they were.
-    const clamped = el.scrollTop >= el.scrollHeight - el.clientHeight - 1 && lastTop.current > el.scrollTop;
-    el.scrollTop = (clamped ? lastTop.current : el.scrollTop) + (moved ?? el.scrollHeight - held.height);
+    el.scrollTop = topBefore(el, lastTop.current) + (moved ?? el.scrollHeight - held.height);
     lastTop.current = el.scrollTop;
   });
 

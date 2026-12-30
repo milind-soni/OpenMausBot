@@ -8,6 +8,12 @@ export function teamToolsFailed(server: unknown): boolean {
   return record?.name === "agents" && record.status === "failed";
 }
 
+/** Which of `custom` are among the servers an engine could not start, for `turn.completed`. */
+export function customAmong(failed: Iterable<string>, custom: Readonly<Record<string, unknown>> | undefined): { mcpFailed?: string[] } {
+  const names = [...new Set(failed)].filter((name) => custom && Object.hasOwn(custom, name));
+  return names.length ? { mcpFailed: names } : {};
+}
+
 /** The servers of `custom` that Claude Code's `system/init` `mcp_servers` lists as failed, for `session.started`. */
 export function failedCustomMcp(servers: unknown, custom: Readonly<Record<string, unknown>> | undefined): { mcpFailed?: string[] } {
   if (!Array.isArray(servers) || !custom) return {};

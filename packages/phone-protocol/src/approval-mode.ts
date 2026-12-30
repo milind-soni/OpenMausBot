@@ -13,7 +13,8 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
 /** Only providers with an implemented permission mapping may expose a level.
  * `edits` (auto-accept edits) exists where the engine has such a mode:
  * Claude and Grok (SuperGrok) `acceptEdits`, Antigravity `auto_edit`, Qwen `auto-edit`,
- * Gemini `auto_edit`, and Hermes `accept_edits`. Codex's Ask already runs
+ * Gemini `auto_edit`, Hermes `accept_edits`, and GitHub Copilot a session rule
+ * that approves file edits. Codex's Ask already runs
  * `workspace-write`, so an edits level would change nothing there. Full
  * access, the default level, runs on every engine: in the engine's own most
  * permissive mode, or, where it has none, with the harness answering the
@@ -21,7 +22,7 @@ export const levelWithin = (level: ApprovalMode, limit: ApprovalMode): boolean =
  * as Kimi, Pi's computer confirms). */
 export function supportsApprovalMode(driverKind: string | undefined, mode: ApprovalMode): boolean {
   if (mode === "custom") return driverKind === "codex";
-  if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent"].includes(driverKind ?? "");
+  if (mode === "edits") return ["claudeAgent", "grokAgent", "antigravityAgent", "qwenAgent", "geminiAgent", "hermesAgent", "copilotAgent"].includes(driverKind ?? "");
   return true;
 }
 
@@ -43,7 +44,8 @@ export function hasNativeAutoReview(driverKind: string | undefined): boolean {
   // safe actions and blocks risky ones — a reviewer, not a rubber stamp.
   // dsh's session model reviews requests to leave workspace-write and sends denials to the user.
   // Antigravity's `auto` session mode reviews actions natively; older runtimes fail closed to `default`.
-  return ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent"].includes(driverKind ?? "");
+  // GitHub Copilot's `assisted` mode asks one of its own models about each action, and the person when that says no.
+  return ["codex", "claudeAgent", "antigravityAgent", "grokAgent", "grokBuild", "qwenAgent", "deepseekAgent", "copilotAgent"].includes(driverKind ?? "");
 }
 
 const APPROVAL_RANK: Record<ApprovalMode, number> = { ask: 0, edits: 1, auto: 2, full: 3, custom: 4 };

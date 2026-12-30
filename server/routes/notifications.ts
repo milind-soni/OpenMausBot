@@ -10,18 +10,30 @@ export type NotificationListing = ((entry: NotificationLogEntry) => boolean) & {
 
 /** Opening a conversation reads the notifications its opener's list shows, so every open app of theirs drops them too:
  * on a Team Cloud only the opener's. */
-export function readThreadNotifications(threadId: string, broadcast: (payload: Record<string, unknown>, options?: { person?: string }) => void,
-  listed: NotificationListing): void {
-  const { reader } = listed;
-  const ids = recentNotificationLog(undefined, reader).filter((entry) => entry.threadId === threadId && !entry.read && listed(entry)).map((entry) => entry.id);
-  if (!ids.length) return;
-  const payload = { kind: "notifications.read", threadId, ids };
-  if (reader === undefined) {
-    markNotificationLogRead(ids);
-    broadcast(payload);
-  } else {
-    markNotificationLogRead(ids, reader);
-    broadcast(payload, { person: reader });
+export function readThreadNotifications(threadId: string, broadcast: ReadBroadcast, listed: NotificationListing): void {
+  readThreadsNotifications([threadId], broadcast, listed);
+}
+
+type ReadBroadcast = (payload: Record<string, unknown>, options?: { person?: string }) => void;
+
+/** The same for several conversations read together: one look at the feed, one write, and a frame for each conversation
+ * that had any. */
+export function readThreadsNotifications(threadIds: readonly string[], broadcast: ReadBroadcast, listed: NotificationListing): void {
+  const { reader } = listed, reading = new Set(threadIds), unread = new Map<string, string[]>();
+  for (const entry of recentNotificationLog(undefined, reader)) {
+    if (entry.read || !reading.has(entry.threadId) || !listed(entry)) continue;
+    const ids = unread.get(entry.threadId);
+    if (ids) ids.push(entry.id);
+    else unread.set(entry.threadId, [entry.id]);
+  }
+  if (!unread.size) return;
+  const all = [...unread.values()].flat();
+  if (reader === undefined) markNotificationLogRead(all);
+  else markNotificationLogRead(all, reader);
+  for (const [threadId, ids] of unread) {
+    const payload = { kind: "notifications.read", threadId, ids };
+    if (reader === undefined) broadcast(payload);
+    else broadcast(payload, { person: reader });
   }
 }
 
@@ -56,7 +68,19 @@ export function createNotificationRoutes(deps: {
   const clear = (ids: string[], reader: string | undefined) => (reader === undefined ? deps.clear(ids) : deps.clear(ids, reader));
   return async ({ res, url, path, method, auth, json }) => {
     if (method === "GET" && path === "/api/notifications") {
-      return json(res, 200, { notifications: visible(listed(auth)) });
+      const notifications = visible(listed(auth));
+      const id = url.searchParams.get("preview");
+      if (id !== null) {
+        res.setHeader("cache-control", "private, no-store");
+        const entry = notifications.find(item => item.id === id);
+        const now = Date.now();
+        if (!entry || entry.kind !== "done" || entry.read || !entry.body.trim() || entry.at > now || now - entry.at > 5 * 60_000) {
+          return json(res, 404, userError("serverError.notification.missing"));
+        }
+        const { threadId, botId } = entry;
+        return json(res, 200, { id, threadId, botId, preview: [...entry.body.trim()].slice(0, 180).join("") });
+      }
+      return json(res, 200, { notifications });
     }
     if (method !== "POST") return PASS;
     const listing = listed(auth);

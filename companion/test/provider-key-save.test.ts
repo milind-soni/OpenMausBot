@@ -125,7 +125,7 @@ describe("a provider key on the plain LAN listener", () => {
       return { status: 200, body: { mistral: { configured: true } } };
     }, "lan");
     for (const [method, path] of [["POST", "/api/github/sign-in/token"], ["POST", "/api/webhooks"],
-      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
+      ["POST", "/api/webhooks/demo/rotate"], ["POST", "/api/trigger-recipes"], ["POST", "/api/remote-teammates"], ["POST", "/api/bots/demo/bot-api"], ["POST", "/api/bots/demo/bot-api/new-key"], ["PUT", "/api/config"], ["PUT", "/api/config?secretStorage=external"], ["POST", "/api/keys/test"],
       ["POST", "/api/instances/openai-compat"], ["POST", "/api/instances/claude-endpoint"], ["POST", "/api/instances/codex-endpoint"],
       ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"], ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"]]) {
       const reply = await send(method, path, key);
@@ -163,13 +163,54 @@ describe("a provider key on the plain LAN listener", () => {
   });
 });
 
-describe("a Vault secret or password on the plain LAN listener", () => {
+describe("settings on the plain LAN listener", () => {
+  const settings = [{ features: { threadTabs: true } }, { privacy: { usageData: false } }, { everyBotRules: "Be brief" }, { hindsight: { enabled: false } }, { tts: { voice: "Kore" } }];
+
+  for (const [name, save] of [["the desktop's companion", async () => ({ status: 500, body: { error: "no key here" } })], ["the standalone companion", undefined]] as const) {
+    it(`are saved through ${name}: a computer nobody signed in to has no encrypted connection`, async () => {
+      const { harness, send, closeE2E } = await companion(save, "lan");
+      for (const patch of settings) expect(await send("PUT", "/api/config", JSON.stringify(patch)), JSON.stringify(patch)).toEqual({ status: 200, body: { from: "harness" } });
+      expect(harness.map((call) => JSON.parse(call.body))).toEqual(settings);
+      closeE2E();
+    });
+  }
+
+  it("are refused with a key among them, with anything a phone may not set, and unread", async () => {
+    const saved: unknown[] = [];
+    const { harness, send, closeE2E } = await companion(async (patch) => { saved.push(patch); return { status: 200, body: {} }; }, "lan");
+    const refused = [
+      { opencodeGo: { providerKeys: { A_API_KEY: "k1" } } }, { features: { threadTabs: true }, mistral: { key: "k1" } },
+      { hindsight: { enabled: true, key: "k1" } }, { hindsight: { key: "k1" } }, { tts: { voice: "Kore", key: "k1" } },
+      { decider: { enabled: true, customKey: "k1" } }, { signIn: { secret: "k1" } }, {}, [],
+    ];
+    for (const body of refused) {
+      const reply = await send("PUT", "/api/config", JSON.stringify(body));
+      expect(reply.status, JSON.stringify(body)).toBe(403);
+      expect(JSON.stringify(reply.body)).not.toContain("k1");
+    }
+    expect((await send("PUT", "/api/config", "{")).status).toBe(400);
+    expect((await send("PUT", "/api/config", JSON.stringify(settings[0]), "not-paired")).status).toBe(401);
+    expect(saved).toEqual([]);
+    expect(harness).toEqual([]);
+    closeE2E();
+  });
+});
+
+describe("a Vault secret, password or connection's secret on the plain LAN listener", () => {
   const secret = JSON.stringify({ name: "GitHub token", value: "v1" });
   const writes: Array<[string, string]> = [
     ["POST", "/api/vault/secrets"],
     ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
     ["POST", "/api/logins"],
     ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["POST", "/api/vault/masked/words"],
+    ["POST", "/api/email/accounts"],
+    ["POST", "/api/icloud-calendar"],
+    ["POST", "/api/telegram"],
+    ["PUT", "/api/mcp/google"],
+    ["POST", "/api/mcp/servers"],
+    ["PUT", "/api/mcp/servers/warehouse"],
+    ["POST", "/api/bots/bot_123/secret-cards/msg_2/save"],
   ];
 
   it("is refused outside an encrypted session and never reaches the harness", async () => {
@@ -182,6 +223,7 @@ describe("a Vault secret or password on the plain LAN listener", () => {
     expect(harness).toEqual([]);
     // Reading the list and deleting an item carry no value, so they still work on the plain listener.
     expect((await send("GET", "/api/vault", "")).status).toBe(200);
+    expect((await send("GET", "/api/vault/masked", "")).status).toBe(200);
     expect((await send("DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0", "")).status).toBe(200);
     closeE2E();
   });

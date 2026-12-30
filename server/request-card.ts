@@ -50,7 +50,7 @@ export function liveDenialMessage(
     && !card.accessRequest && !card.skillRequest && !card.skillBatch && !card.questionRequest && !card.routineRequest
     && !card.profileRequest && !card.modelRequest && !card.teamSetupRequest && !card.mcpRequest && !card.waitRequest
     && !card.webhookRequest && !card.appTriggerRequest && !card.appSettingRequest && !card.teamMemoryRequest
-    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch ? message : undefined;
+    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.moveAsk && !card.quotaSwitch ? message : undefined;
 }
 
 export interface RequestAnswers {

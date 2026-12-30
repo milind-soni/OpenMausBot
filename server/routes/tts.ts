@@ -1,9 +1,11 @@
 // The voice routes: whether a voice is ready, the provider's voices (searched, or one pasted by ID or link), adding an
 // ElevenLabs Voice Library voice to My Voices, speaking a line, and hearing speech. Scopes are keyed by path in server/request-auth.ts.
+import { RECORDING_MAX_MS } from "../../shared/ogg-opus.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { AppConfig } from "../config.ts";
 import { readWav } from "../tts/deepseek.ts";
 import { hearing } from "../tts/hearing.ts";
+import { oggOpusFits, oggOpusWav, UnreadableRecording } from "../tts/ogg-opus.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { voiceFailure } from "../tts/errors.ts";
 import * as tts from "../tts/index.ts";
@@ -12,6 +14,9 @@ import { userError, userErrorFields } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export { TRANSCRIBE_MAX_BYTES } from "../tts/hearing.ts";
+
+const RECORDER_LAST_FRAME_SECONDS = 1;
+const COMPRESSED_MAX_SECONDS = RECORDING_MAX_MS / 1000 + RECORDER_LAST_FRAME_SECONDS;
 
 export interface TtsRouteDeps {
   canTranscribeMemo?(auth: RequestAuth): boolean;
@@ -92,7 +97,8 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
       }
       const rawType = req.headers["content-type"];
       const mime = (Array.isArray(rawType) ? rawType[0] : rawType)?.split(";")[0]?.trim().toLowerCase();
-      if (method === "POST" && mime !== "audio/wav") {
+      const compressed = !memo && mime === "audio/ogg";
+      if (method === "POST" && mime !== "audio/wav" && !compressed) {
         req.resume();
         return json(res, 400, { error: "content-type must be audio/wav" });
       }
@@ -135,15 +141,23 @@ export function createTtsRoutes(deps: TtsRouteDeps): RouteHandler {
         const wav = readWav(audio);
         if (!wav || wav.format !== 1 || wav.bitsPerSample !== 16) return json(res, 400, { error: "invalid_pcm_wav" });
       }
+      if (compressed) {
+        const fits = oggOpusFits(audio, COMPRESSED_MAX_SECONDS);
+        if (fits === undefined) return json(res, 400, { error: "invalid_ogg_opus" });
+        if (!fits) return json(res, 413, { error: `audio exceeds ${COMPRESSED_MAX_SECONDS} seconds` });
+      }
       const controller = new AbortController();
       const cancel = () => { if (!res.writableEnded) controller.abort(); };
       res.on("close", cancel);
       try {
-        const text = await provider.transcribe(audio, controller.signal);
+        const text = await provider.transcribe(compressed
+          ? { mime: "audio/ogg", bytes: audio, unpack: () => oggOpusWav(audio, COMPRESSED_MAX_SECONDS, controller.signal) }
+          : { mime: "audio/wav", bytes: audio }, controller.signal);
         if (controller.signal.aborted) return;
         return json(res, 200, { text });
       } catch (e) {
         if (controller.signal.aborted) return;
+        if (e instanceof UnreadableRecording) return json(res, 400, { error: "invalid_ogg_opus" });
         const failure = voiceFailure(e);
         if (failure) return json(res, failure.status, failure.body);
         return json(res, 502, { error: e instanceof Error ? e.message : String(e), ...userErrorFields(e) });

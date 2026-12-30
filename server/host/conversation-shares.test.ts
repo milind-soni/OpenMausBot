@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -63,6 +63,17 @@ describe("conversation shares", () => {
     expect(again.fromChat("teams")).toBe(true);
   });
 
+  it("keeps the oldest share however many there are, also after a restart", () => {
+    const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`t${n}`, { owner: rui, with: marta, at: n }]));
+    writeFileSync(join(dir, CONVERSATION_SHARES_FILE), JSON.stringify(many));
+    const shares = createConversationShares({ dataDir: dir, team: true });
+    shares.share("newest", rui, ana);
+    for (const kept of [shares, createConversationShares({ dataDir: dir, team: true })]) {
+      expect(kept.readers("t0")).toEqual([rui, marta]);
+      expect(kept.readers("newest")).toEqual([rui, ana]);
+    }
+  });
+
   it("is nothing off a team", () => {
     createConversationShares({ dataDir: dir, team: true }).share("t1", rui, marta);
     const off = createConversationShares({ dataDir: dir, team: false });
@@ -88,7 +99,10 @@ describe("conversation shares", () => {
     shares.share("handed", rui, marta);
     shares.share("received", ana, rui);
     shares.share("team", rui, "team");
-    expect(shares.personLeft(rui)).toEqual([{ threadId: "handed", to: marta }, { threadId: "received", to: ana }]);
+    const ending = shares.endingWith(rui);
+    expect(ending).toEqual([{ threadId: "handed", to: marta }, { threadId: "received", to: ana }]);
+    expect(shares.readers("handed"), "listing them ends none").toEqual([rui, marta]);
+    shares.forget(ending.map(({ threadId }) => threadId));
     expect(shares.audienceOf("handed")).toBeNull();
     expect(shares.audienceOf("team")).toBe("team");
   });

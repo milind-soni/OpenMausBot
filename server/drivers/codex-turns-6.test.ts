@@ -424,6 +424,38 @@ describe("CodexDriver turns (fake app-server)", () => {
       delete process.env.FAKE_CODEX_ACK_CRASH;
     }
   }, 20_000);
+  it("redacts credential-shaped text from the stderr shown in a failed turn's error", async () => {
+    const ackGate = join(fx.scratch, "redact-ack-crash-gate");
+    process.env.FAKE_CODEX_ACK_CRASH = ackGate;
+    const token = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const realSpawnCli = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args: Parameters<typeof procs.spawnCli>) => {
+      const child = realSpawnCli(...args);
+      let stdoutSeen = "";
+      child.stdout.on("data", (c: Buffer) => {
+        stdoutSeen += c.toString();
+        if (stdoutSeen.includes(`"result":{"turn":{"id":"turn-1"}}`)) writeFileSync(ackGate, "");
+      });
+      child.stderr.on("data", (c: Buffer) => {
+        if (c.toString().includes("connection reset")) child.stderr.emit("data", Buffer.from(` webhook signing secret whsec_${"A".repeat(32)} api key ${token}`));
+      });
+      return child;
+    });
+    try {
+      await fx.create();
+      await fx.instance.adapter.sendTurn({ threadId: "t-codex-ack-crash-redact", text: "hi" });
+      const done = await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === false);
+      expect(done).toMatchObject({ stopReason: "exit_before_result" });
+      const error = fx.recorder.events.find((e) => e.type === "runtime.error");
+      expect(error?.message).toContain("connection reset");
+      expect(error?.message).not.toContain(token);
+      expect(error?.message).not.toContain(`whsec_${"A".repeat(32)}`);
+    } finally {
+      spawnSpy.mockRestore();
+      delete process.env.FAKE_CODEX_ACK_CRASH;
+    }
+  }, 20_000);
+
   it("does not blame stale stderr when the app-server is killed mid-turn", async () => {
     const stderrGate = join(fx.scratch, "exit-mid-turn-stderr-gate");
     const killGate = join(fx.scratch, "exit-mid-turn-kill-gate");

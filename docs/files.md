@@ -94,6 +94,7 @@ Folders shared from the Files page before lent folders keep working. Once this c
   - Both are on My Cloud's disk, in its daily backups.
   - Sync's own records (`sync/`) are left out of backups: `sync/lent.json` (what each computer lends and how fresh each copy is) and `sync/staged/` (bots' changes waiting for their computer) included.
 - **Changes.** Nothing watches the disk. When a bot's turn ends, `index.ts` tells the sync service (`noteSyncBotTurn`), which wakes the desktop's long poll for that conversation's folder. The desktop also runs a full pass every 5 minutes.
+- **The list of files is sent only when it differs.** Each pass lists the folder on My Cloud afresh. The desktop asks with one hash over the paths and sha256s it recorded (`GET /api/sync/folders/<id>/files?same=<hash>`, `listHash`); a Cloud that holds exactly those files answers `{ "same": true }`, and otherwise with the list. An older Cloud always sends the list. So does one that holds a file the desktop has no record of, such as one a bot added to a shared copy.
 - **Downloads** are served with `content-disposition: attachment`, `nosniff`, and `content-security-policy: sandbox`.
 
 ## The desktop's channels

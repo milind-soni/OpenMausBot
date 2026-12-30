@@ -64,7 +64,7 @@ describe("memory_update in a conversation with its own notes", () => {
   it("keeps a matter's facts in that conversation's notes, out of MEMORY.md", () => {
     const botId = freshBot();
     const result = save(botId, "acme", { action: "append", text: "Acme's NDA runs two years" });
-    expect(result).toMatchObject({ ok: true, scope: "thread" });
+    expect(result).toMatchObject({ ok: true, scope: "thread", revision: readMemoryDoc(botId, threadNotesPath("acme")).hash });
     expect(readThreadNotes(botId, "acme")).toContain("Acme's NDA runs two years");
     expect(memoryText(botId)).not.toContain("Acme");
   });

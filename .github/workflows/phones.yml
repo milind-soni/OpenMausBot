@@ -1,0 +1,27 @@
+name: Phones
+
+# Every desktop change that phones could see says whether the phone app needs a half (scripts/check-phone-half.mjs).
+# It runs on `edited` too, so filling in the Phones section re-runs it without a new push.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phones-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  phones:
+    name: PR says whether phones need this
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its two parents: enough to diff the PR against its base.
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node scripts/check-phone-half.mjs

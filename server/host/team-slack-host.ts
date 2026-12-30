@@ -37,6 +37,8 @@ import { oneLine } from "./text-clip.ts";
  * restart on another engine and a queued line's start each leave the conversation idle for a moment. */
 export const TEAM_SLACK_SETTLE_MS = 8_000;
 const RETRY_MS = [5_000, 15_000, 60_000, 5 * 60_000], RETRY_FOR_MS = 6 * 3_600_000;
+/** While the Admin can't be reached, one report at a time asks whether it can: often in the first quarter of an hour, then seldom. */
+const LINK_RETRY_MS = 2_000, LINK_RETRY_LONGEST_MS = 30_000, LINK_FRESH_MS = 15 * 60_000, LINK_SELDOM_MS = 5 * 60_000;
 
 interface Timer { unref?(): unknown }
 
@@ -160,13 +162,46 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
     });
   };
 
+  /** Reports the link lost, or that the Admin asked to send later, oldest try first. */
+  const held = new Set<string>();
+  let releasing = false, linkTries = 0, linkDownSince = 0, quietUntil = 0;
+
+  function hold(id: string): void {
+    held.delete(id);
+    held.add(id);
+    if (!releasing) releaseLater();
+  }
+  function releaseLater(): void {
+    releasing = true;
+    if (linkTries === 0) linkDownSince = now();
+    const wait = now() - linkDownSince < LINK_FRESH_MS ? Math.min(LINK_RETRY_LONGEST_MS, LINK_RETRY_MS * 2 ** Math.min(linkTries, 4)) : LINK_SELDOM_MS;
+    linkTries += 1;
+    later(() => void release(), Math.max(wait, quietUntil - now()));
+  }
+  /** One after another, up to the first that still does not get through. The tries count on until none is left, so a link
+   * that carries some reports and loses others is asked ever less. */
+  async function release(): Promise<void> {
+    try {
+      for (const id of held) {
+        await flush(id);
+        if (held.has(id)) break;
+      }
+    } finally {
+      releasing = false;
+      if (held.size) releaseLater();
+      else linkTries = 0;
+    }
+  }
+
   async function flush(id: string): Promise<void> {
     if (sending.has(id)) return;
     sending.add(id);
+    held.delete(id);
     try {
       for (;;) {
         const record = messages.get(id);
         if (!record || teamSlackOver(record) || record.told === teamSlackKey(record)) return;
+        if (now() < quietUntil) { hold(id); return; }
         const key = teamSlackKey(record), final = TEAM_SLACK_FINAL.has(record.state);
         const phase = record.state === "completed" && !replies.has(id) ? phaseOf(record) : null;
         const text = replies.get(id) ?? (phase && phase !== "unsettled" ? phase.text : undefined);
@@ -177,6 +212,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
           ...(record.state === "completed" && text ? { text: text.slice(0, TEAM_SLACK_ANSWER_MAX) } : {}),
         };
         const outcome = await report(body);
+        if (typeof outcome === "object") quietUntil = Math.max(quietUntil, now() + outcome.retryAfterMs);
         const current = messages.get(id);
         if (!current) return;
         if (outcome === "over") { replies.delete(id); messages.patch(id, { closed: true }); return; }
@@ -186,8 +222,9 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
         if (outcome === "refused" || (!final && current.state === "running")) { if (final) { replies.delete(id); messages.patch(id, { closed: true }); } return; }
         const tried = retries.get(id) ?? { tries: 0, since: now() };
         if (now() - tried.since > RETRY_FOR_MS) { retries.delete(id); replies.delete(id); messages.patch(id, { closed: true }); return; }
-        retries.set(id, { tries: tried.tries + 1, since: tried.since });
-        later(() => void flush(id), RETRY_MS[Math.min(tried.tries, RETRY_MS.length - 1)]!);
+        retries.set(id, tried);
+        if (outcome === "later") later(() => void flush(id), RETRY_MS[Math.min(tried.tries++, RETRY_MS.length - 1)]!);
+        else hold(id);
         return;
       }
     } finally {
@@ -229,7 +266,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
   const beat = () => {
     for (const record of open()) {
       if (record.state === "running" && record.told === "running") messages.patch(record.id, { told: undefined });
-      void flush(record.id);
+      if (!held.has(record.id)) void flush(record.id);
     }
     later(beat, TEAM_SLACK_RUNNING_EVERY_MS);
   };

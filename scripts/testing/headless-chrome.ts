@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { NO_SEARCH_ICON } from "../../server/browser/chrome/flags.ts";
 
 export const CHROME_PATH = process.env.OMB_CDP_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
@@ -31,7 +32,7 @@ async function within<T>(work: Promise<T>, ms: number, error: () => Error): Prom
 }
 
 export async function openHeadlessChrome(profile: string): Promise<HeadlessPage> {
-  const chrome = spawn(CHROME_PATH, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+  const chrome = spawn(CHROME_PATH, ["--headless=new", NO_SEARCH_ICON, "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" });
   const ended = new Promise<void>((done) => { chrome.once("exit", () => done()); });
   let spawnError: Error | undefined;

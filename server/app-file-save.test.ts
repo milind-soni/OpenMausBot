@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { answeredFiles, savedExtension } from "./app-file-answer.ts";
 import type { StagedFetchOptions, StagedFetchResult } from "./app-file-fetch.ts";
 import { APP_FILE_LIMITS, createAppFileSaver, fileFetchIn, loopbackServiceOrigin, savesAppFiles, shownPath } from "./app-file-save.ts";
+import * as inbox from "./host/handoff-inbox.ts";
 import type { DiskReading } from "./app-file-space.ts";
 import { FILE_LINK_WITHHELD } from "./connector-file-links.ts";
 
@@ -293,5 +294,129 @@ describe("helpers", () => {
     expect(loopbackServiceOrigin("http://127.0.0.1:4100/base")).toBe("http://127.0.0.1:4100");
     expect(loopbackServiceOrigin("https://apps.openmausbot.example")).toBeNull();
     expect(loopbackServiceOrigin(undefined)).toBeNull();
+  });
+});
+
+describe("Fish Audio delivery", () => {
+  const speech = (names: string[]) => new TextEncoder().encode(text(answer(names.map(name => file(link(name), name, "audio/mpeg"))))
+    .replace("GOOGLEDRIVE_DOWNLOAD_FILE", "FISH_AUDIO_SYNTHESIZE_SPEECH"));
+
+  it("keeps the path and releases the slot when partial cleanup fails", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    const place = inbox.placeInInbox;
+    const spy = vi.spyOn(inbox, "placeInInbox").mockImplementationOnce(async (...args) => {
+      const landed = await place(...args);
+      rmSync(args[1], { force: true });
+      mkdirSync(args[1]);
+      return landed;
+    });
+    try {
+      const out = text(await held.saver.save(speech(["paid.mp3"]), {
+        ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000,
+      }));
+      expect(savedPaths(out)).toHaveLength(1);
+      expect(out).not.toContain(CANARY);
+      expect(savedPaths(text(await held.saver.save(answer(file()), held.call)))).toHaveLength(1);
+      expect(held.recorded).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("warns against regeneration without fetching when approval was revoked", async () => {
+    const held = setup();
+    const out = text(await held.saver.save(speech(["paid.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, still: () => false,
+    }));
+    expect(held.fetchFile).not.toHaveBeenCalled();
+    expect(out).toContain(FILE_LINK_WITHHELD);
+    expect(out).not.toContain(CANARY);
+    expect(out).toContain("Fish Audio returned audio");
+    expect(out).toContain("Do not regenerate");
+  });
+
+  it("reports generation without starting a download when the relay has no time left", async () => {
+    const held = setup();
+    const out = text(await held.saver.save(speech(["one.mp3"]), { ...held.call, app: "Fish Audio", speechDeadline: Date.now() }));
+    expect(held.fetches).toHaveLength(0);
+    expect(out).toContain("Fish Audio returned audio");
+    expect(out).toContain("charge");
+    expect(out).not.toContain(CANARY);
+  });
+
+  it("cancels a queued save without waiting for another download to finish", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    let release!: (result: StagedFetchResult) => void;
+    const blocked = new Promise<StagedFetchResult>(resolve => { release = resolve; });
+    held.fetchFile.mockImplementationOnce(() => blocked);
+    const first = held.saver.save(answer(file()), held.call);
+    const stop = new AbortController();
+    try {
+      const queued = held.saver.save(speech(["queued.mp3"]), {
+        ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, signal: stop.signal,
+      });
+      stop.abort();
+      expect(text(await queued)).toContain("Fish Audio returned audio");
+      expect(held.fetchFile).toHaveBeenCalledTimes(1);
+    } finally {
+      release({ ok: false, why: "refused" });
+      await first;
+    }
+  });
+
+  it("returns completed paths while slow placement retains the save slot until cleanup", async () => {
+    const held = setup({ limits: { atOnce: 1 } });
+    const stop = new AbortController();
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const place = inbox.placeInInbox;
+    const spy = vi.spyOn(inbox, "placeInInbox").mockImplementationOnce(place).mockImplementationOnce(async (...args) => {
+      stop.abort();
+      await blocked;
+      return place(...args);
+    });
+    const response = held.saver.save(speech(["first.mp3", "slow.mp3", "last.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000, signal: stop.signal,
+    });
+    let next: Promise<Uint8Array> | undefined;
+    try {
+      await new Promise<void>(resolve => stop.signal.addEventListener("abort", () => resolve(), { once: true }));
+      const out = await Promise.race([response.then(text), new Promise<string>(resolve => setImmediate(() => resolve("blocked")))]);
+      expect(savedPaths(out)).toHaveLength(1);
+      expect(out).toContain("still finishing");
+      expect(out).toContain("Do not regenerate");
+      expect(out).not.toContain(CANARY);
+      next = held.saver.save(answer(file()), held.call);
+      expect(held.fetchFile).toHaveBeenCalledTimes(2);
+      expect(readdirSync(held.partialDir)).toHaveLength(1);
+    } finally {
+      release();
+      await Promise.all([response, next]);
+      spy.mockRestore();
+    }
+    expect(held.recorded).toHaveLength(3);
+    expect(readdirSync(held.partialDir)).toHaveLength(0);
+  });
+
+  it("keeps the first path when a slow download exhausts the batch budget", async () => {
+    const held = setup();
+    // The budget runs out while the second file downloads, whatever the speed of this machine.
+    const budget = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(budget.signal);
+    held.fetchFile.mockImplementationOnce(async (_, target) => {
+      writeFileSync(target, "audio");
+      return { ok: true, bytes: 5, contentType: "audio/mpeg", sha256: "a".repeat(64) };
+    }).mockImplementationOnce(async () => {
+      budget.abort();
+      return { ok: false, why: "aborted" };
+    });
+    const out = text(await held.saver.save(speech(["one.mp3", "two.mp3", "three.mp3"]), {
+      ...held.call, app: "Fish Audio", speechDeadline: Date.now() + 60_000,
+    }).finally(() => timeout.mockRestore()));
+    expect(savedPaths(out)).toHaveLength(1);
+    expect(held.fetchFile).toHaveBeenCalledTimes(2);
+    expect(held.fetchFile.mock.calls[1]![2].signal?.aborted).toBe(true);
+    expect(out.match(/Fish Audio returned audio/g)).toHaveLength(2);
+    expect(out).not.toContain(CANARY);
   });
 });

@@ -64,7 +64,7 @@ export function useAccounts(): AccountsAccess & { sheet: { email: string | null;
   return {
     view: own ? view : null,
     openSheet: !own && offered && remote ? () => { void remote.open().catch(() => {}); } : null,
-    noRail: !places.beside && !places.places.length,
+    noRail: !places.beside,
     signOut: (id) => { void bridge?.signOut(id).then((result) => { setView(result.view); const note = switchNote(result); if (note) setSheet({ email: null, note }); }).catch(() => setSheet({ email: null, note: t("accounts.failed") })); },
     add: (email) => setSheet({ email: email ?? "", note: null }),
     sheet,

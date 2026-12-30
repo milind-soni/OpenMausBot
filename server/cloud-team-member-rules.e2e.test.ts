@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/calls.json";
@@ -43,12 +44,13 @@ const chat = async (who: Who, bot: Bot): Promise<string> => {
 /** One turn that makes these tool calls, and the whole conversation after it. */
 async function ask(who: Who, bot: Bot, threadId: string, text: string, calls: unknown[]): Promise<string> {
   writeFileSync(join(team.home, "calls.json"), JSON.stringify(calls));
-  const read = async () => (await as(who, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as unknown[];
+  const read = async () => (await as(who, "GET", `/api/threads/${threadId}/messages?limit=200`)).body.messages as object[];
   const before = (await read()).length;
   const sent = await as(who, "POST", `/api/bots/${bot.id}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => (await read()).length >= before + 2 && ((await as("olive", "GET", "/api/bots")).body.bots as Array<{ activity?: string; busy?: boolean }>).every((each) => each.activity !== "working" && !each.busy),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await read()).slice(before))).toEqual([]);
   writeFileSync(join(team.home, "calls.json"), "[]");
   return JSON.stringify(await read());
 }

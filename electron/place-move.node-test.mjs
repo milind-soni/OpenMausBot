@@ -12,6 +12,13 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 const parsed = async (response) => ({ ok: response.ok, status: response.status, body: await response.json().catch(() => null) });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+/** The route without the hold a DELETE names, when `held` is that hold; a hold of another move is left alone, as a server does. */
+const naming = (method, route, held) => {
+  const [path, query] = route.split("?"), asked = new URLSearchParams(query);
+  if (method !== "DELETE" || !asked.has("state")) return route;
+  return !held || (held.team.id === asked.get("team") && (held.back === true) === (asked.get("state") === "returning")) ? path : `${path}#of-another`;
+};
+
 /** Two fake places and a fake send between them. Each place answers the routes a move asks, keeps its hold on the bot as
  * a server does, and writes every request down (`calls`); `hang` makes a route wait until its request is aborted. */
 function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversations: 1, rows: 4, cap: 200_000, overCap: false }, attachments = [], memory = { files: [], journal: [] }, free = 10 * 1024 ** 3,
@@ -29,6 +36,8 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     timers,
   };
   const hold = (side, where) => async (method, route, body, signal) => {
+    route = naming(method, route, w[where].movedTo);
+    if (route.endsWith("#of-another")) return json(200, { v: 1, released: true });
     w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}`);
     if (signal) w.signals.push(signal);
     if (w.hang && w.hang.where === where && route.startsWith(w.hang.route)) {
@@ -285,6 +294,17 @@ test("cancel aborts the request under way, lets go of both holds and ends the mo
   assert.equal(w.timers.length, 0, "no retry is left behind");
 });
 
+test("a move that stopped lets go of nothing here once it is closed: another move may hold the bot by then", async () => {
+  const w = world({ free: 0 });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.moves.going(ROVER.id), w.moves.moving()], ["refused", null, [ROVER.id]]);
+  const theirs = { team: { id: "my-cloud", name: "My Cloud" }, state: "moving" };
+  w.here.movedTo = theirs;
+  assert.equal(w.moves.cancel(ROVER.id), true);
+  await w.moves.kick();
+  assert.deepEqual([w.view(), w.here.movedTo], [null, theirs]);
+});
+
 test("a cancel written to the journal by anything is read by the running try at its next request", async () => {
   const w = world();
   w.duringSend = async ({ local }) => {
@@ -495,6 +515,7 @@ function backWorld() {
   w.lapse = () => { w.far.held = null; };
   const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
   const far = (method, route, body) => {
+    route = naming(method, route, w.far.held);
     log("far", method, route, body);
     const bots = route === `/api/bot-moves/${ROVER.id}`;
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
@@ -516,6 +537,7 @@ function backWorld() {
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const here = (method, route, body) => {
+    route = naming(method, route, w.line);
     log("here", method, route, body);
     const bots = route === `/api/bot-moves/${ROVER.id}`;
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: { botMove: 1 } });
@@ -640,6 +662,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
   const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
   const bots = (route) => route === `/api/bot-moves/${ROVER.id}`;
   const far = (method, route, body) => {
+    route = naming(method, route, w.far.held);
     log("far", method, route, body);
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
@@ -660,6 +683,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const dest = (method, route, body) => {
+    route = naming(method, route, w.dest.movedTo);
     log("dest", method, route, body);
     if (w.down.has("dest")) throw new TypeError("fetch failed");
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: to.env, capabilities: cloud ? { moveBack: 1, ...(cloudMoves ? { botMove: 1 } : {}) } : { botMove: 1 } });
@@ -693,6 +717,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const here = (method, route, body) => {
+    route = naming(method, route, w.line);
     log("here", method, route, body);
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...ROVER, ...(hereLive ? {} : { movedTo: w.line, hidden: true }) }] });
