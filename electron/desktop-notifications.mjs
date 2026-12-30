@@ -45,9 +45,11 @@ const WINDOWS_REFUSED = /\(HRESULT: (?:-2143420143|-2143420140)\)/;
 export const refusedBySystem = (platform, error) => platform !== "win32" || WINDOWS_REFUSED.test(String(error));
 const WINDOWS_READ_FOR_MS = 30_000;
 
-/** What a page that never saved a choice goes by (src/lib/notification-preferences.ts). */
-const DEFAULT_CHOICES = Object.freeze({ sounds: true, finished: true, reports: true });
-const choicesOf = (value) => Object.fromEntries(Object.entries(DEFAULT_CHOICES).map(([key, usual]) => [key, typeof value?.[key] === "boolean" ? value[key] : usual]));
+/** A place's switches as its page reported them; null is unknown, which may be off. */
+function choicesOf(value) {
+  const { sounds, finished, reports } = value ?? {};
+  return [sounds, finished, reports].every((on) => typeof on === "boolean") ? { sounds, finished, reports } : null;
+}
 
 /** The last outcome and each place's choices, kept as `{ v: 1, last, choices: { [origin]: { sounds, finished, reports } } }`. */
 export function parseNotificationState(text) {
@@ -205,7 +207,7 @@ export function installDesktopNotifications({
 
   ipcMain.handle("desktop-notifications:choices", (event, value) => {
     const origin = askingOrigin(event), choices = choicesOf(value);
-    if (origin && JSON.stringify(kept().choices[origin]) !== JSON.stringify(choices)) keep({ choices: { ...kept().choices, [origin]: choices } });
+    if (origin && choices && JSON.stringify(kept().choices[origin]) !== JSON.stringify(choices)) keep({ choices: { ...kept().choices, [origin]: choices } });
   });
 
   ipcMain.handle("desktop-notifications:status", (event) => (askingOrigin(event) ? status() : null));
@@ -233,9 +235,10 @@ export function installDesktopNotifications({
   });
 
   return {
-    /** A `notify` frame heard with no window open: shown by the choices the page at `origin` last kept. */
-    notified(origin, frame) {
-      return show(origin, notifyBanner(frame, choicesOf(kept().choices[origin]), { picture: frame.avatarUrl }), null);
+    /** A `notify` frame heard with no window open: shown by the choices the page at `origin` last kept, never before it kept any. */
+    async notified(origin, frame) {
+      const choices = choicesOf(kept().choices[origin]);
+      return choices !== null && show(origin, notifyBanner(frame, choices, { picture: frame.avatarUrl }), null);
     },
     /** The window finished loading a page: a click that was waiting for this place lands now. */
     arrived() {

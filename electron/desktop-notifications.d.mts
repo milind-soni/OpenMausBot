@@ -44,7 +44,7 @@ export interface DesktopNotificationTest extends DesktopNotificationStatus {
 export interface DesktopNotificationsBridge {
   /** Resolves false when main shows nothing (no system support, or not this window's page): the page shows its own. */
   show(note: DesktopNotificationNote): Promise<boolean>;
-  /** Keeps this device's choices for the notifications main shows with no window open. Absent in an app older than this page. */
+  /** Keeps this device's choices for the notifications main shows with no window open. Main shows none for a place until its page has called this. Absent in an app older than this page. */
   keepChoices?(choices: DesktopNotificationChoices): Promise<void>;
   /** A notification action for the page that showed the approval. */
   onDeny?(cb: (target: DesktopNotificationDenial) => void): () => void;

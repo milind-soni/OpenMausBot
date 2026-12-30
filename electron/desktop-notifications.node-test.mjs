@@ -390,9 +390,11 @@ test("only the window's own page may read the status, send a test or open the sy
 });
 
 const FINISHED = { kind: "done", botId: "scout", botName: "Scout", threadId: "work-thread", title: "Scout finished", body: "Results in", avatarUrl: "/face.png" };
+const ALL_ON = { sounds: true, finished: true, reports: true };
 
 test("with no window open, a finished run shows once and its click opens the window at that chat", async () => {
   const w = world({ shown: COMPUTER, picture: async () => "face" });
+  await w.choose(ALL_ON);
   w.at.closed = true;
   assert.equal(await w.notified(COMPUTER, FINISHED), true);
   assert.equal(w.banners.length, 1);
@@ -415,13 +417,32 @@ test("with no window open, the switches the place's page last kept still decide,
   assert.equal(await again.notified(COMPUTER, { ...FINISHED, routine: true }), true);
   assert.equal(await again.notified(COMPUTER, { ...FINISHED, kind: "approval" }), true);
   assert.deepEqual(again.banners.map((banner) => banner.options.silent), [true, true]);
-  assert.equal(await again.notified(CLOUD, FINISHED), true, "another place has its own switches");
+  assert.equal(await again.notified(CLOUD, { ...FINISHED, routine: true }), false, "another place has its own switches, not reported yet");
+});
+
+for (const [name, saved] of [
+  ["no file, as after an update", null],
+  ["no place in the file", '{"v":1,"last":"shown"}'],
+  ["a corrupt file", '{"v":1,"last":"shown","choices":{"http://127.0.0.1:87'],
+  ["a place with a switch missing", JSON.stringify({ v: 1, last: null, choices: { [COMPUTER]: { sounds: true, finished: true } } })],
+  ["a place that is not an object", JSON.stringify({ v: 1, last: null, choices: { [COMPUTER]: null } })],
+]) test(`with no window open, nothing shows until the place's page reported its switches: ${name}`, async () => {
+  const w = world({ shown: COMPUTER, saved });
+  w.at.closed = true;
+  for (const frame of [FINISHED, { ...FINISHED, routine: true }, { ...FINISHED, kind: "approval" }]) assert.equal(await w.notified(COMPUTER, frame), false);
+  assert.equal(w.banners.length, 0);
+  w.at.closed = false;
+  await w.choose(ALL_ON);
+  w.at.closed = true;
+  assert.equal(await w.notified(COMPUTER, FINISHED), true);
+  assert.equal(await world({ shown: COMPUTER, saved: w.files.get("state.json") }).notified(COMPUTER, FINISHED), true, "kept for the next launch");
 });
 
 test("only the window's own page keeps its place's switches, and they leave the system's last answer alone", async () => {
   const w = world({ shown: COMPUTER, saved: '{"v":1,"last":"shown"}' });
-  await w.choose({ sounds: false, finished: false, reports: false }, { sender: {}, senderFrame: { url: `${COMPUTER}/` } });
-  assert.equal(await w.notified(COMPUTER, FINISHED), true);
-  await w.choose({ sounds: "no", finished: false });
-  assert.deepEqual(JSON.parse(w.files.get("state.json")), { v: 1, last: "shown", choices: { [COMPUTER]: { sounds: true, finished: false, reports: true } } });
+  const off = { sounds: false, finished: false, reports: false };
+  await w.choose(off);
+  await w.choose(ALL_ON, { sender: {}, senderFrame: { url: `${COMPUTER}/` } });
+  await w.choose({ sounds: "no", finished: true });
+  assert.deepEqual(JSON.parse(w.files.get("state.json")), { v: 1, last: "shown", choices: { [COMPUTER]: off } });
 });
