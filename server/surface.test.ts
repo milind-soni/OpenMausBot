@@ -233,7 +233,7 @@ describe("browserMissingNote", () => {
   const missing = { kind: "unavailable", reason: "agent-browser is not installed on this machine yet", installable: true } as const;
 
   it("says what the browser is missing, and leaves installing it to the person", () => {
-    expect(browserMissingNote(missing)).toBe(" Your built-in browser is not installed; adding it is the person's choice. If a task needs it, first tell them: Bot's screen → Browser → “Install the browser”.");
+    expect(browserMissingNote(missing)).toBe(" Your built-in browser is not installed. If a task needs it, first tell the person: Bot's screen → Browser → “Install the browser”.");
     expect(browserMissingNote({ ...missing, installing: true })).toContain("still being installed");
     const unsupported = browserMissingNote({ kind: "unavailable", reason: "agent-browser publishes no build for linux-riscv64", installable: false });
     expect(unsupported).toContain("not available here (agent-browser publishes no build for linux-riscv64)");
