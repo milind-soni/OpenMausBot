@@ -9086,6 +9086,7 @@
   "pair.browser.notYou": "E-postanız değil mi? Bu sekmeyi kapatın.",
   "pair.continue": "Devam et",
   "pair.intro.code": "Sunucudaki eşleştirme kodunu girin. Bir kez, on dakika boyunca çalışır.",
+  "pair.intro.terminal": "{app} uygulamasının çalıştığı terminalde görünen kodu girin. Bir kez, on dakika boyunca çalışır.",
   "pair.openingCloud": "Bulutu Açmak…",
   "pair.connectingTo": "{name} ile bağlantı kuruluyor…",
   "pair.thisOpenMausBot": "bu {app}",

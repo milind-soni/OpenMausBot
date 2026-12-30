@@ -4094,6 +4094,7 @@
   "pair.emailCode": "Code de connexion reçu par e-mail",
   "pair.useEmail": "Se connecter avec un e-mail",
   "pair.intro.code": "Saisissez le code d'association du serveur. Il fonctionne une fois, pendant dix minutes.",
+  "pair.intro.terminal": "Saisissez le code affiché dans le terminal où {app} est lancé. Il fonctionne une fois, pendant dix minutes.",
   "pair.fromLink": "Depuis le lien",
   "pair.onPhone": "Sur votre téléphone ?",
   "pair.openInApp": "Ouvrir dans l'application {app}",

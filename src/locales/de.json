@@ -4186,6 +4186,7 @@
   "pair.emailCode": "Anmeldecode aus deiner E-Mail",
   "pair.useEmail": "Mit E-Mail anmelden",
   "pair.intro.code": "Gib den Kopplungscode vom Server ein. Er funktioniert einmal, zehn Minuten lang.",
+  "pair.intro.terminal": "Gib den Code ein, der im Terminal steht, in dem {app} läuft. Er funktioniert einmal, zehn Minuten lang.",
   "pair.fromLink": "Aus dem Link",
   "pair.onPhone": "Auf dem Telefon?",
   "pair.openInApp": "In der {app}-App öffnen",

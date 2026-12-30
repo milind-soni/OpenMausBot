@@ -10228,6 +10228,7 @@
   "pair.intro.email": "メールアドレスを入力すると、1 回限りのコードをお送りします。",
   "pair.intro.cloud": "Cloud を開くには、コンピューターの {app} アプリで {open} を選ぶ（設定 → {section}）か、プランページで「ブラウザーで使う」を選んでください。ペアリングコードをお持ちの場合は、下に入力してください。",
   "pair.intro.code": "サーバーのペアリングコードを入力してください。1 回だけ、10 分間使えます。",
+  "pair.intro.terminal": "{app} を実行しているターミナルに表示されたコードを入力してください。1 回だけ、10 分間使えます。",
   "pair.openingCloud": "Cloud を開いています…",
   "pair.connectingTo": "{name} に接続しています…",
   "pair.thisOpenMausBot": "この {app}",

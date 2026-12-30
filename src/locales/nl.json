@@ -10785,6 +10785,7 @@
   "pair.intro.email": "Voer je e-mailadres in en we sturen je een eenmalige code.",
   "pair.intro.cloud": "Kies {open} in de {app}-app op je computer (Instellingen → {section}) om de Cloud te openen, of kies Gebruiken in je browser op je Abonnement-pagina. Heb je een koppelcode? Voer die hieronder in.",
   "pair.intro.code": "Voer de koppelcode van de server in. Hij werkt één keer, tien minuten lang.",
+  "pair.intro.terminal": "Voer de code in die in de terminal staat waarin {app} draait. Hij werkt één keer, tien minuten lang.",
   "pair.openingCloud": "Cloud openen…",
   "pair.connectingTo": "Verbinden met {name}…",
   "pair.thisOpenMausBot": "deze {app}",

@@ -7325,6 +7325,7 @@
   "pair.emailCode": "Kod logowania z e-maila",
   "pair.useEmail": "Zaloguj się e-mailem",
   "pair.intro.code": "Wpisz kod parowania z serwera. Działa raz, przez dziesięć minut.",
+  "pair.intro.terminal": "Wpisz kod widoczny w terminalu, w którym działa {app}. Działa raz, przez dziesięć minut.",
   "pair.fromLink": "Z linku",
   "pair.onPhone": "Na telefonie?",
   "pair.openInApp": "Otwórz w aplikacji {app}",

@@ -1,4 +1,5 @@
 import { productName } from "./brand";
+import type { ServerInstall } from "../../packages/phone-protocol/src/environment";
 import { randomUuid } from "./random-uuid";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
@@ -11,7 +12,7 @@ export interface EnvironmentDescriptor {
   /** Left out for a visitor not signed in, as is an unnamed server's label (""). */
   platform?: string;
   version: string;
-  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
+  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; install?: ServerInstall; terminalStart?: true; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }
 
 /** A Team Cloud's session: the team and this person's role in it (owner, admin or member). */
@@ -248,6 +249,7 @@ const QUIET_PAIR_AUTH_ERRORS = new Set([
   "serverError.auth.proxyPair",
   "serverError.auth.loopbackPair",
   "serverError.auth.crossOrigin",
+  "serverError.auth.browserNotSignedIn",
 ]);
 
 export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {

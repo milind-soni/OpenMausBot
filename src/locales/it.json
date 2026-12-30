@@ -9927,6 +9927,7 @@
   "pair.intro.email": "Inserisci la tua email e ti invieremo un codice monouso.",
   "pair.intro.cloud": "Per aprire il Cloud, scegli {open} nell'app {app} sul tuo computer (Impostazioni → {section}), oppure Usa nel browser nella pagina del Piano. Hai un codice di abbinamento? Inseriscilo qui sotto.",
   "pair.intro.code": "Inserisci il codice di abbinamento del server. Funziona una volta, per dieci minuti.",
+  "pair.intro.terminal": "Inserisci il codice mostrato nel terminale in cui è in esecuzione {app}. Funziona una volta, per dieci minuti.",
   "pair.openingCloud": "Apertura del Cloud…",
   "pair.connectingTo": "Collegamento a {name}…",
   "pair.thisOpenMausBot": "questo {app}",

@@ -10836,6 +10836,7 @@
   "pair.intro.email": "Masukkan email Anda dan kami akan mengirimkan kode sekali pakai.",
   "pair.intro.cloud": "Untuk membuka Cloud, pilih {open} di aplikasi {app} di komputer Anda (Pengaturan → {section}), atau Gunakan di browser Anda di halaman Paket. Punya kode pemasangan? Masukkan di bawah.",
   "pair.intro.code": "Masukkan kode pemasangan dari server. Kode hanya berlaku sekali, selama sepuluh menit.",
+  "pair.intro.terminal": "Masukkan kode yang tampil di terminal tempat {app} berjalan. Kode hanya berlaku sekali, selama sepuluh menit.",
   "pair.openingCloud": "Membuka Cloud…",
   "pair.connectingTo": "Menghubungkan ke {name}…",
   "pair.thisOpenMausBot": "{app} ini",

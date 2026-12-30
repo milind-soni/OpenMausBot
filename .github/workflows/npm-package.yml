@@ -62,13 +62,13 @@ jobs:
           node dist-server/openmausbot.js --help | grep -q "openmausbot serve"
           OMB_PORT=1 node dist-server/pair-cli.js > pair.out 2>&1 || true
           cat pair.out
-          grep -q "No MausBot server is running here" pair.out
+          grep -q "No MausBot server answers on port 1 " pair.out
           # --tunnel ships its own processes and fails closed without an account
           test -f dist-server/tunnel-guardian.js && test -f dist-server/prepare-cloudflared.js
           # the enterprise layer ships bundled (inert without a key) so a white-label key works on an npm install
           test -f enterprise/server/index.js && test -f enterprise/LICENSE
           if HOME=/tmp/omb-pack/home node cli.js serve --tunnel --port 18798 --data-dir /tmp/omb-pack/data2 > tunnel.log 2>&1; then echo "serve --tunnel should refuse without login"; exit 1; fi
-          grep -q "run openmausbot account login first" tunnel.log
+          grep -q "run openmausbot account login --port 18798 --data-dir /tmp/omb-pack/data2 first" tunnel.log
           kill %1; wait %1 || true
       - name: Prove an npm install brings the Data engine's native modules
         working-directory: /tmp/omb-pack/package
