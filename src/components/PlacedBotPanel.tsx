@@ -16,6 +16,7 @@ import { useStoreDispatch, useStoreSelector, useStoreSourceOver } from "@/state/
 import { BotSettingsDialog } from "./lazy-screens";
 import { BotEditorContext } from "./bot-settings/BotEditorContext";
 import { sidePanelCls } from "./bot-panel/side-panel";
+import { useCaptionChrome } from "./DesktopCapabilities";
 
 /** How often the still of the screen is taken again while it is shown. */
 const STILL_MS = 30_000;
@@ -42,6 +43,7 @@ export function PlacedBotPanel({ bot, overlay = false }: { bot: Bot; overlay?: b
 /** A still of the bot's screen at its place, and the way to its live view there. */
 function PlacedScreen({ bot, overlay }: { bot: Bot; overlay: boolean }) {
   const dispatch = useStoreDispatch();
+  const { dragProps } = useCaptionChrome();
   const [frame, setFrame] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,8 +72,8 @@ function PlacedScreen({ bot, overlay }: { bot: Bot; overlay: boolean }) {
   }, [shoot]);
   const close = () => dispatch({ type: "toggleComputer", open: false });
   const title = t("computer.screenOf", { name: bot.name });
-  return <aside role="dialog" aria-label={title} data-placed-screen="" className={sidePanelCls(overlay, "bot")}>
-    <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-3">
+  return <aside role="dialog" aria-label={title} data-placed-screen="" data-csd-overlay={overlay ? "" : undefined} className={sidePanelCls(overlay, "bot")}>
+    <div {...dragProps} className="flex shrink-0 items-center justify-between gap-2 px-4 py-3">
       <span className="truncate text-[15px] font-semibold text-ink">{title}</span>
       <div className="flex items-center gap-1">
         <button type="button" onClick={() => void shoot(false)} disabled={busy} aria-label={t("computer.preview.retry")} title={t("computer.preview.retry")}

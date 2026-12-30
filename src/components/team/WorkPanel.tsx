@@ -106,7 +106,7 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
   const limit = (covers || !botBeside) && <TeamLimit className={STOPPED_LINE} onRaise={closeInbox} />;
   const title = t(form ? "home.new" : moving ? (needsOwner(moving) ? "inbox.work.giveOut" : "inbox.work.giveTo") : "inbox.work.title");
   return (
-    <aside ref={aside} tabIndex={-1} aria-label={t("inbox.work.title")} data-work-panel="" onKeyDown={onKeyDown}
+    <aside ref={aside} tabIndex={-1} aria-label={t("inbox.work.title")} data-work-panel="" data-csd-overlay={overlay ? "" : undefined} onKeyDown={onKeyDown}
       className={sidePanelCls(overlay, "team")}>
       <TeamHeader
         start={deep && <button type="button" data-work-back="" onClick={back} aria-label={t("home.back")} title={t("home.back")} className={ROUND_BUTTON}><ChevronLeft size={18} aria-hidden="true" className="-ms-0.5 rtl:-scale-x-100" /></button>}

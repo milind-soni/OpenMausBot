@@ -4,6 +4,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useCaptionChrome, useDesktopCapabilities } from "./DesktopCapabilities";
+import { WindowCaptionButtons } from "./WindowCaptionButtons";
 
 /**
  * Full screen under the bot's screen. Without control it only watches: the bot keeps working and the picture fills
@@ -63,8 +64,9 @@ function WatchFullScreen({ frame, name, takeDisabled, error, onClose, onTakeCont
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const exitRef = useRef<HTMLButtonElement>(null);
-  const { dragProps, noDragStyle } = useCaptionChrome();
-  const macInset = useDesktopCapabilities().capabilities.windowChrome === "mac-inset";
+  const { capabilities } = useDesktopCapabilities();
+  const { dragProps, noDragStyle, linuxCsd, captionLeft, captionRight } = useCaptionChrome();
+  const macInset = capabilities.windowChrome === "mac-inset";
   const takeRef = useRef<HTMLButtonElement>(null);
   const [tried, setTried] = useState(false);
   useModalDialog(dialogRef, onClose);
@@ -93,7 +95,11 @@ function WatchFullScreen({ frame, name, takeDisabled, error, onClose, onTakeCont
   const label = t("computer.screenOf", { name });
   return (
     <div ref={dialogRef} tabIndex={-1} data-watch-full-screen role="dialog" aria-modal="true" aria-label={label} className="fixed inset-0 z-[65] flex flex-col bg-app outline-none">
-      <header {...dragProps} className={cn("flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline/40 bg-panel px-3 py-2", macInset && "pl-[86px]")}>
+      <header
+        {...dragProps}
+        style={linuxCsd ? { ...dragProps.style, ...(captionLeft ? { paddingLeft: `calc(var(--rail-beside, 0px) + ${captionLeft}px)` } : null), ...(captionRight ? { paddingRight: captionRight } : null) } : dragProps.style}
+        className={cn("flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline/40 bg-panel px-3 py-2", macInset && "pl-[86px]", linuxCsd && "min-h-[60px]")}
+      >
         <span className="min-w-0 truncate text-[13px] font-medium text-ink">{label}</span>
         <span className="pointer-events-none rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white shadow-sm">
           {t("computer.watchingBotWorks")}
@@ -128,6 +134,12 @@ function WatchFullScreen({ frame, name, takeDisabled, error, onClose, onTakeCont
           </span>
         )}
       </div>
+      <WindowCaptionButtons
+        visible={linuxCsd && Boolean(window.ogb?.windowControls)}
+        variant="linux-csd"
+        layout={capabilities.windowControlsLayout}
+        icons={capabilities.windowControlsIcons}
+      />
     </div>
   );
 }

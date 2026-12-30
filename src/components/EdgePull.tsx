@@ -52,9 +52,9 @@ const LINE = { top: "inset-x-[120px] top-0 h-px", left: "inset-y-[120px] left-0 
  * The focus layout's edges: the cursor resting on one (ARM_MS) pulls its panel in, a faint line marking the push; the
  * panel goes LEAVE_MS after the cursor leaves it, unless it is kept open. `top`: whether the frame's top bar takes part.
  * `botPanel`: the bot panel is open, from its shortcut or a click. `canOpenBotPanel`: a bot's chat is on screen.
- * `captionRoom`: the Windows caption buttons' width at the top right, which no edge covers.
+ * `captionRoom` / `captionLeft`: the caption buttons' width at the top right / top left, which no edge covers.
  */
-export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number }) {
+export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0, captionLeft = 0 }: { top: boolean; botPanel: boolean; canOpenBotPanel: boolean; captionRoom?: number; captionLeft?: number }) {
   const pull = useEdgePull(), dispatch = useStoreDispatch();
   const edges: (keyof typeof ZONE)[] = top ? ["top", "left"] : ["left"];
   const withTop = useRef(top);
@@ -105,7 +105,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
   return <>
     {edges.map((edge) => {
       const shown = edgeShown(pull, edge);
-      return <div key={edge} aria-hidden="true" data-edge-zone={edge} style={{ ...NO_DRAG, ...(edge === "top" && captionRoom ? { right: captionRoom } : null) }}
+      return <div key={edge} aria-hidden="true" data-edge-zone={edge} style={{ ...NO_DRAG, ...(edge === "top" && captionRoom ? { right: captionRoom } : null), ...(edge === "top" && captionLeft ? { left: captionLeft } : null) }}
         // A cursor dragging something, or sliding along the edge on its way elsewhere, is not pushing: see moveOnEdge.
         onPointerEnter={(event) => { if (event.buttons === 0) armEdge(edge, { x: event.clientX, y: event.clientY }); }}
         onPointerMove={(event) => moveOnEdge(edge, { x: event.clientX, y: event.clientY }, event.buttons)} onPointerLeave={() => disarmEdge(edge)}

@@ -24,7 +24,7 @@ import { useTeamPeople } from "@/state/team-people";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { announceArchiveNotice, archiveBotWithNotice } from "../bot-archive";
 import { openCommandPalette } from "../CommandPalette";
-import { useDesktopCapabilities, windowFramed } from "../DesktopCapabilities";
+import { captionChrome, useDesktopCapabilities, windowFramed } from "../DesktopCapabilities";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "../GlassScrollFrame";
 import { useWaiting, useWaitingNames } from "../inbox/use-waiting";
 import { waitingLine } from "../inbox/waiting";
@@ -140,8 +140,11 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
   const room = menu?.kind === "group" ? state.groups.find((group) => group.id === menu.id) : undefined;
   const archive = (bot: Bot) => void archiveBotWithNotice(bot, { bots: state.bots, selectedId: state.selectedId, dispatch, showThreads: false, notify: announceArchiveNotice });
 
+  const caption = captionChrome(capabilities.windowChrome, capabilities.windowControlsLayout);
   const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
   const lights = capabilities.windowChrome === "mac-inset" && !framed;
+  const linuxLeft = caption.linuxCsd ? caption.captionLeft : 0;
+  const linuxRight = caption.linuxCsd && phone ? caption.captionRight : 0;
   const plus: SidebarMenuItem[] = [
     ...(makesBots ? [{ key: "bot", label: t("sidebar.newBotSimple"), icon: <Plus size={16} />, onSelect: () => dispatch({ type: "newBot" }) }] : []),
     { key: "group", label: t("sidebar.newChannel.title"), icon: <Users size={16} />, onSelect: () => openTeamSheet({ kind: "group" }) },
@@ -150,13 +153,22 @@ export const TeamSidebar = memoInLocale(function TeamSidebar({ open, ready = tru
   const apps = t("sidebar.nav.apps");
   return (
     <aside ref={root} data-look="sidebar" data-sidebar-root={!phone || open ? "" : undefined} inert={phone && !open} tabIndex={-1} aria-label={t("sidebar.aria")} data-native-view-overlay="" data-sidebar="" data-team-sidebar=""
+      style={compact && linuxLeft > 0 ? { minWidth: linuxLeft } : undefined}
       className={cn("relative flex h-full shrink-0 flex-col border-e-[0.5px] border-edge bg-panel outline-none max-md:[--scroll-fade-surface:var(--color-app)]", compact ? "w-[72px]" : "w-[280px]",
         "max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-full max-md:bg-app max-md:transition-transform max-md:duration-200", open ? "max-md:translate-x-0" : "max-md:-translate-x-full")}>
       <GlassScrollFrame className="flex-1" fade><PlaceTint />
         <GlassBar edge="top" className="z-20">
-          <div data-sidebar-top-row="team" style={draggable ? DRAG : undefined} className={cn("flex px-4 pt-3", compact ? cn("flex-col items-center gap-2 pb-3", lights && "pt-12") : "h-16 items-start gap-2.5")}>
-            {!compact && (lights ? <span aria-hidden="true" data-traffic-light-space="" className="w-[72px] shrink-0" />
-              : <span className="flex h-9 min-w-0 items-center truncate ps-[5px] touch:h-10 text-[15px] leading-5 text-ink">{state.teamName}</span>)}
+          <div
+            data-sidebar-top-row="team"
+            style={draggable || linuxRight > 0 ? { ...(draggable ? DRAG : undefined), ...(linuxRight > 0 ? { paddingRight: linuxRight } : undefined) } : undefined}
+            className={cn("flex px-4 pt-3", compact ? cn("flex-col items-center gap-2 pb-3", lights ? "pt-12" : linuxLeft > 0 && "pt-[60px]") : linuxLeft > 0 || linuxRight > 0 ? "min-h-16 flex-wrap items-center gap-x-2.5 gap-y-1.5 pb-2" : "h-16 items-start gap-2.5")}
+          >
+            {!compact && (lights && !phone ? <span aria-hidden="true" data-traffic-light-space="" className="w-[72px] shrink-0" /> : (
+              <>
+                {linuxLeft > 0 && <span aria-hidden="true" data-linux-caption-space="" className="shrink-0" style={{ width: Math.max(0, linuxLeft - 16) }} />}
+                <span className="flex h-9 min-w-0 items-center truncate ps-[5px] touch:h-10 text-[15px] leading-5 text-ink">{state.teamName}</span>
+              </>
+            ))}
             <div data-sidebar-top-buttons="" style={draggable ? NO_DRAG : undefined} className={cn("flex shrink-0 gap-2.5", compact ? "flex-col" : "ms-auto")}>
               <button type="button" onClick={openCommandPalette} aria-label={t("sidebar.search")} title={t("sidebar.search")} data-sidebar-search="" className={ROUND_BUTTON}><Search size={16} aria-hidden="true" /></button>
               <SidebarPopoverMenu items={plus} ariaLabel={t("sidebar.new")} triggerTitle={t("sidebar.new")} align={compact ? "start" : "end"} triggerClassName={ROUND_BUTTON} renderTrigger={() => <Plus size={18} aria-hidden="true" />} />

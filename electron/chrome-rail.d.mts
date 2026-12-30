@@ -79,6 +79,7 @@ export declare function createChromeRail(deps: {
   wanted: () => boolean;
   several?: () => boolean;
   prefs?: () => { windowFrame?(): boolean } | null;
+  frameBar?: () => boolean;
   changed?: () => void;
   log?: (line: string) => void;
 }): ChromeRail;

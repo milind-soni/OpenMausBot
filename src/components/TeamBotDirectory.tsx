@@ -8,9 +8,10 @@ import { openBot, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { setTeamSide, teamsBot, teamThreadOf, useTeamSide, type TeamSide } from "@/state/team-side";
 import { BotAvatar } from "./Avatar";
-import { WindowDragStrip } from "./DesktopCapabilities";
+import { useCaptionChrome, WindowDragStrip } from "./DesktopCapabilities";
 
 export function TeamBotDirectory() {
+  const { dragProps } = useCaptionChrome();
   const bots = useStoreSelector(s => s.bots);
   const dispatch = useStoreDispatch();
   const { team } = useTeamSide();
@@ -32,7 +33,7 @@ export function TeamBotDirectory() {
       else close();
     }}>
     <WindowDragStrip />
-    <header className="flex min-h-16 shrink-0 items-center gap-2 px-5 py-2 max-md:ps-14">
+    <header {...dragProps} className="flex min-h-16 shrink-0 items-center gap-2 px-5 py-2 max-md:ps-14">
       <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold">{t("teamWelcome.bots")}</h2>
       <button type="button" aria-label={t("common.close")} className="ui-icon-button size-9 max-md:size-11" onClick={close}><X size={18} /></button>
     </header>

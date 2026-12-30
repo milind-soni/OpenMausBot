@@ -219,6 +219,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
       <aside
         ref={dialogRef}
         id={simpleView ? BOT_PANEL_ID : undefined}
+        data-csd-overlay={overlay ? "" : undefined}
         role="dialog"
         aria-labelledby="bot-settings-title"
         tabIndex={-1}

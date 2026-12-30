@@ -1,4 +1,6 @@
 const { PLUGIN_ABI_MESSAGE, PLUGIN_REQUIRED_MESSAGE, desktopNames, isHyprlandSession } = require("./cua-hyprland.cjs");
+const { detectLinuxDesktop, normalizeButtonLayout } = require("./gnome-button-layout.cjs");
+const { normalizeWindowControlsIcons } = require("./gnome-symbolic-icons.cjs");
 
 const DESKTOP_PLATFORMS = new Set(["darwin", "linux", "win32"]);
 const UNAVAILABLE_LOCAL_STATUSES = new Set(["disabled", "checking", "starting", "error", "stopped", "unavailable"]);
@@ -141,6 +143,9 @@ function desktopCapabilities({
   homeDir = require("node:os").homedir(),
   // Whether the page draws the window's frame now.
   frame = true,
+  // Linux CSD button placement (left/right lists) and symbolic SVG data URIs, supplied by the main process.
+  buttonLayout = null,
+  buttonIcons = null,
   // A remote server's page: this computer's screen, voice and local control are never on offer.
   remote = false,
 } = {}) {
@@ -240,6 +245,9 @@ function desktopCapabilities({
     }, unavailable);
   }
 
+  const linuxCsdSupported = hostPlatform === "linux" && detectLinuxDesktop(env) !== null;
+  const linuxCsdActive = linuxCsdSupported && frame !== false;
+
   return {
     remote: Boolean(remote),
     host: {
@@ -258,8 +266,15 @@ function desktopCapabilities({
       homeDir: remote ? "" : homeDir,
     },
     windowChrome:
-      isMac ? "mac-inset" : hostPlatform === "win32" && frame ? "win-caption" : "native",
+      isMac ? "mac-inset" : hostPlatform === "win32" && frame !== false ? "win-caption" : linuxCsdActive ? "linux-csd" : "native",
     windowFrame: frame !== false,
+    windowFrameSupported: isMac || hostPlatform === "win32" || linuxCsdSupported,
+    ...(linuxCsdActive
+      ? {
+        windowControlsLayout: normalizeButtonLayout(buttonLayout),
+        windowControlsIcons: normalizeWindowControlsIcons(buttonIcons),
+      }
+      : {}),
     screenPreview,
     dictation,
     localComputer,

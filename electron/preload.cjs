@@ -483,6 +483,7 @@ const bridge = {
     close: () => ipcRenderer.invoke("window:close"),
     state: () => ipcRenderer.invoke("window:state"),
     onMaximizedChanged: hear("window:maximized-changed"),
+    onFocusedChanged: hear("window:focused-changed"),
   },
   onPackageInstall: (cb) => {
     packageInstallListeners.add(cb);

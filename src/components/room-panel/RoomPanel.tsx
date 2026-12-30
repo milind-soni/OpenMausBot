@@ -195,6 +195,7 @@ function SimpleRoomPanel({ group, overlay = false }: { group: Group; overlay?: b
         aria-labelledby="room-panel-title"
         tabIndex={-1}
         data-room-panel
+        data-csd-overlay={overlay ? "" : undefined}
         onKeyDown={onKeyDown}
         className={sidePanelCls(overlay, "room")}
       >
