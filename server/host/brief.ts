@@ -107,8 +107,6 @@ export interface BriefDeps {
   /** The run's answer was read: its items are settled. */
   keep(key: string): void;
   items(key: string): { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> } | null;
-  /** What the bot's last nightly dream noticed across its chats, while fresh. AI text: shown as plain text only. */
-  ideas?(botId: string): { ideas: string[]; conversations: number };
   /** A meeting prep card was posted. */
   prepped?(): void;
   morning?: MorningDeps;
@@ -321,14 +319,12 @@ export function createBrief(deps: BriefDeps) {
       return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}),
         ...(row.app === "outlook" ? { app: "outlook" as const, ...(header.link ? { link: header.link } : {}) } : row.account ? { account: row.account } : {}) }] : [];
     });
-    const dreamt = deps.ideas?.(chiefBot.id);
-    const ideas = (dreamt?.ideas ?? []).map((idea): BriefRow => ({ text: idea, note: w.noticedAcross(dreamt!.conversations), said: { note: words("brief.row.noticedAcross", { count: String(dreamt!.conversations) }) } }));
     return {
       now: at, ...(zone ? { timeZone: zone } : {}), ...(language ? { language } : {}), intro: state.introducedOn === undefined || state.introducedOn === day,
       ...(state.morningLine?.day === day ? { overnight: state.morningLine.text } : {}),
       needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w,other), ...unfencedRows],
       decisions: projection?.decisions.slice(0,3), weekly: projection?.weekly,
-      meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done, ...(ideas.length ? { ideas } : {}),
+      meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done,
     };
   }
 
@@ -374,7 +370,7 @@ export function createBrief(deps: BriefDeps) {
       if (!threadId) return null;
       const built = facts(bot,threadId);
       const needsPerson = !!built.decisions?.length || built.needs.length > 0 || built.emails.length > 0;
-      const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || (built.ideas?.length ?? 0) > 0 || Boolean(built.overnight);
+      const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
       if (deps.threadBusy(bot.id, threadId)) {
         dirty = true;

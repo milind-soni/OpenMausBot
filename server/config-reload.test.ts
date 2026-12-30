@@ -17,6 +17,22 @@ beforeEach(() => mkdirSync(DATA_DIR, { recursive: true }));
 afterEach(() => rmSync(FILE, { force: true }));
 
 describe("reloadConfig", () => {
+  it("tells the suggestions engine of a hand-edited level, and of no other edit", () => {
+    write({ features: { suggestions: "fewer" } });
+    const cfg = loadConfig();
+    let told = 0;
+    const again = () => reloadConfig({ cfg, read: () => readFileSync(FILE, "utf8"), load: loadConfig, engines: (config) => engineLaunches(instanceConfigs(config)), suggestionsSaved: () => { told += 1; } });
+    write({ features: { suggestions: "fewer", suggestedReplies: false } });
+    expect(again().ok).toBe(true);
+    expect(told).toBe(0);
+    write({ features: { suggestions: "more", suggestedReplies: false } });
+    again();
+    expect(told).toBe(1);
+    write({});
+    again();
+    expect(told).toBe(2);
+  });
+
   it("applies a hand edit to the settings every request reads, in place, and drops a section the file no longer has", () => {
     write({ rooms: { turnTimeoutMinutes: 5 }, everyBotRules: "Be brief.", memory: { tidyHour: 3 } });
     const cfg = loadConfig();

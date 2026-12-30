@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { suggestionCard } from "./bot-suggestions/card.ts";
 import "./server-line-packs.ts";
 import { serverLine } from "./server-lines.ts";
 
@@ -15,6 +16,12 @@ describe("serverLine", () => {
     expect(serverLine("pt", "server.reports.when.soon")).toBe(serverLine("pt-br", "server.reports.when.soon"));
     expect(serverLine("zh-Hant", "server.reports.when.soon")).toBe(serverLine("zh-tw", "server.reports.when.soon"));
     expect(serverLine("nl", "server.reports.when.soon")).toBe("as soon as it can");
+  });
+
+  it("words a suggestion card's buttons for an app that shows a card as written", () => {
+    const { card } = suggestionCard({ id: "s1", draft: { offer: "o", prepared: "p", summary: "s" }, kind: "loose-end", first: false, language: "de" });
+    expect(JSON.stringify(card)).toContain('"label":"Weiter"');
+    expect(JSON.stringify(card)).toContain('"label":"Nicht hilfreich"');
   });
 
   it("leaves a {name} it was given no value for as it is", () => {

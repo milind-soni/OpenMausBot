@@ -1,17 +1,19 @@
 import { allowTurnCapture, createFeedbackChecks } from "../chat-feedback.ts";
+import { ownersWords } from "../message-origin.ts";
 import type { CaptureTurn, RoomLine } from "../memory-capture.ts";
 import { upkeepEnabled } from "../memory-upkeep.ts";
 import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import { extractTurnImages } from "../turn-images.ts";
 
 interface TurnCaptureDeps {
+  ownerSent: Parameters<typeof ownersWords>[1];
   store: Pick<Store, "activePath" | "patchMessage">;
   writer: Parameters<typeof createFeedbackChecks>[0];
   roomEnabled(): boolean;
   roomFeedsBot(room: GroupRecord, bot: BotRecord): boolean;
 }
 
-export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot }: TurnCaptureDeps) {
+export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot, ownerSent }: TurnCaptureDeps) {
   const feedbackCheck = createFeedbackChecks(writer);
 
   function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
@@ -19,7 +21,7 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot }: 
     const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
     if (replyAt < 0) return null;
     const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
-    if (!asked || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
+    if (!asked || !ownersWords(asked, ownerSent) || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
     return {
       person: extractTurnImages(asked.text ?? "").text,
       bot: path[replyAt]!.text ?? "",
@@ -45,7 +47,7 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot }: 
     for (const message of path.slice(lastSpoke + 1, replyAt)) {
       if (message.skipMemoryCapture || message.kind !== "text" || !message.text?.trim()) continue;
       if (message.role === "user") {
-        if (message.peerAsk || message.aside) continue;
+        if (message.peerAsk || message.aside || !ownersWords(message, ownerSent)) continue;
         const text = extractTurnImages(message.text).text; people.add(message.sender?.id);
         lines.push(message.sender ? { by: "other", name: message.sender.name, text } : { by: "person", name: "Person", text });
       } else if (message.role === "bot" && message.from && message.from.botId !== botId && !message.webhookPost) {

@@ -51,7 +51,8 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
 /** "meeting-director": the one model that runs a live room meeting, on the room's own engine. */
-export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director";
+/** "suggestion": what a bot brings up unprompted. It reads private chats, so only the bot's own account and model. */
+export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "generateComparisonText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
@@ -192,7 +193,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" ? bot.id : undefined;
+      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" || job === "suggestion" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -321,7 +322,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     }, { signal: options.signal, interactive: SEEN_SOON.has(job), onWait: waiting }) }
     : found;
 
-  function meetingSelection(bot: SideJobBot, own: SideJobInstance) {
+  function ownModelSelection(bot: SideJobBot, own: SideJobInstance) {
     const selection = bot.modelSelection;
     if (own.instanceId !== selection.instanceId || !own.enabled) return null;
     const model = selection.model || own.models.default;
@@ -354,7 +355,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
     if (job === "chat-feedback" || job === "workflow-compare") {
-      const choose = (current: SideJobBot) => meetingSelection(at.modelSelection
+      const choose = (current: SideJobBot) => ownModelSelection(at.modelSelection
         ? { ...current, modelSelection: at.modelSelection } : current, own);
       const selected = choose(bot);
       const compare = own.generateComparisonText ?? own.generateText;
@@ -386,8 +387,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       };
     }
     if (job === "suggested-reply") return lightText(bot, own, trigger);
-    if (job === "meeting-route" || job === "meeting-director") {
-      const selected = meetingSelection(bot, own);
+    if (job === "meeting-route" || job === "meeting-director" || job === "suggestion") {
+      const selected = ownModelSelection(bot, own);
       const call = ownCall(job, own);
       if (!selected || !call) return null;
       return { via: "engine", generateText: booked(job, bot, own, call, trigger, () => ({ requireModel: true, effort: null, ...selected })) };
@@ -426,12 +427,12 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     const bot = deps.bot(botId);
     const own = bot && deps.instance(bot.modelSelection.instanceId);
     if (!bot || !own?.enabled || !own.openTextSession || deps.refusal(own)) return null;
-    const selected = meetingSelection(bot, own);
+    const selected = ownModelSelection(bot, own);
     if (!selected) return null;
     const changed = () => {
       const live = deps.bot(botId);
       if (!live || deps.instance(live.modelSelection.instanceId) !== own || deps.refusal(own)) return true;
-      const next = meetingSelection(live, own);
+      const next = ownModelSelection(live, own);
       return !next || next.model !== selected.model || next.effort !== selected.effort || next.variant !== selected.variant;
     };
     const threadId = `${job}-${randomUUID()}`;
