@@ -972,7 +972,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : paused ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
-      <Composer
+      <Composer inPanel={inForkPanel}
         key={bot.threadId}
         bot={profile} welcome={welcome}
         replyTo={replyTo}
