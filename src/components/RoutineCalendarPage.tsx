@@ -296,7 +296,7 @@ export function EventEditor({
   );
   const [intervalTimeoutDefaultApplied, setIntervalTimeoutDefaultApplied] = useState(Boolean(existingRoutine));
   const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [maxAiRunsPerDay, setMaxAiRunsPerDay] = useState<number | null>(existingRoutine?.maxAiRunsPerDay ?? null); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {}); const [misfire, setMisfire] = useState<"skip" | "catch_up">(existingRoutine?.misfire ?? "catch_up"); const [catchUpMaxMinutes, setCatchUpMaxMinutes] = useState<number | null>(existingRoutine?.catchUpMaxMinutes ?? null);
-  const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
+  const [continuity, setContinuity] = useState(existingRoutine ? Boolean(existingRoutine.continuity) : true);
   const [sameConversation, setSameConversation] = useState(existingRoutine ? existingRoutine.sameConversation === true : true);
   const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [pushLine, setPushLine] = useState(existingRoutine?.pushLine ?? ""); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
   const [recurrence, setRecurrence] = useState<RecurrenceChoice>(seed.limitReset ? "limit_reset" : recurrenceFor(schedule, initialAt));

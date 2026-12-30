@@ -21,7 +21,7 @@ export interface RoutineFile {
   routineRequestReceipts?: RoutineRequestReceipt[];
   webhookRunReceipts?: EventRunReceipt[];
   startupLaunchId?: string;
-  noStartOffsChecked?: true; oneConversationDefaulted?: true;
+  noStartOffsChecked?: true; oneConversationDefaulted?: true; continuityDefaulted?: true;
   ownerNotices?: RoutineOwnerNotice[];
   holds?: RoutineHoldCause[];
 }
@@ -45,6 +45,8 @@ export interface RoutineFileContents {
   noStartOffsChecked: boolean;
   /** The one look that turned on keeping one conversation for routines saved before it was the default was taken. */
   oneConversationDefaulted: boolean;
+  /** The one look that turned on remembering the last run for routines that keep one conversation was taken. */
+  continuityDefaulted: boolean;
 }
 
 /** `reason` never quotes the file: a JSON error can echo a fragment of it. */
@@ -78,6 +80,7 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       startupLaunchId: typeof disk.startupLaunchId === "string" ? disk.startupLaunchId : undefined,
       noStartOffsChecked: disk.noStartOffsChecked === true,
       oneConversationDefaulted: disk.oneConversationDefaulted === true,
+      continuityDefaulted: disk.continuityDefaulted === true,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" };
