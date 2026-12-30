@@ -85,6 +85,22 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/delayed.css"))).toHaveLength(1);
   }, 30_000);
 
+  run("waits for a script blocking a painted page before trusting controls", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/late.js", { type: "text/javascript", body: 'document.title="Ready"', delayMs: 1_500 });
+    const url = fx.page("/late-script", `<!doctype html><title>Loading</title><p>Welcome</p>
+      <script src="/late.js"></script><button>Details</button>`);
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('performance.getEntriesByType("paint").length > 0')).toBe(true);
+    expect(await read('document.readyState')).toBe("loading");
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true, () => 1_100)).toBe(false);
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read('[document.title, document.querySelector("button").innerText]')).toEqual(["Ready", "Details"]);
+    expect(fx.requests.filter(request => request.endsWith("/late-script"))).toHaveLength(1);
+    expect(fx.requests.filter(request => request.endsWith("/late.js"))).toHaveLength(1);
+  }, 30_000);
+
   run("leaves a slow image loading and refuses another address, a fresh document and a takeover", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/held.svg", { type: "image/svg+xml", body: "<svg/>", delayMs: 15_000 });
