@@ -8,6 +8,11 @@ export interface AlertOnceOutcome {
   waited: RoutineRun[];
 }
 
+/** Runs that existed before a manual re-enable must not pause the routine when their report arrives late. */
+export function markRunsHandled(runs: RoutineRun[], routineId: string): void {
+  for (const run of runs) if (run.routineId === routineId) run.pauseAfterFiringHandled = true;
+}
+
 /** Marks a posted report handled for its run and pauses the routine when its first successful scheduled alert fires with the option on. */
 export function noteAlertOnce(
   routine: Routine | undefined,

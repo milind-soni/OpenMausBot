@@ -12,7 +12,7 @@ import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { intervalAllowsOccurrence, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
-import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, rescheduledLocalTimes, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts"; import { noteAlertOnce } from "./routine-alert-once.ts";
+import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, rescheduledLocalTimes, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts"; import { markRunsHandled, noteAlertOnce } from "./routine-alert-once.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineScript, type RoutineScriptRun, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
@@ -498,9 +498,7 @@ export class RoutineManager {
     const fired = newDelivery ? noteAlertOnce(this.routines.find((candidate) => candidate.id === run.routineId), run, report, this.runs, this.now()) : null;
     if (report) run.report = report;
     else delete run.report;
-    this.saveLater();
-    this.emitRun(run);
-    if (fired) { for (const cancelled of fired.cancelled) this.emitRun(cancelled); interruptRunTurns(fired.waited, this.options); this.emitRoutine(fired.routine); }
+    try { this.saveLater(); } finally { this.emitRun(run); if (fired) { for (const cancelled of fired.cancelled) this.emitRun(cancelled); interruptRunTurns(fired.waited, this.options); this.emitRoutine(fired.routine); } }
     return cloneRun(run);
   }
 
@@ -612,6 +610,7 @@ export class RoutineManager {
       if (!clean.script) delete routine.script;
       if (previousScript && previousScript !== scriptIdentity(routine)) delete routine.scriptRun;
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) delete routine.timeoutMinutes;
+      if (enabledChanged && clean.enabled) markRunsHandled(this.runs, routine.id);
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
       if (request) this.rememberRoutineRequest(request, routine.id, now);
     }, discardResults);

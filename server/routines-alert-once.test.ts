@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loadRoutine } from "./routine-load.ts";
 import { RoutineManager, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
@@ -255,6 +255,68 @@ describe("pausing an automation after firing once", () => {
     expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pauseAfterFiring: true, pausedAfterFiringAt: firedAt });
     const restored = new RoutineManager(h.options);
     expect(restored.routineById(routine.id)).toMatchObject({ enabled: false, pausedAfterFiringAt: firedAt, pauseAfterFiring: true });
+  });
+
+  it("still emits cancelled runs and interrupts waiting ones when the save after pausing throws", async () => {
+    const h = harness();
+    const { routine, runs } = await startScheduled(h, { pauseAfterFiring: true, botIds: ["bot-a", "bot-b"] });
+    const [first, second] = runs;
+    expect(second).toBeDefined();
+    h.manager.handleRuntimeEvent({ eventId: "ask-second", provider: "fake", threadId: second!.threadId!, createdAt: new Date(START).toISOString(), type: "request.opened", requestType: "question", tool: "ask", summary: "Which account?" } as never);
+    expect(h.manager.listRuns().find((candidate) => candidate.id === second!.id)?.status).toBe("waiting");
+    h.finish(first!.threadId!);
+    const interrupted: Array<{ botId: string; threadId: string }> = [];
+    h.options.interruptTurn = async (botId, threadId) => { interrupted.push({ botId, threadId }); };
+    vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => h.manager.noteReport(first!.id, posted(first!))).toThrow("disk full");
+    expect(h.manager.listRuns().find((candidate) => candidate.id === second!.id)).toMatchObject({ status: "cancelled", error: "The routine was paused while this run waited for you" });
+    expect(interrupted).toEqual([{ botId: second!.botId, threadId: second!.threadId }]);
+    expect(h.emitted.some((frame) => frame.kind === "routine.run" && frame.run.id === second!.id && frame.run.status === "cancelled")).toBe(true);
+    expect(h.emitted.some((frame) => frame.kind === "routine" && frame.routine.id === routine.id && frame.routine.enabled === false)).toBe(true);
+  });
+
+  it("does not let a run from before a manual re-enable pause again, while a run started after it still pauses", async () => {
+    const h = harness();
+    const { routine, runs } = await startScheduled(h, { pauseAfterFiring: true });
+    const old = runs[0]!;
+    h.finish(old.threadId!);
+    h.setNow(START + 3 * 60 * 60_000);
+    expect(h.manager.update(routine.id, { enabled: false })?.enabled).toBe(false);
+    h.setNow(START + 4 * 60 * 60_000);
+    expect(h.manager.update(routine.id, { enabled: true })?.enabled).toBe(true);
+    h.setNow(START + 4.5 * 60 * 60_000);
+    h.manager.noteReport(old.id, posted(old, "old-line"));
+    expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: true });
+    expect(h.manager.routineById(routine.id)?.pausedAfterFiringAt).toBeUndefined();
+    const next = h.manager.listRoutines()[0]!.nextRunAt!;
+    h.setNow(next);
+    await h.manager.tick();
+    const fresh = h.manager.listRuns().find((candidate) => candidate.routineId === routine.id && candidate.status === "running" && candidate.id !== old.id)!;
+    expect(fresh).toBeDefined();
+    h.finish(fresh.threadId!);
+    const firedAt = next + 60_000;
+    h.setNow(firedAt);
+    h.manager.noteReport(fresh.id, posted(fresh, "new-line"));
+    expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedAfterFiringAt: firedAt });
+  });
+
+  it("rolls back the handled mark on runs when re-enabling fails to save", async () => {
+    const h = harness();
+    const { routine, runs } = await startScheduled(h, { pauseAfterFiring: true });
+    const old = runs[0]!;
+    h.finish(old.threadId!);
+    h.setNow(START + 30 * 60_000);
+    h.manager.update(routine.id, { enabled: false });
+    const save = vi.spyOn(h.manager as unknown as { save(): void }, "save").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => h.manager.update(routine.id, { enabled: true })).toThrow("disk full");
+    save.mockRestore();
+    expect(h.manager.routineById(routine.id)?.enabled).toBe(false);
+    expect((h.manager as unknown as { runs: RoutineRun[] }).runs.find((run) => run.id === old.id)?.pauseAfterFiringHandled).toBeUndefined();
+    h.setNow(START + 40 * 60_000);
+    expect(h.manager.update(routine.id, { enabled: true })?.enabled).toBe(true);
+    h.manager.noteReport(old.id, posted(old, "old-line"));
+    expect(h.manager.routineById(routine.id)).toMatchObject({ enabled: true });
+    expect(h.manager.routineById(routine.id)?.pausedAfterFiringAt).toBeUndefined();
   });
 
   it("clears the reason on an explicit pause and does not re-pause on stale or duplicate reports, even after a restart", async () => {

@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
@@ -8,7 +9,7 @@ import { automationContextText, createAutomationReports, newestAutomationLines, 
 import { prepareWidgetPress, reopenCancelledPress } from "./chat-widgets.ts";
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb } from "./message-db.ts";
-import type { RoutineRun } from "./routines.ts";
+import { RoutineManager, type RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import { ThreadCache } from "./thread-cache.ts";
 
@@ -484,6 +485,92 @@ describe("automation reports", () => {
     const settledLine = f.lines().at(-1)!;
     expect(settledLine.automation?.question).toBeUndefined();
     expect(f.runs.get(settled.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: settledLine.id, notice: "question" });
+  });
+
+  it("keeps posted elsewhere on a pending report through a restart so its recovery line is not classified as a recovery notice", () => {
+    const f = fixture();
+    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+    f.reports.runFailed(failed, "it ran past its 25-minute limit.");
+    f.busy.add(f.main);
+    const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
+    const ok = f.finished("Checked 14 emails.\nNOTHING NEW", "Inbox brief", { status: "running", finishedAt });
+    f.reports.postedElsewhere({ ...ok });
+    f.runs.get(ok.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(ok.id)! }, `turn-${ok.id}`);
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending", postedElsewhere: true });
+    const restarted = f.create();
+    f.busy.delete(f.main);
+    restarted.flush();
+    const last = f.lines().at(-1)!;
+    expect(last).toMatchObject({ text: recoveredText("Inbox brief", finishedAt), automation: expect.objectContaining({ recovered: true }) });
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: last.id });
+  });
+
+  const interruptedReport = async (note: string | null) => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Pepper" });
+    const main = bot.threadId;
+    let now = Date.parse("2026-12-01T08:00:00Z");
+    const manager = new RoutineManager({
+      file: join(DATA_DIR, `routines-interrupted-${note === null ? "alert" : "note"}.json`),
+      now: () => now,
+      emit: () => {},
+      botState: () => "ready",
+      goalState: () => "ready",
+      createTask: (botId, title, run) => {
+        const task = store.createTask(botId, title, false);
+        if (!task) return null;
+        if (run) store.patchTask(botId, task.threadId, { routineRunId: run.id });
+        return { threadId: task.threadId };
+      },
+      resolveResultsThread: () => ({ threadId: main, main: true }),
+      startTurn: async () => {},
+      interruptTurn: async () => {},
+      interruptGoal: async () => {},
+    });
+    const routine = manager.create({ name: "Inbox brief", prompt: "Check the inbox", botId: bot.id, pauseAfterFiring: true,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: now } });
+    now = routine.nextRunAt!;
+    await manager.tick();
+    const run = manager.listRuns().find((candidate) => candidate.routineId === routine.id && candidate.status === "running")!;
+    expect(run).toBeDefined();
+    manager.handleRuntimeEvent({ eventId: "done", provider: "fake", threadId: run.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
+    const turnId = `turn-${run.id}`;
+    store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: note === null ? "Acme replied about the order." : "NOTHING NEW", turnId, turnTerminal: true });
+    const finished = manager.listRuns().find((candidate) => candidate.id === run.id)!;
+    const notes = new Map<string, string>();
+    if (note !== null) notes.set(run.id, note);
+    const make = () => createAutomationReports({
+      store, routines: () => manager, busy: () => false, wrote: () => {}, notify: () => {},
+      ...(note === null ? {} : { notes: { has: (id: string) => notes.has(id), take: (id: string) => { const value = notes.get(id) ?? null; notes.delete(id); return value; } } }),
+    });
+    const reports = make();
+    const append = store.appendMessage.bind(store);
+    store.appendMessage = ((threadId: string, message: Parameters<Store["appendMessage"]>[1]) => {
+      const added = append(threadId, message);
+      if (message.automation?.runId === run.id) throw new Error("interrupted after append");
+      return added;
+    }) as Store["appendMessage"];
+    expect(() => reports.runSettled(finished, turnId)).toThrow("interrupted after append");
+    store.appendMessage = append;
+    expect(manager.runById(run.id)?.report).toEqual({ state: "pending" });
+    make().flush();
+    return { manager, routine, report: manager.runById(run.id)?.report };
+  };
+
+  it("keeps an automation enabled when a note-only report was appended before an interrupted write, even after restart", async () => {
+    const { manager, routine, report } = await interruptedReport("This note is the app's own, not the bot's reply.");
+    expect(report).toMatchObject({ state: "posted", notice: "note" });
+    expect(manager.routineById(routine.id)).toMatchObject({ enabled: true });
+    expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeUndefined();
+  });
+
+  it("pauses an automation when a real alert was appended before an interrupted write, even after restart", async () => {
+    const { manager, routine, report } = await interruptedReport(null);
+    expect(report).toMatchObject({ state: "posted" });
+    expect((report as { notice?: string }).notice).toBeUndefined();
+    expect(manager.routineById(routine.id)).toMatchObject({ enabled: false });
+    expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
   });
 
   it("marks note-only reports as notes while a real reply with a note and an external note delivery remain alerts", () => {

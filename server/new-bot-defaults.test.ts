@@ -85,6 +85,15 @@ describe("new-bot templates", () => {
     }
   });
 
+  it("saves an automation template that pauses after firing, reloads it, and keeps it on the created routine", () => {
+    const routine = { name: "Watch", prompt: "Check the status", schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3] }, pauseAfterFiring: true };
+    const defaults = newBotDefaultsSchema.parse({ routines: [routine] });
+    expect(defaults.routines).toEqual([routine]);
+    expect(parseConfigPatch({ newBotDefaults: { routines: [routine] } }).newBotDefaults?.routines).toEqual([routine]);
+    expect(newBotDefaultsSchema.parse(JSON.parse(JSON.stringify(defaults))).routines).toEqual([routine]);
+    expect(resolveBotCreationDefaults(defaults, {}).routines).toEqual([routine]);
+  });
+
   it("rejects malformed routines before saving a reusable template", () => {
     const routine = { name: "Check", prompt: "Review status", schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3] }, enabled: false };
     expect(newBotDefaultsSchema.parse({ routines: [routine] }).routines).toEqual([routine]);

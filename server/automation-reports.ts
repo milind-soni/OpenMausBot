@@ -382,13 +382,14 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const written = store.messagesFor(target.threadId).find((message) =>
       (message.automation?.runId === run.id && (message.kind === "text" ? !message.automation.copyOf : message.kind === "widget" && message.automation.copyOf))
       || message.routineRun?.runId === run.id);
+    const source = line.kind === "reply" ? replyOf(run, line.messageId) : undefined;
     const postedElsewhere = marks.get(run.id) === "posted";
     if (written) {
-      const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question: written.automation?.question !== undefined, recovered: written.automation?.recovered === true });
+      const noteOnly = line.kind === "reply" && source !== undefined && read(run, source).quiet;
+      const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question: written.automation?.question !== undefined, recovered: written.automation?.recovered === true, noteOnly });
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id, ...(notice ? { notice } : {}) });
       return true;
     }
-    const source = line.kind === "reply" ? replyOf(run, line.messageId) : undefined;
     const language = deps.threadLanguage?.(target.threadId);
     const own: RunReply = line.kind === "reply" ? read(run, source)
       : { quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") };
@@ -436,6 +437,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         checkLines(retained);
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
+          if (run.report.postedElsewhere) marks.set(run.id, "posted");
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
         }
         for (const run of runs) {
@@ -457,7 +459,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   };
 
   const hold = (key: string, line: Waiting) => {
-    if (line.kind !== "card") deps.routines()?.noteReport(line.run.id, { state: "pending" });
+    if (line.kind !== "card") deps.routines()?.noteReport(line.run.id, { state: "pending", ...(marks.get(line.run.id) === "posted" ? { postedElsewhere: true } : {}) });
     waiting.set(key, line);
     flush();
   };
