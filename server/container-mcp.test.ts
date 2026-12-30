@@ -61,7 +61,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
         child.once("close", resolve);
         child.once("error", reject);
       });
-      child.stdin.end([
+      child.stdout.on("data", () => { if (lines.join("").includes('"id":3')) child.stdin.end(); });
+      child.stdin.write([
         { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
         { method: "notifications/initialized" },
         { id: 2, method: "tools/list" },
@@ -77,7 +78,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
       control.close();
     }
   });
-  it("records each call once, in its own turn, when one hangs into the next turn", async () => {
+  it("records each call once, in its own turn, when one hangs into the next turn, and none that was stopped", async () => {
     const bin = await mkdtemp(join(tmpdir(), "openmausbot-turns-"));
     temporary.push(bin);
     await writeFile(join(bin, "docker"), `#!/usr/bin/env node
@@ -88,6 +89,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 `, { mode: 0o700 });
     const desk = createBurgerDesk({ enabled: () => true });
     let checked = 0;
+    let stopped = false;
     let turn = { botId: "b", threadId: "t", generation: "g1", kind: "computer", turnStartedAt: Date.now() };
     const begin = async (generation: string) => {
       turn = { ...turn, generation, turnStartedAt: Date.now() };
@@ -101,6 +103,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         void route({ req, res, url, path: url.pathname, method: "POST", json } as never);
         return;
       }
+      if (url.searchParams.has("running")) return json(res, 200, { standing: stopped ? "ended" : "on" });
       checked++;
       if (takesAsked(url.searchParams)[0] === undefined) desk.gateChecked(capability);
       json(res, 200, { held: false, helpOpen: false, takeSequence: 0, turn: capability.turnStartedAt });
@@ -136,6 +139,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       act(5, "press");
       await expect.poll(() => answered.has(5), { timeout: 15_000 }).toBe(true);
       expect(finished()).toEqual({ complete: true, calls: ["press"] });
+
+      await begin("g4");
+      act(6, "look");
+      await expect.poll(() => answered.has(6), { timeout: 15_000 }).toBe(true);
+      stopped = true;
+      act(7, "hang");
+      await expect.poll(() => answered.has(7), { timeout: 15_000 }).toBe(true);
+      expect(finished()).toEqual({ complete: false, calls: ["look"] });
     } finally {
       child.kill();
       app.close();
@@ -156,7 +167,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       child.once("close", resolve);
       child.once("error", reject);
     });
-    child.stdin.end([
+    child.stdout.on("data", () => { if (lines.join("").includes('"id":3')) child.stdin.end(); });
+    child.stdin.write([
       { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
       { method: "notifications/initialized" },
       { id: 2, method: "tools/list" },
@@ -181,7 +193,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     );
     await chmod(fakeDocker, 0o700);
 
-    const input = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n';
+    const input = '{"jsonrpc":"2.0","id":1,"result":{"roots":[]}}\n';
     const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(
         process.execPath,
@@ -284,7 +296,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     const closed = new Promise((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
-    child.stdin.end(calls.join("\n") + "\n");
+    child.stdout.on("data", () => { if (stdout.trim().split("\n").length === calls.length) child.stdin.end(); });
+    child.stdin.write(calls.join("\n") + "\n");
     expect(await closed, stderr).toBe(0);
     const results = stdout.trim().split("\n").map((line) => JSON.parse(line));
     expect(results).toHaveLength(4);
@@ -334,7 +347,8 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
       child.on("error", reject);
       child.on("close", (code) => resolve({ code, stdout, stderr }));
-      child.stdin.end(input);
+      child.stdout.on("data", () => { if (stdout.trim().split("\n").length === 2) child.stdin.end(); });
+      child.stdin.write(input);
     });
 
     expect(result.code, result.stderr).toBe(0);

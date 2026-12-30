@@ -57,7 +57,7 @@ import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQu
 
 import { appendNative } from "../native.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts"; import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
-import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
+import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts"; import { acpElicitationCapability, openAcpElicitation, refuseAcpElicitation } from "./elicitation.ts";
 import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
 import { AcpRetryPreparation, raceAbort, runBeforeSpawn, type AcpTurnOwner } from "./retry-preparation.ts";
 import { AcpHost } from "./host.ts"; import { withSkillReads } from "../skill-reads.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
@@ -506,12 +506,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const hosts = new Set<AcpHost>(), signIn = new SignInRequests(support, instanceId);
       // Between turns nothing is brokered; the agent must never block on an unanswered request.
       const refuse = (msg: any, send: (obj: unknown) => void) => {
+        if (refuseAcpElicitation(msg, support.elicitation, send)) return;
         const question = questionRequestFor(support.questionRequests, msg.method);
         send(msg.method === "session/request_permission"
           ? { jsonrpc: "2.0", id: msg.id, result: { outcome: { outcome: "cancelled" } } }
-          : question
-            ? { jsonrpc: "2.0", id: msg.id, result: question.cancelled }
-            : { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+          : question ? { jsonrpc: "2.0", id: msg.id, result: question.cancelled } : { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
       };
       const sharedHost = (hostKey: string | null, threadId: string, cwd: string): AcpHost | null => {
         if (hostKey === null) return null;
@@ -550,6 +549,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem, readRoots: () => support.clientReadRoots?.(current.turn, { instanceId, sessionId: acp.sessionId }) });
             return;
           }
+          if (openAcpElicitation(msg, support, current, send, emit, () => base(threadId, current.turnId))) return;
           const question = questionRequestFor(support.questionRequests, msg.method);
           if (question) return openQuestionRequest(msg, question, current, send, emit, () => base(threadId, current.turnId));
           if (msg.method !== "session/request_permission") {
@@ -1071,8 +1071,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                     protocolVersion: 1, ...(support.initializeMeta ? { _meta: support.initializeMeta } : {}),
                     clientInfo: ACP_CLIENT_INFO,
                     clientCapabilities: {
-                      fs: acpClientFileCapabilities(support.clientFileSystem),
-                      terminal: false,
+                      fs: acpClientFileCapabilities(support.clientFileSystem), terminal: false,
+                      ...acpElicitationCapability(support.elicitation),
                       ...(support.clientCapabilitiesMeta ? { _meta: support.clientCapabilitiesMeta } : {}),
                     },
                   },

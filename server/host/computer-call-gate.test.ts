@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createComputerCallGate, fromEarlierTurn, takesAsked } from "./computer-call-gate.ts";
+import { createCallStanding, createComputerCallGate, createControlAnswer, fromEarlierTurn, runningCallAsked, takesAsked } from "./computer-call-gate.ts";
 import type { AutoVmClaimSlot } from "../auto-vm-claims.ts";
 import { botsWorking } from "../bots-working.ts";
 import { Store } from "../store.ts";
@@ -76,6 +76,45 @@ it.each([
   ["99", undefined, false],
 ])("knows a call of an earlier turn by when it was sent: at %j in a turn begun at %s", (arrived, turnStartedAt, earlier) => {
   expect(fromEarlierTurn(arrived, { turnStartedAt })).toBe(earlier);
+});
+
+it.each([
+  ["running=12&takes=3", { arrived: "12", since: 3 }],
+  ["running=12", { arrived: "12", since: undefined }],
+  ["takes=3&arrived=12", null],
+])("tells the question about a call under way from a check: %s", (query, asked) => {
+  expect(runningCallAsked(new URLSearchParams(query))).toEqual(asked);
+});
+
+it.each([
+  ["on", { arrived: "101", since: 3 }, {}],
+  ["on", { arrived: "101", since: undefined }, { lastTake: 4 }],
+  ["person", { arrived: "101", since: 3 }, { lastTake: 4 }],
+  ["person", { arrived: "101", since: undefined }, { held: true }],
+  ["ended", { arrived: "100", since: 3 }, {}],
+  ["ended", { arrived: "101", since: 3 }, { active: false, held: true }],
+] as const)("says how a call under way stands: %s for %j with %j", (standing, call, now) => {
+  const { held = false, lastTake = 3, active = true } = now as { held?: boolean; lastTake?: number; active?: boolean };
+  const ask = createCallStanding({
+    sharedVm: { snapshot: () => ({ held }), lastTake: () => lastTake },
+    computerGateAnswers: { personCame: (_owner: unknown, person: { held(): boolean; lastTake(): number }, since: number) => person.held() || person.lastTake() > since },
+    internalCapabilityIsActive: () => active,
+  } as unknown as Parameters<typeof createCallStanding>[0]);
+  expect(ask({ threadId: "t", generation: "g", botId: "b", turnStartedAt: 100 }, call)).toBe(standing);
+});
+
+it("only looks when asked about a call under way, and counts a call that wants to act once", async () => {
+  const gate = vi.fn(async () => ({ held: false, helpOpen: false }));
+  const counted = vi.fn();
+  const answer = createControlAnswer({ gate, standing: () => "on", counted });
+  const turn = { turnStartedAt: 100 };
+  expect(await answer(turn, new URLSearchParams("botId=b&running=101&takes=3"))).toEqual({ standing: "on" });
+  expect(await answer(turn, new URLSearchParams("takes=&arrived=99"))).toMatchObject({ held: true });
+  expect([gate, counted].map((called) => called.mock.calls.length)).toEqual([0, 0]);
+  await answer(turn, new URLSearchParams("takes=&arrived=101"));
+  await answer(turn, new URLSearchParams("takes=3&arrived=101"));
+  expect(counted.mock.calls).toEqual([[turn, false], [turn, true]]);
+  expect(gate.mock.calls.map((asked: unknown[]) => asked.slice(3))).toEqual([[undefined, true], [3, true]]);
 });
 
 describe.each(["conversation", "room"] as const)("a call in a %s that asks to use the person's computer", (where) => {

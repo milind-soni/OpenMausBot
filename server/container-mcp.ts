@@ -50,6 +50,7 @@ runMcpBridge({
   label: "Cua Driver",
   rewriteResponse: textInputResultLine,
   consoleChild: true,
+  stopsCalls: true,
   // No liveness watchdog: the runtime CLI talks to a local daemon and fails fast on its own.
   ...(controlUrl && controlToken ? { gate: { url: controlUrl, token: controlToken } } : {}),
   ...(journal ? { journal } : {}),

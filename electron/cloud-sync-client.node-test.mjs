@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SyncAuthError, createSyncClient } from "./cloud-sync-client.mjs";
+import { listHash } from "./cloud-sync-rules.mjs";
 import { CloudAsleepError, createCloudPowerGate } from "./cloud-power.mjs";
 
 const ORIGIN = "https://omb-u-1a2b3c4d5e6f.fly.dev";
@@ -26,6 +27,18 @@ test("marks every call as background work, so My Cloud never counts Files as the
   await client.summary();
   await client.changes(0, 10, new AbortController().signal);
   assert.deepEqual(seen.map((headers) => headers["x-omb-background"]), ["1", "1"]);
+});
+
+test("the list of files: asked about by its hash once files are recorded, and a Cloud that does not know the question lists them", async () => {
+  const listed = [{ path: "a.txt", size: 1, mtimeMs: 1, sha256: "a".repeat(64) }], recorded = new Map([["a.txt", { sha256: "b".repeat(64), size: 9, mtimeMs: 9 }]]);
+  const asked = [];
+  const client = (answer) => createSyncClient({ origin: ORIGIN, fetch: async (url) => { asked.push(url.slice(ORIGIN.length)); return reply(200, answer); } });
+  assert.deepEqual(await client({ files: listed }).files("f"), listed);
+  assert.deepEqual(await client({ files: listed }).files("f", new Map()), listed);
+  assert.deepEqual(await client({ files: listed }).files("f", recorded), listed);
+  assert.deepEqual(await client({ same: true }).files("f", recorded), [{ path: "a.txt", sha256: "b".repeat(64) }]);
+  const question = `/api/sync/folders/f/files?same=${listHash([{ path: "a.txt", sha256: "b".repeat(64) }])}`;
+  assert.deepEqual(asked, ["/api/sync/folders/f/files", "/api/sync/folders/f/files", question, question]);
 });
 
 test("My Cloud going to sleep: its 503 asleep answer holds Files back, and nothing is called while it sleeps", async () => {
