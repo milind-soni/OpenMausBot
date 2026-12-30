@@ -19,7 +19,7 @@ const dump = join(mkdtempSync(join(tmpdir(), "omb-code-turn-")), "turn.json");
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "MacBook Air" },
     cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
 }, hostTimeout(90_000));
 afterAll(async () => { await fx?.close(); rmSync(dirname(dump), { recursive: true, force: true }); });
 

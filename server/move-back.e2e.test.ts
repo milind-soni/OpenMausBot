@@ -71,7 +71,7 @@ it("this computer's server takes a move's writes only from the app's own main pr
 it("a bot that went to My Cloud comes back: its line here is brought up to date, never made again; it is live in one place at every step, also across crashes", async () => {
   rover = (await fx.local("POST", "/api/bots", { name: "Rover", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await fx.local("PATCH", `/api/bots/${rover.id}`, { soul: "You are Rover." })).status).toBe(200);
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   await fx.call("cloud-send:move-bots", "local", [rover.id]);
   await expect.poll(() => moves().moves.length > 0 && moves().moves.every((entry) => entry.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
   await liveOnlyOn(rover.id, "cloud");
@@ -235,7 +235,7 @@ const quiet = (side: Side) => expect.poll(async () => ((await side("GET", "/api/
   { timeout: 60_000, interval: 100 }).toBe(true);
 /** A bot of this computer moved to My Cloud by today's move of chosen bots, leaving its line here. */
 async function onMyCloud(name: string) {
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.`, mcpServers: [] })).status).toBe(200);
   await fx.call("cloud-send:move-bots", "local", [bot.id]);

@@ -84,6 +84,8 @@ export function oneHomeCloud(state) {
     machine: machine?.origin ?? null,
     ready: connected && machine?.status === "ready" && Boolean(machine.origin),
     moves: connected && machine?.moves === true,
+    // Single bots, when the person asks: never read by the move of everything (one-home.mjs), its lines or its offers.
+    ...(connected && machine?.botMoves === true ? { botMoves: true } : {}),
     ended: connected && Boolean(machine?.hold),
     paid: connected && state.entitlement?.status === "active" && !trialOn && !teamPlan(state),
     ...(homecoming ? { homecoming: { installationId: homecoming.installationId, name: homecoming.name } } : {}),
@@ -302,7 +304,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // The person says which bots go, once, when there is a choice to make.
   const choice = jsonFile(() => join(dirname(journalFile()), "one-home-choice.json"));
   const botsHere = async () => choosable((await local.json("/api/bots?messages=0"))?.bots);
-  const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
+  const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && (cloud.moves || cloud.botMoves) && !cloud.ended); };
+  /** Everything may move there: the Admin's word on the one-time move, and no other. */
+  const cloudTakesAll = () => oneHomeCloud(account()?.state())?.moves === true;
   const botMoves = jsonFile(() => join(dirname(journalFile()), "bot-moves.json"));
   botMove = createBotMove({ journal: botMoves, local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation, t,
     // A move of one bot elsewhere that stopped is over once the bot goes to My Cloud (placeMove, below).
@@ -581,6 +585,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   sendDeps.ipcMain.handle("cloud-send:move-bots", onPage("cloud-send:move-bots", (ids, options) => moveBots(ids, options)));
   sendDeps.ipcMain.handle("place-move:ask", localPage("place-move:ask", async (card, key) => { await asks.accept(card, key); return { accepted: true }; }));
   sendDeps.ipcMain.handle("cloud-send:move-everything", onPage("cloud-send:move-everything", () => {
+    if (!cloudTakesAll()) throw new Error(t("native.cloud.keepNoCloud"));
     choice.write({ v: 1, answered: true });
     void botMove.drop().catch((error) => log(`bot move: ${error?.message ?? error}`));
     for (const botId of placeMove.moving()) placeMove.cancel(botId);
@@ -599,8 +604,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     ...send,
     /** A move of everything that just began stops a bot moving alone, then the page is told as before. */
     publish: () => { placeMove.sweep(); return send.publish(); },
-    /** The switch "Keep this computer's bots on this computer", as Settings shows it, and the person turning it. */
-    keep: { state: keepState, set: (on) => home.keep(on === true) },
+    /** The switch "Keep this computer's bots on this computer", as Settings shows it, the person turning it, and whether
+     * turning it off would move them (`takesAll`). */
+    keep: { state: keepState, set: (on) => home.keep(on === true), takesAll: cloudTakesAll },
     stayed,
     /** Why the account signed in can't be left now: its move, or a bot of its own moving into a team, is under way. */
     holding: () => { const bot = teamMove.view()?.phase; return home.moving() || (bot && !["done", "failed"].includes(bot)) || botMove.moving().length || placeMove.moving().length || asks.moving() ? "moving" : null; },
