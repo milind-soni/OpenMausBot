@@ -1,8 +1,8 @@
 import { TransportError } from "../browser-lost-call.ts";
-import { daemonSocketTimeout } from "../browser-tool-shape.ts";
+import { daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET } from "../browser-tool-shape.ts";
 import type { RelayCommand } from "../browser-runtime.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_DETAILS, ACTION_SELECTOR } from "./cdp/controls.ts";
+import { ACTION_LABEL, ACTION_ROLE, ACTION_SELECTOR } from "./cdp/controls.ts";
 
 type PageCommand = { action: "navigate"; url: string } | { action: "snapshot"; compact: boolean; interactive: true };
 
@@ -44,6 +44,7 @@ export async function runPageCommand(send: Send, command: PageCommand, timeoutMs
 interface DialogInventory {
   url: string;
   controls: Array<{ role: string; name: string; count: number }>;
+  overflow?: boolean;
 }
 
 const OPENING_CONTROLS = `(() => {
@@ -57,28 +58,52 @@ const OPENING_CONTROLS = `(() => {
     }
   };
   visit(document, false);
-  if (!roots.some(({ root }) => root.querySelector(dialog))) return;
-  const details = ${ACTION_DETAILS};
+  const actions = '${ACTION_SELECTOR}';
+  const visible = node => node.checkVisibility({ visibilityProperty: true }) && !node.closest(hidden);
+  const label = ${ACTION_LABEL};
+  const roleOf = ${ACTION_ROLE};
+  const insideDialog = new Set();
+  const roles = new Set();
   const seen = new Map();
+  let remaining = ${DEFAULT_BROWSER_RESULT_BUDGET};
   for (const { root, inside } of roots) {
-    for (const node of root.querySelectorAll('${ACTION_SELECTOR}')) {
-      if (!node.checkVisibility({ visibilityProperty: true }) || node.closest(hidden)) continue;
-      const { role, name } = details(node);
+    if (!inside && !root.querySelector(dialog)) continue;
+    for (const node of root.querySelectorAll(inside ? actions : ":is(" + dialog + ") :is(" + actions + ")")) {
+      if (!visible(node)) continue;
+      const role = roleOf(node);
+      const { name } = label(node);
       const key = JSON.stringify([role, name]);
-      const item = seen.get(key) || { role, name, count: 0, dialog: false };
-      item.count++;
-      item.dialog ||= inside || !!node.closest(dialog);
-      seen.set(key, item);
+      insideDialog.add(node);
+      roles.add(role);
+      const item = seen.get(key);
+      if (item) item.count++;
+      else {
+        remaining -= key.length;
+        if (remaining < 0) return { url: location.href, controls: [], overflow: true };
+        seen.set(key, { role, name, count: 1 });
+      }
     }
   }
-  return { url: location.href, controls: Array.from(seen.values()).filter(item => item.dialog).slice(0, 64) };
+  if (!seen.size) return;
+  for (const { root, inside } of roots) {
+    if (inside) continue;
+    for (const node of root.querySelectorAll(actions)) {
+      if (insideDialog.has(node)) continue;
+      const role = roleOf(node);
+      if (!roles.has(role) || !visible(node)) continue;
+      const item = seen.get(JSON.stringify([role, label(node).name]));
+      if (item) item.count++;
+    }
+  }
+  return { url: location.href, controls: Array.from(seen.values()) };
 })()`;
 
 type Snapshot = Awaited<ReturnType<typeof runPageCommand>>;
 
 export function missingDialogControls(snapshot: Snapshot, current: DialogInventory | undefined) {
   const data = snapshot.structuredContent.response.data;
-  if (snapshot.isError || !current?.controls.length || current.url !== data?.origin || !data.refs || typeof data.refs !== "object") return false;
+  if (snapshot.isError || !current || current.url !== data?.origin || !data.refs || typeof data.refs !== "object") return false;
+  if (current.overflow) return true;
   const key = (role: string, name: string) => JSON.stringify([role.toLowerCase(), name.replace(/\s+/gu, " ").trim()]);
   const counts = new Map<string, number>();
   for (const ref of Object.values(data.refs)) {

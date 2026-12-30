@@ -71,8 +71,7 @@ export const ACTION_ROLE = `node => node.getAttribute("role")?.trim().toLowerCas
   (node.matches("a[href]") ? "link" : node.matches("summary") ? "DisclosureTriangle" :
     node.matches("${CHOICE_SELECTOR}") ? node.type : node.matches("${BUTTON_SELECTOR}") ? "button" : "")`;
 
-export const ACTION_DETAILS = `action => {
-  const details = {};
+export const ACTION_LABEL = `action => {
   const labelledBy = action.getAttribute("aria-labelledby");
   const references = labelledBy?.trim().split(/\\s+/).map(id => {
     const node = action.getRootNode().getElementById(id);
@@ -84,14 +83,17 @@ export const ACTION_DETAILS = `action => {
   const caption = choice ? Array.from(action.labels || [], textOf).join(" ") :
     action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : textOf(action);
   const name = ((label || caption).trim() || action.getAttribute("alt") || action.title || "").replace(/\\s+/g, " ").trim().slice(0, 512);
-  details.name = name;
+  const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
+  const visible = text && text.replace(${COUNT}, "") === name ? name : text;
+  return { name, caption: visible };
+}`;
+
+export const ACTION_DETAILS = `action => {
+  const details = (${ACTION_LABEL})(action);
   details.row = (${ROW_LABEL})(action);
   if (action.matches("a[href]")) details.url = action.href;
   details.actionBinding = (${ACTION_BINDING})(action);
-  const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
-  const visible = text && text.replace(${COUNT}, "") === name ? name : text;
-  details.caption = visible;
   details.role = (${ACTION_ROLE})(action);
-  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);
+  details.identity = JSON.stringify([details.name, details.caption, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);
   return details;
 }`;

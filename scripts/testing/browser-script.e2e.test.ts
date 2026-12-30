@@ -167,7 +167,21 @@ describe("a browser script on agent-browser and its Chrome", () => {
         expect(clicked.isError, textOf(clicked)).not.toBe(true);
         expect(textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"42"');
       }
+      const choices = Array.from({ length: 80 }, (_, n) => `<button>Option ${n}</button>`).join("");
+      const list = host.fx.page("/long-dialog", `<section role="dialog">${choices}</section>`);
+      inject = `(() => {
+        document.querySelector("section").insertAdjacentHTML("beforeend", "<button>Apply selection</button>");
+        return true;
+      })()`;
+      snapshots = 0;
+      const updated = await host.call("agent_browser_open", { url: list });
+      expect(textOf(updated)).toContain('button "Apply selection"');
+      expect(snapshots).toBe(2);
       inject = "";
+      snapshots = 0;
+      const unchanged = await host.call("agent_browser_open", { url: list });
+      expect(textOf(unchanged)).toContain('button "Option 79"');
+      expect(snapshots).toBe(1);
       snapshots = 0;
       const url = host.fx.page("/present", `<div role="dialog">
         <span id="caption">Choose dates</span><button aria-labelledby="caption">Change</button>
