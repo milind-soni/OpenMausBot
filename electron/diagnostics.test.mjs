@@ -308,6 +308,11 @@ describe("formatDesktopCrashRecord", () => {
     expect(formatDesktopCrashRecord({ kind: "child", reason: "clean-exit" })).toBeNull();
   });
 
+  it("records what the app did about a crashed window page", () => {
+    expect(formatDesktopCrashRecord({ kind: "recovery", attempt: 2 })).toBe("event=page-recovery surface=main-window action=reload attempt=2");
+    expect(formatDesktopCrashRecord({ kind: "recovery" })).toBe("event=page-recovery surface=main-window action=gave-up");
+  });
+
   it("reduces a fatal main-process error to its type without reading its message or stack", () => {
     const error = new TypeError("secret user text from C:\\Users\\Ada\\private.txt");
     error.stack = [
