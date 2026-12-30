@@ -10,6 +10,7 @@ export const TOOL_SCOPE_SUPPORT = {
   minimaxCodeAgent: "none",
   // Qoder also loads MCP servers from its own settings, which a scope cannot filter.
   qoderAgent: "none",
+  primeAgent: "none",
   opencodeGo: "mcp", qwenAgent: "mcp", hermesAgent: "mcp", clineAgent: "mcp", copilotAgent: "mcp", commandCodeAgent: "mcp", kiroAgent: "mcp", devinAgent: "mcp", ompAgent: "mcp", mistralVibeAgent: "mcp", deepseekAgent: "mcp", customAcp: "mcp", antigravityAgent: "mcp", museCode: "mcp",
 } as const;
 

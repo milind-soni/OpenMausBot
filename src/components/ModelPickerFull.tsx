@@ -72,15 +72,16 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   );
 }
 
-export function FollowBotModelRow({ name, model, follows, resetsNewThreads, onPick }: { name: string; model: string; follows: boolean; resetsNewThreads?: boolean; onPick: () => void }) {
+export function FollowBotModelRow({ name, model, follows, resetsNewThreads, disabled = false, onPick }: { name: string; model: string; follows: boolean; resetsNewThreads?: boolean; disabled?: boolean; onPick: () => void }) {
   return (
     <button
       type="button"
       data-follow-bot-model
       data-menu-row
       aria-pressed={follows}
+      disabled={disabled}
       onClick={onPick}
-      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06]"
+      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] disabled:cursor-not-allowed disabled:text-ink-tertiary disabled:hover:bg-transparent"
     >
       <span className="min-w-0 py-1">
         <span className="flex items-baseline gap-2">

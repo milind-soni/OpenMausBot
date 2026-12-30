@@ -230,6 +230,16 @@ linuxBox("the box plan", () => {
     expect(visibleInBox(plan, join(dataDir, "providers", "pi-own", "b".repeat(64), "agent", "models.json"))).toBe("none");
   });
 
+  it("mounts external PRIME_AGENT_CODING_AGENT_DIR only for primeAgent, never for other engines or unnamed spawns", () => {
+    const ext = "/opt/prime-work";
+    const primePlan = planBox(setup(), { command: "/usr/bin/prime-agent", args: [], cwd, env: { HOME: home, PRIME_AGENT_CODING_AGENT_DIR: ext }, engine: "primeAgent" });
+    expect(visibleInBox(primePlan, join(ext, "auth.json"))).toBe("rw");
+    for (const engine of ["claudeAgent", "piAgent", undefined] as const) {
+      const other = planBox(setup(), { command: "/usr/bin/claude", args: [], cwd, env: { HOME: home, PRIME_AGENT_CODING_AGENT_DIR: ext }, engine });
+      expect(visibleInBox(other, join(ext, "auth.json")), String(engine)).toBe("none");
+    }
+  });
+
   it("a cwd outside the data folder is the turn's folder; a bot named by the caller gets its own folder", () => {
     const plan = planBox(setup(), { command: "/usr/bin/codex", args: [], cwd: "/data/projects/site", env: { HOME: home }, botId: "bot-z" });
     expect(plan.botId).toBe("bot-z");

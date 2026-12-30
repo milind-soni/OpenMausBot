@@ -221,7 +221,7 @@ export function botRow(bot, home) {
 export function readyAis(body) {
   const instances = record(body) && Array.isArray(body.instances) ? body.instances : [];
   const ready = (instance) => record(instance) && record(instance.snapshot) && instance.snapshot.state === "available" && instance.snapshot.freeFallback !== true
-    && (instance.driverKind === "clineAgent" ? instance.snapshot.authenticated === true : instance.access === "custom" || instance.snapshot.authenticated !== false);
+    && (instance.driverKind === "clineAgent" || instance.driverKind === "primeAgent" ? instance.snapshot.authenticated === true : instance.access === "custom" || instance.snapshot.authenticated !== false);
   const seen = new Set();
   return instances.filter(ready).map((instance) => ({ name: text(instance.displayName, 60), kind: text(instance.driverKind, 40) }))
     .filter((ai) => ai.name && !seen.has(ai.name) && seen.add(ai.name)).slice(0, 20);

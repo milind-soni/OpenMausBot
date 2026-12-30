@@ -12,7 +12,7 @@ import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-cata
 const AGENT_DEFAULT = { id: "agent-default", label: "OMP default (configured)" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [{ ...AGENT_DEFAULT, custom: true }] };
 const WORKSPACE_CREDENTIALS = new Set<string>(WORKSPACE_CREDENTIAL_ENV);
-const CREDENTIAL_ENV = PROVIDER_CREDENTIAL_ENV.filter((key) => !WORKSPACE_CREDENTIALS.has(key));
+const CREDENTIAL_ENV = PROVIDER_CREDENTIAL_ENV.filter((key) => !WORKSPACE_CREDENTIALS.has(key) && key !== "PRIME_API_KEY" && key !== "PRIME_TEAM_ID");
 const MAX_DISCOVERED_MODELS = 4096;
 const VARIANT_DISCOVERY_MODEL_LIMIT = 128;
 const DISCOVERY: AcpDiscoveryOptions = {

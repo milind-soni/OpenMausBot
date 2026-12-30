@@ -2,7 +2,7 @@ import { ArrowUpRight, KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { EngineGroupLabel } from "@/components/EngineGroupLabel";
-import { EngineSetup, installCommandFor } from "@/components/EngineSetup";
+import { EngineSetup, engineSetupIntent, installCommandFor } from "@/components/EngineSetup";
 import { InstanceProviderMark } from "@/components/ProviderIcons";
 import { WindowDragStrip } from "@/components/DesktopCapabilities";
 import { splitEngineRail } from "@/lib/engine-rail";
@@ -70,7 +70,7 @@ export function NoEngines() {
                 </div>
                 <EngineSetup
                   instance={instance}
-                  intent={instance.access === "custom" ? "inject" : "cloud"}
+                  intent={engineSetupIntent(instance)}
                   className="mt-0.5"
                 />
               </div>

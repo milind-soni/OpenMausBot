@@ -9,7 +9,7 @@ import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
 import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
-import { modelName, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
+import { isPickerPaneBlocked, isSelectionBlocked, modelName, requiresEngineSignIn, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
 export { modelSelectionForPick } from "@/lib/model-choices";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
@@ -17,7 +17,7 @@ import type { Typeahead } from "@/lib/menu-keys";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
-import { ApiKeyHint, EngineSetup, EngineUpdateNotice, InstanceAccountNotes, needsCli, needsSignIn, openKeysFor } from "./EngineSetup";
+import { ApiKeyHint, EngineSetup, EngineUpdateNotice, InstanceAccountNotes, engineSetupIntent, needsCli, openKeysFor } from "./EngineSetup";
 import { offersLocalModels, probeLocalModels } from "./local-model-probe";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
@@ -456,9 +456,10 @@ export function ModelPicker({
   const follows = threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
   const botModelInstance = state.instances.find((instance) => instance.instanceId === profile.modelSelection.instanceId);
   const botModelName = botModelInstance ? `${engineDisplayName(botModelInstance)} · ${modelLabel(botModelInstance, profile.modelSelection.model)}${variantSuffix(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant)}` : profile.modelSelection.model;
+  const botModelBlocked = isSelectionBlocked(botModelInstance, profile.modelSelection.model);
 
   const pickBotModel = () => {
-    if (bot.busy) return;
+    if (bot.busy || (follows === false && botModelBlocked)) return;
     if (follows !== false) {
       close(true);
       return;
@@ -517,11 +518,7 @@ export function ModelPicker({
   const filteredHiddenCustom = filterCustomModels(hiddenCustom, query);
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
-  const blocked = railInstance
-    ? pane === "custom"
-      ? needsCli(railInstance)
-      : needsCli(railInstance) || needsSignIn(railInstance)
-    : false;
+  const blocked = isPickerPaneBlocked(railInstance, pane);
   const canOpenCustom = Boolean(railInstance && !needsCli(railInstance));
   const canReturnToOfficial = official.length > 0;
   const lookingForLocal = Boolean(railInstance && probing.has(railInstance.instanceId));
@@ -584,7 +581,7 @@ export function ModelPicker({
   const attention = !active ? undefined
     : active.policy ? t("policy.managedBy", { organization: active.policy.organizationName })
       : needsCli(active) ? t("model.setupRequired")
-        : needsSignIn(active) && !isCustomOnly(active) && !currentOption?.custom ? t("model.signInRequired") : currentOption?.orgBlocked ? t("model.orgBlocked") : currentOption?.needsCliUpdate ? t("engines.updateClaude") : undefined;
+        : requiresEngineSignIn(active, currentOption) ? t("model.signInRequired") : currentOption?.orgBlocked ? t("model.orgBlocked") : currentOption?.needsCliUpdate ? t("engines.updateClaude") : undefined;
   const summary = active
     ? `${engineDisplayName(active)} · ${modelLabel(active, selection.model)}${
         modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
@@ -687,7 +684,7 @@ export function ModelPicker({
         </div>
       )}
       {follows !== undefined && (
-        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} resetsNewThreads={ownerOrAdmin === true} onPick={pickBotModel} />
+        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} resetsNewThreads={ownerOrAdmin === true} disabled={!follows && botModelBlocked} onPick={pickBotModel} />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
         {(pickerInstances.length > 0 || canSetUpGlm) && <ModelEngineRail instances={pickerInstances} used={new Set([...warnedInstances, selection.instanceId])} selectedInstance={railInstance} claudeInstance={claudeRailInstance} openaiInstance={openaiRailInstance} onSelect={selectRail}
@@ -741,7 +738,7 @@ export function ModelPicker({
                 )}
                 {railInstance.access === "api"
                   ? <ApiKeyHint instance={railInstance} />
-                  : pane === "custom" && <div className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{t("model.localHint")}</div>}
+                  : pane === "custom" && !blocked && <div className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{t("model.localHint")}</div>}
               </div>
 
               {pane === "custom" && canReturnToOfficial && (
@@ -768,14 +765,14 @@ export function ModelPicker({
                 </div>
               ) : blocked ? (
                 <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
-                  <EngineSetup instance={railInstance} intent={pane === "custom" ? "inject" : "cloud"} quiet={!advanced} onHost={remote} />
-                  <p className="mt-2 text-center text-[12px] leading-4 text-ink-tertiary">
-                    {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
-                      ? official.length === 1
-                        ? t("model.afterSetupOne")
-                        : t("model.afterSetupMany", { count: official.length })
-                      : t("model.localSoon")}
-                  </p>
+                  <EngineSetup instance={railInstance} intent={pane === "custom" ? engineSetupIntent(railInstance) : "cloud"} quiet={!advanced} onHost={remote} />
+                  {(railInstance.snapshot.chatgptPlan || (pane === "main" && official.length > 0) || needsCli(railInstance)) && (
+                    <p className="mt-2 text-center text-[12px] leading-4 text-ink-tertiary">
+                      {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
+                        ? official.length === 1 ? t("model.afterSetupOne") : t("model.afterSetupMany", { count: official.length })
+                        : t("model.localSoon")}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <>
@@ -939,7 +936,7 @@ export function ModelPicker({
           page={page} onPage={goPage}
           query={query}
           bot={profile}
-          botModel={{ resetsNewThreads: ownerOrAdmin === true, label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
+          botModel={{ resetsNewThreads: ownerOrAdmin === true, disabled: follows === false && botModelBlocked, label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
           thinking={thinking}
           idPrefix={menuId}
           onQuery={setQuery}

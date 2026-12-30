@@ -35,7 +35,7 @@ export interface SimpleModelListProps extends SimpleMenuActions {
   menu: SimpleMenu;
   query: string;
   bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody">;
-  botModel: { label: string; title: string; resetsNewThreads?: boolean };
+  botModel: { label: string; title: string; resetsNewThreads?: boolean; disabled?: boolean };
   thinking?: SimpleThinking | null;
   idPrefix: string;
   /** Left out where the list is one AI's and something above it already names that AI. */
@@ -313,7 +313,7 @@ export function SimpleModelList(props: SimpleModelListProps) {
           )}
           {menu.follow && (
             <button type="button" data-menu-row data-follow-bot-model aria-pressed="false" tabIndex={-1} title={props.botModel.title}
-              onClick={props.onFollowBot} className={SIMPLE_MENU_ROW}>
+              disabled={props.botModel.disabled} onClick={props.onFollowBot} className={SIMPLE_MENU_ROW}>
               <Gutter><BotAvatar bot={props.bot} size={16} state="happy" animated={false} label="" /></Gutter>
               <RowLines label={t("model.useBotModel", { name: props.bot.name })}>
                 <span className={SIMPLE_MENU_META}>{props.botModel.label}</span>

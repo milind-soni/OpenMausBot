@@ -57,6 +57,7 @@ export const DEFAULT_FLEET: InstanceConfigMap = {
   cline: { driver: "clineAgent" },
   pi: { driver: "piAgent" },
   omp: { driver: "ompAgent" },
+  prime: { driver: "primeAgent" },
 };
 
 const CUSTOM_ONLY = {
@@ -65,6 +66,7 @@ const CUSTOM_ONLY = {
   cline: { driver: "clineAgent" },
   pi: { driver: "piAgent" },
   omp: { driver: "ompAgent" },
+  prime: { driver: "primeAgent" },
   mistralVibe: { driver: "mistralVibeAgent" },
 } as const;
 

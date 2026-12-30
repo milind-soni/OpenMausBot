@@ -43,6 +43,20 @@ describe("new bot default model selection", () => {
     const preferred = { instanceId: "codex", model: "selected-model" };
     expect(selectDefaultModelSelection([claude, instance], preferred)).toEqual(preferred);
   });
+  it("never treats an installed signed-out Prime Agent as ready or auto-selectable", () => {
+    const primeOut = {
+      instanceId: "prime", driverKind: "primeAgent", access: "custom" as const,
+      snapshot: { state: "available", authenticated: false } satisfies ProviderSnapshot,
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+    };
+    expect(readyToRun(primeOut)).toBe(false);
+    expect(selectDefaultModelSelection([primeOut, codex])).toEqual({ instanceId: "codex", model: "codex-default" });
+    expect(selectDefaultModelSelection([primeOut], { instanceId: "prime", model: "agent-default" })).toEqual({ instanceId: "", model: "" });
+    const primeIn = { ...primeOut, snapshot: { state: "available", authenticated: true } satisfies ProviderSnapshot };
+    expect(readyToRun(primeIn)).toBe(true);
+    expect(selectDefaultModelSelection([primeIn], { instanceId: "prime", model: "agent-default" }))
+      .toEqual({ instanceId: "prime", model: "agent-default" });
+  });
   it("preserves an intentional variant for ACP validation, including variants absent from the preview catalog", () => {
     const preferred = { instanceId: "codex", model: "selected-model", variant: "default" };
     expect(selectDefaultModelSelection([{ ...codex, capabilities: { modelVariants: true } }], preferred))

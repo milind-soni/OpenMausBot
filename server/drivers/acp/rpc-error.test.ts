@@ -73,6 +73,17 @@ describe("acpMissingSession", () => {
     }, "session/load");
     expect(acpMissingSession(error, cursor)).toBe(false);
   });
+
+  it("accepts Prime Agent's Unknown session reason only on session/load or session/resume for the exact cursor", () => {
+    const loadError = acpRpcError({ code: -32602, message: "Invalid params", data: { reason: `Unknown session: ${cursor}` } }, "session/load");
+    const resumeError = acpRpcError({ code: -32602, message: "Invalid params", data: { reason: `Unknown session: ${cursor}` } }, "session/resume");
+    expect(acpMissingSession(loadError, cursor)).toBe(true);
+    expect(acpMissingSession(resumeError, cursor)).toBe(true);
+    expect(acpMissingSession(loadError, "other-session")).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: "Invalid params", data: { reason: "Unknown session: session-10" } }, "session/load"), "session-1")).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: "Invalid params", data: { reason: `Unknown session: ${cursor}` } }, "session/prompt"), cursor)).toBe(false);
+    expect(acpMissingSession({ code: -32602, message: "Invalid params", data: { reason: `Unknown session: ${cursor}` } }, cursor)).toBe(false);
+  });
 });
 
 describe("retryTransient", () => {

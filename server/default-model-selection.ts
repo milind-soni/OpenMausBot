@@ -1,4 +1,5 @@
 import { freeFallback, rankAis } from "../shared/ai-ranking.ts";
+import { customSignInEngine } from "../shared/engine-sign-in.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import type { EffortLevel, EngineAccess, InstanceConfigMap, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
 
@@ -48,9 +49,11 @@ export function confirmedAvailable(instance: Pick<SelectableInstance, "snapshot"
   return instance.snapshot.state === "available" && instance.snapshot.unverified !== true;
 }
 
-/** A custom endpoint brings its own credential, so its sign-in state does not count. */
+/** A custom endpoint brings its own credential, so its sign-in state does not count (except custom CLIs that check their own sign-in). */
 export function signedOut(instance: SelectableInstance): boolean {
-  return instance.snapshot.state === "available" && instance.access !== "custom" && instance.snapshot.authenticated === false;
+  return instance.snapshot.state === "available"
+    && (instance.access !== "custom" || customSignInEngine(instance))
+    && instance.snapshot.authenticated === false;
 }
 
 export function readyToRun(instance: SelectableInstance, context: DefaultSelectionContext = {}): boolean {

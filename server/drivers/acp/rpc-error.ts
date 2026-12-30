@@ -90,6 +90,9 @@ export function acpMissingSession(error: unknown, cursor: string): boolean {
   const refusal = record ? vendorFailures.get(record) : undefined;
   if (!refusal || (refusal.method !== "session/load" && refusal.method !== "session/resume")) return false;
   if (record?.code === -32000 && MISSING_SESSION_GENERIC.test(refusal.message)) return true;
+  if (data && typeof data === "object" && !Array.isArray(data) && (data as Record<string, unknown>).reason === `Unknown session: ${cursor}`) {
+    return true;
+  }
   const named = refusal.message.match(MISSING_SESSION_MESSAGE);
   const matched = named?.[1] ?? named?.[2] ?? named?.[3] ?? named?.[4];
   return matched === cursor;

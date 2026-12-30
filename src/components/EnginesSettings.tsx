@@ -5,7 +5,7 @@ import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { api, type InstanceInfo } from "@/state/store";
 import { useShowInstances } from "@/state/use-show-instances";
-import { EngineCard, EngineSections, RefreshEngines, engineReady } from "./EngineLibrary";
+import { EngineCard, EngineSections, RefreshEngines, engineReady, engineSetupIntent } from "./EngineLibrary";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
@@ -447,7 +447,7 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   return (
     <EngineCard instance={instance} bare={bare}>
       {policyNote}
-      {!engineReady(instance) && <EngineSetup instance={instance} intent={instance.access === "custom" ? "inject" : "cloud"} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
+      {!engineReady(instance) && <EngineSetup instance={instance} intent={engineSetupIntent(instance)} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
       {engineReady(instance) && <ApiKeyEngineManage instance={instance} className="mt-3" />}
       {engineReady(instance) && instance.serverKind === "ollama" && <OllamaModels instance={instance} className="mt-3" />}
       {/* A server added by address (LM Studio, Ollama, a gateway) is removed here too, not only from API keys. */}

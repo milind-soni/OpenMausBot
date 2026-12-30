@@ -809,3 +809,72 @@ describe("older models behind Show all", () => {
     expect(document.activeElement).toBe(menuRow("Show all"));
   });
 });
+
+describe("signed-out Prime Agent in Simple and full pickers", () => {
+  const prime = (authenticated: boolean): InstanceInfo => ({
+    instanceId: "prime",
+    driverKind: "primeAgent",
+    displayName: "Prime Agent",
+    access: "custom",
+    install: { signInCommand: "prime-agent", command: { darwin: "install-prime", linux: "install-prime" } },
+    snapshot: { state: "available", version: "0.10.10", authenticated },
+    modelsUnconfirmed: true,
+    models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+  });
+
+  for (const advanced of [true, false]) {
+    for (const authenticated of [false, true]) {
+      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "selects signed-in" : "shows /login instead of selecting signed-out"} Prime Agent`, () => {
+        fixture.advanced = advanced;
+        fixture.instances = [claude(three), prime(authenticated)];
+        render();
+        flushSync(() => chip().click());
+        if (advanced) {
+          const target = menu()!.querySelector<HTMLButtonElement>('button[aria-label="Prime Agent"]')!;
+          expect(target).toBeTruthy();
+          flushSync(() => target.click());
+        } else {
+          flushSync(() => menu()!.querySelector<HTMLButtonElement>('[data-simple-go="ai"]')!.click());
+        }
+        const pick = advanced
+          ? [...menu()!.querySelectorAll<HTMLButtonElement>("button[data-menu-row]")].find((row) => row.textContent?.includes("Prime Agent default"))
+          : menu()!.querySelector<HTMLButtonElement>('[data-simple-ai="prime"]');
+        if (advanced && !authenticated) {
+          expect(menu()!.textContent).not.toContain("Local models");
+          expect(menu()!.textContent).toContain("/login");
+          expect(pick).toBeUndefined();
+        }
+        if (pick) flushSync(() => pick.click());
+        if (!authenticated) expect(menu()!.textContent).toContain("/login");
+        const sent = fixture.dispatch.mock.calls.map((call) => call[0]).filter((action) => action?.type === "setModel").map((action) => action.selection);
+        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated);
+      });
+
+      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "allows" : "blocks"} "Use bot's model" when the bot default is ${authenticated ? "signed-in" : "signed-out"} Prime Agent`, async () => {
+        fixture.advanced = advanced;
+        fixture.instances = [claude(three), prime(authenticated)];
+        const threadBot: Bot = {
+          ...scout("claude-opus-5-5"),
+          modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+        };
+        fixture.bots = [{
+          ...scout("claude-opus-5-5"),
+          modelSelection: { instanceId: "prime", model: "agent-default" },
+          tasks: [{
+            threadId: "thread-scout", title: "thread-scout", createdAt: 1,
+            modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+            followsBotModel: false,
+          }],
+        }];
+        render(threadBot);
+        await openWith("click");
+        const follow = menu()!.querySelector<HTMLButtonElement>("[data-follow-bot-model]")!;
+        expect(follow).toBeTruthy();
+        expect(follow.disabled).toBe(!authenticated);
+        flushSync(() => follow.click());
+        const sent = fixture.dispatch.mock.calls.map((call) => call[0]).filter((action) => action?.type === "setModel").map((action) => action.selection);
+        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated);
+      });
+    }
+  }
+});

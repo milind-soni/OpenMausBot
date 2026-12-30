@@ -1,5 +1,6 @@
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { needsCli, needsSignIn } from "@/components/EngineSetup";
+import { customSignInEngine } from "../../shared/engine-sign-in";
 import { t } from "./i18n";
 import { modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
@@ -154,10 +155,26 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
   return repeated;
 }
 
+export function requiresEngineSignIn(instance: InstanceInfo | undefined, option?: Pick<ModelOption, "custom">): boolean {
+  return Boolean(instance && needsSignIn(instance) && (customSignInEngine(instance) || (!isCustomOnly(instance) && !option?.custom)));
+}
+
+export function isPickerPaneBlocked(instance: InstanceInfo | undefined, pane: "main" | "custom"): boolean {
+  if (!instance) return false;
+  return needsCli(instance) || ((pane !== "custom" || customSignInEngine(instance)) && needsSignIn(instance));
+}
+
+export function isSelectionBlocked(instance: InstanceInfo | undefined, model: string): boolean {
+  if (!instance) return false;
+  const option = instance.models.options.find((candidate) => candidate.id === model);
+  return Boolean(instance.policy || needsCli(instance) || requiresEngineSignIn(instance, option) || option?.orgBlocked || option?.needsCliUpdate !== undefined);
+}
+
 function listedModels(instance: InstanceInfo, expandVariants: boolean, hidden: ReadonlySet<string>, keepId?: string) {
-  const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
+  const signInRequired = customSignInEngine(instance);
+  const signedOut = (signInRequired || !isCustomOnly(instance)) && needsSignIn(instance);
   const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
-  const localOptions = instance.models.options.filter((option) => option.custom);
+  const localOptions = signedOut && signInRequired ? [] : instance.models.options.filter((option) => option.custom);
   const listed = expandVariants ? modelChoices(instance, own) : own;
   const official = splitHiddenModels(listed, instance.instanceId, hidden, keepId);
   const localSplit = splitHiddenModels(localOptions, instance.instanceId, hidden, keepId);
@@ -202,7 +219,7 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
   if (option?.needsCliUpdate) return { ...row, meta: t("engines.updateClaude"), warning: true, blocked: true };
   if (active.policy) return { ...row, meta: t("policy.managedBy", { organization: active.policy.organizationName }), warning: true };
   if (needsCli(active)) return { ...row, meta: t("model.setupRequired"), warning: true };
-  if (needsSignIn(active) && !isCustomOnly(active) && !option?.custom) return { ...row, meta: t("model.signInRequired"), warning: true };
+  if (requiresEngineSignIn(active, option)) return { ...row, meta: t("model.signInRequired"), warning: true };
   if (bot.follows === true) return { ...row, meta: t("model.simple.botsModel", { name: bot.name }) };
   const family = signInFamily(active);
   const accounts = family ? instances.filter((instance) => signInFamily(instance) === family).length : 0;

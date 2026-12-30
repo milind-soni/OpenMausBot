@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { EngineSetup } from "@/components/EngineSetup";
-import { engineReady } from "@/components/EngineLibrary";
+import { engineReady, engineSetupIntent } from "@/components/EngineLibrary";
 import { InstanceProviderMark } from "@/components/ProviderIcons";
 import { ModelgoOption } from "@/components/ModelgoOffer";
 import { cn } from "@/lib/cn";
@@ -33,7 +33,7 @@ export function CheckAgain({ onClick, className }: { onClick: () => void; classN
 /** A local-model setup and a step finished in Terminal keep their own words; every other sign-in says the same plain line
  * instead of the setup's technical one. */
 function setupFor(instance: InstanceInfo) {
-  if (instance.access === "custom") return { intent: "inject" as const };
+  if (engineSetupIntent(instance) === "inject") return { intent: "inject" as const };
   return signInFollows(instance)
     ? { intent: "cloud" as const, description: t("onboarding.engines.signInHint", { name: engineDisplayName(instance) }) }
     : { intent: "cloud" as const };

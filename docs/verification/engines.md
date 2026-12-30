@@ -61,6 +61,26 @@ The contract tests use the repository's fake ACP CLI and disposable folders. The
 
 The following is a one-time author qualification against OMP 18.13.1, not a checked-in repeatable native fixture: with isolated homes and keyless synthetic providers, ACP initialization and authentication, model and thinking selection, a 2,000-model catalog, discovery-session isolation, a streamed turn through the production driver, and a second turn after recreating that driver with the same native session. The loopback provider received both turns and the resumed request contained the first turn's history. These checks do not prove a real provider account, a paid turn, native Windows behavior or packaged desktop integration.
 
+## Prime Agent
+
+Install [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent#install)
+and [uv](https://docs.astral.sh/uv/) for the first Python kernel setup. Run
+`prime-agent` and enter `/login`, or set `PRIME_API_KEY`. Prime Agent 0.10.10
+can run Python and load tools from its own settings without requesting ACP
+permission. OpenMausBot requires Full access for local computer control and
+does not offer per-tool selection for this engine.
+
+```sh
+pnpm exec vitest run server/drivers/acp/prime-agent.test.ts server/prime-agent.e2e.test.ts
+```
+
+Both tests use an offline CLI fixture. Check that a refresh starts a disposable
+daemon, stops it by its private socket even on failure, and leaves no session
+or temporary folder. The isolated app must send the saved provider and model
+pair unchanged and record the fixture's reply. Prime Agent saves model and
+thinking changes made during a turn to its own settings. Catalog reads use
+launch flags so browsing models leaves those settings alone.
+
 ## Mistral Vibe
 
 Install `vibe-acp` from `mistral.ai/vibe/install.sh` (the vendor's `mistral-vibe` package through uv), from [github.com/mistralai/mistral-vibe/releases](https://github.com/mistralai/mistral-vibe/releases), or through the app's install pin (`mistral-vibe-release.ts`), then either run a first `vibe` session once so the browser sign-in saves `$VIBE_HOME/whoami_cache.json`, or let the workspace Mistral key from Settings → AI → Other services reach the CLI as `MISTRAL_API_KEY`. OpenMausBot launches `vibe-acp` (ACP by default, no extra arguments), picks the `browser-auth` method when the sign-in gate fires — the CLI opens the browser itself and the authenticate request blocks until the person finishes — and selects models through session/new's `model` config option. Model refresh runs in a temporary working directory and never sends a prompt, so it leaves no record in the person's Vibe history, and threads resume their native Vibe sessions.

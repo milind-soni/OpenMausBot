@@ -15,7 +15,8 @@ import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
 import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
 import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
 import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
-import { RefreshEngines } from "./EngineLibrary";
+import { RefreshEngines, engineSetupIntent } from "./EngineLibrary";
+export { engineSetupIntent };
 import { AppCopyNotice, AppCopySetup } from "./EngineAppCopy";
 import { installCommandFor, noteAppCopySwitch } from "@/state/engine-install";
 
@@ -737,6 +738,8 @@ export function EngineSetup({
       ? t(claudeWay === "terminal" ? "claudeSignIn.terminal.description" : cloudHome ? "claudeSignIn.inApp.descriptionCloud" : "claudeSignIn.inApp.description")
       : install?.managed
       ? t("engineSetup.managedSignIn")
+      : instance.driverKind === "primeAgent"
+      ? t("engineSetup.primeSignInCheck")
       : t("engineSetup.terminalSignInCheck")
     : intent === "inject"
       ? t("engineSetup.injectDesc")

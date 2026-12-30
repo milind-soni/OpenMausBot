@@ -15,7 +15,7 @@ export const BOX_ENV_NAMES: ReadonlySet<string> = new Set([
   // (server/drivers/antigravity-acp.ts sets a fixed value); without it, it waits on an OS keyring the box does not have.
   "SSH_CONNECTION",
   // The engines' own telemetry opt-outs, set while usage data is off.
-  "QWEN_TELEMETRY_ENABLED", "QWEN_USAGE_STATISTICS_ENABLED",
+  "QWEN_TELEMETRY_ENABLED", "QWEN_USAGE_STATISTICS_ENABLED", "PRIME_AGENT_TELEMETRY",
 ]);
 
 /** The one SSH_CONNECTION value a box may see (server/drivers/antigravity-acp.ts starts the native CLI with it). */
@@ -64,7 +64,12 @@ export const BOX_ENV_NEVER_PREFIXES: readonly string[] = ["OMB_CLOUD_"];
 
 /** Inherited keys that belong to one engine: they pass only into a spawn that lists them in `allow` (its driver's
  * credentialEnv), so a boxed Codex never gets Qoder's token. */
-export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set(["QODER_PERSONAL_ACCESS_TOKEN", "COPILOT_GITHUB_TOKEN"]);
+export const BOX_ENV_OWN_ENGINE_ONLY: ReadonlySet<string> = new Set([
+  "QODER_PERSONAL_ACCESS_TOKEN", "COPILOT_GITHUB_TOKEN", "PRIME_API_KEY", "PRIME_TEAM_ID",
+  "PRIME_AGENT_CODING_AGENT_DIR", "PRIME_AGENT_DAEMON_SOCKET", "AZURE_OPENAI_API_KEY",
+  "DEEPSEEK_API_KEY", "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "AI_GATEWAY_API_KEY", "ZAI_API_KEY",
+  "HF_TOKEN", "FIREWORKS_API_KEY", "XIAOMI_API_KEY", "XIAOMI_TOKEN_PLAN_CN_API_KEY", "XIAOMI_TOKEN_PLAN_AMS_API_KEY", "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+]);
 
 
 /** `allow` is what one spawn vouches for: the keys the person saved for its engine, under whatever name that engine reads

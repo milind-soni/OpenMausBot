@@ -490,6 +490,38 @@ describe("custom ACP engine with a discovered catalog", () => {
   });
 });
 
+describe("signed-out custom sign-in engine (Prime Agent)", () => {
+  const prime = (authenticated: boolean) => engine("prime", "primeAgent", "Prime Agent", "custom", [
+    { id: "agent-default", label: "Prime Agent default", custom: true },
+  ], {
+    snapshot: { state: "available", version: "0.10.10", authenticated },
+    modelsUnconfirmed: true,
+    models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+  });
+
+  it("blocks picking when signed out and marks AI and current row as needing sign-in", () => {
+    const signedOut = prime(false);
+    const built = menu([claude(), signedOut]);
+    const primeAi = built.ais.find((ai) => ai.instance.instanceId === "prime");
+    expect(primeAi?.pick).toBeUndefined();
+    expect(primeAi?.meta).toBe("Sign-in required");
+    expect(built.groups.find((group) => group.instance.instanceId === "prime")?.body).toEqual({ kind: "signIn" });
+    const selected: ModelSelection = { instanceId: "prime", model: "agent-default" };
+    const asCurrent = menu([signedOut], { selection: selected, bot: { name: "Pepper", selection: selected } });
+    expect(asCurrent.current).toMatchObject({ warning: true, meta: "Sign-in required" });
+  });
+
+  it("allows picking once signed in", () => {
+    const built = menu([claude(), prime(true)]);
+    const primeAi = built.ais.find((ai) => ai.instance.instanceId === "prime");
+    expect(primeAi?.pick).toBe("agent-default");
+    expect(primeAi?.meta).toBeUndefined();
+    const primeBody = built.groups.find((group) => group.instance.instanceId === "prime")?.body;
+    expect(primeBody?.kind).toBe("models");
+    expect(primeBody?.kind === "models" ? primeBody.rows.map((row) => row.option.id) : []).toEqual(["agent-default"]);
+  });
+});
+
 describe("hidden models", () => {
   afterEach(() => {
     forgetHiddenModelsForTest();

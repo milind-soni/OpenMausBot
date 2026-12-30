@@ -37,6 +37,8 @@ linux("an audience's engine home", () => {
     }
     expect(homed.shared).toContainEqual({ source: "/data/.copilot/config.json", target: `${bob}/.copilot/config.json` });
     expect(homed.shared).toContainEqual({ source: "/data/.factory/auth.v2.loginkeychain", target: `${bob}/.factory/auth.v2.loginkeychain` });
+    expect(homed.shared).toContainEqual({ source: "/data/.prime/agent/auth.json", target: `${bob}/.prime/agent/auth.json` });
+    expect(homed.shared).toContainEqual({ source: "/data/.prime/agent/models.json", target: `${bob}/.prime/agent/models.json` });
     expect(homed.shared.some((file) => file.target.endsWith(".copilot/settings.json"))).toBe(false);
     // Kimi renames each refresh into its credentials folder, so that folder (and its refresh lock's) is linked whole; its
     // sign-in files are copied only where a link cannot be made.
@@ -88,6 +90,15 @@ linux("an audience's engine home", () => {
     expect(homed.folders).toContain(homed.env.PI_CODING_AGENT_DIR);
     expect(homed.shared).toContainEqual({ source: `${own}/auth.json`, target: `${homed.env.PI_CODING_AGENT_DIR}/auth.json` });
     expect(homedSpawn({ HOME: serverHome, PI_CODING_AGENT_DIR: "/data/.pi-work" }, { dataDir, serverHome, home: bob }).env.PI_CODING_AGENT_DIR).toBe(`${bob}/.pi-work`);
+  });
+
+  it("expands leading ~ in PRIME_AGENT_CODING_AGENT_DIR and syncs auth.json and models.json into the audience home", () => {
+    const homed = homedSpawn({ HOME: serverHome, PRIME_AGENT_CODING_AGENT_DIR: "~/.prime/other" }, { dataDir, serverHome, home: bob });
+    expect(homed.env.PRIME_AGENT_CODING_AGENT_DIR).toBe(`${bob}/.prime/other`);
+    expect(homed.folders).toContain(`${bob}/.prime/other`);
+    expect(homed.shared).toContainEqual({ source: "/data/.prime/other/auth.json", target: `${bob}/.prime/other/auth.json` });
+    expect(homed.shared).toContainEqual({ source: "/data/.prime/other/models.json", target: `${bob}/.prime/other/models.json` });
+    expect(homedSpawn(homed.env, { dataDir, serverHome, home: bob }).env).toEqual(homed.env);
   });
 
   it("an environment already in an engine home is the server's again, so nothing is moved twice", () => {

@@ -77,6 +77,7 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
   { home: ".gemini", shared: ["oauth_creds.json", "google_accounts.json", "settings.json"], drivers: ["geminiAgent"] },
+  { env: "PRIME_AGENT_CODING_AGENT_DIR", home: ".prime/agent", shared: ["auth.json", "models.json"], drivers: ["primeAgent"] },
   { env: "PI_CODING_AGENT_DIR", home: ".pi/agent", shared: ["auth.json"], drivers: ["piAgent"] },
   // Copilot CLI 1.0.129 keeps its logins, and on a server without a keychain their tokens, in this one file.
   { env: "COPILOT_HOME", home: ".copilot", shared: ["config.json"], drivers: ["copilotAgent"] },
@@ -111,6 +112,15 @@ export interface SignInFolder extends SharedFile {
 
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
+/** Resolves an absolute or leading-`~` engine folder env value against `baseHome`; relative paths return null. */
+export function expandEnvHomePath(value: string | undefined, baseHome: string): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (trimmed === "~") return resolve(baseHome);
+  if (/^~[/\\]/.test(trimmed)) return resolve(join(baseHome, trimmed.slice(2)));
+  return isAbsolute(trimmed) ? resolve(trimmed) : null;
+}
+
 /** The spawn's environment with HOME and every engine folder it names moved into `home`. A folder in the server's HOME
  * keeps its place there; any other gets one of its own. Sign-ins are named from where the engine would have kept them. */
 export function homedSpawn(env: Record<string, string | undefined>, input: { dataDir: string; serverHome: string; home: string }): HomedSpawn {
@@ -127,17 +137,16 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
   };
   const variables = [...new Set([...ENGINE_FOLDERS.flatMap((folder) => (folder.env ? [folder.env] : [])), ...OTHER_FOLDER_ENV])];
   for (const variable of variables) {
-    const value = env[variable];
-    if (!value || !isAbsolute(value)) continue;
-    out[variable] = moved(variable, value);
+    const expanded = expandEnvHomePath(env[variable], realHome);
+    if (!expanded) continue;
+    out[variable] = moved(variable, expanded);
     folders.push(out[variable]!);
   }
   const shared: SharedFile[] = [], personal: SharedFile[] = [], signInFolders: SignInFolder[] = [];
   for (const folder of ENGINE_FOLDERS) {
-    const named = folder.env ? env[folder.env] : undefined;
-    const set = named !== undefined && isAbsolute(named);
-    const source = set ? resolve(named) : join(realHome, folder.home);
-    const target = set ? out[folder.env!]! : join(home, folder.home);
+    const expanded = folder.env ? expandEnvHomePath(env[folder.env], realHome) : null;
+    const source = expanded ?? join(realHome, folder.home);
+    const target = expanded ? out[folder.env!]! : join(home, folder.home);
     if (under(source, engineHomesRoot(dataDir))) continue;
     for (const name of folder.folders ?? []) {
       const entry: SignInFolder = { source: join(source, name), target: join(target, name), files: [] };
