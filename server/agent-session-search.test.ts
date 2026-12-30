@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi and Antigravity sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, and Muse sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -591,9 +591,18 @@ describe("AgentSessionSearch", () => {
       { step_index: 1, type: "PLANNER_RESPONSE", timestamp: "2026-11-01T11:00:01.000Z", content: "Verified." },
     ].map((r) => JSON.stringify(r)).join("\n"));
 
+    const museHome = join(root, "muse");
+    const museDir = join(museHome, "sessions", "2026", "11", "01", "muse-s1");
+    mkdirSync(museDir, { recursive: true });
+    writeFileSync(join(museDir, "session.jsonl"), [
+      { recorded_at: 1793530800000000, payload: { kind: "session_header", workspace_root: sharedDir } },
+      { recorded_at: 1793530801000000, payload: { event: { kind: "user_message", text: "Muse shared token ALBATROSS" } } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
     const targets = [
       { agent: "pi", home: piHome },
       { agent: "antigravity", home: geminiHome },
+      { agent: "muse", home: museHome },
     ] as const;
 
     for (const target of targets) {
@@ -601,9 +610,9 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(2);
-    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "pi"]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 2)).toBe(true);
+    expect(combined?.total).toBe(3);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "muse", "pi"]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 3)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");

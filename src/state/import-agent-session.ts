@@ -6,6 +6,7 @@ export type ImportAgent =
   | "codex"
   | "pi"
   | "antigravity"
+  | "muse"
   | (string & {});
 
 /** Creates the conversation from an imported terminal session and selects it, without blocking the dispatcher. */

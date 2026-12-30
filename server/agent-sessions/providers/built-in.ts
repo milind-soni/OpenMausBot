@@ -2,6 +2,7 @@ import { AgentSessionRegistry } from "../registry.ts";
 import { AntigravitySessionProvider } from "./antigravity.ts";
 import { ClaudeSessionProvider } from "./claude.ts";
 import { CodexSessionProvider } from "./codex.ts";
+import { MuseSessionProvider } from "./muse.ts";
 import { PiSessionProvider } from "./pi.ts";
 
 export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
@@ -10,5 +11,6 @@ export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
     CodexSessionProvider,
     PiSessionProvider,
     AntigravitySessionProvider,
+    MuseSessionProvider,
   ]);
 }

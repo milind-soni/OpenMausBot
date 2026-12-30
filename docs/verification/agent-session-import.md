@@ -1,6 +1,6 @@
 # Import a terminal agent session
 
-A conversation started in Claude Code, Codex, Pi, or Antigravity on this
+A conversation started in Claude Code, Codex, Pi, Antigravity, or Muse Code on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -12,7 +12,7 @@ session with that history replayed.
 
 Entry: a bot's sidebar menu → **Import a session…**, in Simple and Advanced
 modes. It appears for any bot running on a registered agent driver (`claudeAgent`,
-`codex`, `piAgent`, `antigravityAgent`). The dialog lists the CLI's own sessions for each
+`codex`, `piAgent`, `antigravityAgent`, `museCode`). The dialog lists the CLI's own sessions for each
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all
@@ -77,6 +77,10 @@ a conversation already holds is not offered again.
   with subsequent `GENERIC` outputs, and atomically copies idle `conversations/<id>.db`
   snapshots (refusing copy while a non-empty `-wal` exists) into the bot's
   `antigravity-acp/conversations/` profile directory for native resume.
+- The Muse Code list scans `<XDG_DATA_HOME>/muse/sessions` (excluding `subagent`/
+  `subagents` folders), optionally enriches titles/models/cwd from
+  `session-index.db`, normalizes microsecond `recorded_at` timestamps, and
+  extracts user/assistant turns, tool calls, and compaction boundaries.
 - The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
@@ -277,7 +281,7 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity). A bot
+- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code). A bot
   whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the

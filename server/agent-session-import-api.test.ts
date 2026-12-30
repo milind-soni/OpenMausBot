@@ -333,7 +333,7 @@ it("lists, searches, and imports Pi sessions in an isolated fixture", async () =
     expect(combined.status).toBe(200);
     expect(combined.body.total).toBe(1);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity",
+      "claude", "codex", "pi", "antigravity", "muse",
     ]);
   } finally {
     await fixture.close();
