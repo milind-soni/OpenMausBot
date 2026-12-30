@@ -35,3 +35,8 @@ it("sends one file as it is, and does not send one the team's cloud would refuse
   await expect(uploadFile("", file, 2)).rejects.toMatchObject({ body: { code: "too_large" } });
   expect(serverFetch).toHaveBeenCalledTimes(1);
 });
+it("says a file is too large when something in front of the server refuses it without a reason of ours", async () => {
+  serverFetch.mockResolvedValue(new Response("<html><title>413</title></html>", { status: 413 }));
+  const refused = await uploadFile("", new File(["hello"], "big.bin"), 10).catch((error: unknown) => error);
+  expect(refusalText(refused, limits)).toBe("That's too large to send. Try a smaller file or a shorter message.");
+});
