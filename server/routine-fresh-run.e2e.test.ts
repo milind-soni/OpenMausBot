@@ -54,6 +54,8 @@ it("a scheduled routine keeps one visible conversation, and each run reads none 
     const lines = (await api("GET", `/api/threads/${first.threadId}/messages?limit=200`)).messages as any[];
     expect(JSON.stringify(lines)).toContain("heron-12");
     expect(lines.filter((line) => line.kind === "compaction" && line.compaction?.fresh)).toHaveLength(1);
-    expect(lines.findIndex((line) => line.compaction?.fresh)).toBeGreaterThan(lines.findIndex((line) => (line.text ?? "").includes("quokka-77")));
+    const prior = lines.findIndex((line) => (line.text ?? "").includes("quokka-77"));
+    expect(prior).toBeGreaterThanOrEqual(0);
+    expect(lines.findIndex((line) => line.compaction?.fresh)).toBeGreaterThan(prior);
   } finally { await fixture.close(); rmSync(scratch, { recursive: true, force: true }); }
 }, 90_000);

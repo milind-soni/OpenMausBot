@@ -10,7 +10,7 @@ describe("a routine's lasting rules", () => {
   });
 
   it("leaves the text whole when there is no such ending, so nothing is hidden from the person", () => {
-    for (const text of ["Check the orders page.", `${STANDING_HEADING}\n- One\nThen send the report.`, "- a list\n- of steps"]) {
+    for (const text of ["Check the orders page.", `Task.\n\n${STANDING_HEADING}\n`, `${STANDING_HEADING}\n- One\nThen send the report.`, "- a list\n- of steps"]) {
       expect(splitStanding(text)).toEqual({ body: text, rules: [] });
     }
   });

@@ -11,7 +11,7 @@ export function splitStanding(prompt: string): { body: string; rules: string[] }
   const lines = prompt.split("\n");
   const at = lines.findLastIndex((line) => HEADING.test(line));
   const under = at < 0 ? [] : lines.slice(at + 1).filter((line) => line.trim());
-  if (at < 0 || under.some((line) => !BULLET.test(line))) return { body: prompt, rules: [] };
+  if (!under.length || under.some((line) => !BULLET.test(line))) return { body: prompt, rules: [] };
   return { body: lines.slice(0, at).join("\n").replace(/\n$/, ""), rules: under.map((line) => BULLET.exec(line)![1]!) };
 }
 

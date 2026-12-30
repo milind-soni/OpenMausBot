@@ -35,7 +35,16 @@ it("shows the rules at the end of the instructions as a list, and edits, removes
     expect(text).toBe(`Check the orders page.\n\n${STANDING_HEADING}\n- Never post before 10 \n- Reply in Hindi`);
     expect(inputs().at(-1)!.value).toBe("");
 
-    for (const _ of [0, 1]) flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-label="Remove rule 1"]')!.click());
+    type(inputs()[2]!, "Keep this rule");
+    flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add a rule"]')!.click());
+    flushSync(() => inputs()[0]!.focus());
+    type(inputs()[0]!, "");
+    const remove = host.querySelector<HTMLButtonElement>('button[aria-label="Remove rule 2"]')!;
+    flushSync(() => remove.focus());
+    flushSync(() => remove.click());
+    flushSync(() => remove.blur());
+    expect(inputs().map((input) => input.value)).toEqual(["Keep this rule", ""]);
+    flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-label="Remove rule 1"]')!.click());
     expect(text).toBe("Check the orders page.");
   } finally {
     flushSync(() => root.unmount());

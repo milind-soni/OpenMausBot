@@ -89,14 +89,6 @@ export function turnOnOneConversation(routines: Routine[]): number {
   return kept.length;
 }
 
-/** Turns on remembering the last run for routines that keep one conversation and were saved before that came with it: their
- * runs no longer read each other. Once per routines.json, like `turnOnOneConversation`, so one turned off afterwards stays off. */
-export function turnOnContinuity(routines: Routine[]): number {
-  const kept = routines.filter((routine) => routine.continuity === undefined && routine.sameConversation === true && (routine.target ?? "bot") === "bot");
-  for (const routine of kept) routine.continuity = true;
-  return kept.length;
-}
-
 /** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
  * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
  * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */

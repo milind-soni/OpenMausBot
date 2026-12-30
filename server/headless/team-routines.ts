@@ -251,7 +251,7 @@ export function exportRoutines(
       enabled: Boolean(routine.enabled),
       ...(routine.overlap === "queue" ? { overlap: "queue" } : {}),
       ...(routine.sameConversation ? { sameConversation: true } : {}),
-      ...(routine.continuity ? { continuity: true } : {}),
+      ...(routine.sameConversation || routine.continuity ? { continuity: Boolean(routine.continuity) } : {}),
       ...(routine.runOn && routine.runOn !== "maus" ? { runOn: routine.runOn } : {}),
       ...(routine.timeoutMinutes !== undefined ? { timeoutMinutes: routine.timeoutMinutes } : {}),
     });

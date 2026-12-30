@@ -8390,9 +8390,22 @@ function routineSourceThread(run: RoutineRun): string | null {
 
 function syncRoutineRunToSource(run: RoutineRun): string | null {
   const source = routineSourceOwner(run);
+  // Mark only the fresh execution: on its first running update, before dispatch adds any transcript.
+  if (run.target === "bot" && run.threadId && run.threadId !== source?.threadId) {
+    const execution = store.taskByThread(run.botId, run.threadId);
+    const freshExecution = execution && run.status === "running" && (run.sameConversation ? execution.routineRunId !== run.id /* takes the conversation over */ : !execution.routineRunId && store.messagesFor(run.threadId).length === 0);
+    if (execution && freshExecution) {
+      // shortcut: a run that starts while the person's own turn is still going in this conversation joins it as before; start it fresh too once runs wait for that turn
+      if (startsFreshEachRun(run) && store.messagesFor(run.threadId).length > 0 && !threadBusy(run.botId, run.threadId)) startFresh(store, run.botId, run.threadId, "harness");
+      store.patchTask(run.botId, run.threadId, { routineRunId: run.id, unread: false });
+    } else if (source && execution?.routineRunId === run.id && execution.unread) {
+      store.patchTask(run.botId, run.threadId, { unread: false });
+    }
+  }
+
   if (!source) {
     const execution = run.threadId ? store.taskByThread(run.botId, run.threadId) : null;
-    if (execution?.routineRunId === run.id) {
+    if (execution?.routineRunId === run.id && run.status !== "running") {
       store.patchTask(run.botId, execution.threadId, {
         routineRunId: undefined,
         ...(routineRunNeedsReview(run) ? { unread: true } : {}),
@@ -8413,19 +8426,6 @@ function syncRoutineRunToSource(run: RoutineRun): string | null {
       message.from = { botId: source.bot.id, name: source.bot.name, color: source.bot.color };
     }
     store.appendMessage(sourceThreadId, message);
-  }
-
-  // Mark only the fresh execution: on its first running update, before dispatch adds any transcript.
-  if (run.target === "bot" && run.threadId && run.threadId !== sourceThreadId) {
-    const execution = store.taskByThread(run.botId, run.threadId);
-    const freshExecution = execution && run.status === "running" && (run.sameConversation ? execution.routineRunId !== run.id /* takes the conversation over */ : !execution.routineRunId && store.messagesFor(run.threadId).length === 0);
-    if (execution && freshExecution) {
-      // shortcut: a run that starts while the person's own turn is still going in this conversation joins it as before; start it fresh too once runs wait for that turn
-      if (startsFreshEachRun(run) && store.messagesFor(run.threadId).length > 0 && !threadBusy(run.botId, run.threadId)) startFresh(store, run.botId, run.threadId, "harness");
-      store.patchTask(run.botId, run.threadId, { routineRunId: run.id, unread: false });
-    } else if (execution?.routineRunId === run.id && execution.unread) {
-      store.patchTask(run.botId, run.threadId, { unread: false });
-    }
   }
 
   if (statusChanged && (source.group ? ["waiting", "completed", "failed", "missed"].includes(run.status) : routineRunNeedsReview(run))) {

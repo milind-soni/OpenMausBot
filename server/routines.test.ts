@@ -4878,25 +4878,24 @@ describe("schedule automations that keep one conversation", () => {
     expect(kept()).toMatchObject({ repeating: undefined, "chosen-on": true });
   });
 
-  it("turns on remembering the last run once for saved routines that keep one conversation, and one turned off afterwards stays off", () => {
+  it("preserves saved last-run opt-outs and opt-ins across restarts", () => {
     const file = tempFile(), at = new Date(2026, 7, 17, 8, 0, 0).getTime();
     const saved = (id: string, extra: Record<string, unknown> = {}) => ({
       id, name: id, prompt: "Write the brief", target: "bot", botId: "maus-1", runOn: "maus", enabled: true, schedule: daily.schedule,
       durationMinutes: 30, attachments: [], nextRunAt: at + 3_600_000, createdAt: at - 1000, updatedAt: at - 1000, ...extra,
     });
     writeFileSync(file, JSON.stringify({ version: 1, oneConversationDefaulted: true, routines: [
-      saved("kept", { sameConversation: true }), saved("kept-too", { sameConversation: true }), saved("fresh-thread-each-run"),
+      saved("kept", { sameConversation: true }), saved("kept-too", { sameConversation: true, continuity: true }), saved("fresh-thread-each-run"),
       saved("once", { schedule: { type: "once", at: at + 3_600_000 } }),
     ], runs: [] }));
     const h = harness(at);
     h.options.file = file;
     h.manager = new RoutineManager(h.options);
     const remembers = () => Object.fromEntries(h.manager.listRoutines().map((routine) => [routine.id, routine.continuity]));
-    expect(remembers()).toEqual({ kept: true, "kept-too": true, "fresh-thread-each-run": undefined, once: undefined });
+    expect(remembers()).toEqual({ kept: undefined, "kept-too": true, "fresh-thread-each-run": undefined, once: undefined });
 
     h.manager.update("kept", { continuity: false });
     h.manager.close();
-    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ continuityDefaulted: true });
     h.manager = new RoutineManager(h.options);
     expect(remembers()).toMatchObject({ "kept-too": true });
     expect(remembers().kept).toBeFalsy();

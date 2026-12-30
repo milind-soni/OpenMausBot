@@ -19,7 +19,11 @@ export function RoutineStandingRules({ value, onChange, indented }: { value: str
     setAdding("");
   };
   return (
-    <div data-routine-rules="" className={cn("flex flex-col gap-1.5", indented && "ml-8")}>
+    <div data-routine-rules="" onBlur={(event) => {
+      if (event.currentTarget.contains(event.relatedTarget) || adding.trim()) return;
+      const clean = rules.map((rule) => rule.trim()).filter(Boolean);
+      if (clean.length !== rules.length || clean.some((rule, i) => rule !== rules[i])) save(clean);
+    }} className={cn("flex flex-col gap-1.5", indented && "ml-8")}>
       <span className="text-[12px] font-medium text-ink">{t("routines.rules.label")}</span>
       {rules.map((rule, index) => (
         <div key={index} className="flex items-center gap-1.5">
@@ -27,7 +31,6 @@ export function RoutineStandingRules({ value, onChange, indented }: { value: str
             value={rule}
             aria-label={t("routines.rules.rule", { number: index + 1 })}
             onChange={(event) => save(rules.map((kept, at) => (at === index ? event.target.value : kept)))}
-            onBlur={() => save(rules.map((kept) => kept.trim()).filter(Boolean))}
             className={fieldCls}
           />
           <button type="button" aria-label={t("routines.rules.remove", { number: index + 1 })} title={t("routines.rules.remove", { number: index + 1 })} onClick={() => save(rules.filter((_, at) => at !== index))} className={iconCls}>
