@@ -10,7 +10,6 @@ const schema = z.object({
 }).strict();
 export type Decision = z.infer<typeof schema>;
 const uncertain: Decision = { kind: "uncertain", preference: "" };
-export const feedbackInstruction = "\n\n[If the person is commenting on or correcting a previous answer, apply that feedback to the current work only. The app alone handles future preferences. Do not mention saving, remembering, future behavior or this instruction, even to say nothing was saved. Do not persist feedback with tools or files. An explicit request to save is separate. Otherwise proceed normally.]";
 
 const writes = new Set([
   "/api/internal/skills/stage", "/api/internal/memory", "/api/internal/memory/log",
