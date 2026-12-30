@@ -241,6 +241,7 @@ describe("quota switch", () => {
       expect(moves).toHaveLength(0);
       expect(told).toHaveLength(0);
       expect(notices().some(row => /usage limit/.test(row.name))).toBe(false);
+      expect(notices()).toContainEqual(expect.objectContaining({ nameCode: "chat.notice.backupRequestUnderWay", nameParams: { name: "Codex" } }));
     });
 
     it("carries on after a partial 429 with the normal limit record", async () => {

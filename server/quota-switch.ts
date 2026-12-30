@@ -87,11 +87,11 @@ export interface QuotaSwitchDeps {
   coordinator: Pick<Coordinator, "newestRoot" | "inThread" | "node">;
   registry: { instances(): QuotaSwitchEngine[] };
   turnStops: Pick<TurnStops, "failureCause"> & Partial<Pick<TurnStops, "read">>;
-  /** Which AIs carry on while one is limited or signed out, and the one notice for each stretch of either. */
   canRecoverOn?: (botId: string, threadId: string, candidate: ModelSelection) => boolean;
   retarget?: (botId: string, threadId: string, from: ModelSelection, to: ModelSelection, pinned: boolean) => void;
   configs?: () => Record<string, InstanceConfig | undefined>;
   startupBackups?: (bot: BotRecord) => ModelSelection[];
+  /** Which AIs carry on while one is limited or signed out, and the one notice for each stretch of either. */
   takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved">;
   /** A custom endpoint brings its own credential, so its sign-in state does not count. */
   access?: (instanceId: string) => EngineAccess | undefined;
@@ -262,16 +262,17 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     const why = scope === "signed-out" ? `while ${nameOf(current)} is signed out` : "after hitting the usage limit";
     const held = heldBy(botId, threadId, rootOf(threadId, request)) ?? (build.ran ? "ran" : null);
     const original = held ? undefined : resendable(store, threadId, request.messageId);
+    const continuing = () => notice(threadId, `switched to ${name}. Your request is still under way here and continues on ${name}.`, true, false, { key: "chat.notice.backupRequestUnderWay", params: { name } });
     if (held === "ran") notice(threadId, `switched to ${name}. Part of your request had already run, so it was not sent again. Send what is still to do.`, false, false, { key: "chat.notice.backupAlreadyRan", params: { name } });
     else if (held === "card") notice(threadId, `switched to ${name}. Your request waits on a card above and continues on ${name} once you act on it.`, true, false, { key: "chat.notice.backupCardWaiting", params: { name } });
-    else if (held === "runtime") notice(threadId, `switched to ${name}. Your request is still under way here and continues on ${name}.`, true, false, { key: "chat.notice.backupRequestUnderWay", params: { name } });
+    else if (held === "runtime") continuing();
     else if (held === "busy") notice(threadId, `switched to ${name}. This conversation is working, so your message was not sent again.`, true, false, { key: "chat.notice.backupConversationBusy", params: { name } });
     else if (held === "question") {
       notice(threadId, `switched to ${name}. A teammate's question is waiting for your answer in this conversation, so your message was not sent again. Answer it, then send your message again.`, false, false, { key: "chat.notice.backupQuestionWaiting", params: { name } });
     } else if (!original) {
       notice(threadId, `switched to ${name}, but your message could not be found to send again. Send it again.`, false, false, { key: "chat.notice.backupMessageMissing", params: { name } });
     } else {
-      if (transient) notice(threadId, `continuing on ${name} after the previous AI stopped responding`, true);
+      if (transient) continuing();
       else notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
       try {
         const replyTo = original.replyToId ? store.messagesFor(threadId).find(message => message.id === original.replyToId) : undefined;
