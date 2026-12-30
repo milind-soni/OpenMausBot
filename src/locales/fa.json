@@ -1740,6 +1740,7 @@
   "lending.action.invalid": "درخواست نامعتبر",
   "lending.action.other": "درخواست دیگر",
   "cloudSignIn.codexHint": "از طرح ChatGPT خود با Codex استفاده کنید.",
+  "cloudSignIn.opencodeHint": "مدل‌های رایگان، بدون نیاز به حساب.",
   "cloudSetup.myCloud": "My Cloud",
   "cloudWelcome.done.setUpTitle": "{name} راه‌اندازی شد",
   "cloudWelcome.done.connectBody": "یک هوش مصنوعی متصل کنید تا ربات‌های شما بتوانند پاسخ دهند.",

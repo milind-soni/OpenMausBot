@@ -1282,6 +1282,7 @@
   "cloudSignIn.keyHint": "Funciona con tu clave de API.",
   "cloudSignIn.codex": "ChatGPT",
   "cloudSignIn.codexHint": "Usa tu plan de ChatGPT con Codex.",
+  "cloudSignIn.opencodeHint": "Modelos gratuitos, sin necesidad de cuenta.",
   "cloudSignIn.apiKey": "Usar una clave de API",
   "cloudSignIn.missing": "Este proveedor de modelos aún no está disponible en la Cloud.",
   "cloudSignIn.creditUsedUp": "Se agotó tu crédito de Claude de la prueba. Elige tu propia IA abajo para que tus bots sigan trabajando.",

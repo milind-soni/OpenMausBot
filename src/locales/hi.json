@@ -722,6 +722,7 @@
   "cloudSignIn.intro": "Cloud आपके बॉट को आपके अपने AI खाते से चलाता है। नीचे से एक चुनें; साइन-इन Cloud में ही रहता है।",
   "cloudSignIn.limits": "चौबीसों घंटे काम करने वाले बॉट्स पर आपके AI प्लान की सीमाएँ लागू होती हैं। ज़्यादा इस्तेमाल के लिए Anthropic का Claude Max प्लान या API कुंजी सबसे अच्छी रहती है।",
   "cloudSignIn.codexHint": "अपना ChatGPT प्लान Codex के साथ इस्तेमाल करें।",
+  "cloudSignIn.opencodeHint": "मुफ़्त मॉडल, खाते की ज़रूरत नहीं।",
   "cloudSignIn.missing": "यह मॉडल प्रदाता अभी Cloud में उपलब्ध नहीं है।",
   "cloudSignIn.creditUsedUp": "आपका ट्रायल Claude क्रेडिट खत्म हो गया है। अपने बॉट चलाते रहने के लिए नीचे अपना AI चुनें।",
   "cloudSignIn.creditEnded": "ट्रायल Claude क्रेडिट अब Cloud में उपलब्ध नहीं है। अपने बॉट चलाते रहने के लिए नीचे अपना AI चुनें।",

@@ -1020,6 +1020,7 @@
   "cloudSignIn.keyHint": "Chạy bằng khóa API của bạn.",
   "cloudSignIn.codex": "ChatGPT",
   "cloudSignIn.codexHint": "Sử dụng gói ChatGPT của bạn với Codex.",
+  "cloudSignIn.opencodeHint": "Mô hình miễn phí, không cần tài khoản.",
   "cloudSignIn.apiKey": "Sử dụng khóa API",
   "cloudSignIn.missing": "Nhà cung cấp mô hình này chưa khả dụng trên Cloud.",
   "cloudSignIn.creditUsedUp": "Tín dụng Claude dùng thử của bạn đã hết. Hãy chọn AI của riêng bạn bên dưới để giữ cho bot tiếp tục hoạt động.",

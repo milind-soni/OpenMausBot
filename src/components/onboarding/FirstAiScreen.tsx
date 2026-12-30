@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { BotAvatar, MausAvatar } from "@/components/Avatar";
 import { engineReady } from "@/components/EngineLibrary";
 import { needsSignIn } from "@/components/EngineSetup";
@@ -98,11 +98,14 @@ export function FirstAiScreen({ onConnected, onLater, usageData, onUsageData }: 
         <p className="mt-2 max-w-[420px] text-[14px] leading-5 text-ink-secondary">{t("onboarding.welcome.connect")}</p>
         <div data-first-ais="" className="mt-8 flex w-[320px] max-w-full flex-col items-center gap-2">
           {shown.map(({ kind, instance }, index) => (
-            <SignInPill key={kind} pill={pills[kind]} instance={instance} quiet={index > 0}
-              name={kind === "chatgpt" ? t("cloudSignIn.codex") : undefined}
-              setUp={kind === "chatgpt" && instance?.snapshot.state !== "available"}
-              waiting={(testing !== null && instance?.instanceId === waitsFor) || settling(instance)}
-              onDialog={() => setDialog(true)} onPick={instance && (() => (engineReady(instance) ? test : setChosen)(instance.instanceId))} />
+            <Fragment key={kind}>
+              <SignInPill pill={pills[kind]} instance={instance} quiet={index > 0}
+                name={kind === "chatgpt" ? t("cloudSignIn.codex") : undefined}
+                setUp={kind === "chatgpt" && instance?.snapshot.state !== "available"} failed={kind === "opencode" && kind === active && pills[kind].error !== null}
+                waiting={(testing !== null && instance?.instanceId === waitsFor) || settling(instance)}
+                onDialog={() => setDialog(true)} onPick={instance && (() => (engineReady(instance) ? test : setChosen)(instance.instanceId))} />
+              {kind === "opencode" && instance && !works(instance) && <p data-free-models="" className="text-[13px] leading-[18px] text-ink-secondary">{t("cloudSignIn.opencodeHint")}</p>}
+            </Fragment>
           ))}
           {connected.map((entry, index) => {
             const signedOut = needsSignIn(asTested(entry, tested));
