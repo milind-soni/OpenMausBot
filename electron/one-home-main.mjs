@@ -347,9 +347,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
         ...(more?.cloud && (more.cloud !== "setup" || await sendDeps.sellsCloud?.() !== false) ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
     },
     begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code } : {}) : placeMove.begin(botId, key, code)),
-    async code(botId, key, words) {
-      if (!await fromHere(botId, key)) return placeMove.code(botId, key, words);
-      const { goes, lines, said } = await codeOf([botId], words);
+    async code(botId, key, words, moving) {
+      if (!await fromHere(botId, key)) return placeMove.code(botId, key, words, moving);
+      const { goes, lines, said } = await codeOf([botId], words, moving);
       return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, said, ...(goes[botId] ? { folder: goes[botId].folder } : {}) } : null;
     },
     moving(botId) {
@@ -516,13 +516,13 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   /** The folder, as the step named it, of each bot whose code the step last said goes along, and the lines that said so, by
    * the bot's id. */
   const agreedCode = new Map();
-  async function codeOf(ids, words = t) {
+  async function codeOf(ids, words = t, moving = false) {
     const all = (await local.json("/api/bots?messages=0"))?.bots ?? [];
     const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()), cwd: bot.cwd ?? null }] : []; });
     const mine = oneHomeCloud(account()?.state());
     const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
       signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;
-    return codeForCloud({ bots, source: { call: (method, route, body) => local.call(method, route, body) }, described, name: t("cloudSetup.myCloud"), stuck: (id) => botMove.codeStuck(id), there: (id) => botMove.codeThere(id), t: words });
+    return codeForCloud({ bots, source: { call: (method, route, body) => local.call(method, route, body) }, described, name: t("cloudSetup.myCloud"), stuck: (id) => botMove.codeStuck(id), there: (id) => botMove.codeThere(id), moving, t: words });
   }
   const askedBots = (ids) => (Array.isArray(ids) ? ids.map(String) : []).filter((id) => /^[\w-]{1,128}$/u.test(id)).slice(0, 500);
   sendDeps.ipcMain.handle("cloud-send:move-changes", localPage("cloud-send:move-changes", async (ids) => {

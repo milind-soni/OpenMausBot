@@ -41,7 +41,7 @@ export function parseMoveAsks(value) {
  *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string, code: { folder: string, said: string[] } | null): Promise<unknown>,
- *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
+ *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string, moving?: boolean): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
  *   sold?(): boolean,
  *   copies?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
@@ -57,7 +57,7 @@ export function parseMoveAsks(value) {
  * }} deps `livesOn`: the key of the place the bot lives on, null when nobody could say. `open`: a place with its owner's
  * session. `places`: this computer and every other place of the person's own, as the card lists them. `begin` starts the move and
  * throws the sentence that refuses it; `code`: the folder whose project goes along, and the lines agreed to. `code`: what would be said of the bot's
- * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
+ * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say. Its `moving`: nobody waits at a step.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
  * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
  * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `unknown`: nobody can say
@@ -105,12 +105,13 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
    * never stays behind quietly, and what the card did not say, as another folder or a secret in older commits, is said
    * first. The card then asks again, with that. */
   async function promised({ botId, bot, to, code }) {
-    const now = await codeOf(botId, to.key).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
+    const now = await codeOf(botId, to.key, undefined, true).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
     if (now === undefined) throw new Error(t("native.placeMove.notAPlace"));
     if (!now?.goes) throw stays(bot, now);
     const fresh = codeFresh(now, list(code.said), LINE);
     if (fresh.length) throw new Error(fresh.join(" "));
-    return { folder: now.folder, said: now.said };
+    // The move holds what it finds against the card's own lines too, but for one that was cut.
+    return { folder: now.folder, said: [...new Set([...now.said, ...list(code.said).filter((line) => line.length < LINE)])] };
   }
 
   /** Nobody can say yet whether this move may begin, and it hasn't been a week. */

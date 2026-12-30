@@ -76,7 +76,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         w.cards[key] ??= { ...w.cards[w.lives] };
         w.going = { key, name: key };
       },
-      code: async (_botId, key, words) => { w.reading?.(); w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said.filter((line) => !line.startsWith("folder:")) } : w.code; },
+      code: async (_botId, key, words, moving = false) => { w.reading?.(); w.unhurried = moving; w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said.filter((line) => !line.startsWith("folder:")) } : w.code; },
       refuses: (from, key) => w.shut?.(from, key) ?? null,
       unknown: () => w.unknown === true,
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
@@ -453,6 +453,22 @@ test("what the card did not say of the project goes nowhere before it did: anoth
   w.code = GOES;
   await w.asks.accept({ ...CARD, code: WARNED.said }, SERVER);
   assert.equal(w.begun, 1, "a warning that no longer holds stops nothing");
+});
+
+test("a yes to older commits there wasn't time to check holds for what the start, which has longer, finds in them", async () => {
+  const UNCHECKED = "Older commits in ~/work go along too. There wasn't time to check them for .env files.";
+  const w = world();
+  w.code = WARNED;
+  await w.asks.accept({ ...CARD, code: [...GOES.said, UNCHECKED] }, SERVER);
+  assert.deepEqual([w.begun, w.unhurried, w.took], [1, true, { folder: "~/work", said: [...WARNED.said, UNCHECKED] }], "the move is told both");
+  const other = world();
+  other.code = { ...WARNED, said: [WARNED.said[0], HISTORY.replace("~/work", "~/other")], folder: "~/other" };
+  await other.asks.accept({ ...CARD, code: [...GOES.said, UNCHECKED] }, SERVER);
+  assert.deepEqual([other.begun, other.cards.computer.error], [0, WARNED.lines[1]], "only for the folder it was said of");
+  const phone = world();
+  phone.code = GOES;
+  await phone.asks.kick();
+  assert.equal(phone.unhurried, false, "a card that is only shown is read as a step is");
 });
 
 test("a card that asked again has a new name, and a copy of the chat that went ahead before that is still told by the old one", async () => {
