@@ -6638,6 +6638,7 @@
   "pair.emailCode": "Código de inicio de sesión de tu correo",
   "pair.useEmail": "Iniciar sesión con correo",
   "pair.intro.code": "Introduce el código de vinculación del servidor. Funciona una vez, durante diez minutos.",
+  "pair.intro.terminal": "Introduce el código que aparece en la terminal donde se ejecuta {app}. Funciona una vez, durante diez minutos.",
   "pair.fromLink": "Del enlace",
   "pair.onPhone": "¿En tu teléfono?",
   "pair.openInApp": "Abrir en la app de {app}",

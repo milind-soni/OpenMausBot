@@ -52,6 +52,20 @@ it("tells a signed-out visitor of an unnamed server no host name, version or OS"
   expect(host.textContent).not.toMatch(/Version /);
 });
 
+it.each([
+  ["the terminal, on a server the CLI runs", "operator", "Enter the code shown in the terminal where MausBot is running.", "npx openmausbot pair"],
+  ["the app's Settings, on one the desktop app runs", "desktop-managed", "Enter the pairing code from the server.", "make one in Settings → Devices"],
+])("tells a new browser on the server's own computer that its code is in %s", async (_case, selfUpdate, intro, noCode) => {
+  vi.stubGlobal("location", { protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:8799", search: "" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "", capabilities: { selfUpdate } })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null, reason: "unauthorized: this browser is not signed in", reasonKey: "serverError.auth.browserNotSignedIn" })));
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain(intro);
+    expect(host.textContent).toContain(noCode);
+  });
+  expect(host.textContent).not.toContain("unauthorized");
+});
+
 it("says the version and OS, as before, when the server sends them", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux" })));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));

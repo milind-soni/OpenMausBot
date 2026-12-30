@@ -72,5 +72,7 @@ describe("printed commands", () => {
   it("writes commands the way the CLI was started", () => {
     expect(usage("npx openmausbot")).toContain("  npx openmausbot pair  [--label NAME]");
     expect(noRouteLines(8799, "docker compose exec omb openmausbot").join("\n")).toContain("docker compose exec omb openmausbot serve --lan");
+    expect(noRouteLines(8799, "npx openmausbot").at(-1)).toBe("  npx openmausbot pair");
+    expect(noRouteLines(9100, "npx openmausbot").at(-1)).toBe("  npx openmausbot pair --port 9100");
   });
 });

@@ -20,7 +20,7 @@ import { CUSTOMERS_LINK } from "../lib/connect-link";
 import { t } from "../lib/i18n";
 import { formatPairingCode, PAIRING_INPUT_PROBLEM_KEY, readPairingInput } from "../../shared/pairing-code";
 import type { CustomersView } from "../../shared/customers";
-import { isPrivateHost } from "../../shared/private-host";
+import { isLoopbackHost, isPrivateHost } from "../../shared/private-host";
 import { serverFetch } from "../lib/relay-server";
 
 const input = "mt-1 w-full rounded-md border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink outline-none focus:border-accent-border";
@@ -32,10 +32,10 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
   return Boolean(initialCode) && desktop;
 }
 
-export function pairIntro({ mode, sent, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
+export function pairIntro({ mode, sent, email, cloudHome, codeInTerminal = false }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean; codeInTerminal?: boolean }): string {
   if (mode === "email") return sent ? t("pair.intro.emailSent", { email }) : t("pair.intro.email");
   if (cloudHome) return t("pair.intro.cloud", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") });
-  return t("pair.intro.code");
+  return codeInTerminal ? t("pair.intro.terminal", { app: productName() }) : t("pair.intro.code");
 }
 
 /** The sentence for a wrong kind of code (an email's sign-in code, an old six-digit code, a script key), else null. */
@@ -241,7 +241,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment?.platform && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {pairIntro({ mode, sent, email, cloudHome, codeInTerminal: hint === "command" && where !== null && isLoopbackHost(where.hostname) })}
         </p>
         {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}

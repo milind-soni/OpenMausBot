@@ -241,6 +241,7 @@ const QUIET_PAIR_AUTH_ERRORS = new Set([
   "serverError.auth.proxyPair",
   "serverError.auth.loopbackPair",
   "serverError.auth.crossOrigin",
+  "serverError.auth.browserNotSignedIn",
 ]);
 
 export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {

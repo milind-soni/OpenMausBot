@@ -307,7 +307,7 @@ describe("CLI startup lifecycle", () => {
       pairings.push(JSON.parse(String(init?.body)));
       return Response.json({ code, url: null, expiresAt: Date.now() + 120_000 });
     }));
-    const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Sign in from a browser on this machine")) interrupt(); });
+    const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Only for a browser on this machine")) interrupt(); });
     expect(await runServe({ ...options, guided, pair: true }, log)).toBe(0);
     const output = log.mock.calls.map(([line]) => line).join("\n");
     expect(output.includes('server "fixture box"')).toBe(!guided);
@@ -322,7 +322,7 @@ describe("CLI startup lifecycle", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => String(url).endsWith("/api/health")
       ? (++healthRequests === 1 ? Response.json({}, { status: 503 }) : Response.json({ app: "openmausbot", pid: childPid }))
       : Response.json({ environmentId: workspaceId })));
-    const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Sign in from a browser on this machine")) interrupt("SIGHUP"); });
+    const log = vi.fn((line: string) => { if (line.includes(guided ? "Keep this window open" : "Only for a browser on this machine")) interrupt("SIGHUP"); });
     await runServe({ ...options, guided }, log);
     expect(vi.mocked(children[0]!.kill).mock.calls).toEqual([[guided ? "SIGTERM" : "SIGHUP"]]);
   });

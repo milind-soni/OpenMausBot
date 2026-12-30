@@ -859,10 +859,10 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       log("");
       for (const line of noRouteLines(options.port, prefix)) log(line);
     } else if (!options.guided && !serviceTrust) {
-      log(`Get a pairing code: ${prefix} pair`);
+      log(`Get a pairing code: ${commandFor(options)("pair")}`);
     }
     if (serviceTrust && !(options.pair && interactive)) log(`This shared server takes no pairing commands from this machine. Let people sign in with their email: ${prefix} access add you@example.com\nOr make a code with an admin's token: ${prefix} pair --token-file FILE`);
-    if (interactive && !options.guided) log(`New code later   ${prefix} pair${serviceTrust ? " --token-file FILE   (an admin's token)" : ""}\nStop with Ctrl+C`);
+    if (interactive && !options.guided) log(`New code later   ${commandFor(options)("pair")}${serviceTrust ? " --token-file FILE   (an admin's token)" : ""}\nStop with Ctrl+C`);
     if (options.guided) log(nextText(commandFor(options), { routed: Boolean(route), service: endsWithConnection() ? ["service install", ...wayInArgs(options)].join(" ") : undefined }, terminal));
     return await childExit;
   } finally {

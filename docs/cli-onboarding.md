@@ -41,7 +41,7 @@ The workspace then starts, opens its local address in a browser on this computer
       Keep this window open. Ctrl+C stops MausBot; your work stays saved.
 ```
 
-The code signs one browser in with full access. Every start makes a new one, and `openmausbot pair` makes another. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address, without the code; `--no-open` disables it.
+The code signs one browser in with full access. Every start makes a new one, and `openmausbot pair` makes another. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address, without the code, so a new browser asks for it once; `--no-open` disables it.
 
 Keep the terminal open while using your bots. This runs a foreground server, not an installed background service. Ctrl-C or closing the terminal window stops the server without deleting saved work; closing the browser alone does not stop it. Bots keep working only while the computer and server are running.
 
