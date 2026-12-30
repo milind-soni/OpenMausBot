@@ -207,3 +207,14 @@ test("a repair or top-up that always fails asks My Cloud twice a day at most, an
   assert.deepEqual(waits, [1, 2, 4, 8, 12, 12, 12]);
   assert.equal(own.waits(journal, Object.assign(new Error("away"), { unreached: true })).retryAt / HOUR, 1);
 });
+
+test("once the bots are home, this computer's server is asked for the projects it kept beside My Cloud's, again while it does not answer", async () => {
+  const asked = [], answers = [Promise.reject(new Error("not up yet")), reply(503, {}), reply(200, { v: 1, code: [{ bot: "Dev", left: "/x/app-2", folder: "/x/app" }] }), reply(200, { v: 1, told: 0 })];
+  answers[0].catch(() => {});
+  const own = createMoveLines({ local: { call: async (method, path, body) => { asked.push([method, path, body]); return answers.shift(); } }, session: null, send: {}, write: (value) => value, otherAccount: () => false, log: () => {}, later: () => {} });
+  const journal = { phase: "back", kept: true, webhooks: ["w1"], restoreId: "r1" };
+  assert.deepEqual([await own.arrivedHome(journal), await own.arrivedHome(journal)], [null, null]);
+  assert.deepEqual(await own.arrivedHome(journal), { code: [{ bot: "Dev", left: "/x/app-2", folder: "/x/app" }] });
+  assert.deepEqual(await own.arrivedHome({ phase: "back" }), {});
+  assert.deepEqual([asked[0], asked.at(-1)], [["POST", "/api/cloud-send/home", { v: 1, webhooks: ["w1"], restore: "r1" }], ["POST", "/api/cloud-send/home", { v: 1 }]]);
+});

@@ -6,7 +6,10 @@
 // Only a line that says the bot is here, of a bot that is live here, is this move's: one that names this computer, or
 // another place of the person's own the bot came here from, by this computer's own record of its arrival. Until the switch,
 // letting go of it leaves the line it was.
+import { homedir } from "node:os";
+
 import { gapSummary, stayedBehind } from "./move-gaps.mjs";
+import { shownFolder } from "./move-lending.mjs";
 import nativeText from "./native-text.cjs";
 
 const ID = /^[\w-]{1,128}$/u, SERVER = /^place-s[0-9a-f]{8}$/u;
@@ -15,6 +18,8 @@ const list = (value) => (Array.isArray(value) ? value : []);
 const route = (id) => `/api/bot-moves/${id}`;
 const refused = (answer, said) => Object.assign(new Error(typeof answer.body?.error === "string" && answer.body.error.trim() ? answer.body.error.trim() : said), { status: answer.status });
 const botsOf = (body) => new Map(list(body?.bots).filter((bot) => record(bot) && ID.test(bot.id ?? "")).map((bot) => [bot.id, bot]));
+/** The longest this computer's server compares the projects here with My Cloud's. */
+const HOME_MS = 30 * 60_000;
 /** This often a repair that could not send everything is tried again before its bots go on without the rest. */
 const REPAIR_TRIES = 3;
 /** Until the next try of a repair, or of a newer app's top-up: twice as long after each that failed, so one that never
@@ -251,6 +256,14 @@ export function createMoveLines({ local, installation, session, version = null, 
       return keeping(journal, left);
     },
     home: async () => { await lines?.home(); },
+    /** The bots are home with My Cloud's data: this computer's server has them say so, and keeps the checkouts here that hold
+     * what My Cloud's lack. What the line says of those (`code`); null when the server did not answer, to ask again. */
+    async arrivedHome(journal) {
+      const said = await local.call("POST", "/api/cloud-send/home", { v: 1, ...(journal.kept ? { webhooks: journal.webhooks ?? [] } : {}), ...(journal.restoreId ? { restore: journal.restoreId } : {}) }, HOME_MS).catch(() => null);
+      if (journal.restoreId && !(said?.status < 500)) return null;
+      const code = list(said?.body?.code).filter(record).map(({ bot, left, folder }) => ({ bot: bot || t("room.aBot"), left: shownFolder(String(left), homedir()), folder: shownFolder(String(folder), homedir()) }));
+      return code.length ? { code } : {};
+    },
     /** This computer's bots are home again (`back`): once per app version, a bot an older app's way home left hidden here is
      * live here. Not while its own copy isn't the one that runs, or is a frozen one kept aside. Null: it goes again soon. */
     async homeOnce(journal) {

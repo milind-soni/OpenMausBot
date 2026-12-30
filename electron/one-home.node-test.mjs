@@ -468,7 +468,7 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   assert.equal(w.restarted, 1, "the app opens again to finish the restore");
   await w.relaunch().kick();
   assert.deepEqual(w.localCalls.map(([method, route, body]) => [method, route, body]).sort(), [["PATCH", "/api/routines/r1", { enabled: true }], ["PATCH", "/api/routines/r9", { enabled: true }],
-    ["POST", "/api/cloud-send/home", { v: 1 }]], "and the bots whose webhooks moved say their address is here again");
+    ["POST", "/api/cloud-send/home", { v: 1, restore: w.journal.restoreId }]], "and the bots whose webhooks moved say their address is here again");
   assert.equal(w.journal.switchBack, undefined);
   assert.deepEqual(w.home.view(), { phase: "back" });
   w.home.seen();

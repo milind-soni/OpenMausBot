@@ -2939,6 +2939,11 @@ to twelve. Once this computer's bots are home again, such a bot is shown here,
 looked at once per app version. The bot's project code isn't carried by **Move
 everything**, so a bot that had a checkout of its own on My Cloud works in that
 one again, as it was left.
+When all of this computer's bots come home, My Cloud's checkouts come with them.
+A checkout here with a commit, a stash or an edit My Cloud's never had is kept
+beside it under a free name (`server/move-code/home.ts`), and the line that says
+the bots are home names both. Files Git ignores and `.env` files aren't compared:
+they stay in the restore's safety copy.
 The files of a bot that comes back, to this computer or to My Cloud, take the
 place of what it kept there only when that is known to be older: each server
 writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,

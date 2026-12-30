@@ -276,7 +276,7 @@ export function createOneHome(deps) {
     if (journal.phase === "keeping") return { phase: "keeping", ...(journal.updating ? { updating: true } : {}) };
     if (journal.phase === "home-again" || journal.phase === "back") {
       return { phase: journal.phase, ...(journal.lost ? { lost: true } : {}), ...(journal.elsewhere ? { elsewhere: journal.elsewhere } : {}), ...(journal.kept ? { kept: true } : {}),
-        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}) };
+        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}), ...(journal.phase === "back" && journal.code?.length ? { code: journal.code } : {}) };
     }
     const sent = deps.send.snapshot?.();
     const running = sent?.running;
@@ -680,9 +680,9 @@ export function createOneHome(deps) {
       }
       delete pending[key];
     }
-    await deps.local.call("POST", "/api/cloud-send/home", { v: 1, ...(journal.kept ? { webhooks: journal.webhooks ?? [] } : {}) }).catch(() => null);
+    const home = await lines.arrivedHome(journal); if (!home) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
     const { switchBack: _, webhooks: _webhooks, ...rest } = journal;
-    write({ ...rest, ...(notOn.length ? { notOn } : {}) });
+    write({ ...rest, ...home, ...(notOn.length ? { notOn } : {}) });
     return null;
   }
 
