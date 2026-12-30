@@ -59,7 +59,10 @@ export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDe
 export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
-export type Message = WireMessage & { checkedFile?: import("./harness/task-file.ts").CheckedFile; /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
+export type Message = WireMessage & {
+  checkedFile?: import("./harness/task-file.ts").CheckedFile;
+  skipMemoryCapture?: boolean;
+  /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -123,20 +126,7 @@ export type StoreChange =
   | { type: "group"; groupId: string }
   | { type: "group.deleted"; groupId: string };
 
-export function titleFromLlm(raw: string): string | null {
-  const line = raw
-    .trim()
-    .split("\n")[0]!
-    .replace(/^[#*\-\u2022]+/, "")
-    .replace(/^["'\u201C\u201D\u2018\u2019\u0060]+/, "")
-    .replace(/["'\u201C\u201D\u2018\u2019\u0060]+$/, "")
-    .replace(/^[#*\-\u2022]+/, "")
-    .replace(/[#*]+$/, "")
-    .replace(/[.\u3002]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return line.length >= 1 && line.length <= 48 ? line : null;
-}
+export { titleFromLlm } from "./thread-title.ts";
 
 export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   tasks?: TaskRecord[];

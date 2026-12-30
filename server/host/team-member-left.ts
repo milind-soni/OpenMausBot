@@ -44,6 +44,7 @@ export const memoryLayerRecords: MemoryLayerRecords = {
 };
 
 export interface TeamMemberLeftDeps {
+  forgetWorkflows?(personKey: string): void;
   dataDir: string;
   store: {
     readonly bots: ReadonlyArray<{ id: string; avatarUrl?: string | null; tasks?: ReadonlyArray<{ threadId: string }> } & DefaultBotFields>;
@@ -104,6 +105,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     if (!PERSON.test(person)) throw new Error("not a person key");
     deps.prepareFolderRemoval(person);
     const sessions = deps.revokeSessions(email);
+    deps.forgetWorkflows?.(person);
     const address = email.trim().toLowerCase();
     const theirBots = () => deps.store.bots.filter((candidate) => candidate.defaultBot && defaultBotPerson(candidate) === address);
     const failed: unknown[] = [];

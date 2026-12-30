@@ -1,3 +1,4 @@
+import {Decisions} from "../workflows/DecisionRow";
 import { weeklyResults } from "@/lib/weekly-results";
 import { openConversationDialog } from "../conversation-share/conversation-share";
 import { moveTab } from "@/lib/tab-list-keys";
@@ -285,6 +286,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
           </div>
         ) : simpleDesk ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+            {!searching && <Decisions/>}
             {hint}{summary}
             {(listed.length > 0 || waitingOnly) && <div className="mt-2 flex items-center">{waitingPill}</div>}
             <div data-inbox-list className="mt-3 flex flex-col gap-2 empty:hidden">
@@ -322,6 +324,7 @@ export const InboxPanel = memo(function InboxPanel({ overlay = false }: { overla
           <>
             <div className="flex shrink-0 items-center px-[13px] pt-2">{waitingPill}</div>
             <div className="min-h-0 flex-1 overflow-y-auto">
+              {!searching && <Decisions/>}
               <div data-inbox-headline className="px-4 pb-2 pt-1">{headline}{hint}{summary}</div>
               {/* The conversations each bot and room pinned, at the top of the list. */}
               {!searching && !waitingOnly && <PinnedThreads rows={pinnedRows} faces={faces} now={now} current={openThread} onOpen={jump} onUnpin={(row) => dispatch(attentionUnpinAction(row))} />}
