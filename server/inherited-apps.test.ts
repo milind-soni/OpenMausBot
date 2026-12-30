@@ -17,6 +17,11 @@ describe("the connected apps a bot a Chief creates starts with", () => {
     expect(appsFromCreator({}, {}), "a Chief on every app makes a bot on every app").toEqual({});
   });
 
+  it("leave out a server for selected bots that the Chief was ticked for", () => {
+    const ticked = { ...chief, mcpServers: undefined, mcpOptIns: ["vinted"] };
+    expect(appsFromCreator(ticked, { createdBy: ADA, visibility: { people: [ADA] } })).not.toHaveProperty("mcpOptIns");
+  });
+
   it("go only to a bot with the Chief's owner", () => {
     expect(appsFromCreator(chief, { createdBy: "cleo@acme.test", visibility: { people: [ADA] } })).toEqual(OFF);
     expect(appsFromCreator(chief, { reportsTo: "cleo@acme.test", createdBy: ADA, visibility: { people: [ADA] } })).toEqual(OFF);

@@ -70,6 +70,8 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/task-timeline.test.ts",
   "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
   "server/bot-visibility.e2e.test.ts", "server/cloud-team-changed-rows.e2e.test.ts",
+  "shared/app-frame/theme-variables.test.ts",
+  "shared/mcp-bot-access.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -142,7 +144,9 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-browser.e2e.test.ts",
       "server/cloud-team-check-backs.e2e.test.ts",
       "server/cloud-team-connections.e2e.test.ts",
+      "server/cloud-team-conversation-owners.e2e.test.ts",
       "server/cloud-team-conversation-share.e2e.test.ts",
+      "server/cloud-team-department-move.e2e.test.ts",
       "server/cloud-team-engine-homes.e2e.test.ts",
       "server/cloud-team-files.e2e.test.ts",
       "server/cloud-team-folder-removal.e2e.test.ts",
@@ -158,6 +162,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-open-reach.e2e.test.ts",
       "server/cloud-team-own-key-apps.e2e.test.ts",
       "server/cloud-team-owners.e2e.test.ts",
+      "server/cloud-team-owners-healthy.e2e.test.ts",
       "server/cloud-team-people.e2e.test.ts",
       "server/cloud-team-per-person.e2e.test.ts",
       "server/cloud-team-phone-push.e2e.test.ts",
@@ -177,6 +182,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-skills-all-bots.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team-tiers.e2e.test.ts",
+      "server/cloud-team-webhook-makers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
       "server/engine-images-board.e2e.test.ts",
       "server/host/brief-words.test.ts",
@@ -184,6 +190,10 @@ export const VITEST_SUBSETS = {
       "server/lent-folders.e2e.test.ts",
       "server/move-back.e2e.test.ts",
       "server/move-chosen-bots.e2e.test.ts",
+      "server/move-code-cloud.e2e.test.ts",
+      "server/move-one-at-a-time.e2e.test.ts",
+      "server/move-twice.e2e.test.ts",
+      "server/routes/bot-move-code.test.ts",
       "server/one-home-keep.e2e.test.ts",
       "server/one-home-outdated.e2e.test.ts",
       "server/one-home-retry.e2e.test.ts",
@@ -238,8 +248,12 @@ export const VITEST_SUBSETS = {
       "server/delegated-question-fallback.e2e.test.ts",
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
+      "server/ask-to-move.e2e.test.ts",
+      "server/cloud-team-ask-to-move.e2e.test.ts",
       "server/place-move.e2e.test.ts",
       "server/place-move-back.e2e.test.ts",
+      "server/place-move-code.e2e.test.ts",
+      "server/ask-to-move-code.e2e.test.ts", "server/ask-to-move-two-computers.e2e.test.ts", "server/home-computer-leaving.e2e.test.ts", "server/place-move-home-computer.e2e.test.ts",
       "server/place-move-relay.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
@@ -312,6 +326,7 @@ export const SRC_OUTSIDE_RENDERER = [
   "src/lib/random-uuid.ts",
   "src/lib/receipts.ts",
   "src/lib/relay-server.ts",
+  "src/lib/upload-deadline.ts",
 ];
 
 /** Renderer files every test loads through vite.config.ts's setupFiles (src/testing/all-locales.ts), with English, which

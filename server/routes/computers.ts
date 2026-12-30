@@ -89,7 +89,7 @@ export interface ComputerRouteDeps {
   claimManagedVpsMutation(containerName: string): () => void;
   /** A cloud computer was just woken, created or opened: its idle window starts again. */
   cloudComputerUsed(owner: string): void;
-  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain" | "opened" | "asideUntil">;
+  boatRecovery: CloudComputerRecoveryRouteDeps["boatRecovery"] & Pick<BoatRecovery, "takeBack" | "asideAgain" | "opened" | "openedAwake" | "asideUntil">;
   /** Whose cloud computer a bot uses: its own id, or its team computer's key. */
   cloudComputerOwner(bot: BotRecord): string;
   botComputers: BotComputersHost;

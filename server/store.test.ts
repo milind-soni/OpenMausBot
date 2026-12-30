@@ -136,6 +136,24 @@ describe("Store", () => {
     expect(new Store(selection).bot(bot.id)?.toolScope).toEqual(toolScope);
   });
 
+  it.each([
+    ["narrows a fixed list", { mcpServers: ["a", "b"] }, { mcpServers: ["a"] }],
+    ["widens a fixed list", { mcpServers: ["a"] }, { mcpServers: ["a", "b"] }],
+    ["drops its grants", { mcpOptIns: ["a"] }, { mcpOptIns: undefined }],
+  ] as Array<[string, Partial<BotRecord>, Partial<BotRecord>]>)("keeps a bot's MCP selection as saved until the save succeeds: %s", (_label, before, patch) => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { ...before, browser: true });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => store.patchBot(bot.id, patch)).toThrow("disk full");
+    expect({ mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }, "memory still matches disk").toEqual({ mcpServers: undefined, mcpOptIns: undefined, ...before });
+    expect(new Store(selection).bot(bot.id)).toMatchObject(before);
+    save.mockRestore();
+    store.patchBot(bot.id, patch);
+    if (Object.hasOwn(patch, "mcpOptIns")) expect(store.bot(bot.id)).not.toHaveProperty("mcpOptIns");
+    expect(new Store(selection).bot(bot.id)).toMatchObject(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)));
+  });
+
   it("keeps tool revocations effective in memory when persistence fails", () => {
     const store = new Store(selection);
     const bot = store.createBot();
@@ -324,6 +342,22 @@ describe("Store", () => {
     expect(disk()).toEqual(before);
     expect(bot.section).toBe("Delivery");
     expect(room.section).toBe("Delivery");
+  });
+
+  it("moves, archives or brings back a bot for its department only once that is saved", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ section: "Delivery" });
+    const told = vi.fn();
+    store.onChange(told);
+    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
+    for (const patch of [{ section: "Launch" }, { section: undefined }, { hidden: true }]) {
+      save.mockImplementationOnce(() => { throw new Error("disk unavailable"); });
+      expect(() => store.patchBot(bot.id, patch)).toThrow("disk unavailable");
+      expect({ section: bot.section, hidden: bot.hidden === true }).toEqual({ section: "Delivery", hidden: false });
+    }
+    expect(told).not.toHaveBeenCalled();
+    store.patchBot(bot.id, { section: "Launch", hidden: true });
+    expect(new Store(selection).bot(bot.id)).toMatchObject({ section: "Launch", hidden: true });
   });
 
   it("deletes a populated team while preserving bots, archived members and room history across restart", () => {
@@ -1450,6 +1484,37 @@ describe("Store", () => {
     setup("setup-backups-cleared", []);
     expect(new Store(selection).bot(member.id)?.fallback).toBeUndefined();
     expect(new Store(selection).bot(member.id)?.modelSelection.effort).toBe("high");
+  });
+
+  it("saves a setup's server list and the picks beside it at once, and drops the picks of a bot it keeps none for", () => {
+    const store = new Store(selection);
+    const chief = store.createBot({ name: "Chief" });
+    store.patchBot(chief.id, { chiefOfStaff: true });
+    const kept = store.createBot({ name: "Ada" }), dropped = store.createBot({ name: "Bea" });
+    for (const bot of [kept, dropped]) store.patchBot(bot.id, { mcpOptIns: ["vinted"] });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    store.applyTeamSetup({ version: 1, requestId: "setup-servers", botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
+      requesterRevision: "fixture", newTeams: [], operations: [kept, dropped].map((bot) => ({ action: "update", botId: bot.id, fields: { mcpServers: ["linear"] } })) },
+    undefined, new Map([[kept.id, ["vinted"]]]));
+    expect(save).toHaveBeenCalledTimes(1);
+    const saved = new Store(selection);
+    expect(saved.bot(kept.id)).toMatchObject({ mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    expect(saved.bot(dropped.id)).toMatchObject({ mcpServers: ["linear"] });
+    expect(saved.bot(dropped.id)).not.toHaveProperty("mcpOptIns");
+  });
+
+  it("does not let the picks beside a list count once the list goes, unless the change names them", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined });
+    for (const saved of [store.bot(bot.id), new Store(selection).bot(bot.id)]) {
+      expect(saved?.mcpServers).toBeUndefined();
+      expect(saved?.mcpOptIns).toBeUndefined();
+    }
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(new Store(selection).bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
   });
 
   it("completes every new bot's selection with the workspace defaults, whichever path creates it", () => {

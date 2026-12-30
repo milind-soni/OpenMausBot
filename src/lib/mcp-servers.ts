@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { mcpServerOnForBot, type McpBotSelection } from "../../shared/mcp-bot-access";
 import { api } from "@/state/store";
 
 export interface McpServerSummary {
@@ -7,6 +8,8 @@ export interface McpServerSummary {
   enabled: boolean;
   /** The bot whose own server this is. */
   bot?: string;
+  /** Selected-only: a bot on every server reaches it only when picked for it. */
+  optIn?: boolean;
   /** The bots it is off for, because it doesn't start for them. */
   offFor?: string[];
   /** It is off because its address can't be reached. */
@@ -33,7 +36,7 @@ const subscribe = (listener: () => void) => {
 export function updateMcpServers(servers: ReadonlyArray<McpServerSummary & { url?: string }>): void {
   generation += 1;
   inflight = null;
-  cached = { servers: servers.map(({ name, enabled, bot, offFor, unreachable, url }) => ({ name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(offFor?.length ? { offFor } : {}), ...(unreachable ? { unreachable } : {}), ...(url ? { host: serverHost(url) } : {}) })), error: false };
+  cached = { servers: servers.map(({ name, enabled, bot, offFor, optIn, unreachable, url }) => ({ name, enabled: Boolean(enabled), ...(bot ? { bot } : {}), ...(optIn ? { optIn: true } : {}), ...(offFor?.length ? { offFor } : {}), ...(unreachable ? { unreachable } : {}), ...(url ? { host: serverHost(url) } : {}) })), error: false };
   for (const listener of listeners) listener();
 }
 
@@ -75,14 +78,6 @@ export function mcpServersOfBot(all: McpServerSummary[], botId: string): McpServ
   return all.filter((server) => !server.bot || server.bot === botId);
 }
 
-export function mcpServersForBot(all: McpServerSummary[], own: string[] | null | undefined, botId: string): McpServerSummary[] {
-  const enabled = mcpServersOfBot(all, botId).filter((server) => server.enabled);
-  if (own == null) return enabled;
-  return enabled.filter((server) => own.includes(server.name));
-}
-
-/** The explicit list after flipping `name`. An absent list means every enabled server, so the first flip starts from those. */
-export function mcpSwitch(servers: McpServerSummary[], own: string[] | null | undefined, name: string): string[] {
-  const current = own == null ? servers.filter((server) => server.enabled).map((server) => server.name) : own;
-  return current.includes(name) ? current.filter((item) => item !== name) : [...current, name];
+export function mcpServersForBot(all: McpServerSummary[], bot: McpBotSelection & { id: string }): McpServerSummary[] {
+  return mcpServersOfBot(all, bot.id).filter((server) => mcpServerOnForBot(bot, server));
 }

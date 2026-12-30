@@ -5,17 +5,20 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { ServerResponse } from "node:http";
 
-import { controlRefusal, type ControlState } from "./control-client.ts";
+import { CONTROL_CALL_STOPPED, CONTROL_CALL_STOPPED_BY_PERSON, controlRefusal, type ControlState } from "./control-client.ts";
 import { COMPUTER_PROXY_TIMEOUT_MS } from "./harness-budget.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { augmentedPath } from "./env-path.ts";
 import { createLineSplitter } from "./mcp-bridge.ts";
+import { WATCH_EVERY_MS } from "./mcp-call-watch.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 
 /** An idle child is dropped (its SSH master stays cached); the next call starts a new one. */
 const CHILD_IDLE_MS = 10 * 60_000;
 /** A child that has not finished its MCP handshake in this long is dead enough (SSH down, container gone). */
 const CHILD_START_MS = 30_000;
+/** A child whose input was closed cancels its call and ends by itself; one still there after this long is killed. */
+const CHILD_END_MS = 2_000;
 const CONNECTION_LOST = "The VPS computer's connection was interrupted. Take a fresh screenshot before repeating anything whose result is uncertain.";
 
 interface VpsTarget { sshAlias?: string; container: string; command?: string; args?: readonly string[] }
@@ -29,8 +32,11 @@ interface Child {
   proc: ChildProcess;
   /** The child's MCP initialize handshake; answered before the first call is sent. */
   ready: Promise<void>;
-  /** One MCP request, serialized after the child's earlier ones (one desktop: calls act in order). */
-  rpc(method: string, params: unknown): Promise<Record<string, unknown>>;
+  /** One MCP request, serialized after the child's earlier ones (one desktop: calls act in order). The child answers it
+   * soon after `cancel` too, and stops the desktop. */
+  rpc(method: string, params: unknown, cancel?: AbortSignal): Promise<Record<string, unknown>>;
+  /** Ends it, and every request it has not answered. */
+  end(): void;
   sshAlias?: string;
   container: string;
 }
@@ -68,6 +74,7 @@ export function vpsComputerTools(
 
 const failedResult = (text: string) => ({ content: [{ type: "text", text }], isError: true });
 const failure = (error: unknown) => failedResult(error instanceof Error ? error.message : String(error));
+const wasStopped = (result: Record<string, unknown>) => (result.content as { text?: unknown }[] | undefined)?.[0]?.text === CONTROL_CALL_STOPPED;
 /** Why a request the child never answered ended: the desktop may still be running it. */
 const unanswered = (text: string) => Object.assign(new Error(text), { unanswered: true });
 
@@ -84,6 +91,8 @@ export async function vpsComputerTurn(turn: {
   takeSequence(): number;
   /** The control gate, asked about the takes since a count. */
   gate(since: number): Promise<ControlState>;
+  /** Whether a person holds the desktop or took it since a count. */
+  personCame(since: number): boolean;
   signal?: AbortSignal;
 }): Promise<void> {
   const method = turn.body.method;
@@ -115,9 +124,13 @@ export async function vpsComputerTurn(turn: {
       sent = true;
       const retire = () => { if (children.get(turn.botId) === child) dropChild(turn.botId); };
       timeout.addEventListener("abort", retire, { once: true });
+      const taken = new AbortController();
+      const watch = method === "tools/call" ? setInterval(() => { if (turn.personCame(arrivedAt)) taken.abort(); }, WATCH_EVERY_MS) : undefined;
       try {
-        return await child.rpc(method, turn.body.params ?? {});
+        const result = await child.rpc(method, turn.body.params ?? {}, method === "tools/call" ? AbortSignal.any([signal, taken.signal]) : undefined);
+        return taken.signal.aborted && wasStopped(result) ? failedResult(CONTROL_CALL_STOPPED_BY_PERSON) : result;
       } finally {
+        clearInterval(watch);
         timeout.removeEventListener("abort", retire);
       }
     } catch (error) {
@@ -150,8 +163,7 @@ function dropChild(botId: string): void {
   const child = children.get(botId);
   if (!child) return;
   children.delete(botId);
-  // The close handler still runs: it rejects the child's pending calls and skips the map (already gone).
-  child.proc.kill("SIGKILL");
+  child.end();
 }
 
 function childFor(botId: string, target: VpsTarget): Promise<Child> {
@@ -210,18 +222,26 @@ function openChild(botId: string, target: VpsTarget): Child {
   const outbound = createLineSplitter(takeLine);
   proc.stdout?.on("data", (chunk: Buffer) => outbound.push(chunk));
   proc.stdout?.on("end", () => outbound.flush());
-  const rpc = (method: string, params: unknown) => new Promise<Record<string, unknown>>((resolve, reject) => {
+  const rpc = (method: string, params: unknown, cancel?: AbortSignal) => new Promise<Record<string, unknown>>((resolve, reject) => {
     if (proc.exitCode !== null || proc.signalCode !== null) return reject(new Error(CONNECTION_LOST));
     touch();
     const id = `omb-vps-${++sequence}`;
-    pending.set(id, { resolve, reject });
+    const onCancel = () => { if (pending.has(id)) proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } })}\n`); };
+    const settled = () => cancel?.removeEventListener("abort", onCancel);
+    pending.set(id, { resolve: (value) => { settled(); resolve(value); }, reject: (error) => { settled(); reject(error); } });
     proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    cancel?.addEventListener("abort", onCancel, { once: true });
   });
   const ready = rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "openmausbot-vps-computer", version: "1" } })
     .then(() => {
       handshakeDone = true;
       try { proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`); } catch {}
     });
-  const self: Child = { proc, ready, rpc, sshAlias: target.sshAlias, container: target.container };
+  const end = () => {
+    stop();
+    proc.stdin?.end();
+    setTimeout(() => proc.kill("SIGKILL"), CHILD_END_MS).unref();
+  };
+  const self: Child = { proc, ready, rpc, end, sshAlias: target.sshAlias, container: target.container };
   return self;
 }

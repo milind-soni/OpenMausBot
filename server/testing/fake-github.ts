@@ -1,6 +1,9 @@
 // Public GitHub repositories served from memory, as the skill import reads them: the API's commits, contents and
-// trees endpoints, and the raw file host. Contents and trees answer only at the commit a ref resolved to.
+// trees endpoints, the raw file host, and the archive host when a test turns it on. Contents and trees answer only at the
+// commit a ref resolved to.
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { Header } from "tar";
 
 export type FakeRepoEntry =
   | string
@@ -14,8 +17,25 @@ export interface FakeGitHubOptions {
   tamper?: string[];
   /** Every API request answers 403 with no requests left, as GitHub does past its hourly limit without sign-in. */
   rateLimited?: boolean;
+  /** The archive host answers with this, or with the repository packed as GitHub does. Off: it can't be reached. */
+  pack?: true | ((entries: PackEntry[], init?: RequestInit) => Response | Promise<Response>);
+  /** A recursive listing of a whole commit comes back cut off. */
+  truncated?: boolean;
   /** Any other host is fetched with this, such as the real fetch for a local test server. */
   passThrough?: typeof fetch;
+}
+
+export interface PackEntry { path: string; type: "File" | "Directory" | "SymbolicLink" | "Link"; content?: Buffer; linkpath?: string; mode?: number }
+
+/** A gzipped tar file of `entries`, whatever they say. */
+export function packed(entries: readonly PackEntry[]): Buffer {
+  const blocks = entries.flatMap(({ path, type, content = Buffer.alloc(0), linkpath, mode }) => {
+    const header = new Header({ path, type, size: content.length, mode: mode ?? 0o644, mtime: new Date(0), ...(linkpath ? { linkpath } : {}) });
+    const block = Buffer.alloc(512);
+    if (header.encode(block)) throw new Error(`fake GitHub: ${path} is too long for a plain tar header`);
+    return [block, content, Buffer.alloc((512 - (content.length % 512)) % 512)];
+  });
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1_024)]));
 }
 
 export interface FakeGitHub {
@@ -60,6 +80,19 @@ function nodesOf(repo: string, entries: Record<string, FakeRepoEntry>): Map<stri
   return nodes;
 }
 
+/** Git sorts a folder as if its name ended in a slash. */
+const inGitOrder = (nodes: Node[]) => nodes.map((node) => ({ node, key: node.kind === "folder" ? `${node.path}/` : node.path }))
+  .sort((a, b) => (a.key < b.key ? -1 : 1)).map(({ node }) => node);
+
+const packEntries = (root: string, nodes: Map<string, Node>): PackEntry[] => [
+  { path: `${root}/`, type: "Directory" as const, mode: 0o775 },
+  ...inGitOrder([...nodes.values()]).map((node): PackEntry => {
+    const path = `${root}/${node.path}`;
+    if (node.kind === "file") return { path, type: "File", content: node.bytes, mode: node.executable ? 0o775 : 0o664 };
+    return node.kind === "link" ? { path, type: "SymbolicLink", linkpath: node.bytes.toString("utf8") } : { path: `${path}/`, type: "Directory", mode: 0o775 };
+  }),
+];
+
 const MODES = { file: "100644", folder: "040000", link: "120000", submodule: "160000" } as const;
 const TYPES = { file: "blob", folder: "tree", link: "blob", submodule: "commit" } as const;
 const CONTENT_TYPES = { file: "file", folder: "dir", link: "symlink", submodule: "submodule" } as const;
@@ -70,10 +103,19 @@ export function fakeGitHub(repos: Record<string, Record<string, FakeRepoEntry>>,
   const requests: string[] = [];
   const notFound = () => Response.json({ message: "Not Found" }, { status: 404 });
   const children = (nodes: Map<string, Node>, folder: string) =>
-    [...nodes.values()].filter((node) => node.path.startsWith(folder ? `${folder}/` : "") && !node.path.slice(folder ? folder.length + 1 : 0).includes("/"));
+    inGitOrder([...nodes.values()]).filter((node) => node.path.startsWith(folder ? `${folder}/` : "") && !node.path.slice(folder ? folder.length + 1 : 0).includes("/"));
 
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
+    if (url.hostname === "codeload.github.com") {
+      requests.push(String(input));
+      const [owner, name, format, commit] = url.pathname.split("/").filter(Boolean);
+      const nodes = trees.get(`${owner}/${name}`);
+      if (!options.pack) throw new TypeError("fetch failed");
+      if (!nodes || format !== "tar.gz" || commit !== commitOf(`${owner}/${name}`)) return notFound();
+      const entries = packEntries(`${name}-${commit}`, nodes);
+      return options.pack === true ? new Response(packed(entries)) : options.pack(entries, init);
+    }
     if (url.hostname !== "api.github.com" && url.hostname !== "raw.githubusercontent.com") {
       if (options.passThrough) return options.passThrough(input, init);
       throw new TypeError(`fake GitHub: no route for ${url}`);
@@ -113,12 +155,11 @@ export function fakeGitHub(repos: Record<string, Record<string, FakeRepoEntry>>,
       const sha = rest[1];
       const folder = sha === commit ? "" : [...nodes.values()].find((node) => node.kind === "folder" && node.sha === sha)?.path;
       if (folder === undefined) return notFound();
-      const below = [...nodes.values()].filter((node) => !folder || node.path.startsWith(`${folder}/`))
-        .map((node) => ({ ...node, path: folder ? node.path.slice(folder.length + 1) : node.path }))
-        .sort((a, b) => (a.path < b.path ? -1 : 1));
+      const below = inGitOrder([...nodes.values()]).filter((node) => !folder || node.path.startsWith(`${folder}/`))
+        .map((node) => ({ ...node, path: folder ? node.path.slice(folder.length + 1) : node.path }));
       return Response.json({
         sha,
-        truncated: false,
+        truncated: Boolean(options.truncated && !folder),
         tree: below.map((node) => ({
           path: node.path,
           mode: node.kind === "file" && node.executable ? "100755" : MODES[node.kind],

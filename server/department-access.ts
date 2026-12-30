@@ -59,6 +59,11 @@ function roster(): Roster {
   return out;
 }
 
+/** What the department's list gives each organization member on it, by address. */
+export function departmentStandings(section: string): ReadonlyMap<string, "chat" | "edit"> {
+  return roster().get(sectionOf(section)) ?? new Map();
+}
+
 const covered = (bot: DepartmentBot): string => (bot.hidden || bot.defaultBot ? "" : sectionOf(bot.section));
 
 /** What the bot's department gives this address: "none", "chat", or "edit" for a Lead. */

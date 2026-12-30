@@ -3,6 +3,7 @@ import { randomUuid } from "./random-uuid.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { serverFetch } from "./relay-server.ts";
+import { withUploadDeadline } from "./upload-deadline.ts";
 export { dataContextFor, type DataContext, type DataViewContext } from "../../shared/data-context.ts";
 export { escapeAttribute };
 
@@ -203,6 +204,8 @@ const AUDIO_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   flac: "audio/flac",
   webm: "audio/webm",
 };
+const CAD_EXTENSIONS = new Set(["dwg", "skp", "dxf", "rvt", "3dm"]);
+
 /** Sent as plain files and never unpacked; typed by name alone, since browsers declare archives inconsistently. */
 const ARCHIVE_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   zip: "application/zip",
@@ -378,6 +381,7 @@ function serverErrorFields(error: unknown): { errorKey?: string; errorParams?: u
 
 async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
   for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
+    init.signal?.throwIfAborted();
     let response: Response;
     try {
       response = await serverFetch(url, init);
@@ -443,14 +447,20 @@ export async function imageAttachmentFromFile(
   if (file.size > IMAGE_MAX_BYTES) throw new AttachError(file.name, IMAGE_MAX_BYTES);
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
-  const saved = await uploadWithRetry<{ path: string; mime: string; bytes: number }>(
+  const saved = await withUploadDeadline(file.size, (signal) => uploadWithRetry<{ path: string; mime: string; bytes: number }>(
     `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
     {
       method: "POST",
       headers: { "content-type": file.type },
       body: bytes,
+      signal,
     },
-  );
+  ));
+  const mime = file.type.split(";", 1)[0]!.trim().toLowerCase();
+  if (saved?.mime !== mime || saved.bytes !== file.size || typeof saved.path !== "string" ||
+      attachmentBasename(saved.path) !== `${uploadId}${IMAGE_EXTENSION_BY_MIME[mime]}`) {
+    throw new Error("upload returned invalid image metadata");
+  }
   return {
     kind: "image",
     id: optimistic?.id ?? newId(),
@@ -468,7 +478,8 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const video = ACCEPTED_VIDEO_MIMES.has(declared) ? declared : VIDEO_MIMES_BY_EXTENSION[extension];
-  const mime = documentMime(file) ??
+  const cad = file.name.includes(".") && CAD_EXTENSIONS.has(extension) ? `application/x-${extension}` : null;
+  const mime = cad ?? documentMime(file) ??
     (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]) ??
     ARCHIVE_MIMES_BY_EXTENSION[extension] ??
     (file.size <= FILE_MAX_BYTES ? video : undefined) ??

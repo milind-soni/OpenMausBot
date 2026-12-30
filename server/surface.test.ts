@@ -255,6 +255,18 @@ describe("surfacePrompt", () => {
     expect(surfacePrompt({ computer: "local", browser: true })).not.toContain("share sign-ins");
   });
 
+  it.each(["local", "vm", "cloud"] as const)("keeps browser instructions tied to a mounted browser beside %s", (computer) => {
+    for (const opts of [{}, { canSelect: true }, { botOpened: true }]) {
+      const alone = surfacePrompt({ computer, browser: false }, opts);
+      expect(alone).not.toMatch(/shell-launched browser|selected OpenMausBot browser|built-in browser is a separate browser/);
+      expect(alone).toContain("another automation path for the selected OpenMausBot surface");
+      expect(alone).toContain("Inspect the current page after navigation");
+      const both = surfacePrompt({ computer, browser: true }, opts);
+      expect(both).toContain("a shell-launched browser");
+      expect(both).toContain("use the selected OpenMausBot browser");
+    }
+  });
+
   it("names only the computer when it is the only surface", () => {
     const text = surfacePrompt({ computer: "vm", browser: false });
     expect(text).toMatch(/happens on the Local VM, web pages included/);
@@ -305,7 +317,7 @@ describe("surfacePrompt", () => {
     expect(text).toContain("verify its result before claiming success");
     expect(text).toContain("Announcing an action is not performing it");
     expect(text).toContain("never act on a different computer or describe a host window as a VM");
-    expect(text).toContain("use OpenMausBot's mounted browser/computer tools first");
+    expect(text).toContain(place === "browser" ? "use OpenMausBot's mounted browser/computer tools first" : "use OpenMausBot's mounted computer tools first");
     expect(text).toContain("Do not substitute the provider's own desktop");
   });
 
@@ -379,7 +391,9 @@ describe("surfacePrompt", () => {
       const text = surfacePrompt(mounted, { ...opts, cloudHome: true });
       expect(text, JSON.stringify({ mounted, opts })).not.toMatch(/Local VM|\bVM\b|host desktop|user's host|host window/);
       if (mounted.computer || mounted.browser) {
-        expect(text).toContain("the cloud computer is remote, the built-in browser is a separate browser, and the user's own computer cannot be reached from here");
+        expect(text).toContain(mounted.browser
+          ? "the cloud computer is remote, the built-in browser is a separate browser, and the user's own computer cannot be reached from here"
+          : "the cloud computer is remote and the user's own computer cannot be reached from here");
         expect(text).toContain("never act on a different computer.");
       }
       if (opts.canSelect) expect(text).toContain("select an available cloud computer without asking");

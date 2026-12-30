@@ -42,9 +42,10 @@ function save(folder: string, name: string, text: string) {
   writeFileSync(join(home, folder, name), text);
 }
 
-it("is said of Codex, Pi and API models, and of no AI that connects itself or may have a proxy of its own", async () => {
+it("is said of Codex, Pi and API models, and not of an AI that connects itself or may have a proxy of its own", async () => {
   for (const driver of [CodexDriver, PiDriver, OpenAICompatDriver]) expect(await connectsOf(driver), driver.driverKind).toBe(true);
-  for (const driver of [ClaudeDriver, GeminiAgentDriver, MuseCodeDriver]) expect(await connectsOf(driver), driver.driverKind).toBeUndefined();
+  for (const driver of [GeminiAgentDriver, MuseCodeDriver]) expect(await connectsOf(driver), driver.driverKind).toBeUndefined();
+  expect(await connectsOf(ClaudeDriver), "before a turn waited for the server in vain").toBe(false);
   expect(await connectsOf(OpenAICompatDriver, {}, { tools: false })).toBeUndefined();
 });
 

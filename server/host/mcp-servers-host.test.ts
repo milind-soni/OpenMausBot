@@ -302,6 +302,31 @@ it("keeps an unreachable server for a bot whose AI connects by itself, and leave
   expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
 });
 
+it("leaves an unreachable server out for an AI that connects by itself only while that AI says the app's try counts for it", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  let counts = false;
+  const { cfg, host, told } = setup({ boxed: false, bots: [IRIS], down, connectsUrlMcp: () => counts });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  const nextTurn = async () => {
+    host.health.engineFailed(IRIS.id, ["wiki"]);
+    await host.health.settled();
+    await host.prepare(IRIS);
+    return Object.keys(host.mounted(IRIS));
+  };
+  expect(await nextTurn()).toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(host.off(IRIS)).toMatchObject([{ name: "wiki", unreachable: true }]);
+  counts = false;
+  expect(await nextTurn(), "offered to it again").toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(told, "one outage is told once").toHaveLength(1);
+  down.clear();
+  await host.prepare(IRIS);
+  expect(Object.keys(host.mounted(IRIS)), "back in the very next turn").toEqual(["wiki"]);
+});
+
 it("goes by the AI a turn runs on, not the one saved for the bot", async () => {
   const url = "https://wiki.example.test/mcp", onCodex = { ...PAUL, modelSelection: { instanceId: "codex" } };
   const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down: new Set([url]), startsServers: (bot) => bot.modelSelection?.instanceId === "codex" });
@@ -587,4 +612,20 @@ it("still forgets the sign-in when forgetting the server's Vault items fails", (
   const host = createMcpServersHost({ dataDir: data, cfg: () => cfg, persist: (next) => { cfg.mcpServers = next; }, bots: () => [IRIS], startsServers: () => true, boxed: () => false, policy: (servers) => servers, tell: () => {}, keys, forgetSignIn: (name) => forgotten.push(name) });
   expect(() => host.botDeleted("iris")).toThrow("vault write failed");
   expect(forgotten).toEqual(["linear_iris"]);
+});
+
+it("starts a selected-only server only for the bots picked for it, and starts nothing for the rest", async () => {
+  const picked = { id: "iris", name: "Iris", mcpOptIns: ["lab"] }, listed = { id: "paul", name: "Paul", mcpServers: ["notes", "lab"] };
+  const { cfg, host, started } = setup({ bots: [picked, PAUL, ROSA, listed] });
+  cfg.mcpServers!.lab = { command: "npx", args: ["lab-mcp"], enabled: true, optIn: true } as never;
+  await host.prepare(picked);
+  await host.prepare(PAUL);
+  await host.health.settled();
+  expect(Object.keys(host.mounted(picked))).toContain("lab");
+  expect(Object.keys(host.mounted(PAUL)), "a bot on every server that was not picked").not.toContain("lab");
+  expect(Object.keys(host.mounted(listed)), "a fixed list that names it").toContain("lab");
+  expect(host.mounted(ROSA)).toEqual({});
+  expect(host.given(picked)).toContain("lab");
+  expect(host.given(PAUL)).not.toContain("lab");
+  expect(started.filter((entry) => entry.startsWith("lab:")), "never started for a bot it is not for").toEqual(["lab:iris"]);
 });

@@ -177,6 +177,17 @@ describe("usage ledger files", () => {
     expect(models.billed({ ...chosen, driverKind: "codex" }, { instanceId: "opencode" }, snapshot)("gpt-5")).toEqual({});
   });
 
+  it("answers what a session said of one turn, until that turn is billed", () => {
+    const chosen = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const } };
+    const models = createSessionTurnModels(), said = { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" };
+    models.note("th1", said);
+    expect(models.of("th1", "t2")).toEqual(said);
+    expect(models.of("th1", "t1")).toBeUndefined();
+    expect(models.of("other", "t2")).toBeUndefined();
+    models.billed(chosen, { instanceId: "opencode", turnId: "t2" }, () => undefined);
+    expect(models.of("th1", "t2")).toBeUndefined();
+  });
+
   it("gives a completed turn a row for each model reported, or one for its own model, each made as it is asked for", () => {
     const booked = { botId: "b1", botName: "Scout", threadId: "th1", instanceId: "opencode", driverKind: "opencodeGo", trigger: { kind: "owner" as const }, turnId: "t2" };
     const calls: string[] = [];

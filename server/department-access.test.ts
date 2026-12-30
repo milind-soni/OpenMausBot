@@ -172,6 +172,8 @@ describe("a department's people list gives access to its bots", () => {
 
 describe("who may change a department's people and brief", () => {
   const broadcasts: string[] = [];
+  /** How many people the list had when it was read, and when who sees its bots was told. */
+  const told: Array<[number, number]> = [];
   const editable = new Set<string>(), moves: Array<[string, string[], string[]]> = [];
   const deps = (): SidebarSectionRouteDeps => ({
     store: { sections: ["Sales", "Support"], bot: () => undefined, updateTeamMembers: (section: string, add: string[], remove: string[]) => { moves.push([section, add, remove]); return { ok: true, bots: [] }; } } as unknown as SidebarSectionRouteDeps["store"],
@@ -182,13 +184,15 @@ describe("who may change a department's people and brief", () => {
     visibleFor: () => ({ everything: false, member: true, sections: () => ["Sales"] }),
     mayManage: mayManageDepartment,
     mayEditBot: (auth, botId) => auth.kind === "loopback" || auth.scopes.includes("admin") || editable.has(botId),
-    peopleChanged: (section) => { broadcasts.push(section); },
+    peopleChange: (section) => { const before = readDepartmentMembers(section).length; return () => { broadcasts.push(section); told.push([before, readDepartmentMembers(section).length]); }; },
   });
   const put = (auth: RequestAuth, section: string, people: unknown[]) =>
     callRoute(createSidebarSectionRoutes(deps()), { method: "PUT", path: `/api/sidebar-sections/members?section=${section}`, auth, body: { people } });
+  const patch = (auth: RequestAuth, section: string, change: unknown) =>
+    callRoute(createSidebarSectionRoutes(deps()), { method: "PATCH", path: `/api/sidebar-sections/members?section=${section}`, auth, body: change });
 
   beforeEach(() => {
-    broadcasts.length = 0;
+    broadcasts.length = told.length = 0;
     moves.length = 0;
     editable.clear();
     writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA, lead: true }, { name: "Leo", email: LEO }]);
@@ -196,7 +200,8 @@ describe("who may change a department's people and brief", () => {
   });
 
   it("lets a client session reach the two routes, whose handlers decide", () => {
-    expect(requiredScope("PUT", "/api/sidebar-sections/members")).toBe("client");
+    for (const method of ["PUT", "PATCH"]) expect(requiredScope(method, "/api/sidebar-sections/members")).toBe("client");
+    expect(requiredScope("PATCH", "/api/sidebar-sections/bots"), "no other route of a department takes one").toBe("admin");
     expect(requiredScope("PUT", "/api/section-context")).toBe("client");
     expect(requiredScope("GET", "/api/section-context")).toBe("client");
     for (const [method, path] of [["PATCH", "/api/sidebar-sections"], ["DELETE", "/api/sidebar-sections"], ["PUT", "/api/sidebar-sections/coordination"],
@@ -214,8 +219,36 @@ describe("who may change a department's people and brief", () => {
     expect(Object.keys((reply.body.departmentMeta as { members: object }).members)).toEqual(["Sales"]);
   });
 
+  it("makes one change and keeps everyone it does not name, whoever else changed the list meanwhile", async () => {
+    const people = () => readDepartmentMembers("Sales").map(({ email, role, lead }) => [email, role, lead]);
+    expect((await patch(session(MAYA), "Sales", { add: { id: OUTSIDER, name: "Sam", email: OUTSIDER } })).body).toMatchObject({ section: "Sales", people: [{ email: MAYA }, { email: LEO }, { email: OUTSIDER }] });
+    await put(session(MAYA), "Sales", [{ name: "Maya Chen", email: MAYA, lead: true }, { name: "Sam", email: OUTSIDER }]);
+    await patch(session(MAYA), "Sales", { change: OUTSIDER, role: "Contractor" });
+    await patch(session(MAYA), "Sales", { change: LEO, lead: true });
+    expect(people(), "Leo was taken off, and a Lead mark does not bring him back").toEqual([[MAYA, undefined, true], [OUTSIDER, "Contractor", undefined]]);
+    const reply = await patch(session(MAYA), "Sales", { remove: OUTSIDER });
+    expect(Object.keys((reply.body.departmentMeta as { members: object }).members)).toEqual(["Sales"]);
+    expect(people()).toEqual([[MAYA, undefined, true]]);
+    expect(broadcasts, "who sees its bots follows each one").toEqual(Array(5).fill("Sales"));
+    expect(told, "read before it is saved, and told after").toEqual([[2, 3], [3, 2], [2, 2], [2, 2], [2, 1]]);
+  });
+
+  it("takes one well-formed change at a time, and nothing else", async () => {
+    const before = readDepartmentMembers("Sales");
+    for (const change of [{}, null, { people: [] }, { add: { name: "No id" } }, { add: { id: "x", name: "X", extra: true } }, { change: LEO, email: MAYA }, { change: "" }, { remove: 7 }, { remove: LEO, change: LEO }]) {
+      expect((await patch(session(MAYA), "Sales", change)).status, JSON.stringify(change)).toBe(400);
+    }
+    expect(readDepartmentMembers("Sales")).toEqual(before);
+    expect(broadcasts).toEqual([]);
+    const full = writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA, lead: true }, ...Array.from({ length: 199 }, (_, n) => ({ name: `Person ${n}` }))]);
+    expect((await patch(session(MAYA), "Sales", { add: { id: LEO, name: "Leo", email: LEO } })).status, "one more than a department holds").toBe(400);
+    expect(readDepartmentMembers("Sales")).toEqual(full);
+  });
+
   it("refuses a member who is not a Lead, and a Lead of another department, as a missing department is refused", async () => {
     const before = readDepartmentMembers("Sales");
+    expect((await patch(session(LEO), "Sales", { remove: MAYA })).status).toBe(404);
+    expect((await patch(session(MAYA), "Support", { add: { id: MAYA, name: "Maya Chen", email: MAYA } })).status).toBe(404);
     expect((await put(session(LEO), "Sales", [])).status).toBe(404);
     expect((await put(session(MAYA), "Support", [])).status).toBe(404);
     expect((await put(session(OUTSIDER), "Sales", [])).status).toBe(404);

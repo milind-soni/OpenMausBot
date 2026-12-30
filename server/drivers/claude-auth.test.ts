@@ -151,6 +151,16 @@ describe("Claude usage limits", () => {
     expect(claudeUsageLimit({ is_api_error_message: true }, "API Error: 429 You've hit your rate limit, retry in 5s")).toBe(false);
   });
 
+  it("keeps a denial of a usage limit separate from a refused account", () => {
+    const text = "API Error: 529 Overloaded. This is a server-side issue, not your usage limit.";
+    const frame = { is_api_error_message: true, error: "overloaded" };
+    expect(claudeUsageLimit(frame, text)).toBe(false);
+    expect(classifyError({ text })).toEqual({ transient: true, reason: "overloaded" });
+    expect(claudeUsageLimit({ ...frame, api_error: "usage_limit_reached" }, text)).toBe(true);
+    expect(claudeUsageLimit(frame, text, true)).toBe(true);
+    expect(claudeUsageLimit(frame, "Your usage limit has been reached.")).toBe(true);
+  });
+
   it("says which limit, when it resets, and what runs until then", () => {
     expect(claudeLimitMessage(claudeLimitRefusal(WEEKLY), WEEKLY_TEXT, BEFORE_RESET, "Asia/Calcutta"))
       .toBe("Your Claude weekly limit is used up. It resets Oct 12, 2:30 PM (Asia/Calcutta). This is Claude's limit, not your MausBot plan. For now, switch this bot to another AI or Claude account.");

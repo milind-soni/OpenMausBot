@@ -30,6 +30,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
   "/api/groups/:/meetings/:/blockers": NOT_YET,
+  "/api/mcp/servers/:/bots": NOT_YET,
+  "/api/mcp/servers/:/bots/undo": NOT_YET,
   "/api/hindsight/connect": NOT_YET,
   "/api/vault/masked/:/reveal": NOT_YET,
   "/api/vault/masked/words/:": NOT_YET,
@@ -251,6 +253,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/cloud-move": CLOUD_LINK,
   "/api/cloud-send/*": CLOUD_LINK,
   "/api/cloud/*": CLOUD_LINK,
+  "/api/move-asks": CLOUD_LINK,
+  "/api/move-asks/*": CLOUD_LINK,
   "/api/move/*": CLOUD_LINK,
   "/api/places/*": CLOUD_LINK,
   "/api/shared-computers/*": CLOUD_LINK,

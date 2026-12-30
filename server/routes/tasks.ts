@@ -82,6 +82,7 @@ export interface TaskRouteDeps {
   generateThreadTitle(provider: Pick<ProviderInstance, "generateText">, text: string, source: ThreadTitleSource): Promise<string | null>;
   settleDirectFollowup(generation: string | undefined): void;
   clearTurnDigestState(threadId: string): void;
+  clearSessionCommands?(threadId: string): void;
   revokeInternalCapabilitiesForThread(threadId: string): void;
   stagedSkillCleanupsForThread(threadId: string): Array<{ botId: string; stagedId: string }>;
   rejectDeletedThreadSkillStages(cleanups: Array<{ botId: string; stagedId: string }>): void;
@@ -127,6 +128,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     const result = store.deleteTasks(botId, threadIds);
     for (const threadId of result?.deleted ?? []) {
       clearTurnDigestState(threadId);
+      deps.clearSessionCommands?.(threadId);
       skillReview.dropThread(threadId);
       revokeInternalCapabilitiesForThread(threadId);
       handoffs.forget(threadId);

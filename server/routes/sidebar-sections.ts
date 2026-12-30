@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { changedPeople } from "../../shared/department-people.ts";
 import { DEPARTMENT_REACHES, departmentSectionKey, normalizeDepartmentPeople, type DepartmentCoordination, type DepartmentMetaSnapshot, type DepartmentReach } from "../../shared/departments.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
@@ -36,6 +37,13 @@ const membersBodySchema = z.object({
   syncBotAccess: z.boolean().optional(),
   accessLevel: z.enum(["view", "chat", "edit"]).optional(),
 }).strict();
+
+const personKeySchema = z.string().min(1).max(200);
+const memberChangeSchema = z.union([
+  z.object({ add: personSchema.required({ id: true }) }).strict(),
+  z.object({ change: personKeySchema, role: z.string().max(80).optional(), lead: z.boolean().optional() }).strict(),
+  z.object({ remove: personKeySchema }).strict(),
+]);
 
 const coordinationBodySchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
@@ -80,8 +88,9 @@ export interface SidebarSectionRouteDeps {
   mayEditBot(auth: RequestAuth, botId: string): boolean;
   /** Why the team's rules let this person open no bot to a whole department, or null. */
   openRefusal?(auth: RequestAuth, department: string): RuleRefusal | null;
-  /** A department's people list changed: who sees its bots follows at once (department-access.ts). */
-  peopleChanged?(section: string): void;
+  /** Read right before a department's people list is written; what it returns, called right after, tells everyone who sees
+   * its bots now (department-access.ts) and ends the streams of whoever that changed something for. */
+  peopleChange?(section: string): () => void;
   /** Keeps existing default groups synced after department changes; one is made only when somebody opens it. */
   syncDefaultGroups?(section?: string): void;
   /** Optional hook notified when inter-department coordination policy changes. */
@@ -113,15 +122,19 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/meta" && method === "GET") {
       return json(res, 200, departmentMetaFor(deps, auth));
     }
-    if (path === "/api/sidebar-sections/members" && method === "PUT") {
+    // PATCH makes one change to the people, as the app's dialog does. PUT sets the list whole, as older apps do.
+    if (path === "/api/sidebar-sections/members" && (method === "PUT" || method === "PATCH")) {
       const section = departmentSectionKey(url.searchParams.get("section"));
       if (!section) return json(res, 400, { error: "Choose a named department" });
       // Someone who may not manage the department gets what a missing one answers, so the route cannot probe names.
       if (!store.sections.includes(section) || !deps.mayManage(auth, section)) return json(res, 404, userError("serverError.department.notFound"));
-      const parsed = membersBodySchema.safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "people must be a list of department members" });
+      const body = await readBody(req);
+      const change = method === "PATCH" ? memberChangeSchema.safeParse(body) : null;
+      const parsed = membersBodySchema.safeParse(change ? { people: change.success ? changedPeople(readDepartmentMembers(section), change.data) : null } : body);
+      if (!parsed.success) return json(res, 400, { error: change ? "Provide one person to add, change or remove" : "people must be a list of department members" });
+      const changed = deps.peopleChange?.(section);
       const people = writeDepartmentMembers(section, parsed.data.people);
-      deps.peopleChanged?.(section);
+      changed?.();
       deps.broadcastDepartmentMeta?.();
       return json(res, 200, { section, people, departmentMeta: departmentMetaFor(deps, auth) });
     }
@@ -306,8 +319,9 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         return json(res, 404, { error: "one or more bots are unavailable" });
       }
       if (name && parsed.data.people?.length) {
+        const changed = deps.peopleChange?.(name);
         writeDepartmentMembers(name, normalizeDepartmentPeople(parsed.data.people));
-        deps.peopleChanged?.(name);
+        changed?.();
         deps.broadcastDepartmentMeta?.();
       }
       if (name) deps.syncDefaultGroups?.(name);
