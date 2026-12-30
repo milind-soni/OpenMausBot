@@ -170,7 +170,7 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, opaque: true, ...retryAfter });
       throw new Error("Invalid Cloud response.");
     }
-    if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, code: data?.error, interval: data?.interval, blocked: data?.addBlocked, ...retryAfter,
+    if (!response.ok) throw Object.assign(new Error("Cloud request failed."), { status: response.status, code: data?.error, interval: data?.interval, blocked: data?.addBlocked, suggestion: data?.suggestion, ...retryAfter,
       ...(typeof data?.checkoutUrl === "string" ? { checkoutUrl: data.checkoutUrl } : {}) });
     return data;
   }
@@ -401,8 +401,9 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       return { outcome: "sent", email: address, expiresAt: emailed.expiresAt, resendAt: now() + started.resendAfter * 1000, signupOpen: started.signupOpen };
     } catch (error) {
       if (!current(stamp)) return { outcome: "failed" };
-      const outcome = startFailure(error); if (outcome === "failed") warn(`[cloud] email sign-in could not start: ${failureKind(error)}`);
-      return { outcome };
+      const outcome = startFailure(error); if (["failed", "unreachable", "mail-unavailable"].includes(outcome)) warn(`[cloud] email sign-in could not start: ${failureKind(error)}`);
+      const suggestion = outcome === "check-email" ? cleanEmail(error.suggestion) : null;
+      return { outcome, ...(suggestion ? { suggestion } : {}) };
     }
   }
   /** Checks the code; on success the token is stored like the browser sign-in's and the session is read at once. */

@@ -45,12 +45,14 @@ const said = (error, status, code) => !error?.opaque && error?.status === status
 /** Where the email route does not exist (an older or single sign-on Admin), the browser approval is the way in. */
 const noEmailRoute = error => [404, 405, 501].includes(error?.status) && (error.opaque || error.code === "unsupported" || error.code === "not_found" || error.code === undefined);
 
+/** `unreachable` only when nothing answered: an answer nobody planned for is `failed`, never the person's connection. */
 export function startFailure(error) {
   if (said(error, 403, "sso")) return "sso";
   if (said(error, 429)) return "rate-limited";
   if (noEmailRoute(error)) return "browser";
-  if (said(error, 400, "invalid_request")) return "invalid-email";
-  return "failed";
+  if (said(error, 400, "invalid_request")) return "check-email";
+  if (said(error, 503, "mail_unavailable")) return "mail-unavailable";
+  return error?.status === undefined ? "unreachable" : "failed";
 }
 
 export function verifyFailure(error) {

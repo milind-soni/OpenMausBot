@@ -9,11 +9,11 @@ import { AccountsSheet } from "./AccountMenu";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
 
-async function mount(view: { active: { id: string; email: string } | null; accounts: unknown[] }) {
-  const accounts = { list: vi.fn(async () => view), onChanged: () => () => {}, signOut: vi.fn(), addCancel: vi.fn(async () => {}) };
+async function mount(view: { active: { id: string; email: string } | null; accounts: unknown[] }, addStart = vi.fn(), adding: string | null = null) {
+  const accounts = { list: vi.fn(async () => view), onChanged: () => () => {}, signOut: vi.fn(), addStart, addCancel: vi.fn(async () => {}) };
   Object.assign(window, { ogb: { accounts } });
   root = createRoot(host);
-  await act(async () => { root!.render(createElement(AccountsSheet, { onClose: () => {} })); });
+  await act(async () => { root!.render(createElement(AccountsSheet, { onClose: () => {}, adding })); });
   await act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
 }
 
@@ -36,4 +36,23 @@ it("signed in, the sheet is as it was: who is signed in and Sign out, no Sign in
   expect(document.querySelector("[data-accounts-active]")?.textContent).toContain("a@example.test");
   expect(document.querySelector("[data-accounts-sign-out]")).not.toBeNull();
   expect(document.querySelector("[data-accounts-sign-in]")).toBeNull();
+});
+
+it("a misspelled address: the suggested one takes its place and gets the code", async () => {
+  const addStart = vi.fn()
+    .mockResolvedValueOnce({ outcome: "check-email", suggestion: "person@gmail.com" })
+    .mockResolvedValueOnce({ outcome: "sent", email: "person@gmail.com", expiresAt: Date.now() + 600_000, resendAt: Date.now(), signupOpen: true })
+    .mockResolvedValueOnce({ outcome: "unreachable" });
+  await mount({ active: null, accounts: [] }, addStart, "person@gmial.com");
+  const click = async (name: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(entry => entry.textContent === name);
+    await act(async () => { button!.click(); });
+  };
+  await click("Send code");
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("Did you mean person@gmail.com?");
+  await click("Use it and send the code");
+  expect(document.body.textContent).toContain("Enter the 8-digit code sent to person@gmail.com");
+  await click("Didn't get it? Resend code");
+  expect(addStart.mock.calls).toEqual([["person@gmial.com"], ["person@gmail.com"], ["person@gmail.com"]]);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("Can't reach MausBot Cloud right now.");
 });

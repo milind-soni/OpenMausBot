@@ -88,7 +88,9 @@ export type CloudRenewalResult =
  * in only in the browser (single sign-on there, or an older Admin). */
 export type CloudSignInStart =
   | { outcome: "sent"; email: string; expiresAt: number; resendAt: number; /** False: new accounts are closed, so only an existing one gets a code. */ signupOpen: boolean }
-  | { outcome: import("./cloud-signin.mjs").CloudSignInStartFailure }
+  | { outcome: "invalid-email" | Exclude<import("./cloud-signin.mjs").CloudSignInStartFailure, "check-email"> }
+  /** The Admin's word that the address can't get mail; `suggestion`: the spelling it thinks was meant. */
+  | { outcome: "check-email"; suggestion?: string }
   | import("./cloud-signin.mjs").CloudSignInBlocked;
 /** `signed-in`: stored and read like the browser sign-in; `wrong-code` says
  * the tries left; `expired` needs a new code. */
