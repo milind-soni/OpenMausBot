@@ -4,10 +4,12 @@
 // it off again moves it again. Each computer's server and app (main's own wiring), one Cloud home; disposable homes; no
 // network.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendDesk, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { webhookHomeLine } from "./cloud-send-arrived.ts";
+import { commit, digest, put, repository } from "./move-code/testing.ts";
 import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -63,6 +65,18 @@ it("turned on after the move, this computer's bots come home with what they did 
   await turn(air, scout, "Plan the week.");
   await add(air, { name: "Air at every start", prompt: "Say hello from the Air.", botId: scout.id, runOnStartup: true, schedule: later, durationMinutes: 15 });
   expect((await air("POST", "/api/webhooks", { name: "Air orders", prompt: "File the order.", botId: scout.id })).status).toBeLessThan(300);
+  // A project it brought back once: gone on with here since, while My Cloud's checkout stayed as it was.
+  const app = (dataDir: string, name = "app") => join(dataDir, "workspaces", scout.id, "moved-projects", name), onCloud = app(join(fx.root, "cloud", ".openmausbot"));
+  const mine = repository(app(fx.desktopDataDir));
+  put(mine, ".gitignore", ".env\n");
+  commit(mine);
+  mkdirSync(dirname(onCloud), { recursive: true });
+  cpSync(mine, onCloud, { recursive: true });
+  put(mine, "a.txt", "committed here\n");
+  commit(mine);
+  put(mine, "b.txt", "not committed yet\n");
+  put(mine, ".env", "KEY=1\n");
+  const wasHere = digest(mine);
   const pip = (await imac("POST", "/api/bots", { name: "Pip", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot;
   await turn(imac, pip, "Hello Pip.");
   await add(imac, { name: "iMac at every start", prompt: "Say hello from the iMac.", botId: pip.id, runOnStartup: true, schedule: later, durationMinutes: 15 });
@@ -101,7 +115,10 @@ it("turned on after the move, this computer's bots come home with what they did 
   await fx.oneHome.kick();
   expect((await air("GET", "/api/move/freeze")).body.frozen).toBe(false);
   expect(fx.oneHome.away(), "the window goes back to this computer, with the switcher").toBe(false);
-  expect(fx.oneHome.view()).toEqual({ phase: "back", kept: true });
+  expect(fx.oneHome.view(), "both checkouts are here, and the line says so").toEqual({ phase: "back", kept: true, code: [{ bot: "Scout", left: expect.stringMatching(/moved-projects.app-2$/u), folder: expect.stringMatching(/moved-projects.app$/u) }] });
+  expect(digest(app(fx.desktopDataDir, "app-2"))).toBe(wasHere);
+  expect(readFileSync(join(app(fx.desktopDataDir), "a.txt"), "utf8")).toBe("one\n");
+  expect(readFileSync(join(app(fx.desktopDataDir), ".env"), "utf8"), "a move never carried it, so it is put back where Scout works").toBe("KEY=1\n");
   expect(await switches(air), "this computer's automations run here; the other computer's came too, off").toEqual([["Air at every start", true], ["iMac at every start", false]]);
   expect(await hooks(air)).toEqual([["Air orders", true], ["iMac orders", false]]);
   expect((await rows(air, scout.threadId)).map((row) => row.id), "what Scout did on My Cloud came home").toEqual(expect.arrayContaining(cloudScout));
