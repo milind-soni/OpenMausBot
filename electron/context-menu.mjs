@@ -18,6 +18,11 @@ const OPENABLE = Object.freeze({
   "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac", "audio/wav": ".wav", "audio/x-wav": ".wav",
   "audio/wave": ".wav", "audio/ogg": ".ogg", "audio/opus": ".opus", "audio/flac": ".flac", "audio/x-flac": ".flac",
 });
+const INSPECTOR_ALIASES = Object.freeze({
+  ".opus": "audio/ogg",
+  ".aac": "audio/x-hx-aac-adts",
+  ".m4v": "video/mp4",
+});
 const MEDIA_SAVE_LABEL = Object.freeze({ image: "native.context.saveImageAs", video: "native.context.saveVideoAs", audio: "native.context.saveAudioAs" });
 const MEDIA_EXTENSION = /\.(?:png|jpe?g|gif|webp|bmp|avif|mp4|webm|mov|m4v|mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
 const PAGE_EXTENSION = /\.(?:html?|php|aspx?|jsp)$/i;
@@ -107,12 +112,15 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
     const file = path.join(fsSync.mkdtempSync(path.join(openDir(), "m-")), mediaCopyName(item.getFilename(), extension));
     item.setSavePath(file);
     item.once("done", async (_event, state) => {
-      if (state !== "completed") return;
+      if (state !== "completed") {
+        if (state === "interrupted" && allowed?.()) tell(t("native.context.openFailed"));
+        return;
+      }
       if (allowed) {
         try {
           const type = await inspectMedia(file);
           if (!allowed()) return;
-          if (OPENABLE[type] !== extension) return tell(t("native.context.cannotOpen"));
+          if (!type || (OPENABLE[type] !== extension && INSPECTOR_ALIASES[extension] !== type)) return tell(t("native.context.cannotOpen"));
         } catch {
           return tell(t("native.context.cannotOpen"));
         }

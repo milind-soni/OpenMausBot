@@ -360,3 +360,43 @@ test("a message click loses authority with its frame, workspace, focus or server
   server = {}; assert.equal(check(), false);
   server = null; assert.equal(handle(event), false);
 });
+
+test("message downloads report interruptions but stay quiet on cancellation or lost consent", async () => {
+  const { dir, done } = scratch();
+  try {
+    for (const [state, allowed, warnings] of [["interrupted", true, 1], ["cancelled", true, 0], ["interrupted", false, 0]]) {
+      const { downloads, webContents, told, opened } = mediaDownloads(dir);
+      let active = true;
+      const item = downloadItem();
+      downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => active);
+      downloads.claim(item, webContents);
+      active = allowed;
+      await item.listeners("done")[0]({}, state);
+      assert.equal(told.length, warnings);
+      assert.deepEqual(opened, []);
+    }
+  } finally { done(); }
+});
+
+test("message copies accept inspector aliases only for the matching container", async () => {
+  const { dir, done } = scratch();
+  try {
+    for (const [mime, inspected, ok] of [
+      ["audio/opus", "audio/ogg", true],
+      ["audio/aac", "audio/x-hx-aac-adts", true],
+      ["video/x-m4v", "video/mp4", true],
+      ["audio/aac", "audio/ogg", false],
+      ["video/x-m4v", "audio/x-hx-aac-adts", false],
+      ["audio/opus", "text/html", false],
+      ["video/mp4", undefined, false],
+    ]) {
+      const { downloads, webContents, opened, told } = mediaDownloads(dir, undefined, async () => inspected);
+      const item = downloadItem({ mime });
+      downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+      downloads.claim(item, webContents);
+      await item.listeners("done")[0]({}, "completed");
+      assert.deepEqual(opened, ok ? [item.savePath] : []);
+      assert.equal(told.length, ok ? 0 : 1);
+    }
+  } finally { done(); }
+});
