@@ -4487,6 +4487,8 @@
   "task.closed": "Closed",
   "task.archive": "Archive",
   "task.copyLink": "Copy link",
+  "task.openBeside": "Open beside chat",
+  "task.openBesideNamed": "Open {title} beside the chat",
   "task.link": "Link",
   "task.openLink": "Open {link}",
   "task.removeLink": "Remove link",

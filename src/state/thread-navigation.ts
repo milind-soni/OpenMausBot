@@ -1,3 +1,4 @@
+import { panelBesideNext } from "./fork-panel";
 import { notificationTrayPinned } from "@/lib/notification-preferences";
 import { newestWaitingHandoff } from "@/lib/handoff";
 import { openPersonWait, overtakenQuestions, restingOnPerson } from "../../shared/person-wait";
@@ -138,7 +139,7 @@ function waitingMessageId(bot: BotRow): string | undefined {
 /** After a switch to a waiting thread: focuses its wait, or, when the page that came back does not reach it (or lacks the
  * selected branch's leaf) and older messages remain, sends `loadWhole` a switch that fetches the whole thread once and looks again. */
 export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string, loadWhole?: (action: Action) => void): void {
-  if (state.selectedId !== botId || state.activeView !== "chat" || state.forkPanel) return;
+  if (state.selectedId !== botId || state.activeView !== "chat" || (state.forkPanel && !state.forkPanel.beside)) return;
   const bot = state.bots.find((candidate) => candidate.id === botId && candidate.threadId === threadId);
   if (!bot || !waitingThread(bot, threadId)) return;
   const messageId = waitingMessageId(bot);
@@ -174,7 +175,7 @@ export function prepareThreadSwitch(state: AppState, action: Extract<Action, { t
     ...next,
     backgroundThreadEvents,
     selectedId: botId,
-    forkPanel: null,
+    forkPanel: panelBesideNext(state, botId, threadId),
     activeView: "chat",
     ...threadReveal(next, threadId, preserveSidebar),
   };
@@ -233,7 +234,9 @@ export function dropPendingSwitch(state: AppState, botId: string, failedThread?:
   const pending = state.bots.find((bot) => bot.id === botId)?.switchingTo;
   if (!pending || (failedThread && failedThread !== pending)) return state;
   const { [pending]: _discarded, ...backgroundThreadEvents } = state.backgroundThreadEvents;
-  return { ...state, backgroundThreadEvents, bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot)) };
+  const bots = state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot));
+  const back = failedThread && state.selectedId === botId ? bots.find((bot) => bot.id === botId)?.threadId : undefined;
+  return { ...state, backgroundThreadEvents, bots, ...(back && state.forkPanel?.beside ? { forkPanel: panelBesideNext(state, botId, back) } : {}) };
 }
 
 /** Opening the chat already on screen is not leaving it. */

@@ -161,6 +161,16 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(sends[0]).toMatchObject({ threadId: "made", text: "No thread named" });
   });
 
+  it("leaves a message written in the side panel in that panel's conversation", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "send", botId: "bot", threadId: "a", text: "From the side", sendId: "side", inPanel: true }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toHaveLength(0);
+    expect(sends[0]).toMatchObject({ threadId: "a", text: "From the side" });
+    expect(state.newChat?.botId).toBe("bot");
+  });
+
   it("stays open when a conversation switch started before it answers afterwards", async () => {
     let answer!: () => void;
     switchAnswer = new Promise((resolve) => { answer = () => resolve(json({ bot: bot("b", ["a", "b"]) })); });

@@ -127,7 +127,7 @@ export function Composer({
   onEditLast, welcome = false, replies = false,
   replyTo,
   onClearReply,
-  onConsumeReply,
+  onConsumeReply, inPanel,
   onRestoreReply,
   onSendGroup,
 }: {
@@ -137,7 +137,7 @@ export function Composer({
   onEditLast?: () => void; welcome?: boolean; /** Writes under one message of a group, beside the group's own chat. */ replies?: boolean;
   replyTo?: Message | null;
   onClearReply?: () => void;
-  onConsumeReply?: () => void;
+  onConsumeReply?: () => void; inPanel?: boolean;
   onRestoreReply?: (message: Message, threadId: string) => void;
   /** Takes a room's send instead of the store: the room feed starts a new thread with it. */
   onSendGroup?: (action: Extract<Action, { type: "sendGroup" }>) => void;
@@ -560,7 +560,7 @@ export function Composer({
     if (group) {
       (onSendGroup ?? dispatch)({ type: "sendGroup", groupId: group.id, mode: failedMode, ...(failed.followUp ? { followUp: failed.followUp } : {}), ...retry });
     } else if (bot) {
-      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
+      dispatch({ type: "send", botId: bot.id, ...(inPanel ? { inPanel } : {}), mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
     }
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false, emailAsked = false) => {
@@ -626,7 +626,7 @@ export function Composer({
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
-        type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
+        type: "send", botId: bot.id, ...(inPanel ? { inPanel } : {}), text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
         onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
       });
