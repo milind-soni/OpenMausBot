@@ -44,7 +44,7 @@ import { askForSignInCode } from "./cli-sign-in-code.ts"; import { cliCommand, c
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
-import { lanUrl } from "./lan-address.ts";
+import { lanUrl } from "./lan-address.ts"; import { requireDeclaredNode } from "./old-node.mjs";
 import { isLoopbackHost } from "../electron/server-address.mjs";
 import { describeMs, parseDuration, serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
 import type { AppConfig } from "./config.ts"; import { signInFromEnv } from "./sign-in-env.ts";
@@ -871,13 +871,12 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
 
 /** A server exiting with RESTART_EXIT_CODE is started again here at the same address, without a second pairing code. */
 export async function serveUntilStopped(given: CliOptions, run: (options: CliOptions) => Promise<number> = runServe, now: () => number = Date.now): Promise<number> {
+  requireDeclaredNode();
   const policy = restartPolicy(now), options = await onFreePort(given);
-  let launch = options;
-  for (;;) {
+  for (let launch = options; ; launch = { ...options, pair: false, open: false }) {
     const code = await run(launch);
     if (!policy.again(code)) return code;
     console.log(`\n${restartLine(code, policy.delayMs())}`); if (policy.delayMs() > 0) await new Promise((resume) => setTimeout(resume, policy.delayMs()));
-    launch = { ...options, pair: false, open: false };
   }
 }
 
@@ -908,6 +907,7 @@ export async function runOnboardingCommand(
     io.log(nextText(commandFor(options), { already: true }, terminal));
     return 0;
   }
+  requireDeclaredNode();
   const { runSetup, isSetupComplete, readCliStartup, saveCliStartup } = await import("./cli-setup.ts");
   const prompts = flow.prompts ?? defaultSetupIo();
   let asked = false;

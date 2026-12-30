@@ -4,6 +4,7 @@ import { BASE_THEME } from "../terminal/theme.ts";
 import { EXIT, flag, HeadlessError, parseCount, parseDuration, requiredFlag, usageError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
 import { closest, didYouMean } from "./closest.ts";
+import { loadFailure } from "../old-node.mjs";
 import { conversationFor, conversationTitle, newSendId, readMessage, resolveTarget, type Target, type VerbContext, type VerbOutcome } from "./context.ts";
 import { ENGINE_KINDS } from "./engine.ts";
 import { rosterView } from "./fleet.ts";
@@ -100,7 +101,8 @@ export async function doctor(ctx: VerbContext): Promise<VerbOutcome> {
   }
   if (ctx.flags.data === true || ctx.flags.fix === true) {
     if (["wait", "url", "port", "token-file", "domain"].some((name) => flag(ctx.flags, name) !== undefined)) throw usageError("doctor --data checks this computer's data folder: drop --wait, --url, --port, --token-file and --domain");
-    return (await import("../doctor/command.ts")).dataDoctor(ctx);
+    const { dataDoctor } = await import("../doctor/command.ts").catch((error: unknown) => { throw loadFailure(error); });
+    return dataDoctor(ctx);
   }
   if (flag(ctx.flags, "data-dir") !== undefined || flag(ctx.flags, "domain") !== undefined) throw usageError("--data-dir goes with doctor --host or doctor --data, --domain with doctor --host");
   const raw = flag(ctx.flags, "wait");
