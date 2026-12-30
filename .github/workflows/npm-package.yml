@@ -13,6 +13,7 @@ on:
       - server/tailscale.ts
       - server/pair-cli.ts
       - scripts/build-npm-package.mjs
+      - scripts/npm-cli.mjs
       - scripts/bundle-ascii.mjs
       - scripts/bundle-server.mjs
       - .github/workflows/npm-package.yml
@@ -87,6 +88,19 @@ jobs:
             if (png.subarray(1, 4).toString() !== "PNG") throw new Error("resvg did not render a PNG");
             require("@1password/sdk");
           '
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 18
+      - name: Prove an old Node.js gets one plain line, not a crash
+        working-directory: /tmp/omb-pack/package
+        run: |
+          set -euo pipefail
+          status=0
+          node cli.js > old-node.out 2>&1 || status=$?
+          cat old-node.out
+          test "$status" = 1
+          test "$(wc -l < old-node.out)" = 1
+          grep -q "^MausBot needs Node.js 24 or newer, but this computer has Node.js 18\." old-node.out
       - name: Save the proven tarball (release tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
