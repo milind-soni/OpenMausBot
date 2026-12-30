@@ -11,6 +11,7 @@ it.each(["private", "room"])("shares the feedback decision with %s memory captur
   ];
   const generateText = vi.fn(async () => JSON.stringify({ kind: "feedback", preference: "Owner first" }));
   const capture = createTurnCapture({
+    ownerSent: sender => !sender,
     store: {
       activePath: () => messages,
       patchMessage: (_, id, patch) => Object.assign(messages.find(m => m.id === id)!, patch),

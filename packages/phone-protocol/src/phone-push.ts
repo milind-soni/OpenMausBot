@@ -50,7 +50,7 @@ export const PUSH_MUTED_BOTS_MAX = 200;
 export const PUSH_TITLE_MAX = 200;
 
 /** The kinds a closed app is woken for: a bot waits on the person (approval, question, sign-in), or a reply is ready.
- * Everything else reaches the phone only while it is connected. */
+ * A bot's suggestion and the brief are sent as `done`. Everything else reaches the phone only while it is connected. */
 export const PUSH_KINDS = ["approval", "question", "sign-in", "done"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 /** What a registration's `kinds` may list: the alert kinds, and `call`, the phone's Let bots call me (see `PhoneRing`). */
@@ -79,6 +79,9 @@ export interface PhonePushRegistration {
   /** `false`: no push for a scheduled routine run's report (a `done` the server marks `routine`), while replies in a
    * chat still follow `kinds`. Absent: true. Send it only to a computer whose readback lists `routineReports`. */
   routineReports?: boolean;
+  /** `false`: no push for a bot's suggestion, urgent or not. `true`: an urgent one is pushed even without `done` in
+   * `kinds`. Absent: suggestions follow `done`. Send it only to a computer whose readback lists `suggestions`. */
+  suggestions?: boolean;
   /** Explicit opt-in to scheduled reports even without `done` in kinds. Only send to a computer whose device
    * readback lists this field. Never infer consent from routineReports. A false routineReports still wins. */
   reportsWithoutChat?: boolean;
@@ -106,6 +109,9 @@ export interface PublicPushDevice {
   /** Whether scheduled routine run reports are pushed. A computer that takes `routineReports` always lists it, so a phone
    * sends it only to one that answers with it. */
   routineReports?: boolean;
+  /** Whether bots' suggestions are pushed (absent from the registration reads as true). A computer that takes
+   * `suggestions` always lists it, so a phone sends it only to one that answers with it. */
+  suggestions?: boolean;
   /** Present when this computer supports a separate opt-in for reports while chat replies are muted. */
   reportsWithoutChat?: boolean;
   updatedAt: number;

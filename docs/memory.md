@@ -67,7 +67,9 @@ memory/
   `session_search`, not journaled and never moved to the archive. Memory upkeep does not read those conversations:
   neither capture nor the dream copies a matter into `MEMORY.md`, topics or About me. Another conversation reads them
   only when the person asks ("use the clause we agreed for Supermouse"), with `session_search` `scope: "threads"`,
-  and only among the same bot's own conversations.
+  and only among the same bot's own conversations. One thing does read these conversations and their notes by itself:
+  [Suggestions from your bots](#suggestions-from-your-bots), which is off until the person turns it on. It saves
+  nothing from them to memory.
 - **Lifecycle.** Archiving a conversation keeps its notes; deleting it deletes them. **Duplicate**, team backups,
   shared team packages and templates carry no conversation's notes; nor does a move to My Cloud.
 - **Seeing and editing them.** **What it remembers** in the bot panel's Library shows the open conversation's notes
@@ -77,6 +79,35 @@ memory/
 
 Other conversations can still come up: automatic recall searches the bot's earlier conversations, and the recent-work
 brief names the newest thing said in each. Those are about the conversations, not their notes, and are unchanged.
+
+## Suggestions from your bots
+
+With **Settings → Features → Suggestions from your bots** on, a bot may post a card the person did not ask for, with
+the work on it already done: a reply to paste, a finished draft. The setting is **Off** until the person, or a bot they
+ask in chat, chooses **Fewer**, **Normal** or **More**. Only personal installs and personal Clouds have it. While it is
+off, no chat is read for it and no model is called.
+
+- **What is read.** First a look, one model call. It reads the one-to-one conversations the person wrote in during the
+  last 14 days, the ones with notes of their own included: the person's own lines and the bot's replies. It also reads
+  the newest result the person's own routines posted in each one-to-one conversation since the last look, also in one
+  the person never wrote in. With them go the bots' names and jobs, and a one-line summary of each suggestion these bots
+  made in the last 30 days, with what became of it. When the look finds something, a second call writes the card, and
+  reads only the conversations the card is about, their notes, and the name, job and memory of the bot that posts it.
+  For a deadline, that second call is made about 3 hours before it, earlier or later to keep to the hours.
+- **What is not read.** Rooms, a routine run's own conversation, work that began outside (a webhook, the Bot API), and
+  every conversation of a bot that is paused or held, or whose memory or memory upkeep is off. Another person's lines,
+  the bot's answers to them, conversation titles, and the notes of a conversation another person wrote in are left out
+  too. A conversation set to a model on another AI account than its bot's is not read at all, nor, on a personal Cloud,
+  one that someone else has a part in.
+- **Which AI account.** The conversation's own bot's. One look reads the bots of one account and runs on that account,
+  with a bot's usual model and never a helper model, so no conversation reaches an AI account it is not already on.
+  Both calls count toward the person's plan or API credit.
+- **What it may do.** Prepare text. Neither call has tools, so nothing is sent, bought or changed until the person
+  presses **Continue** or **Set it up**, or answers. That starts an ordinary turn, with the bot's usual access and
+  approvals.
+- **What it keeps.** `suggestions.json` in the data directory: ids, times, what became of each card, and one line on
+  what each card or coming deadline is about. Deleting the bot or the conversation removes them. A card is never saved
+  to memory as something the person said.
 
 ## What loads, and the budget
 
@@ -610,6 +641,26 @@ the past 30 days) are offered in one line, only when the message is a short gree
 (five words or fewer, nothing attached); the bot never runs them unasked.
 Rooms, routines, webhooks, other bots, continuations and automatic-recovery resends get neither, and neither appears
 when memory is off for the bot.
+
+A dream only updates notes. It offers the person nothing: a request they keep
+making by hand is for [Suggestions from your bots](#suggestions-from-your-bots)
+to notice.
+
+### Whose words a line holds
+
+Capture, dreams and suggestions go by who wrote the words, not by who sent them
+last:
+
+- A line counts as the owner's only when the owner both wrote it and sent it.
+- An edited message holds the words of the person who edited it.
+- **Regenerate** and **Try again** send the same words again, so they stay the
+  words of whoever wrote them first, however often that is repeated. The stored
+  message names that person in `wordsFrom`, beside `sender`, who pressed. When
+  the owner sends a guest's message again, nothing is noticed from that turn.
+- A `/btw` question kept as a conversation of its own still counts as the words of
+  the person who asked it.
+
+`wordsFrom` decides nothing about who may run a turn.
 
 ## Local context commands
 

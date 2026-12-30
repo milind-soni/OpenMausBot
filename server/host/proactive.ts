@@ -13,6 +13,7 @@ import type { Notification } from "../../shared/notification.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { cloudPowerNow } from "../cloud-power.ts";
+import { createBotSuggestions, type BotSuggestionsDeps } from "../bot-suggestions/engine.ts";
 import type { AppConfig } from "../config.ts";
 import { createConnectedReads, OUTLOOK_LIST_TOOL, READ_APPS, type ReadApp } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
@@ -88,13 +89,15 @@ export interface ProactiveDeps {
   owned(routine: Routine): void;
   /** The decision and extraction models: with them on, they sort the inbox on any engine. */
   helpers?: { decider: Pick<Decider, "choose">; extractor: Pick<Extractor, "extract"> };
-  /** The owner's last nightly dream, for the brief's Ideas. */
-  ideas?: BriefDeps["ideas"];
   /** What the proactive bot did, counted as it happens: emails sorted, replies drafted, meetings prepared. */
   counted?(kind: ValueKind, count: number): void;
   /** A new Cloud's first look, confined like a read-and-draft run. */
   look?: ReadAndDraftDeps["look"];
   morning?: MorningDeps;
+  /** The workspace is being backed up or restored. */
+  maintenance?(): boolean;
+  /** What the bots bring up themselves, from the person's own chats. */
+  suggestions?: Omit<BotSuggestionsDeps, "store" | "dataDir" | "owner" | "mainThread" | "threadBusy" | "timeZone" | "language">;
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -178,7 +181,6 @@ export function createProactive(deps: ProactiveDeps) {
     failRun: (runId, why) => deps.routines()?.rejectResult(runId, why),
     keep: (key) => checks.commit(key),
     items: (key) => checks.items(key),
-    ...(deps.ideas ? { ideas: deps.ideas } : {}),
     prepped: () => deps.counted?.("prepped", 1),
     ...(deps.morning ? { morning: deps.morning } : {}),
   });
@@ -220,6 +222,19 @@ export function createProactive(deps: ProactiveDeps) {
     mayDraft: checks.mayDraft, drafted: checks.drafted, accountsOf: checks.accountsOf, aliasesOf: checks.aliasesOf,
     ...(deps.look ? { look: deps.look } : {}),
     wroteDrafts: (botId, count) => { if (botId === owner()?.id) deps.counted?.("drafted", count); },
+  });
+
+  /** Security invariant: never on a team's place, where one person's chats would reach another. */
+  const suggestions = deps.suggestions && !deps.team ? createBotSuggestions({
+    ...deps.suggestions, store, dataDir: deps.dataDir, owner: () => owner() ?? undefined, mainThread: (bot) => deps.mainThread(bot.id), threadBusy: deps.threadBusy,
+    timeZone: brief.timeZone, language: brief.language,
+    // A call already out when the bots move answers into nothing.
+    level: () => (deps.frozen?.() ? "off" : deps.suggestions!.level()),
+    mayRead: (botId, threadId) => !fence.confines(threadId) && deps.suggestions!.mayRead(botId, threadId),
+  }) : null;
+  store.onChange((change) => {
+    if (change.type === "bot.deleted") suggestions?.forgetBot(change.botId);
+    if (change.type === "thread.deleted") suggestions?.forgetThread(change.threadId);
   });
 
   const watchFile = join(deps.dataDir, WATCH_FILE);
@@ -296,7 +311,9 @@ export function createProactive(deps: ProactiveDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
-    checks: routineChecks, fence, brief,
+    checks: routineChecks, fence, brief, suggestions,
+    /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
+    suggestionStatus: () => (suggestions ? { suggestions: deps.suggestions!.level() } : {}),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
      * run is told instead. Null when the call may go. */
     accountRefusal(threadId: string, calls: readonly ConnectorCall[]): string | null {
@@ -323,6 +340,7 @@ export function createProactive(deps: ProactiveDeps) {
       if (timer || deps.team) return;
       timer = setInterval(() => {
         brief.tick();
+        if (!deps.maintenance?.()) void suggestions?.tick();
         try { ensureWatch(); } catch (error) { console.warn("watch: not made yet", error); }
       }, 60_000);
       timer.unref?.();

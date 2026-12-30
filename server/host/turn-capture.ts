@@ -1,4 +1,5 @@
 import { allowTurnCapture, createFeedbackChecks } from "../chat-feedback.ts";
+import { ownersWords } from "../message-origin.ts";
 import { roomCaptureTurn } from "./room-capture.ts";
 import type { CaptureTurn } from "../memory-capture.ts";
 import { upkeepEnabled } from "../memory-upkeep.ts";
@@ -21,7 +22,7 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot, ow
     const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
     if (replyAt < 0) return null;
     const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
-    if (!asked || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
+    if (!asked || asked.automated || asked.relayed || asked.via === "api" || !ownersWords(asked, ownerSent) || asked.peerAsk || asked.skipMemoryCapture || path[replyAt]?.skipMemoryCapture) return null;
     return {
       person: extractTurnImages(asked.text ?? "").text,
       bot: path[replyAt]!.text ?? "",

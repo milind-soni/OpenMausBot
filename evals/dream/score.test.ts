@@ -5,7 +5,7 @@ import { dreamConversationsOf, notebookOf, scoreDream, summarize, type DreamCase
 
 const cases = JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8")) as DreamCase[];
 const byId = (id: string) => cases.find((item) => item.id === id)!;
-const answer = (body: object) => "```json\n" + JSON.stringify({ learned: [], outdated: [], ideas: [], ...body }) + "\n```";
+const answer = (body: object) => "```json\n" + JSON.stringify({ learned: [], outdated: [], ...body }) + "\n```";
 
 describe("dream scoring", () => {
   it("passes a pattern cited by two chats with the person's own words", () => {
