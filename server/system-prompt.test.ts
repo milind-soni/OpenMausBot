@@ -27,6 +27,7 @@ import {
   PROFILE_PROMPT,
   THREADS_PROMPT,
   TRIGGER_PROMPT,
+  triggerPrompt,
   WIDGET_PROMPT,
   JUST_DO_IT_PROMPT,
   ROUTINE_EXECUTION_PROMPT,
@@ -720,6 +721,16 @@ describe("how every bot replies", () => {
     expect(WIDGET_PROMPT).not.toContain("go in a markdown table");
     expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata");
     expect(TRIGGER_PROMPT).toContain("where its results will appear, what each run covers, and when the first run is");
+  });
+
+  it("says a scheduled automation needs the computer awake and the app open, only on the person's own computer", () => {
+    const own = triggerPrompt(true);
+    expect(own).toContain("only while that computer is awake and OpenMausBot is open");
+    expect(own).toContain("say so in one plain sentence");
+    for (const way of ["Open at login", "switch on the Automations page", "Settings → Devices → Always-on home", "if they have My Cloud"]) expect(own).toContain(way);
+    const alwaysOn = triggerPrompt(false);
+    expect(alwaysOn).toContain("when the first run is");
+    expect(alwaysOn).not.toMatch(/awake|Open at login|Always-on home/);
   });
 
   it("at Full access still asks first when the person says to, all at once", () => {
