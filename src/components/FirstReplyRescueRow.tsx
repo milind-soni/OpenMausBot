@@ -1,32 +1,40 @@
 import { Info } from "lucide-react";
-import { BackupChooser } from "@/components/bot-panel/BackupAis";
+import { BackupChooser, modelKey } from "@/components/bot-panel/BackupAis";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
-import { requestAiSwitch, switchRoomAi, useAiSwitchRow } from "@/lib/ai-switch";
+import { requestAiSwitch, switchRoomAi, useAiSwitchRow, wholeRequest } from "@/lib/ai-switch";
 import { instanceCanRun } from "@/lib/company-models";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomThreadQueue } from "@/lib/room-threads";
 import { useLiveTurn } from "@/lib/stop-turn";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import type { Bot, Group } from "@/state/store";
+import { currentTaskBot, type Bot, type Group, type InstanceInfo } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { approvalModeFor } from "../../shared/approval-mode";
+import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
 import type { FirstReplyRescue } from "../../shared/first-reply-rescue";
 
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
-const NOTHING: ReadonlySet<string> = new Set();
 
 /** Switch AI in a room: the menu opens on the row, and a pick changes the AI of the bot that stayed quiet. Only for
- * whoever may change that bot's model, with another AI to pick and the person's own message to send again; leaving
- * Custom approval asks first, which this menu cannot. */
+ * whoever may change that bot's model, with another AI to pick and the person's whole message to send again (the server
+ * names it only when a resend reaches no bot that answered it). An AI that needs the bot moved to Ask first is left out:
+ * this menu cannot confirm that. */
 function RoomSwitchAi({ rescue, bot, group }: { rescue: FirstReplyRescue; bot: Bot; group: Group }) {
   const dispatch = useStoreDispatch(), ownerOrAdmin = useOwnerOrAdmin();
-  const otherAi = useStoreSelector((state) => state.instances.some((instance) => instance.instanceId !== rescue.instanceId && instanceCanRun(instance)));
   const { threadId, turnId, requestMessageId } = rescue;
-  if (!requestMessageId || !otherAi || ownerOrAdmin === false || approvalModeFor(bot) === "custom") return null;
+  const { instances, askable } = useStoreSelector((state) => ({
+    instances: state.instances,
+    askable: !state.pendingQueued[threadId]?.length && Boolean(wholeRequest(state.forkPanel?.threadId === threadId ? state.forkPanel : group, threadId, requestMessageId)),
+  }), sameFields);
+  const driverOf = (instanceId: string) => instances.find((instance) => instance.instanceId === instanceId)?.driverKind;
+  const needsAsk = (instance: InstanceInfo) => [bot, currentTaskBot(bot)].some((owner) =>
+    modelSwitchNeedsAsk(approvalModeFor(owner), driverOf(owner.modelSelection.instanceId), instance.driverKind));
+  const otherAi = instances.some((instance) => instance.instanceId !== rescue.instanceId && instanceCanRun(instance) && !needsAsk(instance));
+  if (!requestMessageId || !askable || !otherAi || ownerOrAdmin === false) return null;
+  const leftOut = new Set(instances.filter(needsAsk).flatMap((instance) => instance.models.options.map((option) => modelKey(instance.instanceId, option.id))));
   const waiting = roomThreadQueue(group, threadId).filter((entry) => !entry.assignmentId).map((entry) => entry.botId);
   return (
-    <BackupChooser main bot={bot} current={bot.modelSelection} exclude={NOTHING} className={pill}
+    <BackupChooser main bot={bot} current={bot.modelSelection} exclude={leftOut} className={pill}
       label={t("chat.rescue.switchAi")} title={t("chat.rescue.switchAiHint", { bot: bot.name })}
       onPick={(selection) => switchRoomAi({ botId: bot.id, threadId, turnId, requestMessageId, room: { groupId: group.id, askIds: [...new Set([bot.id, ...waiting])] } },
         bot, selection, (message) => dispatch({ type: "error", message }))}>
