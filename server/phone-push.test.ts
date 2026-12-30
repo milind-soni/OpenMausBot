@@ -158,7 +158,8 @@ describe("phone push switch", () => {
     offer();
     offer();
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("openmausbot account login");
+    expect(lines[0]).toContain("serve --relay, run openmausbot account login --relay");
+    expect(lines[0]).toContain("For other serve modes, run openmausbot account login.");
     expect(lines[0]).not.toContain(APNS);
     expect(lines[0]).not.toContain(PHONE);
     expect(lines[0]).not.toContain(notification().body);
@@ -170,6 +171,9 @@ describe("phone push switch", () => {
     await push.flush();
     access = null;
     offer();
+    expect(lines).toHaveLength(1);
+    clock += PUSH_COALESCE_MS;
+    offer();
     expect(lines).toEqual([lines[0], lines[0]]);
 
     access = ACCESS;
@@ -179,6 +183,27 @@ describe("phone push switch", () => {
     offer();
     expect(lines).toHaveLength(3);
   });
+
+  it.each([["done", PUSH_DEVICE_LOW_MAX], ["approval", PUSH_DEVICE_WINDOW_MAX]] as const)(
+    "waits for room under the hourly %s limit before warning about a missing account", async (kind, limit) => {
+      let access: typeof ACCESS | null = ACCESS;
+      const lines: string[] = [];
+      const { push, relay } = harness({ access: () => access, log: (line) => lines.push(line) });
+      await push.register(PHONE, { platform: "apns", token: APNS });
+      for (let seq = 0; seq < limit; seq++) {
+        push.offer({ notification: notification({ kind, threadId: `th_sent_${seq}` }), seq }, everyone);
+      }
+      await push.flush();
+      expect(relay.sends()).toHaveLength(limit);
+      access = null;
+      push.offer({ notification: notification({ kind }), seq: limit }, everyone);
+      expect(lines).toEqual([]);
+      clock += PUSH_DEVICE_WINDOW_MS;
+      push.offer({ notification: notification({ kind }), seq: limit + 1 }, everyone);
+      expect(lines).toHaveLength(1);
+      expect(push.pending()).toBe(0);
+    },
+  );
 
   it("with no account to push as, keeps a phone's registration and queues nothing, then pushes once there is one", async () => {
     let access: typeof ACCESS | null = null;

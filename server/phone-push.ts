@@ -512,14 +512,15 @@ export class PhonePush {
       const now = this.now();
       for (const device of this.devices) {
         if (silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
-        if (status !== "on") {
-          this.warnedNoAccount = true;
-          this.log("[phone-push] A phone alert was skipped because no relay account is available. For openmausbot serve, run openmausbot account login. On desktop, turn on Anywhere in Settings → Devices.");
-          return;
-        }
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
+        if (status === "no-account") {
+          if (!this.roomFor(device.key, push.kind === "done" ? "other" : "ask", now)) continue;
+          this.warnedNoAccount = true;
+          this.log("[phone-push] A phone alert was skipped because no relay account is available. For serve --relay, run openmausbot account login --relay. For other serve modes, run openmausbot account login. On desktop, turn on Anywhere in Settings → Devices.");
+          return;
+        }
         let directReplyMark: symbol | undefined;
         if (directReply && device.pairing) {
           directReplyMark = this.directReplyMarks.get(device) ?? Symbol();
@@ -527,7 +528,7 @@ export class PhonePush {
         }
         this.outbox.set(slot, { reaches, key: device.key, slot, push, preview: reply, directReplyMark, ...routine, ...(collapseId ? { collapseId } : {}), queuedAt: now, notBefore: waiting?.notBefore ?? now, attempts: waiting?.attempts ?? 0 });
       }
-      this.kick();
+      if (status === "on") this.kick();
     } catch (error) {
       this.log(`[phone-push] could not queue a push: ${error instanceof Error ? error.message : String(error)}`);
     }
