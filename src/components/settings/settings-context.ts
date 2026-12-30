@@ -34,13 +34,13 @@ export function useSettingsContext(): SettingsContext {
   const environments = Boolean(ogb?.environments);
   const installations = workspacesAvailable(config);
   const customers = config?.customers === true;
-  const skills = skillsLibraryEnabled(config), savedSteps = savedStepsHere(config), automationCanvas = featureKnown(config, "automationCanvas");
+  const skills = skillsLibraryEnabled(config), savedSteps = savedStepsHere(config), suggestions = config?.features?.suggestions !== undefined, automationCanvas = featureKnown(config, "automationCanvas");
   const storage = useStorageReport({ enabled: admin && !client }).status === "ready";
   const ownSignIn = useStoreSelector((state) => state.instances.some((instance) => instance.readOnly && instance.ownSignIn));
   const voice = useLocalVoiceAvailable();
   const teamLayout = teamShell(config, advanced);
-  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, automationCanvas, ownSignIn, voice, teamLayout }),
-    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, automationCanvas, ownSignIn, voice, teamLayout]);
+  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, automationCanvas, ownSignIn, voice, teamLayout, suggestions }),
+    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, customers, skills, advanced, storage, savedSteps, automationCanvas, ownSignIn, voice, teamLayout, suggestions]);
 }
 
 /** How many places this app knows (a hidden rail's included), from main's environments list. */

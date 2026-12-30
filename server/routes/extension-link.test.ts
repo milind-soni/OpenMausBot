@@ -18,9 +18,9 @@ import { createUpgrades } from "./upgrades.ts";
 
 // Main's own choice of the IDs it hands this server (electron/extension-grants.mjs has no typings).
 const GRANTS_MODULE: string = "../../electron/extension-grants.mjs";
-const { extensionIds, MAUSBOT_DEVELOPMENT_ID } = await import(GRANTS_MODULE) as { extensionIds(env: Record<string, string>, packaged: boolean): string; MAUSBOT_DEVELOPMENT_ID: string };
-const PRODUCTION_ID = "abcdefghijklmnopabcdefghijklmnop";
-const PRODUCTION = `chrome-extension://${PRODUCTION_ID}`;
+const { extensionIds, MAUSBOT_DEVELOPMENT_ID, MAUSBOT_PRODUCTION_ID } = await import(GRANTS_MODULE) as { extensionIds(env: Record<string, string>, packaged: boolean): string; MAUSBOT_DEVELOPMENT_ID: string; MAUSBOT_PRODUCTION_ID: string };
+const OTHER_EXTENSION = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+const PRODUCTION = `chrome-extension://${MAUSBOT_PRODUCTION_ID}`;
 const DEVELOPMENT = `chrome-extension://${MAUSBOT_DEVELOPMENT_ID}`;
 const INSTALLATION = "mbx_AAAAAAAAAAAAAAAAAAAAAA";
 const OTHER_INSTALLATION = "mbx_BBBBBBBBBBBBBBBBBBBBBB";
@@ -49,7 +49,7 @@ beforeEach(async () => {
   allows = true;
   mayLink = true;
   holds = true;
-  origins = extensionOrigins(PRODUCTION_ID);
+  origins = extensionOrigins(extensionIds({}, true));
   later = 0;
   downloads.length = 0;
   links = new ExtensionLinks({ placeVersion: "9.9.9", environmentId: "env_fixture", local: true, live: (id) => sessions.isLive(id), mayStay: () => holds, helloMs: 300, onDownload: (event) => downloads.push(event),
@@ -227,6 +227,7 @@ describe("where a link may open", () => {
     origins = extensionOrigins(extensionIds({}, false));
     opened(await connect(await tickets(), DEVELOPMENT)).ws.close();
     origins = extensionOrigins(extensionIds({}, true));
+    expect(await connect(await tickets(), OTHER_EXTENSION)).toEqual({ status: 403, code: "browser_link_origin" });
     expect(origins.has(DEVELOPMENT)).toBe(false);
     expect(await connect(await tickets(), DEVELOPMENT)).toEqual({ status: 403, code: "browser_link_origin" });
   });

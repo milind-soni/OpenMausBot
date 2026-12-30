@@ -119,6 +119,8 @@ export interface ConfigRouteDeps {
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
   browserSessionSpec(binaryPath: string, session: string, profile: string | undefined): { command: string; env: Record<string, string> };
   configStatus(): ConfigStatus;
+  /** A save named `features.suggestions`, from the desktop, a phone or a bot. */
+  suggestionsSaved(): void;
   /** A page read the server's settings: it is open, for the daily check-in. */
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
@@ -662,6 +664,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         return spec ? [{ session, spec }] : [];
       });
       let configWriteCommitted = false;
+      const composioSaved = patch.composio ? composio.connectionsSaving(cfg) : null;
       // Ready before the save: once it commits, nothing that fails later may lose what the old server may still hold.
       const vpsNotice = vpsLeftOn
         ? vpsAliasLeftBehindNotice(nextVpsAlias ? "Saved" : "Removed", vpsLeftOn, vpsEnvironmentFilter(), `label=${vps.VPS_MANAGED_LABEL}=1`)
@@ -746,7 +749,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
-      if (patch.composio) composio.connectionsChanged(cfg);
+      if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();
+      composioSaved?.();
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
       if (changingVpsAlias) {

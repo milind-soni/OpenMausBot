@@ -108,6 +108,7 @@ own lending rules; this flag is not a universal pause control. See
 | --- | --- | --- |
 | `skillReviewSteps` | `10` | Integer from `3` to `100`: tool steps in a conversation between automatic reviews. Does not turn review on by itself. |
 | `shareLearnedSkills` | `"ask"` when the library is enabled; otherwise effectively `"off"` | `"off"`, `"ask"`, or `"auto"`: whether to share a learned skill through the library. Requires `skillsLibrary`; setting `"auto"` changes the sharing decision, not the skill-review switch. |
+| `suggestions` | `"off"` | `"off"`, `"fewer"` (at most 2 a week), `"normal"` (1 a day) or `"more"` (3 a day): how often bots bring up useful things from your own chats. Anything but `"off"` makes background AI calls on the account of the bot whose chat is read. Personal installs and personal Clouds only; also Settings → Features → Suggestions from your bots. |
 
 ## Environment overrides
 

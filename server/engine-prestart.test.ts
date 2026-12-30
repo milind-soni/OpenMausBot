@@ -5,6 +5,7 @@ import { OPENED_PRESTART_IDLE_MS, PRESTART_IDLE_MS, PRESTART_MOST } from "./driv
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateRawSync } from "node:zlib";
 
 import { redactLaunch, savedLaunches } from "./engine-prestart-saved.ts";
 import { bearerForGrants, bearerHolder, createEnginePrestart, OPENED_AGAIN_AFTER_MS, OPENED_SETTLE_MS, prestartClosed, type EnginePrestartDeps, type SessionCredentials } from "./engine-prestart.ts";
@@ -491,6 +492,27 @@ describe("a bot's last launch, kept across a restart", () => {
     expect(after.started[0]!.integrations!.agents!.env).toEqual({ OMB_THREAD_ID: NEXT, OMB_COMMS_TOKEN: bearers.get("bot agents")!.token });
     expect(bearers.get("bot agents")!.token).toMatch(/^[a-f0-9]{48}$/);
     expect(bearers.get("bot agents")!.grants).toBe(grantsOf(NEXT, "agents", "full"));
+  });
+
+  it("packs only redacted data, restores the prompt, and skips damaged or oversized entries individually", () => {
+    const file = join(dir, "engine-launches.json");
+    const cache = savedLaunches(file);
+    const credential = "a".repeat(48);
+    const system = "Check the result ✓ ".repeat(1_000);
+    const input = JSON.stringify({ system, integrations: { agents: { env: { OMB_COMMS_TOKEN: credential } } } });
+    const launch = { instanceId: "claude", threadId: FIRST, shape: "s", input, bearers: [{ slot: "agents", grants: "{}", token: credential }] };
+    cache.save(() => new Map([["bot", launch]]));
+    vi.advanceTimersByTime(1_500);
+    const written = readFileSync(file, "utf8");
+    expect(Buffer.byteLength(written)).toBeLessThan(Buffer.byteLength(input) / 2);
+    const { bot } = JSON.parse(written);
+    const oversized = deflateRawSync(JSON.stringify({ system: "x".repeat(1024 * 1024) })).toString("base64");
+    writeFileSync(file, JSON.stringify({ broken: { ...bot, input: "deflate:bad" }, large: { ...bot, input: "deflate:" + oversized }, bot }));
+    const loaded = cache.load();
+    expect([...loaded.keys()]).toEqual(["bot"]);
+    const restored = loaded.get("bot")!;
+    expect(JSON.stringify(restored)).not.toContain(credential);
+    expect(JSON.parse(restored.input)).toEqual({ system, integrations: { agents: { env: { OMB_COMMS_TOKEN: restored.bearers[0]!.token } } } });
   });
 
   it("forgets a bot's kept launch when its last person's turn could not be started ahead", () => {

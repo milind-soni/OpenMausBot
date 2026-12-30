@@ -22,7 +22,7 @@ function paramText(param: WidgetTextParam): string | number {
   return "at" in param ? momentText(param) : wordsOf(param);
 }
 
-const CARD_KEYS = ["brief.", "server.roomMeetings."];
+const CARD_KEYS = ["brief.", "suggestion.card.", "server.roomMeetings."];
 
 /** Only `chat.notice.*` keys and a server card's own are taken, so a card cannot make the app show any other catalog string. Throws when the build
  * lacks a key or a param, so the caller keeps the words as written. */
@@ -60,6 +60,7 @@ function localizeNode(node: WidgetNode): WidgetNode {
     }
   }
   if (node.children) next.children = node.children.map(localizeNode);
+  for (const key of ["confirm", "cancel"]) if (node[key]) next[key] = localizeNode(node[key] as WidgetNode);
   return next;
 }
 

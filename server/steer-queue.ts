@@ -42,6 +42,7 @@ interface QueueEntry {
     fromApp?: Message["fromApp"];
     /** What the person pointed at or commented on, as the transcript row shows it. */
     pointedRefs?: Message["pointed"];
+    wordsFrom?: Message["wordsFrom"];
     reaction?: string;
     relay?: Message["relay"];
     /** The person's row already in the transcript, steered into a turn that was stopped before it read it: it runs as
@@ -68,9 +69,9 @@ export interface HeldSteerQueue {
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
 type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string };
 
-/** What a queued direct message pointed at or commented on, for its line when a restart cut its dispatch short. */
-export function queuedPointed(payload: FollowupPayload): { pointed?: Message["pointed"] } {
-  return payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {};
+/** What a queued direct message pointed at or commented on, and whose words it carries, for its line in the conversation. */
+export function queuedPointed(payload: Pick<FollowupPayload, "pointedRefs" | "wordsFrom">): Pick<Message, "pointed" | "wordsFrom"> {
+  return { ...(payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {}), ...(payload.wordsFrom !== undefined ? { wordsFrom: payload.wordsFrom } : {}) };
 }
 
 /** `first`: ahead of everything queued but the person's own messages sent before it; with `aheadOfOthers` (the person
@@ -138,7 +139,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; wordsFrom?: Message["wordsFrom"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -161,6 +162,7 @@ export function queueSteeredMessage(
     ...spokenLineFields(options.via, options.callId),
     ...(options.fromApp ? { fromApp: options.fromApp } : {}),
     ...(options.pointedRefs?.length ? { pointedRefs: options.pointedRefs } : {}),
+    ...(options.wordsFrom !== undefined ? { wordsFrom: options.wordsFrom } : {}),
     ...(options.reaction ? { reaction: options.reaction } : {}),
     ...(options.relay ? { relay: options.relay } : {}),
     ...(options.rowId ? { rowId: options.rowId } : {}),
@@ -270,7 +272,7 @@ export function drainSteeredMessages(
             sender: item.sender,
             ...spokenLineFields(item.via, item.callId),
             ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-            ...(item.pointedRefs?.length ? { pointed: item.pointedRefs } : {}),
+            ...queuedPointed(item),
             ...(item.relay ? { relay: item.relay } : {}),
             ...(item.reaction ? { reaction: item.reaction } : {}),
           }),

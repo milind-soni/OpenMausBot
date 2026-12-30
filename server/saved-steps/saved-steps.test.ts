@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderInstance, RuntimeEvent, SendTurnInput, TurnStartResult } from "../contracts.ts";
+import { continuedOrigin, requestWorkOrigin } from "../peer-provenance.ts";
 import type { Message } from "../store.ts";
 import { textEditJournal } from "../testing/saved-steps-fixtures.ts";
 import type { RecordedCall } from "./journal.ts";
 import { requestKey } from "./key.ts";
 import type { ReplayRequest } from "./dispatch.ts";
 import type { Recipe, RecipeStep } from "./rules.ts";
-import { createSavedSteps, savedStepsEnabled, type SavedSteps, type SavedStepsDeps, type SettledRequest } from "./saved-steps.ts";
+import { automatedRequest, createSavedSteps, savedStepsEnabled, type SavedSteps, type SavedStepsDeps, type SettledRequest } from "./saved-steps.ts";
 
 const FAKE = fileURLToPath(new URL("../testing/fake-mcp-server.ts", import.meta.url));
 const REQUEST = "Open TextEdit and type hello world";
@@ -465,5 +466,23 @@ describe("SavedSteps.requestSettled", () => {
     expect(() => steps.requestSettled(settled())).not.toThrow();
     expect(patches).toEqual([]);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a request that nobody asked for", () => {
+  // As the server starts it, and again when a run stopped for memory is continued: that turn names no trigger.
+  const line = { role: "user", kind: "text", text: "Turn suggestions on" } as Message;
+  const request = (trigger?: "schedule" | "webhook") => ({ messageId: "m1", ...(trigger ? { automation: trigger } : {}), origin: requestWorkOrigin({ trigger, line: trigger ? undefined : line }) });
+  const again = (previous: ReturnType<typeof request>, named: string | undefined) => ({ origin: requestWorkOrigin({ continued: continuedOrigin(previous, named, true) }) });
+
+  it.each(["schedule", "webhook"] as const)("is a run started by a %s, and what continues it", (trigger) => {
+    expect(automatedRequest(request(trigger))).toBe(true);
+    expect(automatedRequest(again(request(trigger), "m1"))).toBe(true);
+  });
+
+  it("is never the owner's own turn, their answered card, or their request started again for room", () => {
+    expect(automatedRequest(request())).toBe(false);
+    expect(automatedRequest(again(request(), undefined))).toBe(false);
+    expect(automatedRequest(again(request(), "m1"))).toBe(false);
   });
 });
