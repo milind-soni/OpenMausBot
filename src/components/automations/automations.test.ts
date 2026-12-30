@@ -244,6 +244,53 @@ describe("Copy address", () => {
   });
 });
 
+describe("an address no outside service can reach", () => {
+  const paste = "Paste this address into the other app";
+  const ingress = (reach?: string) => { fixture.state.webhookIngress = { available: true, baseUrl: "http://bots.example.test", ...(reach ? { reach } : {}) }; };
+  const panel = () => {
+    const [automation] = automationsFrom({ routines: [], webhooks: [webhook] as never, runs: [] });
+    return mount(createElement(AutomationPanel, { automation: automation!, sentence: "s", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() }));
+  };
+
+  it.each([
+    ["computer", "Only scripts and apps on the computer running MausBot can use this address."],
+    ["network", "Only devices on the same network as the computer running MausBot can use this address."],
+  ])("at the reach the server reports as %s, the panel says who can use it and never to paste it into another app", (reach, who) => {
+    ingress(reach);
+    const container = panel();
+    expect(container.textContent).toContain(who);
+    expect(container.textContent).toContain("An outside service such as GitHub or Stripe can't reach it.");
+    expect(container.textContent).toContain("use “When something happens in an app” if its app is listed there, or run this bot on MausBot Cloud or your own server with a public address.");
+    expect(container.textContent).not.toContain(paste);
+    expect(button(container, "Copy address").hasAttribute("disabled")).toBe(false);
+  });
+
+  it.each([["internet"], [undefined]])("at the reach %s, the panel says to paste it and warns of nothing", (reach) => {
+    ingress(reach);
+    const container = panel();
+    expect(container.textContent).toContain(paste);
+    expect(container.querySelector("[data-webhook-reach]")).toBeNull();
+  });
+
+  it("a GitHub recipe says so instead of sending the person to GitHub's settings", async () => {
+    ingress("computer");
+    const recipe = { id: "github-pr-opened", provider: "github", kind: "webhook", titleKey: "triggerRecipe.githubPrOpened.title", summaryKey: "triggerRecipe.githubPrOpened.summary",
+      targetKey: "triggerRecipe.target.repository", targetRequired: false, defaultName: "Review new pull requests", instructions: "Review the change." };
+    fixture.api.mockImplementation(async (_path: unknown, init: unknown) => (init as { method?: string } | undefined)?.method
+      ? { kind: "webhook", trigger: { id: "hook-recipe", botId: "bot-a" }, verification: "Send a sample event." } : { recipes: [recipe] });
+    const container = mount(createElement(NewAutomation, { onClose: vi.fn(), onSetUpYourself: vi.fn() }));
+    flushSync(() => button(container, "Use a recipe").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Review new pull requests"));
+    flushSync(() => [...container.querySelectorAll("button")].find((one) => one.textContent?.includes("Review new pull requests"))!.click());
+    expect(container.querySelector("[data-webhook-reach=computer]")).not.toBeNull();
+    expect(container.textContent).not.toContain("webhooks settings page on GitHub");
+    flushSync(() => button(container, "Create paused draft").click());
+    await vi.waitFor(() => expect(container.textContent).toContain("Send a sample event."));
+    expect(container.querySelector("[data-webhook-reach=computer]")).not.toBeNull();
+    expect(container.textContent).not.toContain("webhooks settings page on GitHub");
+  });
+});
+
 describe("the Automations list switch", () => {
   const routine = { id: "routine-1", name: "Morning summary", prompt: "Send me a summary of my inbox.", target: "bot", botId: "bot-a", runOn: "maus", enabled: true,
     schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] }, durationMinutes: 30, nextRunAt: now + 3_600_000, createdAt: now, updatedAt: now };
