@@ -32,6 +32,7 @@ export function createWindowlessNotifications({
   /** The last event heard, for the server to send what came after it. */
   let heard = null;
   let failures = 0, retryAt = 0;
+  let lastOrigin = null;
 
   /** The origin to hear, null while a window is open. */
   const place = () => {
@@ -69,8 +70,13 @@ export function createWindowlessNotifications({
       stream.stop.abort();
       stream = null;
     }
-    if (!origin) { heard = null; failures = 0; retryAt = 0; }
-    else if (!stream && now() >= retryAt) void follow(origin);
+    if (origin !== lastOrigin) {
+      lastOrigin = origin;
+      heard = null;
+      failures = 0;
+      retryAt = 0;
+    }
+    if (origin && !stream && now() >= retryAt) void follow(origin);
   }
 
   return {

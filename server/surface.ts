@@ -44,7 +44,16 @@ const OFF_NOTE =
   " This bot's \"Works on\" setting is Off, so no computer and no built-in browser are mounted this turn: you cannot open a page, click, or type on any screen. If the user asks for something that needs one, tell them Works on is Off in this bot's settings — never claim you are opening a browser you do not have.";
 
 /** Why a bot whose browser is switched on has none to open, and what the person can do; "" once it can open one. */
-export function browserMissingNote(engine: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean }): string {
+export function browserMissingNote(
+  engine: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean },
+  profileReady?: boolean,
+  agentStatus?: () => { kind: "ready" | "unavailable"; reason?: string; installable?: boolean },
+): string {
+  if (profileReady) return "";
+  if (profileReady === false && engine.kind === "engine" && agentStatus) {
+    const status = agentStatus();
+    if (status.kind === "unavailable") return browserMissingNote({ ...status, kind: "unavailable", installing: engine.installing });
+  }
   if (engine.installing) return " Your built-in browser is still being installed: when a task needs it, say so first in one short line and ask the person to try again in a minute.";
   if (engine.kind === "engine") return "";
   return engine.installable

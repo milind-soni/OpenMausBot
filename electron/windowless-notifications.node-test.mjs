@@ -87,6 +87,19 @@ test("a dropped or silent stream goes on from the last event heard", async (t) =
   assert.equal(w.asked[2], "s:11");
 });
 
+test("a new place connects immediately during another place's retry delay", async (t) => {
+  const w = await world(t);
+  w.refuse(401);
+  w.heard.start();
+  await w.until(() => w.asked.length === 1);
+  w.refuse(200);
+  w.at.cloud = "https://cloud.test";
+  w.look();
+  await w.until(() => w.open.size === 1);
+  assert.deepEqual(w.asked, [null, null]);
+  assert.deepEqual(w.remote, [w.at.cloud]);
+});
+
 test("a place that refuses is asked less and less often, and a changed place is followed", async (t) => {
   const w = await world(t);
   w.refuse(401);

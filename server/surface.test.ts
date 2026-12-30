@@ -239,6 +239,8 @@ describe("browserMissingNote", () => {
     expect(unsupported).toContain("not available here (agent-browser publishes no build for linux-riscv64)");
     expect(unsupported).not.toContain("Install the browser");
     expect(browserMissingNote({ kind: "engine" })).toBe("");
+    expect(browserMissingNote({ kind: "engine" }, false, () => missing)).toBe(browserMissingNote(missing));
+    expect(browserMissingNote(missing, true)).toBe("");
   });
 
   it("names the screen control as the app does", () => {

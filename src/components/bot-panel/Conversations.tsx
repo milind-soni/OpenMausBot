@@ -274,7 +274,7 @@ function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, list
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
         main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions}
-        onOpenBeside={!threads.drafting && task.threadId === bot.threadId ? undefined : actions.onOpenBeside} />
+        onOpenBeside={task.threadId === bot.switchingTo || (!threads.drafting && task.threadId === bot.threadId) ? undefined : actions.onOpenBeside} />
     </div>
   );
   return { preview, row, recent };

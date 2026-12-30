@@ -476,6 +476,8 @@ describe("a bot's conversations in its panel", () => {
     };
     page(research());
     expect(itemsFor("Who am I?")).not.toContain("Open beside chat");
+    page(research({ switchingTo: "launch" }));
+    expect(itemsFor("Translate the launch post")).not.toContain("Open beside chat");
     fixture.newChat = { session: 1, botId: "research", held: [] };
     page(research());
     expect(itemsFor("Who am I?")).toContain("Open beside chat");

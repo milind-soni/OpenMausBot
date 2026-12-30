@@ -225,7 +225,7 @@ it("keeps a run waiting for a computer visible until archived", async () => {
 
 it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
   const scout = bot("Scout", "Research", 1);
-  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
+  const rest = [2, 3, 4, 5, 6].map((at) => bot(`Bot ${at}`, "Research", at));
   scout.tasks![0]!.title = "Main";
   await render([scout, ...rest], { groups: [] });
   expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");
