@@ -9095,7 +9095,6 @@
   "grokMove.connect.start": "获取链接",
   "grokMove.connect.linkLabel": "给 Grok Bot 的链接",
   "grokMove.connect.copy": "复制链接",
-  "grokMove.connect.where": "在 Grok Bot 中打开 Connect apps，在底部选择 Add a custom connector，命名为 MausBot，把它粘贴为 Server URL，然后选择 Add plugin。接着添加 MausBot 机器人，让它移动你的 Bots。",
   "grokMove.connect.addBot": "在 Grok Bot 中添加 MausBot 机器人",
   "grokMove.connect.arrived": "从 Grok Bot 到达：{names}",
   "grokMove.connect.failed": "无法生成链接。请确认你已联网后重试。",
