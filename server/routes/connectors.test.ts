@@ -158,13 +158,13 @@ describe("a sign-in finished with nobody looking at its card", () => {
 
   function pressed(connector: Partial<ConnectorCardData> = {}) {
     const cards = new Map<string, ConnectorCardData>([["card-1", { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "request-1", ...connector }]]);
-    const world = { account: { status: "INITIATED" } as Account, owner: "ada", ownerChanges: 0, duringSignIn: () => {}, session: true, scopes: ["admin"], sees: true, level: "chat", hidden: false, refused: null as string | null, ready: true, down: false };
+    const world = { account: { status: "INITIATED" } as Account, owner: "ada", ownerChanges: 0, duringSignIn: (): void | Promise<void> => {}, session: true, scopes: ["admin"], sees: true, level: "chat", hidden: false, refused: null as string | null, ready: true, down: false };
     const carriedOn = vi.fn(), settled = vi.fn(), reads = vi.fn();
     let held: Promise<void> | null = null;
     const route = createConnectorRoutes({
       cfg: () => ({}), appRefusal: () => world.refused, routineHoldsConnections: () => {}, connectionHealth: { added: () => false },
       composio: {
-        authorizeService: async () => { world.duringSignIn(); return { url: "https://sign-in.example" }; },
+        authorizeService: async () => { await world.duringSignIn(); return { url: "https://sign-in.example" }; },
         normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => world.owner, ownerChanges: () => world.ownerChanges,
         connectionStatus: async (_cfg: unknown, slugs: string[]) => {
           reads(slugs);
@@ -185,12 +185,12 @@ describe("a sign-in finished with nobody looking at its card", () => {
         return true;
       },
     } as unknown as ConnectorRouteDeps);
-    const call = async (method: string, action: string, id = "card-1") => {
+    const call = async (method: string, action: string, id = "card-1", alias?: string) => {
       const path = `/api/bots/iris/connector-cards/${id}/${action}`;
-      await route({ req: {}, res: {}, path, method, auth, json: vi.fn(), readBody: async () => ({ threadId: "t1" }), url: new URL(`http://localhost${path}?threadId=t1`) } as unknown as RouteContext);
+      await route({ req: {}, res: {}, path, method, auth, json: vi.fn(), readBody: async () => ({ threadId: "t1", ...(alias ? { alias } : {}) }), url: new URL(`http://localhost${path}?threadId=t1`) } as unknown as RouteContext);
     };
     return {
-      world, cards, carriedOn, settled, reads, call, connect: (id?: string) => call("POST", "authorize", id),
+      world, cards, carriedOn, settled, reads, call, connect: (id?: string, alias?: string) => call("POST", "authorize", id, alias),
       change: (patch: Partial<ConnectorCardData>) => { cards.set("card-1", { ...cards.get("card-1")!, ...patch }); },
       holdReads: () => { let release!: () => void; held = new Promise((resolve) => { release = resolve; }); return release; },
     };
@@ -324,6 +324,22 @@ describe("a sign-in finished with nobody looking at its card", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(first.carriedOn).toHaveBeenCalledOnce();
     expect(moved.carriedOn).not.toHaveBeenCalled();
+  });
+
+  it("follows the later of two presses when the earlier one's sign-in starts last", async () => {
+    const h = pressed();
+    let start!: () => void;
+    h.world.duringSignIn = () => new Promise((resolve) => { start = resolve; });
+    const earlier = h.connect("card-1", "home");
+    await vi.waitFor(() => expect(start).toBeDefined());
+    h.world.duringSignIn = () => {};
+    await h.connect("card-1", "work");
+    start();
+    await earlier;
+    h.world.account = { alias: "work", status: "ACTIVE" };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.cards.get("card-1")).toMatchObject({ alias: "work", status: "connected" });
+    expect(h.carriedOn).toHaveBeenCalledOnce();
   });
 
   it("does not take another account of the same app for the one asked for", async () => {

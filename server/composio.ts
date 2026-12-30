@@ -483,14 +483,18 @@ export function connectionsChanged(cfg: AppConfig, as?: BrokerAccess): void {
 }
 
 /** Another key, organization or user brought its own connected apps. */
-export function connectionsOwnerChanged(cfg: AppConfig): void {
-  ownerMayDiffer();
-  connectionsChanged(cfg);
-}
+export function connectionsOwnerChanged(cfg: AppConfig): void { ownerMayDiffer(); connectionsChanged(cfg); }
 
 /** Security: whose connected apps this server reaches. Another value means a finished sign-in may be someone else's; the
  * managed service can move an installation to another user under the same token, so the backend alone does not tell. */
-export const connectionsOwner = (cfg: AppConfig): string => `${ownerChanges()}:${connectorToolsIdentity(cfg)}`;
+export const connectionsOwner = (cfg: AppConfig): string =>
+  [ownerChanges(), cfg.composio?.personal?.orgId, cfg.composio?.personal?.projectId, connectorToolsIdentity(cfg)].join("/");
+
+/** Call before Composio settings are saved, and the answer once `cfg` holds them: saving the same ones again is no change of owner. */
+export function connectionsSaving(cfg: AppConfig): () => void {
+  const owner = connectionsOwner(cfg);
+  return () => (connectionsOwner(cfg) === owner ? connectionsChanged : connectionsOwnerChanged)(cfg);
+}
 
 export async function verifiedConnectedServiceSlugs(cfg: AppConfig, as?: BrokerAccess): Promise<readonly string[]> {
   const { services, complete } = await connectedServicesInventory(cfg, as);

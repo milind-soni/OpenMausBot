@@ -31,7 +31,7 @@ interface Watch {
   askedAt: number;
 }
 
-const waits = (card: ConnectorCardData | undefined, watch: Watch): card is ConnectorCardData =>
+const waits = (card: ConnectorCardData | undefined, watch: Pick<ConnectorCardData, "slug" | "alias">): card is ConnectorCardData =>
   card?.status === "authorizing" && card.slug === watch.slug && card.alias === watch.alias
   && !card.dismissed && !card.superseded && !card.resumed;
 
@@ -91,8 +91,10 @@ export function createConnectCardWatch<Status>(deps: ConnectCardWatchDeps<Status
   }
 
   return {
-    /** Connect was pressed and its sign-in started; pressing it again starts over. */
+    /** Connect was pressed and its sign-in started; pressing it again starts over. A press the card no longer waits for,
+     * as a later one changed it meanwhile, leaves the later one's watch alone. */
     pressed(at: CardPlace, card: Pick<ConnectorCardData, "slug" | "alias">, stands: () => boolean): void {
+      if (!waits(deps.card(at), card)) return;
       const key = keyOf(at), now = Date.now();
       watches.delete(key);
       if (watches.size >= MOST_WATCHED) watches.delete(watches.keys().next().value!);
