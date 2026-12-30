@@ -48,7 +48,7 @@ export function browserMissingNote(engine: { kind: "engine" | "unavailable"; rea
   if (engine.installing) return " Your built-in browser is still being installed: when a task needs it, say so first in one short line and ask the person to try again in a minute.";
   if (engine.kind === "engine") return "";
   return engine.installable
-    ? " Your built-in browser is not installed, and installing it is the person's choice, never yours: when a task needs it, first tell them so in one short line, and that Bot's screen → Browser → “Install the browser” adds it."
+    ? " Your built-in browser is not installed; adding it is the person's choice. If a task needs it, first tell them: Bot's screen → Browser → “Install the browser”."
     : ` Your built-in browser is not available here (${(engine.reason ?? "no build for this computer").replace(/[\s.]+$/, "")}): when a task needs it, first tell the person so in one short line.`;
 }
 
