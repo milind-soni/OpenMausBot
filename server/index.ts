@@ -6434,7 +6434,7 @@ bus.subscribe((event: RuntimeEvent) => {
       }
       logFailedTurn(event); landParkedFiles(); // above the failure row, which stays the last, retryable line
       pushMessage({ role: "bot", kind: "activity", tool: failedTurnTool(event.message, event) });
-      if (event.setup && bot) { store.setTaskActivity(bot.id, event.threadId, "dead"); setupRecovery.failed(bot.id, event.threadId); }
+      if (event.setup && bot) setupRecovery.failed(bot.id, event.threadId);
       break;
     case "thread.token-usage.updated":
       turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput });
@@ -6514,9 +6514,8 @@ bus.subscribe((event: RuntimeEvent) => {
           }
           releaseTurnResources(resourceOwner);
           if (!isCurrent()) return void peerLimitResend.resend(event.threadId, generation);
-          if (resumeWait || store.taskByThread(bot.id, event.threadId)?.activity !== "dead") {
-            store.setTaskActivity(bot.id, event.threadId, resourceOwner?.computerParkedOn !== undefined ? "parked.computer" : activityAfterSignInBlock(Boolean(resumeWait), signsInTheAi(event.threadId)), Boolean(resumeWait));
-          }
+          const needsSetup = facts.setup && !clientStopped && !resumeWait;
+          store.setTaskActivity(bot.id, event.threadId, needsSetup ? "dead" : resourceOwner?.computerParkedOn !== undefined ? "parked.computer" : activityAfterSignInBlock(Boolean(resumeWait), signsInTheAi(event.threadId)), Boolean(resumeWait));
           directTurnBots.delete(event.threadId);
           if (continueComputerSelection(event.threadId, generation, event.ok) || peerLimitResend.resend(event.threadId, generation)) return;
           // An asynchronous screenshot finishes after the bus subscribers that normally drain have run.
@@ -8559,7 +8558,7 @@ routines = new RoutineManager({
     automationReports.runFailed(run, said ?? "");
     const notificationBot = routineSourceOwner(run)?.bot ?? bot;
     notify(buildNotification("routine-failed", notificationBot, routineSourceThread(run) ?? run.threadId ?? bot.threadId, detail));
-    reportIncident({ kind: "routine-failed", bot, threadId: run.threadId ?? bot.threadId, detail, failure: run.error ?? "" });
+    if (!alert?.reminder) reportIncident({ kind: "routine-failed", bot, threadId: run.threadId ?? bot.threadId, detail, failure: run.error ?? "" });
   },
   onRunDeferred: (run, alert) => {
     const bot = store.bot(run.botId);
@@ -11410,7 +11409,7 @@ async function describeInstances() {
     if (hostedModels) return { ...described, readOnly: true,
       install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
     };
-    if (cloudCredit?.owns(instance.instanceId)) return { ...described, icon: CLOUD_CREDIT_ICON, readOnly: true, trialCredit: cloudCredit.status(),
+    if (cloudCredit?.owns(instance.instanceId)) return { ...described, icon: CLOUD_CREDIT_ICON, readOnly: true, trialCredit: cloudCredit.status(), ...(cloudCredit.returns() ? { creditReturns: true } : {}),
       install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
       ...(ownReady && described.snapshot.state === "available" ? { snapshot: { state: "unavailable" as const, reason: TRIAL_CREDIT_OWN_AI } } : {}),
     };
@@ -12456,6 +12455,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               expiresAt: auth.session.expiresAt,
               via: auth.via,
               environmentId: ENVIRONMENT_ID,
+              person: CLOUD_OWNER_KEY ? actorKey(auth) : lendingPersonKey(auth.session, ownHome.ownServer()),
               ...(auth.session.email ? { email: auth.session.email } : {}),
               ...(auth.session.owner ? { owner: auth.session.owner } : {}),
               ...(HOSTED_WORKSPACE ? { hosted: true, ...(speechRegistration?.portalEligible(auth.session.id) ? { speechPortal: true } : {}) } : {}),

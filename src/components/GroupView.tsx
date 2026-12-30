@@ -76,7 +76,7 @@ import { pendingApprovals } from "./PendingApproval";
 import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { LazyTemplateChatCard } from "./lazy-overlays"; import { RoomRichRow } from "./RichMessageRow";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { dayLabel, localDay } from "@/lib/transcript-derivations";
-import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
+import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { RefusedHandoffChip } from "./RefusedHandoffChip"; import { useTeammates } from "@/state/team-people";
@@ -399,6 +399,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   );
   const waiting =
     Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
+  const waitsOnPerson = roomThreadAttention(group, group.tasks?.find((task) => task.threadId === group.threadId) ?? group, members).waiting;
   const wasWaiting = useRef(false);
   const [popping, setPopping] = useState<{ id: string; botId?: string } | null>(null);
   const poppingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -611,7 +612,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                 />
               }
               simple={shell} close={shell} reserve={shell} className={shell ? TEAM_STACKED : undefined}
-              visible={presenceVisible} threadId={group.threadId}
+              visible={presenceVisible} threadId={waitsOnPerson ? undefined : group.threadId}
               stepCount={advancedMode ? live.toolSteps : undefined}
               phrases={activity?.phrases}
               phase={activity?.phase}

@@ -417,7 +417,7 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
     <span className="font-medium text-ink">{t("policy.managedBy", { organization: instance.policy.organizationName })}</span> · {instance.policy.reason}
   </p>;
   if (instance.trialCredit) return <EngineCard instance={instance} bare={bare}>
-    <p data-trial-credit={instance.trialCredit} className="text-[13px] leading-relaxed text-ink-secondary">{t(instance.trialCredit === "used_up" ? "engines.trialCreditUsedUp"
+    <p data-trial-credit={instance.trialCredit} className="text-[13px] leading-relaxed text-ink-secondary">{instance.creditReturns ? instance.snapshot.reason : t(instance.trialCredit === "used_up" ? "engines.trialCreditUsedUp"
       : instance.trialCredit === "ended" ? "engines.trialCreditEnded" : engineReady(instance) ? "engines.trialCredit" : "engines.trialCreditOwn")}</p>
   </EngineCard>;
   if (instance.readOnly && instance.ownSignIn) return <EngineCard instance={instance} bare={bare}>

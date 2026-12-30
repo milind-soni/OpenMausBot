@@ -1721,6 +1721,20 @@ credit, the Admin also sets:
   still runs) are only failed turns. A background call (a title, a summary)
   the relay refuses for good ends the credit the same way. Chat words each
   refusal again in the reader's language (`shared/trial-credit.ts`).
+- **A plan's monthly credit.** It runs through the same relay and engine. `402`
+  `plan_credit_used_up` reads as used up, `402` `plan_credit_unavailable` as no
+  longer on this Cloud and `400` `plan_credit_too_low` as too little left. The
+  person reads the relay's own sentence, its renewal date included. The same
+  token pays again next period, so the first two are never kept: the engine
+  stops offering itself for one minute, then the next turn tries the credit
+  again, so a routine that runs one bot runs at its first slot after the
+  credit returns. Known limit: a routine that posts in a room or starts a room
+  goal does not. After its third failed run its scheduled runs are skipped for
+  an hour, then for four hours after each further failure.
+  Meanwhile My Cloud keeps its chats on screen instead of its
+  engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
+  key held while the credit lasts is released the first time it runs out and is
+  not held again when the credit comes back.
 
 ## Pairing: the Admin's signed request
 
