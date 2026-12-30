@@ -5,10 +5,9 @@
 // removed since. The first code for a place after a typed Connect is fresh; every later one is marked `renewal`, through
 // the Admin to a Cloud as well, so a place or account that removed the copy refuses it, and main then stops asking.
 
-/** The extension IDs this computer's server lets start a sign-in: the development build's in a development app. The store
- * assigns production's; until it does, a packaged app lets none in unless OMB_EXTENSION_IDS names one. */
+/** Only the Chrome Web Store item is trusted by default in packaged apps. */
 export const MAUSBOT_DEVELOPMENT_ID = "gphcbacmfpoamenenhjhmpfdhikhghak";
-export const MAUSBOT_PRODUCTION_ID = null;
+export const MAUSBOT_PRODUCTION_ID = "ekbcelipodlifibemdommjomdfocgnff";
 export const MAUSBOT_LABEL = "MausBot (Chrome)";
 export const GATHER_MS = 20_000;
 export const ISSUER_MS = 10_000;
@@ -24,7 +23,7 @@ export const SERVER_SCOPES = Object.freeze(["client"]);
 
 export function extensionIds(env, packaged) {
   if (typeof env.OMB_EXTENSION_IDS === "string") return env.OMB_EXTENSION_IDS;
-  return (packaged ? [MAUSBOT_PRODUCTION_ID] : [MAUSBOT_PRODUCTION_ID, MAUSBOT_DEVELOPMENT_ID]).filter(Boolean).join(",");
+  return packaged ? MAUSBOT_PRODUCTION_ID : [MAUSBOT_PRODUCTION_ID, MAUSBOT_DEVELOPMENT_ID].join(",");
 }
 
 export const placeKey = (accountId, environmentId) => `${accountId ?? "none"}:${environmentId}`;

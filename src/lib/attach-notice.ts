@@ -25,7 +25,7 @@ function problemText(problem: AttachProblem): string {
     case "image-limit":
       return t(problem.names.length === 1 ? "attach.imagesLeftOutOne" : "attach.imagesLeftOutMany", { count: TURN_IMAGE_MAX_COUNT, megabytes: TURN_IMAGE_MAX_BYTES / (1024 * 1024), names: problem.names.join(", ") });
     case "upload-failed":
-      return t("attach.uploadFailed", { name: problem.name, reason: serverErrorText(problem, problem.reason) });
+      return t("attach.uploadFailed", { name: problem.name, reason: problem.tooBig ? t("error.plain.tooLarge") : serverErrorText(problem, problem.reason) });
   }
 }
 
