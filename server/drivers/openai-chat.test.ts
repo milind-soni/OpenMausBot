@@ -1577,6 +1577,13 @@ describe("partial reply provider failure", () => {
     expect(events.some(row => row.type === "item.completed")).toBe(false);
     expect(Reflect.get(end!, partialProviderFailure)).toBe(code);
   });
+  it.each([429, 503])("keeps a safety refusal terminal even with status %i", async code => {
+    const blocked = failed(code).replace("provider unavailable", "blocked by our safety systems");
+    const events = await runTurn(() => sse(partial + blocked));
+    const end = events.find(event => event.type === "turn.completed");
+    expect(end).toMatchObject({ ok: false });
+    expect(Reflect.get(end!, partialProviderFailure)).toBeUndefined();
+  });
   it.each([failed(503), partial + failed(400), partial + failed(600), partial + failed("HTTP 503")])("does not mark other failures %#", async body => {
     const events = await runTurn(() => sse(body));
     const end = events.find(event => event.type === "turn.completed");

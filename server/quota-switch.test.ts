@@ -224,11 +224,13 @@ describe("quota switch", () => {
       let settle!: () => void;
       const settled = new Promise<void>(resolve => { settle = resolve; });
       const switched = quota.turnFailed(bot, event, false, settled);
+      expect(quota.recoveryPending(event.threadId)).toBe(available);
       const file = incidentAfterRecovery(event, switched, report);
       settle();
       const filed = file();
       expect(report).not.toHaveBeenCalled();
       await filed;
+      expect(quota.recoveryPending(event.threadId)).toBe(false);
       expect(report).toHaveBeenCalledTimes(available ? 0 : 1);
     });
 
@@ -287,7 +289,9 @@ describe("quota switch", () => {
 
     it.each(["busy", "stop", "changed", "off"])("rechecks partial recovery during a probe: %s", async change => {
       const { event, request } = partial();
+      let pending = false;
       engines[1]!.snapshot = async () => {
+        pending = quota.recoveryPending(event.threadId);
         if (change === "busy") deps.busy = () => true;
         if (change === "stop") request.stopped = true;
         if (change === "changed") said("wait");
@@ -295,6 +299,8 @@ describe("quota switch", () => {
         return available();
       };
       await quota.turnFailed(bot, event, false);
+      expect(pending).toBe(true);
+      expect(quota.recoveryPending(event.threadId)).toBe(false);
       expect(thread().modelSelection).toMatchObject(defaultSelection());
       expect(resend).not.toHaveBeenCalled();
     });

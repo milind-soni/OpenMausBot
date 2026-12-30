@@ -109,6 +109,7 @@ export interface QuotaSwitchDeps {
 }
 
 export interface QuotaSwitch {
+  recoveryPending(threadId: string): boolean;
   /** Returns the resent request, or null if nothing was resent. Never rejects. Nothing moves to a backup before `settled` resolves: until the turn's conversation has settled, and
    * its send to the engine has returned, it still reads busy, and a busy conversation's model cannot change. */
   turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<Message | null>;
@@ -162,7 +163,13 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   /** Until one of their turns completes: when a limit reopens is the provider's to say. */
   const limited = new Set<string>();
   /** A turn that works while engines are probed makes the offer stale before it exists. */
-  const building = new Set<{ threadId: string; stale: boolean }>();
+  const building = new Set<{ threadId: string; stale: boolean; recovery?: QuotaRequest }>();
+  const recoveryPending = (threadId: string) => {
+    for (const build of building) {
+      if (build.threadId === threadId && !build.stale && build.recovery && stillAsked(threadId, build.recovery)) return true;
+    }
+    return false;
+  };
   /** A second press while the engine is read is the same answer, never another. */
   const answering = new Map<string, Promise<QuotaAnswer>>();
 
@@ -333,7 +340,8 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         tell(backups[0]);
         return null;
       }
-      const build = { threadId, stale: false, from, ran: false };
+      const recovery = backups.length && (partial || request.attemptedRecoveryModels?.length);
+      const build = { threadId, stale: false, from, ran: false, ...(recovery ? { recovery: request } : {}) };
       building.add(build);
       try {
         await settled;
@@ -480,5 +488,5 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     return deciding;
   };
 
-  return { turnFailed, turnSucceeded, answer };
+  return { recoveryPending, turnFailed, turnSucceeded, answer };
 }

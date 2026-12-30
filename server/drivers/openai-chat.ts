@@ -605,7 +605,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               break;
             } catch (value) {
               const error = asError(value);
-              if (round === 0 && answerStreamed && !seenCalls.size && !abort.signal.aborted) {
+              const verdict = classifyError(error, { openAi: isOpenAIAddress(options.apiUrl) });
+              if (verdict.reason !== "provider_safety" && round === 0 && answerStreamed && !seenCalls.size && !abort.signal.aborted) {
                 if (error instanceof StreamIdleTimeout) partialFailure = "timeout";
                 if (error instanceof ChatHttpError || error instanceof ChatCompletionError) {
                   const { status } = error;
@@ -613,7 +614,6 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 }
                 if (partialFailure !== undefined) throw error;
               }
-              const verdict = classifyError(error, { openAi: isOpenAIAddress(options.apiUrl) });
               // Refused for too many tools, nothing ran: learn the limit and list fewer (after a call only when servers just joined).
               const listedBefore = tools.definitions.length, refit = streamed || (seenCalls.size && !joined) || abort.signal.aborted ? undefined : await refitChatTools(tools, error, chatToolLimitKey(options.apiUrl, model), [ASK_USER_TOOL_DEFINITION]);
               if (refit && tools.definitions.length < listedBefore) {
