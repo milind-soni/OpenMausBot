@@ -4570,7 +4570,7 @@
   "settings.experimental.skillAuthoringDetail": "Standaard aan. Bewaar de verificatierun van een bot als skill via de kaart Verifiëren, of vraag een ondersteunde bot om /create-verification-skill uit te voeren. Elke nieuwe of gewijzigde skill verschijnt in de chat met Ongedaan maken.",
   "settings.experimental.skillAuthoringAria": "Bots toestaan skills op te stellen",
   "settings.experimental.skillReview": "Automatisch skills leren",
-  "settings.experimental.skillReviewDetail": "Standaard uit. Nadat een bot genoeg toolstappen in een gesprek heeft uitgevoerd, bekijkt de bot dat gesprek op de achtergrond en kan hij zijn eigen skills maken of verbeteren. De beoordeling gebruikt de AI van de bot en telt mee voor de uitgavenlimieten. Elke wijziging verschijnt in de chat met Ongedaan maken.",
+  "settings.experimental.skillReviewDetail": "Standaard aan. Nadat een bot genoeg toolstappen in een gesprek heeft uitgevoerd, bekijkt de bot dat gesprek op de achtergrond en kan hij zijn eigen skills maken of verbeteren. De beoordeling gebruikt de AI van de bot en telt mee voor de uitgavenlimieten. Elke wijziging verschijnt in de chat met Ongedaan maken.",
   "settings.experimental.skillReviewNeedsAuthoring": "Zet eerst “Bots mogen hun eigen skills schrijven” aan.",
   "settings.experimental.skillReviewAria": "Bots automatisch skills laten leren",
   "settings.experimental.skillReviewSteps": "Beoordelen na dit aantal toolstappen",

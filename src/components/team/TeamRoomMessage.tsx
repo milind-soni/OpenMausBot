@@ -1,3 +1,4 @@
+import { ResultEvidence } from "@/components/workflows/ResultEvidence";
 import { memo, useEffect, useMemo, useState } from "react";
 
 import { highlightCitationSource } from "@/lib/citations-dom";
@@ -79,6 +80,7 @@ function useMessage({ groupId, threadId, pinned, message, members, joinAbove, jo
 
 function Below({ groupId, threadId, message, members, canReact, phone, end }: Props & { end: boolean }) {
   return <>
+      {message.automation && <ResultEvidence routineId={message.automation.routineId} runId={message.automation.runId}/>}
     <ReactionChips threadId={threadId} message={message} bots={members} align={end ? "end" : "start"} canReact={canReact} />
     <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={message.id} phone={phone} />
   </>;

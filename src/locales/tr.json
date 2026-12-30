@@ -3772,7 +3772,7 @@
   "settings.experimental.skillAuthoringDetail": "Varsayılan olarak açıktır. Bir botun doğrulama çalıştırmasını Doğrula kartından beceri olarak kaydedin veya desteklenen bir bottan /create-verification-skill çalıştırmasını isteyin. Her yeni veya değiştirilmiş beceri, sohbette Geri Al seçeneğiyle birlikte gösterilir.",
   "settings.experimental.skillAuthoringAria": "Botların beceri taslağı oluşturmasına izin ver",
   "settings.experimental.skillReview": "Becerileri otomatik öğren",
-  "settings.experimental.skillReviewDetail": "Varsayılan olarak kapalıdır. Bir bot, bir konuşmada yeterli sayıda araç adımını çalıştırdıktan sonra, arka planda bu konuşmayı inceler ve kendi becerilerini oluşturabilir veya geliştirebilir. İnceleme botun yapay zekâsını kullanır ve harcama sınırlarına dahil edilir. Her değişiklik sohbette Geri Al ile gösterilir.",
+  "settings.experimental.skillReviewDetail": "Varsayılan olarak açıktır. Bir bot, bir konuşmada yeterli sayıda araç adımını çalıştırdıktan sonra, arka planda bu konuşmayı inceler ve kendi becerilerini oluşturabilir veya geliştirebilir. İnceleme botun yapay zekâsını kullanır ve harcama sınırlarına dahil edilir. Her değişiklik sohbette Geri Al ile gösterilir.",
   "settings.experimental.skillReviewNeedsAuthoring": "Önce “Botlar kendi becerilerini yazabilir” seçeneğini açın.",
   "settings.experimental.skillReviewAria": "Botların becerileri otomatik öğrenmesine izin ver",
   "settings.experimental.skillReviewSteps": "Bu kadar araç adımından sonra incele",

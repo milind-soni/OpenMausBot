@@ -137,6 +137,7 @@ describe("message origin", () => {
     expect(rerun(store, threadId, theirs, undefined, "Call the butcher")).not.toHaveProperty("wordsFrom");
 
     const again = rerun(store, threadId, theirs);
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(false);
     const fork = store.forkTask(botId, threadId, again.id)!;
     expect(store.messagesFor(fork.threadId).at(-1)).toMatchObject({ text: "Call the baker", wordsFrom: guest });
     expect(new Store(() => sonnet).messagesFor(threadId).at(-1)).toMatchObject({ id: again.id, wordsFrom: guest });
@@ -149,9 +150,9 @@ describe("message origin", () => {
     expect(rerun(store, threadId, mine)).not.toHaveProperty("wordsFrom");
     const pressed = rerun(store, threadId, mine, guest);
     expect(pressed).toMatchObject({ sender: guest, wordsFrom: null });
-    expect(ownersOwnAsk(store.activePath(threadId))).toBe(false);
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(false);
     expect(rerun(store, threadId, pressed)).not.toHaveProperty("wordsFrom");
-    expect(ownersOwnAsk(store.activePath(threadId))).toBe(true);
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(true);
   });
 
   it("never takes another app's words for the person's who sent them again", () => {
