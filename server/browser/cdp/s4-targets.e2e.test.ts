@@ -356,6 +356,29 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     }
   });
 
+  it.each(["pointerdown", "mousedown", "pointerup"])("blocks a retargeted link after %s without replaying the press", async (type) => {
+    await page.navigate(fx.page("/late-link", `<!doctype html><title>Log</title>
+      <a id="take" href="#view" onpointerdown="document.title+='!'" onclick="document.title+='Clicked'">Review</a>
+      <script>take.addEventListener("${type}", () => take.href="#remove");</script>`));
+    await expect(page.click({ selector: "#take" })).rejects.toThrow(/press may have taken effect/u);
+    expect(await page.evaluate("[document.title,location.hash]")).toEqual(["Log!", ""]);
+  });
+
+  it("allows a disclosure to expand and attach its panel on press", async () => {
+    await page.navigate(fx.page("/expand", `<!doctype html><title>Ready</title>
+      <button id="details" aria-expanded="false" onclick="if(event.isTrusted)document.title='Opened'">Details</button>
+      <section id="panel" hidden>Invoice</section>
+      <script>
+        details.onpointerdown=()=>{
+          panel.hidden=false;
+          details.setAttribute("aria-expanded", "true");
+          details.setAttribute("aria-controls", "panel");
+        };
+      </script>`));
+    await page.click({ selector: "#details" });
+    expect(await page.evaluate("document.title")).toBe("Opened");
+  });
+
   it("reports a partial press and stops the background click when a cover appears before release", async () => {
     await page.navigate(fx.page("/release-race", `<!doctype html><title>Ready</title>
       <button id="review" onpointerdown="document.title='Pressed'; document.querySelector('aside').hidden=false">Review</button>

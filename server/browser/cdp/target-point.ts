@@ -211,11 +211,11 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   };
   let covering, lastMiss;
   const result = { points: [], width: innerWidth, height: innerHeight, frameTime: document.timeline.currentTime };
-  const actionDetails = () => {
+  const actionDetails = pressed => {
     if (!hitTest || !wantEnabled) return {};
     const action = this.closest('${ACTION_SELECTOR}');
     if (!action) return { role: labelable ? this.type : undefined };
-    const details = (${ACTION_DETAILS})(action);
+    const details = (${ACTION_DETAILS})(action, pressed);
     if (action !== this) delete details.name;
     return details;
   };
@@ -250,8 +250,12 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
         (${WATCH_HOVER})(token, received);
       } else if (preferred && x === preferred.x && y === preferred.y && result.hovered !== false && (result.identity ?? null) === identity) {
         result.armed = true;
-        (${WATCH_PRESS})(token, preferred, (event, initial) =>
-          this.isConnected && (!initial || (!disabled() && actionDetails().identity === result.identity)) && received(event));
+        (${WATCH_PRESS})(token, preferred, (event, initial) => {
+          if (!this.isConnected || !received(event)) return false;
+          const current = actionDetails(initial ? undefined : result);
+          if (initial) return !disabled() && current.identity === result.identity;
+          return current.url === result.url && current.actionBinding === result.actionBinding;
+        });
       }
     }
     result.points.push({ x, y });

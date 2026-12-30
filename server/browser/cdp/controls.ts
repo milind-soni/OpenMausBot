@@ -55,8 +55,8 @@ const FORM_TARGET = `(element, form) => {
   return [attribute("id"), url, read("method", "get").toLowerCase(), read("target", "")];
 }`;
 
-const BINDING = `(element, record) => {
-  const panel = element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim();
+const BINDING = `(element, record, opening) => {
+  const panel = opening ? undefined : element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim();
   const popover = element.getAttribute("popovertarget");
   const download = element.localName === "a" ? element.getAttribute("download") : null;
   const context = record || panel || popover || download !== null
@@ -104,11 +104,14 @@ export const ACTION_LABEL = `action => {
   return { name, caption: visible };
 }`;
 
-export const ACTION_DETAILS = `action => {
-  const details = (${ACTION_LABEL})(action);
+export const ACTION_DETAILS = `(action, pressed) => {
+  const details = pressed ? {} : (${ACTION_LABEL})(action);
   details.row = (${RECORD_LABEL})(action);
   if (action.localName === "a" && action.hasAttribute("href")) details.url = action.href;
-  details.actionBinding = (${BINDING})(action, details.row);
+  const opening = pressed && !pressed.hasPanel && action.getAttribute("aria-expanded") === "true";
+  details.actionBinding = (${BINDING})(action, details.row, opening);
+  if (pressed) return details;
+  details.hasPanel = action.hasAttribute("aria-controls");
   details.role = (${ACTION_ROLE})(action);
   details.identity = JSON.stringify([details.name, details.caption, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);
   return details;

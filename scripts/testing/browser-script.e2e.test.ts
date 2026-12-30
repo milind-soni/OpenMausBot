@@ -473,6 +473,20 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready!Maple"');
   }, 30_000);
 
+  run("reports an incomplete press if a form changes destination before the click", async () => {
+    const url = fx.page("/form-change", `<!doctype html><title>Log</title>
+      <form action="/view" onsubmit="event.preventDefault();document.title+='Submitted'">
+        <button onpointerdown="document.title+='!';this.form.action='/remove'" onclick="document.title+='Clicked'">Review</button>
+      </form>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Review".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).toBe(true);
+    expect(textOf(result)).toMatch(/press may have taken effect/u);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log!"');
+  }, 30_000);
+
   run("does not let a replacement icon button inherit the original ref", async () => {
     const url = fx.page("/icon-actions", `<!doctype html><title>Ready</title>
       <button id="icon" onpointerdown="document.title='Pressed'"><svg width="24" height="24"></svg></button>`);
