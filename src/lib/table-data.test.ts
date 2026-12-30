@@ -42,7 +42,13 @@ describe("table data", () => {
     expect(sort(["($20)", "($500)", "($1,200)", "N/A"])).toEqual(["($1,200)", "($500)", "($20)", "N/A"]);
     expect(sort(["(90,50 €)", "(7,50 €)", "0"], true)).toEqual(["0", "(7,50 €)", "(90,50 €)"]);
     expect(sort(["(3%)", "(20%)"])).toEqual(["(20%)", "(3%)"]);
-    expect(sort(["(10)", "(2)", "(1)"])).toEqual(["(1)", "(2)", "(10)"]);
+  });
+
+  it("keeps bare list labels in text order beside parenthesized losses", () => {
+    const rows = [["(1)"], ["(2)"], ["($20)"]];
+    expect(tableRowOrder(rows, "", { column: 0, descending: false })).toEqual([2, 0, 1]);
+    expect(tableRowOrder(rows, "", { column: 0, descending: true })).toEqual([1, 0, 2]);
+    expect(tableRowOrder([["(20%)"], ["(2)"], ["(1)"]], "", { column: 0, descending: false })).toEqual([2, 1, 0]);
   });
 
   it("keeps a cell without a value last beside prices, in both directions", () => {
