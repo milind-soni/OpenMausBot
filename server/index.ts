@@ -214,7 +214,7 @@ import {
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { chosenBackups, projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups, waitForStartupAck } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
-import { createQuotaSwitchHost, recoveryTarget, recordFailure, settleRecovery } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { type QuotaRequest, incidentAfterRecovery, ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
+import { createQuotaSwitchHost, type DirectRequestOwner, recoveryTarget, recordFailure, settleRecovery } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { incidentAfterRecovery, ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { clearMcpBotGrants, createMcpBotAccess, persistMcpServerList } from "./host/mcp-bot-access-host.ts"; import { createMcpServerAccessRoutes } from "./routes/mcp-server-access.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, quotaBot, signedOutStop } from "./host/limit-takeover.ts";
 import { appServersInScope, markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
@@ -491,7 +491,7 @@ import { WebhookManager } from "./webhooks.ts"; import { createQueueHost } from 
 import { createThreadWaitHost } from "./host/thread-waits.ts"; import { tieAutomationsToBots } from "./bot-automations.ts"; import { WaitManager } from "./waits.ts"; import { createWatchedThreads } from "./host/watched-threads.ts"; import { cancelWaitFromCard, createWaitHost, waitContinuationCheck, waitLineFields, waitRunChat, waitSetBy, waitTurnRunId } from "./wait-host.ts"; import { continuedConversation, previousEventThread } from "./routine-same-conversation.ts"; import { createWaitRoutes, findWaitPeer, handedAssignment, hostWaitRefusal, waitSourceRefusal, type WaitRouteContext } from "./routes/waits.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts"; import { phoneIntegrationSpec } from "./host/phone-integration.ts";
-import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts"; import { serverTurnedOff } from "./drivers/agents-tool-groups.ts"; import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts"; import { toolCues } from "./drivers/agents-tool-cues.ts"; import { availableToolGroups, toolsOffPart } from "./tool-groups.ts"; import { agentsServerEnv, botDrivenConversation, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, handRoomSkills, roomSkillsRefusal, roomSkillsTurn, takeRoomSkills, type RoomSkillsClaim, type TurnKind } from "./agents-turn.ts";
+import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts"; import { serverTurnedOff } from "./drivers/agents-tool-groups.ts"; import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts"; import { toolCues } from "./drivers/agents-tool-cues.ts"; import { availableToolGroups, toolsOffPart } from "./tool-groups.ts"; import { agentsServerEnv, botDrivenConversation, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, handRoomSkills, roomSkillsRefusal, roomSkillsTurn, takeRoomSkills, type RoomSkillsClaim } from "./agents-turn.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { vpsComputerTools, vpsComputerTurn } from "./vps-computer-rpc.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex, recoverLibrarySkillRename, skillsLibraryRoot } from "./skill-library.ts"; import { skillRenameRecoveryPending } from "./skill-rename-recovery.ts"; import { restoreChatGptPlanSignIn } from "./chatgpt-plan-migration.ts";
@@ -1862,12 +1862,7 @@ function boatNotConfigured(bot: { name: string }, source: PlaceSource): PlaceUna
 const directTurnDispatchClaims = createDispatchClaims<DirectTurnDispatchClaim>();
 const directTurnGenerationByThread = new Map<string, string>();
 // Latest direct request per thread, kept past Stop until completion or failure cleanup; unknown continuations deliberately lose proof.
-const directRequestOwners = new Map<string, QuotaRequest & {
-  generation: string; reportAnchor?: ReportAnchor; generations: Set<string>; autoEffort?: ModelSelection;
-  automation?: RoutineRunTrigger; automationRunId?: string;
-  personLine?: true; kind?: TurnKind;
-  gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
-}>();
+const directRequestOwners = new Map<string, DirectRequestOwner>();
 
 const turnPeopleDeps: TurnPeopleDeps = {
   file: join(DATA_DIR, "handed-turn-people.json"), messages: (threadId) => store.messagesFor(threadId), room: (threadId) => Boolean(store.groupByThread(threadId)),

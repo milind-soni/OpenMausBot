@@ -1,3 +1,6 @@
+import type { TurnKind } from "../agents-turn.ts";
+import type { RoutineRunTrigger } from "../routines.ts";
+import type { ReportAnchor } from "./direct-request-result.ts";
 import type { DirectLine } from "../direct-send.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -6,6 +9,13 @@ import { recoveredFailure, createQuotaSwitch, type QuotaRequest, type QuotaSwitc
 import { supportsWorkspaceFiles } from "../workspace.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
+
+export type DirectRequestOwner = QuotaRequest & {
+  generation: string; reportAnchor?: ReportAnchor; generations: Set<string>; autoEffort?: ModelSelection;
+  automation?: RoutineRunTrigger; automationRunId?: string;
+  personLine?: true; kind?: TurnKind;
+  gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
+};
 
 export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "coordinator" | "turnStops" | "canRecoverOn" | "retarget" | "startupBackups" | "takeover" | "signedOutNotice"> {
   registry: Pick<ProviderRegistry, "instances" | "access">;
