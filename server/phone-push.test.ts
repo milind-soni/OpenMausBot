@@ -138,6 +138,41 @@ describe("phone push switch", () => {
     expect(() => readFileSync(join(dataDir, PHONE_PUSH_FILE))).toThrow();
   });
 
+  it("explains a missing relay account once until push recovers, without logging phone or chat data", async () => {
+    let access: typeof ACCESS | null = null;
+    const lines: string[] = [];
+    const { push, setEnabled, liveKeys } = harness({ access: () => access, log: (line) => lines.push(line) });
+    const offer = () => push.offer({ notification: notification(), seq: 1 }, everyone);
+    offer();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    setEnabled(false);
+    offer();
+    expect(lines).toEqual([]);
+
+    setEnabled(true);
+    liveKeys.add(PHONE);
+    offer();
+    liveKeys.delete(PHONE);
+    push.offer({ notification: notification(), seq: 1 }, () => false);
+    expect(lines).toEqual([]);
+    offer();
+    offer();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("openmausbot account login");
+    expect(lines[0]).not.toContain(APNS);
+    expect(lines[0]).not.toContain(PHONE);
+    expect(lines[0]).not.toContain(notification().body);
+    expect(lines[0]).not.toContain(notification().botName);
+    expect(lines[0]).not.toContain(notification().threadId);
+
+    access = ACCESS;
+    offer();
+    await push.flush();
+    access = null;
+    offer();
+    expect(lines).toEqual([lines[0], lines[0]]);
+  });
+
   it("with no account to push as, keeps a phone's registration and queues nothing, then pushes once there is one", async () => {
     let access: typeof ACCESS | null = null;
     const { push, relay } = harness({ access: () => access });

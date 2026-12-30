@@ -232,6 +232,7 @@ export class PhonePush {
   private readonly directReplyMarks = new WeakMap<StoredDevice, symbol>();
   private readonly outbox = new Map<string, Job>();
   private pausedUntil = 0;
+  private warnedNoAccount = false;
   /** Phones the relay said were over a limit, until when. Other phones go on. */
   private readonly phonePausedUntil = new Map<string, number>();
   /** A Cloud home's Admin said it relays no push (its switch off, or no relay): until then this home answers `off`. */
@@ -487,12 +488,14 @@ export class PhonePush {
   /**
    * A `notify` frame left this server as frame `seq`. Each registered phone that holds no live stream, wants this kind
    * and would have been shown the frame (`reaches`, the event stream's own audience rule) gets a push queued. Never
-   * throws, and does nothing at all while switched off or with no account to push as (the phone's registration is kept,
-   * and a later send registers it with the relay first).
+   * throws. With no account, the phone's registration is kept for a later send.
    */
   offer(frame: { notification: unknown; seq: number; directReply?: boolean }, reaches: (key: string) => boolean): void {
     try {
-      if (!this.devices.length || this.status() !== "on") return;
+      if (!this.devices.length) return;
+      const status = this.status();
+      if (status === "off" || (status === "no-account" && this.warnedNoAccount)) return;
+      if (status === "on") this.warnedNoAccount = false;
       const notification = pushableOf(frame.notification);
       if (!notification || !isPushKind(notification.kind)) return;
       const room = this.options.room(notification);
@@ -509,6 +512,11 @@ export class PhonePush {
       const now = this.now();
       for (const device of this.devices) {
         if (silenced(device, { push, ...routine }) || (this.phonePausedUntil.get(device.key) ?? 0) > now || this.options.live(device.key) || !reaches(device.key)) continue;
+        if (status !== "on") {
+          this.warnedNoAccount = true;
+          this.log("[phone-push] A phone alert was skipped because no relay account is available. For openmausbot serve, run openmausbot account login. On desktop, turn on Anywhere in Settings → Devices.");
+          return;
+        }
         const slot = `${device.key}|${push.kind}|${push.threadId}`;
         const waiting = this.outbox.get(slot);
         if (!waiting && now - (this.lastBySlot.get(slot) ?? -Infinity) < PUSH_COALESCE_MS) continue;
