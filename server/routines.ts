@@ -1,4 +1,4 @@
-import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
+import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, expireCheckpoint, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -992,7 +992,7 @@ export class RoutineManager {
       }
       const timers = dueTimeouts(this.routines, this.runs, now);
       if (timers.due.length || timers.ended.length) this.commitMutation(() => {
-        for (const routine of timers.ended) delete routine.scriptRun?.resume;
+        for (const routine of timers.ended) expireCheckpoint(routine);
         this.runs.push(...timers.due);
       });
       const isDue = (routine: Routine) => routine.schedule.type !== "event" && !this.closing && routine.enabled && !this.options.waits?.(routine.id) && !this.targetMissing(routine) && !this.resetWarning(routine.schedule) && !waitsForResume(routine, this.options) && (!codeFirst(routine)
