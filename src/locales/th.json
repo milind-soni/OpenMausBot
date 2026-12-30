@@ -11447,6 +11447,7 @@
   "native.placeMove.relay.unchecked": "{place} บอกว่า {bot} อยู่บน {other} ซึ่งตรวจสอบไม่ได้ในตอนนี้ ไม่มีอะไรถูกย้าย ลองใหม่เมื่อเชื่อมต่อ {other} ได้",
   "native.moveCode.goes": "โค้ดใน {folder} จะย้ายไปด้วย รวมถึงการแก้ไขที่ยังไม่ได้คอมมิต ไฟล์ที่ Git ละเว้นและไฟล์ .env จะอยู่ที่เดิม",
   "native.moveCode.refused": "{bot} ไม่ได้ย้าย เพราะโค้ดของบอทไปด้วยไม่ได้แล้ว {reason} หากต้องการย้าย {bot} โดยไม่มีโค้ด ให้เริ่มย้ายใหม่",
+  "native.moveCode.changed": "{bot} ไม่ได้ย้าย เพราะสิ่งที่จะไปด้วยเปลี่ยนไปแล้ว {reason} หากต้องการย้าย {bot} ไปพร้อมสิ่งนี้ ให้เริ่มย้ายใหม่",
   "native.moveCode.stays.none": "{folder} อยู่ที่เดิม: ไม่ใช่โปรเจกต์ Git ที่มีคอมมิต",
   "native.moveCode.stays.home": "{folder} อยู่ที่เดิม: โฟลเดอร์โฮมย้ายไปด้วยไม่ได้",
   "native.moveCode.stays.shared": "{folder} อยู่ที่เดิม: {other} ก็ทำงานในโฟลเดอร์นี้",

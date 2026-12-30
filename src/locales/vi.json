@@ -7980,6 +7980,7 @@
   "native.placeMove.relay.unchecked": "{place} cho biết {bot} đang ở {other}, hiện chưa kiểm tra được. Chưa có gì được chuyển; hãy thử lại khi kết nối được {other}.",
   "native.moveCode.goes": "Mã trong {folder} đi cùng, kể cả các thay đổi chưa commit. Các tệp Git bỏ qua và tệp .env ở lại.",
   "native.moveCode.refused": "{bot} không được chuyển vì mã của nó không thể đi cùng nữa. {reason} Để chuyển {bot} mà không kèm mã, hãy bắt đầu chuyển lại.",
+  "native.moveCode.changed": "{bot} không được chuyển vì những gì đi cùng đã thay đổi. {reason} Để chuyển {bot} cùng với nội dung này, hãy bắt đầu chuyển lại.",
   "native.moveCode.stays.none": "{folder} ở lại chỗ cũ: đây không phải dự án Git có commit.",
   "native.moveCode.stays.home": "{folder} ở lại chỗ cũ: thư mục chính không đi cùng.",
   "native.moveCode.stays.shared": "{folder} ở lại chỗ cũ: {other} cũng làm việc trong đó.",
