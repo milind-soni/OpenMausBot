@@ -41,12 +41,14 @@ beforeAll(async () => {
 afterEach((context) => { if (context.task.result?.state === "fail") console.log(fx.logs().slice(-5000)); });
 afterAll(async () => { await fx?.close(); rmSync(calls, { force: true }); });
 
-it("asked in chat, with nowhere else to go: no card, the bot hears that there is none, and no page moves it either", async () => {
+it("a copy-only account gets no move card or move permission and hears how to copy instead", async () => {
   const bot = await made("Rover");
   await says(bot, "PLANE: I'm getting on a plane, move to my cloud.");
   const said = await rows(bot);
   expect(said.filter((row) => row.card?.moveAsk)).toEqual([]);
-  expect(said.flatMap((row) => (row.tool?.name === "ask_to_move" ? [row.tool.output ?? ""] : [])).join("\n")).toContain("No card was shown: they have no other place of their own to move to.");
+  const answer = said.flatMap((row) => row.tool?.name === "ask_to_move" ? [row.tool.output ?? ""] : []).join("\n");
+  expect(answer).toContain("No card was shown: you can't move to My Cloud.");
+  expect(answer).toContain("Copy my bots to My Cloud");
   expect((await fx.call<{ more?: { cloud?: string | null } }>("place-move:state", "local")).more?.cloud ?? null).toBeNull();
   expect(await fx.call("cloud-send:bot-move-state", "local")).toEqual({ available: false, moving: [] });
   await expect(fx.call("cloud-send:move-bots", "local", [bot.id])).rejects.toThrow(REFUSED);
@@ -60,6 +62,8 @@ it("a bot that went to My Cloud while it could comes back once it may not go the
   allow({ botMoves: true });
   await fx.call("cloud-send:move-bots", "local", [bot.id]);
   await expect.poll(() => where(bot.id), { timeout: 120_000, interval: 200 }).toBe("cloud");
+  await expect.poll(async () => (await fx.call<{ moving: string[] }>("cloud-send:bot-move-state", "local")).moving,
+    { timeout: 120_000, interval: 200 }).toEqual([]);
   allow({});
   await fx.oneHome.kick();
   expect(await where(bot.id), "it goes on where it lives").toBe("cloud");
