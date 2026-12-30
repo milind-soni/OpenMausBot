@@ -108,8 +108,7 @@ export function startEvent(run: RoutineRun, routine: Routine, save: () => void) 
   if (before?.resume && run.event) {
     if (!matchesResume(before.resume, run.event)) return;
     if (before.resume.external) run.triggerSource = "webhook";
-    routine.scriptRun = { ...before };
-    delete routine.scriptRun.resume;
+    consumeCheckpoint(routine);
   }
   run.eventStarted = true;
   try { save(); } catch (error) {
@@ -120,11 +119,12 @@ export function startEvent(run: RoutineRun, routine: Routine, save: () => void) 
   }
 }
 
-export function expireCheckpoint(routine: Routine): void {
+export function consumeCheckpoint(routine: Routine): void {
   const script = routine.scriptRun;
   if (!script?.resume) return;
-  delete script.resume;
-  if (script.result === "pending") script.result = "unknown";
+  routine.scriptRun = { ...script };
+  delete routine.scriptRun.resume;
+  if (script.result === "pending") routine.scriptRun.result = "unknown";
 }
 
 export function dueTimeouts(routines: Routine[], runs: RoutineRun[], now: number) {
