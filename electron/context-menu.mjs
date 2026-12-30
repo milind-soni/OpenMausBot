@@ -7,7 +7,7 @@ import nativeText from "./native-text.cjs";
 import { pasteMenuItem } from "./paste-menu-item.mjs";
 
 async function inspectCopy(file) {
-  const { stdout } = await promisify(execFile)("/usr/bin/file", ["-b", "--mime-type", "--", file], { timeout: 5000 });
+  const { stdout } = await promisify(execFile)("/usr/bin/file", ["-b", "--mime-type", "--", file], { timeout: 5000, windowsHide: true });
   return stdout.trim();
 }
 
