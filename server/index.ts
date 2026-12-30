@@ -213,8 +213,8 @@ import {
   newId,
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
-import { chosenBackups, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups, waitForStartupAck } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
-import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
+import { chosenBackups, projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups, waitForStartupAck } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
+import { createQuotaSwitchHost, recoveryTarget, recordFailure, settleRecovery } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { type QuotaRequest, incidentAfterRecovery, ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { clearMcpBotGrants, createMcpBotAccess, persistMcpServerList } from "./host/mcp-bot-access-host.ts"; import { createMcpServerAccessRoutes } from "./routes/mcp-server-access.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, quotaBot, signedOutStop } from "./host/limit-takeover.ts";
 import { appServersInScope, markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
@@ -1862,10 +1862,10 @@ function boatNotConfigured(bot: { name: string }, source: PlaceSource): PlaceUna
 const directTurnDispatchClaims = createDispatchClaims<DirectTurnDispatchClaim>();
 const directTurnGenerationByThread = new Map<string, string>();
 // Latest direct request per thread, kept past Stop until completion or failure cleanup; unknown continuations deliberately lose proof.
-const directRequestOwners = new Map<string, {
-  generation: string; dispatchedSelection?: ModelSelection; messageId?: string; reportAnchor?: ReportAnchor; generations: Set<string>; turnId: string | null; stopped?: boolean; autoEffort?: ModelSelection;
+const directRequestOwners = new Map<string, QuotaRequest & {
+  generation: string; reportAnchor?: ReportAnchor; generations: Set<string>; autoEffort?: ModelSelection;
   automation?: RoutineRunTrigger; automationRunId?: string;
-  origin?: WorkOrigin; personLine?: true; kind?: TurnKind;
+  personLine?: true; kind?: TurnKind;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 }>();
 
@@ -6457,7 +6457,7 @@ bus.subscribe((event: RuntimeEvent) => {
         break;
       }
       logFailedTurn(event); landParkedFiles(); // above the failure row, which stays the last, retryable line
-      pushMessage({ role: "bot", kind: "activity", tool: failedTurnTool(event.message, event) });
+      recordFailure(directRequestOwners.get(event.threadId), replayed, event.turnId, pushMessage({ role: "bot", kind: "activity", tool: failedTurnTool(event.message, event) }));
       if (event.setup && bot) { store.setTaskActivity(bot.id, event.threadId, "dead"); setupRecovery.failed(bot.id, event.threadId); }
       break;
     case "thread.token-usage.updated":
@@ -6480,6 +6480,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: event.ok, ...modelSwitchFor(() => store.activePath(event.threadId), terminal.id, event.ok && !stopped && !internal && !replayed && requestOwner?.turnId === completedTurnId ? turnRanOn({ sentTo: requestOwner.dispatchedSelection, endedOn: event.providerInstanceId, session: sessionTurnModels.of(event.threadId, completedTurnId), quickModel: quickFallback.routedModel(event.threadId) }) : undefined) });
+        if (terminal && event.ok && !stopped && !internal && !replayed && requestOwner?.recoveringRowId) settleRecovery(store, event.threadId, requestOwner, terminal);
         if (bot && event.ok) store.suggestTaskLink(bot.id, event.threadId, store.activePath(event.threadId)
           .filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === completedTurnId)
           .map((message) => message.text ?? "").join("\n"));
@@ -6505,8 +6506,8 @@ bus.subscribe((event: RuntimeEvent) => {
       const facts = { ...turnStops.read(event.threadId, event.turnId)?.flags, stopReason: directRequestOwners.get(event.threadId)?.stopped ? "cancelled" : event.stopReason };
       const held = facts.limit ?? (signedOutStop(facts.stopReason, failureDetail) ? "signed-out" as const : undefined); // a limit or a sign-out: one incident a stretch, the person told by its own notice
       cloudSignIn.turnEnded(event.threadId, failed && bot && held === "signed-out" ? (store.projectBotForTask(bot.id, event.threadId) ?? bot).modelSelection.instanceId : null);
-      const fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
-      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const resumeWait = failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (!coordinator.assignerOf(event.threadId)) void continueAfterLimit.turnStopped(bot.id, event.threadId, facts, ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? activityNotice : undefined, switched.then(message => message !== null)); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
+      let fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
+      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const resumeWait = failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); fileIncident = incidentAfterRecovery(event, switched, fileIncident); if (!coordinator.assignerOf(event.threadId)) void continueAfterLimit.turnStopped(bot.id, event.threadId, facts, ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? activityNotice : undefined, switched.then(message => message !== null)); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
       else if (bot && event.ok) { quotaSwitch.turnSucceeded(bot, event.threadId); setupRecovery.succeeded(bot.id, event.threadId, { replayed, stopped }); }
       if (bot && event.ok && !stopped && completedTurnId && !routineRun && !coordinator.assignerOf(event.threadId)) askCards.ownQuestion(bot.id, event.threadId, completedTurnId);
       const lastReported = turnUsage.get(event.threadId);
@@ -7278,8 +7279,8 @@ async function beginTurn(
     };
   }
   healThreadModel(botId, threadId);
-  limitFailovers.restore(botId, threadId);
-  const bot = store.projectBotForTask(botId, threadId);
+  const bot = projectTurnBot(opts?.attemptedRecoveryModels,
+    () => limitFailovers.restore(botId, threadId), () => store.projectBotForTask(botId, threadId));
   if (!bot) throw Object.assign(new Error("no such task"), { status: 404 });
   if (bot.approvalGrant) {
     throw Object.assign(new Error("this bot's approval level is still being confirmed — try again"), { status: 409, code: "settling" });
@@ -7427,7 +7428,10 @@ async function beginTurn(
   const continued = continuedOrigin(previousRequest, requestMessageId, opts?.cardContinuation);
   const requestOrigin = requestWorkOrigin({ trigger: opts?.automationSource, guest: guestConfined, event: outsideLineage.eventRun(threadId), handed: opts?.origin, continued,
     line: !continuation && requestMessageId === userMessage.id ? userMessage : undefined });
-  directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, messageId: requestMessageId, reportAnchor: opts?.reportAnchor,
+  directRequestOwners.set(threadId, { generation: dispatchClaimId,
+    recoveringRowId: opts?.attemptedRecoveryModels?.length && previousRequest?.messageId === requestMessageId
+      ? previousRequest?.recoveringRowId ?? previousRequest?.failureRowId : undefined,
+    attemptedRecoveryModels: opts?.attemptedRecoveryModels, recoveryLimits: opts?.recoveryLimits, dispatchedSelection: turnSelection, messageId: requestMessageId, reportAnchor: opts?.reportAnchor,
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
@@ -8302,7 +8306,7 @@ async function beginTurn(
               if (opts.goalRunId) coordinator.endTurn(dispatchClaimId, { ok: false, text: message });
             } else settleDirectCoordination(dispatchClaimId, { ok: false, text: message });
             await startTurn(bot.id, text, { ...opts, threadId, userMessage, editedMessageId: undefined,
-              recoveryLimits: policy.limits, attemptedRecoveryModels: recoveryAttempts(opts?.attemptedRecoveryModels, failedSelection, backup) });
+              recoveryLimits: policy.limits, attemptedRecoveryModels: recoveryAttempts(opts?.attemptedRecoveryModels, failedSelection, checked.selection) });
             // The backup now owns these callbacks: publish no failed result and release no queued receipt in between.
             forwarded = true;
             directFollowupSettlers.delete(dispatchClaimId);
@@ -9243,7 +9247,12 @@ const approvalBus: YourComputerBus = { store, notify };
 
 // A bot resets a stuck cloud computer: its own, or as a Chief one of a bot it manages; Settings' reset, at once.
 const cloudComputerResets = createCloudComputerResetAsks({ language: threadLanguage, store, refusal: (from, target) => target.id !== from.id && !(chiefLevel(from) && canManage(from, target)) ? "You can ask to reset only your own cloud computer; a Chief of Staff can also ask for a bot in a department it manages." : noOwnCloudComputer(target, boat.boatConfigured(cfg), Boolean(inheritedTeamComputer(target))), computer: async (botId) => (await ownCloudComputer(cfg, botId, managedBoatOwners()))?.boxId ?? null, reset: async (botId, boxId) => { if (boatLifecycleBusyBots.has(botId)) throw Object.assign(new Error("this bot's cloud computer is being changed — wait for it to finish"), { status: 409 }); return resetBotCloudComputer(cfg, botId, managedBoatOwners(), (instance) => { if (computerProviderConfigTransitions.has("box")) throw Object.assign(new Error(providerTransitionMessage("box")), { status: 409 }); workspaceMaintenance.assertAvailable(); return claimManagedBoatMutation(instance); }, boxId); } });
-const { quotaSwitch, harnessCardOutcome } = createQuotaSwitchHost({ signedOutNotice: (threadId, instanceId, row) => void signInResume.noticed({ instanceId, threadId, messageId: row.id, at: row.at }), store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal, checkedTaskModelSwitch, threadBusy, directRequestOwners, directDelivery, takeover: limitTakeover, ownCards: (requestId, behavior, threadId) => computerAsks?.asks.answer(requestId, behavior) || moveAsks?.answer(threadId, requestId, behavior) || false });
+const { quotaSwitch, harnessCardOutcome } = createQuotaSwitchHost({
+  canRecoverOn: recoveryTarget(store, registry, modelGivesWay),
+  retarget: (...args) => limitFailovers.retarget(...args),
+  startupBackups: bot => startupBackups(bot, cfg.automaticRecovery),
+  threadBusy: (botId, threadId) => threadBusy(botId, threadId) || hasQueuedSteeredMessages(botId, threadId),
+  signedOutNotice: (threadId, instanceId, row) => void signInResume.noticed({ instanceId, threadId, messageId: row.id, at: row.at }), store, coordinator, registry, turnStops, hostedModels, providerConfigs, policyModelRefusal, checkedTaskModelSwitch, directRequestOwners, directDelivery, takeover: limitTakeover, ownCards: (requestId, behavior, threadId) => computerAsks?.asks.answer(requestId, behavior) || moveAsks?.answer(threadId, requestId, behavior) || false });
 
 // Consent cards live only in memory: settle every card still open on disk, or it locks the composer forever.
 {

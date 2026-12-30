@@ -5,10 +5,12 @@ import { type ServerText } from "../shared/server-text.ts";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../shared/approval-mode.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
 import type { QuotaSwitchCardData } from "../shared/wire.ts";
-import { recoveryCapabilityError } from "./automatic-recovery.ts";
-import type { EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
+import { recoveryAttempts, recoveryCapabilityError, untriedBackups } from "./automatic-recovery.ts";
+import { recoveryPolicy, type RecoveryLimit } from "./limit-failover.ts";
+import type { InstanceConfig, EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import type { Coordinator } from "./coordinator.ts";
 import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from "./default-model-selection.ts";
+import { partialProviderFailure, type PartialProviderFailure } from "./drivers/partial-provider-failure.ts";
 import { classifyError } from "./drivers/retry.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { spokenLineFields } from "./live-call-record.ts";
@@ -28,6 +30,11 @@ export interface QuotaSwitchEngine {
 }
 
 export interface QuotaRequest {
+  dispatchedSelection?: ModelSelection;
+  failureRowId?: string;
+  recoveringRowId?: string;
+  attemptedRecoveryModels?: readonly ModelSelection[];
+  recoveryLimits?: RecoveryLimit[];
   generations: ReadonlySet<string>;
   messageId?: string;
   turnId: string | null;
@@ -35,7 +42,45 @@ export interface QuotaRequest {
   origin?: WorkOrigin;
 }
 
-export type SettledTurn = Parameters<TurnStops["failureCause"]>[0];
+export type SettledTurn = Parameters<TurnStops["failureCause"]>[0] & { [partialProviderFailure]?: PartialProviderFailure };
+
+export function incidentAfterRecovery(event: SettledTurn, switched: Promise<Message | null>, report: () => void) {
+  if (event[partialProviderFailure] === undefined) return report;
+  return async () => {
+    if (await switched === null) report();
+  };
+}
+
+
+/** Check again after probing a backup. Only the exact terminal error may follow the partial text. */
+export function canRecoverPartial(request: QuotaRequest, event: SettledTurn, path: readonly Message[]): boolean {
+  const failure = event[partialProviderFailure];
+  if (failure !== "timeout" && failure !== 429 && !(failure !== undefined && Number.isInteger(failure) && failure >= 500 && failure < 600)) return false;
+  if (event.ok || event.stopReason !== "error" || !event.turnId || event.turnId !== request.turnId ||
+    request.generations.size !== 1 || request.stopped || request.origin?.kind !== "user" || !request.messageId || !request.failureRowId) return false;
+  const start = path.findIndex(row => row.id === request.messageId);
+  const ask = path[start];
+  if (!ask || ask.role !== "user" || ask.kind !== "text" || !ask.text?.trim() || ask.peerAsk || ask.automation || ask.attachments?.length || ask.via) return false;
+  const tail = path.at(-1);
+  const digest = tail?.kind === "digest" && tail.role === "bot" && tail.turnId === event.turnId &&
+    tail.turnSucceeded === false && !tail.tool && !tail.card && !tail.attachments?.length &&
+    (!tail.requestMessageId || tail.requestMessageId === ask.id);
+  const end = digest ? -2 : -1;
+  const last = path.at(end);
+  if (!last || last.id !== request.failureRowId || last.requestMessageId !== ask.id || last.role !== "bot" ||
+    last.kind !== "activity" || last.tool?.ok !== false || last.tool.itemId || last.attachments?.length || last.card) return false;
+  const replies = path.slice(start + 1, end);
+  return replies.every(row => row.role === "bot" && row.kind === "text" && row.turnId === event.turnId &&
+    row.requestMessageId === ask.id && row.text?.trim() && !row.attachments?.length && !row.tool && !row.card && !row.automation);
+}
+
+export function recoveredFailure(request: QuotaRequest, reply: Message, path: readonly Message[]): Message | undefined {
+  if (request.stopped || !request.recoveringRowId || !request.messageId || !request.turnId ||
+    reply.turnId !== request.turnId || reply.requestMessageId !== request.messageId || !reply.text?.trim() ||
+    path.findLast(row => row.role === "user")?.id !== request.messageId) return;
+  return path.find(row => row.id === request.recoveringRowId && row.requestMessageId === request.messageId &&
+    row.kind === "activity" && row.tool?.terminal === true && row.tool.ok === false && !row.tool.itemId);
+}
 
 export interface QuotaSwitchDeps {
   store: Store;
@@ -43,6 +88,10 @@ export interface QuotaSwitchDeps {
   registry: { instances(): QuotaSwitchEngine[] };
   turnStops: Pick<TurnStops, "failureCause"> & Partial<Pick<TurnStops, "read">>;
   /** Which AIs carry on while one is limited or signed out, and the one notice for each stretch of either. */
+  canRecoverOn?: (botId: string, threadId: string, candidate: ModelSelection) => boolean;
+  retarget?: (botId: string, threadId: string, from: ModelSelection, to: ModelSelection, pinned: boolean) => void;
+  configs?: () => Record<string, InstanceConfig | undefined>;
+  startupBackups?: (bot: BotRecord) => ModelSelection[];
   takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved">;
   /** A custom endpoint brings its own credential, so its sign-in state does not count. */
   access?: (instanceId: string) => EngineAccess | undefined;
@@ -52,7 +101,7 @@ export interface QuotaSwitchDeps {
   busy: (botId: string, threadId: string) => boolean;
   request: (threadId: string) => QuotaRequest | undefined;
   /** A line spoken on a Live call is resent as spoken, so its words stay out of the log. */
-  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }) => Promise<{ dispatched: Promise<boolean> }>;
+  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, attemptedRecoveryModels?: readonly ModelSelection[], recoveryLimits?: RecoveryLimit[]) => Promise<{ dispatched: Promise<boolean> }>;
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
   /** The notice telling the person to sign `instanceId` in again, as this conversation shows it. */
@@ -166,11 +215,21 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   const stillAsked = (threadId: string, request: QuotaRequest): boolean => deps.request(threadId) === request && !request.stopped;
   const sameModel = (a: ModelSelection, b: ModelSelection): boolean => a.instanceId === b.instanceId && a.model === b.model;
 
+  const recovering = new WeakSet<QuotaRequest>();
+  const safeToReplay = (botId: string, request: QuotaRequest, event: SettledTurn) =>
+    enabled() && stillAsked(event.threadId, request) && !openCard(event.threadId) &&
+    !heldBy(botId, event.threadId, rootOf(event.threadId, request)) &&
+    canRecoverPartial(request, event, store.activePath(event.threadId));
+
+  const weigh = (bot: BotRecord, scope: TakeoverScope, transient: boolean) =>
+    deps.takeover?.weighBackups(bot.id, bot.modelSelection, scope, approvalModeFor(bot),
+      transient ? deps.startupBackups?.(bot) ?? [] : undefined);
+
   /** Moves the thread to `selection` and sends the person's message that hit the limit (or met a signed-out AI) again
    * there; the resend outcome once it switches, else why that AI cannot take it now. No await from the readiness check to the resend: the
    * gate, the switch and the resend see one state. */
-  const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean }, resetsAt?: number,
-    scope: TakeoverScope = "engine"): Promise<Omit<SkippedBackup, "selection"> | { resent: Message | null }> => {
+  const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean }, resetsAt: number | undefined,
+    scope: TakeoverScope, partial?: SettledTurn): Promise<Omit<SkippedBackup, "selection"> | { resent: Message | null }> => {
     const engines = deps.registry.instances();
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     const before = store.projectBotForTask(botId, threadId);
@@ -181,16 +240,24 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     if (typeof ready === "string") return { why: ready };
     const bot = store.projectBotForTask(botId, threadId);
     if (!bot || build.stale || !store.taskByThread(botId, threadId) || !stillAsked(threadId, request) || !sameModelSelection(bot.modelSelection, build.from)) return { why: "conversation-changed" };
-    const weighed = deps.takeover?.weighBackups(botId, before.modelSelection, scope, approvalModeFor(before));
+    const transient = !!partial && partial[partialProviderFailure] !== 429;
+    const policy = recoveryPolicy(request.recoveryLimits, current, transient ? undefined : scope, deps.configs?.() ?? {});
+    if (request.recoveryLimits?.length && !policy.allows(engine)) return { why: "limited" };
+    if (partial && !safeToReplay(botId, request, partial)) return { why: "conversation-changed" };
+    const weighed = weigh(bot, scope, transient);
     if (weighed && !weighed.backups.some((backup) => sameModel(backup, selection))) return { why: weighed.skipped.find((left) => sameModel(left.selection, selection))?.why ?? "not-configured" };
     const checked = deps.gate(bot, selection);
     if (!checked.ok) return { why: "switch-refused", detail: checked.error };
     try {
-      store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
+      const recovery = Boolean(partial || request.attemptedRecoveryModels?.length);
+      if (recovery && deps.canRecoverOn?.(botId, threadId, checked.selection) === false) return { why: "not-ready" };
+      const reset = deps.reset?.(bot.modelSelection, checked.selection);
+      const switched = store.switchTaskModel(botId, threadId, checked.selection, false, false, recovery ? { ...reset, rewound: true } : reset);
+      if (transient && switched) deps.retarget?.(botId, threadId, build.from, checked.selection, Boolean(switched.modelSelection));
     } catch (error) {
       return { why: "switch-refused", detail: error instanceof Error ? error.message : String(error) };
     }
-    deps.takeover?.moved(botId, threadId, before.modelSelection, checked.selection, resetsAt, scope);
+    if (!transient) deps.takeover?.moved(botId, threadId, before.modelSelection, checked.selection, resetsAt, scope);
     const name = engine.instanceId === current.instanceId ? `${nameOf(engine)} ${checked.selection.model}` : nameOf(engine);
     const why = scope === "signed-out" ? `while ${nameOf(current)} is signed out` : "after hitting the usage limit";
     const held = heldBy(botId, threadId, rootOf(threadId, request)) ?? (build.ran ? "ran" : null);
@@ -204,9 +271,14 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     } else if (!original) {
       notice(threadId, `switched to ${name}, but your message could not be found to send again. Send it again.`, false, false, { key: "chat.notice.backupMessageMissing", params: { name } });
     } else {
-      notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
+      if (transient) notice(threadId, `continuing on ${name} after the previous AI stopped responding`, true);
+      else notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
       try {
-        const receipt = await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId));
+        const replyTo = original.replyToId ? store.messagesFor(threadId).find(message => message.id === original.replyToId) : undefined;
+        const spoken = spokenLineFields(original.via, original.callId);
+        const receipt = partial || request.attemptedRecoveryModels?.length
+          ? await deps.resend(botId, threadId, original, replyTo, spoken, recoveryAttempts([...(request.attemptedRecoveryModels ?? [])], build.from, checked.selection), policy.limits)
+          : await deps.resend(botId, threadId, original, replyTo, spoken);
         return { resent: await receipt.dispatched ? original : null };
       } catch (error) {
         if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, false, false, { key: "chat.notice.backupCouldNotContinue", params: { name, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) } });
@@ -226,13 +298,23 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const request = deps.request(threadId);
       const flags = deps.turnStops.read?.(threadId, event.turnId)?.flags;
       const cause = deps.turnStops.failureCause(event);
-      const scope = turnLimitScope(event, flags, cause);
+      const partial = event[partialProviderFailure] !== undefined;
+      const transient = partial && event[partialProviderFailure] !== 429;
+      const scope = partial ? "engine" : turnLimitScope(event, flags, cause);
       if (!scope) return null;
       const thread = store.projectBotForTask(bot.id, threadId) ?? bot;
       const from = thread.modelSelection;
-      if (scope === "engine") limited.add(from.instanceId);
+      if (partial) {
+        if (!ownRequest(request, event.turnId, internal) || recovering.has(request) ||
+          (request.dispatchedSelection && !sameModel(request.dispatchedSelection, from))) return null;
+        recovering.add(request);
+      }
+      if (!transient && scope === "engine") limited.add(from.instanceId);
       // OMB_QUOTA_SWITCH=0: nothing carries on by itself; the person still hears once that the bot waits.
-      const { backups, skipped } = enabled() ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread)) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
+      const { backups: available, skipped } = enabled() ? weigh(thread, scope, transient) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
+      const backups = request?.attemptedRecoveryModels?.length
+        ? untriedBackups(available, from, [...request.attemptedRecoveryModels])
+        : available;
       const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt;
       // A sign-out is told once, first and without a backup's name: what the person must do is sign in again.
       const told = scope === "signed-out" ? deps.takeover?.tell(thread, from, { scope }) : undefined;
@@ -241,12 +323,12 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         deps.signedOutNotice?.(threadId, from.instanceId, row);
       }
       const tell = (backup?: ModelSelection) => {
-        if (scope !== "signed-out") deps.takeover?.tell(thread, from, { ...(resetsAt ? { resetsAt } : {}), scope, ...(backup ? { backup } : {}) });
+        if (!transient && scope !== "signed-out") deps.takeover?.tell(thread, from, { ...(resetsAt ? { resetsAt } : {}), scope, ...(backup ? { backup } : {}) });
       };
       const own = ownRequest(request, event.turnId, internal);
       const relayed = request?.messageId && store.messagesFor(threadId).find((message) => message.id === request.messageId)?.peerAsk;
       if (!own || !request || relayed || !enabled() || openCard(threadId)) {
-        deps.takeover?.passedOver(thread, from, scope, skipped);
+        if (!transient) deps.takeover?.passedOver(thread, from, scope, skipped);
         tell(backups[0]);
         return null;
       }
@@ -259,9 +341,10 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         // report held back while the conversation worked, which this turn did not run.
         const path = store.activePath(threadId);
         const asked = path.findIndex((message) => message.id === request.messageId);
-        build.ran = asked >= 0 && !nothingRan(path.slice(asked + 1).filter((message) => !message.automation), 0, event.turnId, cause);
+        if (partial && !safeToReplay(bot.id, request, event)) return null;
+        build.ran = !partial && asked >= 0 && !nothingRan(path.slice(asked + 1).filter((message) => !message.automation), 0, event.turnId, cause);
         for (const selection of backups) {
-          const why = await continueOn(bot.id, threadId, selection, request, build, resetsAt, scope);
+          const why = await continueOn(bot.id, threadId, selection, request, build, resetsAt, scope, partial ? event : undefined);
           if ("resent" in why) {
             tell(selection);
             return why.resent;
@@ -270,7 +353,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         }
       } finally {
         building.delete(build);
-        deps.takeover?.passedOver(thread, from, scope, skipped);
+        if (!transient) deps.takeover?.passedOver(thread, from, scope, skipped);
       }
       tell();
       return null;
