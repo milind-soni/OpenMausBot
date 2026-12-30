@@ -7,6 +7,12 @@ const line = { id: "person", sendId: "local", role: "user", kind: "text", text: 
 const history = [ask, answer, { ...answer, id: "summary", kind: "digest" as const }, line];
 const preference = "En los informes indica primero quién es responsable.";
 
+it("does not classify the first request as feedback on a setup greeting", () => {
+  const greeting = { ...answer, setupOffer: true as const };
+  expect(feedbackContext([greeting, line], line, "bot")).toBeUndefined();
+  expect(feedbackContext([greeting, ...history], line, "bot")?.answerId).toBe(answer.id);
+});
+
 it("takes earlier turns up to the addressed answer, excluding future replies and tool results", () => {
   expect(feedbackContext([...history, { ...answer, id: "later" }], line, "bot")).toEqual({
     earlier: [{ role: ask.role, text: ask.text }], answerId: answer.id, answer: answer.text, latest: line.text,
