@@ -166,7 +166,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const inboxPanel = useInboxPanel();
   const inboxShown = inboxPanel.open && (shell || inboxReady);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-  useAiSwitchKeeper({ bots, dispatch });
+  useAiSwitchKeeper({ bots, groups, sidePanel: forkPanel, dispatch });
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
