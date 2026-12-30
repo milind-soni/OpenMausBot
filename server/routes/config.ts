@@ -666,6 +666,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         return spec ? [{ session, spec }] : [];
       });
       let configWriteCommitted = false;
+      const composioSaved = patch.composio ? composio.connectionsSaving(cfg) : null;
       // Ready before the save: once it commits, nothing that fails later may lose what the old server may still hold.
       const vpsNotice = vpsLeftOn
         ? vpsAliasLeftBehindNotice(nextVpsAlias ? "Saved" : "Removed", vpsLeftOn, vpsEnvironmentFilter(), `label=${vps.VPS_MANAGED_LABEL}=1`)
@@ -752,7 +753,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       postiz?.configSaved(patch);
       if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();
       if (patch.features?.appWatch !== undefined) deps.appWatchSaved();
-      if (patch.composio) composio.connectionsChanged(cfg);
+      composioSaved?.();
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
       if (changingVpsAlias) {
