@@ -232,15 +232,19 @@ describe("a routine's script on the scheduler", () => {
 
   it("keeps a scheduled script's progress across restart without triggering failure spacing", async () => {
     const fixture = harness();
-    const routine = fixture.create("return state ? {result:'verified',done:true} : {state:7,result:'partial'};");
+    const routine = fixture.create("if (!state) return {state:7,result:'partial'}; if (runs > 1) return {result:'verified',done:true};");
     await first(fixture);
     fixture.manager.close(); fixture.restart();
     expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: 7, failures: 0, result: "partial" });
+    const silent = fixture.manager.runNow(routine.id)!;
+    await fixture.tick(); await fixture.drain();
+    expect(fixture.manager.runById(silent.id)?.scriptResult).toBeUndefined();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: "partial", runs: 2 });
     await every(fixture);
     expect(fixture.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { result: "verified" } });
   });
 
-  it.each(["verified", "timeout", "missing"])("keeps the script receipt separate from execution on %s", async (mode) => {
+  it.each(["verified", "timeout", "paused", "missing"])("keeps the script receipt separate from execution on %s", async (mode) => {
     const fixture = harness();
     const routine = fixture.create(`if (!state) return {state:42, result:'pending', resume:{types:['ready'], key:'42', at:now+10000}};
       if (event.data?.missing) return {done:true};
@@ -255,8 +259,11 @@ describe("a routine's script on the scheduler", () => {
     fixture.manager.close(); fixture.restart();
     await publish("wrong", "43");
     expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("pending");
-    if (mode === "timeout") {
+    if (mode === "timeout" || mode === "paused") {
+      if (mode === "paused") fixture.pause.text = "Paused";
       fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
+      await fixture.tick();
+      expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("unknown");
       expect(fixture.manager.routineById(routine.id)?.scriptRun?.runs).toBe(1);
       expect(fixture.closed()).toBe(1);
     } else {

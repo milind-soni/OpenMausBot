@@ -120,6 +120,13 @@ export function startEvent(run: RoutineRun, routine: Routine, save: () => void) 
   }
 }
 
+export function expireCheckpoint(routine: Routine): void {
+  const script = routine.scriptRun;
+  if (!script?.resume) return;
+  delete script.resume;
+  if (script.result === "pending") script.result = "unknown";
+}
+
 export function dueTimeouts(routines: Routine[], runs: RoutineRun[], now: number) {
   const ended: Routine[] = [];
   const due: RoutineRun[] = [];

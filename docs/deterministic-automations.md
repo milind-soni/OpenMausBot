@@ -137,8 +137,9 @@ Create a new trigger to change the destination. Routed definitions live in
 
 An export can finish running while some rows still need processing. Return
 `{ state: { cursor }, result: "partial" }` to keep the cursor and report that
-distinction. `scriptRun.result` records the latest result. Existing run rows
-also keep their own `scriptResult`. A completed run describes execution.
+distinction. `scriptRun.result` keeps the latest reported result across
+quiet checks and failures. Use a run row's `scriptResult` for that execution
+alone. A completed run describes execution.
 Only `verified` represents a business result the approved script checked.
 
 Use `needs_input` when a person must supply information, or `unknown` when
