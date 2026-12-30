@@ -19,8 +19,8 @@ selected agent, each with its title, folder and time. The header carries an agen
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all eleven
 built-in agents with the bot's own agent chosen first (and both OpenCode and
-OpenCode 2 selected together for an OpenCode bot); choosing others shows
-their sessions with a line that they will open as a new conversation on this bot. The dialog opens with the newest 250
+OpenCode 2 selected together for an OpenCode bot); choosing others combines
+their sessions in the same list. The dialog opens with the newest 250
 sessions; the search runs on the server over every session file — id, title,
 folder, model, last reply and the whole conversation text through a local FTS5
 index — not only the loaded page, and a matched row shows the passage it
@@ -125,8 +125,7 @@ a conversation already holds is not offered again.
   own mark.
   The bot's own agent is checked first; checking another combines their sessions
   under the same search and sort (grouping shared folders together and showing
-  each row's agent mark) and shows a line saying cross-agent sessions will open
-  as a new conversation on this bot. Clearing selection empties the list with a
+  each row's agent mark). Clearing selection empties the list with a
   quick **Select all** button. A bot whose engine has no registered provider
   shows no import entry.
 - A session's creation time is the first timestamp its transcript records,

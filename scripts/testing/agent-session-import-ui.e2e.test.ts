@@ -158,7 +158,6 @@ describe("importing a terminal agent session", () => {
       return items.length === 11 && checked.length === 2; })()`), { timeout: 5_000 }).toBe(true);
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("250 / 507 sessions");
     await expect.poll(snapshot, { timeout: 20_000 }).toContain("Codex terminal session");
-    await expect.poll(() => evaluate(`document.querySelector('[role="dialog"]')?.textContent.includes('This bot runs Claude Code') ?? false`), { timeout: 5_000 }).toBe(true);
     // One-click Clear empties selection while keeping the menu open.
     expect(await evaluate(`(() => {
       const clear = [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((node) => (node.textContent || '').trim() === 'Clear');

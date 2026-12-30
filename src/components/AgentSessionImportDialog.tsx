@@ -22,8 +22,6 @@ import {
   type AgentOption,
 } from "./agent-session-catalog";
 
-type NonNativeReason = "cross-agent" | "managed" | "custom-endpoint";
-
 interface AgentSession {
   agent: ImportAgent;
   id: string;
@@ -47,9 +45,6 @@ interface AgentSessionPage {
   more?: boolean;
   nextCursor?: string | null;
   total?: number;
-  native?: boolean;
-  nonNativeReason?: NonNativeReason;
-  agentMeta?: Record<string, { native: boolean; nonNativeReason?: NonNativeReason }>;
   agents?: ReadonlyArray<ImportAgent | AgentOption>;
 }
 
@@ -290,8 +285,6 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
     getDefaultSelectedAgents(nativeAgent).map((id) => ({ id, label: getAgentLabel(id) })),
   );
   const [sessions, setSessions] = useState<AgentSession[] | null>(null);
-  const [nativeResume, setNativeResume] = useState(true);
-  const [agentMeta, setAgentMeta] = useState<Record<string, { native: boolean; nonNativeReason?: NonNativeReason }>>({});
   const [more, setMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
@@ -472,7 +465,6 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
       setLoadingMore(false);
       setMoreError(null);
       setError(null);
-      setNativeResume(selectedAgents.every((id) => id === nativeAgent));
       setRefreshing(true);
     }
     if (!keepList) {
@@ -490,10 +482,6 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
           }
         }
         setSessions(listed);
-        setNativeResume(typeof body?.native === "boolean" ? body.native : selectedAgents.every((id) => id === nativeAgent));
-        if (body?.agentMeta && typeof body.agentMeta === "object") {
-          setAgentMeta((current) => ({ ...current, ...body.agentMeta }));
-        }
         if (Array.isArray(body?.agents) && body.agents.length > 0) {
           setAvailableAgents(normalizeAgentOptions(body.agents, nativeAgent));
         }
@@ -639,20 +627,6 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
   const noAgentsSelected = selectedAgents.length === 0;
   const filterModified = selectedAgents.length !== defaultAgents.length
     || defaultAgents.some((id, index) => selectedAgents[index] !== id);
-  const otherSelectedAgents = selectedAgents.filter((id) => !defaultAgents.includes(id));
-  const anyNativeDegraded = defaultAgents.some((id) => selectedAgents.includes(id) && agentMeta[id] && !agentMeta[id]!.native);
-  const nonNativeHint = noAgentsSelected
-    ? null
-    : anyNativeDegraded
-      ? t("agentSessions.newConversationHint")
-      : otherSelectedAgents.length > 0
-        ? t("agentSessions.crossAgentHint", {
-          native: agentLabel(nativeAgent),
-          selected: otherSelectedAgents.map(agentLabel).join(", "),
-        })
-        : !nativeResume
-          ? t("agentSessions.newConversationHint")
-          : null;
 
   return createPortal(<div data-thread-overlay className="animate-fade-in motion-reduce:animate-none fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
     onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
@@ -702,10 +676,6 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
           dir="auto" placeholder={t("agentSessions.search")} aria-label={t("agentSessions.search")} autoComplete="off" spellCheck={false}
           className="w-full rounded-lg border border-hairline/50 bg-inset py-2 ps-8 pe-3 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-focus focus:outline-none disabled:opacity-50" />
       </label>
-
-      {nonNativeHint && <p className="mt-2 text-[12px] leading-4 text-ink-tertiary">
-        {nonNativeHint}
-      </p>}
 
       <p role="status" className="mt-2 flex min-h-4 items-center gap-1.5 text-[12px] leading-4 text-ink-tertiary">
         {(sessions === null && !error) || showRefreshing ? <>
