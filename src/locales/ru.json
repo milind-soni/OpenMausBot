@@ -2482,6 +2482,8 @@
   "chat.liveness.outputHours": "последний вывод {count} ч назад",
   "chat.liveness.silentMinutes": "ничего нового уже {count} мин",
   "chat.liveness.silentHours": "ничего нового уже {count} ч",
+  "chat.liveness.runningMinutes": "всё ещё выполняется, {count} мин",
+  "chat.liveness.runningHours": "всё ещё выполняется, {count} ч",
   "chat.liveness.network": "ждёт сеть",
   "chat.liveness.busy": "занят, вывода пока нет",
   "chat.liveness.idle": "простаивает, вывода пока нет",

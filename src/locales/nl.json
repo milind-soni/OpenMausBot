@@ -3652,6 +3652,8 @@
   "chat.liveness.outputHours": "laatste uitvoer {count} u geleden",
   "chat.liveness.silentMinutes": "{count} min niets nieuws",
   "chat.liveness.silentHours": "{count} u niets nieuws",
+  "chat.liveness.runningMinutes": "nog bezig, {count} min",
+  "chat.liveness.runningHours": "nog bezig, {count} u",
   "chat.liveness.network": "wacht op het netwerk",
   "chat.liveness.busy": "bezig, nog geen uitvoer",
   "chat.liveness.idle": "inactief, nog geen uitvoer",

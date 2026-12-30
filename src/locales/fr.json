@@ -1149,6 +1149,8 @@
   "chat.liveness.outputHours": "dernière sortie il y a {count} h",
   "chat.liveness.silentMinutes": "rien de nouveau depuis {count} min",
   "chat.liveness.silentHours": "rien de nouveau depuis {count} h",
+  "chat.liveness.runningMinutes": "toujours en cours, {count} min",
+  "chat.liveness.runningHours": "toujours en cours, {count} h",
   "chat.liveness.network": "attend le réseau",
   "chat.liveness.busy": "occupé, pas encore de sortie",
   "chat.liveness.idle": "inactif, pas encore de sortie",

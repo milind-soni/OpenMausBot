@@ -3580,6 +3580,8 @@
   "chat.liveness.outputHours": "output terakhir {count} jam lalu",
   "chat.liveness.silentMinutes": "belum ada yang baru selama {count} menit",
   "chat.liveness.silentHours": "belum ada yang baru selama {count} jam",
+  "chat.liveness.runningMinutes": "masih berjalan, {count} menit",
+  "chat.liveness.runningHours": "masih berjalan, {count} jam",
   "chat.liveness.network": "menunggu jaringan",
   "chat.liveness.busy": "sibuk, belum ada output",
   "chat.liveness.idle": "siaga, belum ada output",

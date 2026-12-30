@@ -1153,6 +1153,8 @@
   "chat.liveness.outputHours": "आखिरी आउटपुट {count} घंटे पहले",
   "chat.liveness.silentMinutes": "{count} मिनट से कुछ नया नहीं",
   "chat.liveness.silentHours": "{count} घंटे से कुछ नया नहीं",
+  "chat.liveness.runningMinutes": "अभी भी चल रहा है, {count} मिनट",
+  "chat.liveness.runningHours": "अभी भी चल रहा है, {count} घंटे",
   "chat.liveness.network": "नेटवर्क का इंतज़ार कर रहा है",
   "chat.liveness.busy": "व्यस्त, अभी तक कोई आउटपुट नहीं",
   "chat.liveness.idle": "निष्क्रिय, अभी तक कोई आउटपुट नहीं",

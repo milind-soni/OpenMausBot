@@ -3649,6 +3649,8 @@
   "chat.liveness.outputHours": "آخر مخرجات قبل {count} س",
   "chat.liveness.silentMinutes": "لا جديد منذ {count} د",
   "chat.liveness.silentHours": "لا جديد منذ {count} س",
+  "chat.liveness.runningMinutes": "لا يزال قيد التنفيذ، {count} د",
+  "chat.liveness.runningHours": "لا يزال قيد التنفيذ، {count} س",
   "chat.liveness.network": "بانتظار الشبكة",
   "chat.liveness.busy": "مشغول، لا مخرجات بعد",
   "chat.liveness.idle": "خامل، لا مخرجات بعد",
