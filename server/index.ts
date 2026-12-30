@@ -330,7 +330,7 @@ import { createTtsRoutes } from "./routes/tts.ts";
 import { spokenTurn, turnStartLogLine } from "./turn-log.ts";
 import { TurnStops, logFailedTurn, outwardActions, stoppedTurnOutcome } from "./turn-outcome.ts";
 import { buildRecoveryText, buildTurnContext, replaysNatively } from "./turn-context.ts"; import { resumePlan } from "./resume-plan.ts"; import { retryPreservesLiveSession } from "./retry-live-session.ts";
-import { isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart, startFresh } from "./fresh-start.ts"; import { startsFreshEachRun } from "./routine-same-conversation.ts";
+import { isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart } from "./fresh-start.ts"; import { syncRoutineExecution } from "./routine-same-conversation.ts";
 import { conversationImage, extractContinuationImages, extractReplayImages, extractTurnImages, nativeClips, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
 import { generateThreadTitle } from "./thread-title-generate.ts"; import { createAutomaticThreadTitles, type ThreadTitleGate } from "./host/thread-titles.ts"; import { createHandedThreadTitle } from "./host/handed-thread-title.ts"; import { handedMainThread, postHandedLine, writeHandedLine, type HandedLineDeps } from "./host/handed-line.ts";
@@ -8390,19 +8390,7 @@ function routineSourceThread(run: RoutineRun): string | null {
 
 function syncRoutineRunToSource(run: RoutineRun): string | null {
   const source = routineSourceOwner(run);
-  // Mark only the fresh execution: on its first running update, before dispatch adds any transcript.
-  if (run.target === "bot" && run.threadId && run.threadId !== source?.threadId) {
-    const execution = store.taskByThread(run.botId, run.threadId);
-    const freshExecution = execution && run.status === "running" && (run.sameConversation ? execution.routineRunId !== run.id /* takes the conversation over */ : !execution.routineRunId && store.messagesFor(run.threadId).length === 0);
-    if (execution && freshExecution) {
-      // shortcut: a run that starts while the person's own turn is still going in this conversation joins it as before; start it fresh too once runs wait for that turn
-      if (startsFreshEachRun(run) && store.messagesFor(run.threadId).length > 0 && !threadBusy(run.botId, run.threadId)) startFresh(store, run.botId, run.threadId, "harness");
-      store.patchTask(run.botId, run.threadId, { routineRunId: run.id, unread: false });
-    } else if (source && execution?.routineRunId === run.id && execution.unread) {
-      store.patchTask(run.botId, run.threadId, { unread: false });
-    }
-  }
-
+  syncRoutineExecution(store, run, source?.threadId, threadBusy);
   if (!source) {
     const execution = run.threadId ? store.taskByThread(run.botId, run.threadId) : null;
     if (execution?.routineRunId === run.id && run.status !== "running") {
