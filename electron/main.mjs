@@ -1,5 +1,5 @@
 import { launchRecord } from "./launch-record-main.mjs"; import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, Tray, WebContentsView, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, utilityProcess, nativeTheme, webContents as electronWebContents } from "electron"; import { createBrowserPanes, fromAppWindow } from "./browser-pane-main.mjs";
-import { installPlacePage, isPlacePage, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindowPreferences, windowOf } from "./place-page.mjs"; import { watchRendererSmoke } from "./renderer-smoke.mjs";
+import { installPlacePage, isPlacePage, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindowPreferences, windowOf } from "./place-page.mjs"; import { watchRendererSmoke } from "./renderer-smoke.mjs"; import { recoverWindowPage } from "./page-recovery.mjs";
 import { createRequire } from "node:module";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -2021,7 +2021,7 @@ function createWindow({ deferNavigation = false } = {}) {
     showContextMenu(win, params);
   });
 
-  watchRendererSmoke(win, page, { app, serverPort: () => SERVER_PORT, cuaReady: () => cuaReady, displayMediaRequests: () => displayMediaRequestCount });
+  watchRendererSmoke(win, page, { app, serverPort: () => SERVER_PORT, cuaReady: () => cuaReady, displayMediaRequests: () => displayMediaRequestCount }); recoverWindowPage(win, page, { dialog, t: nativeT, quit: () => app.quit(), stopping: () => desktopShutdownStarted, record: recordDesktopEvent });
 
   const remote = activeRemote(environmentsState);
   if (!serverReady && (desktopRemoteAccess || (app.isPackaged && !remote))) serverUnavailableWindows.add(win);
