@@ -141,6 +141,31 @@ describe("a checkout here that My Cloud's data took the place of", () => {
       expect([w.env(), readFileSync(join(w.cloud("b1", "app-2"), ".env"), "utf8")]).toEqual(["KEY=1\n", "KEY=1\n"]);
     });
 
+    it("stay where they are when a folder on the way is a repository of its own there: its Git would show them", async () => {
+      const w = project();
+      for (const folder of ["web", "lib"]) { put(w.here, `${folder}/index.js`, "1\n"); put(w.here, `${folder}/.env`, "KEY=1\n"); }
+      commit(w.here);
+      run(join(w.theirs, "web"), "init", "-q");
+      repository(join(w.theirs, "lib"));
+      renameSync(join(w.theirs, "lib", ".git"), join(at.root, "lib-data"));
+      put(w.theirs, "lib/.git", `gitdir: ${join(at.root, "lib-data")}\n`);
+      put(w.here, ".env", "KEY=1\n");
+      await w.keep(["b1"]);
+      expect([w.env(), w.env("web/.env"), w.env("lib/.env")]).toEqual(["KEY=1\n", null, null]);
+      for (const folder of ["web", "lib"]) expect(run(join(w.theirs, folder), "status", "--porcelain"), folder).not.toContain(".env");
+    });
+
+    it("go there after a try that was cut short, each for itself, and the log names no file", async () => {
+      const w = project(), said: string[] = [];
+      put(join(w.here, "..", "..", "..", "..", "..", "compare"), "env", "half a copy");
+      for (const name of [".env.a", ".env.b", ".env.c"]) put(w.here, name, `${name}\n`);
+      const unreadable = process.platform !== "win32" && process.getuid?.() !== 0;
+      if (unreadable) chmodSync(join(w.here, ".env.b"), 0);
+      try { await keepCheckouts(w.dataDir, R1, ["b1"], (line) => said.push(line)); } finally { chmodSync(join(w.here, ".env.b"), 0o600); }
+      expect([w.env(".env.a"), w.env(".env.b"), w.env(".env.c")]).toEqual([".env.a\n", unreadable ? null : ".env.b\n", ".env.c\n"]);
+      expect(said).toEqual(unreadable ? ["[server] some of a project's environment files stay in the safety copy (EACCES)"] : []);
+    });
+
     it("stay where they are when Git would show or commit them there, for another project, and through a link", async () => {
       const shown = project();
       put(shown.here, ".env", "KEY=1\n");

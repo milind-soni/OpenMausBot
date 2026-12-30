@@ -74,7 +74,7 @@ export async function keepCheckouts(dataDir: string, id: string, bots: readonly 
           if (!(await folderAt(from))) continue;
           const scratch = join(safety, "compare");
           // Its environment files first, while it still lies there: they go into My Cloud's either way.
-          if (await folderAt(theirs)) await bringEnvironment(from, theirs, scratch).catch((error: unknown) => log(`[server] a project's environment files stay in the safety copy: ${error instanceof Error ? error.message : String(error)}`)).finally(() => rm(scratch, { recursive: true, force: true }));
+          if (await folderAt(theirs)) await bringEnvironment(from, theirs, scratch).catch((error: unknown) => log(`[server] some of a project's environment files stay in the safety copy (${(error as NodeJS.ErrnoException | null)?.code ?? "not read"})`)).finally(() => rm(scratch, { recursive: true, force: true }));
           const needed = !(await taken(theirs)) || await lacks(theirs, from, scratch).finally(() => rm(scratch, { recursive: true, force: true }));
           if (!needed) continue;
           as = name;
