@@ -31,8 +31,8 @@ export interface MoveAskCard {
   /** The place the card goes to: suggested to a phone, then the one the person confirmed. */
   place?: Pick<MovePlace, "key" | "kind" | "name">;
   /** What the app on the computer read of the bot's project, for a phone: whether a yes there takes it along, and the lines
-   * that say so. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
-  code?: { goes: boolean; lines: string[] } | null;
+   * that say so; `folder`: which folder that is, for the app to compare, never shown. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
+  code?: { goes: boolean; lines: string[]; folder?: string } | null;
   /** There was nowhere to go yet when it was asked: the card offers a My Cloud. */
   offer?: true;
   /** The bot itself goes nowhere (every place has its own MausBot, and a Chief stays with its team): the card only offers
