@@ -31,7 +31,7 @@ import { bootFailureMessage, bootTimeoutFor, listeningSignal, pollServerIdentity
 import { createServerSupervisor } from "./server-supervisor.mjs";
 import { serverChildLaunch } from "./server-child-launch.mjs"; import { postDesktopMutationToken } from "./desktop-mutation-token.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
-import { chatLinkFrom, chatLinkFromCommandLine, sendToHomePage } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { createWindowlessNotifications } from "./windowless-notifications.mjs"; import { BACKGROUND_HEADERS } from "./cloud-power.mjs"; import { createMacWidgets } from "./mac-widgets.mjs";
+import { chatLinkFrom, chatLinkFromCommandLine, sendToHomePage } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { createWindowlessNotifications } from "./windowless-notifications.mjs"; import { createMacWidgets } from "./mac-widgets.mjs";
 import { createOrganizationEntry, isOrganizationDeepLink, takeOrganizationDeepLink, organizationRestartIntent, withOrganizationRestartIntent, withoutOrganizationRestartIntent } from "./organization-entry.mjs";
 import { windowBackground, windowChromeOptions } from "./window-chrome.mjs";
 import { createAllWindowsClosedQuit } from "./window-all-closed.mjs";
@@ -2492,18 +2492,7 @@ const railActs = (event, id) => chromeRail.owns(event) || (senderIsLocal(event) 
   add: { choices: () => ({ cloud: cloudOffersAllowed(), link: !desktopRemoteAccess, address: !desktopRemoteAccess && !homeWindow.cloudOrigin(), account: !desktopRemoteAccess && Boolean(accounts.view().active) }),
     probe: serverConnect.probe, tailscalePeers: () => listTailscalePeers(), run: (choice, link, code) => (choice === "link" ? (link ? (code === null ? connectHostedWorkspace(link) : serverConnect.connect(link, code)) : addServerFromClipboard()) : choice === "address" ? openWorkspaceSettings() : homeWindow.cloudOrigin() ? undefined : openCloudAdd("app_menu")) } });
 const announceAddedCloud = createAddedCloudNotice({ t: nativeT, Notification, focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()), sheetOpen: rail.sheetOpen,
-  open: id => { if (!desktopTray?.show()) activateExistingWindow(appWindows()); void openOwnCloud(id); }, shown: () => cloudAccount?.addDone() }); const desktopNotifications = installDesktopNotifications({ ipcMain, Notification, nativeImage, fetch: (...args) => session.defaultSession.fetch(...args), window: () => mainWindow, mayNotify: (contents, url) => appPermissions?.check(contents, "notifications", url, { isMainFrame: true }) === true, reveal: revealForLink, openPlace: origin => (origin === homeWindow.cloudOrigin() ? showHome({ place: "cloud" }) : workspaceMenuAction(() => switchEnvironment(origin === rendererOrigin() ? LOCAL_ID : environmentsState.environments.find(entry => entry.origin === origin)?.id))), openExternal: url => shell.openExternal(url), stateFile: () => path.join(app.getPath("userData"), "desktop-notifications.json") });
-const windowlessNotifications = createWindowlessNotifications({
-  place: () => {
-    const entry = activeEnvironment(environmentsState);
-    // A Team Cloud takes an open stream for its person being there, and holds back what it sends to someone away.
-    if (desktopShutdownStarted || entry?.team || (mainWindow && !mainWindow.isDestroyed())) return null;
-    return homeWindow.placeOrigin() ?? entry?.origin ?? rendererOrigin();
-  },
-  connect: (origin, route, signal) => (origin === rendererOrigin() ? localServerRequest(route, { signal })
-    : session.defaultSession.fetch(`${origin}${route}`, { headers: BACKGROUND_HEADERS, credentials: "include", cache: "no-store", redirect: "error", signal })),
-  show: desktopNotifications.notified, sleeping: origin => { if (origin === myCloud()) cloudPower.hold(); },
-});
+  open: id => { if (!desktopTray?.show()) activateExistingWindow(appWindows()); void openOwnCloud(id); }, shown: () => cloudAccount?.addDone() }); const desktopNotifications = installDesktopNotifications({ ipcMain, Notification, nativeImage, fetch: (...args) => session.defaultSession.fetch(...args), window: () => mainWindow, mayNotify: (contents, url) => appPermissions?.check(contents, "notifications", url, { isMainFrame: true }) === true, reveal: revealForLink, openPlace: origin => (origin === homeWindow.cloudOrigin() ? showHome({ place: "cloud" }) : workspaceMenuAction(() => switchEnvironment(origin === rendererOrigin() ? LOCAL_ID : environmentsState.environments.find(entry => entry.origin === origin)?.id))), openExternal: url => shell.openExternal(url), stateFile: () => path.join(app.getPath("userData"), "desktop-notifications.json") }); const windowlessNotifications = createWindowlessNotifications({ window: () => mainWindow, stopping: () => desktopShutdownStarted, environment: () => activeEnvironment(environmentsState), homeOrigin: () => homeWindow.placeOrigin(), localOrigin: rendererOrigin, localRequest: localServerRequest, fetch: (...args) => session.defaultSession.fetch(...args), show: desktopNotifications.notified, sleeping: origin => { if (origin === myCloud()) cloudPower.hold(); } });
 // A place's colour (place-look.mjs): the Admin's for a Cloud, this app's for This computer and a server connected by
 // hand; changed on the place's own page or from the window's rail, whatever that server runs.
 installPlaceLook({ ipcMain, guard: workspaceOnly, place: () => savedPlace(environmentsState), session: () => ({ clouds: desktopRemoteAccess ? null : cloudAccount?.state().clouds ?? null, homeOrigin: myCloud() }),

@@ -1,3 +1,4 @@
+import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { readFrames } from "./talk-server.mjs";
 
 const EVENTS = "/api/events?screens=off&frames=thread&changes=any&runs=active&replay=merged";
@@ -10,19 +11,37 @@ export const STALE_MS = 40_000;
 /**
  * Hears a place's `notify` frames while the app runs with no window, when there is no page to hear them.
  * @param {{
- *   place(): string | null,
- *   connect(origin: string, route: string, signal: AbortSignal): Promise<Response>,
+ *   window(): { isDestroyed(): boolean } | null,
+ *   stopping(): boolean,
+ *   environment(): { origin?: string, team?: unknown } | null,
+ *   homeOrigin(): string | null,
+ *   localOrigin(): string,
+ *   localRequest(route: string, init: { signal: AbortSignal }): Promise<Response>,
+ *   fetch: typeof fetch,
  *   show(origin: string, notification: object): unknown,
  *   sleeping?(origin: string): void,
  *   now?: () => number,
  *   setTimer?: typeof setInterval,
- * }} deps `place`: the origin to hear, null while a window is open. `sleeping`: a Cloud said that it is going to sleep.
+ * }} deps `environment`: the saved place the app is on. `homeOrigin`: the Cloud the home window is for, if any.
+ * `sleeping`: a Cloud said that it is going to sleep.
  */
-export function createWindowlessNotifications({ place, connect, show, sleeping = () => {}, now = Date.now, setTimer = setInterval }) {
+export function createWindowlessNotifications({
+  window, stopping, environment, homeOrigin, localOrigin, localRequest, fetch, show, sleeping = () => {}, now = Date.now, setTimer = setInterval,
+}) {
   let stream = null;
   /** The last event heard, for the server to send what came after it. */
   let heard = null;
   let failures = 0, retryAt = 0;
+
+  /** The origin to hear, null while a window is open. */
+  const place = () => {
+    const shown = window(), saved = environment();
+    // A Team Cloud takes an open stream for its person being there, and holds back what it sends to someone away.
+    if (stopping() || saved?.team || (shown && !shown.isDestroyed())) return null;
+    return homeOrigin() ?? saved?.origin ?? localOrigin();
+  };
+  const connect = (origin, route, signal) => (origin === localOrigin() ? localRequest(route, { signal })
+    : fetch(`${origin}${route}`, { headers: BACKGROUND_HEADERS, credentials: "include", cache: "no-store", redirect: "error", signal }));
 
   async function follow(origin) {
     const mine = stream = { origin, stop: new AbortController(), at: now() };

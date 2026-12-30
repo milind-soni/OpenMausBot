@@ -21,17 +21,20 @@ async function world(t) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const at = { now: 0, window: false, place: HOME };
+  const at = { now: 0, window: false, stopping: false, saved: null, cloud: null }, remote = [];
+  const here = (route) => `http://127.0.0.1:${server.address().port}${route}`;
   const heard = createWindowlessNotifications({
-    place: () => (at.window ? null : at.place), now: () => at.now, setTimer: () => ({}),
-    connect: (_origin, route, signal) => fetch(`http://127.0.0.1:${server.address().port}${route}`, { signal }),
+    window: () => (at.window ? { isDestroyed: () => false } : null), stopping: () => at.stopping, environment: () => at.saved, homeOrigin: () => at.cloud, localOrigin: () => HOME,
+    localRequest: (route, init) => fetch(here(route), init),
+    fetch: (url, init) => { const { origin, pathname, search } = new URL(url); remote.push(origin); return fetch(here(pathname + search), init); },
+    now: () => at.now, setTimer: () => ({}),
     show: (origin, frame) => shown.push([origin, frame.threadId]), sleeping: (origin) => slept.push(origin),
   });
   const until = async (done) => { for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); assert.ok(done(), done.toString()); };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
   const send = (frame, id) => { for (const res of open) res.write(`${id ? `id: ${id}\n` : ""}data: ${JSON.stringify(frame)}\n\n`); };
   const look = (ms = 0) => { at.now += ms; heard.look(); };
-  return { at, asked, open, shown, slept, until, settle, send, look, heard, refuse: (status) => { answer = status; } };
+  return { at, asked, remote, open, shown, slept, until, settle, send, look, heard, refuse: (status) => { answer = status; } };
 }
 
 test("a window that closes hands its notifications to main, each shown once", async (t) => {
@@ -96,12 +99,13 @@ test("a place that refuses is asked less and less often, and a changed place is 
   w.look(60_000);
   await w.until(() => w.open.size === 1);
   const before = w.asked.length;
-  w.at.place = "https://cloud.test";
+  w.at.cloud = "https://cloud.test";
   w.look(LOOK_MS);
   await w.until(() => w.asked.length === before + 1 && w.open.size === 1);
   w.send({ kind: "notify", notification: notice("t2") }, "s:99");
   await w.until(() => w.shown.length === 1);
   assert.deepEqual(w.shown, [["https://cloud.test", "t2"]]);
+  assert.deepEqual(w.remote, ["https://cloud.test"], "only the Cloud is asked over the network");
 });
 
 test("a Cloud going to sleep is let go", async (t) => {
@@ -111,4 +115,19 @@ test("a Cloud going to sleep is let go", async (t) => {
   w.send({ kind: "power", state: "sleeping" });
   await w.until(() => w.open.size === 0);
   assert.deepEqual(w.slept, [HOME]);
+});
+
+test("a Team Cloud is not followed, nor any place once the app is quitting", async (t) => {
+  const w = await world(t);
+  w.at.saved = { origin: "https://team.test", team: { id: "acme" } };
+  w.heard.start();
+  w.at.saved = { origin: "https://server.test" };
+  w.at.stopping = true;
+  w.look(LOOK_MS);
+  await w.settle();
+  assert.deepEqual(w.asked, []);
+  w.at.stopping = false;
+  w.look(LOOK_MS);
+  await w.until(() => w.open.size === 1);
+  assert.deepEqual(w.remote, ["https://server.test"]);
 });
