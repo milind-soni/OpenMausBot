@@ -2953,6 +2953,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message": {
           rawDispatch({ type: "messageAdded", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message });
+          if (frame.message?.role === "user" && frame.message.sendId) {
+            const { newChat } = stateRef.current;
+            if (newChat?.pending?.failed && newChat.pending.message.sendId === frame.message.sendId) dispatch({ type: "retryNewChat", botId: newChat.botId });
+            confirmSend(frame.message.sendId);
+          }
           if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
             rawDispatch({
               type: "consumePendingQueued",

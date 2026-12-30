@@ -559,6 +559,18 @@ describe("a new conversation opens blank and is made by its first send", () => {
     confirmSend("send-Hi");
   });
 
+  it("opens the conversation another tab delivered the failed first message into", async () => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    send("Hi");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    createAnswer = null;
+    FixtureEventSource.current.send({ kind: "message", threadId: "made", message: { ...line("their-copy"), sendId: "send-Hi" } });
+    await vi.waitFor(() => expect(pepper().threadId).toBe("made"));
+    expect(state.newChat).toBeNull();
+    expect(new Set(creates.map((made) => made.sendId)).size).toBe(1);
+  });
+
   it("shows the first message at once, before its conversation is made", async () => {
     let answer!: () => void;
     createAnswer = new Promise((resolve) => { answer = () => resolve(json({ bot: { ...bot("made", ["a", "made"]), messages: [] } }, 201)); });

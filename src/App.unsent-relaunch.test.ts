@@ -15,6 +15,7 @@ class FixtureEventSource {
   onmessage: ((event: { data: string }) => void) | null = null;
   constructor() { FixtureEventSource.current = this; }
   close() {}
+  send(frame: object) { this.onmessage!({ data: JSON.stringify(frame) }); }
 }
 
 const bot = (id: string, name: string): Bot => ({
@@ -24,11 +25,11 @@ const bot = (id: string, name: string): Bot => ({
   messages: [{ id: `${id}-hello`, role: "bot", kind: "text", text: `${name} said hello`, at: 1 }], activeLeafId: `${id}-hello`,
 });
 const LOOPBACK = { kind: "loopback", environmentId: "this-computer" };
-const signedIn = (email: string) => ({ kind: "session", id: `session-${Math.random()}`, label: "", scopes: ["client"], expiresAt: Date.now() + 1e9, environmentId: "acme", email });
+const signedIn = (person: string) => ({ kind: "session", id: `session-${Math.random()}`, label: "", scopes: ["client"], expiresAt: Date.now() + 1e9, environmentId: "acme", person });
 
 let session: object;
 let stuck: boolean;
-let creates: object[];
+let creates: Array<{ sendId: string }>;
 let sends: Array<{ text: string; threadId: string; sendId: string }>;
 let page: { root: Root; host: HTMLElement } | null = null;
 
@@ -47,9 +48,10 @@ beforeEach(() => {
     if (path === "/api/bots/pepper/tasks") {
       const body = JSON.parse(String(init?.body));
       if (body.prepare) return Response.json({ prepared: null });
-      creates.push(body);
-      const task = { threadId: "made", title: "", createdAt: 2 };
-      return Response.json({ bot: { ...bot("pepper", "Pepper"), threadId: "made", tasks: [...bot("pepper", "Pepper").tasks!, task], messages: [], activeLeafId: null }, task }, { status: 201 });
+      // One conversation per key, as the server makes them.
+      if (!creates.some((made) => made.sendId === body.sendId)) creates.push(body);
+      const threadId = `made-${creates.findIndex((made) => made.sendId === body.sendId) + 1}`, task = { threadId, title: "", createdAt: 2 };
+      return Response.json({ bot: { ...bot("pepper", "Pepper"), threadId, tasks: [...bot("pepper", "Pepper").tasks!, task], messages: [], activeLeafId: null }, task }, { status: 201 });
     }
     if (path === "/api/bots/pepper/messages") {
       const body = JSON.parse(String(init?.body));
@@ -83,7 +85,7 @@ async function launch() {
   page = { root: createRoot(host), host };
   flushSync(() => page!.root.render(createElement(App)));
   await vi.waitFor(() => expect(FixtureEventSource.current.onmessage).toBeTruthy());
-  FixtureEventSource.current.onmessage!({ data: JSON.stringify({ kind: "hello", resumed: false, cursor: "run:0" }) });
+  FixtureEventSource.current.send({ kind: "hello", resumed: false, cursor: "run:0" });
   await vi.waitFor(() => expect(box()).toBeTruthy(), 10_000);
   await settle();
 }
@@ -107,6 +109,11 @@ async function sendInto(text: string) {
   box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await settle();
 }
+const retry = () => flushSync(() => [...page!.host.querySelectorAll<HTMLElement>("main button")].find((button) => button.textContent === "Retry")!.click());
+const arrives = async (sent: { text: string; threadId: string; sendId: string }) => {
+  flushSync(() => FixtureEventSource.current.send({ kind: "message", threadId: sent.threadId, message: { id: `m-${sent.sendId}`, role: "user", kind: "text", text: sent.text, at: 3, parentId: null, sendId: sent.sendId } }));
+  await settle();
+};
 
 it("opens again on the new chat whose first message never left, and Retry sends it once", async () => {
   await launch();
@@ -118,21 +125,21 @@ it("opens again on the new chat whose first message never left, and Retry sends 
   expect(notSent()).toEqual([expect.stringContaining("Compare flights to Porto")]);
   expect(page!.host.querySelector("main")!.textContent).not.toContain("Pepper said hello");
 
-  flushSync(() => [...page!.host.querySelectorAll<HTMLElement>("main button")].find((button) => button.textContent === "Retry")!.click());
+  retry();
   await vi.waitFor(() => expect(sends).toHaveLength(1));
-  expect(sends[0]).toMatchObject({ text: "Compare flights to Porto", threadId: "made" });
+  expect(sends[0]).toMatchObject({ text: "Compare flights to Porto", threadId: "made-1" });
   expect(creates).toHaveLength(1);
   expect(notSent()).toEqual([]);
 });
 
 it("offers it only to the person who sent it", async () => {
-  session = signedIn("rui@acme.test");
+  session = signedIn("rui");
   await launch();
   await open("pepper");
   await newThread();
   await sendInto("My salary question");
 
-  session = signedIn("marta@acme.test");
+  session = signedIn("marta");
   await launch();
   await open("sage");
   await open("pepper");
@@ -140,7 +147,70 @@ it("offers it only to the person who sent it", async () => {
   expect(notSent()).toEqual([]);
   expect(page!.host.textContent).not.toContain("My salary question");
 
-  session = signedIn("Rui@acme.test");
+  session = signedIn("rui");
   await launch();
   expect(notSent()).toEqual([expect.stringContaining("My salary question")]);
+});
+
+it("shows it again to a person who signed out and in, whose session names them but has no email", async () => {
+  session = signedIn("the owner");
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("Book the train");
+
+  session = signedIn("the owner");
+  await launch();
+  expect(notSent()).toEqual([expect.stringContaining("Book the train")]);
+
+  const { person: _, ...unnamed } = signedIn("the owner");
+  session = unnamed;
+  await launch();
+  await open("pepper");
+  expect(page!.host.textContent, "nobody the server names").not.toContain("Book the train");
+});
+
+it("sends a new chat's stuck messages into one conversation, one copy each, whichever tab sends them", async () => {
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("Compare flights to Porto");
+  await sendInto("And the trains");
+  const saved = localStorage.getItem("omb-unsent-sends")!;
+
+  await launch();
+  expect(notSent()).toHaveLength(2);
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  await settle();
+  expect(notSent(), "the other one waits in the conversation the first one made").toEqual([expect.stringContaining("And the trains")]);
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
+  await settle();
+  expect(notSent()).toEqual([]);
+  expect(sends.map((sent) => [sent.text, sent.threadId])).toEqual([["Compare flights to Porto", "made-1"], ["And the trains", "made-1"]]);
+
+  localStorage.setItem("omb-unsent-sends", saved);
+  await launch();
+  await newThread();
+  expect(notSent(), "a tab opened before the first one sent them").toHaveLength(2);
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(3));
+  expect(sends[2]).toEqual(sends[0]);
+  expect(creates).toHaveLength(1);
+});
+
+it("takes the row away when another tab delivers the message in a new conversation", async () => {
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("Compare flights to Porto");
+  await launch();
+  expect(notSent()).toHaveLength(1);
+  const [{ sendId }] = JSON.parse(localStorage.getItem("omb-unsent-sends")!);
+
+  await arrives({ sendId, text: "Compare flights to Porto", threadId: "made-elsewhere" });
+  expect(notSent()).toEqual([]);
+  await launch();
+  expect(notSent()).toEqual([]);
 });

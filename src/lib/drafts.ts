@@ -40,6 +40,7 @@ export interface FailedComposerSend {
   pointed?: Array<PointedItem | BrowserPick | ScreenPick | DemonstrationPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
+  newChat?: UnsentNewChat;
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -577,9 +578,10 @@ export function failedComposerSends(id: string): FailedComposerSend[] {
 }
 
 /** A send the server has not confirmed, kept where a reload or a relaunch finds it. */
-type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | null; newChat?: UnsentNewChat };
-/** The blank chat a send was made in: its folder, and the choices its conversation still needs. */
-export type UnsentNewChat = { projectId?: string; held: readonly object[] };
+type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | null };
+/** The blank chat a send was made in: its folder, the choices its conversation still needs, and the key that makes that
+ * conversation once, whichever page asks for it. */
+export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string };
 
 /** Who this page sends as; null until the server has said who is signed in. */
 let sender: string | null = null;
@@ -651,7 +653,7 @@ export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): 
     followUp: sent.followUp,
     pointed: sent.pointed,
     commentIds: sent.commentIds,
-    newChat: stored.find((send) => send.sendId === sent.sendId)?.newChat,
+    newChat: sent.newChat ?? stored.find((send) => send.sendId === sent.sendId)?.newChat,
   }]);
 }
 
@@ -663,7 +665,7 @@ export function noteUnsentNewChat(sendId: string, newChat: UnsentNewChat): void 
 /** The blank chat whose message still waits to be sent again beside this draft, or null when none does. */
 export function unsentNewChat(draftId: string): UnsentNewChat | null {
   const [waiting] = failedComposerSends(draftId);
-  return waiting ? storedUnsentSends().find((send) => send.sendId === waiting.sendId)?.newChat ?? { held: [] } : null;
+  return waiting ? waiting.newChat ?? { held: [] } : null;
 }
 
 /** The server has this send: nothing offers to send it again. */
@@ -678,21 +680,32 @@ export function rememberFailedComposerSend(
   id: string,
   input: FailedComposerSendInput,
 ): FailedComposerSend {
-  const failed = { ...input, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
+  const newChat = input.newChat ?? storedUnsentSends().find((send) => send.sendId === input.sendId)?.newChat;
+  const failed = { ...input, newChat, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
   failedSends.set(id, [...failedComposerSends(id), failed]);
-  holdUnsentSend(id, input);
+  holdUnsentSend(id, failed);
   publishFailedSends(id);
   return failed;
 }
 
 const newChatLandings = new Map<string, string>();
 
-/** The blank chat's first send is retried in the conversation it created. A failure after that lands in that conversation's draft. */
+/** The blank chat's first send is retried in the conversation it created, and so is every other one still waiting in that
+ * blank chat. A failure after that lands in that conversation's draft. */
 export function noteNewChatLanding(sendId: string | undefined, threadId: string): void {
   if (!sendId) return;
   newChatLandings.set(sendId, threadId);
-  const held = storedUnsentSends().find((send) => send.sendId === sendId);
-  if (held) holdUnsentSend(landedDraftId(held, threadId), { ...held, threadId, replyToId: undefined });
+  const stored = storedUnsentSends(), first = stored.find((send) => send.sendId === sendId);
+  if (!first) return;
+  const { draftId: blank, newChat } = first, draftId = landedDraftId(first, threadId);
+  const lands = (send: FailedComposerSendInput) => send.sendId === sendId || Boolean(newChat?.key && send.newChat?.key === newChat.key);
+  storeUnsentSends(stored.map((send) => lands(send) ? { ...send, draftId, threadId, replyToId: undefined } : send));
+  if (draftId === blank) return;
+  const waiting = failedComposerSends(blank);
+  failedSends.set(blank, waiting.filter((send) => !lands(send)));
+  failedSends.set(draftId, [...failedComposerSends(draftId), ...waiting.filter(lands).map((send) => ({ ...send, threadId, replyToId: undefined }))]);
+  publishFailedSends(blank);
+  publishFailedSends(draftId);
 }
 
 const landedDraftId = (sent: { draftId: string; threadId: string }, threadId: string): string =>

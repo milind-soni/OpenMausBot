@@ -12,7 +12,8 @@ export function followUnsentSender(): () => void {
     const session = await readSharedSessionState();
     if (session.kind === "unreachable") throw new Error(session.error);
     if (!wanted || session.kind === "unauthenticated") return;
-    show(session.environmentId, session.kind === "session" ? (session.email ?? session.owner)?.trim().toLowerCase() ?? session.id : undefined);
+    if (session.kind === "loopback") show(session.environmentId);
+    else if (session.person) show(session.environmentId, session.person);
   });
   return () => { wanted = false; };
 }
