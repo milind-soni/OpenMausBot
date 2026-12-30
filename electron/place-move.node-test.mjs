@@ -116,6 +116,7 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     from: () => laptop,
     to: (key) => (key === KEY && w.known ? mini : null),
     forgotten: () => w.forgotten,
+    before: async (...asked) => w.before?.(...asked),
     journal: { read: () => structuredClone(journal), write: (value) => { w.beforeWrite?.(value); journal = structuredClone(value); } },
     sendState: (file) => { w.sendFile = file; return { read: () => null, write: () => {} }; },
     now: () => clock, lookMs: 5, ...(limits ? { limits } : {}),
@@ -424,6 +425,22 @@ test("a bot live there with this id is the person's own and is never taken over"
   assert.equal(w.view().code, "alreadyThere");
   assert.deepEqual(w.writesThere(), []);
   assert.equal(w.here.movedTo, null);
+});
+
+test("what a stopped move left there comes first: no answer is tried again and copies nothing, and one that isn't its to write over ends it with the way out", async () => {
+  const w = world(), asked = [];
+  w.before = async (key, botId) => { asked.push([key, botId]); throw Object.assign(new Error("Mac mini can't be reached."), { code: "unreachable", place: "Mac mini" }); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual(asked, [[KEY, ROVER.id]]);
+  assert.deepEqual([w.view().state, w.view().error], ["failed", "Mac mini can't be reached. The move goes on when it's back."]);
+  assert.deepEqual([w.writesThere(), w.sends, w.here.movedTo], [[], [], null]);
+  w.before = async () => "taken";
+  await w.moves.retry();
+  assert.deepEqual([w.view().state, w.view().error], ["refused", "Mac mini already has its own copy of Rover, so nothing was moved. Remove the copy on Mac mini, then try again."]);
+  assert.deepEqual([w.writesThere(), w.sends, w.here.movedTo], [[], [], null]);
+  w.before = null;
+  await w.moves.retry();
+  assert.equal(w.view().state, "done");
 });
 
 test("only the bot is written there: every other write is refused before it is sent", async () => {

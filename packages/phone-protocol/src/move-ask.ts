@@ -30,13 +30,15 @@ export interface MoveAskCard {
   note: string;
   /** The place the card goes to: suggested to a phone, then the one the person confirmed. */
   place?: Pick<MovePlace, "key" | "kind" | "name">;
-  /** What the app on the computer read of the bot's project, for a phone: whether a yes there takes it along, the lines that
-   * say so, and the folder. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
-  code?: { goes: boolean; lines: string[]; folder?: string } | null;
+  /** What the app on the computer read of the bot's project, for a phone: whether a yes there takes it along, and the lines
+   * that say so. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
+  code?: { goes: boolean; lines: string[] } | null;
   /** There was nowhere to go yet when it was asked: the card offers a My Cloud. */
   offer?: true;
   /** Why the last try didn't start, in the app's words. */
   error?: string;
+  /** The request ids it had before it asked again: a yes to one of those is a yes to what it said then. */
+  was?: string[];
   /** The computer whose app runs the move the person confirmed, by its server's id: a place's `key` is that computer's
    * own word for it, so `computer` is that one, and no other computer's app goes on with this card. */
   by?: string;

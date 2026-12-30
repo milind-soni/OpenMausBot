@@ -182,16 +182,20 @@ test("to My Cloud: one line for all the code that goes, one for each that stays,
   const described = { capabilities: { botCode: 1 } }, name = "My Cloud";
   const bots = ["a", "b", "c", "d"].map((id) => ({ id, folder: id === "d" ? null : `~/${id}` }));
   assert.deepEqual(await codeForCloud({ bots, source, described, name }), { goes: { a: "~/a", c: "~/c" }, lines: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "~/b stays where it is: a merge or rebase in it isn't finished."] });
+    "~/b stays where it is: a merge or rebase in it isn't finished."], said: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
   assert.deepEqual(asked, ["a", "b", "c"]);
   assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name }), { goes: { a: "~/a" }, lines: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "Older commits in ~/a contain .env, and those go along."] });
-  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."] });
+    "Older commits in ~/a contain .env, and those go along."], said: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.", "Older commits in ~/a contain .env, and those go along."] });
+  const inWords = await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name, t: (key) => key });
+  assert.deepEqual([inWords.lines, inWords.said.length], [["native.moveCode.goes", "native.moveCode.history"], 2], "what a yes keeps is in one language, line for line");
+  assert.match(inWords.said[1], /contain \.env/u);
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."], said: [] });
   const seen = [], ahead = { tip: "abc", roots: ["r"] };
   const looks = { call: async (_, route, body) => { seen.push(body.there); return reply(200, body.there.tip ? { goes: false, why: "ahead", params: { branch: "main" } } : { goes: true, unchecked: true }); } };
   assert.deepEqual(await codeForCloud({ bots: [bots[0], bots[2]], source: looks, described, name, there: (id) => (id === "a" ? ahead : null) }), { goes: { c: "~/c" }, lines: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "Older commits in ~/c go along too. There wasn't time to check them for .env files.", "~/a stays where it is: My Cloud has commits on main that it doesn't."] });
+    "Older commits in ~/c go along too. There wasn't time to check them for .env files.", "~/a stays where it is: My Cloud has commits on main that it doesn't."],
+    said: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.", "Older commits in ~/c go along too. There wasn't time to check them for .env files."] });
   assert.deepEqual([seen[0], seen[1].tip, seen[1].roots], [ahead, null, []], "what My Cloud said of itself when that code last could not go there");
-  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."] });
-  assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [] });
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."], said: [] });
+  assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [], said: [] });
 });

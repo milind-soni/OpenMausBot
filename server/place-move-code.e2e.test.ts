@@ -173,7 +173,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   const was = status(src), before = digest(src);
   let moved: Awaited<ReturnType<typeof moveTo>>;
   expect(twice(await watching(bot.id, async () => { moved = await moveTo(bot, garageKey); }))).toEqual([]);
-  expect(moved!.code).toEqual({ goes: true, lines: [GOES(named(src))] });
+  expect(moved!.code).toMatchObject({ goes: true, lines: [GOES(named(src))] });
   expect(digest(src), "the folder here is as it was, to the byte").toBe(before);
   const there = join(projectsOn(garage.dataDir, bot), "rover");
   expect((await botOn(garage.as, bot.id))?.cwd).toBe(there);
@@ -190,7 +190,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   put(there, "a.txt", "edited in the garage\n");
   const garageWas = status(there), left = digest(there);
   const onward = await moveTo(bot, studioKey);
-  expect(onward.code).toEqual({ goes: true, lines: [GOES("rover")] });
+  expect(onward.code).toMatchObject({ goes: true, lines: [GOES("rover")] });
   const next = join(projectsOn(studio.dataDir, bot), "rover");
   expect(status(next)).toEqual(garageWas);
   expect(digest(there), "what it leaves stays as it was").toBe(left);
@@ -476,7 +476,7 @@ it("code that fails each time it is carried stops the move, which then says the 
 it("a file of settings in older commits goes with them, and the step says so", async () => {
   const { bot, src } = await working("Archive");
   put(src, "config/prod.env.bak", "KEY=1"); run(src, "add", "config"); run(src, "commit", "-qm", "by mistake"); run(src, "rm", "-q", "config/prod.env.bak"); run(src, "commit", "-qm", "taken out");
-  expect((await main.page("place-move:facts", bot.id, garageKey)).code).toEqual({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
+  expect((await main.page("place-move:facts", bot.id, garageKey)).code).toMatchObject({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
 }, hostTimeout(60_000));
 
 it("a step that could not be read says nothing of the code, and takes back what an earlier one said", async () => {

@@ -315,7 +315,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
-    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId), settle: () => botMove.settle() },
+    toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId),
+      // What a stopped move left there of the bot, once it was seen to: "silent", My Cloud didn't say that it is this
+      // computer's line; "refused", it said that it isn't; null, nothing is left to see to.
+      settle: async (botId) => { await botMove.settle(); const mark = send.halfway()[botId]; return !mark || mark.line ? null : mark.refused ? "refused" : "silent"; } },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => tellPage(),
@@ -340,11 +343,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
         ...(more?.cloud && (more.cloud !== "setup" || await sendDeps.sellsCloud?.() !== false) ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
     },
     begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code.folder } : {}) : placeMove.begin(botId, key, code)),
-    agreed: (botId, key) => placeMove.agreed(botId, key) ?? (key === "cloud" && agreedCode.has(botId) ? { folder: agreedCode.get(botId) } : null),
     async code(botId, key, words) {
       if (!await fromHere(botId, key)) return placeMove.code(botId, key, words);
-      const { goes, lines } = await codeOf([botId], words);
-      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, ...(goes[botId] ? { folder: goes[botId] } : {}) } : null;
+      const { goes, lines, said } = await codeOf([botId], words);
+      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, said, ...(goes[botId] ? { folder: goes[botId] } : {}) } : null;
     },
     moving(botId) {
       const view = cardMove(botId);
@@ -530,7 +532,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     try {
       const code = await codeOf(asked);
       goes = code.goes;
-      return { goes: Object.keys(goes).length, lines: code.lines };
+      return { goes: Object.keys(goes).length, lines: code.lines, ...(code.said.length ? { said: code.said } : {}) };
     } catch (error) {
       log(`bot move: code not read (${error?.message ?? error})`);
       return null;

@@ -160,7 +160,11 @@ it("My Cloud can't take it, so on the same card it goes to the computer at home 
   await expect.poll(async () => (await ask(fx.local, bot))?.error, { timeout: 60_000, interval: 100 }).toBe("These bots have nothing to move yet.");
   expect([(await ask(fx.local, bot))?.state, await where(bot.id)]).toEqual(["asking", "laptop"]);
   fx.interceptLocal = null;
-  expect(await yes(card, bot, homeKey)).toEqual({ accepted: true });
+  // It asks again as a new request on the same card: a yes to the first one starts nothing.
+  await expect(yes(card, bot, homeKey)).rejects.toThrow("This card is no longer here.");
+  expect(await fx.local("POST", `/api/threads/${bot.threadId}/respond`, { requestId: card.card!.requestId, behavior: "allow" })).toMatchObject({ status: 403, body: { error: "This card is no longer open." } });
+  expect((await ask(fx.local, bot))?.state).toBe("asking");
+  expect(await yes((await cards(fx.local, bot)).at(-1)!, bot, homeKey)).toEqual({ accepted: true });
   await over(bot, fx.local, home.own!, 1);
   expect(await where(bot.id)).toBe("home");
   // Try again and the next look start nothing of what was refused.

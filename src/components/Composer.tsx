@@ -739,7 +739,7 @@ export function Composer({
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={moveHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
-            {approval.message.card?.moveAsk ? <MoveAskPanel key={approval.requestId} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
+            {approval.message.card?.moveAsk ? <MoveAskPanel key={`${approval.requestId} ${approval.message.card.moveAsk.error ?? ""}`} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
               botName={approvalBot?.name} asker={shell && !group && !asker ? undefined : approvalBot}
