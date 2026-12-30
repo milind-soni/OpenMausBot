@@ -15,7 +15,7 @@ export function relayedPersonKey(person: { email?: string; name?: string }): str
   return person.email ? personKey({ id: "", email: person.email }) : hashed(`name:${(person.name ?? "").trim()}`);
 }
 
-type DeviceSession = Pick<SessionRecord, "id" | "email" | "scopes" | "owner" | "teamRole" | "token">;
+export type DeviceSession = Pick<SessionRecord, "id" | "email" | "scopes" | "owner" | "teamRole" | "token">;
 
 /** A server of one person's own (own-home.ts oneOwner), with that person's address when its sign-in list names one admin.
  * Null on any other server. */

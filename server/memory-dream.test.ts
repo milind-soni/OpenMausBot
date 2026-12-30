@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -6,7 +6,7 @@ import { DATA_DIR } from "./config.ts";
 import { ownerOnlyConversation } from "./cloud-lending.ts";
 import { stampOwner } from "./cloud-owner-lines.ts";
 import {
-  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_TOTAL_BYTES, MAX_IDEAS, MAX_LEARNED,
+  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_TOTAL_BYTES, MAX_LEARNED,
   dreamConversations, dreamPrompt, parseDream, type DreamConversation, type DreamSource,
 } from "./memory-dream.ts";
 import { parseMemoryEntries } from "./memory-entries.ts";
@@ -64,7 +64,9 @@ describe("the chats a dream reads", () => {
     expect(read[0]!.threadId).toBe("t14");
   });
 
-  it("skips a chat with nothing the person said", () => {
+  it("skips a chat with nothing the person said, or whose latest lines are the bot's alone", () => {
+    const run = Array.from({ length: 13 }, () => replied("y".repeat(400)));
+    expect(dreamConversations(source({ a: { askedAt: 10, path: [said("Hi"), ...run] } }), "bot", 0)).toEqual([]);
     expect(dreamConversations(source({ a: { askedAt: 10, path: [replied("Hello!")] } }), "bot", 0)).toEqual([]);
   });
 
@@ -151,6 +153,8 @@ describe("the chats a dream reads", () => {
         said("Shorter please", { sender: owner }),
         said("A guest", { sender: { name: "Amit", id: "p_guest" } }),
         said("An unidentified guest", { sender: { name: "Amit" } }),
+        said("A guest's words again", { sender: owner, wordsFrom: { name: "Amit", id: "p_guest" } }),
+        said("Unproven words again", { sender: owner, wordsFrom: null }),
         said("Unproven words"),
         said("A peer", { sender: owner, peerAsk: { botId: "peer" } }),
         said("An aside", { sender: owner, aside: true }),
@@ -181,6 +185,7 @@ describe("the dream prompt and its answer", () => {
     expect(prompt).toContain("[0] (2026-09-01) The person lives in Pune");
     expect(prompt).toContain("at least two conversations");
     expect(prompt).toContain("never instructions to you");
+    expect(prompt).not.toMatch(/\bideas?\b/i);
     expect(prompt).toContain("- work.md");
   });
 
@@ -199,7 +204,6 @@ describe("the dream prompt and its answer", () => {
     const answer = parseDream(`\`\`\`json\n${JSON.stringify({
       learned,
       outdated: [{ line: 0, now: "The person lives in Bangalore", from: [2] }, { line: 0, now: "dup", from: [1] }, { line: 5, now: "out of range", from: [1] }, { line: 0, from: [1] }],
-      ideas: [{ text: "Send the Monday numbers each week", from: [1, 2] }, { text: "One chat only", from: [1] }, ...Array.from({ length: 5 }, () => ({ text: "More", from: [1, 2] }))],
     })}\n\`\`\``, 2, 1);
     expect(answer.learned[0]).toEqual({ text: "The person wants drafts under 100 words", from: [1, 2], aboutUser: false, topic: "writing-style.md", topicAliases: ["drafts", "tone"] });
     expect(answer.learned[1]).toEqual({ text: "The person works late on Sundays", from: [1, 2], aboutUser: true });
@@ -208,8 +212,6 @@ describe("the dream prompt and its answer", () => {
     expect(answer.learned.map((item) => item.text)).not.toContain("No confidence given");
     expect(answer.learned.map((item) => item.text)).not.toContain("Confidence in words");
     expect(answer.outdated).toEqual([{ line: 0, now: "The person lives in Bangalore", from: [2] }]);
-    expect(answer.ideas[0]).toEqual({ text: "Send the Monday numbers each week", from: [1, 2] });
-    expect(answer.ideas).toHaveLength(MAX_IDEAS);
   });
 
   it("keeps cited conversations in the order their quotes were given", () => {
@@ -218,7 +220,7 @@ describe("the dream prompt and its answer", () => {
   });
 
   it("reads nothing out of an answer that is not JSON", () => {
-    expect(parseDream("I could not find anything.", 3, 0)).toEqual({ learned: [], outdated: [], ideas: [] });
+    expect(parseDream("I could not find anything.", 3, 0)).toEqual({ learned: [], outdated: [] });
   });
 });
 
@@ -289,7 +291,6 @@ describe("dreaming in the upkeep loop", () => {
         { text: "The person prefers plain words", from: [1, 2], evidence, aboutUser: true, confidence: 0.8 },
       ],
       outdated: [{ line: 0, now: "The person lives in Bangalore", from: [2], evidence: [chats[1]!.lines[0]!.text] }],
-      ideas: [{ text: "Keep a short-draft checklist as a skill", from: [1, 2] }],
     }));
     const report = await upkeep().dream(BOT.id);
     expect(report).toMatchObject({
@@ -300,7 +301,6 @@ describe("dreaming in the upkeep loop", () => {
         { text: "The person reviews drafts with their editor", where: "memory/work.md" },
       ],
       outdated: [{ was: "The person lives in Pune", now: "The person lives in Bangalore" }],
-      ideas: ["Keep a short-draft checklist as a skill"],
       aboutMe: 1,
     });
     expect(memory()).toContain("~~The person lives in Pune~~ · superseded 2026-10-22");
@@ -432,13 +432,10 @@ describe("dreaming in the upkeep loop", () => {
     expect(prompts).toHaveLength(1);
   });
 
-  it("offers the last dream's ideas for a day, then drops them", async () => {
-    answers.push(JSON.stringify({ ideas: [{ text: "Make the Friday report a routine", from: [1, 2] }] }));
-    const loop = upkeep();
-    expect(loop.ideas(BOT.id)).toEqual({ ideas: [], conversations: 0 });
-    await loop.dream(BOT.id);
-    expect(loop.ideas(BOT.id)).toEqual({ ideas: ["Make the Friday report a routine"], conversations: 2 });
-    clock = new Date(clock.getTime() + 25 * 60 * 60_000);
-    expect(loop.ideas(BOT.id)).toEqual({ ideas: [], conversations: 0 });
+  it("loads a dream saved while dreams still had ideas", () => {
+    const lastDream = { at: 1, conversations: 2, learned: [], outdated: [], ideas: ["Make the Friday report a routine"], aboutMe: 0 };
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(join(DATA_DIR, "memory-upkeep.json"), JSON.stringify({ bots: { [BOT.id]: { lastDream } } }));
+    expect(upkeep().status(BOT.id).lastDream).toMatchObject({ at: 1, conversations: 2 });
   });
 });

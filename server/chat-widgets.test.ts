@@ -246,6 +246,30 @@ describe("update_widget", () => {
     expect(fake.rows(THREAD)[0]).toMatchObject({ serverCard: true, widget: { rev: 1 } });
   });
 
+  it("keeps the catalog key of the words on confirm and cancel, and drops one that is malformed", () => {
+    const fake = fakeStore();
+    const spec = (label: string, i18n: unknown) => ({ label, action: { type: "answer" }, i18n });
+    const words = { label: { key: "suggestion.card.continue" } };
+    const made = show(fake, { type: "Card", children: [{ type: "Text", value: "Mine" }], confirm: spec("Continue", { ...words, other: 1 }), cancel: spec("No", { label: { key: "settings.title" } }) });
+    expect(made).toEqual({ ok: true, messageId: "m1" });
+    const { confirm, cancel } = payloadOf(fake, "m1").root;
+    expect(confirm).toEqual({ label: "Continue", action: { type: "answer" }, i18n: words });
+    expect(cancel).toEqual({ label: "No", action: { type: "answer" } });
+  });
+
+  it("marks a suggestion only when the server built it, and keeps the mark through an edit", () => {
+    const fake = fakeStore();
+    const input = { tool: "show_widget", widget: { type: "Card", botSuggestion: true, children: [{ type: "Text", value: "Mine" }] }, botSuggestion: true, serverCard: true };
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input });
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input, botSuggestion: true });
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input, serverCard: true });
+    for (const row of fake.rows(THREAD)) expect(JSON.stringify(row)).not.toContain("botSuggestion");
+    const built = createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input, serverCard: true, botSuggestion: true });
+    if (!built.ok) throw new Error(built.error);
+    expect(createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input: { ...input, tool: "update_widget", widget_id: built.messageId }, serverCard: true })).toMatchObject({ ok: true });
+    expect(fake.rows(THREAD).at(-1)).toMatchObject({ serverCard: true, botSuggestion: true, widget: { rev: 1 } });
+  });
+
   it("replaces a live widget's tree and text in place", () => {
     const fake = fakeStore();
     const row = shown(fake, "buildStatus");
