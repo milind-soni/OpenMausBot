@@ -420,6 +420,24 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(next.tree).not.toContain("753951");
   });
 
+  it("reads native choices in bulk and verifies a custom option on the same page", async () => {
+    const choices = Array.from({ length: 350 }, (_, i) => `<option>Item ${i}</option>`).join("");
+    await page.navigate(fx.page("/choices", `<!doctype html><title>Ready</title>
+      <select multiple>${choices}</select>
+      <div role="listbox"><div role="group" aria-label="Birch" id="account">
+        <div role="option" aria-selected="false" onpointerdown="document.title='Pressed'">Details</div>
+      </div></div>`));
+    const start = run.trace.length;
+    const { tree } = await page.snapshot();
+    expect(tree).toContain("Item 349");
+    expect(run.trace.slice(start).filter(item => item.method === "DOM.resolveNode").length).toBeLessThan(10);
+    const ref = /option "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree.slice(-240)).toBeTruthy();
+    await page.evaluate('document.getElementById("account").setAttribute("aria-label","Maple")');
+    await expect(page.click({ ref: ref! })).rejects.toMatchObject({ code: "stale-ref" });
+    expect(await page.evaluate("document.title")).toBe("Ready");
+  });
+
   it("keeps visible custom controls after hidden items and masks sensitive values", async () => {
     const hidden = '<p tabindex="0">Draft</p>'.repeat(680);
     const notes = "<p>Invoice details</p>".repeat(340);

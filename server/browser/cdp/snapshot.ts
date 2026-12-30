@@ -169,9 +169,10 @@ const SNAPSHOT_CONTROLS = `(() => {
         ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
     for (let el = walker.nextNode(); el && remaining-- > 0; el = walker.nextNode()) {
       if (el.shadowRoot) visit(el.shadowRoot);
-      if (actions > 0 && el.localName === "option" && !el.hasAttribute("role")) {
+      if (el.localName === "option" && !el.hasAttribute("role")) continue;
+      if (actions > 0 && el.localName === "select") {
         actions--;
-        targets.push(el);
+        targets.push([el]);
         continue;
       }
       const candidate = el.localName === "button" || el.localName === "a" || el.localName === "input" ||
@@ -217,6 +218,7 @@ async function readNodes<T>(session: CdpSession, contextId: number, group: strin
 }
 
 interface FrameControls {
+  selects: Set<number>;
   bindings: Map<number, string | null>;
   styles: Map<number, { pointer: boolean; customControl: boolean }>;
 }
@@ -224,14 +226,14 @@ interface FrameControls {
 // Chrome 151 includes the backend node id in shallow DOM serialization, including nodes inside open shadow roots.
 async function readFrameControls(frames: FrameTree, frameId: string): Promise<FrameControls> {
   type Node = { value?: { backendNodeId?: number } };
-  type Entry = { value?: Node["value"] | [Node, { value: string }] | [Node, { value: boolean }, { value: boolean }] };
+  type Entry = { value?: Node["value"] | [Node] | [Node, { value: string }] | [Node, { value: boolean }, { value: boolean }] };
   return frames.inWorld(frameId, async (session, contextId) => {
     const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Entry[] } } }>("Runtime.evaluate", {
       expression: SNAPSHOT_CONTROLS, contextId,
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
     }, { readOnly: true });
     if (result.objectId) void session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
-    const controls: FrameControls = { bindings: new Map(), styles: new Map() };
+    const controls: FrameControls = { selects: new Set(), bindings: new Map(), styles: new Map() };
     for (const { value } of result.deepSerializedValue?.value ?? []) {
       if (!Array.isArray(value)) {
         if (value?.backendNodeId !== undefined) controls.bindings.set(value.backendNodeId, null);
@@ -239,7 +241,8 @@ async function readFrameControls(frames: FrameTree, frameId: string): Promise<Fr
       }
       const id = value[0].value?.backendNodeId;
       if (id === undefined) continue;
-      if (value.length === 2) controls.bindings.set(id, value[1].value);
+      if (value.length === 1) controls.selects.add(id);
+      else if (value.length === 2) controls.bindings.set(id, value[1].value);
       else controls.styles.set(id, { pointer: value[1].value, customControl: value[2].value });
     }
     return controls;
@@ -265,10 +268,11 @@ async function readMissingBindings(frames: FrameTree, frameId: string, missing: 
 async function readStyles(frames: FrameTree, items: Item[], controls: Map<string, FrameControls>): Promise<void> {
   const byFrame = new Map<string, Item[]>();
   const missing = new Map<string, Item[]>();
-  const visit = (item: Item) => {
+  const visit = (item: Item, inSelect = false) => {
+    const frame = controls.get(item.frameId);
     if (item.backendNodeId !== null && (ACTION_ROLES.has(item.role) || item.role === "DisclosureTriangle")) {
-      item.actionBinding = controls.get(item.frameId)?.bindings.get(item.backendNodeId);
-      if (item.actionBinding === undefined) {
+      item.actionBinding = frame?.bindings.get(item.backendNodeId);
+      if (item.actionBinding === undefined && !(inSelect && item.role === "option")) {
         const group = missing.get(item.frameId) ?? [];
         group.push(item);
         missing.set(item.frameId, group);
@@ -280,7 +284,8 @@ async function readStyles(frames: FrameTree, items: Item[], controls: Map<string
       list.push(item);
       byFrame.set(item.frameId, list);
     }
-    for (const child of item.children) visit(child);
+    const select = inSelect || (item.backendNodeId !== null && frame?.selects.has(item.backendNodeId));
+    for (const child of item.children) visit(child, select);
   };
   for (const item of items) visit(item);
   const bindings = [...missing].map(([frameId, group]) => readMissingBindings(frames, frameId, group).catch(() => {}));
