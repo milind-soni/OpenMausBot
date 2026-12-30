@@ -19,7 +19,7 @@ const posix = process.platform !== "win32";
 type Answer = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 export const textOf = (answer: Answer) => answer.content.map((part) => part.text ?? "").join("\n");
 
-export async function startAgentBrowserFixture(onTiming?: (timing: BrowserTiming) => void) {
+export async function startAgentBrowserFixture(onTiming?: (timing: BrowserTiming) => void, send = relayCommand) {
   let fx: FixtureServer;
   let home = "";
   let sockets = "";
@@ -58,7 +58,7 @@ export async function startAgentBrowserFixture(onTiming?: (timing: BrowserTiming
     runtime = new BrowserRuntime({
       onTiming,
       steps: new BrowserSteps({ ports: relayPorts, evidence: null }),
-      relayCommand: (value, name, command, timeoutMs) => relayCommand(value, name, command, timeoutMs),
+      relayCommand: send,
       closeBrowser: (name, value) => closeBrowserSession(value.command, browserRuntimeEnv({ ...value.env, AGENT_BROWSER_SESSION: name })),
     });
     const router = new RuntimeRouter(runtime, {} as ChromeEngine);

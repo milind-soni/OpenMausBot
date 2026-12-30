@@ -67,6 +67,56 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/catalog"))).toHaveLength(1);
   }, 30_000);
 
+  run("refreshes late dialog controls once in the isolated page, even when a label repeats", async () => {
+    let inject = "";
+    let snapshots = 0;
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      const reply = await relayCommand(spec, session, command, ms);
+      if (command.action === "snapshot" && ++snapshots === 1 && inject) {
+        const added = await relayCommand(spec, session, { action: "evaluate", script: inject }, ms);
+        expect(added.data?.result).toBe(true);
+      }
+      return reply;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/ready", "<title>Ready</title>") });
+      for (const shadow of [false, true]) {
+        const root = shadow ? 'document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"})' : "document.body";
+        inject = `(() => {
+          const box = document.createElement("section");
+          box.role = "dialog";
+          box.innerHTML = '<button onpointerdown="if(event.isTrusted)document.title=42">Close</button>';
+          ${root}.appendChild(box);
+          const list = document.querySelectorAll.bind(document);
+          document.querySelectorAll = selector => selector.includes("dialog") ? [] : list(selector);
+          return true;
+        })()`;
+        snapshots = 0;
+        const path = "/duplicate-" + shadow;
+        const url = host.fx.page(path, '<title>Ready</title><button onpointerdown="document.title=0">Close</button>');
+        const tree = textOf(await host.call("agent_browser_open", { url }));
+        const refs = Array.from(tree.matchAll(/button "Close".*?ref=(e\d+)/gu), m => m[1]);
+        expect(refs, tree).toHaveLength(2);
+        expect(snapshots).toBe(2);
+        expect(host.fx.requests.filter(request => request.endsWith(path))).toHaveLength(1);
+        const clicked = await host.call("agent_browser_click", { selector: "@" + refs[1] });
+        expect(clicked.isError, textOf(clicked)).not.toBe(true);
+        expect(textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"42"');
+      }
+      inject = "";
+      snapshots = 0;
+      const url = host.fx.page("/present", `<div role="dialog">
+        <span id="caption">Choose dates</span><button aria-labelledby="caption">Change</button>
+        <button>Next<span aria-hidden="true">2</span></button>
+        <div hidden><button>Other</button></div></div>`);
+      const current = await host.call("agent_browser_open", { url });
+      expect(textOf(current)).toContain('button "Choose dates"');
+      expect(snapshots).toBe(1);
+    } finally {
+      await host.close();
+    }
+  }, 60_000);
+
   run("can press the observed button and open the next page after a stylesheet blocks the first paint", async () => {
     fx.route("/held.css", { body: "button { color: green }", type: "text/css", delayMs: 45_000 });
     const url = fx.page("/slow-style", `<!doctype html><title>Pending</title><link rel="stylesheet" href="/held.css">

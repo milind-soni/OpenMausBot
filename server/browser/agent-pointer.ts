@@ -194,7 +194,7 @@ export async function shadowFieldRef(command: AgentCommand, url: string, selecto
 }
 
 // agent-browser 0.45 can recover a detached ref by role and name. A replacement must not inherit permission to click.
-export async function indexTargets(command: AgentCommand) {
+export async function indexTargets(command: AgentCommand, check?: (session: CdpSession, contextId: number) => Promise<boolean>) {
   const page = await connect(command);
   if (!page) return;
   const { connection, tab } = page;
@@ -205,6 +205,7 @@ export async function indexTargets(command: AgentCommand) {
     const frames = new FrameTree(session, tree.frame.id);
     frames.adopt(tree);
     const token = randomUUID();
+    const contextId = await frames.world(tree.frame.id);
     await valueInWorld(frames, tree.frame.id, `(() => {
       const nodes = new WeakSet();
       const records = new WeakMap();
@@ -221,11 +222,13 @@ export async function indexTargets(command: AgentCommand) {
       collect(document);
       globalThis[${INDEX}] = { token: ${JSON.stringify(token)}, nodes, records };
     })()`, { readOnly: false });
-    return (refs: Iterable<NativeRef>) => {
+    const refresh = check && await check(session, contextId).catch(() => false);
+    const bind = (refs: Iterable<NativeRef>) => {
       for (const ref of refs) if (!ref.inFrame && (ACTION_ROLES.has(ref.role.toLowerCase()) || /^(disclosuretriangle|summary)$/iu.test(ref.role))) {
         ref.anchor = { tab, loader, token };
       }
     };
+    return { bind, refresh };
   } finally {
     connection.close();
   }

@@ -2,7 +2,7 @@ import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
-import { missingDialogButtons, pageCommand, runPageCommand } from "./browser/agent-page.ts";
+import { checkDialogs, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
@@ -547,10 +547,10 @@ export class BrowserRuntime {
           canObserveEarly ? observePage() : null,
         ]);
         phases.stepsMs = performance.now() - stepsStarted;
-        const pointerIndex = () => {
+        const pointerIndex = (check?: ReturnType<typeof checkDialogs>) => {
           const relay = this.relayCommand;
           if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
-          return indexTargets(body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())))).catch(() => undefined);
+          return indexTargets(body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs()))), check).catch(() => undefined);
         };
         let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
         let before: PageState | null = null;
@@ -634,26 +634,28 @@ export class BrowserRuntime {
           beforeDispatch?.();
           if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
           let observation: unknown;
-          anchors = pointerIndex();
           const observeStarted = performance.now();
           try {
             if (followUpMs() <= 0) observation = { isError: true, content: [] };
             else if (page && pageRelay) {
               const snapshot = () => runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
-              const first = await snapshot();
-              observation = first;
-              if (!incompleteUrl && call?.alive() && !call.stopped() && followUpMs() > 1_000 &&
-                  await missingDialogButtons(pageRelay, first, 1_000)) {
-                await anchors;
+              const first = Promise.resolve().then(snapshot);
+              const current = () => !!call?.alive() && !call.stopped() && followUpMs() > 1_000;
+              anchors = pointerIndex(incompleteUrl ? undefined : checkDialogs(first, current));
+              observation = await first;
+              if (!incompleteUrl && (await anchors)?.refresh) {
                 beforeDispatch?.();
                 if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
                 if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
                 anchors = pointerIndex();
                 observation = await snapshot();
               }
-            } else observation = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            } else {
+              anchors = pointerIndex();
+              observation = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            }
           } catch (error) {
-            if (error instanceof TransportError) throw error;
+            if (error instanceof TransportError || (error instanceof Error && [BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED].includes(error.message))) throw error;
             observation = { isError: true, content: [] };
           } finally {
             phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
@@ -664,8 +666,8 @@ export class BrowserRuntime {
         const afterStarted = performance.now();
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;
         if (anchors && !call?.stopped() && !(result as { isError?: boolean } | null)?.isError) {
-          const apply = await anchors;
-          if (apply) apply(this.steps?.refs?.(session).values() ?? []);
+          const index = await anchors;
+          if (index && !call?.stopped()) index.bind(this.steps?.refs?.(session).values() ?? []);
         }
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();

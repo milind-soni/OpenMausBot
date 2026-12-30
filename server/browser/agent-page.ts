@@ -1,6 +1,8 @@
 import { TransportError } from "../browser-lost-call.ts";
 import { daemonSocketTimeout } from "../browser-tool-shape.ts";
 import type { RelayCommand } from "../browser-runtime.ts";
+import type { CdpSession } from "./cdp/connection.ts";
+import { ACTION_DETAILS, ACTION_SELECTOR } from "./cdp/controls.ts";
 
 type PageCommand = { action: "navigate"; url: string } | { action: "snapshot"; compact: boolean; interactive: true };
 
@@ -39,34 +41,61 @@ export async function runPageCommand(send: Send, command: PageCommand, timeoutMs
   return result;
 }
 
-const DIALOG_BUTTONS = `(() => {
-  const labels = [];
-  for (const dialog of document.querySelectorAll('dialog[open], [role="dialog" i], [role="alertdialog" i], [aria-modal="true" i]')) {
-    for (const button of dialog.querySelectorAll('button, [role="button" i]')) {
-      if (!button.checkVisibility({ visibilityProperty: true }) || button.closest('[inert], [aria-hidden="true" i]')) continue;
-      const label = button.getAttribute("aria-label") || button.innerText;
-      if (label && label.length <= 256) labels.push(label);
-      if (labels.length >= 16) return { url: location.href, labels };
+interface DialogInventory {
+  url: string;
+  controls: Array<{ role: string; name: string; count: number }>;
+}
+
+const DIALOG_CONTROLS = `(() => {
+  const dialog = 'dialog[open],[role="dialog" i],[role="alertdialog" i],[aria-modal="true" i]';
+  const hidden = '[inert],[aria-hidden="true" i]';
+  const roots = [];
+  const visit = (root, inside) => {
+    roots.push({ root, inside });
+    for (const node of root.querySelectorAll("*")) {
+      if (node.shadowRoot && !node.closest(hidden)) visit(node.shadowRoot, inside || !!node.closest(dialog));
+    }
+  };
+  visit(document, false);
+  if (!roots.some(({ root }) => root.querySelector(dialog))) return;
+  const details = ${ACTION_DETAILS};
+  const seen = new Map();
+  for (const { root, inside } of roots) {
+    for (const node of root.querySelectorAll('${ACTION_SELECTOR}')) {
+      if (!node.checkVisibility({ visibilityProperty: true }) || node.closest(hidden)) continue;
+      const { role, name } = details(node);
+      const key = JSON.stringify([role, name]);
+      const item = seen.get(key) || { role, name, count: 0, dialog: false };
+      item.count++;
+      item.dialog ||= inside || !!node.closest(dialog);
+      seen.set(key, item);
     }
   }
-  return { url: location.href, labels };
+  return { url: location.href, controls: Array.from(seen.values()).filter(item => item.dialog).slice(0, 64) };
 })()`;
 
-export async function missingDialogButtons(send: Send, snapshot: Awaited<ReturnType<typeof runPageCommand>>, timeoutMs: number) {
+type Snapshot = Awaited<ReturnType<typeof runPageCommand>>;
+
+export function missingDialogControls(snapshot: Snapshot, current: DialogInventory | undefined) {
   const data = snapshot.structuredContent.response.data;
-  if (snapshot.isError || typeof data?.origin !== "string" || !data.refs || typeof data.refs !== "object") return false;
-  const answer = await send({ action: "evaluate", script: DIALOG_BUTTONS }, timeoutMs).catch((error: unknown) => {
-    if (error instanceof TransportError) throw error;
-    return null;
-  });
-  const result = answer?.data?.result;
-  if (!answer?.success || !result || typeof result !== "object" || !("url" in result) || result.url !== data.origin ||
-      !("labels" in result) || !Array.isArray(result.labels) || !result.labels.length) return false;
-  const normalize = (label: string) => label.replace(/\s+/gu, " ").trim().toLowerCase();
-  const names = new Set(Object.values(data.refs).flatMap(ref =>
-    ref?.role === "button" && typeof ref.name === "string" ? [normalize(ref.name)] : []));
-  return result.labels.some(label => {
-    const name = typeof label === "string" ? normalize(label) : "";
-    return name !== "" && !names.has(name);
-  });
+  if (snapshot.isError || !current?.controls.length || current.url !== data?.origin || !data.refs || typeof data.refs !== "object") return false;
+  const key = (role: string, name: string) => JSON.stringify([role.toLowerCase(), name.replace(/\s+/gu, " ").trim()]);
+  const counts = new Map<string, number>();
+  for (const ref of Object.values(data.refs)) {
+    if (typeof ref?.role !== "string") continue;
+    const id = key(ref.role, typeof ref.name === "string" ? ref.name : "");
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return current.controls.some(({ role, name, count }) => count > (counts.get(key(role, name)) ?? 0));
+}
+
+export function checkDialogs(first: Promise<Snapshot>, current: () => boolean) {
+  return async (session: CdpSession, contextId: number) => {
+    const snapshot = await first;
+    if (snapshot.isError || !snapshot.structuredContent.response.data?.refs || !current()) return false;
+    const { result } = await session.send<{ result: { value?: DialogInventory } }>("Runtime.evaluate", {
+      expression: DIALOG_CONTROLS, contextId, returnByValue: true,
+    }, { timeoutMs: 500, readOnly: true });
+    return missingDialogControls(snapshot, result.value);
+  };
 }
