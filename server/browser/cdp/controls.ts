@@ -24,15 +24,30 @@ const LABELLED_BY = `element => element.getAttribute("aria-labelledby")?.trim().
   return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
 }).join(" ")`;
 
+const ROW = 'tr,[role="row" i]';
+const GROUP = 'fieldset,:is(form,section,article,li,[role="form" i],[role="region" i],[role="group" i],[role="radiogroup" i],[role="article" i],[role="listitem" i]):is([aria-label],[aria-labelledby])';
+const ITEM = 'article,li,[role="listitem" i],[role="article" i]';
+
 const RECORD_LABEL = `element => {
-  const row = element.closest('tr, [role="row" i]');
+  const parent = element.closest('tr,fieldset,article,li,section,form,[role]');
+  if (!parent) return "";
+  const row = parent.closest('${ROW}');
   const header = row?.querySelector(':scope > th:not([scope="col"]), :scope > [role="rowheader"]')
     ?? row?.querySelector(':scope > :is(td,[role="cell"],[role="gridcell"]):first-child');
   if (header) return (header.getAttribute("aria-label") || header.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
-  const group = element.closest('fieldset, :is(form,section,article,li,[role="form" i],[role="region" i],[role="group" i],[role="radiogroup" i],[role="article" i],[role="listitem" i]):is([aria-label],[aria-labelledby])');
-  if (!group) return "";
-  const name = (${LABELLED_BY})(group) || group.getAttribute("aria-label") || group.querySelector(":scope > legend")?.innerText;
-  return (name || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  const group = parent.closest('${GROUP}');
+  if (group) {
+    const name = (${LABELLED_BY})(group) || group.getAttribute("aria-label") || group.querySelector(":scope > legend")?.innerText;
+    return (name || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  }
+  const item = parent.closest('${ITEM}');
+  if (!item) return "";
+  const heading = 'h1,h2,h3,h4,h5,h6,[role="heading" i]';
+  const first = item.firstElementChild;
+  const title = first?.matches(heading) ? first : item.querySelector(':is(:scope,:scope > header) > :is(' + heading + ')');
+  if (!title || title.contains(element) || !title.checkVisibility({ visibilityProperty: true }) ||
+      title.closest('[aria-hidden="true" i],[aria-live]')) return "";
+  return ((${LABELLED_BY})(title) || title.getAttribute("aria-label") || (${BUTTON_TEXT})(title)).replace(/\\s+/g, " ").trim().slice(0, 200);
 }`;
 
 export const ACTION_ROLES = new Set([

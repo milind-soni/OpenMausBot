@@ -454,6 +454,8 @@ describe("a browser script on agent-browser and its Chrome", () => {
   for (const { kind, body, change } of [
     { kind: "submitter", body: '<form onsubmit="event.preventDefault()"><button id="take" name="task" value="save">Continue</button></form>', change: 'take.value="delete"' },
     { kind: "tab", body: '<button role="tab" id="take" aria-controls="first">Continue</button><div id="first"></div><div id="second"></div>', change: 'take.setAttribute("aria-controls","second")' },
+    { kind: "list item", body: '<ul><li><h3 id="account">Birch</h3><button id="take">Continue</button></li></ul>', change: 'account.textContent="Maple"' },
+    { kind: "article header", body: '<article><header><h2 id="account">Birch</h2></header><button id="take">Continue</button></article>', change: 'account.textContent="Maple"' },
     { kind: "fieldset", body: '<fieldset><legend id="account">Birch</legend><button id="take">Continue</button></fieldset>', change: 'account.textContent="Maple"' },
     { kind: "group", body: '<h2 id="account">Birch</h2><section role="group" aria-labelledby="account"><button id="take">Continue</button></section>', change: 'account.textContent="Maple"' },
     { kind: "disclosure", body: '<button id="take" aria-controls="one">Continue</button><section id="one"></section><section id="two"></section>', change: 'take.setAttribute("aria-controls","two")' },

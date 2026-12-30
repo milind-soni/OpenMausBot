@@ -37,6 +37,8 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     { kind: "link download", tag: '<a href="#invoice" id="invoice" data-pick="target">Open invoice</a>', change: 'invoice.setAttribute("download","file.txt")' },
     { kind: "account", tag: '<div role="group" id="account" aria-label="Birch"><button id="invoice" data-pick="target">Open invoice</button></div>', change: 'account.setAttribute("aria-label","Maple")' },
     { kind: "marked up cell", tag: '<table><tr><td><strong id="account">Birch</strong></td><td><button id="invoice" data-pick="target">Open invoice</button></td></tr></table>', change: 'account.textContent="Maple"' },
+    { kind: "list item", tag: '<div role="listitem"><h3 id="name">Birch</h3><button id="invoice" data-pick="target">Open invoice</button></div>', change: 'document.getElementById("name").textContent="Maple"' },
+    { kind: "article header", tag: '<article><header><h2 id="name">Birch</h2></header><button id="invoice" data-pick="target">Open invoice</button></article>', change: 'document.getElementById("name").textContent="Maple"' },
     { kind: "controlled panel", tag: '<button id="invoice" data-pick="target" aria-controls="first">Open invoice</button><div id="first"></div><div id="next"></div>', change: 'invoice.setAttribute("aria-controls","next")' },
     { kind: "new form", tag: '<form id="order" onsubmit="event.preventDefault()"></form><button id="invoice" data-pick="target">Open invoice</button>', change: 'invoice.setAttribute("form","order")' },
     { kind: "new panel", tag: '<button role="tab" id="invoice" data-pick="target">Open invoice</button><div id="first"></div>', change: 'invoice.setAttribute("aria-controls","first")' },
@@ -44,6 +46,14 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
   ])("rejects a changed action behind the same $kind label", async ({ kind, tag, change }) => {
     const afterSnapshot = change + ';invoice.dataset.pick="other"';
     const result = await exerciseTarget(fx, page, run.trace, { name: kind, html: tag, afterSnapshot, refuse: "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it("keeps an article action when its badge or a secondary heading updates", async () => {
+    const html = `<article><h3>Birch <span aria-hidden="true" id="badge">3</span></h3>
+      <section><h4 id="status">Recent</h4></section><button data-pick="target">Open invoice</button></article>`;
+    const afterSnapshot = 'badge.textContent = "4"; document.getElementById("status").textContent = "Active"';
+    const result = await exerciseTarget(fx, page, run.trace, { name: "badge", html, afterSnapshot }, 500);
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
