@@ -273,12 +273,17 @@ export class AgentHost {
     if (session.active || session.starting) throw new BridgeError(-32000, "Grok Build is busy.", { grokBuild: "busy" });
     if (typeof session.agent.summarize !== "function") throw new BridgeError(-32601, "Grok Build cannot summarize this session");
     return this.inLine(session, async () => {
+      const starting = { cancelled: false };
+      session.starting = starting;
       let run: Run;
       try {
         run = await session.agent.summarize();
       } catch (error) {
         throw asBridgeError(error);
+      } finally {
+        if (session.starting === starting) session.starting = null;
       }
+      if (starting.cancelled) await run.cancel().catch(() => {});
       const streamed = (async () => {
         for await (const message of run.stream()) for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId as string, acp);
       })();
@@ -332,7 +337,12 @@ export class AgentHost {
       if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
       throw asBridgeError(error);
     }
-    return this.finish(sessionId, session, run);
+    const streamed = (async () => {
+      for await (const message of run.stream()) if (message.type === "summary") for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
+    })();
+    const reply = await this.finish(sessionId, session, run);
+    await streamed.catch(() => {});
+    return reply;
   }
 
   /** A run the SDK started from a queued message: only its stream reports it. */

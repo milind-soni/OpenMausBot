@@ -25,13 +25,25 @@ export function advertisesCompact(commands: ReadonlySet<string> | undefined): bo
   return commands?.has("compact") === true;
 }
 
+/** Empty Grok CLI extension acks succeed; a cancelled or other terminal stopReason does not. */
+export function compactResult(reply: unknown, signal?: AbortSignal): EngineCompactResult {
+  if (signal?.aborted) return { ok: false, reason: "stopped" };
+  const reason = (reply as { stopReason?: unknown } | null)?.stopReason;
+  if (reason === undefined || reason === "end_turn") return { ok: true, usage: null, model: null };
+  return { ok: false, reason: reason === "cancelled" ? "stopped" : "compaction failed" };
+}
+
 interface CompactSession {
   sessionId: string | null;
   closing: boolean;
   dead: boolean;
   current: unknown;
+  compacting?: boolean;
   commands?: ReadonlySet<string>;
-  acp: { request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> };
+  acp: {
+    request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>;
+    send(obj: unknown): void;
+  };
 }
 
 export function createAcpCompactSession(deps: {
@@ -40,6 +52,7 @@ export function createAcpCompactSession(deps: {
   active: Map<string, unknown>;
   armIdle(threadId: string): void;
   stopIdle(threadId: string): void;
+  forget?(threadId: string, sessionId: string): void;
 }) {
   const native = () => typeof deps.native === "function" ? deps.native() : deps.native;
   return async (threadId: string, options: { session: string; signal?: AbortSignal }): Promise<EngineCompactResult> => {
@@ -52,29 +65,34 @@ export function createAcpCompactSession(deps: {
     }
     if (!native() && !advertisesCompact(session.commands)) return fail("this agent does not compact its own session");
 
+    session.compacting = true;
     deps.stopIdle(threadId);
     const sessionId = session.sessionId;
-    const onAbort = () => { void session.acp.request("session/cancel", { sessionId }).catch(() => {}); };
+    const onAbort = () => { session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }); };
     options.signal?.addEventListener("abort", onAbort, { once: true });
+    const succeed = (reply: unknown): EngineCompactResult => {
+      const done = compactResult(reply, options.signal);
+      if (done.ok) deps.forget?.(threadId, sessionId);
+      return done;
+    };
     try {
       if (native()) {
         for (const method of COMPACT_METHODS) {
           try {
-            await session.acp.request(method, { sessionId }, COMPACT_TIMEOUT_MS);
-            return { ok: true, usage: null, model: null };
+            return succeed(await session.acp.request(method, { sessionId }, COMPACT_TIMEOUT_MS));
           } catch (error) {
             if ((error as { code?: unknown } | null)?.code !== METHOD_NOT_FOUND) {
-              return fail(error instanceof Error ? error.message : "compaction failed");
+              return fail(options.signal?.aborted ? "stopped" : error instanceof Error ? error.message : "compaction failed");
             }
           }
         }
       }
       if (!advertisesCompact(session.commands) && !native()) return fail("this agent does not compact its own session");
-      await session.acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, COMPACT_TIMEOUT_MS);
-      return { ok: true, usage: null, model: null };
+      return succeed(await session.acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, COMPACT_TIMEOUT_MS));
     } catch (error) {
       return fail(options.signal?.aborted ? "stopped" : error instanceof Error ? error.message : "compaction failed");
     } finally {
+      session.compacting = false;
       options.signal?.removeEventListener("abort", onAbort);
       if (deps.sessions.get(threadId) === session && !session.closing) deps.armIdle(threadId);
     }

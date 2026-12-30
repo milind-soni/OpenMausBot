@@ -279,6 +279,53 @@ describe("Grok Build engine", () => {
     expect(log().some((entry) => entry.call === "summarize")).toBe(true);
   });
 
+  it("cancels a summary that is still starting and does not report it as compacted", async () => {
+    const gate = join(scratch, "summarize.gate");
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_SUMMARIZE_GATE: gate });
+    const { turnId } = await turn("keep this");
+    const started = recorder!.events.find((event) => event.turnId === turnId && event.type === "session.started");
+    const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+    const abort = new AbortController();
+    const pending = instance!.adapter.compactSession!("thread-1", { session, signal: abort.signal });
+    await expect.poll(() => log().some((entry) => entry.call === "summarize")).toBe(true);
+    abort.abort();
+    writeFileSync(gate, "go");
+    await expect(pending).resolves.toMatchObject({ ok: false });
+    expect(log().some((entry) => entry.call === "cancel")).toBe(true);
+  });
+
+  it("does not treat a cancelled summarize reply as a successful compact", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_SUMMARIZE_CANCELLED: "1" });
+    const { turnId } = await turn("keep this");
+    const started = recorder!.events.find((event) => event.turnId === turnId && event.type === "session.started");
+    const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+    await expect(instance!.adapter.compactSession!("thread-1", { session })).resolves.toMatchObject({ ok: false });
+  });
+
+  it("keeps a shared Grok Build process while another thread is compacting", async () => {
+    const previous = process.env.OMB_ACP_SHARED_RECYCLE_MS;
+    process.env.OMB_ACP_SHARED_RECYCLE_MS = "200";
+    const gate = join(scratch, "summarize.gate");
+    try {
+      await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_SUMMARIZE_GATE: gate });
+      await turn("keep this");
+      const other = await instance!.adapter.sendTurn({ threadId: "thread-2", text: "other", cwd: scratch, approvalMode: "full", model: "composer-2.5" });
+      await recorder!.until((event) => event.turnId === other.turnId && event.type === "turn.completed", 20_000);
+      const reset = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "again", cwd: scratch, approvalMode: "full", model: "composer-2.5", sessionReset: true });
+      await recorder!.until((event) => event.turnId === reset.turnId && event.type === "turn.completed", 20_000);
+      const started = recorder!.events.find((event) => event.threadId === "thread-2" && event.type === "session.started");
+      const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+      const pending = instance!.adapter.compactSession!("thread-2", { session });
+      await expect.poll(() => log().some((entry) => entry.call === "summarize")).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      writeFileSync(gate, "go");
+      await expect(pending).resolves.toMatchObject({ ok: true });
+    } finally {
+      if (previous === undefined) delete process.env.OMB_ACP_SHARED_RECYCLE_MS;
+      else process.env.OMB_ACP_SHARED_RECYCLE_MS = previous;
+    }
+  });
+
   it("lists the account's models with the key the engine uses", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await instance!.refreshModels?.();

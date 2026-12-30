@@ -12,7 +12,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { GrokAgentDriver } from "./grok.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG"];
+const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_COMPACT_GATE", "FAKE_ACP_COMPACT_STOP"];
 
 describe("Grok CLI native compaction", () => {
   let instance: ProviderInstance;
@@ -43,6 +43,13 @@ describe("Grok CLI native compaction", () => {
     recorder = recordEvents(instance.adapter);
   };
 
+  const startedSession = (turnId: string) => {
+    const started = recorder.events.find((event) => event.turnId === turnId && event.type === "session.started");
+    return started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+  };
+
+  const rpcLines = (rpc: string) => readFileSync(rpc, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { method: string; sessionId?: string; id?: unknown });
+
   it("declares native compaction and asks the kept session to compact", async () => {
     process.env.FAKE_ACP_COMPACT = "1";
     const rpc = join(scratch, "rpc.jsonl");
@@ -53,13 +60,43 @@ describe("Grok CLI native compaction", () => {
 
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-compact", text: "keep this", cwd: scratch });
     await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
-    const started = recorder.events.find((event) => event.turnId === turnId && event.type === "session.started");
-    const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+    const session = startedSession(turnId);
     expect(session).toBeTruthy();
 
+    const before = rpcLines(rpc).length;
     await expect(instance.adapter.compactSession!("t-compact", { session })).resolves.toMatchObject({ ok: true });
-    const methods = readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string);
-    expect(methods.some((method) => method === "_x.ai/compact_conversation" || method === "x.ai/compact_conversation" || method === "session/prompt")).toBe(true);
+    const compactRpcs = rpcLines(rpc).slice(before);
+    expect(compactRpcs).toContainEqual(expect.objectContaining({ method: "_x.ai/compact_conversation", sessionId: session }));
+  });
+
+  it("sends Stop as a session/cancel notification and does not treat a cancelled compact as success", async () => {
+    process.env.FAKE_ACP_COMPACT = "1";
+    const rpc = join(scratch, "rpc.jsonl");
+    const gate = join(scratch, "compact.gate");
+    process.env.FAKE_ACP_RPC_APPEND_FILE = rpc;
+    process.env.FAKE_ACP_COMPACT_GATE = gate;
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-cancel", text: "keep this", cwd: scratch });
+    await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
+    const session = startedSession(turnId);
+    const before = rpcLines(rpc).length;
+    const abort = new AbortController();
+    const pending = instance.adapter.compactSession!("t-cancel", { session, signal: abort.signal });
+    await expect.poll(() => rpcLines(rpc).slice(before).some((line) => line.method === "_x.ai/compact_conversation")).toBe(true);
+    abort.abort();
+    await expect(pending).resolves.toMatchObject({ ok: false });
+    const cancel = rpcLines(rpc).slice(before).find((line) => line.method === "session/cancel");
+    expect(cancel).toEqual(expect.objectContaining({ method: "session/cancel", sessionId: session }));
+    expect(cancel?.id).toBeUndefined();
+  });
+
+  it("does not record a cancelled compact reply as success", async () => {
+    process.env.FAKE_ACP_COMPACT = "1";
+    process.env.FAKE_ACP_COMPACT_STOP = "cancelled";
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-cancelled", text: "keep this", cwd: scratch });
+    await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
+    await expect(instance.adapter.compactSession!("t-cancelled", { session: startedSession(turnId) })).resolves.toMatchObject({ ok: false });
   });
 
   it("maps Grok's auto-compact notice to context.compacted", async () => {
@@ -69,5 +106,37 @@ describe("Grok CLI native compaction", () => {
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-auto", text: "grow", cwd: scratch });
     await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
     expect(recorder.events.filter((event) => event.turnId === turnId && event.type === "context.compacted")).toHaveLength(1);
+  });
+
+  it("resents the full prompt after manual and automatic compaction", async () => {
+    process.env.FAKE_ACP_COMPACT = "1";
+    const dump = join(scratch, "prompt");
+    process.env.FAKE_ACP_DUMP = dump;
+    process.env.FAKE_ACP_DUMP_PROMPT = "1";
+    await create();
+    const promptOf = () => (JSON.parse(readFileSync(dump + ".prompt.json", "utf8")) as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
+    const send = async (threadId: string, text: string) => {
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId, text, cwd: scratch,
+        system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.",
+        systemVolatile: "Memory: likes quiet hours.",
+      });
+      await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
+      return { turnId, prompt: promptOf() };
+    };
+
+    const first = await send("t-receipt", "first");
+    expect(first.prompt).toContain("Standing rules.");
+    expect((await send("t-receipt", "second")).prompt).toBe("second");
+    await expect(instance.adapter.compactSession!("t-receipt", { session: startedSession(first.turnId) })).resolves.toMatchObject({ ok: true });
+    expect((await send("t-receipt", "third")).prompt).toContain("Standing rules.");
+
+    process.env.FAKE_ACP_AUTO_COMPACT = "1";
+    const auto = await send("t-auto-receipt", "grow");
+    expect(auto.prompt).toContain("Standing rules.");
+    expect(recorder.events.filter((event) => event.turnId === auto.turnId && event.type === "context.compacted")).toHaveLength(1);
+    process.env.FAKE_ACP_AUTO_COMPACT = "0";
+    expect((await send("t-auto-receipt", "after")).prompt).toContain("Standing rules.");
   });
 });
