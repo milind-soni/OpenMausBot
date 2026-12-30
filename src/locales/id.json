@@ -14913,6 +14913,7 @@
   "moveAsk.onComputer": "Untuk memindahkan {bot}, buka obrolan ini di aplikasi pada komputer Anda.",
   "moveAsk.stays": "{bot} bekerja hanya saat komputer Anda menyala",
   "moveAsk.staysOpen": "Untuk menjawab, buka obrolan ini di aplikasi pada komputer Anda.",
+  "moveAsk.copyLater": "Bot di My Cloud tetap bekerja saat komputer ini mati. {bot} tetap di sini; setelah My Cloud siap, Anda dapat menyalinnya ke sana beserta percakapan dan memorinya.",
   "moveAsk.onPhone": "Dimulai setelah {bot} selesai menjawab. Biarkan komputer Anda menyala sampai pemindahan selesai.",
   "moveAsk.then": "Melanjutkan di sana dengan: {note}",
   "moveAsk.overtaken": "Tidak dipindahkan karena Anda menulis pesan baru.",

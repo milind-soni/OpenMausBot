@@ -54,7 +54,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
   const session = (key) => ({ call: async (method, route, body) => {
     if (w.down.has(key)) throw new TypeError("fetch failed");
     if (method === "GET") return ok({ v: 1, ...(w.wanted ? { wanted: true } : {}), asks: Object.entries(w.cards).filter(([place, card]) => place === key && ["asking", "waiting", "moving"].includes(card.state)).map(([, card]) => ({ ...CARD, threadId: "t1", ask: { ...card } })) });
-    if (route === "/api/move-asks") { w.wanted = false; w.told = body.places; return ok({ v: 1 }); }
+    if (route === "/api/move-asks") { w.wanted = false; w.told = body.places; w.toldCopies = body.copies; return ok({ v: 1 }); }
     if (route !== `/api/move-asks/${w.names?.[key] ?? CARD.id}`) return { ok: false, status: 404, body: { error: "This card is no longer here." } };
     return structuredClone(answer(key, structuredClone(body)));
   } });
@@ -66,7 +66,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         if (killAt?.(value)) { dead = true; killAt = null; throw new Error("killed"); }
         journal = structuredClone(value);
       } },
-      livesOn: async () => w.lives, open: async (key) => (w.down.has(key) ? null : { name: key, environmentId: `env-${key}`, session: session(key) }), places: async () => w.places ?? [HERE, CLOUD, VPS], sold: () => w.sold === true,
+      livesOn: async () => w.lives, open: async (key) => (w.down.has(key) ? null : { name: key, environmentId: `env-${key}`, session: session(key) }), places: async () => w.places ?? [HERE, CLOUD, VPS], sold: () => w.sold === true, copies: () => w.copies === true,
       begin: async (_botId, key, code) => {
         w.took = code;
         if (w.engine === "silent") throw new TypeError("fetch failed");
@@ -236,6 +236,24 @@ test("a card that only offers a My Cloud is never given a place: it is over once
     await w.asks.kick();
     assert.equal(w.cards.computer.state !== "asking", over, JSON.stringify(change));
     assert.equal(w.cards.computer.place, undefined);
+  }
+});
+
+test("a tool that waits hears where the bot could go, and that these bots can be copied to a My Cloud that takes no move", async () => {
+  for (const copies of [true, false]) {
+    const w = Object.assign(world(), { places: [HERE], wanted: true, copies });
+    await w.asks.kick();
+    assert.deepEqual([w.told, w.toldCopies], [[], copies || undefined]);
+  }
+});
+
+test("another bot's offer is over once there is a My Cloud that takes no move of it, and becomes a move where it can go", async () => {
+  for (const [change, now, place] of [[{}, "asking"], [{ sold: true, places: [HERE] }, "cancelled"], [{ sold: true, places: [HERE, { ...VPS, state: "offline" }] }, "cancelled"], [{ sold: true, places: [HERE, CLOUD] }, "asking", "cloud"], [{ sold: true, places: [HERE, VPS] }, "asking", VPS.key]]) {
+    const w = Object.assign(world(), { places: [HERE, { ...CLOUD, state: "setup" }] }, change);
+    w.cards.computer.offer = true;
+    delete w.cards.computer.place;
+    await w.asks.kick();
+    assert.deepEqual([w.cards.computer.state, w.cards.computer.place?.key], [now, place], JSON.stringify(change));
   }
 });
 

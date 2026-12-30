@@ -26,8 +26,7 @@ const VPS: PlaceMoveTarget = { key: "s1b2c3d4e", kind: "own-server", name: "Stud
 const OLD: PlaceMoveTarget = { key: "s2c3d4e5f", kind: "own-server", name: "Old box", state: "update" };
 const NOTE = "Finish the last two chapters of the report, then send the link.";
 const GOES = { goes: true, lines: ["The code in ~/work/report goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] };
-const OFFERED = "The first three chapters are saved. I work only while this computer is on, and the card shows a way to go on without it.";
-const STAYS = "I work only while this computer is on. The card shows how your bots can keep working while it's off.";
+const OFFERED = "I work only while this computer is on, and I stay here. Once your My Cloud is ready, you can copy me there with my chats and memory.";
 const ON_CLOUD = { id: "my-cloud", name: "My Cloud" };
 const FREE = { status: "connected", account: { id: "a1", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" } };
 const CLOUD = { key: "cloud", kind: "my-cloud", name: "My Cloud" } as const;
@@ -61,10 +60,10 @@ const SCENES: Record<string, Scene> = {
   cancelled: { ask: { state: "cancelled", place: CLOUD }, said: "Move to my cloud." },
   declined: { ask: { state: "declined", place: CLOUD }, said: "Move to my cloud." },
   // MausBot itself, which stays: the offer alone, then bought, then on another page.
-  stays: { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: STAYS },
-  "stays-setting-up": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", account: { ...FREE, entitlement: { plan: "pro", tier: "pro", status: "active" }, machine: { status: "provisioning" } }, reply: STAYS },
-  "stays-browser": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", browser: true, reply: STAYS },
-  "stays-declined": { ask: { state: "declined", offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: STAYS },
+  stays: { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
+  "stays-setting-up": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", account: { ...FREE, entitlement: { plan: "pro", tier: "pro", status: "active" }, machine: { status: "provisioning" } }, reply: OFFERED },
+  "stays-browser": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", browser: true, reply: OFFERED },
+  "stays-declined": { ask: { state: "declined", offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
   "offer-declined": { ask: { state: "declined", offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
 };
 const scene = SCENES[shown] ?? SCENES.cloud!;

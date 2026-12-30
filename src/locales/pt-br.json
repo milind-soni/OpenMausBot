@@ -14796,6 +14796,7 @@
   "moveAsk.onComputer": "Para mover {bot}, abra esta conversa no app do seu computador.",
   "moveAsk.stays": "{bot} trabalha só enquanto seu computador estiver ligado",
   "moveAsk.staysOpen": "Para responder, abra esta conversa no app do seu computador.",
+  "moveAsk.copyLater": "Os bots no My Cloud trabalham mesmo com este computador desligado. {bot} fica aqui; quando o My Cloud estiver pronto, você poderá copiá-lo para lá com as conversas e a memória.",
   "moveAsk.onPhone": "Começa quando {bot} terminar de responder. Mantenha o computador acordado até a mudança terminar.",
   "moveAsk.then": "Continua lá com: {note}",
   "moveAsk.overtaken": "Não foi movido, porque você escreveu uma nova mensagem.",

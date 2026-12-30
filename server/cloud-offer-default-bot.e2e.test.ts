@@ -17,17 +17,17 @@ type Bot = { id: string; threadId: string; name: string; hidden?: boolean; busy?
 const FREE = { status: "connected", account: { id: "acct-fixture", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" } };
 let fx: CloudSendFixture, files = "", bought: CloudSendFixture["account"]["state"], maus: Bot;
 const bots = async (side: Side) => (await side("GET", "/api/bots")).body.bots as Bot[];
-const rows = async (side: Side) => ((await side("GET", `/api/threads/${maus.threadId}/messages?limit=500`)).body?.messages ?? []) as Row[];
-const cards = async (side: Side) => (await rows(side)).filter((row) => row.card?.moveAsk);
-const said = async (side: Side) => (await rows(side)).filter((row) => row.tool?.name.endsWith("ask_to_move")).map((row) => String(row.tool!.output));
+const rows = async (side: Side, bot = maus) => ((await side("GET", `/api/threads/${bot.threadId}/messages?limit=500`)).body?.messages ?? []) as Row[];
+const cards = async (side: Side, bot = maus) => (await rows(side, bot)).filter((row) => row.card?.moveAsk);
+const said = async (side: Side, bot = maus) => (await rows(side, bot)).filter((row) => row.tool?.name.endsWith("ask_to_move")).map((row) => String(row.tool!.output));
 const phase = () => (existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase: string } | null)?.phase ?? null : null);
 /** The person writes, and MausBot is done answering: what its tool told it. */
-async function ask(text: string): Promise<string> {
-  const before = (await said(fx.local)).length;
-  expect((await fx.local("POST", `/api/bots/${maus.id}/messages`, { text, threadId: maus.threadId, sendId: randomUUID() })).status).toBe(202);
-  await expect.poll(async () => (await said(fx.local)).length, { timeout: 60_000, interval: 100, message: "the tool's answer" }).toBe(before + 1);
-  await expect.poll(async () => (await bots(fx.local)).every((bot) => bot.activity !== "working" && !bot.busy), { timeout: 60_000, interval: 100 }).toBe(true);
-  return (await said(fx.local)).at(-1)!;
+async function ask(text: string, bot = maus): Promise<string> {
+  const before = (await said(fx.local, bot)).length;
+  expect((await fx.local("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId, sendId: randomUUID() })).status).toBe(202);
+  await expect.poll(async () => (await said(fx.local, bot)).length, { timeout: 60_000, interval: 100, message: "the tool's answer" }).toBe(before + 1);
+  await expect.poll(async () => (await bots(fx.local)).every((one) => one.activity !== "working" && !one.busy), { timeout: 60_000, interval: 100 }).toBe(true);
+  return (await said(fx.local, bot)).at(-1)!;
 }
 
 beforeAll(async () => {
@@ -56,13 +56,39 @@ it("someone who has a My Cloud, and keeps this computer's bots here, gets no car
   expect(phase()).toBeNull();
 }, hostTimeout(180_000));
 
+it("where the My Cloud they got takes no move of these bots, the offers are over, a copy is offered even to someone with MausBot alone, and a bot names it", async () => {
+  expect(await ask("PLANE: I'm off, keep going without my laptop.")).toContain("they can copy you there with your chats and memory");
+  const nova = (await fx.local("POST", "/api/bots", { name: "Nova" })).body.bot as Bot;
+  expect((await fx.local("PATCH", `/api/bots/${nova.id}`, { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+  writeFileSync(files, JSON.stringify({ PLANE: [{ name: "ask_to_move", server: "agents", input: { note: "Finish the list", to: "my cloud" } }] }));
+  expect(await ask("PLANE: move to My Cloud, I'm getting on a plane.", nova)).toContain("It moves nothing");
+  const offers = async () => [...await cards(fx.local), ...await cards(fx.local, nova)].map((row) => [row.card!.title, row.card!.moveAsk!.state]);
+  expect(await offers()).toEqual([["MausBot works only while your computer is on", "asking"], ["Nova works only while your computer is on", "asking"]]);
+
+  fx.account.state = { ...bought, machine: { ...bought.machine!, moves: false } };
+  await fx.oneHome.kick();
+  await expect.poll(offers, { timeout: 30_000, interval: 200 }).toEqual([["No longer needed", "ended"], ["No longer needed", "ended"]]);
+  const again = await ask("PLANE: move to My Cloud now, please.", nova);
+  expect(again).toContain("you can't move to My Cloud");
+  expect(again).toContain("Settings → Import & export → Copy to My Cloud, then Copy my bots to My Cloud");
+  expect(await cards(fx.local, nova), "no second card").toHaveLength(1);
+
+  expect((await fx.local("DELETE", `/api/bots/${nova.id}`)).status).toBe(200);
+  writeFileSync(files, JSON.stringify({ PLANE: [{ name: "ask_to_move", server: "agents", input: {} }] }));
+  await fx.copy.look();
+  expect(fx.copy.view(), "MausBot is all there is").toEqual({ phase: "offer" });
+  expect(await ask("PLANE: keep going while my laptop is closed.")).toContain("Copy my bots to My Cloud");
+  fx.account.state = FREE as never;
+  expect(phase()).toBeNull();
+}, hostTimeout(240_000));
+
 it("MausBot offers a My Cloud and moves nothing; the card is over once there is one, and MausBot comes over by itself with everything", async () => {
   expect(await ask("PLANE: I'm getting on a plane, keep going without my laptop.")).toContain("It moves nothing");
-  const [card] = await cards(fx.local);
+  const card = (await cards(fx.local)).at(-1);
   expect(card!.card).toMatchObject({ options: ["Cancel"], moveAsk: { state: "asking", offer: true, stays: true } });
   // Looked at again with nothing changed, it still asks, and names no place a phone could confirm.
   await fx.oneHome.kick();
-  expect((await cards(fx.local))[0]!.card!.moveAsk).toEqual({ state: "asking", note: "", offer: true, stays: true });
+  expect((await cards(fx.local)).at(-1)!.card!.moveAsk).toEqual({ state: "asking", note: "", offer: true, stays: true });
   expect((await fx.local("POST", `/api/threads/${maus.threadId}/respond`, { requestId: card!.card!.requestId, behavior: "allow" })).status).toBe(403);
   expect(phase()).toBeNull();
 
@@ -76,5 +102,5 @@ it("MausBot offers a My Cloud and moves nothing; the card is over once there is 
   const arrived = await bots(fx.onCloud);
   expect(arrived.filter((bot) => bot.defaultBot).map((bot) => bot.id), "the MausBot nobody used there makes way").toEqual([maus.id]);
   expect((await rows(fx.onCloud)).some((row) => row.role === "user" && row.text?.startsWith("PLANE")), "with its chat").toBe(true);
-  expect((await cards(fx.onCloud)).map((row) => row.card!.moveAsk!.state), "and no card still asking").toEqual(["ended"]);
+  expect((await cards(fx.onCloud)).map((row) => row.card!.moveAsk!.state), "and no card still asking").toEqual(["ended", "ended"]);
 }, hostTimeout(400_000));

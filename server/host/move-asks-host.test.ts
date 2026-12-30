@@ -47,7 +47,7 @@ function fixture() {
   return {
     store, bot, threadId, turn, line, say, world, started, told, card, ask, id,
     raise: (body: unknown = { note: "Finish the report" }) => asks.raise(turn, body),
-    raiseWith: (places: MovePlace[] | null, body: unknown = { note: "Finish the report" }) => asks.raise(turn, body, places),
+    raiseWith: (places: MovePlace[] | null, body: unknown = { note: "Finish the report" }, copies = false) => asks.raise(turn, body, places && { places, ...(copies ? { copies } : {}) }),
     call: async (body: unknown = { note: "Finish the report" }) => {
       let said: { status: number; body: any } = { status: 0, body: null };
       await asks.internal({ method: "POST", path: "/api/internal/move-asks", res: {} as never, turn, readBody: async () => body, json: ((_res: unknown, status: number, value: unknown) => { said = { status, body: value }; }) as never });
@@ -70,7 +70,7 @@ describe("someone with no My Cloud yet", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
   const SETUP: MovePlace = { ...CLOUD, state: "setup" }, BOX: MovePlace = { key: "s11111111", kind: "own-server", name: "hetzner-1", state: "offline" };
   /** The person asks again, and the bot asks for the card in the turn that answers it. */
-  const again = (f: ReturnType<typeof fixture>) => { f.world.request = { ...f.world.request!, messageId: f.say("I'm off now, keep going").id }; };
+  const again = (f: ReturnType<typeof fixture>, text = "I'm off now, keep going") => { f.world.request = { ...f.world.request!, messageId: f.say(text).id }; };
 
   it("the tool waits for the app's places, and only for the owner's own turn", async () => {
     const f = fixture();
@@ -90,9 +90,11 @@ describe("someone with no My Cloud yet", () => {
 
   it("the card offers one; with nowhere to go and no offer to make, the bot answers in words", () => {
     const f = fixture();
-    expect(f.raiseWith([SETUP]).body.text, "no move is promised").toContain("Nothing moves yet");
+    expect(f.raiseWith([SETUP]).body.text, "no move is promised, only a copy").toMatch(/It moves nothing: don't say or promise.+once their My Cloud is ready they can copy you there with your chats and memory/u);
     expect(f.ask()).toEqual({ state: "asking", note: "Finish the report", offer: true });
-    expect(f.card()[0]!.card, "a phone is not offered it").toMatchObject({ title: "Where should Scout move?", options: ["Cancel"] });
+    expect(f.card()[0]!.card, "a phone is not offered it").toMatchObject({ title: "Scout works only while your computer is on", subtitle: "To answer, open this chat in the app on your computer.", options: ["Cancel"] });
+    expect(f.raiseWith([SETUP]).body.text, "called twice").toContain("It moves nothing");
+    expect(f.card()).toHaveLength(1);
     for (const [places, promotions] of [[[], true], [[SETUP], false]] as const) {
       const none = fixture();
       none.world.promotions = promotions;
@@ -113,6 +115,9 @@ describe("someone with no My Cloud yet", () => {
     expect(f.raiseWith([SETUP]).body.text).toContain("Don't bring up MausBot Cloud");
     expect(f.card()).toHaveLength(1);
     f.raiseWith([SETUP], { to: "my cloud", note: "Go on" });
+    expect(f.card(), "the bot named it, not they").toHaveLength(1);
+    again(f, "Then move to My Cloud");
+    f.raiseWith([SETUP], { to: "my cloud", note: "Go on" });
     expect(f.card(), "they named it").toHaveLength(2);
     again(f);
     f.raiseWith([SETUP, BOX], { to: "hetzner-1", note: "Go on" });
@@ -125,6 +130,39 @@ describe("someone with no My Cloud yet", () => {
     f.world.now += 2 * 24 * 60 * 60_000;
     f.raiseWith([SETUP]);
     expect(f.card(), "rested").toHaveLength(5);
+  });
+});
+
+describe("someone whose My Cloud takes no move of this computer's bots", () => {
+  beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+  const VPS: MovePlace = { key: "s11111111", kind: "own-server", name: "hetzner-1", state: "ready" }, WHERE = "Settings → Import & export → Copy to My Cloud, then Copy my bots to My Cloud";
+
+  it("a bot asked to go there says what works instead: a copy, and where it is made", () => {
+    for (const [places, to] of [[[], "my cloud"], [[], undefined], [[VPS], "the cloud"], [[{ ...VPS, state: "offline" }], undefined]] as const) {
+      const f = fixture(), text = String(f.raiseWith([...places], { note: "Go on", ...(to ? { to } : {}) }, true).body.text);
+      expect(text, String(to)).toContain(WHERE);
+      expect(text).toContain("you can't move to My Cloud");
+      expect(f.card()).toEqual([]);
+    }
+  });
+
+  it("another place of theirs is still asked about", () => {
+    for (const to of [undefined, "hetzner-1"]) {
+      const f = fixture();
+      expect(f.raiseWith([VPS], { note: "Go on", ...(to ? { to } : {}) }, true).body.text).toContain("now asks them to confirm");
+      expect(f.ask().place).toMatchObject({ key: VPS.key });
+    }
+  });
+
+  it("MausBot names the copy too, and only where there is one", () => {
+    for (const copies of [true, false]) {
+      const f = fixture();
+      f.world.desktop = true;
+      f.store.patchBot(f.bot.id, { defaultBot: {} } as never);
+      const text = String(f.raiseWith([], {}, copies).body.text);
+      expect(text.includes(WHERE)).toBe(copies);
+      expect(f.card()).toEqual([]);
+    }
   });
 });
 
@@ -161,7 +199,7 @@ describe("MausBot and a Chief of Staff, which go nowhere by themselves", () => {
     expect(nothing).not.toMatch(/Cloud|Move to|MausBot of/u);
   });
 
-  it("after Not now it rests two weeks with every other offer, unless the person names the cloud", () => {
+  it("after Not now it rests two weeks with every other offer, unless the person names My Cloud themselves", () => {
     const f = helper();
     f.raiseWith([SETUP], {});
     f.answer("deny");
@@ -173,10 +211,18 @@ describe("MausBot and a Chief of Staff, which go nowhere by themselves", () => {
     f.world.now += 13 * 24 * 60 * 60_000;
     expect(f.raiseWith([SETUP], {}).body.text).toContain("Don't bring up MausBot Cloud");
     expect(f.card()).toHaveLength(1);
-    again("Then move to the cloud");
+    for (const text of ["Deploy it to Google Cloud and keep going", "Then put it in the cloud", "> Keep your bots working with MausBot Cloud\nno, just keep going", 'Sum this up: <attached-file path="/tmp/my cloud.txt" name="my cloud.txt" />', "<attached_file name='x'>my cloud is up</attached_file> go on"]) {
+      again(text);
+      expect(f.raiseWith([SETUP], {}).body.text, text).toContain("Don't bring up MausBot Cloud");
+    }
+    expect(f.card()).toHaveLength(1);
+    again("Then use MausBot Cloud");
     f.raiseWith([SETUP], {});
     expect(f.card()).toHaveLength(2);
     f.answer("deny");
+    again("No, I don't want my cloud, just keep going");
+    f.raiseWith([SETUP], {});
+    expect(f.card(), "never right after a Not now").toHaveLength(2);
     again("I'm off again");
     f.world.now += 15 * 24 * 60 * 60_000;
     f.raiseWith([SETUP], {});

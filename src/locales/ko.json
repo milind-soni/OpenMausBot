@@ -9233,6 +9233,7 @@
   "moveAsk.onComputer": "{bot}을(를) 옮기려면 컴퓨터의 앱에서 이 채팅을 여세요.",
   "moveAsk.stays": "{bot}은(는) 컴퓨터가 켜져 있을 때만 일해요",
   "moveAsk.staysOpen": "답하려면 컴퓨터의 앱에서 이 채팅을 여세요.",
+  "moveAsk.copyLater": "My Cloud의 봇은 이 컴퓨터가 꺼져 있어도 일해요. {bot}은(는) 여기에 남아요. My Cloud가 준비되면 채팅과 메모리와 함께 그곳으로 복사할 수 있어요.",
   "moveAsk.onPhone": "{bot}의 답변이 끝나면 시작돼요. 이동이 끝날 때까지 컴퓨터가 잠자기 상태가 되지 않게 해 주세요.",
   "moveAsk.then": "그곳에서 이어서 할 일: {note}",
   "moveAsk.overtaken": "새 메시지를 써서 옮기지 않았어요.",

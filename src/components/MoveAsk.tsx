@@ -75,8 +75,8 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const onComputer = Boolean(bridge()?.ask) && Boolean(bot);
   // A card raised as an offer keeps it: the app on this computer and its server settled that one may be made here.
   const plan = useCloudPlan(), offered = useCloudOffered(plan), promotions = useStoreSelector((state) => promotionsEnabled(state.config));
-  // Bought already: nothing is sold, and the card waits with them until My Cloud is there.
-  const bought = plan?.view.kind === "paid" || plan?.view.kind === "purchase";
+  // Bought already, a failed payment included: nothing is sold, and the card waits with them until My Cloud is there.
+  const bought = plan?.view.kind === "paid" || plan?.view.kind === "purchase" || plan?.view.kind === "attention";
   // A bot that goes nowhere: this computer's own page offers a My Cloud, and nothing else is ever on its card.
   const stays = ask.stays === true, sells = !stays || at.from === HERE, over = stays && at.from === MY_CLOUD;
   const places = (onComputer && sells && at.movable && known.on ? movePlaces(known, at.from) : []).filter((one) => !stays || one.state === "setup").filter((one) => one.state !== "setup" || bought || offered || (ask.offer === true && promotions));
@@ -88,7 +88,8 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
   const place = places.find((candidate) => candidate.key === picked) ?? firstPlace(ask.to, places);
   const price = cloudOfferView(useCloudOffer(place?.state === "setup" && offered, plan?.account?.offer), plan?.account ?? null).price;
   const name = bot?.name ?? t("approval.someone");
-  // No My Cloud yet: the card offers one, and moves nothing until it is there.
+  // No My Cloud yet: the card offers one and moves nothing. Whether it will take a move is known only once it is there,
+  // so what the card says of it then is a copy, which always goes.
   const setup = place?.state === "setup", offer = setup && !bought;
   const facts = useFacts(at.id, at.from, place, name);
   const listed = !stays && places.length > 0 && (open || !place);
@@ -107,15 +108,17 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
     void page.ask({ id: card.requestId!, botId: at.id, bot: name, code: facts.code }, place.key).then(refreshPlaceMoves, (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failed", { bot: name, place: placeName(place) })))
       .finally(() => setBusy(false));
   };
+  // An offer seen on another page or on a phone's: that is not a move to confirm.
+  const elsewhere = !onComputer && ask.offer === true && !ask.place;
   // Elsewhere there is nothing to choose: the app on the person's computer has the places.
-  const only = stays ? (over || (onComputer && sells) ? null : t("moveAsk.staysOpen")) : !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
+  const only = stays || elsewhere ? (over || (onComputer && sells && !elsewhere) ? null : t("moveAsk.staysOpen")) : !onComputer ? t("moveAsk.onComputer", { bot: name }) : !at.movable && known.on ? t("moveAsk.notFromHere", { bot: name }) : null;
   // What a try that didn't start says is new on the card is said once.
-  const lines = only ? [only] : [...facts.lines.filter((line) => !why?.includes(line)), ...(offer ? [t("cloudOffer.alwaysOn"), ...(price ? [price] : [])] : setup ? (stays ? [] : [t("homeScreen.setup")]) : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
+  const lines = only ? [only] : [...facts.lines.filter((line) => !why?.includes(line)), ...(offer ? [t("moveAsk.copyLater", { bot: name }), ...(price ? [price] : [])] : setup ? [t("moveAsk.copyLater", { bot: name })] : place ? [t("moveAsk.onPhone", { bot: name })] : [])];
   return (
     <div role="region" aria-label={t("approval.aria.pending")} data-ask-card="move" data-look="approval-card" data-shell="kicker" data-move-ask={place?.key ?? ""} className="px-4 pb-4 pt-3.5">
       <div className="flex min-w-0 items-start gap-2">
         <span aria-hidden="true" className="flex h-[22px] shrink-0 items-center text-ink-secondary">{place ? <PlaceIcon place={place} /> : stays ? <Monitor size={16} /> : <ArrowRightLeft size={16} />}</span>
-        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{offer ? t("cloudOffer.title") : stays ? t(over ? "computerAsk.state.ended" : setup ? "homeScreen.setup" : "moveAsk.stays", { bot: name }) : moveAskTitle(name, onComputer ? place : ask.place)}</h3>
+        <h3 dir="auto" data-approval-title="" className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-[22px] text-ink">{offer ? t("cloudOffer.title") : setup ? t("homeScreen.setup") : stays || elsewhere ? t(over ? "computerAsk.state.ended" : "moveAsk.stays", { bot: name }) : moveAskTitle(name, onComputer ? place : ask.place)}</h3>
         {place && places.length > 1 && !open && <button type="button" data-move-ask-change="" disabled={busy} onClick={() => setOpen(true)} className={cn(ASK_QUIET_BUTTON, "my-0 -me-2")}>{t("livesOn.change")}</button>}
       </div>
       {listed && <div role="menu" aria-label={t("placeMove.moveTo")} data-move-ask-places="" className="mt-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
@@ -123,7 +126,7 @@ export function MoveAskPanel({ message, bot, threadId }: { message: Message; bot
           checked={candidate.key === place?.key} disabled={busy || (candidate.state !== "ready" && candidate.state !== "setup")} data={{ "data-move-ask-place": candidate.key, "data-place-move-state": candidate.state }}
           onClick={() => { setPicked(candidate.key); setOpen(false); setError(null); }} />)}
       </div>}
-      {!offer && !stays && <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>}
+      {!setup && !stays && !elsewhere && <p dir="auto" data-move-ask-note="" className="mt-1 line-clamp-3 break-words text-[13px] leading-[18px] text-ink-secondary">{t("moveAsk.then", { note: ask.note })}</p>}
       {lines.map((line) => <p key={line} dir="auto" data-move-ask-line="" className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{line}</p>)}
       {why && <AskError className="mt-2">{why}</AskError>}
       <div data-ask-actions="" className="mt-3 flex flex-wrap items-center justify-end gap-2">

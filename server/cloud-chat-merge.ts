@@ -366,7 +366,7 @@ function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord
 /** A card that only offers a My Cloud is over in a chat that came here: its rows go once, so where it was asked can't say so later. */
 function offerOver(row: Message): Message {
   const ask = row.card?.moveAsk;
-  return ask?.stays && ask.state === "asking" ? { ...row, card: { ...row.card!, title: moveAskText("computerAsk.state.ended"), subtitle: "", options: [], dismissed: true, moveAsk: { ...ask, state: "ended" } } } : row;
+  return ask?.state === "asking" && (ask.stays || (ask.offer && !ask.place)) ? { ...row, card: { ...row.card!, title: moveAskText("computerAsk.state.ended"), subtitle: "", options: [], dismissed: true, moveAsk: { ...ask, state: "ended" } } } : row;
 }
 
 /**

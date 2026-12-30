@@ -59,25 +59,33 @@ export interface MoveAsksDeps {
   log?(line: string): void;
 }
 
+/** What the app said when a tool asked: every other place of the person's, and whether this computer's bots can be copied
+ * to a My Cloud that takes no move of theirs. */
+interface Known { places: MovePlace[]; copies?: boolean }
+
 /** One ask as the app reads it. */
 export interface MoveAskView { id: string; botId: string; threadId: string; bot: string; ask: MoveAskCard }
 
 const NOTE_MAX = 500, TO_MAX = 80;
 /** How long the tool waits for the app to say which places there are; without its word the card asks as it is. */
 const PLACES_MS = 5_000;
-const OFFERED = "They have no other place that can take you now, so a card in this chat offers them a My Cloud. Nothing moves yet: don't promise it. Say in one short sentence that you work only while this computer is on and that the card shows a way to go on without it, and end your turn.";
+/** For every bot: whether My Cloud will take a move is known only once it is there, a copy always goes. */
+const OFFERED = "They have no My Cloud yet, so a card in this chat shows them one: bots there work while this computer is off. It moves nothing: don't say or promise that you or this work go there. Say in one or two short sentences that you work only while this computer is on and stay here, and that once their My Cloud is ready they can copy you there with your chats and memory; then end your turn.";
+/** Where a copy is made, by the names the app gives it. */
+const COPIES = "they can copy their bots to My Cloud, with their chats and memory, and those work there while this computer is off: Settings → Import & export → Copy to My Cloud, then Copy my bots to My Cloud";
+const COPY_INSTEAD = `No card was shown: you can't move to My Cloud. Say in one or two short sentences that you work only while this computer is on and stay here, and that ${COPIES}. Promise nothing else, and go on here.`;
 /** A My Cloud offer answered Not now isn't put up again for as long as the Cloud popup rests (src/lib/cloud-popup.ts). */
 const OFFER_REST_MS = 14 * 24 * 60 * 60_000;
 const STAY = "Say in one short sentence that you work only while this computer is on and awake, and go on here.";
 const NOWHERE = `No card was shown: they have no other place of their own to move to. ${STAY}`;
-const RESTING = `No card was shown: no other place of their own can take you now, and they chose Not now when they were offered MausBot Cloud lately. ${STAY} Don't bring up MausBot Cloud.`;
+const RESTING = `No card was shown: they have no My Cloud yet, and they chose Not now when they were offered MausBot Cloud lately. ${STAY} Don't bring up MausBot Cloud.`;
 /** For a bot that goes nowhere by itself: MausBot, which every place has its own of, and a Chief of Staff. */
-const STAYS_OFFERED = "No place of theirs could go on without this computer, so a card in this chat offers them MausBot Cloud. It moves nothing: don't say or promise that you or this work go there. Say in one short sentence that you work only while this computer is on and that the card shows how their bots can keep working while it's off, and end your turn.";
 const STAYS = `No card was shown: asking in this chat doesn't move you. ${STAY}`;
 const STAYS_RESTING = `No card was shown: asking in this chat doesn't move you, and they chose Not now when they were offered MausBot Cloud lately. ${STAY} Don't bring up MausBot Cloud.`;
-/** What works for them today, from the places that answer now and the bots that live here. */
-function staysText(ready: readonly string[], movable: boolean): string {
-  const ways = [...(movable ? ["their other bots can move: right-click a bot's name in the sidebar and choose Move to"] : []), ...(ready.length ? [`${ready.join(" and ")} ${ready.length > 1 ? "each have" : "has"} a MausBot of its own that they can ask there`] : [])];
+/** What works for them today, from the places that answer now and the bots that live here. `copies`: these bots can be
+ * copied to their My Cloud. */
+function staysText(ready: readonly string[], movable: boolean, copies: boolean): string {
+  const ways = [...(movable ? ["their other bots can move: right-click a bot's name in the sidebar and choose Move to"] : []), ...(ready.length ? [`${ready.join(" and ")} ${ready.length > 1 ? "each have" : "has"} a MausBot of its own that they can ask there`] : []), ...(copies ? [COPIES] : [])];
   return ways.length ? `No card was shown: asking in this chat doesn't move you. Say in one short sentence that you work only while this computer is on, and that ${ways.join(", or that ")}. Promise nothing else, and go on here.` : STAYS;
 }
 const MADE_HERE = "No card was shown: you were made on My Cloud, and only a bot that came there from one of their computers can move away. Say so in one short sentence, and go on here.";
@@ -92,6 +100,11 @@ const MENU = "They can move you themselves: right-click your name in the sidebar
 const place = z.object({
   key: z.string().regex(/^(?:computer|cloud|s[0-9a-f]{8})$/u), kind: z.enum(["my-cloud", "own-server", "home-computer", "this-computer"]), name: z.string().trim().min(1).max(80),
 });
+/** The person's own words, without what they quoted or attached, name My Cloud. */
+const namesMyCloud = (text: string | undefined): boolean => /\b(?:my|mausbot) cloud\b/iu.test((text ?? "").replace(/<(attached[-_]\w+)\b[^>]*>(?:[\s\S]*?<\/\1>)?/gu, " ").replace(/^\s*>.*$/gmu, " "));
+/** Nothing on this card is a move: it shows a My Cloud, and no place is known the bot could go to. */
+const offersOnly = (ask: MoveAskCard): boolean => ask.stays === true || (ask.offer === true && !ask.place);
+const MY_CLOUD: MovePlace = { key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" };
 const placesSchema = z.array(place.extend({ state: z.enum(["ready", "update", "shared", "offline", "setup"]) })).max(50);
 const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("suggest"), places: placesSchema }),
@@ -128,17 +141,27 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     else if (ids?.delete(messageId) && !ids.size) open.delete(threadId);
   };
   /** Tools that wait for the app's list of places. */
-  const waiting = new Set<(places: MovePlace[] | null) => void>();
-  function placesNow(): Promise<MovePlace[] | null> {
+  const waiting = new Set<(known: Known | null) => void>();
+  function placesNow(): Promise<Known | null> {
     return new Promise((resolve) => {
-      const done = (places: MovePlace[] | null) => { clearTimeout(timer); waiting.delete(done); resolve(places); };
+      const done = (known: Known | null) => { clearTimeout(timer); waiting.delete(done); resolve(known); };
       const timer = setTimeout(() => done(null), PLACES_MS);
       waiting.add(done);
       if (!deps.tellApp()) done(null);
     });
   }
   /** Not now on a My Cloud offer, in any chat, within the rest. */
-  const resting = () => every().some(({ message }) => message.card!.moveAsk!.offer && message.card!.moveAsk!.state === "declined" && now() - (message.card!.moveAsk!.declinedAt ?? message.at) < OFFER_REST_MS);
+  const declinedOffers = () => every().filter(({ message }) => message.card!.moveAsk!.offer && message.card!.moveAsk!.state === "declined");
+  const resting = () => declinedOffers().some(({ message }) => now() - (message.card!.moveAsk!.declinedAt ?? message.at) < OFFER_REST_MS);
+  /** The offer may come up for this line: outside the rest, or the person names My Cloud themselves. Their first words
+   * after a Not now in the same chat don't bring it back, whatever they name. */
+  function offerable(threadId: string, asked: Message): boolean {
+    if (!resting()) return true;
+    if (!namesMyCloud(asked.text)) return false;
+    const chat = store.messagesFor(threadId), declined = new Set(declinedOffers().filter((one) => one.threadId === threadId).map(({ message }) => message.id));
+    const before = chat.slice(0, chat.findIndex((message) => message.id === asked.id)).findLast((message) => declined.has(message.id) || (message.kind === "text" && personWrote(message)));
+    return !before || !declined.has(before.id);
+  }
   const row = (threadId: string, messageId: string) => store.messagesFor(threadId).find((message) => message.id === messageId && message.card?.moveAsk);
   const every = (): Array<{ threadId: string; message: Message }> => optionCardsForTools([MOVE_ASK_TOOL]).flatMap(({ threadId, messageId }) => {
     const message = row(threadId, messageId);
@@ -152,7 +175,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
   const confirmable = (ask: MoveAskCard) => Boolean(ask.place) && ask.code !== undefined;
   function words(ask: MoveAskCard, bot: string): { title: string; subtitle: string; options: string[] } {
     const names = { bot, place: ask.place?.name ?? "" };
-    if (ask.stays) {
+    if (offersOnly(ask)) {
       const over = moveAskOutcome(ask);
       return over ? { title: moveAskText(over), subtitle: "", options: [] } : { title: moveAskText("moveAsk.stays", names), subtitle: moveAskText("moveAsk.staysOpen"), options: ["Cancel"] };
     }
@@ -180,7 +203,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (change.type === "thread.deleted") open.delete(change.threadId);
     if (change.type !== "message" || !personWrote(change.message) || !open.has(change.threadId)) return;
     queueMicrotask(() => {
-      for (const id of open.get(change.threadId) ?? []) { const card = row(change.threadId, id); if (card && moveAskOpen(card.card!.moveAsk!.state)) settle(change.threadId, card, card.card!.moveAsk!.stays ? "ended" : "overtaken"); }
+      for (const id of open.get(change.threadId) ?? []) { const card = row(change.threadId, id); if (card && moveAskOpen(card.card!.moveAsk!.state)) settle(change.threadId, card, offersOnly(card.card!.moveAsk!) ? "ended" : "overtaken"); }
     });
   });
 
@@ -196,30 +219,28 @@ export function createMoveAsks(deps: MoveAsksDeps) {
 
   /** The same tool for a bot that goes nowhere by itself: the My Cloud offer alone, and only to someone with no other
    * place of their own; to anyone else, words about what works. */
-  function offerOnly(turn: Turn, bot: { name: string }, asked: Message, places: MovePlace[] | null): string {
+  function offerOnly(turn: Turn, bot: { name: string }, asked: Message, known: Known | null): string {
     const before = store.messagesFor(turn.threadId).findLast((message) => message.card?.moveAsk && message.requestMessageId === asked.id)?.card!.moveAsk!.state;
-    if (before) return before === "asking" ? STAYS_OFFERED : "They already answered that card. Carry on here, and don't bring it up again unless they do.";
-    const others = (places ?? []).filter((one) => one.state !== "setup"), setup = (places ?? []).filter((one) => one.state === "setup" && deps.promotions());
+    if (before) return before === "asking" ? OFFERED : "They already answered that card. Carry on here, and don't bring it up again unless they do.";
+    const places = known?.places ?? [], others = places.filter((one) => one.state !== "setup"), setup = places.filter((one) => one.state === "setup" && deps.promotions());
     if (others.length || !setup.length) return staysText(others.filter((one) => one.state === "ready").map((one) => line(one.name, TO_MAX) ?? "").filter(Boolean),
-      others.some((one) => one.state === "ready") && store.bots.some((one) => !stays(one) && !one.movedTo && !one.home && !one.hidden));
-    // The person's own words name it here: this tool takes none of the bot's.
-    if (resting() && !matchMovePlace(asked.text, setup)) return STAYS_RESTING;
+      others.some((one) => one.state === "ready") && store.bots.some((one) => !stays(one) && !one.movedTo && !one.home && !one.hidden), known?.copies === true);
+    if (!offerable(turn.threadId, asked)) return STAYS_RESTING;
     const ask: MoveAskCard = { state: "asking", note: "", offer: true, stays: true };
     const message = store.appendMessage(turn.threadId, { role: "bot", kind: "options", requestMessageId: asked.id, card: { ...words(ask, bot.name), requestId: newId(), tool: MOVE_ASK_TOOL, moveAsk: ask } });
     track(turn.threadId, message.id, "asking");
-    return STAYS_OFFERED;
+    return OFFERED;
   }
 
-  /** POST /api/internal/move-asks: { to?, note } from a bot's turn. `places`: every other place of the person's, as the
-   * app just listed them; null when it said nothing. */
-  function raise(turn: Turn, body: unknown, places: MovePlace[] | null = null): { status: number; body: Record<string, unknown> } {
+  /** POST /api/internal/move-asks: { to?, note } from a bot's turn. `known`: what the app just said; null, nothing. */
+  function raise(turn: Turn, body: unknown, known: Known | null = null): { status: number; body: Record<string, unknown> } {
     if (!deps.active(turn)) return { status: 401, body: { error: "This turn has ended." } };
     const no = (error: string) => ({ status: 403, body: { error } });
     const bot = store.bot(turn.botId);
     if (!bot || store.groupByThread(turn.threadId)) return no("Only a bot's own chat with its person can move it. Tell them to ask you there.");
     if (deps.desktop && stays(bot)) {
       const asked = askedLine(turn);
-      return asked ? { status: 200, body: { text: offerOnly(turn, bot, asked, places) } } : no("Only the person's own message in this chat can bring that up, and this turn isn't answering one. Go on with your work.");
+      return asked ? { status: 200, body: { text: offerOnly(turn, bot, asked, known) } } : no("Only the person's own message in this chat can bring that up, and this turn isn't answering one. Go on with your work.");
     }
     if (bot.defaultBot) return no("Every place has a helper like you, so you stay here. Your other bots can move.");
     if (bot.chiefOfStaff) return no("A Chief of Staff stays with its team, so you can't move by yourself.");
@@ -236,13 +257,18 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (state === "declined") return { status: 200, body: { text: "They chose Not now, so you stay here. Carry on here, and don't ask again unless they do." } };
     if (before && state === "asking") {
       const { place: _place, code: _code, error: _error, to: _to, ...ask } = before.card!.moveAsk!;
-      askAgain(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
+      const again = askAgain(turn.threadId, before, { ...ask, ...(to ? { to } : {}), note });
+      if (offersOnly(again)) { deps.tellApp(); return { status: 200, body: { text: OFFERED } }; }
     } else if (before) return { status: 200, body: { text: "They already answered that card. End your turn now." } };
     else {
-      const listed = places?.filter((candidate) => candidate.state !== "setup" || deps.promotions());
+      const listed = known?.places.filter((candidate) => candidate.state !== "setup" || deps.promotions()), ready = listed?.some((candidate) => candidate.state === "ready");
+      // Their My Cloud takes no move, and it is what they mean, or nothing else could take the bot now.
+      if (known?.copies && listed && (to ? !listed.length || matchMovePlace(to, [...listed, MY_CLOUD])?.key === MY_CLOUD.key : !ready)) return { status: 200, body: { text: COPY_INSTEAD } };
       if (listed && !listed.length) return { status: 200, body: { text: NOWHERE } };
-      const offer = Boolean(listed?.some((candidate) => candidate.state === "setup")) && !listed!.some((candidate) => candidate.state === "ready");
-      if (offer && !matchMovePlace(to, listed!) && resting()) return { status: 200, body: { text: RESTING } };
+      const named = listed && matchMovePlace(to, listed);
+      const offer = Boolean(listed?.some((candidate) => candidate.state === "setup")) && (!ready || named?.state === "setup");
+      // Another place of theirs that they named: the card says why it can't take the bot now.
+      if (offer && (!named || named.state === "setup") && !offerable(turn.threadId, asked)) return { status: 200, body: { text: RESTING } };
       const found = listed && suggestMovePlace(to, listed);
       const ask: MoveAskCard = { state: "asking", ...(to ? { to } : {}), note, ...(found ? { place: { key: found.key, kind: found.kind, name: found.name } } : {}), ...(offer ? { offer: true } : {}) };
       const message = store.appendMessage(turn.threadId, { role: "bot", kind: "options", requestMessageId: asked.id, card: { ...words(ask, bot.name), requestId: newId(), tool: MOVE_ASK_TOOL, moveAsk: ask } });
@@ -320,7 +346,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
         return put(threadId, message, { ...rest, state: "waiting", by: body.by, place: body.place.kind === "this-computer" && body.by !== deps.self ? { ...body.place, kind: "home-computer" } : body.place });
       }
       case "go": return go(threadId, message);
-      case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, ask.stays ? "ended" : "cancelled") : ask;
+      case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, offersOnly(ask) ? "ended" : "cancelled") : ask;
       case "refused": {
         if (ask.state !== "waiting" && ask.state !== "moving") return ask;
         const { by, phone: _phone, place: _place, code: _code, ...rest } = ask;
@@ -351,9 +377,9 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     if (!id && path !== "/api/move-asks") return PASS;
     if (!deps.owner(auth)) { req.resume(); return json(res, 403, { error: NOT_OWNER }); }
     if (!id && method === "POST") {
-      const listed = z.object({ places: placesSchema }).safeParse(await readBody(req, 64 * 1024));
+      const listed = z.object({ places: placesSchema, copies: z.boolean().optional() }).safeParse(await readBody(req, 64 * 1024));
       if (!listed.success) return json(res, 400, { error: "send { places }" });
-      for (const done of waiting) done(listed.data.places);
+      for (const done of waiting) done(listed.data);
       return json(res, 200, { v: 1 });
     }
     if (!id) {

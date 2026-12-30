@@ -40,6 +40,7 @@ export function parseMoveAsks(value) {
  *   begin(botId: string, key: string, code: { folder: string } | null): Promise<unknown>,
  *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
  *   sold?(): boolean,
+ *   copies?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
  *   changed?(): void,
@@ -53,9 +54,10 @@ export function parseMoveAsks(value) {
  * throws the sentence that refuses it; `code`: the folder whose project goes along. `code`: what would be said of the bot's
  * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
- * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `letGo`: a refused move is closed. `changed`: the page asks again.
+ * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
+ * `letGo`: a refused move is closed. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -212,15 +214,16 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
     // A bot's tool waits to hear where it could go at all.
     if (answer.body?.wanted === true) {
       targets = (await places()).filter((target) => target.key !== "computer");
-      await here.session.call("POST", "/api/move-asks", { places: targets });
+      await here.session.call("POST", "/api/move-asks", { places: targets, ...(copies() ? { copies: true } : {}) });
     }
     for (const card of list(answer.body?.asks)) {
       if (!record(card) || !ID.test(card.id ?? "") || !ID.test(card.botId ?? "") || !record(card.ask) || entryOf(card.id) || closed) continue;
       const { state, place } = card.ask;
-      if (state === "asking" && card.ask.stays === true) {
-        // It only offers a My Cloud: over once there is one, or another place of theirs.
-        const over = sold() || (targets ??= (await places()).filter((target) => target.key !== "computer")).some((target) => target.state !== "setup");
-        if (over) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "cancel" });
+      const offers = state === "asking" && (card.ask.stays === true || (card.ask.offer === true && !place));
+      if (offers) targets ??= (await places()).filter((target) => target.key !== "computer");
+      // It only offers a My Cloud: over once there is one. A bot that can move is asked where to then, if it can go anywhere.
+      if (offers && (card.ask.stays === true ? sold() || targets.some((target) => target.state !== "setup") : sold() && !targets.some((target) => target.state === "ready"))) {
+        await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "cancel" });
       } else if (state === "asking" && !place) {
         targets ??= (await places()).filter((target) => target.key !== "computer");
         const named = await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "suggest", places: targets });
