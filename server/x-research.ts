@@ -17,6 +17,8 @@ const REPLIES_PAGE = 20;
 const MAX_PAGES = 3;
 const TEXT_LIMIT = 1_500;
 const QUOTE_LIMIT = 300;
+const ARTICLE_TITLE_LIMIT = 300;
+const ARTICLE_LIMIT = 18_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Longer than the relay's own 30 s with treg (openmaus-cloud X_TIMEOUT_MS): the relay's answer, counted or given
  * back, arrives before this side gives up and falls back to a second, also counted, call. */
@@ -73,7 +75,7 @@ export class XResearchError extends Error {
   }
 }
 
-export interface XQuoted { url: string; author: string; text: string }
+export interface XQuoted { url: string; author: string; text: string; articleTitle?: string; articleMarkdown?: string }
 export interface XPost {
   id: string;
   url: string;
@@ -81,6 +83,8 @@ export interface XPost {
   authorName?: string;
   createdAt?: string;
   text: string;
+  articleTitle?: string;
+  articleMarkdown?: string;
   likes?: number;
   reposts?: number;
   replies?: number;
@@ -204,6 +208,160 @@ function clip(value: string, limit: number): string {
   return points.length <= limit ? value : `${points.slice(0, limit).join("")}…`;
 }
 
+function codeFenceFor(code: string): string {
+  let longest = 0;
+  for (const match of code.matchAll(/`+/g)) {
+    if (match[0].length > longest) longest = match[0].length;
+  }
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function readEntityMap(raw: unknown): Map<string, Row> {
+  const map = new Map<string, Row>();
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      if (!isRow(entry) || entry.key === undefined || entry.key === null) continue;
+      map.set(String(entry.key), isRow(entry.value) ? entry.value : entry);
+    }
+  } else if (isRow(raw)) {
+    for (const [key, entry] of Object.entries(raw)) {
+      if (!isRow(entry)) continue;
+      map.set(key, isRow(entry.value) ? entry.value : entry);
+    }
+  }
+  return map;
+}
+
+function entityMarkdown(entity: Row): string | undefined {
+  const type = typeof entity.type === "string" ? entity.type.toUpperCase() : "";
+  const data = isRow(entity.data) ? entity.data : entity;
+  if (type === "MARKDOWN" || typeof data.markdown === "string") return firstText(data.markdown)?.trim();
+  if (type === "CODE_BLOCK" || typeof data.code === "string") {
+    const code = typeof data.code === "string" ? data.code.replace(/\r\n/g, "\n").trimEnd() : "";
+    if (!code) return undefined;
+    const lang = typeof data.language === "string" ? data.language.replace(/[^A-Za-z0-9_+-]/g, "") : "";
+    const fence = codeFenceFor(code);
+    return `${fence}${lang}\n${code}\n${fence}`;
+  }
+  if (type === "LINK") return firstText(data.url)?.trim();
+  if (type === "TWEET") {
+    const tweetId = idOf(data.tweetId, data.tweet_id, data.id);
+    return tweetId ? `https://x.com/i/status/${tweetId}` : undefined;
+  }
+  if (type === "MEDIA") return firstText(data.caption)?.trim();
+  return undefined;
+}
+
+/** Render an X Article's Draft.js content_state (blocks + entityMap) into plain Markdown. */
+function renderDraftJsMarkdown(content: unknown): string | undefined {
+  if (!isRow(content) || !Array.isArray(content.blocks)) return undefined;
+  const entities = readEntityMap(content.entityMap ?? content.entity_map);
+  const segments: Array<{ kind: "ul" | "ol" | "block"; text: string }> = [];
+  let codeLines: string[] = [];
+  let orderedIndex = 0;
+
+  const flushCode = () => {
+    if (!codeLines.length) return;
+    const code = codeLines.join("\n").trimEnd();
+    codeLines = [];
+    if (!code) return;
+    const fence = codeFenceFor(code);
+    segments.push({ kind: "block", text: `${fence}\n${code}\n${fence}` });
+  };
+
+  for (const rawBlock of content.blocks) {
+    if (!isRow(rawBlock)) continue;
+    const type = typeof rawBlock.type === "string" ? rawBlock.type : "unstyled";
+    const text = typeof rawBlock.text === "string" ? rawBlock.text : "";
+    if (type === "code-block") {
+      orderedIndex = 0;
+      codeLines.push(text.replace(/\r\n/g, "\n"));
+      continue;
+    }
+    flushCode();
+    if (type !== "ordered-list-item") orderedIndex = 0;
+
+    if (type === "atomic") {
+      const ranges = Array.isArray(rawBlock.entityRanges) ? rawBlock.entityRanges : [];
+      const seen = new Set<string>();
+      const parts: string[] = [];
+      for (const range of ranges) {
+        if (!isRow(range) || range.key === undefined || range.key === null) continue;
+        const key = String(range.key);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const entity = entities.get(key);
+        const rendered = entity ? entityMarkdown(entity) : undefined;
+        if (rendered) parts.push(rendered);
+      }
+      const fallback = text.trim();
+      const rendered = parts.length ? parts.join("\n\n") : fallback;
+      if (rendered) segments.push({ kind: "block", text: rendered });
+      continue;
+    }
+
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    if (type === "header-one") segments.push({ kind: "block", text: `# ${trimmed}` });
+    else if (type === "header-two") segments.push({ kind: "block", text: `## ${trimmed}` });
+    else if (type === "header-three") segments.push({ kind: "block", text: `### ${trimmed}` });
+    else if (type === "header-four") segments.push({ kind: "block", text: `#### ${trimmed}` });
+    else if (type === "blockquote") segments.push({ kind: "block", text: trimmed.replace(/\r?\n/g, "\n").split("\n").map((line) => `> ${line}`).join("\n") });
+    else if (type === "unordered-list-item") segments.push({ kind: "ul", text: `- ${trimmed}` });
+    else if (type === "ordered-list-item") {
+      orderedIndex += 1;
+      segments.push({ kind: "ol", text: `${orderedIndex}. ${trimmed}` });
+    } else {
+      segments.push({ kind: "block", text: trimmed });
+    }
+  }
+  flushCode();
+
+  if (!segments.length) return undefined;
+  let out = segments[0]!.text;
+  for (let i = 1; i < segments.length; i++) {
+    const prev = segments[i - 1]!;
+    const curr = segments[i]!;
+    const joiner = prev.kind !== "block" && prev.kind === curr.kind ? "\n" : "\n\n";
+    out += joiner + curr.text;
+  }
+  return out;
+}
+
+function extractArticle(row: Row, limit: number): { title?: string; markdown?: string } | undefined {
+  const articleRaw = [
+    at(row, "article", "article_results", "result"),
+    at(row, "article_results", "result"),
+    row.article,
+  ].find(isRow);
+  if (!articleRaw) return undefined;
+  const title = firstText(articleRaw.title)?.trim();
+  const body = renderDraftJsMarkdown(articleRaw.content_state ?? articleRaw.contentState ?? articleRaw.content)
+    ?? firstText(articleRaw.markdown, articleRaw.plain_text, articleRaw.plainText, articleRaw.preview_text, articleRaw.previewText)?.trim();
+  if (!title && !body) return undefined;
+  return {
+    ...(title ? { title: clip(title, ARTICLE_TITLE_LIMIT) } : {}),
+    ...(body ? { markdown: clip(body, limit) } : {}),
+  };
+}
+
+/** Trim `articleMarkdown` when JSON escaping pushes a single post past `budget`. */
+function fitArticleBudget(post: XPost, budget: number): XPost {
+  if (!post.articleMarkdown || JSON.stringify(post).length <= budget) return post;
+  const points = Array.from(post.articleMarkdown);
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate: XPost = { ...post, articleMarkdown: `${points.slice(0, mid).join("")}…` };
+    if (JSON.stringify(candidate).length <= budget) low = mid;
+    else high = mid - 1;
+  }
+  if (low > 0) return { ...post, articleMarkdown: `${points.slice(0, low).join("")}…` };
+  const { articleMarkdown: _drop, ...rest } = post;
+  return rest;
+}
+
 /** Unix seconds (or milliseconds), or a date string, as ISO time. */
 function timeOf(value: unknown): string | undefined {
   const n = firstCount(value);
@@ -221,7 +379,7 @@ function postUrl(id: string, handle: string | undefined, given: string | undefin
 /** One post from any scraper's row, or null when it has no usable id.
  * Undefined fields are dropped by JSON.stringify, so a field a scraper left
  * out never reaches the bot as a made-up zero. */
-export function toPost(raw: unknown, knownHandle?: string): XPost | null {
+export function toPost(raw: unknown, knownHandle?: string, options?: { articleLimit?: number }): XPost | null {
   if (!isRow(raw)) return null;
   // X's own GraphQL rows keep most fields under `legacy`; a field on the row
   // itself wins.
@@ -237,7 +395,8 @@ export function toPost(raw: unknown, knownHandle?: string): XPost | null {
     knownHandle,
   )?.replace(/^@/, "");
   const quotedRaw = [row.quoted, row.quotedTweet, row.quoted_tweet, row.quoted_status, at(row, "quoted_status_result", "result")].find(isRow);
-  const quoted = quotedRaw ? toPost(quotedRaw) : null;
+  const quoted = quotedRaw ? toPost(quotedRaw, undefined, { articleLimit: QUOTE_LIMIT }) : null;
+  const article = extractArticle(row, options?.articleLimit ?? TEXT_LIMIT);
   return {
     id,
     url: postUrl(id, handle, firstText(row.url)),
@@ -245,13 +404,23 @@ export function toPost(raw: unknown, knownHandle?: string): XPost | null {
     authorName: firstText(row.authorName, at(row, "author", "name"), at(row, "user", "name"), at(user, "legacy", "name"), at(user, "core", "name")),
     createdAt: timeOf(row.createdUtc ?? row.created_at ?? row.createdAt),
     text: clip(firstText(at(row, "note_tweet", "note_tweet_results", "result", "text"), row.full_text, row.text) ?? "", TEXT_LIMIT),
+    ...(article?.title ? { articleTitle: article.title } : {}),
+    ...(article?.markdown ? { articleMarkdown: article.markdown } : {}),
     likes: firstCount(row.likeCount, row.likes, row.favorite_count, row.like_count),
     reposts: firstCount(row.retweetCount, row.repostCount, row.retweets, row.retweet_count),
     replies: firstCount(row.replyCount, row.replies, row.reply_count),
     quotes: firstCount(row.quoteCount, row.quotes, row.quote_count),
     views: firstCount(row.viewCount, row.views, at(row, "views", "count"), row.view_count),
     isReply: typeof row.isReply === "boolean" ? row.isReply : undefined,
-    quoted: quoted ? { url: quoted.url, author: quoted.author, text: clip(quoted.text, QUOTE_LIMIT) } : undefined,
+    quoted: quoted
+      ? {
+          url: quoted.url,
+          author: quoted.author,
+          text: clip(quoted.text, QUOTE_LIMIT),
+          ...(quoted.articleTitle ? { articleTitle: quoted.articleTitle } : {}),
+          ...(quoted.articleMarkdown ? { articleMarkdown: clip(quoted.articleMarkdown, QUOTE_LIMIT) } : {}),
+        }
+      : undefined,
   };
 }
 
@@ -507,14 +676,15 @@ export function createXRelayClient(options: { url: string; token: string; own?: 
     async post({ id, handle, replies }) {
       const url = handle ? `https://x.com/${handle}/status/${id}` : `https://x.com/i/web/status/${id}`;
       const answer = await call(TREG_X_ENDPOINTS.post, { url });
-      const post = at(answer, "output", "found") === false ? null : toPost(at(answer, "output", "data"), handle);
-      if (!post) throw new XResearchError("not_found", X_MESSAGES.postNotFound);
+      const rawPost = at(answer, "output", "found") === false ? null : toPost(at(answer, "output", "data"), handle, { articleLimit: ARTICLE_LIMIT });
+      if (!rawPost) throw new XResearchError("not_found", X_MESSAGES.postNotFound);
+      const post = fitArticleBudget(rawPost, RESULT_BUDGET - 100);
       if (!replies) return { post };
       const page = await withFallback(
         () => list(TREG_X_ENDPOINTS.replies, { url }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: true, pages: 1 }),
         () => list(TREG_X_ENDPOINTS.repliesRouted, { tweet_id: id }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: false, pages: 1 }),
       );
-      const fit = fitting(page.posts, RESULT_BUDGET - JSON.stringify(post).length);
+      const fit = fitting(page.posts, Math.max(0, RESULT_BUDGET - JSON.stringify(post).length - 64));
       return { post, replies: page.posts.slice(0, fit), moreReplies: page.more || fit < page.posts.length };
     },
     async profile(handle) {

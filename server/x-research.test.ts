@@ -210,6 +210,97 @@ describe("toPost", () => {
     const post = toPost(searchRow("11", { quotedTweet: searchRow("12", { authorUsername: "grok", text: "q".repeat(400) }) }));
     expect(post?.quoted).toEqual({ url: "https://x.com/grok/status/12", author: "@grok", text: `${"q".repeat(300)}…` });
   });
+
+  it("extracts X Article title and Draft.js Markdown blocks, including array entityMap MARKDOWN blocks", () => {
+    const articlePost = toPost({
+      ...graphqlRow,
+      rest_id: "88",
+      legacy: { ...graphqlRow.legacy, full_text: "https://t.co/article88" },
+      article: {
+        article_results: {
+          result: {
+            title: "How We Built It",
+            content_state: {
+              blocks: [
+                { type: "header-one", text: "Overview" },
+                { type: "unstyled", text: "Intro paragraph." },
+                { type: "header-two", text: "Checklist" },
+                { type: "unordered-list-item", text: "First bullet" },
+                { type: "unordered-list-item", text: "Second bullet" },
+                { type: "ordered-list-item", text: "Step one" },
+                { type: "ordered-list-item", text: "Step two" },
+                { type: "blockquote", text: "Measure twice." },
+                { type: "code-block", text: "const x = 1;" },
+                { type: "code-block", text: "console.log(x);" },
+                { type: "atomic", text: " ", entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+                { type: "atomic", text: " ", entityRanges: [{ key: 1, offset: 0, length: 1 }] },
+              ],
+              entityMap: [
+                { key: "0", value: { type: "MARKDOWN", data: { markdown: "```ts\nexport const ok = true;\n```" } } },
+                { key: "1", value: { type: "TWEET", data: { tweetId: "999" } } },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(articlePost?.articleTitle).toBe("How We Built It");
+    expect(articlePost?.articleMarkdown).toBe([
+      "# Overview",
+      "Intro paragraph.",
+      "## Checklist",
+      "- First bullet\n- Second bullet",
+      "1. Step one\n2. Step two",
+      "> Measure twice.",
+      "```\nconst x = 1;\nconsole.log(x);\n```",
+      "```ts\nexport const ok = true;\n```",
+      "https://x.com/i/status/999",
+    ].join("\n\n"));
+  });
+
+  it("extracts X Article from object entityMap, plain_text fallback, and quoted articles", () => {
+    const objectMap = toPost({
+      id: "89",
+      authorUsername: "maus",
+      text: "https://t.co/article89",
+      article: {
+        title: "Field Notes",
+        content: {
+          blocks: [
+            { type: "unstyled", text: "Body line." },
+            { type: "atomic", text: " ", entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+          ],
+          entityMap: {
+            "0": { type: "CODE_BLOCK", data: { language: "sh", code: "echo ```hi```" } },
+          },
+        },
+      },
+    });
+    expect(objectMap?.articleTitle).toBe("Field Notes");
+    expect(objectMap?.articleMarkdown).toBe("Body line.\n\n````sh\necho ```hi```\n````");
+
+    const plainFallback = toPost({
+      id: "90",
+      authorUsername: "maus",
+      text: "https://t.co/article90",
+      article: { title: "Short Essay", plain_text: "Plain article body." },
+      quotedTweet: {
+        id: "91",
+        authorUsername: "grok",
+        text: "https://t.co/article91",
+        article_results: { result: { title: "Quoted Guide", preview_text: "p".repeat(350) } },
+      },
+    });
+    expect(plainFallback?.articleTitle).toBe("Short Essay");
+    expect(plainFallback?.articleMarkdown).toBe("Plain article body.");
+    expect(plainFallback?.quoted).toEqual({
+      url: "https://x.com/grok/status/91",
+      author: "@grok",
+      text: "https://t.co/article91",
+      articleTitle: "Quoted Guide",
+      articleMarkdown: `${"p".repeat(300)}…`,
+    });
+  });
 });
 
 describe("search", () => {
@@ -389,6 +480,37 @@ describe("post", () => {
     const error = await failure(clientWith(fetcher).post({ id: "42", replies: false }));
     expect(error.code).toBe("not_found");
     expect(error.message).toBe(X_MESSAGES.postNotFound);
+  });
+
+  it("keeps a full X Article body on single-post fetches while clipping list rows and respecting RESULT_BUDGET", async () => {
+    const longBody = "A".repeat(4_000);
+    const articleTweet = {
+      ...tweet,
+      text: "https://t.co/art42",
+      article: { title: "Deep Dive", plain_text: longBody },
+    };
+
+    const listFetch = fakeFetch({ body: anyapi({ items: [searchRow("42", { text: "https://t.co/art42", article: { title: "Deep Dive", plain_text: longBody } })], nextCursor: "" }) });
+    const listed = await clientWith(listFetch.fetcher).search({ query: "deep dive", sort: "latest", limit: 10 });
+    expect(listed.posts[0]?.articleTitle).toBe("Deep Dive");
+    expect(listed.posts[0]?.articleMarkdown).toBe(`${"A".repeat(1_500)}…`);
+
+    const singleFetch = fakeFetch({ body: { output: { found: true, data: articleTweet } } });
+    const single = await clientWith(singleFetch.fetcher).post({ id: "42", handle: "maus", replies: false });
+    expect(single.post.articleTitle).toBe("Deep Dive");
+    expect(single.post.articleMarkdown).toBe(longBody);
+
+    // Pathological JSON escaping (every char doubles in JSON) plus replies must still fit inside 22,000 chars.
+    const denseQuotes = '"'.repeat(18_000);
+    const replies = Array.from({ length: 5 }, (_, i) => ({ authorHandle: "r", id: String(600 + i), text: "reply" }));
+    const denseFetch = fakeFetch(
+      { body: { output: { found: true, data: { ...tweet, text: "https://t.co/art42", article: { title: "Quoted", plain_text: denseQuotes } } } } },
+      { body: anyapi({ items: replies, nextCursor: "" }) },
+    );
+    const dense = await clientWith(denseFetch.fetcher).post({ id: "42", handle: "maus", replies: true });
+    expect(JSON.stringify(dense).length).toBeLessThanOrEqual(22_000);
+    expect(dense.post.articleMarkdown?.endsWith("…")).toBe(true);
+    expect(dense.moreReplies).toBe(true);
   });
 });
 
