@@ -417,10 +417,10 @@ describe("an unattended run only its owner can fix", () => {
     h.restart();
     // Half an hour early on the next day, then on time the day after: a reminder on each day.
     await h.advance(23 * HOUR);
-    expect(await signedOut()).toEqual({ detail: `This bot could not run 3 times since Aug 17. ${SIGN_IN_ACTION}` });
+    expect(await signedOut()).toEqual({ detail: `This bot could not run 3 times since Aug 17. ${SIGN_IN_ACTION}`, reminder: true });
     expect(await signedOut()).toBeNull();
     await h.advance(24 * HOUR + 30 * MINUTE);
-    expect(await signedOut()).toEqual({ detail: `This bot could not run 5 times since Aug 17. ${SIGN_IN_ACTION}` });
+    expect(await signedOut()).toEqual({ detail: `This bot could not run 5 times since Aug 17. ${SIGN_IN_ACTION}`, reminder: true });
   });
 
   it("starts over once a run gets through, also one that then waits on teammates", async () => {

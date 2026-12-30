@@ -58,8 +58,9 @@ export type RoutineFailureClass =
  * bot said; `lendingRefused` marks a run only the owner can fix (server/host/refused-lending.ts). */
 export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true }
 
-/** A failure notification's own words; null stays quiet because the owner was already told. */
-export interface RoutineAlert { detail: string }
+/** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
+ * told goes to the owner alone: telling the Chief would start a paid turn every day. */
+export interface RoutineAlert { detail: string; reminder?: true }
 
 /** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again. */
 export interface RoutineOwnerNotice { botId: string; cause: RoutineOwnerCause; at: number; failures: number; remindAt: number }
@@ -235,7 +236,7 @@ function ownerAlert(notices: RoutineOwnerNotice[], botId: string, cause: Routine
   if (now < notice.remindAt - REMIND_EARLY_MS) return null;
   notice.remindAt = Math.max(notice.remindAt, now) + DAY_MS;
   const since = new Date(notice.at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return { detail: `This bot could not run ${notice.failures} ${notice.failures === 1 ? "time" : "times"} since ${since}. ${action}` };
+  return { detail: `This bot could not run ${notice.failures} ${notice.failures === 1 ? "time" : "times"} since ${since}. ${action}`, reminder: true };
 }
 
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
