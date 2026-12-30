@@ -1,6 +1,6 @@
 // What a whole homecoming does with the checkouts it finds here (home.ts): both kept when this computer's holds work My
 // Cloud never had, and nothing brought back when My Cloud has it all.
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -96,6 +96,81 @@ describe("a checkout here that My Cloud's data took the place of", () => {
     expect(await w.keep(["b1"])).toEqual([{ bot: "b1", left: w.cloud("b1", "app-3"), folder: w.cloud("b1", "app") }]);
     expect([digest(w.cloud("b1", "app-3")), digest(w.cloud("b1", "app-2"))]).toEqual(was);
     expect(w.names("b1")).toEqual(["app", "app-2", "app-3"]);
+  });
+
+  describe("its environment files", () => {
+    /** Both sides ignore `.env*`, and only here are any. */
+    function project() {
+      const w = home(), here = repository(w.here("b1", "app")), cloud = w.cloud("b1", "app");
+      put(here, ".gitignore", ".env*\n!.env.example\nnode_modules/\n");
+      put(here, "web/index.js", "1\n");
+      commit(here);
+      mkdirSync(join(cloud, ".."), { recursive: true });
+      cpSync(here, cloud, { recursive: true });
+      return { ...w, here, theirs: cloud, env: (path = ".env") => { try { return readFileSync(join(cloud, path), "utf8"); } catch { return null; } } };
+    }
+
+    it("go into My Cloud's checkout with their rights, only where it has none, and Git shows no change", async () => {
+      const w = project(), was = state(w.theirs);
+      put(w.here, ".env", "KEY=1\n", 0o600);
+      put(w.here, "web/.env.local", "WEB=1\n");
+      put(w.here, ".env.test", "old\n");
+      put(w.theirs, ".env.test", "My Cloud's\n");
+      put(w.here, "gone/.env", "its folder is gone there\n");
+      put(w.here, "node_modules/x/.env", "a package's\n");
+      put(w.here, "notes.txt", "x\n");
+      put(w.here, ".git/info/exclude", "notes.txt\n");
+      expect(await w.keep(["b1"]), "they alone are no work of its own").toEqual([]);
+      expect([w.env(), w.env("web/.env.local"), w.env(".env.test"), w.env("gone/.env"), w.env("node_modules/x/.env"), w.env("notes.txt")]).toEqual(["KEY=1\n", "WEB=1\n", "My Cloud's\n", null, null, null]);
+      if (process.platform !== "win32") expect(statSync(join(w.theirs, ".env")).mode & 0o777).toBe(0o600);
+      expect([state(w.theirs), w.names("b1")]).toEqual([was, ["app"]]);
+      // A file of its own: a change here leaves the safety copy's as it is.
+      put(w.theirs, ".env", "KEY=2\n");
+      expect(await w.keep(["b1"])).toEqual([]);
+      expect([w.env(), readFileSync(join(w.here, ".env"), "utf8")]).toEqual(["KEY=2\n", "KEY=1\n"]);
+    });
+
+    it("go there too when the checkout itself comes back beside it", async () => {
+      const w = project();
+      put(w.here, ".env", "KEY=1\n");
+      put(w.here, "a.txt", "made here\n");
+      commit(w.here);
+      put(w.theirs, "a.txt", "gone on with there\n");
+      commit(w.theirs);
+      expect(await w.keep(["b1"])).toHaveLength(1);
+      expect([w.env(), readFileSync(join(w.cloud("b1", "app-2"), ".env"), "utf8")]).toEqual(["KEY=1\n", "KEY=1\n"]);
+    });
+
+    it("stay where they are when Git would show or commit them there, for another project, and through a link", async () => {
+      const shown = project();
+      put(shown.here, ".env", "KEY=1\n");
+      put(shown.theirs, ".gitignore", "node_modules/\n");
+      commit(shown.theirs);
+      await shown.keep(["b1"]);
+      expect(shown.env()).toBe(null);
+      at.remove();
+
+      const other = home(), here = repository(other.here("b1", "app")), cloud = other.cloud("b1", "app");
+      mkdirSync(cloud, { recursive: true });
+      run(cloud, "init", "-q", "-b", "main");
+      for (const folder of [here, cloud]) { put(folder, ".gitignore", ".env\n"); put(folder, "own.txt", folder); commit(folder, folder); }
+      put(here, ".env", "KEY=1\n");
+      await other.keep(["b1"]);
+      expect(existsSync(join(cloud, ".env"))).toBe(false);
+      at.remove();
+
+      if (process.platform === "win32") return;
+      const linked = project(), outside = at.folder("outside");
+      put(outside, "secret", "S=1\n");
+      symlinkSync(join(outside, "secret"), join(linked.here, ".env"));
+      put(linked.here, "web/.env.local", "WEB=1\n");
+      rmSync(join(linked.theirs, "web"), { recursive: true });
+      symlinkSync(outside, join(linked.theirs, "web"));
+      symlinkSync(join(outside, "nothing"), join(linked.theirs, ".env.test"));
+      put(linked.here, ".env.test", "T=1\n");
+      await linked.keep(["b1"]);
+      expect([existsSync(join(linked.theirs, ".env")), readdirSync(outside)]).toEqual([false, ["secret"]]);
+    });
   });
 
   it("is back under its own name when My Cloud has none by that name, with nothing to say", async () => {

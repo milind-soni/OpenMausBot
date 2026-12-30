@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { renameWithRetry, writeFileAtomic } from "../atomic.ts";
 import { readLastWorkspaceRestore } from "../workspace-backup.ts";
+import { bringEnvironment } from "./env-back.ts";
 import { git, parts, text } from "./git.ts";
 import { ownFolders, PROJECTS_DIR } from "./place.ts";
 import { locate, readProject, type There } from "./project.ts";
@@ -72,6 +73,8 @@ export async function keepCheckouts(dataDir: string, id: string, bots: readonly 
         if (!as) {
           if (!(await folderAt(from))) continue;
           const scratch = join(safety, "compare");
+          // Its environment files first, while it still lies there: they go into My Cloud's either way.
+          if (await folderAt(theirs)) await bringEnvironment(from, theirs, scratch).catch((error: unknown) => log(`[server] a project's environment files stay in the safety copy: ${error instanceof Error ? error.message : String(error)}`)).finally(() => rm(scratch, { recursive: true, force: true }));
           const needed = !(await taken(theirs)) || await lacks(theirs, from, scratch).finally(() => rm(scratch, { recursive: true, force: true }));
           if (!needed) continue;
           as = name;

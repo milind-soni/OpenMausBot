@@ -117,7 +117,8 @@ export function spelling(settings: Map<string, string[]>): string[] {
   const kept = ["core.autocrlf", "core.eol", "core.filemode", "core.symlinks", "core.ignorecase", "core.precomposeunicode"];
   return kept.flatMap((key) => { const value = last(settings, key); return value === undefined ? [] : [`${key}=${value}`]; });
 }
-function personFile(settings: Map<string, string[]>, key: string, name: string): string {
+/** The person's own file of ignored names or attributes. */
+export function personFile(settings: Map<string, string[]>, key: string, name: string): string {
   const set = last(settings, key);
   if (set) return set.replace(/^~(?=\/)/u, homedir());
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", name);

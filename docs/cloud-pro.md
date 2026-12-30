@@ -2948,7 +2948,10 @@ A checkout here with a commit (one that only a tag or a linked worktree names
 counts too), a stash or an edit My Cloud's never had is kept beside it under a
 free name (`server/move-code/home.ts`), and so is one that can't be read in full.
 The line that says the bots are home names both. Files Git ignores and `.env`
-files aren't compared: they stay in the restore's safety copy.
+files aren't compared: they stay in the restore's safety copy. A move never
+carries a `.env`, so each is also copied into My Cloud's checkout of the same
+project at the same path, if nothing is there and Git ignores it there
+(`server/move-code/env-back.ts`).
 The files of a bot that comes back, to this computer or to My Cloud, take the
 place of what it kept there only when that is known to be older: each server
 writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,
