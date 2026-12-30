@@ -3,7 +3,6 @@
 // reducer, so a frame re-renders only the chat that shows that thread, and only when what it shows changes.
 import { useSyncExternalStore } from "react";
 
-import { SILENCE_SHOWN_MS } from "@/lib/now-steps";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import { progressKey, type TurnProgressActivity, type TurnProgressFields } from "../../shared/turn-progress";
 
@@ -24,6 +23,7 @@ export interface TurnLive {
 
 const UNKNOWN: TurnLive = { ended: false, status: null };
 const MAX_THREADS = 500;
+export const SILENCE_SHOWN_MS = 2 * 60_000;
 const threads = new Map<string, TurnLive>();
 const lastFrames = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
