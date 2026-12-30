@@ -102,7 +102,7 @@ const SAME_TARGET = `function (id, box, token) {
 
 async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>): Promise<NodeHandle | null> {
   const targets = ref.inFrame ? await frameTargets(frames, ownerBox) : [{ session: frames.mainSession, frameId: frames.mainFrameId }];
-  if (ref.anchor && (ref.role === "button" || ref.role === "link")) {
+  if (ref.anchor && ACTION_ROLES.has(ref.role)) {
     const quick = await identifiedControl(frames, id, box, ref.role, ref.anchor.token);
     if (quick) return quick;
   }
@@ -120,7 +120,7 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
 async function identifiedControl(frames: FrameTree, id: unknown, box: Record<string, unknown>, role: string, token: string): Promise<NodeHandle | null> {
   const { session, result } = await callInWorld(frames, frames.mainFrameId, `function (id, box, role, token) {
     const matches = ${SAME_TARGET};
-    const selector = role === "button" ? "button,[role=button]" : "a[href],[role=link]";
+    const selector = role === "button" ? "button,[role=button]" : role === "link" ? "a[href],[role=link]" : "[role]";
     let target;
     for (const node of document.querySelectorAll(id ? "#" + CSS.escape(id) : selector)) {
       const actual = node.getAttribute("role") || (node.matches("button") ? "button" : node.matches("a[href]") ? "link" : "");

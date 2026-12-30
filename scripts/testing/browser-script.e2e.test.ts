@@ -191,6 +191,26 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Menu"');
   }, 60_000);
 
+  run("distinguishes repeated tab labels and refuses a replacement with the same label", async () => {
+    const tabs = Array.from({ length: 16 }, (_, n) =>
+      `<button role="tab" onpointerdown="if(event.isTrusted)document.title+=':${n}'">Details</button>`);
+    const url = fx.page("/repeated-tabs", `<!doctype html><title>Log</title><div role="tablist">${tabs.join("")}</div>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const refs = Array.from(tree.matchAll(/tab "Details".*?ref=(e\d+)/gu), match => match[1]);
+    expect(refs, tree).toHaveLength(16);
+    const picked = await call("agent_browser_click", { selector: "@" + refs[13] });
+    expect(picked.isError, textOf(picked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:13"');
+    const replaced = await call("agent_browser_eval", { script: `(() => {
+      const tab = document.querySelectorAll('[role="tab"]')[13];
+      tab.replaceWith(tab.cloneNode(true));
+    })()` });
+    expect(replaced.isError, textOf(replaced)).not.toBe(true);
+    const stale = await call("agent_browser_click", { selector: "@" + refs[13] });
+    expect(stale.isError, textOf(stale)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:13"');
+  }, 30_000);
+
   run("refuses a hidden menu copy that takes the visible menu's place after the snapshot", async () => {
     const url = fx.page("/replaced-nav", `<!doctype html><title>Ready</title>
       <nav><button onclick="document.title='Menu'">Planets</button></nav>
