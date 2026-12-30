@@ -168,6 +168,39 @@ describe("Simple mode's working line", () => {
     const waiting = busyBot([ask, intro], false);
     render({ ...waiting, waitingForTeammates: true, tasks: waiting.tasks!.map((task) => ({ ...task, waitingForTeammates: true })) });
     expect(statusLine()).toBe("Teammates working");
+    act(() => void vi.advanceTimersByTime(10 * 60_000));
+    expect(statusLine(), "their work is in their own chats, so this one says nothing about silence").toBe("Teammates working");
+  });
+
+  it("says how long nothing new has come once a turn goes quiet, and stops saying it when something does", () => {
+    mode.advanced = false;
+    engine({ type: "turn.started" });
+    engine({ type: "content.delta", streamKind: "assistant_text", delta: "I'll build" } as Partial<RuntimeEvent>);
+    render(busyBot([ask]));
+    const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+    act(() => void vi.advanceTimersByTime(105_000));
+    expect(silence()).toBeUndefined();
+    act(() => void vi.advanceTimersByTime(15_000));
+    expect(silence()).toBe("nothing new for 2 min");
+    act(() => void vi.advanceTimersByTime(8 * 60_000));
+    expect(silence()).toBe("nothing new for 10 min");
+
+    engine({ type: "turn.progress", activity: "write", itemId: "toolu_write", file: "index.html", bytes: 300 } as Partial<RuntimeEvent>);
+    expect(silence()).toBeUndefined();
+  });
+
+  it.each([true, false])("never counts the time before a turn started as silence (advanced: %s)", (advanced) => {
+    mode.advanced = advanced;
+    engine({ type: "turn.completed", ok: true } as Partial<RuntimeEvent>);
+    act(() => void vi.advanceTimersByTime(60 * 60_000));
+    const sent = started + 72_000 + 60 * 60_000;
+    const next: Message = { id: "next", role: "user", kind: "text", at: sent, text: "Add a chart" };
+    const asking = busyBot([ask, intro, next]);
+    render({ ...asking, turnStartedAt: sent, tasks: asking.tasks!.map((task) => ({ ...task, turnStartedAt: sent })) });
+    expect(mascot()).not.toBeNull();
+    expect(host.querySelector("[data-turn-silent]")).toBeNull();
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(host.querySelector("[data-turn-silent]")?.textContent).toBe("nothing new for 3 min");
   });
 });
 
@@ -258,6 +291,8 @@ describe("what the bot is doing right now", () => {
     expect(statusLine()).toBe("Running scrape.py · 1 step done");
     render(busyBot([ask, search, { ...bash, tool: { ...bash.tool!, ok: false } }]));
     expect(statusLine()).toContain("1 step done · 1 failed");
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(statusLine(), "one part after the phrase, so the line stays one line in a narrow window").toMatch(/^[^·]+ · nothing new for 3 min$/);
   });
 
   it("names the step, says how it is doing, and unfolds the ask's steps with a way into the Activity panel at this run", () => {

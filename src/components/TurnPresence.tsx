@@ -69,11 +69,12 @@ function QuietPart({ quiet }: { quiet: StepQuiet }) {
   return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
-/** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw. */
-function SilencePart({ threadId }: { threadId: string }) {
+/** "nothing new for 5 min" when the whole turn has gone silent, counted from the last frame this window saw, never from
+ * before the turn. `children` stand in its place until then. */
+function SilencePart({ threadId, since, children }: { threadId: string; since: number | null; children?: ReactNode }) {
   const now = useSharedClock(15_000);
-  const text = silenceText(silentSince(threadId), now);
-  return text ? <><Dot /><span data-turn-silent="" className="text-[12px] text-ink-tertiary">{text}</span></> : null;
+  const text = silenceText(Math.max(silentSince(threadId), since ?? 0), now);
+  return text ? <><Dot /><span data-turn-silent="" className="shrink-0 text-[12px] text-ink-tertiary">{text}</span></> : children;
 }
 
 /** The turn's live status line: "Working · 1m 12s · Running scrape.py · busy, no output yet". The lead word and the
@@ -120,7 +121,7 @@ export function TurnPresence({
   /** The whole command, query or address behind the phrase. */
   hover?: string;
   quiet?: StepQuiet;
-  /** The thread whose live frames tell whether the turn has gone silent. */
+  /** The thread whose live frames tell whether the turn has gone silent; left out while no turn runs. */
   threadId?: string;
   /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
   stepCount?: number;
@@ -193,6 +194,7 @@ export function TurnPresence({
   const rowHeight = close ? "h-7" : PRESENCE_ROW_HEIGHT;
   const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
   if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(rowHeight, className)} /> : null;
+  const stepsDone = milestones && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
       <span className="turn-phrase turn-phrase-quiet relative grid min-w-0" title={hover} data-turn-now={now ? "" : undefined}>
@@ -202,8 +204,7 @@ export function TurnPresence({
           <span>{label ?? t("chat.typing")}</span>
         )}
       </span>
-      {milestones && !quiet && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>}
-      {now && quiet && <QuietPart quiet={quiet} />}
+      {quiet ? now && <QuietPart quiet={quiet} /> : threadId ? <SilencePart threadId={threadId} since={since}>{stepsDone}</SilencePart> : stepsDone}
     </span>
   ) : showWorking ? (
     <span id={statusId} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 leading-none" data-turn-status>
@@ -240,7 +241,7 @@ export function TurnPresence({
           {quiet && <QuietPart quiet={quiet} />}
         </>
       )}
-      {threadId && !quiet && <SilencePart threadId={threadId} />}
+      {threadId && !quiet && <SilencePart threadId={threadId} since={since} />}
     </span>
   ) : null;
   return (
