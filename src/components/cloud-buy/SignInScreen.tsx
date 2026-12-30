@@ -43,7 +43,7 @@ export function problemLine(problem: CloudSignInProblem, triesLeft: number | nul
 export function codeDigits(value: string): string {
   return value.replace(/\D/g, "").slice(0, DIGITS);
 }
-const clock = (ms: number) => { const seconds = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; };
+export const clock = (ms: number) => { const seconds = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; };
 
 /** `onReset`: a saved sign-in this computer can't read is cleared and a code sent; `onCancelBrowser`: the sign-in under way in
  * the browser ends and a code is sent instead; `onSuggestion`: the code goes to the suggested address. Each is the problem's one action, where the page offers it. */

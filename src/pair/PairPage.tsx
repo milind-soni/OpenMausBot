@@ -32,7 +32,8 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
   return Boolean(initialCode) && desktop;
 }
 
-export function pairIntro({ mode, sent, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
+export function pairIntro({ mode, sent, refused = false, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; refused?: boolean; email: string; cloudHome: boolean }): string {
+  if (mode === "email" && refused) return t("phone.signIn.newestCode");
   if (mode === "email") return sent ? t("pair.intro.emailSent", { email }) : t("pair.intro.email");
   if (cloudHome) return t("pair.intro.cloud", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") });
   return t("pair.intro.code");
@@ -134,7 +135,8 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   const [mode, setMode] = useState<"email" | "code">(initialEmail && !initialCode ? "email" : "code");
   const [email, setEmail] = useState(initialEmail ?? "");
   const [otp, setOtp] = useState("");
-  const [sent, setSent] = useState(false);
+  const [codeStep, setCodeStep] = useState(false);
+  const [asked, setAsked] = useState<"sent" | "refused" | null>(null);
   const [opening, setOpening] = useState(() => pairsAutomatically(initialCode));
   const [joined, setJoined] = useState<{ to: string; name: string } | null>(null);
   const described = useRef<Promise<EnvironmentDescriptor | null> | null>(null);
@@ -206,17 +208,20 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const result = sent ? await verifyEmailSignIn({ email, code: otp, label }) : await startEmailSignIn(email);
+    const result = codeStep ? await verifyEmailSignIn({ email, code: otp, label }) : await startEmailSignIn(email);
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
+      if (!codeStep) setAsked(result.limited ? asked ?? "refused" : null);
+      if (result.limited) setCodeStep(true);
       return;
     }
-    if (sent) {
+    if (codeStep) {
       location.replace(pairedDestination(location.search));
       return;
     }
-    setSent(true);
+    setAsked("sent");
+    setCodeStep(true);
   }
 
   function switchMode(next: "email" | "code") {
@@ -241,7 +246,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment?.platform && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {pairIntro({ mode, sent: codeStep, refused: codeStep && asked === "refused", email, cloudHome })}
         </p>
         {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -269,7 +274,8 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
-                setSent(false);
+                setCodeStep(false);
+                setAsked(null);
                 setOtp("");
               }}
               autoComplete="email"
@@ -277,7 +283,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               spellCheck={false}
               className={input}
             />
-            {sent ? (
+            {codeStep ? (
               <>
                 <label className={fieldLabel} htmlFor="signin-code">
                   {t("pair.emailCode")}
@@ -299,11 +305,11 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               </>
             ) : null}
             {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-            <button type="submit" disabled={busy || !email.includes("@") || (sent && otp.replace(/\D/g, "").length < 8)} className={button}>
-              {t(busy ? (sent ? "pair.signingIn" : "pair.sending") : sent ? "pair.signIn" : "cloudBuy.signIn.send")}
+            <button type="submit" disabled={busy || !email.includes("@") || (codeStep && otp.replace(/\D/g, "").length < 8)} className={button}>
+              {t(busy ? (codeStep ? "pair.signingIn" : "pair.sending") : codeStep ? "pair.signIn" : "cloudBuy.signIn.send")}
             </button>
-            {sent ? (
-              <button type="button" onClick={() => setSent(false)} className="mt-3 w-full text-[13px] text-ink-secondary underline">
+            {codeStep ? (
+              <button type="button" onClick={() => setCodeStep(false)} className="mt-3 w-full text-[13px] text-ink-secondary underline">
                 {t("pair.resend")}
               </button>
             ) : null}
