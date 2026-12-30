@@ -15,10 +15,11 @@
 import type { Dispatch } from "react";
 import { CLOUD_PLACE, isPlaceId, isPlaceKey, ownId, placeBotsPath, placeEventsPath, placeId, placeKeyOf, type PlaceKey } from "../../shared/place-ids";
 import type { ServerFrame } from "../../shared/wire";
-import { placeFrame } from "./live-events";
+import { LIVE_EVENTS_STALE_MS, placeFrame } from "./live-events";
 import { t } from "./i18n";
 import { openOtherPlaceBot, ownServerName } from "./places-together";
 import { api } from "@/state/api";
+import { forgetSilence } from "@/state/turn-status";
 import type { Action, Bot } from "@/state/store";
 
 export { isPlaceId };
@@ -46,6 +47,11 @@ export function placeBot(bot: Bot): Bot {
 let chosen: string | null = null;
 let clicks = 0;
 let live: { key: string; stop: () => void } | null = null;
+/** When the open bot's stream last brought anything, its server's pings included; never, while it is closed. */
+let heardAt = -Infinity;
+
+/** Whether the open bot's stream is known to be up. A connection can die without closing, so only what arrives says so. */
+export const placeStreamLive = (now: number): boolean => now - heardAt < LIVE_EVENTS_STALE_MS;
 
 export function noteChosen(id: string | null): void {
   chosen = id;
@@ -164,7 +170,14 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
   let source: ReturnType<Platform["createEventSource"]> | null = null, since: string | null = null, tries = 0, opened = false, stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null, again: ReturnType<typeof setTimeout> | null = null, looking = false, lookedAt = -Infinity;
   const place = placeKeyOf(key) ?? CLOUD_PLACE, ownServer = place !== CLOUD_PLACE;
-  const close = () => { if (source) { source.onopen = source.onerror = source.onmessage = null; source.close(); source = null; } };
+  const close = () => {
+    if (!source) return;
+    source.onopen = source.onerror = source.onmessage = null;
+    source.close();
+    source = null;
+    heardAt = -Infinity;
+    if (!stopped) forgetSilence();
+  };
   const connect = () => {
     if (stopped || source || !platform.visible()) return;
     const url = `${placeEventsPath(place)}?bot=${encodeURIComponent(key)}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
@@ -183,6 +196,9 @@ export function keepLive(key: string, cannot: () => void, platform: Platform = b
       if (event.lastEventId) since = event.lastEventId;
       let frame: { kind?: unknown; resumed?: unknown; state?: unknown };
       try { frame = JSON.parse(event.data); } catch { return; }
+      const now = Date.now();
+      if (!placeStreamLive(now)) forgetSilence();
+      heardAt = now;
       if (frame.kind === "ping") return;
       if (frame.kind === "hello") { if (frame.resumed !== true) void reread(key); return; }
       if (frame.kind === "power") {
