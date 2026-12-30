@@ -160,10 +160,13 @@ type Checked = RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; ch
 /** A check's result kept on its routine, a script's run with it; a script's `done` ends the routine. */
 export function applyCheckResult(routine: Checked, result: RoutineCheckResult, now: number): void {
   for (const field of ["wakeAt", "checkTrouble", "checkTroubleCode"] as const) delete routine[field];
+  const previous = routine.scriptRun?.result;
+  const scriptRun = result.script && !result.script.result && previous && previous !== "pending"
+    ? { ...result.script, result: previous } : result.script;
   Object.assign(routine, result.wakeAt === undefined ? {} : { wakeAt: result.wakeAt },
     result.trouble ? { checkTrouble: result.trouble.slice(0, 300), ...(result.troubleCode ? { checkTroubleCode: result.troubleCode } : {}) } : {},
     result.trouble || result.run ? {} : { checkedAt: now },
-    result.script ? { scriptRun: result.script } : {});
+    scriptRun ? { scriptRun } : {});
   if (result.done) Object.assign(routine, { enabled: false, nextRunAt: null, updatedAt: Math.max(now, (routine.updatedAt ?? 0) + 1) });
 }
 
