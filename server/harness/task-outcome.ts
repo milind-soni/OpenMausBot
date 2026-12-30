@@ -52,8 +52,18 @@ export function checkOutcome(check: TaskCheck, reply: string, messages: () => re
     }
   }
   if (check.output && check.root) {
-    let path = typeof claims?.path === "string" ? claims.path :
-      reply.slice(0, 4096).match(/[^\s"'<>\x60()[\]]+\.(?:csv|json)\b/i)?.[0];
+    let path = typeof claims?.path === "string" ? claims.path : undefined;
+    if (path === undefined && !claims) {
+      const paths = new Set<string>();
+      const mentions = reply.slice(0, 4096).matchAll(/\x60([^\x60\r\n]+\.(?:csv|json))\x60|[^\s"'<>\x60()[\]]+\.(?:csv|json)\b/gi);
+      for (const match of mentions) {
+        const name = match[1] ?? match[0];
+        if (basename(name) === check.output) paths.add(name);
+      }
+      if (paths.size > 1) paths.delete(check.output);
+      if (paths.size > 1) return { issue: "The reply names multiple paths for the requested output." };
+      path = paths.values().next().value;
+    }
     if (!path && claims && ("content" in claims || "bytes" in claims || "rows" in claims || "sha256" in claims)) {
       const history = messages();
       const index = history.findLastIndex(m => m.id === check.requestId);
