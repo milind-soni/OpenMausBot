@@ -8,9 +8,10 @@ import type { AppConfig } from "../config.ts";
 import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import { UNDO_STALE } from "../direct-apply.ts";
 import type { TurnOwnerRefusal } from "../host/phones.ts";
+import { assignmentsChanged, type ChiefChoice } from "../library-chief-choices.ts";
 import type { BotRecord } from "../store.ts";
 import { createAppSettings, WRITE_BUDGET } from "./host.ts";
-import { createSettingsRegistry } from "./registry.ts";
+import { createSettingsRegistry, type BotSkillStateSnapshot } from "./registry.ts";
 
 const OPENAI_KEY = "sk-live-9f8e7d6c5b4a3210";
 const GATEWAY_KEY = "sk-gateway-0a1b2c3d";
@@ -36,6 +37,16 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
   const saved: Record<string, unknown>[] = [];
   const messages: Array<Record<string, any>> = [];
   const windowValues = new Map<string, unknown>(options.window === false ? [] : [["appearance.skin", "daylight"]]);
+  const skillOptOuts = new Map<string, Set<string>>();
+  const skillChiefChoices = new Map<string, Map<string, ChiefChoice>>();
+  const readSkillState = (botId: string): BotSkillStateSnapshot => ({
+    optOuts: [...(skillOptOuts.get(botId) ?? [])].sort(),
+    chiefChoices: Object.fromEntries([...(skillChiefChoices.get(botId) ?? [])].sort(([a], [b]) => a.localeCompare(b))),
+  });
+  const restoreSkillState = (botId: string, state: BotSkillStateSnapshot) => {
+    skillOptOuts.set(botId, new Set(state.optOuts));
+    skillChiefChoices.set(botId, new Map(Object.entries(state.chiefChoices)));
+  };
   const store = {
     appendMessage: (threadId: string, message: Record<string, unknown>) => {
       const row = { ...message, id: `m${messages.length + 1}`, threadId };
@@ -70,8 +81,21 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
       routeCalls.push({ route, method, path, body });
       const skillsMatch = method === "PUT" ? /^\/api\/bots\/([^/]+)\/skills-library$/.exec(path) : null;
       if (skillsMatch && body && Array.isArray(body.skills)) {
-        const target = bots.find((bot) => bot.id === decodeURIComponent(skillsMatch[1]!));
-        if (target) target.assignedSkills = [...(body.skills as string[])];
+        const botId = decodeURIComponent(skillsMatch[1]!);
+        const target = bots.find((bot) => bot.id === botId);
+        if (target) {
+          const names = [...new Set(body.skills as string[])];
+          const changed = assignmentsChanged(target.assignedSkills, names);
+          const choices = skillChiefChoices.get(botId);
+          if (choices) {
+            for (const name of (changed.length ? changed : names)) {
+              if (typeof choices.get(name) === "string") choices.delete(name);
+            }
+          }
+          const optOuts = skillOptOuts.get(botId);
+          if (optOuts) for (const name of names) optOuts.delete(name);
+          target.assignedSkills = names;
+        }
       }
       return null;
     },
@@ -93,6 +117,7 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
       return null;
     },
     removeEngine: async (instanceId) => { engineCalls.push({ remove: instanceId }); engines.splice(engines.findIndex((engine) => engine.instanceId === instanceId), 1); return null; },
+    botSkillState: { read: readSkillState, restore: restoreSkillState },
   });
   const host = createAppSettings({
     selfHelp: { about: (_, settings) => settings?.join("\n") ?? "", doctor: async () => "" },
@@ -118,7 +143,7 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
   const cards = () => messages.filter((message) => message.card?.appSettingRequest);
   /** Undo on the newest applied card. */
   const undo = () => host.undo({ threadId: turn.threadId, requestId: String(cards().at(-1)!.card.requestId) });
-  return { host, cfg, saved, messages, cards, credentialCards, windowValues, bots, turn, set, undo, dataDir, engineCalls, botPatches, routeCalls, engines, pictureFiles };
+  return { host, cfg, saved, messages, cards, credentialCards, windowValues, bots, turn, set, undo, dataDir, engineCalls, botPatches, routeCalls, engines, pictureFiles, skillOptOuts, skillChiefChoices };
 }
 
 describe("reads", () => {
@@ -1287,6 +1312,78 @@ describe("bulk bot settings (botIds)", () => {
       expect((await allFail.set("rooms.turnTimeoutMinutes", 10 + i)).status).toBe(200);
     }
     expect((await allFail.set("rooms.turnTimeoutMinutes", 99)).status).toBe(429);
+  });
+
+  it("restores library skill opt-outs and Chief overrides on both batch and single-bot bots.skills Undo", async () => {
+    const fx = fixture();
+    fx.skillOptOuts.set("kiwi", new Set(["shared-rule"]));
+    fx.skillChiefChoices.set("clive", new Map<string, ChiefChoice>([["notes", "off"], ["shared-rule", "on"]]));
+
+    // Batch write clears Kiwi's opt-out and ends Clive's string Chief overrides.
+    const batch = await fx.set("bots.skills", JSON.stringify({ botIds: "all", skills: ["shared-rule"] }));
+    expect(batch.status).toBe(200);
+    expect([...(fx.skillOptOuts.get("kiwi") ?? [])]).toEqual([]);
+    expect(Object.fromEntries(fx.skillChiefChoices.get("clive") ?? [])).toEqual({});
+
+    // External opt-out edit makes Undo stale.
+    fx.skillOptOuts.set("kiwi", new Set(["external-opt-out"]));
+    expect(await fx.undo()).toMatchObject({ claimed: true, state: "invalid", error: UNDO_STALE, stale: true });
+    fx.skillOptOuts.set("kiwi", new Set());
+
+    // Batch Undo restores assignedSkills, opt-outs, and Chief overrides.
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.bots[0]!.assignedSkills).toEqual([]);
+    expect(fx.bots[1]!.assignedSkills).toEqual(["notes"]);
+    expect([...(fx.skillOptOuts.get("kiwi") ?? [])]).toEqual(["shared-rule"]);
+    expect(Object.fromEntries(fx.skillChiefChoices.get("clive") ?? [])).toEqual({ notes: "off", "shared-rule": "on" });
+
+    // Single-bot bots.skills Undo restores opt-outs and Chief overrides via the same path.
+    const single = await fx.set("bots.skills", JSON.stringify({ botId: "kiwi", skills: ["shared-rule"] }));
+    expect(single.status).toBe(200);
+    expect([...(fx.skillOptOuts.get("kiwi") ?? [])]).toEqual([]);
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.bots[0]!.assignedSkills).toEqual([]);
+    expect([...(fx.skillOptOuts.get("kiwi") ?? [])]).toEqual(["shared-rule"]);
+  });
+
+  it("rolls back live bot assignments when a save throws mid-batch, or keeps diverged bots in Undo", async () => {
+    let failCliveSave = true;
+    let rollbackRefused = false;
+    const fx = fixture({
+      callRefusalFor: (_route, method, path, body) => {
+        if (method === "PUT" && path === "/api/bots/clive/skills-library" && body && Array.isArray(body.skills)) {
+          if (failCliveSave) {
+            const clive = fx.bots.find((bot) => bot.id === "clive")!;
+            if (!rollbackRefused || (body.skills as string[]).includes("triage")) {
+              clive.assignedSkills = [...(body.skills as string[])];
+              fx.skillOptOuts.get("clive")?.delete("triage");
+            }
+            return "EACCES: disk read-only";
+          }
+        }
+        return null;
+      },
+    });
+    fx.skillOptOuts.set("clive", new Set(["triage"]));
+
+    // Case 1: failed disk save mutated live memory and opt-outs; rollback restores them before skipping Clive.
+    const res = await fx.set("bots.skills", JSON.stringify({ botIds: ["kiwi", "clive"], skills: ["triage"] }));
+    expect(res.status).toBe(200);
+    expect(res.body.text).toContain("Skipped 1 bot: Clive (EACCES: disk read-only).");
+    expect(fx.bots[0]!.assignedSkills).toEqual(["triage"]);
+    expect(fx.bots[1]!.assignedSkills).toEqual(["notes"]);
+    expect([...(fx.skillOptOuts.get("clive") ?? [])]).toEqual(["triage"]);
+
+    // Case 2: if rollback cannot revert live memory, the diverged bot remains in Undo so Undo reverts it once saves recover.
+    rollbackRefused = true;
+    const res2 = await fx.set("bots.skills", JSON.stringify({ botIds: ["kiwi", "clive"], skills: ["triage"] }));
+    expect(res2.status).toBe(200);
+    expect(fx.bots[1]!.assignedSkills).toEqual(["triage"]);
+
+    failCliveSave = false;
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.bots[1]!.assignedSkills).toEqual(["notes"]);
+    expect([...(fx.skillOptOuts.get("clive") ?? [])]).toEqual(["triage"]);
   });
 });
 

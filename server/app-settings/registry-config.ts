@@ -14,7 +14,7 @@ import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_
 import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
 import { deciderConfigSchema } from "../decider/config.ts";
 import type { BotRecord } from "../store.ts";
-import { display, withoutKeys, type BatchWriteResult, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
+import { display, withoutKeys, type BatchWriteResult, type BotSkillStateSnapshot, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
 /** Security: what a bot or card reads of a section never carries a key, token, secret or password field.
  * connectorTools is keyed by app names and holds only tool names. */
@@ -27,7 +27,7 @@ const nonEmpty = <T extends z.ZodType<object>>(schema: T) => schema.refine((valu
 type BrowserProfileChange = { id?: string; name: string; browser?: "chrome" | "mausbot" };
 const imageSlot = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: z.string().trim().max(200).optional() }).strict();
 
-export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
+export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused" | "botSkillState">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
   const cfg = deps.cfg;
   /** A setting saved with PUT /api/config; `says` is the applied card's line, else it shows before → after. */
   const section = <V,>(spec: { id: string; label: string; help: string; where: Where; synonyms: string[]; value: z.ZodType<V>; allowed: string;
@@ -62,9 +62,11 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       .refine((items) => new Set(items.map((item) => item.botId)).size === items.length, "assignments lists a botId more than once"),
   }).strict();
   const botSkillsSchema = withoutKeys(z.union([botSkillsSingleSchema, botSkillsBulkSchema, botSkillsAssignmentsSchema]));
-  type BotSkillsSingle = z.infer<typeof botSkillsSingleSchema>;
   type BotSkillsChange = z.infer<typeof botSkillsSchema>;
-  type BotSkillsRestore = { restore: BotSkillsSingle[] };
+  type BotSkillsSnapshot = { botId: string; skills: string[]; state: BotSkillStateSnapshot };
+  type BotSkillsRestore = { restore: BotSkillsSnapshot[] };
+  const isSkillsSnapshot = (value: unknown): value is BotSkillsSnapshot =>
+    Boolean(value && typeof value === "object" && "botId" in value && "skills" in value && "state" in value);
   const isSkillsRestore = (value: unknown): value is BotSkillsRestore =>
     Boolean(value && typeof value === "object" && "restore" in value && Array.isArray((value as { restore?: unknown }).restore));
   const formatBots = (bots: readonly { name: string }[]) => (
@@ -75,6 +77,47 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     skills.length ? `Give ${name} the library skills ${skills.join(", ")}` : `Take every library skill from ${name}`;
   const writeBotSkills = (botId: string, skills: readonly string[]) =>
     deps.call("skills", "PUT", `/api/bots/${encodeURIComponent(botId)}/skills-library`, { skills });
+  const readSkillState = (botId: string): BotSkillStateSnapshot => {
+    const live = deps.botSkillState?.read(botId);
+    return live
+      ? { optOuts: [...live.optOuts].sort(), chiefChoices: Object.fromEntries(Object.entries(live.chiefChoices).sort(([a], [b]) => a.localeCompare(b))) }
+      : { optOuts: [], chiefChoices: {} };
+  };
+  const snapshotBotSkills = (one: BotRecord): BotSkillsSnapshot => ({
+    botId: one.id,
+    skills: [...(one.assignedSkills ?? [])],
+    state: readSkillState(one.id),
+  });
+  const botSkillsMatchSnapshot = (one: BotRecord, snap: BotSkillsSnapshot): boolean =>
+    JSON.stringify(one.assignedSkills ?? []) === JSON.stringify(snap.skills)
+    && (!deps.botSkillState || JSON.stringify(readSkillState(one.id)) === JSON.stringify(snap.state));
+  const restoreSingleBotSkills = async (item: BotSkillsSnapshot): Promise<string | null> => {
+    const one = deps.bots().find((candidate) => candidate.id === item.botId);
+    if (!one) return `No bot has the id ${item.botId}. Use list_bots for the ids.`;
+    const refusal = await writeBotSkills(one.id, item.skills);
+    if (refusal) return refusal;
+    if (deps.botSkillState) {
+      try {
+        deps.botSkillState.restore(one.id, item.state);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    }
+    return null;
+  };
+  /** Reverts any partial live mutation (in-memory assignments or skill-state files) left by a failed PUT; returns true if still diverged. */
+  const rollbackIfDiverged = async (one: BotRecord, prior: BotSkillsSnapshot): Promise<boolean> => {
+    if (botSkillsMatchSnapshot(one, prior)) return false;
+    if (JSON.stringify(one.assignedSkills ?? []) !== JSON.stringify(prior.skills)) {
+      await writeBotSkills(one.id, prior.skills);
+    }
+    if (deps.botSkillState) {
+      try {
+        deps.botSkillState.restore(one.id, prior.state);
+      } catch {}
+    }
+    return !botSkillsMatchSnapshot(one, prior);
+  };
   const resolveSkillTargets = (change: BotSkillsChange): { items: Array<{ bot: BotRecord; skills: string[] }>; uniform?: string[] } | { refusal: string } => {
     if ("botId" in change) {
       const one = deps.bots().find((candidate) => candidate.id === change.botId);
@@ -314,20 +357,19 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       current: (change: BotSkillsChange) => {
         if (!("botId" in change)) return undefined;
         const one = deps.bots().find((candidate) => candidate.id === change.botId);
-        return one ? { botId: one.id, skills: [...(one.assignedSkills ?? [])] } : undefined;
+        return one ? snapshotBotSkills(one) : undefined;
       },
       describe: (change: BotSkillsChange) => {
         const resolved = resolveSkillTargets(change);
         if ("refusal" in resolved) return resolved;
         return { change: summarizeSkillsBatch(resolved.items, resolved.uniform) };
       },
-      write: async (change: BotSkillsChange | BotSkillsRestore) => {
+      write: async (change: BotSkillsChange | BotSkillsSnapshot | BotSkillsRestore) => {
         if (isSkillsRestore(change)) {
           const errors: string[] = [];
-          const remaining: BotSkillsSingle[] = [];
+          const remaining: BotSkillsSnapshot[] = [];
           for (const item of change.restore) {
-            const one = deps.bots().find((candidate) => candidate.id === item.botId);
-            const refusal = one ? await writeBotSkills(one.id, item.skills) : `No bot has the id ${item.botId}. Use list_bots for the ids.`;
+            const refusal = await restoreSingleBotSkills(item);
             if (refusal) {
               errors.push(refusal);
               remaining.push(item);
@@ -336,28 +378,44 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
           change.restore.splice(0, change.restore.length, ...remaining);
           return errors.length ? dedupRefusals(errors) : null;
         }
+        if (isSkillsSnapshot(change)) return restoreSingleBotSkills(change);
         if (!("botId" in change)) return "Name a botId, botIds or assignments.";
-        return writeBotSkills(change.botId, change.skills);
+        const one = deps.bots().find((candidate) => candidate.id === change.botId);
+        const prior = one ? snapshotBotSkills(one) : undefined;
+        const refusal = await writeBotSkills(change.botId, change.skills);
+        if (refusal && one && prior) await rollbackIfDiverged(one, prior);
+        return refusal;
       },
       writeBatch: async (change: BotSkillsChange): Promise<BatchWriteResult> => {
         const resolved = resolveSkillTargets(change);
         if ("refusal" in resolved) return { refusal: resolved.refusal, change: "", before: undefined };
         const applied: Array<{ bot: BotRecord; skills: string[] }> = [];
-        const restores: BotSkillsSingle[] = [];
+        const restores: BotSkillsSnapshot[] = [];
+        const diverged: BotRecord[] = [];
         const skipped: Array<{ botId: string; name: string; reason: string }> = [];
         for (const { bot: one, skills } of resolved.items) {
-          const prior: BotSkillsSingle = { botId: one.id, skills: [...(one.assignedSkills ?? [])] };
+          const prior = snapshotBotSkills(one);
           const refusal = await writeBotSkills(one.id, skills);
           if (refusal) {
+            const stillDiverged = await rollbackIfDiverged(one, prior);
+            if (stillDiverged) {
+              restores.push(prior);
+              diverged.push(one);
+            }
             skipped.push({ botId: one.id, name: one.name, reason: refusal });
             continue;
           }
           applied.push({ bot: one, skills });
           restores.push(prior);
         }
-        if (!applied.length) return { refusal: dedupRefusals(skipped.map((item) => item.reason)), change: "", before: undefined };
+        if (!applied.length && !restores.length) {
+          return { refusal: dedupRefusals(skipped.map((item) => item.reason)), change: "", before: undefined };
+        }
+        const summary = applied.length
+          ? summarizeSkillsBatch(applied, resolved.uniform)
+          : `Update library skills for ${formatBots(diverged)} (save failed)`;
         return {
-          change: summarizeSkillsBatch(applied, resolved.uniform),
+          change: summary,
           before: { restore: restores },
           ...(skipped.length ? { skipped } : {}),
         };
@@ -365,12 +423,12 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       undoTag: (before) => {
         const items = isSkillsRestore(before)
           ? before.restore
-          : before && typeof before === "object" && "botId" in before
-            ? [before as BotSkillsSingle]
+          : isSkillsSnapshot(before)
+            ? [before]
             : [];
         return JSON.stringify(items.map((item) => {
           const one = deps.bots().find((candidate) => candidate.id === item.botId);
-          return [item.botId, one ? [...(one.assignedSkills ?? [])] : null];
+          return [item.botId, one ? [...(one.assignedSkills ?? [])] : null, one && deps.botSkillState ? readSkillState(one.id) : null];
         }));
       },
     }),
