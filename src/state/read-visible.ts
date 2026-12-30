@@ -1,4 +1,5 @@
 import { botShowsUnread } from "@/lib/bot-unread";
+import { popoutAddress } from "@/lib/chat-popout";
 import { shownChatIsUnread } from "@/lib/shown-chat-unread";
 import type { Action, AppState, BotAnnouncement, Group } from "./store";
 import { serverFetch } from "@/lib/relay-server";
@@ -34,8 +35,10 @@ let launching = false;
 export const launchTagged = (action: Action): Action => (launching && action.type === "switchTask" ? { ...action, auto: true } : action);
 
 /** Runs the page's own move at launch to the conversation a bot opens to: it is not the person opening one, so a
- * conversation restored unread stays held, now on the thread the page moved to. */
+ * conversation restored unread stays held, now on the thread the page moved to. A chat's own window makes no such move:
+ * its chat is the one on its address, which the page opens as it opens any chat link. */
 export function launchNavigation(navigate: () => void): void {
+  if (popoutAddress()) return;
   launching = true;
   try { navigate(); } finally { launching = false; }
 }

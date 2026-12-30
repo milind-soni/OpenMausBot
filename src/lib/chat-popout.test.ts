@@ -15,14 +15,18 @@ async function page(search: string, ogb?: unknown) {
 it("popout=1 on the address says this page is a chat's own window, which keeps the chat on its address", async () => {
   const own = await page("?thread=t-1&bot=scout&popout=1");
   expect(own.popoutAddress()).toBe(true);
+  expect(own.popoutChat()).toEqual({ thread: "t-1", bot: "scout" });
   expect(own.takeThreadLinkFromLocation()).toBe("openmausbot://thread/t-1?bot=scout");
   expect(own.replaceState).toHaveBeenCalledWith(null, "", "/?thread=t-1&bot=scout&popout=1");
   const main = await page("?thread=t-1&bot=scout");
   expect(main.popoutAddress()).toBe(false);
+  expect(main.popoutChat()).toBeNull();
   expect(main.takeThreadLinkFromLocation()).toBe("openmausbot://thread/t-1?bot=scout");
   expect(main.replaceState).toHaveBeenCalledWith(null, "", "/");
   const spelled = await page("?popout=true");
   expect(spelled.popoutAddress()).toBe(false);
+  expect(await page("?popout=1").then((page) => page.popoutChat())).toBeNull();
+  expect(await page("?thread=t-2&popout=1").then((page) => page.popoutChat())).toEqual({ thread: "t-2", bot: null });
 });
 
 it("asks for a window only where the desktop can open one, with the chat's link", async () => {
