@@ -3,16 +3,18 @@
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
 // So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ModelCatalog } from "../../contracts.ts";
 import { execCliProbe } from "../../cli-probe-cache.ts";
 import { userHome } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
+import { parseDroidElicitationForm } from "../droid-elicitation.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels } from "./custom-model-catalog.ts";
 import { parseDroidHelpModels } from "./droid-catalog.ts";
+import type { AcpPromptSteer } from "./steer.ts";
 
 // FACTORY_HOME_OVERRIDE replaces the HOME the CLI resolves, not the data root: paths are
 // <home>/.factory/… (0.196.0). With the `secure_auth_storage` flag droid writes auth.v2.loginkeychain
@@ -138,6 +140,23 @@ const spawnArgs = () => ["exec", "-o", "acp"];
 const isAuthenticated = (env: Record<string, string | undefined>) =>
   authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY);
 
+function removeDroidCredentials(env: Record<string, string | undefined>) {
+  for (const path of authFilePaths(env)) {
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
+const DROID_STEER: AcpPromptSteer = {
+  kind: "prompt",
+  supported: (init) =>
+    (init as { agentCapabilities?: { _meta?: { factory?: { promptWhileRunning?: unknown } } } } | null)
+      ?.agentCapabilities?._meta?.factory?.promptWhileRunning === true,
+};
+
 async function resolveModels(
   env: Record<string, string | undefined>, config: AcpConfig,
   _instanceId: string, _fresh?: boolean, allowEnv?: readonly string[],
@@ -227,7 +246,16 @@ const support: AcpSupport = {
   models: MODELS,
   defaultCli: "droid",
   nativeSource: "droid.acp",
-  loginNote: "Droid CLI is not signed in — run `droid` once and log in, or set FACTORY_API_KEY",
+  images: true,
+  elicitation: { parseForm: parseDroidElicitationForm },
+  steer: DROID_STEER,
+  ownMcpOverHttp: "advertised",
+  resumeMethod: "resume",
+  resumeIfAdvertised: true,
+  sessionScopedApproval: true,
+  shareProcess: true,
+  selectModel: { configId: "model", allowLegacy: true },
+  loginNote: "Droid CLI is not signed in — choose Sign in to Droid in engine setup, run `droid` once and log in, or set FACTORY_API_KEY",
 
   install: {
     command: {
@@ -242,10 +270,29 @@ const support: AcpSupport = {
   spawnArgs,
   credentialEnv: ["FACTORY_API_KEY"],
 
-  // device-pairing is a browser flow ACP cannot drive; factory-api-key is read from the env.
+  // Turns keep the ambient Factory login or FACTORY_API_KEY. device-pairing is the in-app sign-in:
+  // droid 1.12.1+ answers authenticate with an elicitation URL and polls until the person confirms.
   pickAuthMethod: () => null,
   authFailure: "continue",
   isAuthenticated,
+  browserSignIn: {
+    product: "Droid",
+    args: ["exec", "-o", "acp"],
+    urlElicitation: true,
+    methodId: (methods) => (methods.some((method) => method.id === "device-pairing") ? "device-pairing" : null),
+    signedIn: (env) => isAuthenticated(env),
+    signedInByApiKey: (env) => Boolean(env.FACTORY_API_KEY?.trim()),
+    failure(stage) {
+      switch (stage) {
+        case "start": return "Droid did not start a sign-in in time. Update the CLI, then try again.";
+        case "initialize": return "Droid did not answer its sign-in handshake in time. Update the CLI, then try again.";
+        case "authenticate": return "The Droid sign-in did not finish. It may have been cancelled; start it again to retry.";
+        case "processEnded": return "The Droid sign-in ended before finishing. Update the CLI, then try again.";
+        case "expired": return "The Droid sign-in window expired. Start it again to retry.";
+      }
+    },
+    removeCredentials: (env) => { removeDroidCredentials(env); },
+  },
   resolveModels,
   // A settings.json saved after the list was saved refreshes it at the next start; otherwise the saved list is used.
   modelConfigMtimeMs: (env) => {
@@ -265,8 +312,8 @@ const support: AcpSupport = {
   async configureSession({ request, sessionId, config, turn, configOptions }) {
     const modeId = config.fullAuto ? MODE_FULL_AUTO : MODE_DEFAULT;
     await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
-    const modelId = turn.model ?? MODELS.default;
-    // set_model answers nothing; the `model` option answers with the new model's effort levels and the value the prompt is checked against.
+    if (turn.model) return;
+    const modelId = MODELS.default;
     if (configOptions.some((option) => option.id === "model")) {
       await applySetting(request, "session/set_config_option", { sessionId, configId: "model", value: modelId }, `model "${modelId}"`);
     } else {

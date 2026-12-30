@@ -190,7 +190,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** How long session/new and session/resume (or load) may go unanswered on a live process; initialize keeps its own limit. */
   sessionSetupTimeoutMs?: number;
   /** Google Antigravity resumes through session/resume, not session/load. */
-  resumeMethod?: "load" | "resume";
+  resumeMethod?: "load" | "resume"; resumeIfAdvertised?: boolean;
   /** Some agents acknowledge a live load without applying new MCP credentials. */
   restartOnMcpChange?: boolean; /** A resumed session keeps the app bearer it was opened with: one opened under an older bearer is rebuilt from history instead. */ freshSessionOnBearerChange?: boolean; /** The turn's MCP servers come from launcher-owned configuration, not ACP session parameters. */ mcpServersFromLaunch?: boolean;
   /** How the agent takes a person's message into its running turn; without it a message sent mid-turn waits for the next. */
@@ -1127,7 +1127,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   await loadUntilReplayQuiet({
                     link: session.acp, sessionId: cursor, quietMs: support.loadReplayQuietMs?.(turn), replayed: () => session.sessionConfigResult ?? {},
                     send: (receive) => request(
-                      support.resumeMethod === "resume" ? "session/resume" : "session/load",
+                      support.resumeMethod === "resume" && (support.resumeIfAdvertised !== true || Boolean(init?.agentCapabilities?.sessionCapabilities?.resume)) ? "session/resume" : "session/load",
                       { sessionId: cursor, cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp) },
                       support.sessionSetupTimeoutMs ?? LOAD_SESSION_TIMEOUT, receive),
                     receive: (result) => {
