@@ -30,8 +30,11 @@ export const ACTION_ROLES = new Set([
   "button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem", "switch", "radio", "checkbox",
 ]);
 
+export const BUTTON_SELECTOR = "button,input[type=submit],input[type=button],input[type=image],input[type=reset]";
+export const CHOICE_SELECTOR = "input[type=checkbox],input[type=radio]";
+
 export const ACTION_SELECTOR = [
-  "button", "a[href]", "summary", "input[type=submit]", "input[type=button]", "input[type=image]", "input[type=reset]",
+  BUTTON_SELECTOR, CHOICE_SELECTOR, "a[href]", "summary",
   ...Array.from(ACTION_ROLES, role => `[role~="${role}" i]`),
 ].join(",");
 
@@ -61,6 +64,10 @@ export function actionCaption(name: AXName | undefined): string | undefined {
   return caption.replace(COUNT, "") === label ? label : caption;
 }
 
+export const ACTION_ROLE = `node => node.getAttribute("role")?.trim().toLowerCase() ||
+  (node.matches("a[href]") ? "link" : node.matches("summary") ? "DisclosureTriangle" :
+    node.matches("${CHOICE_SELECTOR}") ? node.type : node.matches("${BUTTON_SELECTOR}") ? "button" : "")`;
+
 export const ACTION_DETAILS = `action => {
   const details = {};
   const labelledBy = action.getAttribute("aria-labelledby");
@@ -69,7 +76,10 @@ export const ACTION_DETAILS = `action => {
     return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
   }).join(" ");
   const label = references || action.getAttribute("aria-label");
-  const caption = action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : (${BUTTON_TEXT})(action);
+  const choice = action.matches("${CHOICE_SELECTOR}");
+  const textOf = ${BUTTON_TEXT};
+  const caption = choice ? Array.from(action.labels || [], textOf).join(" ") :
+    action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : textOf(action);
   const name = ((label || caption).trim() || action.getAttribute("alt") || action.title || "").replace(/\\s+/g, " ").trim().slice(0, 512);
   details.name = name;
   details.row = (${ROW_LABEL})(action);
@@ -78,8 +88,8 @@ export const ACTION_DETAILS = `action => {
   const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
   const visible = text && text.replace(${COUNT}, "") === name ? name : text;
   details.caption = visible;
-  details.role = action.getAttribute("role")?.trim().toLowerCase() ||
-    (action.matches("a[href]") ? "link" : action.matches("summary") ? "DisclosureTriangle" : "button");
-  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.submission, action.getAttribute("formaction")]);
+  details.role = (${ACTION_ROLE})(action);
+  const option = choice ? [action.name, action.value] : null;
+  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.submission, action.getAttribute("formaction"), option]);
   return details;
 }`;

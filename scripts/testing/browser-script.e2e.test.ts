@@ -211,6 +211,48 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:13"');
   }, 30_000);
 
+  run("does not let a replacement icon button inherit the original ref", async () => {
+    const url = fx.page("/icon-actions", `<!doctype html><title>Ready</title>
+      <button id="icon" onpointerdown="document.title='Pressed'"><svg width="24" height="24"></svg></button>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button.*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const changed = await call("agent_browser_eval", { script: "icon.replaceWith(icon.cloneNode(true))" });
+    expect(changed.isError, textOf(changed)).not.toBe(true);
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+  }, 30_000);
+
+  for (const type of ["checkbox", "radio"]) {
+    run(`chooses one of many equally named ${type} inputs and refuses a changed option`, async () => {
+      const choices = Array.from({ length: 18 }, (_, n) =>
+        `<input type="${type}" name="options" aria-label="Choose" value="${n}" onpointerdown="if(event.isTrusted)document.title+=':' + this.value">`);
+      const url = fx.page(`/many-${type}`, `<!doctype html><title>Log</title>${choices.join("")}`);
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const refs = Array.from(tree.matchAll(/(?:checkbox|radio) "Choose".*?ref=(e\d+)/gu), match => match[1]);
+      expect(refs, tree).toHaveLength(18);
+      const picked = await call("agent_browser_click", { selector: "@" + refs[13] });
+      expect(picked.isError, textOf(picked)).not.toBe(true);
+      const changed = await call("agent_browser_eval", { script: 'document.querySelectorAll("input")[14].value = "other"' });
+      expect(changed.isError, textOf(changed)).not.toBe(true);
+      const stale = await call("agent_browser_click", { selector: "@" + refs[14] });
+      expect(stale.isError, textOf(stale)).toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:13"');
+    }, 30_000);
+  }
+
+  run("will not check a different option if the value changes while moving the pointer", async () => {
+    const url = fx.page("/change-option", `<!doctype html><title>Ready</title>
+      <input type="checkbox" aria-label="Delivery" value="standard" onmouseenter="this.value='express'" onpointerdown="document.title=this.value">`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /checkbox "Delivery".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_check", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+  }, 30_000);
+
   run("refuses a hidden menu copy that takes the visible menu's place after the snapshot", async () => {
     const url = fx.page("/replaced-nav", `<!doctype html><title>Ready</title>
       <nav><button onclick="document.title='Menu'">Planets</button></nav>

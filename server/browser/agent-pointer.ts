@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_DETAILS, ACTION_ROLES, ACTION_SELECTOR, CONTROL_SELECTOR } from "./cdp/controls.ts";
+import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR } from "./cdp/controls.ts";
 import { callInWorld, callOnNode, valueInWorld } from "./cdp/evaluate.ts";
 import { DriverError } from "./cdp/errors.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
@@ -120,10 +120,11 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
 async function identifiedControl(frames: FrameTree, id: unknown, box: Record<string, unknown>, role: string, token: string): Promise<NodeHandle | null> {
   const { session, result } = await callInWorld(frames, frames.mainFrameId, `function (id, box, role, token) {
     const matches = ${SAME_TARGET};
-    const selector = role === "button" ? "button,[role=button]" : role === "link" ? "a[href],[role=link]" : "[role]";
+    const selector = role === "button" ? "${BUTTON_SELECTOR},[role=button i]" : role === "link" ? "a[href],[role=link i]" :
+      role === "checkbox" || role === "radio" ? "${CHOICE_SELECTOR},[role]" : "[role]";
     let target;
     for (const node of document.querySelectorAll(id ? "#" + CSS.escape(id) : selector)) {
-      const actual = node.getAttribute("role") || (node.matches("button") ? "button" : node.matches("a[href]") ? "link" : "");
+      const actual = (${ACTION_ROLE})(node);
       if (actual !== role || !matches.call(node, id, box, token)) continue;
       if (target) return null;
       target = node;
@@ -221,7 +222,7 @@ export async function indexTargets(command: AgentCommand) {
       globalThis[${INDEX}] = { token: ${JSON.stringify(token)}, nodes, records };
     })()`, { readOnly: false });
     return (refs: Iterable<NativeRef>) => {
-      for (const ref of refs) if (!ref.inFrame && ref.name && (ACTION_ROLES.has(ref.role.toLowerCase()) || /^(disclosuretriangle|summary)$/iu.test(ref.role))) {
+      for (const ref of refs) if (!ref.inFrame && (ACTION_ROLES.has(ref.role.toLowerCase()) || /^(disclosuretriangle|summary)$/iu.test(ref.role))) {
         ref.anchor = { tab, loader, token };
       }
     };
