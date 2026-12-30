@@ -1,0 +1,232 @@
+import { extname, posix } from "node:path";
+
+import { decodeXml } from "./icloud-calendar/xml.ts";
+import { listZipSync, readZipMemberSync, type ZipMember } from "./zip-archive.ts";
+
+/** Security: the most one part is read and unpacked, whatever it declares, so a crafted file cannot hold the server up. */
+const PART_LIMITS = { compressedBytes: 128 * 1024, bytes: 4 * 1024 * 1024 };
+/** Security: the most all Office files in one message unpack to together. */
+export const OFFICE_MESSAGE_MAX_BYTES = 12 * 1024 * 1024;
+const MAX_ENTRIES = 5_000;
+const DIRECTORY_MAX_BYTES = 1024 * 1024;
+
+const NOT_READ = "[text not read]";
+
+/** `cut` turns true once anything the file holds was left out for size or could not be read. */
+interface Package {
+  names: string[];
+  cut: boolean;
+  room: number;
+  read(name: string): string;
+}
+
+function openPackage(path: string, room: number, work: { left: number }): Package {
+  const { total, records } = listZipSync(path, { maxEntries: MAX_ENTRIES, maxDirectoryBytes: DIRECTORY_MAX_BYTES });
+  // Part names are case-insensitive (ECMA-376 part 2).
+  const members = new Map<string, ZipMember | null>(records.map(({ name, member }) => [name.toLowerCase(), member]));
+  return {
+    names: [...members.keys()],
+    cut: total > records.length,
+    room,
+    read(name) {
+      const member = members.get(name.toLowerCase());
+      const cost = member ? Math.min(member.uncompressedBytes, PART_LIMITS.bytes) : 0;
+      if (!member || cost > work.left) {
+        this.cut = true;
+        return "";
+      }
+      work.left -= cost;
+      if (member.compressedBytes > PART_LIMITS.compressedBytes) this.cut = true;
+      try {
+        return new TextDecoder().decode(readZipMemberSync(path, member, PART_LIMITS));
+      } catch {
+        this.cut = true;
+        return "";
+      }
+    },
+  };
+}
+
+/** A run of text, whose `tag` and `name` are empty, or a tag, whose `text` is. */
+interface Token { text: string; tag: string; name: string; opens: boolean; closes: boolean }
+
+/** Security: linear on any input, because `<` never occurs inside a tag. A document type is skipped, so an entity it
+ * defines is never expanded or fetched. */
+const TOKEN = /<([^<>]*)>|([^<]+)/g;
+const LOCAL_NAME = /^\/?(?:[^\s:/]+:)?([^\s/]*)/;
+
+function* tokens(xml: string): Generator<Token> {
+  for (const [, tag, text] of xml.matchAll(TOKEN)) {
+    if (text !== undefined) yield { text: decodeXml(text), tag: "", name: "", opens: false, closes: false };
+    else if (tag) yield { text: "", tag, name: LOCAL_NAME.exec(tag)![1]!, opens: tag[0] !== "/" && !tag.endsWith("/"), closes: tag[0] === "/" };
+  }
+}
+
+const attribute = (tag: string, pattern: RegExp) => decodeXml(pattern.exec(tag)?.[1] ?? "");
+const BARE_TAB = /^(?:[^\s:/]+:)?tab\s*\/?$/;
+
+/** The words of a Word or PowerPoint part: a line per paragraph and table row, with tabs between a row's cells. */
+function paragraphs(xml: string, room: number): string {
+  let out = "", inText = false, inFallback = false, cells = 0;
+  for (const { text, tag, name, opens, closes } of tokens(xml)) {
+    if (out.length > room) break;
+    // A text box is written twice, the second time for old readers.
+    if (name === "Fallback") inFallback = opens;
+    if (inFallback) continue;
+    if (inText) out += text;
+    if (name === "t") inText = opens;
+    else if (name === "tc") {
+      cells = Math.max(0, cells + (opens ? 1 : closes ? -1 : 0));
+      if (closes) out += "\t";
+    } else if (closes) {
+      if (name === "p") out += cells ? " " : "\n";
+      else if (name === "tr") out += "\n";
+    } else if (name === "tab" && BARE_TAB.test(tag)) out += "\t";
+    else if (name === "br" || name === "cr") out += "\n";
+    else if (name === "noBreakHyphen") out += "-";
+  }
+  return out;
+}
+
+function word(file: Package): string {
+  const main = file.names.find((name) => /^word\/document\d*\.xml$/.test(name));
+  if (!main) throw new Error("not a Word document");
+  const notes = ["word/footnotes.xml", "word/endnotes.xml"].filter((name) => file.names.includes(name));
+  return [main, ...notes].map((name) => paragraphs(file.read(name), file.room)).join("\n");
+}
+
+/** The parts the main part `xml` lists as `element`, in its order, with the names it gives them. */
+function listedParts(file: Package, folder: string, main: string, xml: string, element: string): Array<{ label: string; part: string }> {
+  const targets = new Map<string, string>();
+  for (const { name, tag } of tokens(file.read(`${folder}/_rels/${main}.rels`))) {
+    if (name === "Relationship") targets.set(attribute(tag, /\sId="([^"]*)"/), attribute(tag, /\sTarget="([^"]*)"/));
+  }
+  const parts: Array<{ label: string; part: string }> = [];
+  for (const { name, tag, closes } of tokens(xml)) {
+    if (name !== element || closes) continue;
+    const target = targets.get(attribute(tag, /\s[^\s:="]+:id="([^"]*)"/)) ?? "";
+    parts.push({ label: attribute(tag, /\sname="([^"]*)"/), part: target.startsWith("/") ? target.slice(1) : posix.join(folder, target) });
+  }
+  return parts;
+}
+
+function mainPart(file: Package, name: string): string {
+  if (!file.names.includes(name)) throw new Error(`no ${name}`);
+  return file.read(name);
+}
+
+function slides(file: Package): string {
+  const presentation = mainPart(file, "ppt/presentation.xml");
+  let out = "";
+  for (const [index, { part }] of listedParts(file, "ppt", "presentation.xml", presentation, "sldId").entries()) {
+    if (out.length > file.room) break;
+    out += `Slide ${index + 1}\n${paragraphs(file.read(part), file.room)}\n`;
+  }
+  return out;
+}
+
+function sharedStrings(xml: string): string[] {
+  const strings: string[] = [];
+  let current = "", inText = false, inPhonetic = false;
+  for (const { text, name, opens } of tokens(xml)) {
+    if (inText && !inPhonetic) current += text;
+    if (name === "t") inText = opens;
+    else if (name === "rPh") inPhonetic = opens;
+    else if (name === "si" && !opens) {
+      strings.push(current);
+      current = "";
+    }
+  }
+  return strings;
+}
+
+/** ECMA-376 part 1, 18.8.30: the number formats every reader knows by id, 27-36 and 50-58 being East Asian dates. */
+const builtInDate = (id: number) => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58);
+
+/** `[h]:mm` counts elapsed hours, so it is a length of time and not a date. */
+function isDateFormat(code: string): boolean {
+  return !/\[[hms]+\]/i.test(code) && /[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|\[[^[\]]*\]/g, ""));
+}
+
+/** Which cell styles show their number as a date. */
+function dateStyles(xml: string): boolean[] {
+  const custom = new Map<number, boolean>(), styles: boolean[] = [];
+  let inCells = false;
+  for (const { name, tag, opens, closes } of tokens(xml)) {
+    if (name === "cellXfs") inCells = opens;
+    if (closes) continue;
+    const id = Number(attribute(tag, /\snumFmtId="(\d+)"/));
+    if (name === "numFmt") custom.set(id, isDateFormat(attribute(tag, /\sformatCode="([^"]*)"/)));
+    else if (inCells && name === "xf") styles.push(custom.get(id) ?? builtInDate(id));
+  }
+  return styles;
+}
+
+/** Excel counts days from 1900, or from 1904 in a workbook made on an old Mac; 2958466 is the year 10000. */
+function dateText(value: string, from1904: boolean): string {
+  const days = Number(value), serial = days + (from1904 ? 1462 : 0);
+  if (!(days >= 0 && serial < 2_958_466)) return value;
+  const [date, time] = new Date(Math.round((serial - 25_569) * 86_400) * 1000).toISOString().slice(0, 19).split("T") as [string, string];
+  if (days < 1) return time;
+  return time === "00:00:00" ? date : `${date} ${time}`;
+}
+
+const columnOf = (letters: string) => [...letters].reduce((column, letter) => column * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+
+/** A sheet's rows as tab-separated values, each cell in its own column. */
+function sheetRows(xml: string, room: number, show: (cell: { type: string; style: number; value: string }) => string): string {
+  let out = "", line = "", tabs = 0, at = -1, cell = "", value = "", formula = "", inside = "";
+  for (const { text, tag, name, opens, closes } of tokens(xml)) {
+    if (out.length + line.length > room) break;
+    if (inside === "f") formula += text;
+    else if (inside) value += text;
+    if (name === "v" || name === "t" || name === "f") inside = opens ? name : "";
+    else if (name === "c" && !closes) {
+      // A cell need not say where it is; it then follows the one before.
+      const letters = /\sr="([A-Z]{1,3})\d/.exec(tag)?.[1];
+      at = letters ? columnOf(letters) : at + 1;
+      cell = tag;
+      value = formula = "";
+    } else if (name === "c" && closes) {
+      const shown = value ? show({ type: attribute(cell, /\st="([^"]*)"/), style: Number(attribute(cell, /\ss="(\d+)"/)), value }) : formula && `=${formula}`;
+      if (!shown) continue;
+      const missing = Math.max(at - tabs, 0);
+      line += "\t".repeat(missing) + shown.replace(/[\t\r\n]+/g, " ");
+      tabs += missing;
+    } else if (name === "row" && closes) {
+      if (line) out += `${line}\n`;
+      line = "";
+      tabs = 0;
+      at = -1;
+    }
+  }
+  return out + line;
+}
+
+function workbook(file: Package): string {
+  const main = mainPart(file, "xl/workbook.xml"), sheets = listedParts(file, "xl", "workbook.xml", main, "sheet");
+  const optional = (name: string) => file.names.includes(name) ? file.read(name) : "";
+  const strings = sharedStrings(optional("xl/sharedstrings.xml")), dates = dateStyles(optional("xl/styles.xml"));
+  let from1904 = false;
+  for (const { name, tag } of tokens(main)) if (name === "workbookPr") from1904 = /\sdate1904="(?:1|true)"/.test(tag);
+  let out = "";
+  for (const { label, part } of sheets) {
+    if (out.length > file.room) break;
+    out += `Sheet: ${label}\n${sheetRows(file.read(part), file.room, ({ type, style, value }) => {
+      if (type === "s") return strings[Number(value)] ?? NOT_READ;
+      if (type === "b") return value === "1" ? "TRUE" : "FALSE";
+      return (type === "" || type === "n") && dates[style] ? dateText(value, from1904) : value;
+    })}\n`;
+  }
+  return out;
+}
+
+const READERS: Readonly<Record<string, (file: Package) => string>> = { ".docx": word, ".xlsx": workbook, ".pptx": slides };
+
+/** The words and cell values of a .docx, .xlsx or .pptx. It stops soon after `room` characters, and `truncated` says
+ * something was left out. Throws for a file that is not one, such as one locked with a password. */
+export function officeText(path: string, room: number, work: { left: number }): { text: string; truncated: boolean } {
+  const file = openPackage(path, room, work);
+  const text = READERS[extname(path)]!(file);
+  return { text, truncated: file.cut || text.length > room };
+}
