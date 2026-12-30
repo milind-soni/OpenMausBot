@@ -43,6 +43,15 @@ const NO_BROWSER_NOTE =
 const OFF_NOTE =
   " This bot's \"Works on\" setting is Off, so no computer and no built-in browser are mounted this turn: you cannot open a page, click, or type on any screen. If the user asks for something that needs one, tell them Works on is Off in this bot's settings — never claim you are opening a browser you do not have.";
 
+/** Why a bot whose browser is switched on has none to open, and what the person can do; "" once it can open one. */
+export function browserMissingNote(engine: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean }): string {
+  if (engine.installing) return " Your built-in browser is still being installed: when a task needs it, say so first in one short line and ask the person to try again in a minute.";
+  if (engine.kind === "engine") return "";
+  return engine.installable
+    ? " Your built-in browser is not installed, and installing it is the person's choice, never yours: when a task needs it, first tell them so in one short line, and that Bot's screen → Browser → “Install the browser” adds it."
+    : ` Your built-in browser is not available here (${(engine.reason ?? "no build for this computer").replace(/[\s.]+$/, "")}): when a task needs it, first tell the person so in one short line.`;
+}
+
 export function computerSkippedNote(cause: string): string {
   const why = cause.trim().replace(/[\s.]+$/, "");
   return ` This turn answers a Team incidents report and your computer could not be prepared for it (${why}), so no computer is mounted: you cannot open, click or check anything on it this turn. Act through your teammates, or tell the person what only they can fix — never claim to have checked that computer yourself.`;
@@ -309,7 +318,7 @@ export function computerSelectionPrompt(opts: { cloudHome?: boolean } = {}): str
  * `lentToServer`: the same on any other server, for a person who lends it a computer. */
 export function surfacePrompt(
   mounted: MountedSurfaces,
-  opts: { pinned?: Surface | null; note?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
+  opts: { pinned?: Surface | null; note?: string; /** browserMissingNote, while the browser is on but not mounted. */ browserMissing?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
     ownComputer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     lentToServer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     /** The bot's Works on is Auto: no place of its own was chosen (Off refuses the lent screen, and a chosen place is the person's). */
@@ -369,5 +378,6 @@ export function surfacePrompt(
   if (opts.thisComputer && !opts.cloudHome && !reportBack && mounted.computer !== "local") {
     text += ownFilesSentence(opts.thisComputer, mounted.computer, Boolean(opts.canSelect), opts.lentToServer);
   }
+  if (!computer && !mounted.browser) text += opts.browserMissing ?? "";
   return text + (opts.note ?? "");
 }

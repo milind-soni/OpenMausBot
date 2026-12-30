@@ -13445,7 +13445,6 @@
   "phone.pair.needsSignInLine": "Memerlukan masuk gratis ke {app}.",
   "phone.pair.relaySignedOut": "Tidak terhubung: relai ponsel komputer ini memerlukan masuk gratis ke {app} sendiri, terpisah dari Akun Anda. Email yang sama bisa dipakai.",
   "settings.browser.rowTitle": "Browser bawaan",
-  "settings.browser.installsFirst": "Diinstal saat pertama kali bot membuka situs web.",
   "settings.browser.noChrome": "Siap. Bot menggunakan browser dasar karena Google Chrome belum diinstal.",
   "settings.browser.noChromeFix": "Banyak situs memblokirnya. Instal Google Chrome dan mulai ulang {app}.",
   "settings.browser.noChromeMyChrome": "Jika situs masih memblokir bot, berikan bot profil My Chrome di Profil browser.",

@@ -12362,7 +12362,6 @@
   "phone.pair.needsSignInLine": "Serve un accesso gratuito a {app}.",
   "phone.pair.relaySignedOut": "Non connesso: il relay del telefono di questo computer richiede un proprio accesso gratuito a {app}, separato da Il tuo account. Va bene la stessa email.",
   "settings.browser.rowTitle": "Browser integrato",
-  "settings.browser.installsFirst": "Si installa la prima volta che un bot apre un sito.",
   "settings.browser.noChrome": "Pronto. I bot usano un browser di base perché Google Chrome non è installato.",
   "settings.browser.noChromeFix": "Molti siti lo bloccano. Installa Google Chrome e riavvia {app}.",
   "settings.browser.noChromeMyChrome": "Se un sito blocca ancora i bot, dai al bot un profilo Il mio Chrome in Profili browser.",

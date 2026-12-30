@@ -13125,7 +13125,6 @@
   "phone.pair.needsSignInLine": "يتطلب تسجيل دخول مجانيًا إلى {app}.",
   "phone.pair.relaySignedOut": "غير متصل: يحتاج مُرحِّل الهاتف في هذا الكمبيوتر إلى تسجيل دخول مجاني خاص به إلى {app}، منفصل عن حسابك. يصلح البريد الإلكتروني نفسه.",
   "settings.browser.rowTitle": "المتصفح المدمج",
-  "settings.browser.installsFirst": "يُثبَّت في أول مرة يفتح فيها بوت موقعًا إلكترونيًا.",
   "settings.browser.noChrome": "جاهز. تستخدم البوتات متصفحًا أساسيًا لأن Google Chrome غير مثبّت.",
   "settings.browser.noChromeFix": "تحظره مواقع كثيرة. ثبّت Google Chrome وأعد تشغيل {app}.",
   "settings.browser.noChromeMyChrome": "إذا ظل موقع يحظر البوتات، فامنح البوت ملف تعريف My Chrome في ملفات تعريف المتصفح.",

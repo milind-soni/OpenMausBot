@@ -12389,7 +12389,6 @@
   "phone.pair.needsSignInLine": "需要免费登录 {app}。",
   "phone.pair.relaySignedOut": "未连接：这台电脑的手机中继需要单独免费登录 {app}，与“你的账号”分开。可以使用同一个邮箱。",
   "settings.browser.rowTitle": "内置浏览器",
-  "settings.browser.installsFirst": "机器人第一次打开网站时安装。",
   "settings.browser.noChrome": "已就绪。因为未安装 Google Chrome，机器人使用基础浏览器。",
   "settings.browser.noChromeFix": "很多网站会拦截它。请安装 Google Chrome 并重启 {app}。",
   "settings.browser.noChromeMyChrome": "如果仍有网站拦截机器人，请在「浏览器配置」中给机器人一个「我的 Chrome」配置。",

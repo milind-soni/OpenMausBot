@@ -4810,7 +4810,6 @@
   "phone.pair.needsSignInLine": "Braucht eine kostenlose {app}-Anmeldung.",
   "phone.pair.relaySignedOut": "Nicht verbunden: Das Telefon-Relay dieses Computers braucht eine eigene kostenlose {app}-Anmeldung, getrennt vom Bereich „Dein Konto“. Dieselbe E-Mail-Adresse funktioniert.",
   "settings.browser.rowTitle": "Integrierter Browser",
-  "settings.browser.installsFirst": "Wird installiert, wenn ein Bot zum ersten Mal eine Website öffnet.",
   "settings.browser.localSitesPlain": "Bots dürfen Seiten auf diesem Computer und in deinem Heimnetz öffnen.",
   "settings.profiles.noneYet": "Noch keine geteilten Profile.",
   "settings.profiles.addTitle": "Browserprofil hinzufügen",

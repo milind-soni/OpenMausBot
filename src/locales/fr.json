@@ -4689,7 +4689,6 @@
   "phone.pair.needsSignInLine": "Nécessite une connexion {app} gratuite.",
   "phone.pair.relaySignedOut": "Non connecté : le relais téléphone de cet ordinateur a besoin de sa propre connexion {app} gratuite, distincte de Votre compte. La même adresse e-mail fonctionne.",
   "settings.browser.rowTitle": "Navigateur intégré",
-  "settings.browser.installsFirst": "S'installe la première fois qu'un bot ouvre un site.",
   "settings.browser.localSitesPlain": "Permet aux bots d'ouvrir des sites sur cet ordinateur et votre réseau local.",
   "settings.profiles.noneYet": "Aucun profil partagé pour l'instant.",
   "settings.profiles.addTitle": "Ajouter un profil de navigateur",
