@@ -170,7 +170,8 @@ type Show = (value: number) => string;
 /** ECMA-376 part 1, 18.8.30: the number formats every reader knows by id, 27-36 and 50-58 being East Asian dates. */
 function builtInFormat(id: number): string {
   if (id === 9 || id === 10) return "0%";
-  if ((id >= 18 && id <= 21) || id === 45 || id === 47) return "h:mm:ss";
+  if ((id >= 18 && id <= 21) || id === 45) return "h:mm:ss";
+  if (id === 47) return "mm:ss.0";
   if (id === 46) return "[h]:mm:ss";
   return (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? "yyyy" : "";
 }
@@ -178,36 +179,48 @@ function builtInFormat(id: number): string {
 /** Excel counts days from 1900, or from 1904 in a workbook made on an old Mac; 2958466 is the year 10000. */
 const DAYS_END = 2_958_466;
 
-function dateText(days: number, from1904: boolean, timeOnly: boolean): string {
+/** The date and time of day, its seconds with as many `decimals`, or the time alone for less than a day. */
+function dateText(days: number, from1904: boolean, decimals: number): string {
   const serial = days + (from1904 ? 1462 : 0);
   if (!(days >= 0 && serial < DAYS_END)) return String(days);
-  const [date, time] = new Date(Math.round((serial - 25_569) * 86_400) * 1000).toISOString().slice(0, 19).split("T") as [string, string];
-  if (timeOnly || days < 1) return time;
+  const seconds = (serial - 25_569) * 86_400, scale = 10 ** decimals;
+  // LibreOffice never rounds a fraction up into the next second. The stored day is exact to about a microsecond only.
+  const ticks = decimals ? Math.min(Math.round(seconds * scale), Math.floor(seconds + 1e-5) * scale + scale - 1) : Math.round(seconds);
+  const [date, time] = new Date(ticks * (1000 / scale)).toISOString().slice(0, decimals ? 20 + decimals : 19).split("T") as [string, string];
+  if (days < 1) return time;
   return time === "00:00:00" ? date : `${date} ${time}`;
 }
 
 /** A length of time in `units` of so many seconds, the first of which counts on past its usual end. */
-function elapsedText(days: number, units: number[]): string {
+function elapsedText(days: number, units: number[], decimals: number): string {
   if (!(Math.abs(days) < DAYS_END)) return String(days);
-  const seconds = Math.round(Math.abs(days) * 86_400);
+  const scale = 10 ** decimals, ticks = Math.round(Math.abs(days) * 86_400 * scale), seconds = Math.floor(ticks / scale);
   const shown = units.map((unit, index) => index ? String(Math.floor(seconds / unit) % 60).padStart(2, "0") : Math.floor(seconds / unit));
-  return `${days < 0 && seconds ? "-" : ""}${shown.join(":")}`;
+  const fraction = decimals ? `.${String(ticks % scale).padStart(decimals, "0")}` : "";
+  return `${days < 0 && ticks ? "-" : ""}${shown.join(":")}${fraction}`;
 }
+
+/** Excel reads an `m` as minutes only right after hours or right before seconds, and `mmm` always as a month. */
+const MINUTES = /h[^ymdhs]*mm?(?!m)|mm?(?=[^ymdhs]*s)/g;
 
 /** Only dates, times, lengths of time (`[h]:mm`) and percentages; any other format leaves the plain number. Security: the
  * code is read here once, not for each cell. */
 function showAs(code: string, from1904: boolean): Show | undefined {
   // The first section is the one for positive numbers.
   const format = code.toLowerCase().replace(/"[^"]*"|\\./g, "").split(";", 1)[0]!;
+  // Excel shows thousandths of a second at most.
+  const decimals = /s\]?\.(0{1,3})/.exec(format)?.[1]!.length ?? 0;
   const elapsed = /\[([hms])\1*\]/.exec(format);
   if (elapsed) {
     const units = [3600, 60, 1].slice("hms".indexOf(elapsed[1]!), format.includes("s") ? 3 : format.includes("m") ? 2 : 1);
-    return (value) => elapsedText(value, units);
+    return (value) => elapsedText(value, units, decimals);
   }
-  const plain = format.replace(/\[[^[\]]*\]/g, "");
+  const plain = format.replace(/\[[^[\]]*\]|am\/pm/g, "");
   if (/[ymdhs]/.test(plain)) {
-    const timeOnly = /[hs]/.test(plain) && !/[yd]/.test(plain);
-    return (value) => dateText(value, from1904, timeOnly);
+    if (/[ymd]/.test(plain.replace(MINUTES, ""))) return (value) => dateText(value, from1904, decimals);
+    // Units the format does not show are left out while they are zero: `mm:ss.00` gives 00:58.41.
+    const unshown = !decimals || plain.includes("h") ? "" : plain.includes("m") ? /^00:/ : /^00:(?:00:)?/;
+    return (value) => value < 0 || value >= DAYS_END ? elapsedText(value, [3600, 60, 1], decimals) : dateText(value % 1, false, decimals).replace(unshown, "");
   }
   return plain.includes("%") ? (value) => `${Number((value * 100).toPrecision(15))}%` : undefined;
 }
