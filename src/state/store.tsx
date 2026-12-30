@@ -21,11 +21,11 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps"; import { leavesRunsOut } from "./held-runs"; import { noteDeleted, openRunOf, recheckOpenRuns, withKnownRuns, withLoadedThreads, withoutThreads } from "./left-out-runs";
-import { botOpensTo, prepareThreadSwitch, threadReveal, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
+import { prepareThreadSwitch, threadReveal, closeTrayUnlessShown, closeUnpinnedTray, dropPendingSwitch, focusSwitchedWait, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
-import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
+import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread } from "./read-visible"; import { useLaunchChat } from "./launch-chat";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt";
+import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt"; import { confirmSend } from "@/lib/drafts";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { readSavedState, type SavedOwner } from "./saved-state";
 import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
@@ -136,7 +136,7 @@ export interface Message extends Pick<import("../../shared/wire").WireMessage, "
   goalRun?: GroupGoalRunCardData; burst?: BurstCardData;
   call?: import("../../shared/wire").LiveCallRecord;
   channelMode?: "chat" | "goal";
-  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string };
+  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; trialCredit?: import("../../shared/trial-credit").TrialCreditRefusal; partial?: boolean; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string };
   via?: "api" | "call";
   callId?: string;
   requestMessageId?: string;
@@ -397,7 +397,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
   readOnly?: boolean; /** On a Team Cloud: a Claude subscription account each person signs in to with their own (`own-auth`). */ ownSignIn?: boolean;
-  trialCredit?: "active" | "used_up" | "ended";
+  trialCredit?: "active" | "used_up" | "ended"; /** Refused now and back by itself: a plan's credit, never a trial's. */ creditReturns?: boolean;
   managed?: { organizationId: string; organizationName: string };
   policy?: { organizationName: string; reason: string; team?: boolean };
   snapshot: {
@@ -645,7 +645,7 @@ export type Action =
       replyToId?: string;
       threadId?: string;
       dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick | import("../../shared/screen-pick").ScreenPick | import("../../shared/demonstration").DemonstrationPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
-      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; onError?: () => void;
+      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; /** `left`: the blank chat it was sent in is off screen. */ onError?: (left?: boolean) => void;
     }
   | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
@@ -2287,7 +2287,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.apps?.length ? { apps: action.apps } : {}) }),
               }), arrived))
             .then((sent) => {
-              if (!("body" in sent)) return;
+              confirmSend(sendId); if (!("body" in sent)) return;
               applyDirectSendReceipt({
                 body: sent.body, sendId, text: action.text, followUp: action.followUp, held: t("composer.queued.steerHeld"), arrived,
                 dispatch: rawDispatch as never, notice: wrapped as never,
@@ -2517,7 +2517,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }),
             }), arrived))
             .then((sent) => {
-              if (!("body" in sent)) return;
+              confirmSend(sendId); if (!("body" in sent)) return;
               const body = sent.body;
               if (body?.message && typeof body.threadId === "string") {
                 rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });
@@ -2756,13 +2756,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [botPatchQueue]);
   useEffect(() => followHeldTails(store, dispatch), [store, dispatch]);
 
-  const launched = useRef(false);
-  useEffect(() => {
-    if (!state.hydrated || !state.config || launched.current) return;
-    launched.current = true;
-    const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
-    if (bot && state.activeView === "chat" && !state.skillsFinder && botOpensTo(bot, showThreads) !== bot.threadId) launchNavigation(() => openBot(dispatch, bot, showThreads));
-  }, [state.hydrated, state.config, state.bots, state.selectedId, state.activeView, showThreads, dispatch]);
+  useLaunchChat(state, showThreads, dispatch);
 
   useEffect(() => {
     let alive = true;
@@ -2959,6 +2953,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message": {
           rawDispatch({ type: "messageAdded", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message });
+          if (frame.message?.role === "user" && frame.message.sendId) {
+            const { newChat } = stateRef.current;
+            if (newChat?.pending?.failed && newChat.pending.message.sendId === frame.message.sendId) dispatch({ type: "retryNewChat", botId: newChat.botId });
+            confirmSend(frame.message.sendId);
+          }
           if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
             rawDispatch({
               type: "consumePendingQueued",

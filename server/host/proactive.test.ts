@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import type { AppConfig } from "../config.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
-import { createProactive, WATCH_NAME } from "./proactive.ts";
+import { createProactive, WATCH_NAME, type ProactiveDeps } from "./proactive.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -18,7 +18,7 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; pending?: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
+function setup(options: { suggestions?: ProactiveDeps["suggestions"]; frozen?: () => boolean; maintenance?: () => boolean; team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -40,6 +40,7 @@ function setup(options: { team?: boolean; driver?: string; configured?: () => bo
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
     ...(options.cloud !== undefined ? { cloud: options.cloud } : {}),
+    ...(options.suggestions ? { suggestions: options.suggestions } : {}), ...(options.frozen ? { frozen: options.frozen } : {}), ...(options.maintenance ? { maintenance: options.maintenance } : {}),
   });
   const proactive = make();
   routines = new RoutineManager({ file: join(dir, "routines.json"), botState: () => "ready", createTask: () => ({ threadId: "t" }), startTurn: async () => {}, checks: proactive.checks });
@@ -306,5 +307,103 @@ describe("the account a routine's checks read", () => {
     expect(proactive.accountRefusal("run-thread", [{ slug: "GMAIL_FETCH_EMAILS", account: "ca_chosen" }])).toBeNull();
     expect(proactive.accountRefusal("run-thread", [{ slug: "GOOGLECALENDAR_EVENTS_LIST" }])).toBeNull();
     expect(proactive.accountRefusal("another-thread", [{ slug: "GMAIL_FETCH_EMAILS" }])).toBeNull();
+  });
+});
+
+describe("suggestions from the person's own chats", () => {
+  const MINUTE = 60_000;
+  // Midday tomorrow: what is written now is news, and the person has long been quiet.
+  const midday = new Date().setUTCHours(36, 0, 0, 0);
+  const saved = (dir: string) => join(dir, "suggestions.json");
+
+  /** A chat with news, and an engine that answers nothing. */
+  function withNews(more: { team?: boolean; frozen?: () => boolean; maintenance?: () => boolean; level?: "off" | "more" } = {}) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const asked: string[] = [];
+    const reports = vi.fn(() => []);
+    const generateText = vi.fn(async (prompt: string) => {
+      asked.push(prompt);
+      return '{"find": null, "dated": []}';
+    });
+    // The tests here share one store.
+    const s: ReturnType<typeof setup> = setup({ team: more.team, frozen: more.frozen, maintenance: more.maintenance, configured: () => false, suggestions: {
+      sleeps: false, level: () => more.level ?? "more", mayRead: (botId) => botId === s.chief.id, isOwner: () => true, anyBusy: () => false, reports,
+      writer: () => ({ generateText }) as never, notes: () => "", memory: () => "", notify: () => {}, wrote: () => {}, now: () => midday,
+    } });
+    const { threadId } = s.chief;
+    s.store.appendMessage(threadId, { role: "user", kind: "text", text: "I promised Dana the quote." });
+    s.store.setTaskAskedAt(s.chief.id, threadId, Date.now());
+    return { ...s, asked, reports, threadId };
+  }
+
+  it("are looked for once a minute, only between start and stop", async () => {
+    const s = withNews();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(s.asked).toEqual([]);
+    s.proactive.start();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]).toContain("I promised Dana the quote.");
+    s.proactive.stop();
+    s.store.appendMessage(s.threadId, { role: "user", kind: "text", text: "And the invoice." });
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(s.asked).toHaveLength(1);
+  });
+
+  it("wait while the workspace is backed up or restored", async () => {
+    let active = true;
+    const s = withNews({ maintenance: () => active });
+    s.proactive.start();
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(s.asked).toEqual([]);
+    expect(existsSync(saved(s.dirOf()))).toBe(false);
+    active = false;
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(s.asked).toHaveLength(1);
+    s.proactive.stop();
+  });
+
+  it.each([["on a team's place", { team: true }], ["while the bots are moving", { frozen: () => true }], ["before the person asks for them", { level: "off" as const }]])("read nothing, make no call and keep no file %s", async (_where, more) => {
+    const s = withNews(more);
+    s.proactive.start();
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    await s.proactive.suggestions?.tick();
+    expect(s.proactive.suggestions?.nextWakeAt() ?? null).toBeNull();
+    s.proactive.stop();
+    expect(s.asked).toEqual([]);
+    expect(s.reports).not.toHaveBeenCalled();
+    expect(existsSync(saved(s.dirOf()))).toBe(false);
+    if ("team" in more) expect(s.proactive.suggestions).toBeNull();
+  });
+
+  it("never read the conversation of a run that only reads and drafts", async () => {
+    const s = withNews();
+    s.routines().create({ name: "Watch", prompt: "Watch.", botId: s.chief.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + MINUTE }, access: "read-and-draft" });
+    vi.spyOn(s.routines(), "runForThread").mockReturnValue({ access: "read-and-draft", threadId: s.threadId } as never);
+    expect(s.proactive.fence.confines(s.threadId)).toBe(true);
+    await s.proactive.suggestions!.tick();
+    expect(s.asked).toEqual([]);
+  });
+
+  it("forget a deleted chat, and a deleted bot", () => {
+    const s = withNews();
+    const row = (botId: string, threadId: string) => ({ id: threadId, at: midday, botId, threadId, messageId: "m", instanceId: "claude", from: [], kind: "idea", summary: "A plan" });
+    const scout = s.store.createBot({ name: "Scout" });
+    const chat = s.store.createTask(scout.id, "The roof")!;
+    writeFileSync(saved(s.dirOf()), JSON.stringify({ version: 1, looks: { day: "", count: 0 }, seen: {}, rows: [row(s.chief.id, s.threadId), row(scout.id, "scouts-first"), row(scout.id, chat.threadId)], dated: [] }));
+    s.make();
+    s.store.deleteTask(scout.id, chat.threadId);
+    expect(readFileSync(saved(s.dirOf()), "utf8")).not.toContain(chat.threadId);
+    expect(readFileSync(saved(s.dirOf()), "utf8")).toContain("scouts-first");
+    s.store.deleteBot(scout.id);
+    expect(readFileSync(saved(s.dirOf()), "utf8")).not.toContain(scout.id);
+    expect(readFileSync(saved(s.dirOf()), "utf8")).toContain(s.threadId);
+  });
+
+  it("list the level saved, only where there are suggestions", () => {
+    expect(withNews({ level: "off" }).proactive.suggestionStatus()).toEqual({ suggestions: "off" });
+    expect(withNews({ team: true }).proactive.suggestionStatus()).toEqual({});
+    // While the bots move nothing is looked for, and the saved level is still the person's.
+    expect(withNews({ frozen: () => true }).proactive.suggestionStatus()).toEqual({ suggestions: "more" });
   });
 });

@@ -99,6 +99,30 @@ it("what My Cloud never takes doesn't keep the bot away for good: it is live aft
   expect(await texts(fx.onCloud, vic)).toEqual(["Said on My Cloud.", "Said here since."]);
 }, hostTimeout(600_000));
 
+it("a repair whose check never ends doesn't keep the bot away for good either, also while moves are switched off, and while My Cloud is away it only waits", async () => {
+  const vic = await cameBack("Vic");
+  await leftBehind(vic);
+  fx.account.state = { ...fx.account.state, machine: { ...movable(), moves: false } };
+  const away = () => { throw new TypeError("fetch failed"); };
+  fx.intercept = away;
+  await fx.relaunch();
+  for (let round = 0; round < 4; round++) await tryNow();
+  expect(journal(), said()).toMatchObject({ version: "0.1.1" });
+  expect(journal()).not.toHaveProperty("lineTries");
+  expect(await livesAt(vic)).toEqual([]);
+
+  fx.intercept = (url) => (new URL(url).pathname === "/api/cloud-send/manifest" ? new Response("{}", { status: 400 }) : null);
+  for (let tries = 1; tries < 3; tries++) {
+    await tryNow();
+    expect(journal(), said()).toMatchObject({ version: "0.1.1", lineTries: tries });
+    expect(await livesAt(vic)).toEqual([]);
+  }
+  await tryNow();
+  expect(await livesAt(vic), said()).toEqual(["My Cloud"]);
+  expect((fx.oneHome.view() as { left?: unknown }).left).toEqual([{ label: "Vic", error: "Some of it didn't reach My Cloud." }]);
+  await expectWhole(vic);
+}, hostTimeout(600_000));
+
 it("it is live here once this computer's bots come home, also when an older app brought them", async () => {
   const vic = await cameBack("Vic");
   await leftBehind(vic);

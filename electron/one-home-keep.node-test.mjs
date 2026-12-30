@@ -221,7 +221,7 @@ test("switched on after this computer moved: its bots come home with My Cloud's 
   assert.deepEqual(w.a.live(), ["routine:a1", "webhook:aw"], "what was on of this computer's at My Cloud runs here");
   assert.deepEqual(w.a.server.on, { "routine:a1": true, "webhook:aw": true, "routine:a2": false, "routine:b1": false, "routine:c1": false },
     "the other computer's and My Cloud's own came too, with their automations off");
-  assert.deepEqual(w.a.localCalls.find(([, route]) => route === "/api/cloud-send/home"), ["POST", "/api/cloud-send/home", { v: 1, webhooks: ["aw"] }],
+  assert.deepEqual(w.a.localCalls.find(([, route]) => route === "/api/cloud-send/home"), ["POST", "/api/cloud-send/home", { v: 1, webhooks: ["aw"], restore: w.a.journal.restoreId }],
     "only this computer's webhook says it has an address here again");
   assert.deepEqual(w.twice(), [], "nothing runs twice");
   assert.equal(w.a.home.away(), false, "the window goes back to this computer, with the switcher");

@@ -1,6 +1,18 @@
+import { useLayoutEffect } from "react";
 import { X } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { forgetFailedComposerSend, type FailedComposerSend } from "@/lib/drafts";
+import { confirmSend, forgetFailedComposerSend, useFailedComposerSends, type FailedComposerSend } from "@/lib/drafts";
+import { sendArrived } from "@/state/optimistic-send";
+import type { Message } from "@/state/store";
+
+/** The messages waiting beside this draft to be sent again, less those the conversation shows the server already has. */
+export function useUnsentSends(draftId: string, messages: readonly Message[] | undefined): FailedComposerSend[] {
+  const failedSends = useFailedComposerSends(draftId);
+  useLayoutEffect(() => {
+    for (const failed of failedSends) if (sendArrived(messages, failed.sendId)) confirmSend(failed.sendId);
+  }, [failedSends, messages]);
+  return failedSends;
+}
 
 /** A row per message that didn't send: its text, Retry, and dismiss. */
 export function ComposerFailedSends({ draftId, failedSends, onRetry, onDismiss }: {

@@ -240,7 +240,7 @@ export function createOneHome(deps) {
   /** No move has started, and the person is asked first which bots go (`deps.choosing`). */
   let choosing = false;
 
-  const read = () => parseJournal(deps.journal.read());
+  const read = () => { const journal = parseJournal(deps.journal.read()); return journal?.retryAt > now() + FROZEN_RETRY_MAX_MS ? { ...journal, retryAt: undefined } : journal; }; // No wait is that long: the clock was set back since.
   const kept = () => { try { return parseKeep(deps.keep?.read()).on; } catch { return false; } };
   const publish = () => { try { deps.onChange?.(view()); } catch {} };
   /** Each stage the journal enters is dated (`phaseAt`), so how long a move has stood still is known after a relaunch too. */
@@ -276,7 +276,7 @@ export function createOneHome(deps) {
     if (journal.phase === "keeping") return { phase: "keeping", ...(journal.updating ? { updating: true } : {}) };
     if (journal.phase === "home-again" || journal.phase === "back") {
       return { phase: journal.phase, ...(journal.lost ? { lost: true } : {}), ...(journal.elsewhere ? { elsewhere: journal.elsewhere } : {}), ...(journal.kept ? { kept: true } : {}),
-        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}) };
+        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}), ...(journal.phase === "back" && journal.code?.length ? { code: journal.code } : {}) };
     }
     const sent = deps.send.snapshot?.();
     const running = sent?.running;
@@ -379,7 +379,7 @@ export function createOneHome(deps) {
     waitingFor = waitingWhat = null;
     if (await queued()) return null;
     try { if (await heldElsewhere()) return null; } catch (error) { return failed({ ...journal, updating: undefined }, error, false); }
-    try { journal = await lines.hold(journal); await deps.send.move(); }
+    try { journal = await lines.pass(await lines.hold(journal)); }
     catch (error) { return error?.code === "outdated" ? (await letGo(), updating(await lines.letGo({ ...journal, lines: read()?.lines }), error)) : failed({ ...journal, updating: undefined }, error, false); }
     await letGo();
     return write({ ...journal, phase: "wait", retryAt: undefined, hourly: undefined, updating: undefined });
@@ -428,7 +428,7 @@ export function createOneHome(deps) {
   async function final(journal) {
     // Held since the freeze; asked again only for an app that started again frozen, which never waits for it here.
     await deps.lease?.take().catch(() => null);
-    try { journal = await lines.hold(journal); await deps.send.move({ final: true }); }
+    try { journal = await lines.pass(await lines.hold(journal), { final: true }); }
     catch (error) { return failed(journal, error, true); }
     return write({ ...journal, phase: "check", passes: 1 });
   }
@@ -450,18 +450,17 @@ export function createOneHome(deps) {
           if (key === first && again && (stuck = stayedBehind(report, t)).length) { log(`one home: moving on without what never arrived (${gapSummary(report)})`); break; }
           throw tagged(t("native.cloud.incomplete"), "incomplete", { gapKey: key, gaps: gapSummary(report) });
         }
-        await deps.send.move({ final: true });
-        passes += 1;
-        write({ ...journal, passes });
+        journal = await lines.pass(journal, { final: true });
+        write({ ...journal, passes: ++passes });
       }
     } catch (error) { return failed({ ...journal, passes }, error, true); }
-    let counts = null;
+    let counts = null, both = [];
     try {
       const session = await deps.session();
-      try { counts = arrivedCounts(await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body); }
+      try { both = [await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body]; counts = arrivedCounts(...both); }
       finally { await session.close().catch(() => {}); }
     } catch {}
-    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...(stuck?.length ? { stuck } : {}) });
+    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...await lines.staying(journal, both, stuck) });
   }
 
   /** The point of no return: My Cloud switches on what was on here, and keeps which computer its bots came from. What was
@@ -534,14 +533,15 @@ export function createOneHome(deps) {
   async function steady(journal, cloud, waiting) {
     const next = await settle(journal, cloud);
     if (cloud?.ended) return ended(next, cloud);
+    if (waiting && deps.version && next.version !== deps.version) later(next.retryAt - now());
     // Not while this computer's own copy isn't the server answering: it goes as soon as it is, rather than an hour later.
     if (!waiting && !next.forgot && deps.version && next.version !== deps.version && cloud?.ready && deps.ownCopy?.() !== false) {
       try {
         // A bot an older app's move left as a line on My Cloud is live nowhere, as this computer is frozen: it arrives now.
         const top = await lines.land(next, { done: true });
         await deps.send.move({ final: true, files: false });
-        write({ ...top, version: deps.version, retryAt: undefined });
-      } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); write({ ...(read() ?? next), retryAt: now() + HOUR }); }
+        write({ ...top, version: deps.version, retryAt: undefined, failedTries: undefined });
+      } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); later(write(lines.waits(read() ?? next, error)).retryAt - now()); }
     }
     return null;
   }
@@ -680,9 +680,9 @@ export function createOneHome(deps) {
       }
       delete pending[key];
     }
-    await deps.local.call("POST", "/api/cloud-send/home", { v: 1, ...(journal.kept ? { webhooks: journal.webhooks ?? [] } : {}) }).catch(() => null);
+    const home = await lines.arrivedHome(journal); if (!home) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
     const { switchBack: _, webhooks: _webhooks, ...rest } = journal;
-    write({ ...rest, ...(notOn.length ? { notOn } : {}) });
+    write({ ...rest, ...home, ...(notOn.length ? { notOn } : {}) });
     return null;
   }
 

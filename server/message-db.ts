@@ -204,7 +204,7 @@ export interface FollowupPayload {
   via?: "api" | "call";
   callId?: string;
   fromApp?: Message["fromApp"];
-  pointedRefs?: Message["pointed"];
+  pointedRefs?: Message["pointed"]; wordsFrom?: Message["wordsFrom"];
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
@@ -522,6 +522,7 @@ export interface AttentionRow {
   digestBotId: string | null;
   name: string | null;
   setup: number | null;
+  trialCredit: string | null;
   place: string | null;
   nameCode: string | null;
   nameParams: string | null;
