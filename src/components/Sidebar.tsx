@@ -503,7 +503,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   const renderThread = (task: (typeof tasks)[number]) => {
     const thread = currentTaskBot(bot, task.threadId);
     return <SidebarConversationRow key={task.threadId} bot={bot} instances={instances} generation={transcriptGeneration?.[task.threadId] ?? 0} task={{ ...task, busy: thread.busy, activity: thread.activity, waitingForTeammates: thread.waitingForTeammates }} ownerId={bot.id} current={selected && !drafting && task.threadId === bot.threadId} main={task.threadId === bot.mainThreadId} folders={projects}
-      activityLabel={task.threadId === bot.threadId ? activityLabel : undefined} now={stampClock(threadRecency(task), now)} locale={locale} {...actions} onOpenBeside={selected && !drafting && task.threadId === bot.threadId ? undefined : actions.onOpenBeside}
+      activityLabel={task.threadId === bot.threadId ? activityLabel : undefined} now={stampClock(threadRecency(task), now)} locale={locale} {...actions} onOpenBeside={selected && !drafting && (task.threadId === bot.threadId || task.threadId === bot.switchingTo) ? undefined : actions.onOpenBeside}
       selectMode={bulk.active} checked={selection.has(task.threadId)} onToggleSelect={bulk.toggle} draggable={!bulk.active && projects.length > 0 && task.threadId !== bot.mainThreadId} />;
   };
   const ungroupedTasks = listedTasks.filter((task) => !projects.some((project) => project.id === task.projectId));

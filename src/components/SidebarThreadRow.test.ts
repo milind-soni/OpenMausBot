@@ -35,6 +35,7 @@ vi.mock("react", async (importOriginal) => {
     useRef: ((initial: unknown) => ({ current: initial })) as unknown as typeof actual.useRef,
     useEffect: (() => undefined) as unknown as typeof actual.useEffect,
     useLayoutEffect: (() => undefined) as unknown as typeof actual.useLayoutEffect,
+    useSyncExternalStore: ((_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot()) as unknown as typeof actual.useSyncExternalStore,
   };
 });
 
@@ -981,6 +982,16 @@ describe("Open beside chat", () => {
     const item = buttonWithLabel(renderRow(task, "scout", false, { onOpenBeside }), "Open beside chat");
     (item!.props!.onClick as () => void)();
     expect(onOpenBeside).toHaveBeenCalledWith(task);
+    vi.unstubAllGlobals();
+  });
+
+  it("is not mounted in the menu below 768px", () => {
+    vi.stubGlobal("window", { innerWidth: 390, innerHeight: 844, matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    const onOpenBeside = vi.fn();
+    const more = moreMenuButton(renderRow(task, "scout", true, { onOpenBeside }));
+    (more!.props!.onClick as (event: unknown) => void)({ currentTarget: { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) } });
+    expect(buttonWithLabel(renderRow(task, "scout", false, { onOpenBeside }), "Open beside chat")).toBeUndefined();
     vi.unstubAllGlobals();
   });
 

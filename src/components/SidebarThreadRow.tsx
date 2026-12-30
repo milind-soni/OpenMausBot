@@ -13,6 +13,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { isTickable, opensRowMenuFromKey } from "@/lib/bulk-select";
 import { threadLinkServer, threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
 import { copyText } from "@/lib/copy-text";
@@ -496,6 +497,7 @@ type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "ma
 /** A thread row's menu and its delete confirmation, for every list that draws a thread with its actions. */
 export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = false, menu, setMenu, actionRef, onStartRename, onSelect, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, onOpenBeside, extra, deletable = true }: ThreadMenuProps): ReactNode {
   const advanced = useAdvancedMode();
+  const wide = useMediaQuery(SIDEBAR_INLINE, true);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   useEffect(() => {
     setPublicUrl(null);
@@ -549,7 +551,7 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
     {menuMotion.shown && menuMotion.value && createPortal(<div ref={menuRef} data-thread-overlay role="group" aria-label={t("task.actions", { title: displayTitle })} style={menuMotion.value}
       className={cn("fixed z-50 max-h-[calc(100vh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, menuMotion.className)} {...menuMotion.exitProps}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(null); actionRef.current?.focus(); } }}>
-      {onOpenBeside && <button type="button" onClick={() => { setMenu(null); onOpenBeside(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover max-md:hidden"><PanelRightOpen size={16} className="rtl:-scale-x-100" />{t("task.openBeside")}</button>}
+      {wide && onOpenBeside && <button type="button" onClick={() => { setMenu(null); onOpenBeside(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover max-md:hidden"><PanelRightOpen size={16} className="rtl:-scale-x-100" />{t("task.openBeside")}</button>}
       {advanced && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
       {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><TextCursorInput size={16} />{t("task.renameAria")}</button>}
