@@ -1,5 +1,5 @@
 paired-phone client client-own-mausbot client-team client-team-own member-view member-chat member-edit member-chat-team-own member-edit-team
-261 bodies; each one not listed: none
+265 bodies; each one not listed: none
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	null
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	"x"
 "body" "body" "body" "body" "body" "body" "body" "body" "body" "body"	5
@@ -49,6 +49,10 @@ paired-phone client client-own-mausbot client-team client-team-own member-view m
 - "fallback" "fallback" "fallback" "fallback" "fallback" "fallback" - "fallback" -	{"fallback":null}
 - "mcpServers" "mcpServers" "mcpServers" "mcpServers" "mcpServers" "mcpServers" - "mcpServers" -	{"mcpServers":"x"}
 - "mcpServers" "mcpServers" "mcpServers" "mcpServers" "mcpServers" "mcpServers" - "mcpServers" -	{"mcpServers":null}
+"mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" - "mcpOptIns" -	{"mcpOptIns":"x"}
+"mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" "mcpOptIns" - "mcpOptIns" -	{"mcpOptIns":null}
+"mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" - "mcpSwitch" -	{"mcpSwitch":"x"}
+"mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" "mcpSwitch" - "mcpSwitch" -	{"mcpSwitch":null}
 - "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd"	{"cwd":"x"}
 - "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd" "cwd"	{"cwd":null}
 - "browser" "browser" "browser" "browser" "browser" "browser" "browser" "browser" "browser"	{"browser":"x"}

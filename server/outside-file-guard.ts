@@ -53,6 +53,8 @@ function secretStores({ home, platform, env }: OutsideFilePlace): string[] {
       `${roaming}\\Microsoft\\Credentials`, `${roaming}\\Microsoft\\Protect`, `${local}\\Microsoft\\Credentials`,
       `${local}\\Microsoft\\Vault`, `${roaming}\\Microsoft\\Vault`, `${roaming}\\Mozilla\\Firefox\\Profiles`,
       `${roaming}\\Opera Software`,
+      `${roaming}\\discord`, `${roaming}\\Slack`, `${roaming}\\Signal`, `${roaming}\\1Password`,
+      `${local}\\Packages`, `${roaming}\\Microsoft\\Windows\\PowerShell\\PSReadLine`,
     ];
   }
   return [];

@@ -253,6 +253,13 @@ it("later sets the item aside and brings it back to the same bot at its time, co
 it("holds dependent bot work through human review and sends feedback to the original bot", async () => {
   parts({ "Proof round": [update({ move: "done", text: "Version one" })], "Ship round": [update({ move: "done", text: "Ready" })] });
   const draft = await add(mira, { groupId: launch.id, title: "Proof round", forBotId: writer.id, review: true });
+  const workflow = async (token: string) => {
+    const response = await team.as(token, "POST", "/api/workflows", {
+      origin: { kind: "work", groupId: launch.id, threadId: draft.threadId },
+    });
+    expect(response.status).toBe(200);
+    return response.body;
+  };
   const next = await add(mira, { groupId: launch.id, title: "Ship round", forBotId: reviewer.id, needs: [draft.threadId] });
   const decide = async (action: string, result?: string) => {
     const current = await item(draft.threadId);
@@ -260,6 +267,8 @@ it("holds dependent bot work through human review and sends feedback to the orig
     expect(response.status, JSON.stringify(response.body)).toBe(200);
   };
   await until(async () => (await item(draft.threadId)).handoff?.phase === "review", "first delivery");
+  const first = await workflow(mira);
+  expect(first).toMatchObject({ total: 1, summary: { reviewed: 0, unreviewed: 1 } });
   expect((await item(next.threadId)).state).toBe("waiting");
   parts({ "Proof round": [update({ move: "done", text: "Revised" })], "Ship round": [update({ move: "done", text: "Ready" })] });
   await decide("return", "Use the short title");
@@ -269,6 +278,13 @@ it("holds dependent bot work through human review and sends feedback to the orig
   await decide("approve");
   await settled(next.threadId, "done");
   expect((await item(draft.threadId)).result).toBe("Revised");
+  for (const token of [olive, mira]) {
+    const reviewed = await workflow(token);
+    expect(reviewed).toMatchObject({
+      id: first.id, total: 2, summary: { accepted: 1, firstPass: 0, revisions: 1, reviewed: 1, unreviewed: 0 },
+    });
+    expect(JSON.stringify(reviewed)).not.toContain("Use the short title");
+  }
 }, hostTimeout(180_000));
 
 it("lets a second teammate answer the shared bot without taking over the requester's review", async () => {

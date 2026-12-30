@@ -160,9 +160,13 @@ export class AcpHost {
     this.key = key;
     this.options = options;
     if (key !== null) engineOwners.shareable(child);
+    // a frame ends with a newline: an unfinished tail that readStdioLines hands over at EOF is not one.
+    // Registered before the reader's own end listener, so it runs first.
+    let ended = false;
+    child.stdout.once("end", () => { ended = true; });
     // decodes UTF-8 across chunk boundaries, and searches only new text so a large frame stays linear
     readStdioLines(child.stdout, (line) => {
-      if (!line.trim()) return;
+      if (ended || !line.trim()) return;
       let msg: any;
       try {
         msg = JSON.parse(line);

@@ -35,10 +35,11 @@ export const PHONE_CONFIG = Object.freeze({
   features: {
     set: "switches",
     fields: {
-      skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, skillsLibrary: bool, promotions: bool,
+      skillBurger: bool, threadTabs: bool, teamLayout: bool, suggestedReplies: bool, automationCanvas: bool, skillsLibrary: bool, promotions: bool,
       // Learned skills and memory, as Settings › Memory and Skills set them.
       skillAuthoring: bool, skillReview: bool, skillReviewSteps: any, shareLearnedSkills: oneOf("off", "ask", "auto"), roomMemoryCapture: bool,
       continueAfterLimit: bool,
+      suggestions: oneOf("off", "fewer", "normal", "more"),
     },
   },
   // `provider` only as null, which puts Automatic back: a choice reaches only an address the computer already holds.

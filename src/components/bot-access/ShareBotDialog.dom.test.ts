@@ -8,11 +8,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
-const server = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: unknown }>, team: true, refuse: "" }));
+const server = vi.hoisted(() => ({ calls: [] as Array<{ method?: string; path: string; body: unknown }>, team: true, refuse: "" }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: vi.fn(async (path: string, init?: RequestInit) => {
-    server.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    server.calls.push({ method: init?.method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (server.refuse) throw new Error(server.refuse);
     return { bot: {} };
   }),
@@ -103,15 +103,15 @@ it("opens a person's real menu: have them look after it, then a divider and Remo
   expect(rows()[1]!.parentElement!.querySelector('[role="separator"]')).not.toBeNull();
 });
 
-it("removes a person at once, says so with Undo, and Undo puts the sharing back with their stored level", async () => {
+it("removes a person at once, says so with Undo, and Undo puts them back with their stored level", async () => {
   await open(editable);
   await choose("Bob's access", "remove");
-  expect(server.calls).toEqual([{ path: "/api/bots/payroll/access", body: { everyone: "none", people: { [CARA.email]: "chat" } } }]);
+  expect(server.calls).toEqual([{ method: "PATCH", path: "/api/bots/payroll/access", body: { people: { [BOB.email]: null } } }]);
   const toast = document.querySelector<HTMLElement>("[data-access-toast]")!;
   expect(toast.textContent).toContain("Removed Bob");
   toast.querySelector("button")!.click();
   await settle();
-  expect(server.calls[1]).toEqual({ path: "/api/bots/payroll/access", body: editable.access });
+  expect(server.calls[1]).toEqual({ method: "PATCH", path: "/api/bots/payroll/access", body: { people: { [BOB.email]: "view" } } });
   expect(document.querySelector("[data-access-toast]")).toBeNull();
 });
 
@@ -129,7 +129,7 @@ it("suggests teammates not yet added, and arrow keys and Enter add one at Can ch
   await press("ArrowUp");
   expect(offered().find((row) => row.getAttribute("aria-selected") === "true")!.dataset.shareSuggestion).toBe(EVE.email);
   await press("Enter");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: { [BOB.email]: "view", [CARA.email]: "chat", [EVE.email]: "chat" } });
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [EVE.email]: "chat" } });
   expect(document.querySelector("[data-access-toast]")!.textContent).toContain("Added Eve");
   expect(document.querySelector("[data-access-toast]")!.textContent).not.toContain("Can chat");
   expect(offered()).toEqual([]);
@@ -157,7 +157,7 @@ it.each([
   await settle();
   offered()[0]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   await settle();
-  expect(server.calls.at(-1)!.body).toEqual({ everyone, people: { [BOB.email]: level } });
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [BOB.email]: level } });
 });
 
 it("has nobody to add when everyone can already edit", async () => {
@@ -169,9 +169,9 @@ it("has nobody to add when everyone can already edit", async () => {
 it("removes a person, and switches between everyone in the team using it and only people added, from quiet menus", async () => {
   await open(editable);
   await choose("Cara's access", "remove");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: { [BOB.email]: "view" } });
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [CARA.email]: null } });
   await choose("General access", "everyone");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat", people: editable.access!.people });
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat" });
   expect(document.querySelector("[data-access-toast]")!.textContent).toContain("Everyone in Acme can use it now");
   flushSync(() => root.unmount());
   document.body.innerHTML = "";
@@ -186,7 +186,7 @@ it("removes a person, and switches between everyone in the team using it and onl
   expect(rows().map((row) => row.dataset.menuKey)).toEqual(["none", "everyone"]);
   rows()[0]!.click();
   await settle();
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: {} });
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none" });
 });
 
 it("offers a department's bot to its department as the narrowest choice, never as only the people added, and widens nothing", async () => {
@@ -199,7 +199,7 @@ it("offers a department's bot to its department as the narrowest choice, never a
   expect(rows().map((row) => row.textContent)).toEqual(["People in Marketing", "Everyone in Acme can use it"]);
   rows()[1]!.click();
   await settle();
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat", people: {} });
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat" });
   flushSync(() => root.unmount());
   document.body.innerHTML = "";
   host = document.createElement("div");
@@ -207,7 +207,7 @@ it("offers a department's bot to its department as the narrowest choice, never a
   root = createRoot(host);
   await open(payroll({ yourAccess: "edit", section: "Marketing", access: { everyone: "chat", people: {} } }));
   await choose("General access", "none");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: {} });
+  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none" });
   expect(document.querySelector("[data-access-toast]")!.textContent).toContain("Only people in Marketing and anyone added can find it now");
 });
 
@@ -223,7 +223,7 @@ it("hands the bot to someone added only after a confirmation", async () => {
   await choose("Bob's access", "owner");
   [...dialog()!.querySelectorAll("button")].find((button) => button.textContent === "Have Bob look after it")!.click();
   await settle();
-  expect(server.calls).toEqual([{ path: "/api/bots/payroll/reports-to", body: { email: BOB.email } }]);
+  expect(server.calls).toEqual([{ method: "PUT", path: "/api/bots/payroll/reports-to", body: { email: BOB.email } }]);
   expect(dialog()!.querySelector("[data-share-make-owner]")).toBeNull();
 });
 

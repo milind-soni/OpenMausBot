@@ -325,7 +325,7 @@ export interface ProviderAdapter {
   };
   /** Whether a turn reaches this URL server of integrations.custom by OpenMausBot's own plain connection (mcp-remote-proxy.ts),
    * so the app's own try of its address holds for the turn. Absent where the engine connects by itself, or where its own
-   * settings may name a proxy the app can't see. */
+   * settings may name a proxy the app can't see; Claude Code, which does both, says so only of a server it waited for in vain. */
   connectsUrlMcp?(name: string, server: RemoteMcpSpec): boolean;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
@@ -634,6 +634,7 @@ export interface DriverCreateInput<Config> {
 }
 
 export interface TextGenerationUsage {
+  modelUnconfirmed?: true;
   model: string;
   input?: number;
   output?: number;
@@ -753,6 +754,8 @@ export interface ProviderInstance {
   openTextSession?(options: TextSessionOptions): TextSession;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */
   generateMemoryText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
+  /** Explicitly requested workflow comparisons only. Requires a pinned model, no tools, no session and no fallback. */
+  generateComparisonText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** Isolated, tool-free permission review; separate from generateText so no security capability is inferred from a generic helper. */
   reviewPermission?(prompt: string, signal?: AbortSignal): Promise<string>;
   dispose(): Promise<void>;

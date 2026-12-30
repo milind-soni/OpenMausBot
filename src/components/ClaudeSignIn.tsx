@@ -136,7 +136,7 @@ function TerminalSignIn({ instance, stepsOnly, onDone, onStart }: { instance: In
       </div>
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
       {command && <div>
-        <p className="text-[12px] text-ink-secondary">{t("claudeSignIn.terminal.anyTerminal")}</p>
+        <p className="text-[12px] text-ink-secondary">{t(instance.claudeAccount?.signInShell === "powershell" ? "engineSetup.powerShell" : "claudeSignIn.terminal.anyTerminal")}</p>
         <CopyCommand command={command} />
       </div>}
       {!stepsOnly && <ApiKeyLink />}

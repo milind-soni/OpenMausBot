@@ -38,7 +38,7 @@ describe("the lists a paired phone is sent", () => {
     const sample = {
       "profile.avatarUrl": "/api/attachments/photo.png", "profile.aboutMe": "I work nights.",
       "privacy.offTheGrid": true, "privacy.usageData": false, "privacy.dailyCheckin": true,
-      "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.skillsLibrary": true, "features.promotions": false, "features.continueAfterLimit": true,
+      "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.automationCanvas": true, "features.skillsLibrary": true, "features.promotions": false, "features.continueAfterLimit": true,
       "imageGen.primary": { provider: "openai", model: "gpt-image-2" }, "imageGen.fallback": null, "imageGen.provider": null, "imageGen.maxPerTurn": 3, "imageGen.complexity": "low",
       "videoGen.provider": "xai", "videoGen.model": "grok-imagine-video-1.5", "videoGen.maxPerTurn": 4, "videoGen.dailyUsd": 10,
       "profile.name": "Omar", "profile.email": "omar@example.com",
@@ -46,7 +46,7 @@ describe("the lists a paired phone is sent", () => {
       newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
       "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
       "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
-      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true,
+      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true, "features.suggestions": "more",
       "tts.provider": "gemini", "tts.voice": "Kore", "tts.model": "gemini-2.5-flash-preview-tts", "tts.fishModel": "s1", "tts.playbackRate": 1.25,
       "tts.callPauseMs": 2500, "tts.everyReply": true, "tts.hearWith": "elevenlabs", "tts.hearLanguage": "nl",
       "automaticRecovery.enabled": true, "automaticRecovery.backup": { instanceId: "codex", model: "gpt-5.5" },
@@ -141,6 +141,11 @@ describe("the lists a paired phone is sent", () => {
     expect(isPhoneSettingsPatch({ features: { shareLearnedSkills: "always" } })).toBe(false);
     expect(isPhoneSettingsPatch({ features: { roomMemoryCapture: 1 } })).toBe(false);
     expect(isPhoneSettingsPatch({ features: { autoRecall: false } })).toBe(false);
+  });
+
+  it("takes each suggestions level and no other value", () => {
+    for (const suggestions of ["off", "fewer", "normal", "more"]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(true);
+    for (const suggestions of ["lots", true, null]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(false);
   });
 });
 

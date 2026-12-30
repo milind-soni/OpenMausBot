@@ -188,6 +188,15 @@ describe("install from Settings on the server", () => {
     expect(markup).toContain("npm install -g kimi-fixture");
   });
 
+  it("says Claude's Windows install command runs in PowerShell, and nothing of it elsewhere", () => {
+    const claude = (platform: "win32" | "linux"): InstanceInfo => ({
+      ...instance({ state: "unavailable", reason: "`claude` CLI not found" }), instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude",
+      install: { platform, command: { linux: "curl fixture | bash", win32: "irm fixture | iex" } },
+    });
+    expect(render(claude("win32"))).toContain("Run this in PowerShell.");
+    expect(render(claude("linux"))).not.toContain("PowerShell");
+  });
+
   it("offers the vendor's own build on a machine without Node.js, and drops the Node.js line", () => {
     const opencode = (server?: NonNullable<InstanceInfo["install"]>["server"]): InstanceInfo => ({
       ...instance({ state: "unavailable", reason: "`opencode` CLI not found" }),

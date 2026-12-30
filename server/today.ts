@@ -336,8 +336,8 @@ function needsYou(sources: TodaySources, viewer: TodayViewer, owners: Map<string
     } else if (place) {
       if (OWNER_PLACES.has(place.state)) keep(`place:${place.state}:${botId}`, { kind: "place", id: row.id, at: row.at, place, botIds: [botId], threadId: row.threadId });
     } else {
-      const reason = classifyError({ text: cause }).reason;
-      if ((row.setup || reason === "auth") && instanceId) keep(`signed-out:${instanceId}`, { kind: "signed-out", id: row.id, at: row.at, instanceId, botIds: [botId], threadId: row.threadId });
+      const reason = row.trialCredit ? "quota" : classifyError({ text: cause }).reason;
+      if (((row.setup && !row.trialCredit) || reason === "auth") && instanceId) keep(`signed-out:${instanceId}`, { kind: "signed-out", id: row.id, at: row.at, instanceId, botIds: [botId], threadId: row.threadId });
       else if (reason === "quota") keep(`usage-limit:${instanceId ?? botId}`, { kind: "usage-limit", id: row.id, at: row.at, ...(instanceId ? { instanceId } : {}), botIds: [botId], threadId: row.threadId, text: plainTitle(cause), ...causeCode(row) });
     }
   }

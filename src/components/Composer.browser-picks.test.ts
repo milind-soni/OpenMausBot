@@ -84,8 +84,10 @@ describe("a browser pick and its picture", () => {
   });
 
   it("a new pick's picture uploads into the message box and the pick keeps it", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/api/attachments")
-      ? Response.json({ path: "/uploads/heading.png", mime: "image/png", bytes: 3 }) : Response.json({}))));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname, searchParams } = new URL(String(input), "http://localhost");
+      return Response.json(pathname === "/api/attachments" ? { path: `/uploads/${searchParams.get("uploadId")}.png`, mime: "image/png", bytes: 3 } : {});
+    }));
     restoreComposerDraft(draftId, { text: "", attachments: [] });
     flushSync(() => root.render(createElement(Composer, { bot })));
     const pick = { kind: "browser" as const, what: "area" as const, pageUrl: "http://localhost:5173/", title: "Ridge Trail", viewport: { width: 800, height: 600 }, rect: { x: 0, y: 0, width: 80, height: 40 } };

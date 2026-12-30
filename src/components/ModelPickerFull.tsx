@@ -72,7 +72,7 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   );
 }
 
-export function FollowBotModelRow({ name, model, follows, onPick }: { name: string; model: string; follows: boolean; onPick: () => void }) {
+export function FollowBotModelRow({ name, model, follows, resetsNewThreads, onPick }: { name: string; model: string; follows: boolean; resetsNewThreads?: boolean; onPick: () => void }) {
   return (
     <button
       type="button"
@@ -80,11 +80,14 @@ export function FollowBotModelRow({ name, model, follows, onPick }: { name: stri
       data-menu-row
       aria-pressed={follows}
       onClick={onPick}
-      className="flex h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06]"
+      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06]"
     >
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 font-medium">{t("model.useBotModel", { name })}</span>
-        <span className="truncate text-[12px] leading-4 text-ink-tertiary">{model}</span>
+      <span className="min-w-0 py-1">
+        <span className="flex items-baseline gap-2">
+          <span className="truncate font-medium">{t("model.useBotModel", { name })}</span>
+          <span className="truncate text-[12px] leading-4 text-ink-tertiary">{model}</span>
+        </span>
+        {!follows && <span className="block text-[12px] leading-4 text-ink-secondary">{t(resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}</span>}
       </span>
       {follows && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>

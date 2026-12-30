@@ -11,6 +11,7 @@ import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-aut
 import { limitResetWhen } from "@/lib/limit-resets";
 import { routineLineText } from "@/lib/activity-text";
 import { partlyDone } from "@/lib/routine-display";
+import { plainPreviewText } from "@/lib/plain-preview";
 import type { OptionCardData } from "@/state/store";
 
 export type AutomationKind = "schedule" | "webhook" | "app";
@@ -271,7 +272,7 @@ function ownerFix(run: RoutineRun): { reason: string; fix: AutomationFix } | nul
 }
 
 /** A bot's waiting run that waits only on work it handed to teammates: nothing is asked of the person. */
-const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
+export const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
 
 /** The run whose question the person should answer: the newest run, looking past runs that only wait on teammates. */
 export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | undefined {
@@ -357,6 +358,11 @@ export function statusLine(automation: Automation, now = Date.now(), word = true
   return parts.join(" · ");
 }
 
+export function quietText(run: RoutineRun): string | undefined {
+  if (run.report?.state !== "quiet") return undefined;
+  return t(run.report.postedElsewhere ? "automations.run.postedElsewhere" : "automations.run.nothingNew");
+}
+
 /** One recent run in plain words: "Today 9:02 AM", a mark, and its one-line result or reason. */
 export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark: "✓" | "✗" | "…" | "!"; text: string } {
   const firstLine = (text: string | undefined) => (text ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
@@ -367,7 +373,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
       const reason = short(firstLine(run.error && routineLineText(run.errorCode, run.error, run.errorParams)));
       return { when, mark: "!", text: t("automations.run.partial", { reason }) };
     }
-    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(firstLine(run.output)) || t("automations.run.done") };
+    return { when, mark: "✓", text: quietText(run) ?? (short(plainPreviewText(firstLine(run.output)) || plainPreviewText(run.output ?? "")) || t("automations.run.done")) };
   }
   if (run.status === "waiting") return waitsOnTeammates(run) ? { when, mark: "…", text: t("automations.run.waitingOnTeam") } : { when, mark: "!", text: t("automations.reason.answer") };
   if (run.status === "running" || run.status === "queued") return { when, mark: "…", text: t("automations.runningNow") };

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import { Lock, Users } from "lucide-react";
 
-import type { BotAccess, BotAccessLevel, GrantedLevel } from "../../../shared/bot-access";
+import type { BotAccess, BotAccessChange, BotAccessLevel, GrantedLevel } from "../../../shared/bot-access";
 import { botOwner } from "../../../shared/bot-owner";
 import { defaultBotPerson } from "../../../shared/default-bot";
 import { cn } from "@/lib/cn";
@@ -11,11 +11,9 @@ import { imeComposing } from "@/lib/send-key";
 import { type Bot } from "@/state/store";
 import { mayChangeOwner, ownerChanged, ownerOf, useTeamPeople, type TeamPeople, type TeamPerson } from "@/state/team-people";
 import { MENU_SHEET } from "../menu-recipe";
-import { accessOfBot, addablePeople, canShare, levelWhenAdded, nameOf, personOf, saveAccess, saveOwner, withPerson } from "./access";
+import { accessOfBot, addablePeople, canShare, changeAccess, levelWhenAdded, nameOf, personOf, saveOwner, type AccessChange } from "./access";
 import { choiceItem, EntryFace, PersonMenu, QuietMenu } from "./ShareControls";
 import { useStoreDispatch } from "@/state/store-select";
-
-export interface AccessChange { before: BotAccess; after: BotAccess; text: string }
 
 /** A bot's Share dialog on a team: whether everyone in the team can use it or only the people added, and who those
  * are. A change applies at once; the caller shows it with Undo. `headerMenu` holds what else the opener offers there.
@@ -64,9 +62,9 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
       setBusy(false);
     }
   };
-  const apply = (after: BotAccess, text: string) => run(async () => {
-    await saveAccess(bot.id, after);
-    onChanged({ before: access, after, text });
+  const apply = (change: BotAccessChange, text: string) => run(async () => {
+    await changeAccess(bot.id, change);
+    onChanged({ change, before: access, text });
   });
   const handOver = (person: TeamPerson) => run(async () => {
     dispatch({ type: "botPatched", bot: await saveOwner(bot.id, person.email) });
@@ -106,7 +104,7 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
           {editable && team && (
             <div className="relative z-10 shrink-0 px-5 pb-1">
               <AddPerson team={team} access={access} owner={botOwner(bot)} disabled={busy}
-                onAdd={(person, level) => void apply(withPerson(access, person.email, level), t("botAccess.toast.addedPlain", { name: person.name }))} />
+                onAdd={(person, level) => void apply({ people: { [person.email]: level } }, t("botAccess.toast.addedPlain", { name: person.name }))} />
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-2 pt-3">
@@ -121,7 +119,7 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
                     trailing={<PersonMenu disabled={busy} label={t("botAccess.personMenu", { name: nameOf(entry, team) })}
                       onMakeOwner={handsOver && person ? () => { setError(""); setNewOwner(person); } : undefined}
                       makeOwnerLabel={person ? t("lookedAfter.make", { name: person.name }) : undefined}
-                      onRemove={() => void apply(withPerson(access, entry, null), t("botAccess.toast.removed", { name: nameOf(entry, team) }))} />} />
+                      onRemove={() => void apply({ people: { [entry]: null } }, t("botAccess.toast.removed", { name: nameOf(entry, team) }))} />} />
                 );
               })}
             </ul>
@@ -129,7 +127,7 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
             {editable && <>
               <h3 className="mb-1.5 mt-4 text-[13px] font-semibold">{t("botAccess.general")}</h3>
               <GeneralAccess access={access} teamName={teamName} department={department} own={own} disabled={busy}
-                onChange={(everyone) => void apply({ everyone, people: access.people }, everyone !== "none"
+                onChange={(everyone) => void apply({ everyone }, everyone !== "none"
                   ? t("botAccess.toast.everyoneUse", { team: teamName })
                   : department ? t("botAccess.toast.department", { department }) : t("botAccess.toast.onlyAdded"))} />
             </>}

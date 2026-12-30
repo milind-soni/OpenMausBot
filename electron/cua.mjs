@@ -40,6 +40,9 @@ const STANDALONE_SOCKET = path.join(
   app.getPath("home"),
   "Library/Caches/cua-driver/cua-driver.sock",
 );
+// The person's own driver may be any version: since 0.77.0 a bare `mcp` serves only a small packed tool list, `--socket`
+// serves the full one on all of them, and versions before 0.77.0 refuse `--legacy-mcp`.
+const STANDALONE_MCP_ARGS = ["mcp", "--socket", STANDALONE_SOCKET];
 const HOST_BUNDLE_ID = "com.openmausbot.app";
 // cua-driver 0.63 reads both as booleans ("0" and "false" both turn them off); "false" everywhere, as Linux needs.
 const CUA_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: "false", CUA_DRIVER_RS_UPDATE_CHECK: "false" };
@@ -258,7 +261,7 @@ async function attachStandalone(signal) {
     mode: "standalone",
     socketPath: STANDALONE_SOCKET,
     mcpCommand: driver,
-    mcpArgs: ["mcp"],
+    mcpArgs: STANDALONE_MCP_ARGS,
     mcpEnv: { ...CUA_ENV },
   };
 }
@@ -370,7 +373,7 @@ export async function startCua({ attempt = 0, askPermissions = false } = {}) {
       mode: "standalone",
       socketPath: STANDALONE_SOCKET,
       mcpCommand: binary,
-      mcpArgs: ["mcp"],
+      mcpArgs: STANDALONE_MCP_ARGS,
       mcpEnv: { ...CUA_ENV },
     };
   } else {

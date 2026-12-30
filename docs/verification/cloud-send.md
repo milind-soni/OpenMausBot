@@ -58,6 +58,14 @@ models reach the bot; a conversation's project, model, approval and snooze and a
 room conversation's time limit reach it too. A reply over 1 MB arrives whole,
 imported, Claude Code and library skills arrive, and a model on the home network
 stays here. `check()` is ok, and a move run again changes nothing.
+`server/move-files-there-and-back.e2e.test.ts` sends one bot to My Cloud and back
+twice: a file changed here meanwhile keeps its name, also with an old date, with
+My Cloud's beside it, and so does a folder put in the place of the bot's; one
+only My Cloud changed takes its place; a bot that left with an older version
+keeps both of each; one renamed only in case arrives on a disk that ignores case,
+and a folder renamed so here is one folder on My Cloud too; one kept beside My
+Cloud's own keeps its name here on the way back, whatever became of it there; and
+the second trip changes nothing.
 `server/cloud-send-rooms.e2e.test.ts` runs the move over every shape of room: one
 with history arrives; one nobody wrote in yet (as a team setup or a package
 makes it, with a bot that lives only there) arrives as its thread with no rows;
@@ -161,8 +169,8 @@ pairing route. Print each failed item's error, never a value.
 ## The move to My Cloud, by itself
 
 ```sh
-pnpm exec vitest run server/one-home.e2e.test.ts server/one-home-retry.e2e.test.ts server/one-home-trial-key.e2e.test.ts
-pnpm exec vitest run server/move-freeze.test.ts server/cloud-send-arrived.test.ts server/cloud-held-keys.test.ts
+pnpm exec vitest run server/one-home.e2e.test.ts server/one-home-came-back.e2e.test.ts server/one-home-repair.e2e.test.ts server/one-home-retry.e2e.test.ts server/one-home-trial-key.e2e.test.ts
+pnpm exec vitest run server/move-freeze.test.ts server/cloud-send-arrived.test.ts server/cloud-held-keys.test.ts server/move-code/home.test.ts
 node --test electron/one-home.node-test.mjs
 ```
 
@@ -180,6 +188,12 @@ and can fail any request main sends My Cloud (`fx.intercept`). The e2e checks:
   occurrence runs on both sides;
 - a check that can't pass lifts the freeze, switches nothing on, and tries again
   in an hour; after a day the line offers Try again, which finishes the move;
+- a bot that came back from My Cloud before is live there again once everything
+  moved, with what it did here since, wherever the app is killed, and is never
+  live in both places; one an older app's move left live in neither is live on
+  My Cloud at a newer app's first start, or here once the bots come home. What
+  the person changed on My Cloud since stays, what can't go is tried again and
+  then named, and a wrong clock changes neither;
 - when My Cloud ends, this computer is home again at once, then restores the
   held Cloud's backup (started export-only), its later chats included, and
   switches on what was on there;

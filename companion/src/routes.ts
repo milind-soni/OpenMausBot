@@ -553,6 +553,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
 
+  { method: "GET", path: /^\/api\/workflows(?:\/decisions|\/weekly|\/[\w-]+(?:\/(?:results|context|review-policy))?)?$/ },
+  { method: "POST", path: /^\/api\/workflows(?:\/(?:import-cohort|propose-experiment|compare-campaigns|batch|start-batch|retry-failed|stop-batch|compare-models|use-model|preview-merge|merge|keep-weekly|try-example|install-example|prepare-copy|import-copy|test-copy|snooze-decision)|\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|change-memory|resolve-source|clear-source|prepare-finding|share-finding|set-review|revoke-review|flag-review|draft-setup|try-setup|activate))?$/ },
   { method: "GET", path: /^\/api\/routines$/ },
   { method: "POST", path: /^\/api\/routines$/ },
   { method: "PATCH", path: /^\/api\/routines\/[\w-]+$/ },

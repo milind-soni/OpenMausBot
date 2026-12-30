@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createManagedComposioRegistration,
   DEFAULT_MANAGED_COMPOSIO_BROKER_URL,
   ensureManagedComposioCredentials,
   managedComposioAccess,
@@ -7,7 +8,6 @@ import {
   managedComposioChildEnvironment,
   normalizeManagedComposioBrokerUrl,
   ownComposioKey,
-  registerManagedComposio,
   sameManagedComposioBroker,
 } from "./managed-composio.mjs";
 
@@ -179,11 +179,13 @@ afterEach(() => vi.unstubAllEnvs());
 describe("keeping the desktop app off the managed service", () => {
   const launch = async (credentials) => {
     const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 }));
-    await registerManagedComposio({
-      brokerUrl: "https://broker.example",
-      fetchImpl,
+    await createManagedComposioRegistration({
+      brokerUrl: () => "https://broker.example",
+      readCredentials: () => credentials,
       updateCredentials: async (derive) => derive(credentials),
-    });
+      changed: () => {},
+      fetchImpl,
+    }).start();
     return fetchImpl;
   };
 
@@ -220,11 +222,193 @@ describe("keeping the desktop app off the managed service", () => {
     expect(await launch({ composioBrokerToken: TOKEN })).not.toHaveBeenCalled();
     expect(await launch({})).not.toHaveBeenCalled();
     expect(await launch({ composioApiKey: "ak_owner" })).not.toHaveBeenCalled();
-    await expect(registerManagedComposio({ brokerUrl: managedComposioBrokerUrl(undefined, true), updateCredentials: vi.fn() })).resolves.toBeUndefined();
   });
 
   it("any other value of the switch leaves the service on", () => {
     vi.stubEnv("OMB_COMPOSIO_BROKER", "on");
     expect(managedComposioBrokerUrl(undefined, true)).toBe(DEFAULT_MANAGED_COMPOSIO_BROKER_URL);
+  });
+});
+
+describe("registering the desktop app until it works", () => {
+  const registered = () => Response.json({ token: TOKEN, installationId: "installation-test" }, { status: 201 });
+  const offline = () => Promise.reject(new TypeError("fetch failed"));
+  const refusal = (status, headers) => () => Response.json({ error: "no" }, { status, headers });
+
+  /** The app from launch, against `service`, which a test swaps as the network or the service changes. */
+  const launch = (service, credentials = {}) => {
+    vi.stubEnv("COMPOSIO_API_KEY", "");
+    const app = { service, credentials, requests: [], told: [], log: [], save: null };
+    const registration = createManagedComposioRegistration({
+      brokerUrl: () => "https://broker.example",
+      readCredentials: () => app.credentials,
+      updateCredentials: async (derive) => {
+        if (app.save) throw app.save;
+        app.credentials = derive({ ...app.credentials });
+      },
+      changed: () => app.told.push({ token: app.credentials.composioBrokerToken ?? null, trying: registration.trying() }),
+      fetchImpl: async (url, init) => {
+        app.requests.push({ at: Date.now() - app.began, method: init.method ?? "GET", path: new URL(url).pathname });
+        return app.service(init);
+      },
+      log: (line) => app.log.push(line),
+    });
+    app.began = Date.now();
+    void registration.start();
+    return Object.assign(app, { registration, attempts: () => app.requests.map(({ at }) => Math.floor(at / 1000)) });
+  };
+  const seconds = (count) => vi.advanceTimersByTimeAsync(count * 1000);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("asks once when the first registration works, and never again", async () => {
+    const app = launch(registered);
+    await seconds(3600);
+    expect(app.requests).toEqual([{ at: 0, method: "POST", path: "/v1/installations" }]);
+    expect(app.credentials).toEqual({ composioBrokerToken: TOKEN, composioInstallationId: "installation-test" });
+    expect(app.told).toEqual([{ token: null, trying: true }, { token: TOKEN, trying: false }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("registers by itself once the network is back, asking less and less often until then", async () => {
+    const app = launch(offline);
+    await seconds(1100);
+    expect(app.attempts()).toEqual([0, 15, 45, 105, 225, 465, 765, 1065]);
+    expect(app.told.at(-1)).toEqual({ token: null, trying: true });
+    app.service = registered;
+    await seconds(300);
+    expect(app.told.at(-1)).toEqual({ token: TOKEN, trying: false });
+    const asked = app.requests.length;
+    await seconds(3600);
+    expect(app.requests).toHaveLength(asked);
+  });
+
+  it.each([408, 429, 500, 503])("tries HTTP %i again", async (status) => {
+    const app = launch(refusal(status));
+    await seconds(20);
+    app.service = registered;
+    await seconds(30);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it("tries again after an answer that is not the service's, such as a Wi-Fi sign-in page", async () => {
+    const app = launch(() => new Response("<html>Sign in to the Wi-Fi</html>"));
+    await seconds(1);
+    app.service = registered;
+    await seconds(15);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it.each([400, 401, 403, 404])("stops at HTTP %i: the service's own no is not asked about again", async (status) => {
+    const app = launch(refusal(status));
+    await seconds(1);
+    app.registration.retryNow();
+    await seconds(3600);
+    expect(app.attempts()).toEqual([0]);
+    expect(app.told.at(-1)).toEqual({ token: null, trying: false });
+  });
+
+  it("goes sooner when someone is waiting, at most every 15 seconds and one at a time", async () => {
+    const app = launch(offline);
+    await seconds(500);
+    expect(app.attempts().at(-1)).toBe(465);
+    app.requests.length = 0;
+    for (let i = 0; i < 40; i++) { app.registration.retryNow(); await seconds(1); }
+    expect(app.attempts()).toEqual([500, 515, 530]);
+  });
+
+  it("remembers someone waiting while a request hangs", async () => {
+    const app = launch(offline);
+    await seconds(470);
+    app.requests.length = 0;
+    let fail;
+    app.service = () => new Promise((_resolve, reject) => { fail = reject; });
+    app.registration.retryNow();
+    await seconds(10);
+    app.registration.retryNow();
+    app.registration.retryNow();
+    expect(app.requests).toHaveLength(1);
+    fail(new TypeError("fetch failed"));
+    app.service = registered;
+    await seconds(15);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it("never asks before the service's Retry-After, even with someone waiting", async () => {
+    const app = launch(refusal(429, { "retry-after": "90" }));
+    await seconds(80);
+    app.registration.retryNow();
+    await seconds(9);
+    expect(app.attempts()).toEqual([0]);
+    app.service = registered;
+    await seconds(20);
+    expect(app.requests).toHaveLength(2);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it("lets other credentials be saved while a registration hangs, and keeps them", async () => {
+    let answer;
+    const app = launch(() => new Promise((resolve) => { answer = resolve; }));
+    await seconds(1);
+    app.credentials = { ...app.credentials, openaiApiKey: "sk-saved-meanwhile" };
+    answer(registered());
+    await seconds(1);
+    expect(app.credentials).toEqual({ openaiApiKey: "sk-saved-meanwhile", composioBrokerToken: TOKEN, composioInstallationId: "installation-test" });
+  });
+
+  it("stops once the person saves their own project key", async () => {
+    const app = launch(offline);
+    await seconds(1);
+    app.credentials = { composioApiKey: "ak_owner" };
+    await seconds(3600);
+    expect(app.attempts()).toEqual([0]);
+    expect(app.told.at(-1).trying).toBe(false);
+  });
+
+  it("does not register a second installation when the first cannot be saved", async () => {
+    const app = launch(registered);
+    app.save = new Error("disk full");
+    await seconds(3600);
+    expect(app.requests).toHaveLength(1);
+    expect(app.told.at(-1)).toEqual({ token: null, trying: false });
+  });
+
+  it("replaces a token the service refused, even when the replacement has to be tried again", async () => {
+    const app = launch((init) => (init.method === "POST" ? offline() : new Response(null, { status: 401 })), { composioBrokerToken: "b".repeat(64), composioInstallationId: "gone" });
+    await seconds(1);
+    expect(app.told.at(-1)).toEqual({ token: null, trying: true });
+    app.service = registered;
+    await seconds(15);
+    expect(app.requests.map(({ path }) => path)).toEqual(["/v1/me", "/v1/installations", "/v1/installations"]);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it("takes the local server's word that someone wants connected apps, and no other message", async () => {
+    const app = launch(offline);
+    await seconds(500);
+    app.service = registered;
+    expect(app.registration.receive({ type: "openmausbot:move-asks" })).toBe(false);
+    expect(app.registration.receive(null)).toBe(false);
+    await seconds(1);
+    expect(app.credentials.composioBrokerToken).toBeUndefined();
+    expect(app.registration.receive({ type: "openmausbot:connected-apps-wanted" })).toBe(true);
+    await seconds(1);
+    expect(app.credentials.composioBrokerToken).toBe(TOKEN);
+  });
+
+  it("writes no token or installation id to the log", async () => {
+    const app = launch(refusal(503));
+    await seconds(1);
+    app.service = registered;
+    await seconds(60);
+    expect(app.log.length).toBeGreaterThan(1);
+    expect(app.log.join("\n")).not.toMatch(/aaaa|installation-test/);
   });
 });

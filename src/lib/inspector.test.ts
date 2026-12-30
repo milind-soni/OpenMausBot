@@ -22,6 +22,21 @@ describe("summarizeRuntime", () => {
       summary: "notice: OpenCode no longer offers x",
       tone: "plain",
     });
+    expect(summarizeRuntime({
+      ...base,
+      type: "session.commands",
+      commands: [
+        { name: "boost", description: "Deep mode", input: { hint: "task" } },
+        { name: "plan", description: "Plan steps" },
+      ],
+    })).toEqual({
+      summary: "session commands (2): /boost, /plan",
+      tone: "plain",
+    });
+    expect(summarizeRuntime({ ...base, type: "session.commands", commands: [] })).toEqual({
+      summary: "session commands cleared",
+      tone: "plain",
+    });
   });
 
   it("labels computer waits and their outcomes", () => {

@@ -104,6 +104,34 @@ describe("desktop notifications", () => {
     expect(notices.map((notice) => notice.title)).toEqual([report.title, frame.title]);
   });
 
+  it("keeps a suggestion on the finished-replies switch, and an urgent one off it", () => {
+    const { notices } = installNotification("granted");
+    const suggestion: NotifyFrame = { ...frame, kind: "suggestion", title: "Maus has a suggestion" };
+    sounds.reports = false;
+    showNotification(suggestion, vi.fn());
+    sounds.finished = false;
+    showNotification(suggestion, vi.fn());
+    showNotification({ ...suggestion, title: "Maus: due today", urgent: "today" }, vi.fn());
+    expect(notices.map((notice) => notice.title)).toEqual(["Maus has a suggestion", "Maus: due today"]);
+  });
+
+  it("shows an urgent suggestion over any chat but its own, where another banner of its bot does not replace it", () => {
+    const urgent: NotifyFrame = { ...frame, kind: "suggestion", urgent: "clash" };
+    const { notices } = installNotification("granted", true);
+    showNotification(urgent, vi.fn(), undefined, frame.threadId);
+    showNotification({ ...urgent, urgent: undefined }, vi.fn(), undefined, frame.threadId);
+    expect(notices).toHaveLength(0);
+    showNotification(urgent, vi.fn(), undefined, "another-thread");
+    showNotification(frame, vi.fn(), undefined, "another-thread");
+    expect(notices).toHaveLength(2);
+    expect(notices[0]!.options?.tag).not.toBe(notices[1]!.options?.tag);
+    showNotification({ ...urgent, threadId: "its-other-chat" }, vi.fn(), undefined, "another-thread");
+    expect(notices[2]!.options?.tag).not.toBe(notices[0]!.options?.tag);
+    const behind = installNotification("granted", false);
+    showNotification(urgent, vi.fn(), undefined, frame.threadId);
+    expect(behind.notices).toHaveLength(1);
+  });
+
   it("shows a notification after permission is granted", () => {
     const { notices } = installNotification("granted");
     showNotification(frame, vi.fn());

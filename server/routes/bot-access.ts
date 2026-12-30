@@ -1,7 +1,8 @@
-// PUT /api/bots/<id>/access { everyone, people }: a Team Cloud bot's sharing, set whole (the app's Undo puts the previous
-// one back). PATCH changes only what it names, so two people sharing at once both succeed. Security: client-scoped, so this handler is the gate: only someone who can edit the bot changes it, a new
-// person must be a member of the team, and the bot's visibility follows in the same write so the rest of the server's
-// "who sees it" checks stay true.
+// PATCH /api/bots/<id>/access { everyone?, people? }: one change to a Team Cloud bot's sharing. It sets only what it
+// names, so two people sharing at once both succeed; the app's dialogs and their Undo send this. PUT { everyone, people }
+// sets the sharing whole, as phones, older apps, the command line and the SDK send it. Security: client-scoped, so this
+// handler is the gate: only someone who can edit the bot changes it, a new person must be a member of the team, and the
+// bot's visibility follows in the same write so the rest of the server's "who sees it" checks stay true.
 import type { BotAccess } from "../../shared/bot-access.ts";
 import { changedAccess, levelRank, sameAccess, visibilityFromAccess } from "../../shared/bot-access.ts";
 import { botOwner } from "../../shared/bot-owner.ts";

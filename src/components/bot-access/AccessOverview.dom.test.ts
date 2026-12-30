@@ -117,12 +117,12 @@ it("opens the bot's Share dialog from its row, and a change there applies at onc
   await settle();
   expect(document.querySelector("[data-share-bot]")!.getAttribute("data-share-bot")).toBe("payroll");
   await choose("Bob's access", "remove");
-  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { everyone: "none", people: {} } });
+  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { people: { [BOB.email]: null } } });
   const toast = document.querySelector<HTMLElement>("[data-access-toast]")!;
   expect(toast.textContent).toContain("Removed Bob");
   toast.querySelector("button")!.click();
   await settle();
-  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: payroll.access });
+  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { people: { [BOB.email]: "view" } } });
 });
 
 it("searches bots by name and by owner, and says when nothing matches", async () => {
@@ -156,12 +156,12 @@ it("shows a person's bots with a Remove on each they were added to, Undo after i
   expect([...document.querySelectorAll<HTMLElement>("[data-access-person-bot]")].map((row) => row.dataset.accessPersonBot)).toEqual(["helpdesk", "payroll"]);
   expect(document.querySelector('[data-access-person-bot="payroll"]')!.textContent).toContain("View only");
   await choose("Bob’s access to Payroll", "remove");
-  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { everyone: "none", people: {} } });
+  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { people: { [BOB.email]: null } } });
   const toast = document.querySelector<HTMLElement>("[data-access-toast]")!;
   expect(toast.textContent).toContain("Payroll: removed Bob");
   toast.querySelector("button")!.click();
   await settle();
-  expect(server.calls.at(-1)!.body).toEqual(payroll.access);
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [BOB.email]: "view" } });
   document.querySelector<HTMLElement>("[data-access-back]")!.click();
   await settle();
   expect(document.activeElement).toBe(document.querySelector(`[data-access-person="${BOB.email}"]`));
@@ -237,10 +237,10 @@ it("changes a person's access without changing everyone else and can undo the ch
   await byPerson();
   await openPerson(BOB.email);
   await choose("Bob’s access to Payroll", "chat");
-  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { everyone: "none", people: { [BOB.email]: "chat" } } });
+  expect(server.calls.at(-1)).toEqual({ path: "/api/bots/payroll/access", body: { people: { [BOB.email]: "chat" } } });
   document.querySelector<HTMLElement>("[data-access-toast] button")!.click();
   await settle();
-  expect(server.calls.at(-1)!.body).toEqual(payroll.access);
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [BOB.email]: "view" } });
 });
 
 it("can return an editor to the team default without removing anyone else's access", async () => {
@@ -249,7 +249,7 @@ it("can return an editor to the team default without removing anyone else's acce
   await byPerson();
   await openPerson(BOB.email);
   await choose("Bob’s access to Helpdesk", "default");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "chat", people: { [DAN.email]: "edit" } });
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [BOB.email]: null } });
 });
 
 it("counts department bots and respects the access people inherit from a department or domain", async () => {
@@ -266,7 +266,7 @@ it("counts department bots and respects the access people inherit from a departm
   expect(lead.textContent).toContain("Edit and share");
   expect(lead.querySelector("button")).toBeNull();
   await choose("Bob’s access to Helpdesk", "edit");
-  expect(server.calls.at(-1)!.body).toEqual({ everyone: "none", people: { "@acme.test": "chat", [BOB.email]: "edit" } });
+  expect(server.calls.at(-1)!.body).toEqual({ people: { [BOB.email]: "edit" } });
 });
 
 it("keeps the access level read-only for a non-admin even when the bot is editable", async () => {

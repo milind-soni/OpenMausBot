@@ -1,3 +1,5 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
+import {Decisions} from "../workflows/DecisionRow";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, Plus, X } from "lucide-react";
 
@@ -117,6 +119,8 @@ export function WorkPanel({ overlay = false }: { overlay?: boolean }) {
         <h2 className="truncate text-[15px] leading-5 text-ink">{title}</h2>
       </TeamHeader>
       <div ref={scroller} key={place} className={cn("@container relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2", empty ? "flex flex-col pb-16 pt-4" : "pb-6")}>
+        {lists && <Decisions/>}
+        {lists && lists.mine.length+lists.open.length+lists.finished.length>0 && <WeeklyResults/>}
         {work.failed ? <div role="alert" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-secondary"><p>{t("home.failed")}</p><button type="button" onClick={readTeamWorkAgain} className={cn(PRIMARY_BUTTON, "mt-3")}>{t("home.retry")}</button></div>
           : !work.you ? <p role="status" className="px-[9px] pt-2 text-[14px] leading-5 text-ink-tertiary">{t("home.loading")}</p>
             : form ? <WorkForm text={view?.text} groupId={view?.groupId} change={making} onMade={(made) => open(made.threadId)} />

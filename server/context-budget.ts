@@ -8,6 +8,7 @@ const positive = (n: number | null | undefined): n is number => typeof n === "nu
 export function knownContextWindow(model: string | undefined, catalog?: ModelCatalog): number | undefined {
   const declared = catalog?.options.find((option) => option.id === model)?.contextWindow;
   if (positive(declared)) return declared;
+  if (catalog && model && /^grok-4\.[567]$/i.test(model)) return 256_000;
   const inferred = modelContextWindow(model);
   return positive(inferred) ? inferred : undefined;
 }

@@ -71,6 +71,7 @@ export function NewAutomationSheet({ onClose }: { onClose: () => void }) {
     <Sheet title={t("automations.editor.new")} onClose={onClose} data={{ "data-new-automation": byHand ? "form" : "ask" }}
       action={{ label: t("automations.newBox.send"), onPress: go, disabled: busy || !said || !bot || (byHand && !schedule) }}>
       <div className="flex flex-col gap-5">
+        {!byHand && !text && <p className="text-[13px] text-ink-secondary">{t("repeat.fromAnswer")}</p>}
         <Field label={t(byHand ? "automations.editor.app.what" : "automations.newBox.title")}>
           <textarea ref={field} dir="auto" rows={3} value={text} placeholder={byHand ? undefined : t("automations.newBox.placeholder")} onChange={(event) => setText(event.target.value)} className={TEXTAREA}
             onKeyDown={(event) => { if (!byHand && event.key === "Enter" && !event.shiftKey && !imeComposing(event.nativeEvent)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />

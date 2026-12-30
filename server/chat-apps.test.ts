@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,12 +9,13 @@ import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE } from "../shared/app-frame/helper.ts";
 import { AppDocs } from "./app-docs.ts";
 import {
-  appContextBlock, appDocument, AppMessageRate, createAppCard, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
+  appContextBlock, appDocument, AppMessageRate, createAppCard, createChatApps, pagesSitInReply, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
   showPublishedPage, withAppContext, type ChatApps, type LiveWake,
 } from "./chat-apps.ts";
 import { folderPageCsp } from "../shared/app-frame/csp.ts";
 import { PageBundleError, readPageBundle } from "./pages/bundle.ts";
 import { createAgentCard, type AgentCardStore } from "./chat-widgets.ts";
+import type { checkPage, PageCheck } from "./page-check.ts";
 import type { Message, StoreChange } from "./store.ts";
 import { HELD_SECRET_MASK } from "./redact.ts";
 import { HeldSecrets } from "./vault-store.ts";
@@ -176,6 +177,124 @@ describe("a frameless page", () => {
     call({ tool: "update_html", app_id: "m2", html: "<p>New numbers</p>", frameless: false });
     expect(row("m2").app).toMatchObject({ border: true, rev: 1 });
     expect(call({ tool: "show_html", html: PAGE, title: "Bad", frameless: "yes" })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/^frameless:/) });
+  });
+});
+
+describe("a page in the reply (features.inlinePages)", () => {
+  const fitted = (input: Record<string, unknown>, fake = setup()) =>
+    ({ ...fake, result: createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input, fit: true }) });
+
+  it("is where a bot's page goes unless it is switched off, never in a room or where work from outside drives the conversation", () => {
+    const own = { room: false, outside: false };
+    expect(pagesSitInReply({}, own)).toBe(true);
+    expect(pagesSitInReply({ features: { inlinePages: false } }, own)).toBe(false);
+    for (const features of [{}, { inlinePages: true }]) {
+      expect(pagesSitInReply({ features }, own)).toBe(true);
+      expect(pagesSitInReply({ features }, { ...own, room: true })).toBe(false);
+      expect(pagesSitInReply({ features }, { ...own, outside: true })).toBe(false);
+    }
+  });
+
+  it("marks a new page fit only while the switch is on, and a replacement keeps the row's look", () => {
+    const { row, call, result, store, docs } = fitted({ tool: "show_html", html: PAGE, title: "Chart" });
+    expect(result).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1").app).toMatchObject({ fit: true, border: true });
+    call({ tool: "show_html", html: PAGE, title: "Card" });
+    expect(row("m2").app!.fit).toBeUndefined();
+    createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" } });
+    expect(row("m1").app).toMatchObject({ fit: true, rev: 1 });
+    createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m2", html: "<p>v2</p>" }, fit: true });
+    expect(row("m2").app!.fit).toBeUndefined();
+  });
+
+  it("refuses a page whose height follows the frame, with the reason, and leaves no row", () => {
+    const { result, rows } = fitted({ tool: "show_html", html: "<style>.wrap{min-height:100vh}</style><div class=wrap>Hi</div>", title: "Loop", height: 400 });
+    expect(result).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("viewport height unit (100vh)") });
+    expect(rows(THREAD)).toHaveLength(0);
+    expect(fitted({ tool: "show_html", html: "<p>a 100vh note in text</p><style>p::after{content:\"100vh\"}</style>", title: "Text" }).result)
+      .toMatchObject({ ok: true });
+  });
+
+  it("shows a page in the reply at once, as main does: nothing is drawn on the server, and the bot's height is only a hint", () => {
+    const fake = setup();
+    const result = createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart", height: 900 }, fit: true });
+    expect(result).toEqual({ ok: true, messageId: "m1" });
+    // The hint is held to a card's starting height: the reader's frame says the page's real height.
+    expect(fake.row("m1").app).toMatchObject({ fit: true, height: 720 });
+    expect(fake.row("m1").app).not.toHaveProperty("heights");
+  });
+
+  it("stays at the page's own height through a replacement: one that would follow the frame is refused, and the page kept", () => {
+    const { row, docs, store } = fitted({ tool: "show_html", html: PAGE, title: "Chart" });
+    const replace = (input: Record<string, unknown>) => createAppCard({ store, docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", ...input } });
+    const shown = row("m1").app!;
+    expect(replace({ html: "<div style=\"min-height:100vh\">Map</div>" })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("viewport height unit (100vh)") });
+    expect(row("m1").app).toEqual(shown);
+    // Asking for the frame moves the page into a card, where its height is the card's to set.
+    expect(replace({ html: "<div style=\"min-height:100vh\">Map</div>", frameless: false })).toEqual({ ok: true, messageId: "m1" });
+    expect(row("m1").app).toMatchObject({ rev: 1, border: true });
+    expect(row("m1").app).not.toHaveProperty("fit");
+  });
+
+  it("gives a page made to fill its window a card where other pages sit in the reply", () => {
+    const fake = fakeStore();
+    const apps = createChatApps({ store: fake.store, dataDir: mkdtempSync(join(tmpdir(), "omb-chat-apps-")), sweeps: false, fit: (threadId) => threadId === THREAD });
+    opened.push(apps);
+    const map = { bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: "<div style=\"height:100vh\">Map</div>", title: "Map" } };
+    expect(apps.createAppCard(map)).toMatchObject({ ok: false, status: 400 });
+    expect(apps.createAppCard({ ...map, card: true })).toEqual({ ok: true, messageId: "m1" });
+    expect(fake.rows(THREAD)[0]!.app).not.toHaveProperty("fit");
+  });
+
+  describe("checked before it is shown", () => {
+    function checkable() {
+      const fake = fakeStore();
+      const dataDir = mkdtempSync(join(tmpdir(), "omb-chat-apps-"));
+      const run = vi.fn(async (_input: Parameters<typeof checkPage>[0]): Promise<PageCheck> => ({ width: 728, contentHeight: 90, loops: false, console: [], png: "iVBOR", cut: false }));
+      const checks = { available: async () => true, draw: async () => { throw new Error("unused"); }, close: async () => {} };
+      const apps = createChatApps({ store: fake.store, dataDir, sweeps: false, fit: () => true, checks, runCheck: run });
+      opened.push(apps);
+      const show = (input: Record<string, unknown> = {}) => apps.createAppCard({ bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Sales", ...input } });
+      const check = (input: Record<string, unknown>) => apps.checkPage({ tool: "show_html", check: true, html: "<p>v2</p>", ...input }, { botId: SCOUT.id, threadId: THREAD });
+      return { ...fake, apps, dataDir, run, show, check };
+    }
+
+    it("leaves no trace, also when it is to replace a page: no row, no version, no document, no state", async () => {
+      const { apps, store, rows, dataDir, run, show, check } = checkable();
+      show({ uses: ["state"] });
+      expect(apps.states.set(THREAD, "m1", "filter", "March")).toMatchObject({ ok: true });
+      const kept = () => ({ rows: structuredClone(rows(THREAD)), files: readdirSync(dataDir, { recursive: true }).map(String).sort(), state: apps.states.get(THREAD, "m1", "filter") });
+      const before = kept();
+      vi.mocked(store.appendMessage).mockClear();
+      vi.mocked(store.patchMessage).mockClear();
+      expect(await check({ title: "New" })).toMatchObject({ ok: true, refusal: null });
+      expect(run.mock.lastCall![0].doc.can).not.toHaveProperty("state");
+      expect(await check({ app_id: "m1" })).toMatchObject({ ok: true, refusal: null });
+      // It is checked with what the page it replaces declared, as it will be shown.
+      expect(run.mock.lastCall![0].doc.can).toMatchObject({ state: true });
+      expect(kept()).toEqual(before);
+      expect(store.appendMessage).not.toHaveBeenCalled();
+      expect(store.patchMessage).not.toHaveBeenCalled();
+    });
+
+    it("may only stand in for a page the bot showed itself, in this conversation's reply", async () => {
+      const { store, show, check, run } = checkable();
+      show();
+      store.appendMessage(THREAD, { role: "bot", kind: "app", text: "x", from: { botId: "bot-other", name: "Other", color: "red" }, app: { v: 1, source: "html", title: "Theirs", doc: "", rev: 0, bytes: 1, border: true, fit: true, network: { connect: [], resources: [] } } });
+      store.appendMessage(THREAD, { role: "bot", kind: "app", text: "x", app: { v: 1, source: "mcp", title: "Excalidraw", doc: "", rev: 0, bytes: 1, border: true, network: { connect: [], resources: [] }, mcp: { server: "excalidraw", tool: "create_view", resourceUri: "ui://excalidraw/mcp-app.html" } } });
+      createAppCard({ store, docs: new AppDocs(join(mkdtempSync(join(tmpdir(), "omb-chat-apps-")), "app-docs")), bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "In a card" } });
+      expect(await check({ app_id: "m2" })).toEqual({ ok: false, status: 404, error: "No page with that id in this conversation." });
+      expect(await check({ app_id: "m9" })).toMatchObject({ ok: false, status: 404 });
+      expect(await check({ app_id: "m3" })).toMatchObject({ ok: false, status: 409, error: expect.stringContaining("MCP server") });
+      expect(await check({ app_id: "m4" })).toMatchObject({ ok: false, status: 400, error: expect.stringContaining("in a card of its own") });
+      expect(run).not.toHaveBeenCalled();
+      expect(await check({ app_id: "m1" })).toMatchObject({ ok: true });
+    });
+  });
+
+  it("does not check a card page, so the switch off changes nothing", () => {
+    const { call } = setup();
+    expect(call({ tool: "show_html", html: "<div style=\"height:100vh\">Map</div>", title: "Map" })).toEqual({ ok: true, messageId: "m1" });
   });
 });
 
@@ -703,7 +822,7 @@ describe("createChatApps", () => {
 });
 
 describe("a live folder page", () => {
-  type LiveOptions = Pick<Parameters<typeof createChatApps>[0], "maxBytes" | "paused" | "liveRoots" | "wake">;
+  type LiveOptions = Pick<Parameters<typeof createChatApps>[0], "maxBytes" | "paused" | "liveRoots" | "wake" | "fit">;
   function liveSetup(options: LiveOptions = {}) {
     const fake = fakeStore();
     const base = mkdtempSync(join(tmpdir(), "omb-live-pages-"));
@@ -766,6 +885,21 @@ describe("a live folder page", () => {
     expect(row("m2").app).toMatchObject({ rev: 0 });
     expect(await apps.refreshLive()).toBe(0);
     expect(row("m1").app!.rev).toBe(1);
+  });
+
+  it("moves from the reply into a card once a version of its folder would follow the frame, and does not go back by itself", async () => {
+    const { apps, dash, show, row } = liveSetup({ fit: () => true });
+    await show({ path: "dash", live: true });
+    await apps.refreshLive();
+    expect(row("m1").app).toMatchObject({ fit: true, live: true });
+    writeFileSync(join(dash, "index.html"), "<h1 style=\"height:100vh\">Dash</h1>");
+    expect(await apps.refreshLive()).toBe(1);
+    expect(row("m1").app).toMatchObject({ live: true, rev: 1 });
+    expect(row("m1").app).not.toHaveProperty("fit");
+    writeFileSync(join(dash, "index.html"), "<h1>Dash again</h1>");
+    expect(await apps.refreshLive()).toBe(1);
+    expect(row("m1").app).toMatchObject({ rev: 2 });
+    expect(row("m1").app).not.toHaveProperty("fit");
   });
 
   it("stops being live once its bot can no longer read the folder, or is gone", async () => {

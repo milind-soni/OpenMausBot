@@ -15,7 +15,15 @@ export function pageSize(raw: string | null): number | null | undefined {
   return Math.min(size, MESSAGE_PAGE_MAX);
 }
 
-export function slimMessage(message: Message): Message | Record<string, unknown> {
+/** Security invariant: whose words a line sent again carries stays on the server. */
+export function withoutWordsFrom(message: Message): Message {
+  if (message.wordsFrom === undefined) return message;
+  const { wordsFrom: _wordsFrom, ...rest } = message;
+  return rest;
+}
+
+export function slimMessage(stored: Message): Message | Record<string, unknown> {
+  const message = withoutWordsFrom(stored);
   if (message.kind !== "screen" || !message.png) return message;
   const { png: _png, ...rest } = message;
   return { ...rest, hasImage: true };
@@ -42,7 +50,7 @@ export function pageMessage(message: Message): Message | Record<string, unknown>
 export function messagePages(store: Pick<Store, "messagesFor" | "messagesTail" | "messagesBefore" | "activeLeaf">) {
   function messagePage(threadId: string, limit: number | undefined) {
     if (limit === undefined) {
-      return { messages: store.messagesFor(threadId), activeLeafId: store.activeLeaf(threadId) };
+      return { messages: store.messagesFor(threadId).map(withoutWordsFrom), activeLeafId: store.activeLeaf(threadId) };
     }
     const tail = store.messagesTail(threadId, limit);
     return { ...tail, messages: tail.messages.map(pageMessage) };

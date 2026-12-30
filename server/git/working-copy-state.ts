@@ -94,7 +94,7 @@ const MAX_IGNORED_DEPTH = 40;
 
 class Unknown extends Error {}
 
-const STATIC_OVERRIDES = [
+export const STATIC_OVERRIDES = [
   "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.pager=cat", "credential.helper=", "core.alternateRefsCommand=",
   "protocol.allow=never", "log.showSignature=false", "submodule.recurse=false", "core.excludesFile=/dev/null",
   "core.ignoreStat=false", "core.checkStat=default", "core.trustctime=true", "core.untrackedCache=false", "gc.auto=0",
@@ -102,7 +102,7 @@ const STATIC_OVERRIDES = [
 ];
 /** Config keys whose value is a program git may run while reading a working tree. */
 const DRIVER_KEY = /^(filter)\.(.+)\.(clean|smudge|process|required)$|^(diff)\.(.+)\.(textconv|command)$|^(merge)\.(.+)\.(driver)$/s;
-const IN_PROGRESS: Array<[string, string]> = [
+export const IN_PROGRESS: Array<[string, string]> = [
   ["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"],
   ["REVERT_HEAD", "revert"], ["sequencer", "cherry-pick or revert"], ["BISECT_LOG", "bisect"], ["BISECT_START", "bisect"],
 ];

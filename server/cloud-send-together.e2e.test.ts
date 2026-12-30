@@ -141,7 +141,7 @@ it("the app killed with four files half sent, and again with a big one's last pa
   expect((await fx.check()).ok).toBe(true);
 }, hostTimeout(180_000));
 
-it("a file kept beside My Cloud's version, and another here that has that name as its own, both arrive in one pass", async () => {
+it("a file kept beside My Cloud's version, and another here that has that name as its own and keeps it, both arrive in one pass", async () => {
   const bot = (await fx.local("POST", "/api/bots", { name: "Elm" })).body.bot as { id: string };
   expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: "You are Elm." })).status).toBe(200);
   const write = (side: "desktop" | "cloud", name: string, text: string) => {
@@ -156,7 +156,7 @@ it("a file kept beside My Cloud's version, and another here that has that name a
   expect((await fx.move({ final: true })).result.failed).toEqual([]);
   const there = Object.fromEntries(under("cloud", "workspaces", bot.id).filter((name) => /^(?:plan|notes)/u.test(name)).map((name) => [name, readFileSync(folder("cloud", "workspaces", bot.id, name), "utf8")]));
   expect(there).toEqual({
-    plan: "My Cloud's plan", "plan (Desk)": "this computer's plan", "plan (Desk) (Desk)": "its own plan (Desk)",
-    "notes.md": "My Cloud's notes.md", "notes (Desk).md": "this computer's notes.md", "notes (Desk) (Desk).md": "its own notes (Desk).md",
+    plan: "My Cloud's plan", "plan (Desk)": "its own plan (Desk)", "plan (Desk 2)": "this computer's plan",
+    "notes.md": "My Cloud's notes.md", "notes (Desk).md": "its own notes (Desk).md", "notes (Desk 2).md": "this computer's notes.md",
   });
 }, hostTimeout(120_000));

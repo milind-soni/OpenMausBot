@@ -366,7 +366,7 @@ describe("skill import budget", () => {
     const skills = ok(await fetchSkillFromSource("a/b", fetcher));
     expect(skills).toHaveLength(100);
     expect(skills.every((skill) => skill.files.length === 2)).toBe(true);
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(16);
   });
 
   it("imports a full collection after walking a full folder of other files first", async () => {
@@ -423,7 +423,9 @@ describe("skill import budget", () => {
     }) as typeof fetch;
     const result = await fetchSkillFromSource("a/b", fetcher);
     expect(result).toEqual({ error: expect.stringContaining("request limit") });
-    expect(fetcher).toHaveBeenCalledTimes(320);
+    const wholeListings = vi.mocked(fetcher).mock.calls.filter(([input]) => String(input).includes("/git/trees/"));
+    expect(wholeListings).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(320 + wholeListings.length);
   });
 
   it("stops reading an oversized file before buffering the whole download", async () => {

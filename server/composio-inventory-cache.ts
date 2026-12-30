@@ -18,6 +18,7 @@ const kept = new Map<string, { at: number; inventory: KeptInventory<ComparedServ
 const reads = new Map<string, Promise<KeptInventory<ComparedService>>>();
 let forgotten = 0;
 let startedAt: number | null = null;
+let ownerChanged = 0;
 
 /** The inventory kept for `identity` if under INVENTORY_KEEP_MS old, else the read already running, else `read`. `fresh`
  * always reads. Only a complete inventory is kept, and never one whose read began before forgetInventory. */
@@ -70,6 +71,9 @@ export function inventoryDiffers(identity: string, checked: Record<string, Compa
 /** How many times a connection was started or removed here, or seen to have changed, or another key or user brought its
  * own connected apps, since this process started. */
 export const connectionChanges = (): number => forgotten;
+/** How many times this server's connected apps became another Composio user's, or may have, since this process started. */
+export const ownerChanges = (): number => ownerChanged;
+export function ownerMayDiffer(): void { ownerChanged += 1; }
 /** A connection of this installation's own was started here: its sign-in may still be open. */
 export function connectionStarted(): void { startedAt = Date.now(); }
 /** When this process last started one; null when it has not. */

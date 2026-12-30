@@ -134,6 +134,8 @@ export function standaloneEngineDir(engine: string, baseDir = DATA_DIR): string 
 // Versions made current while this server runs may have live processes; only a later server prunes them.
 const activeVersions = new Set<string>();
 const running = new Map<string, Promise<StandaloneInstalled>>();
+export interface StandaloneDownloadStep { phase: "downloading"; bytes: number; total: number }
+const downloading = new Map<string, StandaloneDownloadStep>();
 
 function inside(parent: string, child: string): boolean {
   const path = relative(parent, child);
@@ -384,7 +386,7 @@ function httpRefusal(name: string, status: number): StandaloneInstallError {
 }
 
 /** Streams the asset to `destination` while hashing it; every hop must be HTTPS to a release host. */
-async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions): Promise<void> {
+async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions, progress: (bytes: number, total: number) => void): Promise<void> {
   const name = release.name;
   const cap = asset.approxBytes * 2;
   const tooLarge = () => Object.assign(new StandaloneInstallError(`The ${name} download was larger than expected, so it was stopped. Nothing was installed.`), userErrorFields(userError("serverError.install.downloadTooLarge", { name: name })));
@@ -405,6 +407,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
     }, options.stallMs ?? STALL_TIMEOUT_MS);
     stallTimer.unref?.();
   };
+  progress(0, asset.approxBytes);
   try {
     let url = new URL(asset.url);
     let response: Response;
@@ -432,6 +435,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
     const hash = createHash("sha256");
     const handle = await open(destination, "wx", 0o600);
     let received = 0;
+    const total = Number.isFinite(declared) ? declared : asset.approxBytes;
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         progressed();
@@ -439,6 +443,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
         if (received > cap) throw tooLarge();
         hash.update(chunk);
         await writeAll(handle, chunk);
+        progress(received, total);
       }
     } finally {
       await handle.close();
@@ -827,7 +832,8 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
       return installed;
     }
 
-    await download(release, asset, archivePath, options);
+    await download(release, asset, archivePath, options, (bytes, total) => downloading.set(engineDir, { phase: "downloading", bytes, total }))
+      .finally(() => downloading.delete(engineDir));
     await mkdir(staging, { mode: 0o700 });
     await unpack(release, archivePath, staging, asset);
     const stagedProgram = executableIn(staging, asset.executable);
@@ -891,6 +897,13 @@ export function installStandaloneEngine(release: StandaloneRelease, options: Sta
   const run = installOnce(release, options).finally(() => running.delete(key));
   running.set(key, run);
   return run;
+}
+
+/** Whether this build is being installed now, and how much of it has arrived while it downloads. */
+export function standaloneInstallProgress(release: StandaloneRelease, baseDir = DATA_DIR): { installing: boolean; step?: StandaloneDownloadStep } {
+  const key = standaloneEngineDir(release.engine, baseDir);
+  const step = downloading.get(key);
+  return { installing: running.has(key), ...(step ? { step } : {}) };
 }
 
 export function resetStandaloneStateForTests(): void {

@@ -9,6 +9,7 @@ import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
 import { REMOTE_MCP_CONFIG_ENV, bypassesProxy, remoteMcpSpec } from "./mcp-http.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
+import { splitPrivateValue } from "./mcp-private-config.ts";
 
 export type { AppMount } from "./mcp-app-observer.ts";
 
@@ -243,7 +244,7 @@ export function gateServer(input: {
     env: {
       ...input.nodeEnv,
       ...(schemaProfile ? { [TOOL_SCHEMA_PROFILE_ENV]: schemaProfile } : {}),
-      ...(input.configEnvName ? { [input.configEnvName]: JSON.stringify(env) } : env),
+      ...(input.configEnvName ? { [input.configEnvName]: JSON.stringify(env) } : { ...env, ...splitPrivateValue("OMB_GATE_UPSTREAM", env.OMB_GATE_UPSTREAM) }),
     },
   };
 }

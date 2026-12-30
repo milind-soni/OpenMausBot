@@ -107,9 +107,14 @@ export function teamSetupRevision(bot: BotRecord, fields?: TeamSetupFields): str
   if (fields.modelSelection !== undefined) scope.modelSelection = bot.modelSelection;
   if (fields.fallback !== undefined) scope.fallback = bot.fallback ?? [];
   if (fields.chiefOfStaff !== undefined) scope.chiefOfStaff = Boolean(bot.chiefOfStaff);
-  if (fields.mcpServers !== undefined) scope.mcpServers = bot.mcpServers ?? null;
+  if (fields.mcpServers !== undefined) Object.assign(scope, mcpSelectionOf(bot));
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
+
+/** What counts of a bot's MCP selection: its list, or without one the selected-only servers it was picked for. */
+const mcpSelectionOf = (bot: Pick<BotRecord, "mcpServers" | "mcpOptIns">) => ({ mcpServers: bot.mcpServers ?? null, ...(!bot.mcpServers && bot.mcpOptIns?.length ? { mcpOptIns: bot.mcpOptIns } : {}) });
+const mcpSelectionRevision = (bot: Pick<BotRecord, "mcpServers" | "mcpOptIns">): string => createHash("sha256").update(JSON.stringify(mcpSelectionOf(bot))).digest("hex");
+type McpPicks = ReadonlyMap<string, readonly string[]>;
 
 interface SetupStore {
   bots: BotRecord[];
@@ -117,7 +122,7 @@ interface SetupStore {
   messagesFor(threadId: string): Array<{ id: string; role?: string; card?: OptionCardData }>;
   appendMessage(threadId: string, message: { role: "bot"; kind: "options"; card: OptionCardData; from?: { botId: string; name: string; color: string } }): { id: string };
   patchMessage(threadId: string, messageId: string, patch: { card: OptionCardData }): unknown;
-  applyTeamSetup(request: TeamSetupRequest, approval?: NewBotApproval): TeamSetupResult;
+  applyTeamSetup(request: TeamSetupRequest, approval?: NewBotApproval, mcpOptIns?: McpPicks): TeamSetupResult;
   patchBot(id: string, patch: Partial<BotRecord>): unknown;
 }
 
@@ -136,6 +141,8 @@ interface Options {
   validateChange?(before: BotRecord, fields: TeamSetupFields): void;
   /** Why this MCP server cannot be given to this bot (unknown, or another bot's own); null when it can. */
   mcpServerProblem?(name: string, botId: string): string | null;
+  /** Whether bots are picked one by one for this MCP server now. */
+  selectedOnly?(name: string): boolean;
   maxBots: number;
   ownsThread(botId: string, threadId: string): boolean;
   /** Returns any cleanup warning. Undo of a creation deletes without a reviewed request. */
@@ -461,7 +468,26 @@ export class TeamSetupRequestService {
     return { requestId: request.requestId, messageId: message.id, title, summary: title, detail };
   }
 
-  private applySetup(request: TeamSetupRequest, actor: HistoryActor, via: string, immediate = false): TeamSetupResult {
+  /** A setup that can be undone leaves each bot's picks beside its new list, where they count for nothing and removing a server, or choosing its bots again, still ends them. */
+  private picksKept(request: TeamSetupRequest): McpPicks {
+    return new Map(request.operations.flatMap((operation) => {
+      const bot = operation.action === "update" && operation.fields.mcpServers !== undefined ? this.options.store.bot(operation.botId) : undefined;
+      const listed = bot?.mcpServers?.filter((name) => this.options.selectedOnly?.(name)) ?? [];
+      return bot ? [[bot.id, [...new Set([...bot.mcpOptIns ?? [], ...listed])]] as const] : [];
+    }));
+  }
+
+  /** The servers an Undo gives a bot back: a selected-only one only while the bot is still picked for it. */
+  private serversBack({ fields, mcpOptIns }: TeamSetupUndo["before"][number], bot: BotRecord): { fields: TeamSetupFields; picks: string[]; lost: string[] } {
+    const picked = (name: string) => bot.mcpOptIns?.includes(name) === true;
+    const back = (name: string) => picked(name) || !this.options.selectedOnly?.(name);
+    const picks = mcpOptIns?.filter(picked) ?? [];
+    if (!Array.isArray(fields.mcpServers)) return { fields, picks: mcpOptIns === undefined ? [...bot.mcpOptIns ?? []] : picks, lost: mcpOptIns?.filter((name) => !back(name)) ?? [] };
+    const kept = (name: string) => back(name) || bot.mcpServers?.includes(name) === true;
+    return { fields: { ...fields, mcpServers: fields.mcpServers.filter(kept) }, picks, lost: fields.mcpServers.filter((name) => !kept(name)) };
+  }
+
+  private applySetup(request: TeamSetupRequest, actor: HistoryActor, via: string, immediate = false, picks?: McpPicks): TeamSetupResult {
     const before = request.operations.flatMap((operation) => {
       const bot = operation.action === "update" ? this.options.store.bot(operation.botId) : undefined;
       return bot ? [{ id: bot.id, profile: profileSnapshot(bot) }] : [];
@@ -482,7 +508,7 @@ export class TeamSetupRequestService {
       : [];
     let result: TeamSetupResult;
     try {
-      result = this.options.store.applyTeamSetup(request, this.options.newBotApproval?.());
+      result = this.options.store.applyTeamSetup(request, this.options.newBotApproval?.(), picks);
     } catch (error) {
       if (appliedRenames.length && departments) {
         rollbackDepartmentRenames(departments, appliedRenames, ignoreBusyBotId);
@@ -608,7 +634,7 @@ export class TeamSetupRequestService {
         this.validate(request, true, immediate);
       };
       revalidate();
-      if (!request.deletion) return this.applySetup(request, "bot", "team-setup", immediate);
+      if (!request.deletion) return this.applySetup(request, "bot", "team-setup", immediate, immediate ? this.picksKept(request) : undefined);
       const notice = await this.options.deleteBot(request.deletion.botId, revalidate, request);
       return {
         state: "applied", newTeams: [], ...(notice ? { error: notice } : {}),
@@ -682,7 +708,8 @@ export class TeamSetupRequestService {
       const teams = operation.fields.chiefOfStaff !== undefined ||
         (bot.id === request.botId && (request.newTeams.length > 0 || deptTouched.size > 0)) ||
         Boolean(bot.managedSections?.some((name) => deptTouched.has(section(name))));
-      before.push({ botId: bot.id, fields, ...(teams ? { managedSections: bot.managedSections ? [...bot.managedSections] : null } : {}) });
+      before.push({ botId: bot.id, fields, ...(teams ? { managedSections: bot.managedSections ? [...bot.managedSections] : null } : {}),
+        ...(operation.fields.mcpServers !== undefined ? { mcpOptIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } : {}) });
     }
     const ensureManaged = (bot: BotRecord | null | undefined) => {
       if (!bot || before.some((entry) => entry.botId === bot.id)) return;
@@ -709,9 +736,13 @@ export class TeamSetupRequestService {
       ? this.options.store.bots.filter((bot) => renamedTargets.has(section(bot.section))).map((bot) => bot.id)
       : [];
     const revisions: Record<string, string> = {};
+    const selections: Record<string, string> = {};
+    const chosen = new Set([...created, ...before.flatMap((entry) => (entry.fields.mcpServers === undefined ? [] : [entry.botId]))]);
     for (const id of new Set([...created, ...before.map((entry) => entry.botId), ...renamedMembers])) {
       const bot = this.options.store.bot(id);
-      if (bot) revisions[id] = teamSetupRevision(bot);
+      if (!bot) continue;
+      revisions[id] = teamSetupRevision(bot);
+      if (chosen.has(id)) selections[id] = mcpSelectionRevision(bot);
     }
     const deptUndo = hasDepartmentOps(request) && this.options.departments ? {
       ...(result.renamedTeams?.length ? {
@@ -722,7 +753,7 @@ export class TeamSetupRequestService {
       ...(previousSections?.length ? { previousSections } : {}),
       sectionRevision: sectionOrderRevision(this.options.departments.sections()),
     } : {};
-    return { created, before, revisions, ...deptUndo };
+    return { created, before, revisions, selections, ...deptUndo };
   }
 
   /** Reverses a setup that applied on its own; changes nothing once a bot it touched changed since or a new bot was used. */
@@ -736,10 +767,16 @@ export class TeamSetupRequestService {
     if ((request.version as number) !== 1) return cannot("This setup was saved by a different version of OpenMausBot and cannot be undone here.", 409);
     if (!card.autoApplied || card.answered !== "allow" || !request.undo) return cannot("This change can't be undone here.");
     if (request.botId !== args.botId || request.threadId !== args.threadId) return cannot("This setup belongs to another conversation", 403);
-    const { created, before, revisions } = request.undo;
+    const { created, before, revisions, selections } = request.undo;
+    /** Left by an Undo that put the servers back and then could not note that it was done. */
+    const serversAreBack = (bot: BotRecord) => before.some((entry) => {
+      if (entry.botId !== bot.id || entry.fields.mcpServers === undefined) return false;
+      const { fields, picks } = this.serversBack(entry, bot);
+      return mcpSelectionRevision({ mcpServers: Array.isArray(fields.mcpServers) ? fields.mcpServers : undefined, mcpOptIns: picks }) === mcpSelectionRevision(bot);
+    });
     const changed = (ids: string[]) => ids.some((id) => {
       const bot = this.options.store.bot(id);
-      return !bot || teamSetupRevision(bot) !== revisions[id] || (created.includes(id) &&
+      return !bot || teamSetupRevision(bot) !== revisions[id] || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id] && !serversAreBack(bot)) || (created.includes(id) &&
         ((bot.tasks?.length ?? 1) > 1 || this.options.store.messagesFor(bot.threadId).some((line) => line.role === "user")));
     });
     const ids = Object.keys(revisions);
@@ -753,6 +790,7 @@ export class TeamSetupRequestService {
     this.undoing.add(request.requestId);
     let liveCard = card;
     let liveRequest = request;
+    const notBack: string[] = [];
     const remainingCreated = [...created];
     const remainingRevisions: Record<string, string> = { ...revisions };
     const persistUndoProgress = () => {
@@ -793,11 +831,18 @@ export class TeamSetupRequestService {
           throw error;
         }
       }
-      const restore = before.filter((entry) => Object.keys(entry.fields).length);
+      const picks = new Map<string, readonly string[]>();
+      const restore = before.filter((entry) => Object.keys(entry.fields).length).map((entry): TeamSetupOperation => {
+        const bot = this.options.store.bot(entry.botId);
+        if (!bot || entry.fields.mcpServers === undefined) return { action: "update", botId: entry.botId, fields: entry.fields };
+        const back = this.serversBack(entry, bot);
+        picks.set(bot.id, back.picks);
+        if (back.lost.length) notBack.push(`@${entry.fields.name ?? bot.name} did not get ${back.lost.join(", ")} back: after this setup ${back.lost.length === 1 ? "that server was replaced or its" : "those servers were replaced or their"} bots were chosen again.`);
+        return { action: "update", botId: entry.botId, fields: back.fields };
+      });
       if (restore.length) {
         this.applySetup({ version: 1, requestId: newId(), botId: request.botId, threadId: request.threadId, reason: request.reason,
-          createdAt: Date.now(), requesterRevision: request.requesterRevision, newTeams: [],
-          operations: restore.map((entry) => ({ action: "update", botId: entry.botId, fields: entry.fields })) }, "user", "revert");
+          createdAt: Date.now(), requesterRevision: request.requesterRevision, newTeams: [], operations: restore }, "user", "revert", false, picks);
         if (restoredPausedDepartments.length) this.options.departments?.reapplyDepartmentPauses?.(restoredPausedDepartments);
       }
       for (const entry of before) if (entry.managedSections !== undefined) this.options.store.patchBot(entry.botId, { managedSections: entry.managedSections ?? undefined });
@@ -817,7 +862,7 @@ export class TeamSetupRequestService {
     } finally {
       this.undoing.delete(request.requestId);
     }
-    this.options.store.patchMessage(args.threadId, message.id, { card: { ...liveCard, undone: true } });
+    this.options.store.patchMessage(args.threadId, message.id, { card: { ...liveCard, undone: true, ...(notBack.length ? { held: notBack.join(" ") } : {}) } });
     if (liveRequest.undo?.deletedTeams?.length) {
       try { this.options.departments?.clearDeletedSnapshots(request.requestId); } catch { /* best-effort cleanup */ }
     }

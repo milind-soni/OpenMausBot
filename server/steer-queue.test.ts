@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { deliverDirect } from "./direct-send.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
 import { killCliTree } from "./procs.ts";
@@ -271,6 +272,19 @@ describe("steer-queue module", () => {
     expect("via" in store.messages[0]).toBe(false);
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[1][3].via).toBe("call");
+  });
+
+  it("keeps whose words a line sent again carries, after a restart and when a restart cut its dispatch short", () => {
+    const bot = fakeBot("bot-words-drain", "thread-words-drain", true);
+    const store = fakeStore([bot]);
+    const wordsFrom = { id: "p_guest", name: "Guest" };
+    void deliverDirect({ state: { atCapacity: true, threadBusy: false, groupTurn: false, parksBehindCoordination: false }, prompt: () => "call the baker", why: () => undefined, start: vi.fn() }, { botId: bot.id, threadId: bot.threadId, text: "call the baker", app: { wordsFrom } });
+    const [row] = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
+    expect(queuedPointed(row!.payload)).toEqual({ wordsFrom });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, vi.fn());
+    expect(store.messages.find((message) => message.text === "call the baker")).toMatchObject({ wordsFrom });
   });
 
   it("keeps what the person pointed at on the line it drains, after a restart and when a restart cut its dispatch short", () => {

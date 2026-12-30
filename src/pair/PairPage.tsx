@@ -20,7 +20,7 @@ import { CUSTOMERS_LINK } from "../lib/connect-link";
 import { t } from "../lib/i18n";
 import { formatPairingCode, PAIRING_INPUT_PROBLEM_KEY, readPairingInput } from "../../shared/pairing-code";
 import type { CustomersView } from "../../shared/customers";
-import { isPrivateHost } from "../../shared/private-host";
+import { isLoopbackHost, isPrivateHost } from "../../shared/private-host";
 import { serverFetch } from "../lib/relay-server";
 
 const input = "mt-1 w-full rounded-md border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink outline-none focus:border-accent-border";
@@ -32,10 +32,11 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
   return Boolean(initialCode) && desktop;
 }
 
-export function pairIntro({ mode, sent, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
+export function pairIntro({ mode, sent, refused = false, email, cloudHome, codeInTerminal = false }: { mode: "email" | "code" | null; sent: boolean; refused?: boolean; email: string; cloudHome: boolean; codeInTerminal?: boolean }): string {
+  if (mode === "email" && refused) return t("phone.signIn.newestCode");
   if (mode === "email") return sent ? t("pair.intro.emailSent", { email }) : t("pair.intro.email");
   if (cloudHome) return t("pair.intro.cloud", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") });
-  return t("pair.intro.code");
+  return codeInTerminal ? t("pair.intro.terminal", { app: productName() }) : t("pair.intro.code");
 }
 
 /** The sentence for a wrong kind of code (an email's sign-in code, an old six-digit code, a script key), else null. */
@@ -63,6 +64,17 @@ export function noCodeHint(environment: EnvironmentDescriptor | null, ownPage = 
   if (environment?.capabilities.cloudHome === true || environment?.capabilities.cloudTeam === true) return null;
   if (environment?.capabilities.selfUpdate !== "desktop-managed") return "command";
   return ownPage ? "reopen" : "app";
+}
+
+/** The command that makes a code on this server, as its own terminal takes it. Docker and Podman run it where the port is
+ * known; elsewhere the page's port is likely the server's own on a private address. Behind a forward it is not, and
+ * `pair` then finds the server its data folder names (cli-ports.ts runningElsewhere). */
+export function makeCodeCommand(environment: EnvironmentDescriptor | null, where: { protocol: string; hostname: string; port?: string } | null): string {
+  const install = environment?.capabilities.install;
+  if (install === "docker") return "docker compose exec omb openmausbot pair";
+  if (install === "podman-service") return "podman exec -it openmausbot openmausbot pair";
+  const port = where?.protocol === "http:" && isPrivateHost(where.hostname) && where.port && where.port !== "8799" ? ` --port ${where.port}` : "";
+  return `${install === "source" ? "pnpm omb" : "npx openmausbot"} pair${port}`;
 }
 
 /** The link opens the phone app, so only a phone or tablet is offered it. A tablet asking for desktop sites says
@@ -134,7 +146,8 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   const [mode, setMode] = useState<"email" | "code">(initialEmail && !initialCode ? "email" : "code");
   const [email, setEmail] = useState(initialEmail ?? "");
   const [otp, setOtp] = useState("");
-  const [sent, setSent] = useState(false);
+  const [codeStep, setCodeStep] = useState(false);
+  const [asked, setAsked] = useState<"sent" | "refused" | null>(null);
   const [opening, setOpening] = useState(() => pairsAutomatically(initialCode));
   const [joined, setJoined] = useState<{ to: string; name: string } | null>(null);
   const described = useRef<Promise<EnvironmentDescriptor | null> | null>(null);
@@ -206,17 +219,20 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const result = sent ? await verifyEmailSignIn({ email, code: otp, label }) : await startEmailSignIn(email);
+    const result = codeStep ? await verifyEmailSignIn({ email, code: otp, label }) : await startEmailSignIn(email);
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
+      if (!codeStep) setAsked(result.limited ? asked ?? "refused" : null);
+      if (result.limited) setCodeStep(true);
       return;
     }
-    if (sent) {
+    if (codeStep) {
       location.replace(pairedDestination(location.search));
       return;
     }
-    setSent(true);
+    setAsked("sent");
+    setCodeStep(true);
   }
 
   function switchMode(next: "email" | "code") {
@@ -241,7 +257,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment?.platform && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {pairIntro({ mode, sent: codeStep, refused: codeStep && asked === "refused", email, cloudHome, codeInTerminal: environment?.capabilities.terminalStart === true && where !== null && isLoopbackHost(where.hostname) })}
         </p>
         {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -269,7 +285,8 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
-                setSent(false);
+                setCodeStep(false);
+                setAsked(null);
                 setOtp("");
               }}
               autoComplete="email"
@@ -277,7 +294,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               spellCheck={false}
               className={input}
             />
-            {sent ? (
+            {codeStep ? (
               <>
                 <label className={fieldLabel} htmlFor="signin-code">
                   {t("pair.emailCode")}
@@ -299,11 +316,11 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
               </>
             ) : null}
             {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-            <button type="submit" disabled={busy || !email.includes("@") || (sent && otp.replace(/\D/g, "").length < 8)} className={button}>
-              {t(busy ? (sent ? "pair.signingIn" : "pair.sending") : sent ? "pair.signIn" : "cloudBuy.signIn.send")}
+            <button type="submit" disabled={busy || !email.includes("@") || (codeStep && otp.replace(/\D/g, "").length < 8)} className={button}>
+              {t(busy ? (codeStep ? "pair.signingIn" : "pair.sending") : codeStep ? "pair.signIn" : "cloudBuy.signIn.send")}
             </button>
-            {sent ? (
-              <button type="button" onClick={() => setSent(false)} className="mt-3 w-full text-[13px] text-ink-secondary underline">
+            {codeStep ? (
+              <button type="button" onClick={() => setCodeStep(false)} className="mt-3 w-full text-[13px] text-ink-secondary underline">
                 {t("pair.resend")}
               </button>
             ) : null}
@@ -347,7 +364,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
             ) : null}
             {hint === "command" ? (
               <p className="mt-3 text-[13px] text-ink-secondary">
-                {t("pair.noCode")} <code className="select-all rounded bg-inset px-1.5 py-0.5 text-[12px] text-ink">npx openmausbot pair</code>
+                {t("pair.noCode")} <code className="select-all rounded bg-inset px-1.5 py-0.5 text-[12px] text-ink">{makeCodeCommand(environment, where)}</code>
               </p>
             ) : hint ? (
               <p className="mt-3 text-[13px] text-ink-secondary">{t(hint === "app" ? "pair.noCode.app" : "pair.noCode.reopen", { app: productName() })}</p>

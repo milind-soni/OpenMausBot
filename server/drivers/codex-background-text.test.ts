@@ -309,6 +309,18 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("keeps an explicit comparison on the selected model without enabling automatic one-offs", async () => {
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    const compare = codex.generateComparisonText!;
+    expect(codex.generateText).toBeUndefined();
+    await expect(compare("test", {})).rejects.toThrow(/explicit model/);
+    await expect(compare("test", { model: "gpt-fake-default", requireModel: true, variant: "custom" })).rejects.toThrow(/explicit model/);
+    await compare("classify", { model: "gpt-fake-default", requireModel: true, finalTextOnly: true });
+    expect(modelsRun()).toEqual(["gpt-fake-default"]);
+    expect(calls()[0]!.argv).toContain("--ephemeral");
+    expect(calls()[0]!.argv).toContain("read-only");
+  });
+
   it("uses the selected model for meetings, preserving both explicit and provider-default reasoning", async () => {
     const codex = await create({ FAKE_CODEX_LUNA: "1" });
     await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "xhigh" });
@@ -440,6 +452,21 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(modelsRun()).toEqual(["gpt-6-luna", "gpt-fake-default"]);
     expect(onRefused.mock.calls).toEqual([["gpt-6-luna"]]);
     expect(usage).toEqual([expect.objectContaining({ model: "gpt-fake-default" })]);
+  });
+
+  it("shows a ChatGPT login OpenAI refused as signed out, so its sign-in runs again, and never an API key", async () => {
+    chatgptLogin();
+    const refused = await create({ FAKE_CODEX_TEXT_MODE: "signed-out" });
+    await expect(refused.snapshot()).resolves.toMatchObject({ authenticated: true });
+    await expect(refused.generateMemoryText!("hello")).rejects.toThrow(/sign in again/);
+    await expect(refused.snapshot()).resolves.toMatchObject({ authenticated: false });
+    signIn({ tokens: { refresh_token: "another-fixture" } });
+    await expect(refused.snapshot(), "a new login").resolves.toMatchObject({ authenticated: true });
+    await refused.dispose();
+    apiKeyLogin();
+    const keyed = await create({ FAKE_CODEX_TEXT_MODE: "signed-out" });
+    await expect(keyed.generateMemoryText!("hello")).rejects.toThrow(/sign in again/);
+    await expect(keyed.snapshot()).resolves.toMatchObject({ authenticated: true });
   });
 
   it("runs only once when the bot's own model is refused, or the call failed for another reason", async () => {
