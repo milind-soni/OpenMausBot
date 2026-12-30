@@ -7,6 +7,7 @@ export type ImportAgent =
   | "pi"
   | "antigravity"
   | "muse"
+  | "deepseek"
   | (string & {});
 
 /** Creates the conversation from an imported terminal session and selects it, without blocking the dispatcher. */

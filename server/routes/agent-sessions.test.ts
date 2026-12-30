@@ -250,7 +250,7 @@ describe("GET /api/bots/:id/agent-sessions", () => {
     expect(cleared.body.sessions).toEqual([]);
     expect(cleared.body.total).toBe(0);
     expect(cleared.body.agents.map((entry: any) => entry.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek",
     ]);
 
     expect((await call("GET", `/api/bots/${bot.id}/agent-sessions?agent=claude,gemini`)).status).toBe(400);
@@ -432,6 +432,7 @@ describe("POST /api/bots/:id/agent-sessions/import", () => {
       { id: "pi", label: "Pi" },
       { id: "antigravity", label: "Antigravity" },
       { id: "muse", label: "Muse Code" },
+      { id: "deepseek", label: "DeepSeek Harness" },
       { id: "custom-slow", label: "Custom Slow" },
     ]);
     expect(page1.body.sessions.map((session: any) => session.id)).toEqual(["custom:alpha/1"]);

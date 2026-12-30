@@ -5,6 +5,7 @@ export const AGENT_SESSION_AGENTS = [
   "pi",
   "antigravity",
   "muse",
+  "deepseek",
 ] as const;
 export type BuiltInAgentSessionAgent = (typeof AGENT_SESSION_AGENTS)[number];
 export type AgentSessionAgent = BuiltInAgentSessionAgent | (string & {});

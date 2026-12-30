@@ -1,6 +1,7 @@
 # Import a terminal agent session
 
-A conversation started in Claude Code, Codex, Pi, Antigravity, or Muse Code on this
+A conversation started in Claude Code, Codex, Pi, Antigravity, Muse Code, or
+DeepSeek Harness on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -12,7 +13,7 @@ session with that history replayed.
 
 Entry: a bot's sidebar menu → **Import a session…**, in Simple and Advanced
 modes. It appears for any bot running on a registered agent driver (`claudeAgent`,
-`codex`, `piAgent`, `antigravityAgent`, `museCode`). The dialog lists the CLI's own sessions for each
+`codex`, `piAgent`, `antigravityAgent`, `museCode`, `deepseekAgent`). The dialog lists the CLI's own sessions for each
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all
@@ -81,6 +82,10 @@ a conversation already holds is not offered again.
   `subagents` folders), optionally enriches titles/models/cwd from
   `session-index.db`, normalizes microsecond `recorded_at` timestamps, and
   extracts user/assistant turns, tool calls, and compaction boundaries.
+- The DeepSeek Harness list scans `<DSH_HOME>/sessions/<workspace>/<session-id>/session.v4.jsonl.zstd`
+  using an RFC 8878 exact zstd frame splitter (`server/agent-sessions/zstd-frames.ts`)
+  so multi-frame concatenated streams decompress completely and edge-frame reads
+  skip middle frames during listing; subagent logs are excluded.
 - The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
@@ -281,7 +286,7 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code). A bot
+- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness). A bot
   whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the

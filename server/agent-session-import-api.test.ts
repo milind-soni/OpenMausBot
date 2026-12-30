@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -304,7 +305,7 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
   }
 }, 90_000);
 
-it("lists, searches, and imports Pi sessions in an isolated fixture", async () => {
+it("lists, searches, and imports Pi and DeepSeek Harness sessions in an isolated fixture", async () => {
   const fixture = await launchVerificationServer({ ...process.env });
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -327,14 +328,32 @@ it("lists, searches, and imports Pi sessions in an isolated fixture", async () =
       { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-30T09:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Pi remembered PELICAN." }] } },
     ].map((r) => JSON.stringify(r)).join("\n"));
 
+    // Seed multi-frame DeepSeek Harness zstd session under fixture HOME/.dsh/sessions.
+    const dshDir = join(home, ".dsh", "sessions", "ws-fixture", "dsh-fixture-1");
+    mkdirSync(dshDir, { recursive: true });
+    writeFileSync(join(dshDir, "session.v4.jsonl.zstd"), Buffer.concat([
+      zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "session", id: "dsh-fixture-1", cwd: project, createdAt: "2026-11-30T09:01:00.000Z" })}\n`)),
+      zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "user/message", time: "2026-11-30T09:01:01.000Z", data: { content: "DeepSeek prompt for PELICAN." } })}\n`)),
+      zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "assistant/message", time: "2026-11-30T09:01:02.000Z", data: { message: { content: "DeepSeek remembered PELICAN." } } })}\n`)),
+    ]));
+
     const { bot } = (await api("POST", "/api/bots", { name: "Multi-agent importer" })).body;
 
-    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi&q=PELICAN`);
+    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek&q=PELICAN`);
     expect(combined.status).toBe(200);
-    expect(combined.body.total).toBe(1);
+    expect(combined.body.total).toBe(2);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek",
     ]);
+
+    const importedDsh = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" });
+    expect(importedDsh.status).toBe(201);
+    const dshMessages = (await api("GET", `/api/threads/${importedDsh.body.task.threadId}/messages?limit=20`)).body.messages;
+    expect(dshMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
+      ["user", "text", "DeepSeek prompt for PELICAN."],
+      ["bot", "text", "DeepSeek remembered PELICAN."],
+    ]);
+    expect((await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" })).status).toBe(409);
   } finally {
     await fixture.close();
   }
