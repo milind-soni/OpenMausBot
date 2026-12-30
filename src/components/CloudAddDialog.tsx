@@ -377,7 +377,10 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     },
     signIn: () => { funnel.signin(); enterSignIn(false); },
     back: () => { funnel.event("back"); setSignIn(null); void bridge.signInCancel?.().catch(() => {}); },
-    email: value => setForm({ email: value, code: form.code }),
+    email: value => {
+      setForm({ email: value, code: form.code });
+      if (signIn?.step === "email" && signIn.problem === "check-email") setSignIn({ step: "email", intent: signIn.intent, problem: null });
+    },
     sendCode,
     resetSaved: () => { if (bridge.resetSaved) send(async () => setAccount(await bridge.resetSaved!())); },
     cancelBrowser: () => send(async () => setAccount(await bridge.cancel())),

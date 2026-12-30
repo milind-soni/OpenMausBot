@@ -534,6 +534,11 @@ describe("the sheet", () => {
     bridge.signInStart.mockResolvedValueOnce({ outcome: "check-email", suggestion: "person@gmail.com" });
     tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush();
     expect(await settle()).toContain("Did you mean person@gmail.com?");
+    tree().find(node => node.props.id === "cloud-add-email")!.props.onChange({ target: { value: "person@gmial.co" } });
+    expect(await settle()).not.toContain("Did you mean");
+    bridge.signInStart.mockResolvedValueOnce({ outcome: "check-email", suggestion: "person@gmail.com" });
+    tree().find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }); await flush();
+    expect(await settle()).toContain("Did you mean person@gmail.com?");
     bridge.signInStart.mockResolvedValueOnce({ outcome: "mail-unavailable" });
     expect(await press("Use it and send the code")).toContain("MausBot Cloud can't send emails right now.");
     expect(bridge.signInStart).toHaveBeenLastCalledWith("person@gmail.com");

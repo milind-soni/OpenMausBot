@@ -4,6 +4,8 @@ export type CloudRemoveOutcome = "removed" | "refused" | "gone" | "unsupported" 
 export interface CloudAccountState {
   status: "signed-out" | "connecting" | "connected" | "reauth-required" | "unavailable";
   message?: string;
+  /** Why the browser sign-in could not start. */
+  failure?: import("./cloud-signin.mjs").CloudSignInStartFailure;
   enrollment?: { userCode: string; expiresAt: number };
   account?: { id: string; email: string };
   deviceId?: string;
@@ -208,7 +210,7 @@ export interface AccountsBridge {
   /** Add another account: the active account goes on until this succeeds. The attempt and the token stay in main. */
   addStart(email: string): Promise<CloudSignInStart>;
   addVerify(code: string): Promise<AccountAddResult>;
-  addBrowser(): Promise<{ outcome: "browser" | "failed"; code?: string }>;
+  addBrowser(): Promise<{ outcome: "browser" | "unreachable" | "rate-limited" | "failed"; code?: string }>;
   addReopen(): Promise<void>;
   /** How the browser's way ended, asked once the list changes: null until it has. */
   addResult(): Promise<{ outcome: "switched" | "added" | "already" | "failed"; email?: string } | null>;
