@@ -1327,7 +1327,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     await takeAndHandBack(bots[0].id);
     expect(await since(free.takeSequence)).toEqual({ held: true, helpOpen: false, blockedReason: CONTROL_HANDED_BACK });
     await api("DELETE", `/api/bots/${other.id}`);
+    const standing = async (running: number, takes: number) => (await fetch(`${c.env.OMB_CONTROL_URL}&running=${running}&takes=${takes}`, { headers: { authorization: `Bearer ${c.env.OMB_CONTROL_TOKEN}` } })).json();
+    const now = await since("");
+    expect(await standing(Date.now(), now.takeSequence)).toEqual({ standing: "on" });
+    expect(await standing(Date.now(), free.takeSequence)).toEqual({ standing: "person" });
+    expect(await standing(free.turn, now.takeSequence)).toEqual({ standing: "ended" });
     await stop(group.id); await idle(bots[0].id);
+    expect(await standing(Date.now(), now.takeSequence)).toEqual({ error: expect.any(String) });
   });
 
   describe("with a 2 s computer wait", () => {

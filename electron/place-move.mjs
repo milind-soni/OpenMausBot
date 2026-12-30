@@ -242,7 +242,7 @@ function lazy(open) {
  *   forgotten?(key: string): boolean,
  *   journal: { read(): unknown, write(value: unknown): void },
  *   sendState(file: string): { read(): unknown, write(value: unknown): void },
- *   before?(key: string): Promise<unknown>,
+ *   before?(key: string, botId: string): Promise<unknown>,
  *   onChange?(): void,
  *   limits?: { bytes: number, files: number },
  *   lookMs?: number,
@@ -256,7 +256,8 @@ function lazy(open) {
  * }} deps `from()`: this computer as a place, once its own server said who it is. `to(key)`: the other place with that
  * key (a server of the person's own, or `cloud`), once this app has proved it is the person's own; null while it has
  * not, or can't reach it. `forgotten(key)`: the person removed that place from this app. `sendState(file)`: where one
- * pair's send keeps what went (`pairFile`). `before(key)`: done before the place with that key is asked for the bot.
+ * pair's send keeps what went (`pairFile`). `before(key, botId)`: done before the place with that key is asked for the
+ * bot. It throws to be tried again; "taken" refuses the move, as the copy of the bot there is not one to write over.
  */
 export function createPlaceMove({ from, to, forgotten = () => false, journal, sendState, before = async () => {}, onChange = () => {}, limits = PLACE_MOVE_LIMITS, lookMs, renewMs = HOLD_RENEW_MS, now = Date.now, timers, patience, createSend = createCloudSend,
   log = () => {}, t = nativeText.englishText.t }) {
@@ -693,7 +694,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
         return sized;
       }),
       team: {
-        begin: () => step(async () => { await before(toKey); const begun = await heldThere(); note(botId, { there: true }); return begun; }),
+        begin: () => step(async () => { if (await before(toKey, botId) === "taken") throw refuse(arrivesHere ? "alreadyThereHere" : "alreadyThere", names); const begun = await heldThere(); note(botId, { there: true }); return begun; }),
         /** The switch. Whether the person cancelled is read, and the switch written down, in one go: from then on the move
          * only goes forward, and the source is never let go of again. */
         async done() {

@@ -2029,6 +2029,8 @@
   "composer.send.steerSimple": "افزودن این به کاری که {name} می‌کند",
   "task.renameAria": "تغییر نام رشته",
   "task.deleteAria": "حذف رشته",
+  "model.resetScope": "مدل و میزان تلاش را برای این گفتگو و گفتگوهای جدید بازنشانی کنید.",
+  "model.resetThreadScope": "مدل و میزان تلاش را برای این گفتگو بازنشانی کنید.",
   "model.effort.max": "حداکثر",
   "model.simple.model": "مدل",
   "model.simple.reasoning": "استدلال",
@@ -3999,5 +4001,6 @@
   "teamAutomations.stopRun": "پایان انتظار",
   "teamAutomations.waits": "در انتظار ازسرگیری {bot}",
   "liveConnection.offlineBrief": "آفلاین هستید.",
-  "liveConnection.helpBrief": "هنوز اتصال برقرار نشده است."
+  "liveConnection.helpBrief": "هنوز اتصال برقرار نشده است.",
+  "botAccess.browser.enabled": "این ربات مرورگر و اطلاعات ورود خودش را دارد. اگر مرورگر را ببندید، ربات می‌تواند دوباره آن را باز کند. برای جلوگیری از این کار، اگر نوبت ربات در حال اجراست، ابتدا آن را متوقف کنید و سپس این گزینه را خاموش کنید."
 }

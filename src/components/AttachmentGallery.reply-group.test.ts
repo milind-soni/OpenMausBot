@@ -21,6 +21,29 @@ describe("files under a reply", () => {
     expect(group.files.map((file) => file.name)).toEqual(["report.pdf"]);
   });
 
+  it("matches the linked filename before adding a Windows download prefix", () => {
+    const text = "[report](/work/com¹.pdf)";
+    const group = replyAttachmentGroup(text, [deliver("_com¹.pdf"), deliver("com¹.pdf")]);
+    expect(group.delivered).toEqual({ "com¹.pdf": "/store/com¹.pdf" });
+    expect(group.files.map((file) => file.name)).toEqual(["_com¹.pdf"]);
+
+    const otherOnly = replyAttachmentGroup(text, [deliver("_com¹.pdf")]);
+    expect(otherOnly.delivered).toEqual({});
+    expect(otherOnly.files.map((file) => file.name)).toEqual(["_com¹.pdf"]);
+
+    const encodedLink = replyAttachmentGroup("[report](/work/COM%31.pdf)", [deliver("COM1.pdf")]);
+    expect(encodedLink.delivered).toEqual({});
+    expect(encodedLink.files.map((file) => file.name)).toEqual(["COM1.pdf"]);
+
+    const literalPercent = replyAttachmentGroup("[report](/work/COM%31.pdf)", [deliver("COM%31.pdf")]);
+    expect(literalPercent.delivered).toEqual({ "COM%31.pdf": "/store/COM%31.pdf" });
+    expect(literalPercent.files).toEqual([]);
+
+    const fileUrl = replyAttachmentGroup("[report](file:///work/COM%31.pdf)", [deliver("COM1.pdf")]);
+    expect(fileUrl.delivered).toEqual({ "COM1.pdf": "/store/COM1.pdf" });
+    expect(fileUrl.files).toEqual([]);
+  });
+
   it("carries where each attached copy came from, for Show in Finder", () => {
     const group = replyAttachmentGroup("Done.", [{ ...deliver("report.pdf"), source: "/Users/me/Reports/report.pdf" }, deliver("plain.md")]);
     expect(group.originals).toEqual({ "/store/report.pdf": "/Users/me/Reports/report.pdf" });

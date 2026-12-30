@@ -90,7 +90,7 @@ export function updateThreadNotes(botId: string, threadId: string, update: Memor
       : edit;
   }
   const written = writeMemoryDoc(botId, path, edit.next);
-  return { ok: true, scope: "thread", truncated: threadNotesOverBudget(written.after), ...(edit.entry !== undefined ? { entry: edit.entry } : {}), moved: [] };
+  return { ok: true, scope: "thread", revision: written.hash, truncated: threadNotesOverBudget(written.after), ...(edit.entry !== undefined ? { entry: edit.entry } : {}), moved: [] };
 }
 
 /** "Forget X" in this conversation's notes too; the facts removed. */

@@ -1,4 +1,6 @@
-import { prepared } from "./message-db.ts";
+import type { StatementSync } from "node:sqlite";
+
+type Prepare = (sql: string) => StatementSync;
 
 export const PEER_NOTE_HEAD_CHARS = 160;
 export const SNIPPET_TOKENS = 48;
@@ -8,7 +10,7 @@ export interface RecallWindow {
   params: number[];
 }
 
-interface RecallRow {
+export interface RecallRow {
   thread_id: string;
   id: string;
   at: number;
@@ -38,7 +40,7 @@ export const ownRowsSql = (window = ""): string => `${MATCHING_ROWS}+messages_ft
 export const everyMatchSql = (window = ""): string => `${MATCHING_ROWS}m.thread_id IN (SELECT value FROM json_each(?))${window}${BEST_FIRST}`;
 
 /** Collecting a bot's row numbers first can cost more than the reads it saves once the bot holds a quarter of all rows. */
-function ownShare(threads: string, window: RecallWindow): "none" | "few" | "many" {
+function ownShare(prepared: Prepare, threads: string, window: RecallWindow): "none" | "few" | "many" {
   const { newest } = prepared("SELECT max(rowid) AS newest FROM messages").get() as { newest: number | null };
   const quarter = Math.ceil((newest ?? 0) / 4);
   const { held } = prepared(`SELECT count(*) AS held FROM (${ownRows(window.sql)} LIMIT ?)`).get(threads, ...window.params, quarter) as { held: number };
@@ -46,9 +48,45 @@ function ownShare(threads: string, window: RecallWindow): "none" | "few" | "many
   return held < quarter ? "few" : "many";
 }
 
-export function recallRows(match: string, threadIds: readonly string[], window: RecallWindow, limit: number): RecallRow[] {
-  const threads = JSON.stringify(threadIds), share = ownShare(threads, window);
+export function recallRows(prepared: Prepare, match: string, threadIds: readonly string[], window: RecallWindow, limit: number): RecallRow[] {
+  const threads = JSON.stringify(threadIds), share = ownShare(prepared, threads, window);
   if (share === "none") return [];
   const sql = share === "few" ? ownRowsSql(window.sql) : everyMatchSql(window.sql);
   return prepared(sql).all(match, threads, ...window.params, limit) as Array<unknown> as RecallRow[];
 }
+
+export interface RecallLookup {
+  match: string;
+  threadIds: readonly string[];
+  memoryIds: readonly string[];
+  messageLimit: number;
+  memoryLimit: number;
+}
+
+export function memoryRows(prepared: Prepare, match: string, botId: string, limit: number, mode: "all" | "any") {
+  return prepared(
+      "SELECT f.path, f.mtime_ms, " +
+        `snippet(memory_fts, 0, '[', ']', '…', ${SNIPPET_TOKENS}) AS snippet ` +
+        "FROM memory_fts JOIN memory_files f ON f.rowid = memory_fts.rowid " +
+        "WHERE memory_fts MATCH ? AND f.bot_id = ? " +
+        (mode === "any" ? "AND f.path NOT IN ('MEMORY.md', 'memory/archive.md') AND f.path NOT LIKE 'memory/log/%' " : "") +
+        "ORDER BY bm25(memory_fts), f.mtime_ms DESC LIMIT ?",
+    )
+    // SAFETY: the SELECT names exactly these three columns; snippet() is never null
+    .all(match, botId, limit) as Array<{ path: string; mtime_ms: number; snippet: string }>;
+}
+
+export function lookupRows(prepared: Prepare, input: RecallLookup) {
+  const memory = input.memoryIds.map(id => {
+    try { return memoryRows(prepared, input.match, id, input.memoryLimit, "any"); }
+    catch { return []; }
+  });
+  let messages: RecallRow[] = [];
+  if (input.threadIds.length) {
+    try { messages = recallRows(prepared, input.match, input.threadIds, { sql: "", params: [] }, input.messageLimit); }
+    catch { return { messages, memory }; }
+  }
+  return { messages, memory };
+}
+
+export type LookupRows = ReturnType<typeof lookupRows>;

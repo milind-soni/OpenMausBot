@@ -1,5 +1,5 @@
 // `doctor --host`: can this Linux machine run the server and the bots' sandbox? It only looks: files under /proc and /sys,
-// version queries to docker, podman and timedatectl, the sockets already listening, and one HEAD request for the time. On
+// queries to docker, podman, systemctl and timedatectl, the sockets already listening, and one HEAD request for the time. On
 // a server that runs the MausBot connector it also asks that for its own checks, which start one throwaway box probe.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
@@ -8,6 +8,7 @@ import { dirname, posix, resolve } from "node:path";
 
 import { defaultDataDir, type DataHomes } from "../data-dir.ts";
 import { PRODUCTION_CLOUD_ORIGIN } from "../devs-report-send.ts";
+import { SYSTEMD_UNIT_NAME } from "../service-unit.ts";
 import { EXIT, flag, usageError } from "./args.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 
@@ -77,6 +78,15 @@ function archCheck(probe: HostProbe): HostCheck {
   if (probe.arch === "x64") return ok("arch", "x86_64");
   if (probe.arch === "arm64") return warn("arch", "arm64: the server runs here, but a self-hosted Team server is supported on x86_64 only");
   return fail("arch", `${probe.arch}: OpenMausBot's images are built for x86_64 and arm64 only`, "use an x86_64 server");
+}
+
+async function servicePolicyChecks(probe: HostProbe): Promise<HostCheck[]> {
+  const result = await probe.run("systemctl", ["show", SYSTEMD_UNIT_NAME, "--property=LoadState,OOMPolicy"]);
+  if (!result.ok || !/^LoadState=loaded$/m.test(result.stdout)) return [];
+  const policy = /^OOMPolicy=(stop|kill)$/m.exec(result.stdout)?.[1];
+  if (!policy) return [];
+  return [warn("oom-policy", `${SYSTEMD_UNIT_NAME} has OOMPolicy=${policy}. If Linux kills a child process for lack of memory, systemd can stop the whole service.`,
+    "Set OOMPolicy=continue under [Service] and run sudo systemctl daemon-reload. See docs/deploy-vps.md.")];
 }
 
 async function containerCheck(probe: HostProbe): Promise<HostCheck> {
@@ -245,9 +255,11 @@ export async function checkHost(probe: HostProbe, options: HostOptions): Promise
     const name = probe.platform === "darwin" ? "macOS" : probe.platform === "win32" ? "Windows" : probe.platform;
     return [fail("platform", `doctor --host checks a Linux server, and this is ${name}`, "run it on the Linux server that will host OpenMausBot")];
   }
-  const [containers, ports, clock, connector] = await Promise.all([containerCheck(probe), portChecks(probe, options), clockCheck(probe), connectorReport(probe)]);
+  const [containers, ports, clock, connector, service] = await Promise.all([
+    containerCheck(probe), portChecks(probe, options), clockCheck(probe), connectorReport(probe), servicePolicyChecks(probe),
+  ]);
   return [systemCheck(probe), archCheck(probe), containers, userNamespaceCheck(probe, connector), seccompCheck(probe), cgroupCheck(probe),
-    diskCheck(probe, options.dataDir), encryptedCheck(probe, options.dataDir), sizeCheck(probe), ...ports, clock, ...connectorChecks(connector)];
+    diskCheck(probe, options.dataDir), encryptedCheck(probe, options.dataDir), sizeCheck(probe), ...ports, clock, ...service, ...connectorChecks(connector)];
 }
 
 export function hostReport(checks: readonly HostCheck[]): { result: Record<string, unknown>; exitCode: number; human: string[] } {

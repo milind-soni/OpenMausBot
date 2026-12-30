@@ -2225,6 +2225,8 @@
   "model.providerSwitch.botBody": "Chuyển mô hình của bot sang {model}, đặt quyền thành 'Hỏi' và xóa các phê duyệt công cụ hiện có cho luồng này cũng như bot. Mọi luồng đang dùng mô hình của bot cũng sẽ được chuyển đổi và quay về quyền 'Hỏi' nếu nhà cung cấp mới yêu cầu. Các luồng dùng mô hình riêng sẽ giữ nguyên. Bạn có thể xem lại quyền truy cập của nhà cung cấp mới sau đó.",
   "model.providerSwitch.confirm": "Chuyển đổi với quyền Hỏi",
   "model.useBotModel": "Sử dụng mô hình của {name}",
+  "model.resetScope": "Đặt lại mô hình và mức suy luận cho cuộc trò chuyện này và các cuộc trò chuyện mới.",
+  "model.resetThreadScope": "Đặt lại mô hình và mức suy luận cho cuộc trò chuyện này.",
   "model.botModelTag": "(mô hình của bot)",
   "model.followsBot": "Sử dụng mô hình của {name}",
   "model.ownModel": "Mô hình riêng của luồng này",
@@ -8200,5 +8202,6 @@
   "attach.dropUnavailable": "Không đọc được tệp vừa thả. Hãy dùng trình chọn tệp hoặc kéo thẳng từ trình quản lý tệp.",
   "voice.microphone.lost": "Micrô bạn chọn đã bị ngắt kết nối nên cuộc gọi không nghe được bạn. Hãy cắm lại hoặc chọn micrô khác trong Cài đặt, rồi bắt đầu lại cuộc gọi.",
   "liveConnection.offlineBrief": "Bạn đang ngoại tuyến.",
-  "liveConnection.helpBrief": "Vẫn chưa kết nối được."
+  "liveConnection.helpBrief": "Vẫn chưa kết nối được.",
+  "botAccess.browser.enabled": "Bot này có trình duyệt và thông tin đăng nhập riêng. Bot có thể mở lại trình duyệt sau khi bạn đóng. Để ngăn việc này, hãy dừng lượt đang chạy nếu có rồi tắt tùy chọn này."
 }

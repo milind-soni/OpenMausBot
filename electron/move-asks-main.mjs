@@ -38,8 +38,7 @@ export function parseMoveAsks(value) {
  *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string, code: { folder: string } | null): Promise<unknown>,
- *   agreed(botId: string, key: string): { folder: string } | null,
- *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], folder?: string } | null | undefined>,
+ *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
  *   changed?(): void,
@@ -50,12 +49,12 @@ export function parseMoveAsks(value) {
  *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `livesOn`: the key of the place the bot lives on, null when nobody could say. `open`: a place with its owner's
  * session. `places`: this computer and every other place of the person's own, as the card lists them. `begin` starts the move and
- * throws the sentence that refuses it; `code`: the folder whose project the person agreed goes along. `agreed`: that folder,
- * as this page last showed it. `code`: what would be said of the bot's project now; null, it has none; nothing, nobody could say.
+ * throws the sentence that refuses it; `code`: the folder whose project goes along. `code`: what would be said of the bot's
+ * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
  * `letGo`: a refused move is closed. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, agreed = () => null, code: codeOf = async () => null, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -76,15 +75,34 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
     return RETRY_MS[Math.min(tried, RETRY_MS.length - 1)];
   };
 
-  /** One word to the card at the place with `key`; null when that place can't be asked now. */
+  /** One word to the card at the place with `key`; null when that place can't be asked now. A copy of the chat that went
+   * ahead on an earlier try knows the card by the name it had then. */
   async function say(key, entry, body) {
     const place = await open(key);
     if (!place) return null;
-    const answer = await place.session.call("POST", `/api/move-asks/${entry.id}`, body);
+    let answer;
+    for (const id of [entry.id, ...list(entry.was)]) {
+      answer = await place.session.call("POST", `/api/move-asks/${id}`, body);
+      if (answer.status !== 404) break;
+    }
     return answer.status === 0 || answer.status >= 500 ? null : answer;
   }
 
+  /** The names a card had before it asked again (server/host/move-asks-host.ts). */
+  const wasOf = (ask) => { const was = list(ask?.was).filter((id) => typeof id === "string" && ID.test(id)); return was.length ? { was } : {}; };
   const gone = (answer) => answer.status === 409 && answer.body?.code === "moved";
+
+  /** The folder whose project goes along, as the person agreed. The bot may have gone on in it since: what was promised
+   * never stays behind quietly, and what the card did not say, as another folder or a secret in older commits, is said
+   * first. The card then asks again, with that. */
+  async function promised({ botId, bot, to, code }) {
+    const now = await codeOf(botId, to.key).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
+    if (now === undefined) throw new Error(t("native.placeMove.notAPlace"));
+    if (!now?.goes) throw stays(bot, now);
+    const fresh = now.lines.filter((_line, at) => !list(code.said).includes(now.said[at]));
+    if (fresh.length) throw new Error(fresh.join(" "));
+    return { folder: now.folder };
+  }
 
   /** Each returns how long to wait before it is looked at again, or nothing once it wrote the next step down. */
   const steps = {
@@ -94,7 +112,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
       const answer = by ? await say(entry.at, entry, { act: "accept", place: entry.to, by }) : null;
       if (!answer) return again(entry);
       const state = answer.ok ? answer.body?.ask?.state : null;
-      if (state === "waiting" || state === "moving") return next(entry, "wait");
+      if (state === "waiting" || state === "moving") return next(entry, "wait", wasOf(answer.body.ask));
       drop(entry.id);
       if (!answer.ok) throw Object.assign(new Error(typeof answer.body?.error === "string" ? answer.body.error : t("native.placeMove.refused.gone")), { said: true });
       return undefined;
@@ -115,11 +133,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
       try {
-        // The bot may have gone on in its project since the person agreed that it goes along. What was promised never stays
-        // behind quietly; a place that says nothing now is asked again by the move itself, before it copies anything.
-        const kept = entry.code ? await codeOf(entry.botId, entry.to.key) : undefined;
-        if (kept !== undefined && (!kept?.goes || kept.folder !== entry.code.folder)) throw stays(entry.bot, kept?.goes ? null : kept);
-        await begin(entry.botId, entry.to.key, entry.code ?? null);
+        await begin(entry.botId, entry.to.key, entry.code ? await promised(entry) : null);
       } catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
     },
@@ -185,7 +199,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
   async function readFor(here, card, ask) {
     if (!record(ask?.place) || !KEY.test(ask.place.key ?? "") || ask.place.key === "computer" || ask.code !== undefined) return;
     const said = await codeOf(card.botId, ask.place.key, nativeText.englishText.t);
-    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines, ...(said.folder ? { folder: said.folder } : {}) } });
+    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines } });
   }
   /** This computer's own cards: a phone learns where one would go, and what the phone paired with it confirmed is taken up.
    * Any other card on its way with no entry here is another computer's to finish, or a copy its move left: never touched. */
@@ -208,7 +222,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
         await readFor(here, card, named.ok ? named.body?.ask : null);
       } else if (state === "asking") await readFor(here, card, card.ask);
       else if ((state === "waiting" || state === "moving") && card.ask.phone === true && card.ask.by === here.environmentId && record(place) && KEY.test(place.key ?? "") && place.key !== "computer") {
-        put({ id: card.id, botId: card.botId, bot: String(card.bot ?? ""), at: "computer", to: { key: place.key, kind: place.kind, name: place.name }, ...(card.ask.code?.goes === true && typeof card.ask.code.folder === "string" ? { code: { folder: card.ask.code.folder } } : {}), phase: state === "waiting" ? "wait" : "move", at0: now() });
+        put({ id: card.id, botId: card.botId, bot: String(card.bot ?? ""), at: "computer", to: { key: place.key, kind: place.kind, name: place.name }, ...wasOf(card.ask), ...(card.ask.code?.goes === true ? { code: { said: list(card.ask.code.lines) } } : {}), phase: state === "waiting" ? "wait" : "move", at0: now() });
       }
     }
   }
@@ -224,23 +238,17 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, agreed =
 
   return {
     kick,
-    /** The person pressed Move on this computer's page: `card` as the page knows it (`code`: it said that the bot's project
-     * goes along), and the place's key. Throws the sentence that says why nothing started. */
+    /** The person pressed Move on this computer's page: `card` as the page knows it (`code`: what it said of the bot's
+     * project that goes along; null, it stays), and the place's key. Throws the sentence that says why nothing started. */
     async accept(card, key) {
       const id = String(card?.id ?? ""), botId = String(card?.botId ?? "");
       if (!ID.test(id) || !ID.test(botId) || !KEY.test(String(key))) throw new Error(t("native.placeMove.notAPlace"));
       if (entryOf(id)) return advance(id);
-      let code = card.code === true ? agreed(botId, key) : null;
       const [at, listed] = await Promise.all([livesOn(botId), places()]).catch((error) => { throw new Error(said(error)); });
       const to = listed.find((place) => place.key === key && place.state !== "setup");
       if (at === null) throw new Error(t("native.placeMove.refused.gone"));
       if (!to || at === key) throw new Error(t("native.placeMove.notAPlace"));
-      if (card.code === true && !code) {
-        const now = await codeOf(botId, key);
-        if (!now?.goes) throw stays(String(card.bot ?? ""), now);
-        code = { folder: now.folder };
-      }
-      if (!entryOf(id)) put({ id, botId, ...(code ? { code: { folder: code.folder } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
+      if (!entryOf(id)) put({ id, botId, ...(card.code ? { code: { said: list(card.code).map((line) => String(line).slice(0, 500)).slice(0, 10) } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
       return advance(id);
     },
     /** The cards on their way, for the page: which one, its bot, and how far. */

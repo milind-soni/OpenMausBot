@@ -43,6 +43,10 @@ export const takesCode = (described) => Number(described?.capabilities?.botCode)
 export const codeLines = (look, names, t = nativeText.englishText.t) => [codeLine(look, names, t),
   ...(look.goes && look.history ? [t("native.moveCode.history", { folder: names.folder, file: look.history })] : look.goes && look.unchecked ? [t("native.moveCode.unchecked", { folder: names.folder })] : [])];
 
+/** The lines of code that goes in one language, whichever the step shows them in: what a yes agreed to, so that what would
+ * be said later is held against it. Nothing for code that stays. */
+export const codeSaid = (look, names) => (look.goes ? codeLines(look, names) : []);
+
 /**
  * What the step says of the code, in one line. `names`: how the page calls the folder and both places; a place is null
  * when it is this computer.
@@ -108,23 +112,23 @@ const CLOUD = Object.freeze({ git: "ok", ignoresCase: false, pathRoom: 3_900, fr
 const READ_AT_MOST = 10;
 
 /**
- * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, and the folder of each bot
- * whose code goes, by its id. `described`: My Cloud's own description; null when it did not answer in time. `stuck(id)`:
- * why a bot's code could not be carried there just now. `there(id)`: what My Cloud said of itself when that code last could
- * not go there.
+ * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, the folder of each bot whose
+ * code goes, by its id, and `said`: the lines of what goes, which come first, as `codeSaid` keeps them. `described`: My
+ * Cloud's own description; null when it did not answer in time. `stuck(id)`: why a bot's code could not be carried there
+ * just now. `there(id)`: what My Cloud said of itself when that code last could not go there.
  * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, there?(id: string): unknown, t?(key: string, params?: Record<string, string | number>): string }} input
  */
 export async function codeForCloud({ bots, source, described, name, stuck = () => null, there = () => null, t = nativeText.englishText.t }) {
-  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], until = lookUntil();
-  if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [] };
+  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], older = [], until = lookUntil();
+  if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [], said: [] };
   for (const { id, folder } of working) {
     const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: there(id) ?? CLOUD, until }).catch(() => ({ goes: false, why: "unread" }));
     const names = { folder, from: null, place: name }, kept = look?.goes ? stuck(id) : null;
-    if (look?.goes && !kept) { goes[id] = folder; history.push(...codeLines(look, names, t).slice(1)); }
+    if (look?.goes && !kept) { goes[id] = folder; history.push(...codeLines(look, names, t).slice(1)); older.push(...codeSaid(look, names).slice(1)); }
     else if (look) stays.push(codeLine(kept ? { goes: false, ...kept } : look, names, t));
   }
-  const folders = Object.values(goes);
-  return { goes, lines: [...(folders.length ? [codeLine({ goes: true }, { folder: folders.join(", "), from: null, place: name }, t)] : []), ...history, ...stays] };
+  const folder = Object.values(goes).join(", "), line = (words) => (folder ? [codeLine({ goes: true }, { folder, from: null, place: name }, words)] : []);
+  return { goes, lines: [...line(t), ...history, ...stays], said: [...line(), ...older] };
 }
 
 /** What a move's journal keeps of the tries that failed: how many, by themselves (`failures`, and the last one's why) or

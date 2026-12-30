@@ -9,6 +9,7 @@ import { startupModelCachePath } from "../startup-model-catalog.ts";
 import { recentTurnStarts } from "../perf/turn-starts.ts";
 import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { lightModelFor } from "../suggested-reply/light-model.ts";
@@ -1798,9 +1799,8 @@ describe("Antigravity driver over shared ACP", () => {
     const onTools = onEvents.filter((event) => event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
     expect(onTools.map((tool) => tool.title)).toEqual([
       "Plan: 1 of 2 done — Ship patch",
-      "Run update_steps",
     ]);
-    expect(onTools[1]?.itemId).toBe(`${childSession}:steps_child`);
+    expect(onTools.some((tool) => tool.itemId === `${childSession}:steps_child`)).toBe(false);
     expect(onEvents.find((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toMatchObject({ text: "Done." });
 
     vi.stubEnv("OMB_ACP_PLAN_LINES", "0");
@@ -1808,7 +1808,7 @@ describe("Antigravity driver over shared ACP", () => {
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === disabled.turnId);
     const offTools = recorder.events
       .filter((event) => event.turnId === disabled.turnId && event.type === "item.started" && event.itemType === "tool") as Array<{ title?: string; itemId?: string }>;
-    expect(offTools.map((tool) => tool.itemId)).toEqual(["steps_1", `${childSession}:steps_child`]);
+    expect(offTools.map((tool) => tool.itemId)).toEqual(["steps_1"]);
     expect(offTools.every((tool) => tool.title === "Run update_steps")).toBe(true);
   });
 
@@ -1858,5 +1858,328 @@ describe("Antigravity driver over shared ACP", () => {
       rmSync(join(DATA_DIR, "skill-state", botA), { recursive: true, force: true });
       rmSync(join(DATA_DIR, "skill-state", botB), { recursive: true, force: true });
     }
+  });
+
+  it("projects Antigravity invoke_subagent launches and suppresses forwarded child updates from the parent feed", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-subagents";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: undefined,
+      environment: {
+        FAKE_ACP_MODE: "agy-subagents",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "thread-subagents", text: "research it", cwd: fake.directory, approvalMode: "full" });
+    const completed = await recorder.until((event) => event.type === "turn.completed");
+    expect(completed).toMatchObject({ ok: true });
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({
+      agentId: "sub-launch-1",
+      parentItemId: "sub-launch-1",
+      description: "Codebase Researcher",
+      subagentType: "research",
+      model: "flash",
+    });
+    expect(JSON.stringify(started[0])).not.toContain("sk-live-secret-9999");
+
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated.some((event) => event.agentId === "sub-launch-1" && event.liveText === "reading lines 1-40")).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "sub-launch-1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "child-read-1" && entry.ok === true),
+    )).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "sub-launch-1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee:gc-search-1" && entry.ok === true),
+    )).toBe(true);
+
+    const subCompletedIndex = recorder.events.findIndex((event) => event.type === "subagent.completed" && event.agentId === "sub-launch-1");
+    const turnCompletedIndex = recorder.events.findIndex((event) => event.type === "turn.completed");
+    expect(subCompletedIndex).toBeGreaterThan(-1);
+    expect(subCompletedIndex).toBeLessThan(turnCompletedIndex);
+    expect(recorder.events[subCompletedIndex]).toMatchObject({ status: "done" });
+
+    // Parent feed keeps the native launch call and the MCP call, never the forwarded child/grandchild calls.
+    const parentToolIds = recorder.events
+      .filter((event): event is Extract<typeof event, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool")
+      .map((event) => event.itemId);
+    expect(parentToolIds).toEqual(["sub-launch-1", "mcp-sub-1"]);
+  });
+
+  it("projects Antigravity swarm add workers, formats swarm parent tool titles, and suppresses worker tool noise", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-swarm";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: undefined,
+      environment: {
+        FAKE_ACP_MODE: "agy-swarm",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "thread-swarm", text: "run swarm", cwd: fake.directory, approvalMode: "full" });
+    expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toMatchObject([
+      { agentId: "swarm-add-1#1", parentItemId: "swarm-add-1", description: "@worker-1", subagentType: "swarm" },
+      { agentId: "swarm-add-1#2", parentItemId: "swarm-add-1", description: "@worker-2", subagentType: "swarm" },
+    ]);
+
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated.some((event) => event.agentId === "swarm-add-1#1" && event.model === "gemini-4-neon-high")).toBe(true);
+    expect(updated.some((event) => event.agentId === "swarm-add-1#2" && event.model === "gemini-4-neon-medium")).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "swarm-add-1#1"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "w1-read" && entry.ok === true),
+    )).toBe(true);
+    expect(updated.some((event) =>
+      event.agentId === "swarm-add-1#2"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "w2-test" && entry.ok === true),
+    )).toBe(true);
+
+    const finished = recorder.events.filter((event) => event.type === "subagent.completed");
+    expect(finished).toMatchObject([
+      { agentId: "swarm-add-1#1", status: "done" },
+      { agentId: "swarm-add-1#2", status: "done" },
+    ]);
+
+    const parentTools = recorder.events.filter(
+      (event): event is Extract<typeof event, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool",
+    );
+    expect(parentTools.map((event) => ({ itemId: event.itemId, title: event.title }))).toEqual([
+      { itemId: "swarm-add-1", title: "Add 2 swarm workers (@worker-1..2)" },
+      { itemId: "board-read-1", title: "Read #ops" },
+      { itemId: "board-wait-1", title: "Wait for swarm board" },
+      { itemId: "swarm-kill-1", title: "Stop swarm worker @worker-1" },
+    ]);
+  });
+
+  it("advertises elicitation.form only and round-trips Antigravity ask_question through QuestionCard under Full access", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const dump = join(fake.directory, "dump.json");
+    const answerFile = join(fake.directory, "elicitation-answer.json");
+    const instanceId = "antigravity-elicitation-roundtrip";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const otherField = { type: "string", title: "Other", description: "Optional free-form answer" };
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: undefined,
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: true },
+      environment: {
+        FAKE_ACP_MODE: "ask-question",
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_DUMP: dump,
+        FAKE_ACP_ASK_METHOD: "elicitation/create",
+        FAKE_ACP_ASK_ANSWER: answerFile,
+        FAKE_ACP_ASK_PARAMS: JSON.stringify({
+          mode: "form",
+          message: "The agent has 3 questions.",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              q1: {
+                type: "string",
+                title: "Which environment?",
+                oneOf: [
+                  { const: "1", title: "staging" },
+                  { const: "2", title: "production" },
+                ],
+              },
+              q1_other: otherField,
+              q10: {
+                type: "string",
+                title: "Ship it?",
+                oneOf: [{ const: "1", title: "Yes" }],
+              },
+              q10_other: otherField,
+              q2: {
+                type: "array",
+                title: "Which checks?",
+                items: {
+                  anyOf: [
+                    { const: "1", title: "Type checking" },
+                    { const: "2", title: "Linting" },
+                    { const: "3", title: "Fuzzing" },
+                  ],
+                },
+              },
+              q2_other: otherField,
+            },
+          },
+        }),
+      },
+    });
+    recorder = recordEvents(instance.adapter);
+    await instance.adapter.sendTurn({ threadId: "thread-elicit", text: "deploy", cwd: fake.directory, approvalMode: "full" });
+    const opened = await recorder.until((event) => event.type === "request.opened");
+    expect(opened).toMatchObject({
+      requestType: "question",
+      tool: "ask_user",
+      declinable: true,
+      requiresExplicitApproval: true,
+      questions: [
+        { header: "Question 1", question: "Which environment?", optional: true, options: [{ label: "staging" }, { label: "production" }] },
+        { header: "Question 2", question: "Which checks?", multiSelect: true, optional: true, options: [{ label: "Type checking" }, { label: "Linting" }, { label: "Fuzzing" }] },
+        { header: "Question 3", question: "Ship it?", optional: true, options: [{ label: "Yes" }] },
+      ],
+    });
+    const initialize = JSON.parse(readFileSync(`${dump}.initialize.json`, "utf8"));
+    expect(initialize.clientCapabilities.elicitation).toEqual({ form: {} });
+    expect(initialize.clientCapabilities.elicitation).not.toHaveProperty("url");
+
+    const message = formatQuestionAnswers(
+      (opened as Extract<typeof opened, { type: "request.opened" }>).questions!,
+      [["production"], ["Type checking", "Fuzzing", "Smoke test"], ["Hold off"]],
+    );
+    const outcome = await instance.adapter.respondToRequest(
+      "thread-elicit",
+      (opened as { requestId: string }).requestId,
+      { behavior: "answer", message },
+    );
+    expect(outcome).toBe("answered");
+    expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(answerFile, "utf8"))).toEqual({
+      result: {
+        action: "accept",
+        content: {
+          q1: "2",
+          q2: ["1", "3"],
+          q2_other: "Smoke test",
+          q10_other: "Hold off",
+        },
+      },
+    });
+  });
+
+  it("declines URL elicitations with a notice, nests legacy session/elicitation replies, and cancels mid-turn/idle elicitations", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = "antigravity-elicitation-edge-cases";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+
+    const runCase = async (threadId: string, env: Record<string, string>) => {
+      recorder?.stop();
+      await instance?.dispose();
+      const answerFile = join(fake.directory, `${threadId}.json`);
+      instance = await AntigravityDriver.create({
+        instanceId,
+        displayName: undefined,
+        enabled: true,
+        config: { cli: fake.executable, fullAuto: false },
+        environment: {
+          FAKE_ACP_MODE: "ask-question",
+          FAKE_ACP_AUTH_METHOD: "oauth-personal",
+          FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+          FAKE_ACP_MODES: "default,yolo",
+          FAKE_ACP_ASK_ANSWER: answerFile,
+          ...env,
+        },
+      });
+      recorder = recordEvents(instance.adapter);
+      await instance.adapter.sendTurn({ threadId, text: "go", cwd: fake.directory });
+      return answerFile;
+    };
+
+    // 1. URL elicitation declines with runtime.notice (not JSON-RPC -32602).
+    const urlAnswer = await runCase("thread-elicit-url", {
+      FAKE_ACP_ASK_METHOD: "elicitation/create",
+      FAKE_ACP_ASK_PARAMS: JSON.stringify({ mode: "url", url: "https://example.com/oauth", message: "Sign in" }),
+    });
+    expect(await recorder!.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(urlAnswer, "utf8"))).toEqual({ result: { action: "decline" } });
+    expect(recorder!.events.some((event) => event.type === "runtime.notice")).toBe(true);
+    expect(recorder!.events.some((event) => event.type === "request.opened")).toBe(false);
+
+    // 2. Legacy session/elicitation wraps the response under { action }.
+    const legacyAnswer = await runCase("thread-elicit-legacy", {
+      FAKE_ACP_ASK_METHOD: "session/elicitation",
+      FAKE_ACP_ASK_PARAMS: JSON.stringify({
+        mode: "form",
+        message: "The agent has 1 question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: { type: "string", title: "Proceed?", oneOf: [{ const: "1", title: "Yes" }] },
+            q1_other: { type: "string", title: "Other" },
+          },
+        },
+      }),
+    });
+    const openedLegacy = await recorder!.until((event) => event.type === "request.opened");
+    await instance!.adapter.respondToRequest("thread-elicit-legacy", (openedLegacy as { requestId: string }).requestId, {
+      behavior: "answer",
+      message: "Yes",
+    });
+    expect(await recorder!.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(legacyAnswer, "utf8"))).toEqual({
+      result: { action: { action: "accept", content: { q1: "1" } } },
+    });
+
+    // 3. Mid-turn cancel replies { action: "cancel" }.
+    const cancelAnswer = await runCase("thread-elicit-cancel", {
+      FAKE_ACP_ASK_METHOD: "elicitation/create",
+      FAKE_ACP_ASK_PARAMS: JSON.stringify({
+        mode: "form",
+        message: "The agent has 1 question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: { type: "string", title: "Continue?", oneOf: [{ const: "1", title: "Yes" }] },
+            q1_other: { type: "string", title: "Other" },
+          },
+        },
+      }),
+    });
+    await recorder!.until((event) => event.type === "request.opened");
+    await instance!.adapter.interruptTurn!("thread-elicit-cancel");
+    expect(await recorder!.until((event) => event.type === "turn.completed")).toMatchObject({ stopReason: "cancelled" });
+    for (let i = 0; i < 80 && !existsSync(cancelAnswer); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(JSON.parse(readFileSync(cancelAnswer, "utf8"))).toEqual({ result: { action: "cancel" } });
+
+    // 4. Between-turns elicitation replies { action: "cancel" }.
+    const idleAnswer = await runCase("thread-elicit-idle", {
+      FAKE_ACP_ASK_METHOD: "elicitation/create",
+      FAKE_ACP_ASK_TIMING: "after-result",
+      FAKE_ACP_ASK_PARAMS: JSON.stringify({
+        mode: "form",
+        message: "Late question",
+        requestedSchema: { type: "object", properties: { q1: { type: "string", title: "Late?", oneOf: [{ const: "1", title: "Yes" }] } } },
+      }),
+    });
+    expect(await recorder!.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    for (let i = 0; i < 80 && !existsSync(idleAnswer); i += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(JSON.parse(readFileSync(idleAnswer, "utf8"))).toEqual({ result: { action: "cancel" } });
+    expect(recorder!.events.some((event) => event.type === "request.opened")).toBe(false);
   });
 });

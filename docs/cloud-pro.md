@@ -2988,7 +2988,13 @@ fails twice to be carried stops the move, and the next confirm says it stays, so
 the bot can go without it. A copy the stopped move had already made on My Cloud
 becomes the line that says the bot lives on this computer
 (`electron/cloud-send-halfway.mjs`), as soon as My Cloud answers; a bot that was
-there before, or that the person copied there, stays as it is. The routes answer only the owner's session, and on a
+there before, or that the person copied there, stays as it is. No other move
+takes the bot to My Cloud before that copy is that line: without an answer the
+move says My Cloud can't be reached and tries again, and when My Cloud won't take
+it for that, the move ends and says there is a copy to remove. A yes on the card a
+bot puts up carries the lines the card showed of the project; when the project
+says something else as the move starts (another folder, a `.env` in older commits),
+nothing is sent and the card asks again with it. The routes answer only the owner's session, and on a
 computer only its own app: no paired phone can read a project there.
 **Move everything** leaves the code where it is.
 
