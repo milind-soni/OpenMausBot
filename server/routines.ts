@@ -104,6 +104,7 @@ export interface RoutinePackageStamp {
 }
 
 export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetryMark, EventRunFields, ScriptArgsFields {
+  scriptResult?: RoutineScriptRun["result"];
   id: string;
   routineId: string;
   routineRevision?: number;
@@ -1208,7 +1209,7 @@ export class RoutineManager {
     let run: RoutineRun | undefined, lostRun: RoutineRun | undefined;
     try {
       this.commitMutation(() => {
-        if (queued?.event) queued.event = { ...queued.event, data: null }; if (queued) clearScriptArgs(queued);
+        if (queued?.event) queued.event = { ...queued.event, data: null }; if (queued) { clearScriptArgs(queued); queued.scriptResult = result.script?.result; }
         if (result.script?.resume && queued?.triggerSource === "webhook") result.script.resume.external = true;
         applyCheckResult(current, result, this.now());
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
@@ -1236,7 +1237,6 @@ export class RoutineManager {
     if (lostRun && lost) this.failRun(lostRun, lost.line, lost.status);
     if (run || eventRun) queueMicrotask(() => this.tickInBackground());
   }
-
   /** A script that did not run for a paused bot, or whose result was dropped: the Run now row it was for ends. */
   private settleUnrunScript(manual: string | undefined, why: { failed: string } | { dropped: true }, routine?: Routine): void {
     // A script's last tick due while its bot is paused (one-time, or an interval's end) leaves the row a plain routine's does.
