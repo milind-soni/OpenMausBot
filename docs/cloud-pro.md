@@ -1731,6 +1731,10 @@ credit, the Admin also sets:
   credit returns. Known limit: a routine that posts in a room or starts a room
   goal does not. After its third failed run its scheduled runs are skipped for
   an hour, then for four hours after each further failure.
+  After `plan_credit_unavailable` (a first month's credit, once it is over)
+  `GET /api/instances` goes on listing the engine as `ended`, also after that
+  minute and across restarts, until the relay answers a turn: that refusal may
+  never lift, and it stops no turn from trying.
   Meanwhile My Cloud keeps its chats on screen instead of its
   engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
   key held while the credit lasts is released the first time it runs out and is
