@@ -159,6 +159,8 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     if (repair && (AUTOMATION_KINDS.includes(item.kind) || (item.kind !== "bot" && !item.bot))) continue;
     // A Cloud too old to take saved secrets by id is sent none.
     if (item.kind === "secret" && there.vault !== 1) continue;
+    // Nor what bots watch, one that does not take it; and a copy leaves it here.
+    if (item.kind === "app-watch" && (copy || there.appWatch !== 1)) continue;
     carried.add(item.key);
     if (item.kind === "bot") bots.add(item.id);
     const on = theirs.get(item.key);

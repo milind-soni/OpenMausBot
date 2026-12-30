@@ -39,6 +39,12 @@ function ownersChats(source: DreamSource, botId: string, options: Omit<Parameter
   return readChats(own, botId, options).map(({ threadId, lines }) => ({ botId, threadId, lines, ...lastOf(source, threadId) }));
 }
 
+/** One chat as a writing step reads it, or none. */
+export const ownersChat = (source: DreamSource, botId: string, threadId: string, isOwner: IsOwner): SuggestionChat[] => ownersChats(source, botId, {
+  since: 0, allow: (id) => id === threadId, isOwner,
+  maxChats: 1, chatBytes: CHAT_BYTES, totalBytes: CHAT_BYTES, replyChars: REPLY_CHARS, newestReplyChars: CITED_CHARS, keepNewestAsk: true,
+});
+
 const lastOf = (source: DreamSource, threadId: string): Pick<SuggestionChat, "lastMessageId"> => {
   const lastMessageId = source.activePath(threadId).at(-1)?.id;
   return lastMessageId ? { lastMessageId } : {};
@@ -101,10 +107,7 @@ export function citedMaterial(source: DreamSource, material: Material, chats: re
         const text = reportLine(report?.text ?? "", CITED_CHARS);
         return [report && text ? { ...chat, lines: [{ id: report.messageId, by: "routine", text, at: report.at }] } : chat];
       }
-      return ownersChats(source, chat.botId, {
-        since: 0, allow: (threadId) => threadId === chat.threadId, isOwner: options.isOwner,
-        maxChats: 1, chatBytes: CHAT_BYTES, totalBytes: CHAT_BYTES, replyChars: REPLY_CHARS, newestReplyChars: CITED_CHARS, keepNewestAsk: true,
-      });
+      return ownersChat(source, chat.botId, chat.threadId, options.isOwner);
     }),
   };
 }

@@ -64,6 +64,17 @@ describe("what a move asks of a server", () => {
     expect(moved.find((item: { kind: string }) => item.kind === "bot").parts.pinned).toMatch(/^[a-f0-9]{24}$/u);
   });
 
+  it("says that it takes what bots watch only where bots watch apps, so a move never sends it elsewhere", async () => {
+    const says = async (appWatch?: () => unknown) => {
+      const route = createCloudSendRoutes({ appVersion: "0.1.120", bots: () => [], messagesTail: () => ({ messages: [], hasMore: false }), skills: () => [],
+        logins: { listSecrets: () => [], secret: () => null, changes: () => [], get: () => null, onePasswordConnectedAt: () => null, onePasswordGrants: () => ({}), onePasswordItemGrants: () => ({}), onePasswordToken: () => null },
+        config: () => ({}), move: { dataDir: "/data", store: { bots: [], bot: () => undefined } as never, routines: () => null, calls: () => null, webhooks: () => null, appEvents: () => null, appWatch: appWatch as never,
+          claudeCodeSkills: () => [], instanceExists: () => true, owner: () => null, teamMemory: { list: () => [], adopt: () => 0 } as never, aboutMe: () => "", saveAboutMe() {} } });
+      return (await ask(route, "/api/cloud-send?move=1")).body.appWatch;
+    };
+    expect([await says(), await says(() => null), await says(() => ({ switches: () => [], moves: () => null }))]).toEqual([undefined, undefined, 1]);
+  });
+
   it("fingerprints of the credentials, only on a Cloud home, under the asker's nonce, never a secret", async () => {
     const nonce = "n".repeat(43);
     expect((await ask(withLogins(false), "/api/cloud-send/verify-secrets", "POST", { nonce })).status, "this computer answers only over its private port").toBe(404);

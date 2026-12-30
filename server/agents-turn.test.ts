@@ -124,6 +124,25 @@ describe("one conversation's agents tools", () => {
     expect(await names(CHAT)).toEqual([]);
   });
 
+  it("lists watch_app in a direct chat only while Watch apps for me is on, never in a room", async () => {
+    const names = async (conversation: AgentsConversation) =>
+      (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string }> }).tools.map((tool) => tool.name).filter((tool) => tool === "watch_app");
+    const on = { ...HOST, appWatch: true };
+    expect(await names({ ...CHAT, host: on })).toEqual(["watch_app"]);
+    expect(await names({ ...ROOM, host: on })).toEqual([]);
+    expect(await names(CHAT)).toEqual([]);
+  });
+
+  it("points the person's wish to watch_app only in work they asked for: a routine's run, an outside event and a guest get the list as it was", async () => {
+    const tools = async (conversation: AgentsConversation) => (JSON.parse((await everyTurn(conversation))[0]!.wire) as { tools: Array<{ name: string; description: string }> }).tools;
+    const on = { ...CHAT, host: { ...HOST, appWatch: true } }, own = await tools({ ...on, personAsked: true });
+    const changed = (list: Array<{ name: string }>, other: Array<{ name: string }>) => list.filter((tool) => !other.some((one) => JSON.stringify(one) === JSON.stringify(tool))).map((tool) => tool.name);
+    expect(changed(own, await tools(on))).toEqual(["watch_app", "trigger"]);
+    expect(changed(await tools(on), await tools(CHAT))).toEqual(["watch_app"]);
+    expect(await tools({ ...CHAT, personAsked: true })).toEqual(await tools(CHAT));
+    expect(await tools({ ...on, room: true, personAsked: true })).toEqual(await tools({ ...on, room: true }));
+  });
+
   it("leaves out the tool groups the bot's person turned off, on every kind of turn, and only for that bot", async () => {
     const off = { ...CHAT, host: { ...HOST, meetings: true, imageGeneration: true }, bot: { ...CHAT.bot, toolsOff: ["meetings", "pages"] } };
     const turns = await everyTurn(off);

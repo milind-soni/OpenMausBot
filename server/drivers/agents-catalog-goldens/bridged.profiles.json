@@ -803,8 +803,8 @@
     ]
   },
   "skills+shared+voice+x+team+images+hosting+video": {
-    "bytes": 25080,
-    "sha256": "0ad2e017cda9fd2a2160db47cdef759cda23500c536dd1e96a47f957bf71bdc1",
+    "bytes": 25091,
+    "sha256": "c88a5a23f1513b8497fea86e425e405ca30502077a281ff6a145d03b3bc67ef8",
     "tools": [
       "tool_result_read",
       "list_room_targets",
@@ -883,6 +883,56 @@
   "default+call-phone": {
     "bytes": 18818,
     "sha256": "982d1cefd0ef844a8ebfd69a29099d138f69131042cd5057bef7f084d65cdc7b",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "select_computer",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
+  "default+app-watch": {
+    "bytes": 18817,
+    "sha256": "711254aea219d773587470a2d7a875d3e51d91e84328b5fcf92e4d2b1fd5f9ba",
+    "tools": [
+      "tool_result_read",
+      "list_room_targets",
+      "coordinate_bots",
+      "list_bots",
+      "list_rooms",
+      "select_computer",
+      "attach_file",
+      "publish_page",
+      "post_to_room",
+      "react",
+      "post_to_thread",
+      "request_credential",
+      "request_sign_in",
+      "fill_login",
+      "message_person",
+      "share",
+      "memory_update",
+      "find_tool",
+      "use_tool"
+    ]
+  },
+  "default+app-watch+cue": {
+    "bytes": 18817,
+    "sha256": "711254aea219d773587470a2d7a875d3e51d91e84328b5fcf92e4d2b1fd5f9ba",
     "tools": [
       "tool_result_read",
       "list_room_targets",

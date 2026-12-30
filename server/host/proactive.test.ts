@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
+import { EMAIL_FROM, WATCH_SEND } from "../app-watch/card.ts";
 import type { AppConfig } from "../config.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
@@ -18,7 +20,7 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; pending?: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { suggestions?: ProactiveDeps["suggestions"]; frozen?: () => boolean; maintenance?: () => boolean; team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
+function setup(options: { appWatch?: ProactiveDeps["appWatch"]; suggestions?: ProactiveDeps["suggestions"]; frozen?: () => boolean; maintenance?: () => boolean; team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -40,7 +42,7 @@ function setup(options: { suggestions?: ProactiveDeps["suggestions"]; frozen?: (
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
     ...(options.cloud !== undefined ? { cloud: options.cloud } : {}),
-    ...(options.suggestions ? { suggestions: options.suggestions } : {}), ...(options.frozen ? { frozen: options.frozen } : {}), ...(options.maintenance ? { maintenance: options.maintenance } : {}),
+    ...(options.appWatch ? { appWatch: options.appWatch } : {}), ...(options.suggestions ? { suggestions: options.suggestions } : {}), ...(options.frozen ? { frozen: options.frozen } : {}), ...(options.maintenance ? { maintenance: options.maintenance } : {}),
   });
   const proactive = make();
   routines = new RoutineManager({ file: join(dir, "routines.json"), botState: () => "ready", createTask: () => ({ threadId: "t" }), startTurn: async () => {}, checks: proactive.checks });
@@ -405,5 +407,76 @@ describe("suggestions from the person's own chats", () => {
     expect(withNews({ team: true }).proactive.suggestionStatus()).toEqual({});
     // While the bots move nothing is looked for, and the saved level is still the person's.
     expect(withNews({ frozen: () => true }).proactive.suggestionStatus()).toEqual({ suggestions: "more" });
+  });
+});
+
+describe("the apps bots watch", () => {
+  const FILE = "app-watch.json";
+  function watching(more: { team?: boolean; frozen?: () => boolean; maintenance?: () => boolean } = {}) {
+    const changed = vi.fn();
+    const s = setup({ ...more, configured: () => false, appWatch: {
+      features: () => ({ appWatch: "on" }), personal: false, memoryBots: () => [], workingBots: () => s.store.bots, confinedWork: () => false, botApiThread: () => false, ownerOnlyThread: () => true,
+      provenOwner: () => false, ownServer: () => ({ admin: null }), sessions: () => [], routines: () => null, ownersRoutine: () => true, botWorking: () => false, groupWorking: () => false,
+      sideJobs: { text: () => null }, notify: () => {}, wrote: () => {}, appAllowed: () => true, watchesChanged: changed, turnedOn: () => {}, held: () => undefined, pressDraft: async () => ({ status: 200, body: { ok: true } }),
+      connected: async () => ({ services: { gmail: { accounts: [{ id: "ca_1", status: "ACTIVE" }] } }, complete: true }),
+    } });
+    const thread = s.store.createTask(s.chief.id, "Offer")!.threadId;
+    const send = async () => {
+      const answer = { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { id: "m1", threadId: "t1" } }) }] } };
+      s.proactive.appWatch!.relayed(s.chief.id, thread, [{ slug: "GMAIL_SEND_EMAIL", arguments: { recipient_email: "dana@x.com", subject: "Offer" } }], new TextEncoder().encode(JSON.stringify(answer)), 1);
+      await vi.waitFor(() => { expect(s.proactive.appWatch!.wanted()).toHaveLength(1); });
+    };
+    return { ...s, changed, thread, send };
+  }
+
+  it("have a switch in the status only where bots can watch", () => {
+    expect(watching().proactive.suggestionStatus()).toEqual({ appWatch: "on" });
+    expect(watching({ team: true }).proactive.suggestionStatus()).toEqual({});
+  });
+
+  it("are watched by no engine on a team's place", () => {
+    expect(watching({ team: true }).proactive.appWatch).toBeNull();
+    expect(setup().proactive.appWatch).toBeNull();
+  });
+
+  it("have a message whose buttons do nothing on a team's place, and start no turn there", () => {
+    const { proactive, store, chief, thread } = watching({ team: true });
+    const { id } = store.appendMessage(thread, { role: "bot", kind: "text", text: "Dana says yes", watchCard: "c1" });
+    const other = store.appendMessage(thread, { role: "bot", kind: "text", text: "Another card" });
+    const press = (messageId: string, type = WATCH_SEND) => proactive.appWatchPress(chief, thread, messageId, { type, payload: { row: 0 } }, { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth);
+    expect([press(id), press(other.id)]).toEqual(["handled", null]);
+    const question = store.appendMessage(thread, { role: "bot", kind: "text", text: "Which address?", serverCard: true });
+    expect([press(question.id, EMAIL_FROM), press(other.id, EMAIL_FROM)]).toEqual(["handled", null]);
+  });
+
+  it("are told of the emails the brief shows, so that no bot tells them again", async () => {
+    const s = watching();
+    const routine = s.routines().create({ name: "My day", prompt: "Check.", botId: s.chief.id, enabled: true, schedule: { type: "interval", everyMinutes: 15, anchorAt: 0 }, checks: ["mail"], access: "read-and-draft", deliver: "brief" });
+    writeFileSync(join(s.dirOf(), "routine-checks.json"), JSON.stringify({ version: 1, routines: { [routine.id]: { accounts: { gmail: "ca_1" } } } }));
+    const { brief, appWatch } = s.make();
+    await brief.report({ routine, at: Date.now(), picked: [{ email: { id: "m9", threadId: "t9", at: Date.now(), from: "Dana <dana@x.com>", subject: "Offer", preview: "" }, why: "Due.", needsReply: true }] });
+    expect(["m9", "m8"].map((itemId) => appWatch!.state.seen({ app: "gmail", itemId }))).toEqual([true, false]);
+  });
+
+  it("are told of a deleted chat and a deleted bot", async () => {
+    const s = watching();
+    await s.send();
+    s.store.deleteTask(s.chief.id, s.thread);
+    expect([s.proactive.appWatch!.wanted(), JSON.parse(readFileSync(join(s.dirOf(), FILE), "utf8")).followed]).toEqual([[], []]);
+    const other = watching();
+    await other.send();
+    other.store.deleteBot(other.chief.id);
+    expect(JSON.parse(readFileSync(join(other.dirOf(), FILE), "utf8")).followed).toEqual([]);
+  });
+
+  it.each([["on this place", {}, 1], ["not once the bots moved away", { frozen: () => true }, 0], ["not during a backup", { maintenance: () => true }, 0]])("are looked at once a minute %s", async (_when, more, ticks) => {
+    const s = watching(more);
+    await s.send();
+    s.changed.mockClear();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    s.proactive.start();
+    vi.advanceTimersByTime(60_000);
+    s.proactive.stop();
+    expect(s.changed).toHaveBeenCalledTimes(ticks);
   });
 });

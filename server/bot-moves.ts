@@ -36,6 +36,7 @@ import type { BotMovedTo } from "../shared/wire.ts";
 import { peerKey } from "./bot-link/protocol.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
 import type { BotsLeaving, Leaving } from "./bots-leaving.ts";
+import type { AppWatchEngine } from "./app-watch/engine.ts";
 import type { Arrivals, ArrivedFacts, MovedAutomation, StaysOnCloud } from "./move-back.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
@@ -68,6 +69,8 @@ export interface BotMovesDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
   webhooks(): Pick<WebhookManager, "list" | "update"> | null;
   appEvents(): Pick<AppTriggerManager, "list" | "update"> | null;
+  /** What bots watch and follow. A bot that is held or lives elsewhere hears nothing here, so a hold switches none of it off. */
+  appWatch?(): Pick<AppWatchEngine, "switchOff" | "leave" | "arrive" | "unpark" | "passedOn"> | null;
   waits(): Pick<WaitManager, "all" | "cancel"> | null;
   /** A turn or a routine run of this bot is going. */
   busy(botId: string): boolean;
@@ -335,12 +338,18 @@ export function createBotMoves(deps: BotMovesDeps) {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held || held.back || held.team.id !== team.id || lapsed(held)) return { refused: "This bot is not moving to that team." };
+      const personal = personalTeam(team.id), watch = deps.appWatch?.();
       if (held.state !== "moved") {
-        if (personalTeam(team.id)) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
+        if (personal) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
+        // What an earlier move left waiting is old: only what stops now comes back.
+        watch?.unpark(botId);
         const { lapseAt: _lapse, ...kept } = held;
         set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
       }
+      // Each time it is asked: a stop right after the line was kept leaves this for the next time. It waits here for the
+      // way back until the other place brings its own: one that is too old, or that ended, brings none.
+      if (personal) watch?.switchOff(botId); else watch?.leave(botId);
       const stays = team.id.startsWith(COMPUTER_TEAM_PREFIX) ? deps.stays?.(botId) : undefined;
       return { movedTo: movedOf(deps.store.bot(botId))!, ...(stays ? { stays } : {}) };
     },
@@ -360,6 +369,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       for (const routine of facts.on.routines) await switchTo(`routine:${routine.id}`, true);
       for (const hook of facts.on.webhooks) await switchTo(`webhook:${hook.id}`, true);
       for (const trigger of facts.on.appEvents) await switchTo(`app-event:${trigger.id}`, true);
+      deps.appWatch?.()?.arrive(botId);
       set(botId, undefined, { hidden: held.archived ?? false });
       deps.landed?.(botId);
       return { arrived: facts };
@@ -374,6 +384,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       // A try to bring it back that stopped left the newer side's fields on its line: command servers it did not use here
       // before stay off.
       if (guarded) switchOffServers(bot, newCommandServers(bot, held.had));
+      deps.appWatch?.()?.arrive(botId);
       set(botId, undefined, { hidden: false });
       return { released: true };
     },
@@ -388,6 +399,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (!personalTeam(held.team.id) || !personalTeam(team.id) || team.id === selfTeam) return { refused: "A line is pointed only at another place of your own." };
       if (held.team.id === team.id) return { movedTo: held };
       if (held.team.id !== from) return { refused: botMoveRefusal(bot)! };
+      deps.appWatch?.()?.passedOn(botId);
       set(botId, { ...held, team });
       return { movedTo: movedOf(deps.store.bot(botId))! };
     },

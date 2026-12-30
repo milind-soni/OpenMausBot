@@ -239,3 +239,15 @@ test("in a repair a part goes only while My Cloud's is unchanged since it last w
   // Any other move takes what the bot has here.
   assert.deepEqual(goes(planSend({ local: here, cloud: there, sent })), { "bot:b1": ["soul", "title", "model", "picture"], "skill:b1:notes": ["text", "on"] });
 });
+
+test("what a bot watches is missing only on a My Cloud that takes it, and never in a copy", () => {
+  const mine = { key: "bot:ember", kind: "bot", id: "ember", label: "Ember", parts: { soul: "s" } };
+  const watch = { key: "app-watch:ember", kind: "app-watch", id: "ember", bot: "ember", label: "Ember", parts: { def: "1" } };
+  const here = { items: [mine, watch] }, there = { items: [mine] };
+  assert.equal(noGaps(manifestGaps(here, there)), true, "an older My Cloud");
+  assert.deepEqual(manifestGaps(here, { ...there, appWatch: 1 }).items.map(({ key }) => key), ["app-watch:ember"]);
+  assert.equal(noGaps(manifestGaps(here, { ...there, appWatch: 1 }, { copy: true })), true);
+  const arrived = { appWatch: 1, items: [mine, { ...watch, parts: { def: "there" } }] };
+  assert.equal(noGaps(manifestGaps(here, arrived, { sent: { "app-watch:ember": { def: ["1", "there"] } } })), true);
+  assert.equal(noGaps(manifestGaps(here, arrived, { sent: { "app-watch:ember": { def: ["0", "there"] } } })), false, "what an earlier try brought is old");
+});

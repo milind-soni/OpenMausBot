@@ -11,9 +11,11 @@ const MINUTE = 60_000;
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean;
+function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; connected?: Partial<Record<ReadApp, boolean | "pending">>; helpersAnswer?: boolean; /** How many Outlook emails one answer holds, when that is less than was asked for. */ outlookFits?: number;
   /** The accounts each app has here; without them the reads name none. */
-  here?: { apps: Partial<Record<ReadApp, AccountsHere>> } } = {}) {
+  here?: { apps: Partial<Record<ReadApp, AccountsHere>> };
+  /** What bots watch themselves, by account, and the emails they took. */
+  watched?: Record<string, { since: number; done: number }>; taken?: Set<string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-checks-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
@@ -44,16 +46,17 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
         const found = inbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at);
         return { emails: found.slice(0, limit), more: found.length > limit };
       },
-      async outlookEmails(since, limit) {
+      async outlookEmails(since, limit, until = Infinity) {
         calls.push("outlookEmails");
         if (failing.outlook) throw new SourceError("outlook", failing.outlook, several.has("outlook"));
-        return outlookInbox.filter((email) => email.at >= since).sort((a, b) => b.at - a.at).slice(0, limit);
+        const found = outlookInbox.filter((email) => email.at >= since && email.at <= until).sort((a, b) => b.at - a.at), size = Math.min(limit, options.outlookFits ?? limit);
+        return { emails: found.slice(0, size), more: found.length > size };
       },
       async message() { return null; },
       async thread() { return []; },
     }),
   };
-  const sorted: Array<[string, number]> = [];
+  const sorted: Array<[string, number]> = [], helpers = { sort: false };
   const checks = createRoutineChecks({
     dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true,
     look: async () => {
@@ -64,7 +67,8 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
     sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
-    ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
+    watched: (_app, accountId) => options.watched?.[accountId] ?? null, takenByWatch: (_app, id) => options.taken?.has(id) === true,
+    inbox: { ready: () => options.helpersAnswer === false || helpers.sort, triage: async (batch) => (options.helpersAnswer === false ? null : { picks: batch.map(({ id }) => ({ id, why: "", needsReply: false })), unsorted: [] }) },
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
     id: "watch", name: "Keep an eye on my day", prompt: "Check my day.", target: "bot", botId: "chief", runOn: "maus", enabled: true,
@@ -87,7 +91,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
     events.push(event);
     return event;
   };
-  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, sessions, mailAccounts, held, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
+  return { checks, routine, mail, outlookMail, meeting, failing, several, calls, runs, reports, inbox, outlookInbox, sorted, connected, lookup, helpers, sessions, mailAccounts, held, advance: (ms: number) => { now += ms; }, now: () => now, file: join(dir, CHECKS_FILE) };
 }
 
 const run = (key: string, status: RoutineRun["status"], deliver?: "brief"): RoutineRun => ({
@@ -150,6 +154,41 @@ describe("a routine's checks", () => {
     s.advance(15 * MINUTE);
     const again = await s.checks.check(s.routine(), { manual: false });
     expect(s.checks.items(again.run!.key)?.mail.map((email) => email.id)).toEqual(["a"]);
+  });
+
+  it.each([["after the next check", false], ["while the next check reads", true]])("a run that fails %s still gives its items back", async (_when, reading) => {
+    const s = setup(), watch = s.routine({ checks: ["mail"] });
+    s.mail("a", 5);
+    const first = await s.checks.check(watch, { manual: false });
+    s.advance(15 * MINUTE);
+    let read!: () => void;
+    s.held.set("emails:undefined", new Promise((resolve) => { read = resolve; }));
+    const next = s.checks.check(watch, { manual: false, hold: "running" });
+    if (reading) s.checks.settled(run(first.run!.key, "failed"));
+    read();
+    await next;
+    if (!reading) s.checks.settled(run(first.run!.key, "failed"));
+    s.advance(15 * MINUTE);
+    const again = await s.checks.check(watch, { manual: false });
+    expect(again.run && s.checks.items(again.run.key)?.mail.map((email) => email.id)).toEqual(["a"]);
+  });
+
+  it("a run that fails gives its items back, also when their app was not connected at the check in between", async () => {
+    const s = setup({ connected: { gmail: true, outlook: true } }), watch = s.routine({ checks: ["mail"] });
+    s.mail("a", 5);
+    const first = await s.checks.check(watch, { manual: false });
+    s.advance(15 * MINUTE);
+    s.connected.gmail = false;
+    s.lookup.changes += 1;
+    s.outlookMail("b", 1);
+    s.helpers.sort = true;
+    await s.checks.check(watch, { manual: false, hold: "running" });
+    s.checks.settled(run(first.run!.key, "failed"));
+    s.connected.gmail = true;
+    s.lookup.changes += 1;
+    s.advance(15 * MINUTE);
+    await s.checks.check(watch, { manual: false });
+    expect(s.reports.flatMap(({ picked = [] }) => picked.map(({ email }) => email.id))).toEqual(["b", "a"]);
   });
 
   it("a read that fails is trouble, never nothing new; it keeps the cursor and is not retried every tick", async () => {
@@ -281,6 +320,15 @@ describe("a routine's checks", () => {
     s.checks.commit(result.run!.key);
     s.advance(15 * MINUTE);
     expect((await s.checks.check(s.routine(), { manual: true })).run).toBeUndefined();
+  });
+
+  it("does not go past Outlook mail that did not fit in the answer", async () => {
+    const s = setup({ connected: { outlook: true }, outlookFits: 10 });
+    for (let i = 1; i <= 15; i += 1) s.outlookMail(`o${i}`, i);
+    const oldest = s.outlookInbox.at(-1)!.at;
+    const { run: first } = await s.checks.check(s.routine({ checks: ["mail"] }), { manual: false });
+    s.checks.commit(first!.key);
+    expect([s.reports.at(-1)!.waiting, JSON.parse(readFileSync(s.file, "utf8")).routines.watch.mailCursor < oldest]).toEqual([true, true]);
   });
 
   it("reads both Gmail and Outlook when both are connected, and keeps the cursor back if one fails", async () => {
@@ -580,5 +628,106 @@ describe("the account each app's checks read", () => {
     await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
     expect(s.sessions).toEqual([{}]);
     expect(saved(s)).not.toHaveProperty("accounts");
+  });
+});
+
+describe("an inbox a bot watches itself", () => {
+  const START = Date.parse("2026-10-22T08:00:00Z"), at = (minutes: number) => START + minutes * MINUTE;
+  const both = { gmail: { active: ["g1"], listed: ["g1"] }, outlook: { active: ["o1"], listed: ["o1"] } };
+  function watched(apps: Partial<Record<ReadApp, boolean>> = { gmail: true, googlecalendar: true }) {
+    const world = { watched: {} as Record<string, { since: number; done: number }>, taken: new Set<string>() };
+    const s = setup({ ...world, connected: apps, here: { apps: both } });
+    let runs = 0;
+    /** The next check, 15 minutes on, and the emails its run was given and settled. */
+    const next = async (extra: Partial<Routine> = {}) => {
+      s.advance(15 * MINUTE);
+      s.calls.length = 0;
+      const { run: found } = await s.checks.check(s.routine(extra), { manual: false });
+      const ids = found ? s.checks.items(found.key)!.mail.map((email) => email.id) : [];
+      if (found) { runs += 1; s.checks.commit(found.key); }
+      return ids;
+    };
+    return { ...s, ...world, next, runs: () => runs };
+  }
+
+  it("is skipped, and the meetings are kept", async () => {
+    const s = watched();
+    await s.next();
+    s.watched.g1 = { since: at(15), done: at(15) };
+    s.mail("theirs", -5);
+    s.meeting("planning", 200);
+    expect(await s.next()).toEqual([]);
+    expect(s.calls).toEqual(["events"]);
+    expect(s.reports.at(-1)!.meetings).toHaveLength(1);
+  });
+
+  it("hands over without an email told twice or by nobody, both ways", async () => {
+    const s = watched();
+    await s.next();
+    s.mail("before", -1);
+    s.watched.g1 = { since: at(20), done: at(20) };
+    s.mail("theirs", -6);
+    expect(await s.next()).toEqual(["before"]);
+    expect(await s.next()).toEqual([]);
+    expect(s.calls).toEqual(["events"]);
+    // The bot told one, and was stopped before it told the other.
+    s.mail("told", -1);
+    s.mail("waited", -2);
+    s.watched.g1 = { since: at(20), done: at(40) };
+    await s.next();
+    for (const id of ["theirs", "told"]) s.taken.add(id);
+    delete s.watched.g1;
+    s.mail("after", -1);
+    expect(await s.next()).toEqual(["after", "waited"]);
+    expect(await s.next()).toEqual([]);
+    expect(await s.next()).toEqual([]);
+    expect(JSON.parse(readFileSync(s.file, "utf8")).routines.watch.handed ?? {}).toEqual({});
+  });
+
+  it("does not hold up the other mail app, nor lose what that one's reads passed over", async () => {
+    const s = watched({ gmail: true, outlook: true });
+    await s.next();
+    s.watched.g1 = { since: at(15), done: at(15) };
+    s.outlookMail("other", -5);
+    expect(await s.next()).toEqual(["other"]);
+    await s.next();
+    s.mail("missed", 2);
+    delete s.watched.g1;
+    expect(await s.next()).toEqual(["missed"]);
+  });
+
+  it("is read back to one a bot let go of, however many came since, in Outlook too", async () => {
+    const s = watched({ outlook: true });
+    await s.next();
+    const kept = s.outlookMail("kept", 0);
+    s.taken.add("kept");
+    s.watched.o1 = { since: Infinity, done: kept.at };
+    for (let i = 0; i < 12; i += 1) {
+      for (let one = 0; one < 20; one += 1) s.outlookMail(`new ${i} ${one}`, one / 10 - 5);
+      expect(await s.next()).toHaveLength(20);
+      expect([s.reports.at(-1)!.waiting, s.calls]).toEqual([undefined, ["outlookEmails"]]);
+    }
+    s.taken.clear();
+    delete s.watched.o1;
+    expect(await s.next()).toEqual(["kept"]);
+    expect(await s.next()).toEqual([]);
+    expect([s.calls, JSON.parse(readFileSync(s.file, "utf8")).routines.watch.handed ?? {}]).toEqual([["outlookEmails"], {}]);
+  });
+
+  it("is still read by a routine the person made for their mail", async () => {
+    const s = watched();
+    s.watched.g1 = { since: at(0), done: at(0) };
+    s.mail("theirs", -5);
+    expect(await s.next({ deliver: undefined })).toEqual(["theirs"]);
+  });
+
+  it("knows which emails it has, so that a bot that begins again does not tell them too", async () => {
+    const s = watched();
+    s.mail("sorted", -5);
+    await s.next();
+    s.mail("given", -1);
+    s.advance(15 * MINUTE);
+    await s.checks.check(s.routine(), { manual: false });
+    expect(["sorted", "given", "new"].map((id) => s.checks.has("watch", id))).toEqual(["settled", "held", undefined]);
   });
 });
