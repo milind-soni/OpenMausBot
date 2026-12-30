@@ -45,6 +45,19 @@ it("shares one model call across guard and composer without crossing threads", a
   expect(generateText).toHaveBeenCalledTimes(2);
 });
 
+it("avoids a background model call for trivial exchanges without bypassing consent or explicit checks", async () => {
+  const generateText = vi.fn(async () => JSON.stringify({ kind: "ordinary", preference: "" }));
+  const check = createFeedbackChecks(() => ({ generateText }));
+  const brief = { ...line, text: "Do it again." };
+  const turns = [ask, answer, brief];
+  const capture = () => check("bot", "thread", turns, brief, "Done.")!.decide();
+  expect(protectsFeedback(await capture())).toBe(true);
+  expect(generateText).not.toHaveBeenCalled();
+  expect((await check("bot", "thread", turns, brief)!.decide()).kind).toBe("ordinary");
+  expect((await capture()).kind).toBe("ordinary");
+  expect(generateText).toHaveBeenCalledOnce();
+});
+
 it("does not infer intent from English phrases when the model is absent or offline", async () => {
   const edit = { ...line, text: "No, use bullets instead." };
   for (const model of [null, { generateText: async () => { throw new Error("offline"); } }]) {
