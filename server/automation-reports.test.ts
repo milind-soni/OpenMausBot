@@ -400,7 +400,7 @@ describe("automation reports", () => {
     f.reports.runSettled(run, `turn-${run.id}`);
     f.reports.flush();
     expect(f.lines()).toEqual([]);
-    expect(f.runs.get(run.id)!.report).toEqual({ state: "pending" });
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "pending", replyId: f.store.activePath(run.threadId!).at(-1)!.id });
     expect(f.notified).toEqual([]);
     f.busy.delete(f.main);
     f.reports.flush();
@@ -497,7 +497,7 @@ describe("automation reports", () => {
     f.reports.postedElsewhere({ ...ok });
     f.runs.get(ok.id)!.status = "completed";
     f.reports.runSettled({ ...f.runs.get(ok.id)! }, `turn-${ok.id}`);
-    expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending", postedElsewhere: true });
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending", postedElsewhere: true, replyId: f.store.activePath(ok.threadId!).at(-1)!.id });
     const restarted = f.create();
     f.busy.delete(f.main);
     restarted.flush();
@@ -536,7 +536,7 @@ describe("automation reports", () => {
     expect(run).toBeDefined();
     manager.handleRuntimeEvent({ eventId: "done", provider: "fake", threadId: run.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
     const turnId = `turn-${run.id}`;
-    if (said !== null) store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: said, turnId, turnTerminal: true });
+    const saidMessage = said !== null ? store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: said, turnId, turnTerminal: true }) : undefined;
     const finished = manager.listRuns().find((candidate) => candidate.id === run.id)!;
     const notes = new Map<string, string>();
     if (note !== null) notes.set(run.id, note);
@@ -553,7 +553,7 @@ describe("automation reports", () => {
     }) as Store["appendMessage"];
     expect(() => reports.runSettled(finished, turnId)).toThrow("interrupted after append");
     store.appendMessage = append;
-    expect(manager.runById(run.id)?.report).toEqual({ state: "pending" });
+    expect(manager.runById(run.id)?.report).toEqual({ state: "pending", replyId: saidMessage?.id ?? null });
     make().flush();
     return { manager, routine, report: manager.runById(run.id)?.report };
   };
@@ -577,6 +577,186 @@ describe("automation reports", () => {
     expect((report as { notice?: string }).notice).toBeUndefined();
     expect(manager.routineById(routine.id)).toMatchObject({ enabled: false });
     expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
+  });
+
+  it.each([
+    ["NOTHING NEW", "nothing"],
+    ["NEEDS INPUT: Should I send it?", "question"],
+  ] as const)("keeps an earlier run's alert notice-free after a restart when a later run in the same conversation says %j", async (replyB, tag) => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Pepper" });
+    const main = bot.threadId;
+    let now = Date.parse("2026-12-01T08:00:00Z");
+    let shared: string | undefined;
+    const manager = new RoutineManager({
+      file: join(DATA_DIR, `routines-same-conversation-${tag}.json`),
+      now: () => now,
+      emit: () => {},
+      botState: () => "ready",
+      goalState: () => "ready",
+      createTask: (botId, title, run) => {
+        const task = store.createTask(botId, title, false);
+        if (!task) return null;
+        if (run) store.patchTask(botId, task.threadId, { routineRunId: run.id });
+        shared = task.threadId;
+        return { threadId: task.threadId };
+      },
+      joinConversation: () => shared ?? null,
+      resolveResultsThread: () => ({ threadId: main, main: true }),
+      startTurn: async () => {},
+      interruptTurn: async () => {},
+      interruptGoal: async () => {},
+    });
+    const routine = manager.create({ name: "Inbox brief", prompt: "Check the inbox", botId: bot.id, pauseAfterFiring: true,
+      sameConversation: true, schedule: { type: "interval", everyMinutes: 60, anchorAt: now } });
+    now = routine.nextRunAt!;
+    await manager.tick();
+    const runA = manager.listRuns().find((candidate) => candidate.routineId === routine.id && candidate.status === "running")!;
+    expect(runA).toBeDefined();
+    manager.handleRuntimeEvent({ eventId: "done-a", provider: "fake", threadId: runA.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
+    const turnA = `turn-${runA.id}`;
+    store.appendMessage(runA.threadId!, { role: "bot", kind: "text", text: "Price dropped.", turnId: turnA, turnTerminal: true });
+    const finishedA = manager.listRuns().find((candidate) => candidate.id === runA.id)!;
+    const make = () => createAutomationReports({ store, routines: () => manager, busy: () => false, wrote: () => {}, notify: () => {} });
+    const reports = make();
+    const append = store.appendMessage.bind(store);
+    store.appendMessage = ((threadId: string, message: Parameters<Store["appendMessage"]>[1]) => {
+      const added = append(threadId, message);
+      if (message.automation?.runId === runA.id) throw new Error("interrupted after append");
+      return added;
+    }) as Store["appendMessage"];
+    expect(() => reports.runSettled(finishedA, turnA)).toThrow("interrupted after append");
+    store.appendMessage = append;
+
+    now = manager.routineById(routine.id)!.nextRunAt!;
+    await manager.tick();
+    const runB = manager.listRuns().find((candidate) => candidate.routineId === routine.id && candidate.id !== runA.id && candidate.threadId === shared)!;
+    expect(runB, "a second run in the same conversation").toBeDefined();
+    store.patchTask(bot.id, shared!, { routineRunId: runB.id });
+    manager.handleRuntimeEvent({ eventId: "done-b", provider: "fake", threadId: runB.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
+    const turnB = `turn-${runB.id}`;
+    store.appendMessage(runB.threadId!, { role: "bot", kind: "text", text: replyB, turnId: turnB, turnTerminal: true });
+    const finishedB = manager.listRuns().find((candidate) => candidate.id === runB.id)!;
+    make().runSettled(finishedB, turnB);
+
+    make().flush();
+    const lineA = store.messagesFor(main).find((message) => message.automation?.runId === runA.id)!;
+    expect(lineA).toBeDefined();
+    expect(manager.runById(runA.id)?.report).toEqual({ state: "posted", threadId: main, messageId: lineA.id });
+    expect(manager.routineById(routine.id)).toMatchObject({ enabled: false });
+    expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
+  });
+
+  it("recovers a pending report without replyId with the old fallback", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const run = f.finished("Acme replied about the order.");
+    f.reports.runSettled(run, `turn-${run.id}`);
+    f.runs.get(run.id)!.report = { state: "pending" };
+    f.busy.delete(f.main);
+    f.create().flush();
+    expect(f.lines().map((line) => line.text)).toEqual(["Acme replied about the order."]);
+    expect(f.runs.get(run.id)!.report).toMatchObject({ state: "posted", messageId: f.lines()[0]!.id });
+  });
+
+  it("keeps a run's null reply through a restart and does not pick up a later reply in the same conversation", () => {
+    const f = fixture();
+    const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
+    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+    f.reports.runFailed(failed, "it ran past its 25-minute limit.");
+    f.busy.add(f.main);
+    const run = f.finished(null, "Inbox brief", { finishedAt });
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "pending", replyId: null });
+    f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "NEEDS INPUT: Which label?", turnId: "turn-later", turnTerminal: true });
+    f.busy.delete(f.main);
+    f.create().flush();
+    const line = f.lines().at(-1)!;
+    expect(line).toMatchObject({ text: recoveredText("Inbox brief", finishedAt), automation: expect.objectContaining({ recovered: true }) });
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: line.id, notice: "recovery" });
+  });
+
+  it("pauses when a delivered room post is kept for the reply after a refused post and the results chat is archived", async () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Pepper" });
+    const results = store.createTask(bot.id, "Results", false)!.threadId;
+    store.patchTask(bot.id, results, { archivedAt: Date.now() });
+    let now = Date.parse("2026-12-01T08:00:00Z");
+    const manager = new RoutineManager({
+      file: join(DATA_DIR, "routines-kept-archived.json"),
+      now: () => now,
+      emit: () => {},
+      botState: () => "ready",
+      goalState: () => "ready",
+      createTask: (botId, title, run) => {
+        const task = store.createTask(botId, title, false);
+        if (!task) return null;
+        if (run) store.patchTask(botId, task.threadId, { routineRunId: run.id });
+        return { threadId: task.threadId };
+      },
+      resolveResultsThread: () => ({ threadId: results }),
+      startTurn: async () => {},
+      interruptTurn: async () => {},
+      interruptGoal: async () => {},
+    });
+    const routine = manager.create({ name: "Inbox brief", prompt: "Check the inbox", botId: bot.id, pauseAfterFiring: true,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: now } });
+    now = routine.nextRunAt!;
+    await manager.tick();
+    const run = manager.listRuns().find((candidate) => candidate.routineId === routine.id && candidate.status === "running")!;
+    expect(run).toBeDefined();
+    const reports = createAutomationReports({ store, routines: () => manager, busy: () => false, wrote: () => {}, notify: () => {} });
+    reports.postedElsewhere({ ...run });
+    reports.keepReply({ ...run });
+    manager.handleRuntimeEvent({ eventId: "done", provider: "fake", threadId: run.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
+    const turnId = `turn-${run.id}`;
+    store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "The plan: dentist at 4.", turnId, turnTerminal: true });
+    const finished = manager.listRuns().find((candidate) => candidate.id === run.id)!;
+    reports.runSettled(finished, turnId);
+    expect(manager.runById(run.id)?.report).toEqual({ state: "quiet", postedElsewhere: true });
+    expect(manager.routineById(routine.id)).toMatchObject({ enabled: false });
+    expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
+  });
+
+  it("records a kept room post delivered for a live chat that says NOTHING NEW", () => {
+    const f = fixture();
+    const run = f.finished("NOTHING NEW", "Inbox brief", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet", postedElsewhere: true });
+  });
+
+  it.each([
+    ["posted first", ["posted", "kept"]],
+    ["kept first", ["kept", "posted"]],
+  ] as const)("posts a kept room post's ordinary reply once (%s)", (_order, calls) => {
+    const f = fixture();
+    const run = f.finished("The plan: dentist at 4.", "Inbox brief", { status: "running" });
+    for (const call of calls) {
+      if (call === "posted") f.reports.postedElsewhere({ ...run });
+      else f.reports.keepReply({ ...run });
+    }
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.lines().map((line) => line.text)).toEqual(["The plan: dentist at 4."]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id });
+  });
+
+  it("posts a kept room post's reply after a restart when the chat was busy", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const run = f.finished("The plan: dentist at 4.", "Inbox brief", { status: "running" });
+    f.reports.postedElsewhere({ ...run });
+    f.reports.keepReply({ ...run });
+    f.runs.get(run.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "pending", postedElsewhere: true, replyKept: true, replyId: expect.any(String) });
+    f.busy.delete(f.main);
+    f.create().flush();
+    expect(f.lines().map((line) => line.text)).toEqual(["The plan: dentist at 4."]);
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id });
   });
 
   it("still counts a report sent elsewhere when the busy chat its note waits for is archived", () => {
@@ -829,7 +1009,7 @@ describe("automation reports", () => {
     f.reports.runSettled(ok, `turn-${ok.id}`);
     const failedAgain = f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failedAgain, "");
-    expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending" });
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending", replyId: f.store.activePath(ok.threadId!).at(-1)!.id });
     f.busy.delete(f.main);
     f.reports.flush();
     expect(f.lines().map((line) => [line.automation?.runId, line.automation?.failed ?? false, line.automation?.recovered ?? false])).toEqual([

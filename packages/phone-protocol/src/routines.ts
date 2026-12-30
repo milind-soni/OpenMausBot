@@ -129,7 +129,14 @@ export const ROUTINE_HOLD_CAUSES: readonly RoutineHoldCause[] = ["plan_cancelled
  * a report waiting for a turn there to end; or the bot message it wrote. */
 export type RoutineRunReport =
   | { state: "quiet"; postedElsewhere?: true }
-  | { state: "pending"; postedElsewhere?: true }
+  | {
+    state: "pending"; postedElsewhere?: true;
+    /** The message in the run's own conversation its report is read from; null when the run said nothing; absent
+     * when saved before this field existed. */
+    replyId?: string | null;
+    /** Its refused room post was told to be kept in its own reply, which still posts. */
+    replyKept?: true;
+  }
   | {
     state: "posted"; threadId: string; messageId: string;
     /** The server's own notice or question, not the run's delivered alert. */
