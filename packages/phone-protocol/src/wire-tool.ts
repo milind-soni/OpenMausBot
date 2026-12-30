@@ -13,6 +13,8 @@ export interface WireTool extends ServerToolText {
   place?: PlaceRow;
   /** error rows: epoch ms when the usage limit that stopped the turn resets. */
   limitResetsAt?: number;
+  /** error rows: the Cloud's Claude credit refused the turn; `name` keeps why. */
+  trialCredit?: "used_up" | "ended" | "paused" | "too_low";
   /** A failed step on an MCP server, in the reader's language: which server, why, and what to do. */
   problem?: string;
   /** Provider item identity, scoped to the owning turn. */
