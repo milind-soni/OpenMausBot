@@ -1,5 +1,5 @@
 import type { CdpSession } from "./connection.ts";
-import { actionCaption, ACTION_BINDING, ACTION_ROLES, ACTION_SELECTOR, INTERACTIVE, type AXName } from "./controls.ts";
+import { actionCaption, ACTION_BINDING, ACTION_ROLES, ACTION_SELECTOR, FIELD_BINDING, FIELD_ROLES, FIELD_SELECTOR, INTERACTIVE, type AXName } from "./controls.ts";
 import { messageOf } from "./errors.ts";
 import { valueInWorld } from "./evaluate.ts";
 import type { FrameRecord, FrameTree } from "./frames.ts";
@@ -141,6 +141,8 @@ function buildItems(frame: FrameRecord, nodes: AXNode[], owners: Map<string, Fra
   return walk(root);
 }
 
+const INPUT_HINTS = `element => [element.type || "text", element.autocomplete, element.name, element.id, element.placeholder, element.getAttribute("aria-label")]`;
+
 const STYLE_READ = `function (...nodes) {
   return nodes.map((node) => {
     const element = node.nodeType === 1 ? node : node.parentElement;
@@ -149,7 +151,7 @@ const STYLE_READ = `function (...nodes) {
     const parent = element.parentElement || (element.getRootNode() && element.getRootNode().host) || null;
     const pointer = cursor === "pointer" && !(parent && getComputedStyle(parent).cursor === "pointer");
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-      return [pointer, [element.type || "text", element.autocomplete, element.name, element.id, element.placeholder, element.getAttribute("aria-label")]];
+      return [pointer, (${INPUT_HINTS})(element)];
     }
     return [pointer, null, element.tabIndex >= 0 || element.hasAttribute("onclick")];
   });
@@ -157,6 +159,8 @@ const STYLE_READ = `function (...nodes) {
 
 const SNAPSHOT_CONTROLS = `(() => {
   const binding = ${ACTION_BINDING};
+  const field = ${FIELD_BINDING};
+  const hints = ${INPUT_HINTS};
   const targets = [];
   let remaining = ${MAX_LINES * 2};
   let actions = ${MAX_LINES};
@@ -182,6 +186,13 @@ const SNAPSHOT_CONTROLS = `(() => {
         const target = binding(el);
         targets.push(target ? [el, target] : el);
         continue;
+      }
+      if ((el.localName === "input" || el.localName === "textarea" || el.hasAttribute("contenteditable")) && el.matches('${FIELD_SELECTOR}')) {
+        if (el.localName === "input" || el.localName === "textarea") {
+          targets.push([el, field(el), JSON.stringify(hints(el))]);
+          continue;
+        }
+        targets.push([el, field(el)]);
       }
       if (styles <= 0 || el.matches('input,textarea,select,button,a[href],script,style,template,link,meta,head,html,title')) continue;
       const parent = el.parentElement || root.host;
@@ -220,20 +231,21 @@ async function readNodes<T>(session: CdpSession, contextId: number, group: strin
 interface FrameControls {
   selects: Set<number>;
   bindings: Map<number, string | null>;
+  inputs: Map<number, string>;
   styles: Map<number, { pointer: boolean; customControl: boolean }>;
 }
 
 // Chrome 151 includes the backend node id in shallow DOM serialization, including nodes inside open shadow roots.
 async function readFrameControls(frames: FrameTree, frameId: string): Promise<FrameControls> {
   type Node = { value?: { backendNodeId?: number } };
-  type Entry = { value?: Node["value"] | [Node] | [Node, { value: string }] | [Node, { value: boolean }, { value: boolean }] };
+  type Entry = { value?: Node["value"] | [Node] | [Node, { value: string }] | [Node, { value: boolean }, { value: boolean }] | [Node, { value: string }, { value: string }] };
   return frames.inWorld(frameId, async (session, contextId) => {
     const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Entry[] } } }>("Runtime.evaluate", {
       expression: SNAPSHOT_CONTROLS, contextId,
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
     }, { readOnly: true });
     if (result.objectId) void session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
-    const controls: FrameControls = { selects: new Set(), bindings: new Map(), styles: new Map() };
+    const controls: FrameControls = { selects: new Set(), bindings: new Map(), inputs: new Map(), styles: new Map() };
     for (const { value } of result.deepSerializedValue?.value ?? []) {
       if (!Array.isArray(value)) {
         if (value?.backendNodeId !== undefined) controls.bindings.set(value.backendNodeId, null);
@@ -243,7 +255,10 @@ async function readFrameControls(frames: FrameTree, frameId: string): Promise<Fr
       if (id === undefined) continue;
       if (value.length === 1) controls.selects.add(id);
       else if (value.length === 2) controls.bindings.set(id, value[1].value);
-      else controls.styles.set(id, { pointer: value[1].value, customControl: value[2].value });
+      else if (typeof value[1].value === "string" && typeof value[2].value === "string") {
+        controls.bindings.set(id, value[1].value);
+        controls.inputs.set(id, value[2].value);
+      } else controls.styles.set(id, { pointer: value[1].value === true, customControl: value[2].value === true });
     }
     return controls;
   });
@@ -251,13 +266,24 @@ async function readFrameControls(frames: FrameTree, frameId: string): Promise<Fr
 
 // Chrome's accessibility tree includes controls in closed shadow roots that a document query cannot enter.
 async function readMissingBindings(frames: FrameTree, frameId: string, missing: Item[]): Promise<void> {
-  const read = `function (...nodes) { return nodes.map(${ACTION_BINDING}); }`;
+  const read = `function (...nodes) {
+    const field = ${FIELD_BINDING};
+    const binding = ${ACTION_BINDING};
+    const hints = ${INPUT_HINTS};
+    return nodes.map(node => node.matches('${FIELD_SELECTOR}')
+      ? [field(node), node.matches("input,textarea") ? hints(node) : null]
+      : binding(node));
+  }`;
   await frames.inWorld(frameId, async (session, contextId) => {
     const group = `omb-bindings-${frameId}`;
     try {
       for (let start = 0; start < missing.length; start += MAX_STYLE_CHECKS_PER_FRAME) {
-        await readNodes<string | null>(session, contextId, group, missing.slice(start, start + MAX_STYLE_CHECKS_PER_FRAME), read,
-          (item, value) => { item.actionBinding = value || null; });
+        type Binding = string | null | [string, Array<string | null> | null];
+        await readNodes<Binding>(session, contextId, group, missing.slice(start, start + MAX_STYLE_CHECKS_PER_FRAME), read, (item, value) => {
+          const input = Array.isArray(value) ? value[1] : null;
+          item.actionBinding = Array.isArray(value) ? value[0] : value;
+          if (FIELD_ROLES.has(item.role)) item.sensitive = input ? isSensitiveInput(input[0] ?? "text", input.slice(1)) : false;
+        });
       }
     } finally {
       void session.send("Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => {});
@@ -270,7 +296,8 @@ async function readStyles(frames: FrameTree, items: Item[], controls: Map<string
   const missing = new Map<string, Item[]>();
   const visit = (item: Item, inSelect = false) => {
     const frame = controls.get(item.frameId);
-    if (item.backendNodeId !== null && (ACTION_ROLES.has(item.role) || item.role === "DisclosureTriangle")) {
+    const field = FIELD_ROLES.has(item.role) && !(item.backendNodeId && frame?.selects.has(item.backendNodeId));
+    if (item.backendNodeId !== null && (field || ACTION_ROLES.has(item.role) || item.role === "DisclosureTriangle")) {
       item.actionBinding = frame?.bindings.get(item.backendNodeId);
       if (item.actionBinding === undefined && !(inSelect && item.role === "option")) {
         const group = missing.get(item.frameId) ?? [];
@@ -279,11 +306,16 @@ async function readStyles(frames: FrameTree, items: Item[], controls: Map<string
       }
     }
     const candidate = item.backendNodeId !== null && (STYLE_CANDIDATES.has(item.role) || (VALUED.has(item.role) && item.value !== ""));
-    if (candidate) {
+    const hints = field && item.backendNodeId !== null && frame?.inputs.get(item.backendNodeId);
+    if (candidate && hints) {
+      const input = JSON.parse(hints) as (string | null)[];
+      item.sensitive = isSensitiveInput(input[0] ?? "text", input.slice(1));
+    } else if (candidate && !(field && item.actionBinding === undefined)) {
       const list = byFrame.get(item.frameId) ?? [];
       list.push(item);
       byFrame.set(item.frameId, list);
     }
+    if (VALUED.has(item.role)) return;
     const select = inSelect || (item.backendNodeId !== null && frame?.selects.has(item.backendNodeId));
     for (const child of item.children) visit(child, select);
   };
@@ -367,7 +399,8 @@ function render(item: Item, depth: number, refs: RefTable, options: SnapshotOpti
     ...(action ? { actionRole: item.role, actionCaption: item.caption } : {}),
     ...(action && rowName && rowName.length < NAME_CHARS ? { rowName } : {}),
     ...(typeof url === "string" && url ? { linkUrl: url } : {}),
-    ...(item.actionBinding !== undefined ? { actionBinding: item.actionBinding } : {}),
+    ...(action && item.actionBinding !== undefined ? { actionBinding: item.actionBinding } : {}),
+    ...(!action && item.actionBinding ? { fieldBinding: item.actionBinding } : {}),
     ...(action && item.name && item.name.length < NAME_CHARS ? { actionName: item.name } : {}),
   }) : null;
   const parts = [`${indent}- ${role}`];

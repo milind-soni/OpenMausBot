@@ -62,12 +62,27 @@ export const ACTION_SELECTOR = [
   ...Array.from(ACTION_ROLES, role => `[role~="${role}" i]`),
 ].join(",");
 
-const FORM_TARGET = `(element, form) => {
+const FORM_TARGET = `(element, form, page = location.href) => {
   const attribute = key => Element.prototype.getAttribute.call(form, key);
   const read = (key, fallback) => element.getAttribute("form" + key) ?? attribute(key) ?? fallback;
-  let url = read("action", "") || location.href;
+  let url = read("action", "") || page;
   try { url = new URL(url, document.baseURI).href; } catch {}
   return [attribute("id"), url, read("method", "get").toLowerCase(), read("target", "")];
+}`;
+
+export const SNAPSHOT_INDEX = "Symbol.for('omb.snapshot.nodes')";
+
+export const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
+
+export const FIELD_SELECTOR = 'input:not([type=hidden],[type=radio],[type=checkbox],[type=button],[type=image],[type=submit],[type=reset],[type=file],[type=color],[type=range]),textarea,[contenteditable]:not([contenteditable=false i])';
+
+export const FIELD_BINDING = `(element, hint) => {
+  const text = (${LABELLED_BY})(element) || element.getAttribute("aria-label") ||
+    Array.from(element.labels || [], label => label.innerText).join(" ") || element.title || element.placeholder || hint || "";
+  const name = text.replace(/\\s+/g, " ").trim().slice(0, 512);
+  const form = element.form;
+  return JSON.stringify([element.localName, element.type, element.name, element.getAttribute("role"), name,
+    (${RECORD_LABEL})(element), form && (${FORM_TARGET})(element, form, location.href.split("#", 1)[0])]);
 }`;
 
 const BINDING = `(element, record, opening) => {

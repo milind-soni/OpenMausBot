@@ -7,6 +7,7 @@ import type { CdpSession } from "./connection.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { DriverError, isGone } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
+import { EDITABLE, notEditable, replaceSelection } from "./field-edit.ts";
 import type { FrameTree } from "./frames.ts";
 import type { MouseButton, Mouse, Point } from "./input.ts";
 import type { Keyboard } from "./keyboard.ts";
@@ -186,16 +187,6 @@ export async function hover(context: ActionContext, target: Target, { timeoutMs 
   }
 }
 
-const EDITABLE = `function () {
-  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  const valueTypes = ["date", "datetime-local", "month", "time", "week"];
-  const isInput = this instanceof HTMLInputElement;
-  const type = isInput ? (this.type || "text").toLowerCase() : "";
-  const textControl = this instanceof HTMLTextAreaElement || (isInput && !nonText.includes(type));
-  if (!(textControl || this.isContentEditable) || this.disabled || this.readOnly) return null;
-  return { kind: isInput && valueTypes.includes(type) ? "value" : this.isContentEditable && !textControl ? "contenteditable" : "text" };
-}`;
-
 const FOCUSED = `function () {
   const root = this.getRootNode();
   const active = root.activeElement;
@@ -209,9 +200,7 @@ const SET_VALUE = `function (value) {
   return this.value;
 }`;
 
-const notEditable = () => new DriverError("not-editable", "The target is not an enabled text field, so no text was typed.");
-
-async function focusEditable(context: ActionContext, handle: NodeHandle & { ref?: string }): Promise<"text" | "value" | "contenteditable"> {
+async function editableKind(context: ActionContext, handle: NodeHandle & { ref?: string }) {
   let editable: { kind: "text" | "value" | "contenteditable" } | null;
   try {
     editable = await callOnNode<{ kind: "text" | "value" | "contenteditable" } | null>(context.frames, handle, EDITABLE, [], { readOnly: true });
@@ -220,9 +209,12 @@ async function focusEditable(context: ActionContext, handle: NodeHandle & { ref?
     throw error;
   }
   if (!editable) throw notEditable();
+  return editable.kind;
+}
+
+async function focusField(context: ActionContext, handle: NodeHandle) {
   await handle.session.send("DOM.focus", { backendNodeId: handle.backendNodeId });
   if (!(await callOnNode<boolean>(context.frames, handle, FOCUSED, [], { readOnly: true }))) throw notEditable();
-  return editable.kind;
 }
 
 /** Clears the field and inserts the text in one input event, as a paste would. */
@@ -230,15 +222,14 @@ export async function fill(context: ActionContext, target: Exclude<Target, Point
   await context.bringToFront();
   refuseErrorPage(context);
   const handle = await element(context, target);
-  const kind = await focusEditable(context, handle);
+  const kind = await editableKind(context, handle);
   // Date and time fields take no typed text: set them like a picker would (the events are untrusted).
   if (kind === "value") {
+    await focusField(context, handle);
     await callOnNode(context.frames, handle, SET_VALUE, [text]);
     return;
   }
-  await context.keyboard.press("ControlOrMeta+A");
-  await context.keyboard.press("Backspace");
-  if (text) await context.keyboard.insertText(text);
+  await replaceSelection(context.frames, handle, context.keyboard, text);
 }
 
 const FOCUSED_SOMEWHERE = `(() => {
@@ -251,8 +242,11 @@ const FOCUSED_SOMEWHERE = `(() => {
 export async function type(context: ActionContext, target: Exclude<Target, Point> | null, text: string): Promise<void> {
   await context.bringToFront();
   refuseErrorPage(context);
-  if (target) await focusEditable(context, await element(context, target));
-  else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
+  if (target) {
+    const handle = await element(context, target);
+    await editableKind(context, handle);
+    await focusField(context, handle);
+  } else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
     throw new DriverError("not-editable", "Nothing is focused to type into. Pass the field's ref, or click it first.");
   }
   const chars = [...text];

@@ -638,6 +638,186 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "auto.checked" }))).toBe("true");
   }, 60_000);
 
+  run("replaces a field in one trusted input when the page advances focus", async () => {
+    const url = fx.page("/focus-after-fill", `<!doctype html><title>Ready</title>
+      <input id="search" value="old" aria-label="Search" oninput="document.title+=':'+event.isTrusted; note.focus()">
+      <textarea id="note" oninput="document.title+=':wrong'">untouched</textarea>`);
+    const page = await call("agent_browser_open", { url });
+    const ref = /textbox "Search" \[ref=(e\d+)\]/u.exec(textOf(page))?.[1];
+    expect(ref).toBeTruthy();
+    for (const [selector, text] of [["@" + ref, "first"], ["#search", "second"]] as const) {
+      const answer = await call("agent_browser_fill", { selector, text });
+      expect(answer.isError, textOf(answer)).not.toBe(true);
+      const read = await call("agent_browser_eval", { script: "[search.value, note.value, document.activeElement===note]" });
+      expect(JSON.parse(textOf(read))).toEqual([text, "untouched", true]);
+    }
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready:true:true"');
+  }, 30_000);
+
+  run("refuses a fill when focus is taken before the edit", async () => {
+    for (const event of ["focus", "beforeinput"]) {
+      const url = fx.page("/redirect-" + event, `<!doctype html><input id="source" value="old" on${event}="other.focus()"><textarea id="other">intact</textarea>`);
+      await call("agent_browser_open", { url });
+      const answer = await call("agent_browser_fill", { selector: "#source", text: "wrong" });
+      expect(answer.isError).toBe(true);
+      const read = await call("agent_browser_eval", { script: "[source.value, other.value]" });
+      expect(JSON.parse(textOf(read))).toEqual(["old", "intact"]);
+    }
+  }, 30_000);
+
+  run("refuses a field ref reassigned to a different record or purpose", async () => {
+    for (const when of ["snapshot", "focus", "beforeinput"]) {
+      const event = when === "snapshot" ? "" : `on${when}="this.setAttribute('aria-label', 'Billing address')"`;
+      const url = fx.page("/reused-input-" + when, `<!doctype html><article>
+        <h2 id="customer">Ames</h2>
+        <input id="address" aria-label="Address" value="old" ${event} oninput="document.title='edited'">
+      </article>`);
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const ref = /textbox "Address" .*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      if (when === "snapshot") await call("agent_browser_eval", { script: 'customer.textContent = "Jones"' });
+      const edit = await call("agent_browser_fill", { selector: "@" + ref, text: "new" });
+      expect(edit.isError, textOf(edit)).toBe(true);
+      const read = await call("agent_browser_eval", { script: '[address.value, document.title === "edited"]' });
+      expect(JSON.parse(textOf(read))).toEqual(["old", false]);
+    }
+  }, 30_000);
+
+  run("fills a search field that hides its placeholder and marks the active section", async () => {
+    const url = fx.page("/search-hints", `<!doctype html><form>
+      <input id="entry" placeholder="Address" onfocus="this.removeAttribute('placeholder')"
+        onbeforeinput="history.replaceState(null, '', '#details')"></form>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /textbox "Address".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const answer = await call("agent_browser_fill", { selector: "@" + ref, text: "Ames" });
+    expect(answer.isError, textOf(answer)).not.toBe(true);
+    const read = await call("agent_browser_eval", { script: "[entry.value, location.hash]" });
+    expect(JSON.parse(textOf(read))).toEqual(["Ames", "#details"]);
+  }, 30_000);
+
+  run("keeps a closed component's field tied to the record in the snapshot", async () => {
+    const url = fx.page("/closed-entry", `<!doctype html><title>Unchanged</title><div id="host"></div><script>
+      const root = host.attachShadow({ mode: "closed" });
+      root.innerHTML = '<article><h2>Ames</h2><input aria-label="Address" value="old"></article>';
+      root.addEventListener("input", () => document.title = "Edited");
+      window.change = () => { root.querySelector("h2").textContent = "Jones" };
+    </script>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /textbox "Address".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: "window.change()" });
+    const edit = await call("agent_browser_fill", { selector: "@" + ref, text: "new" });
+    expect(edit.isError, textOf(edit)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Unchanged"');
+    const next = textOf(await call("agent_browser_snapshot", { compact: true }));
+    const fresh = /textbox "Address".*?ref=(e\d+)/u.exec(next)?.[1];
+    expect(fresh, next).toBeTruthy();
+    const answer = await call("agent_browser_fill", { selector: "@" + fresh, text: "new" });
+    expect(answer.isError, textOf(answer)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Edited"');
+  }, 30_000);
+
+  run("refuses to clear an address after the page reuses its row", async () => {
+    const url = fx.page("/clear-address", `<!doctype html><table>
+      <tr><th id="owner">Ames</th><td><input id="address" aria-label="Address" value="saved"></td></tr>
+    </table>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /textbox "Address".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: 'owner.innerText="Jones"' });
+    const denied = await call("agent_browser_fill", { selector: "@" + ref, text: "" });
+    expect(denied.isError, textOf(denied)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "address.value" }))).toBe('"saved"');
+    const fresh = await call("agent_browser_fill", { selector: "#address", text: "" });
+    expect(fresh.isError, textOf(fresh)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "address.value" }))).toBe('""');
+  }, 30_000);
+
+  run("allows a replacement with the same field name and record while refusing the next one", async () => {
+    const url = fx.page("/replace-field", `<!doctype html><fieldset>
+      <legend id="owner">Ames</legend><input id="address" aria-label="Address" value="old">
+    </fieldset>`);
+    for (const changed of [false, true]) {
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const ref = /textbox "Address" .*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      await call("agent_browser_eval", { script: `owner.textContent = "${changed ? "Jones" : "Ames"}"; address.replaceWith(address.cloneNode())` });
+      const edit = await call("agent_browser_fill", { selector: "@" + ref, text: "new" });
+      expect(!!edit.isError, textOf(edit)).toBe(changed);
+      const read = await call("agent_browser_eval", { script: "address.value" });
+      expect(JSON.parse(textOf(read))).toBe(changed ? "old" : "new");
+    }
+  }, 30_000);
+
+  run("leaves both values intact when a different field receives focus and immediately blurs", async () => {
+    const url = fx.page("/focus-and-blur", `<!doctype html><title>Ready</title>
+      <input id="query" value="saved" onfocus="queueMicrotask(() => { other.focus(); other.blur() })">
+      <textarea id="other" oninput="document.title='wrong'">keep</textarea>`);
+    await call("agent_browser_open", { url });
+    const result = await call("agent_browser_fill", { selector: "#query", text: "new" });
+    expect(result.isError, textOf(result)).toBe(true);
+    const read = await call("agent_browser_eval", { script: "[query.value, other.value, document.title]" });
+    expect(JSON.parse(textOf(read))).toEqual(["saved", "keep", "Ready"]);
+  }, 30_000);
+
+  run("fills a field that blurs once before accepting focus", async () => {
+    const url = fx.page("/field-blur", `<!doctype html><title>Ready</title>
+      <input id="topic" value="old" onfocus="this.onfocus = null; this.blur()" oninput="document.title+=':'+event.isTrusted">`);
+    await call("agent_browser_open", { url });
+    const answer = await call("agent_browser_fill", { selector: "#topic", text: "lakes" });
+    expect(answer.isError, textOf(answer)).not.toBe(true);
+    const read = await call("agent_browser_eval", { script: "[topic.value,document.title]" });
+    expect(JSON.parse(textOf(read))).toEqual(["lakes", "Ready:true"]);
+  }, 30_000);
+
+  run("fills the main document when a different frame closes during focus", async () => {
+    fx.page("/other-input", `<!doctype html><input aria-label="Unrelated">`);
+    const url = fx.page("/close-frame", `<!doctype html><title>Ready</title>
+      <input id="topic" aria-label="Topic" value="old" onfocus="setTimeout(() => document.querySelector('iframe').remove(), 1)"
+        oninput="document.title+=':'+event.isTrusted">
+      <iframe src="${fx.crossSiteUrl("/other-input")}"></iframe><iframe srcdoc="Footer"></iframe>`);
+    await call("agent_browser_open", { url });
+    const tree = textOf(await call("agent_browser_snapshot", { compact: true }));
+    const ref = /textbox "Topic".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const answer = await call("agent_browser_fill", { selector: "@" + ref, text: "lakes" });
+    expect(answer.isError, textOf(answer)).not.toBe(true);
+    await expect.poll(async () => textOf(await call("agent_browser_eval", {
+      script: "topic.value + '/' + document.title + '/' + frames.length",
+    }))).toBe('"lakes/Ready:true/1"');
+  }, 30_000);
+
+  run("keeps the fill in a field that passes focus out of a cross-site frame", async () => {
+    fx.page("/child-entry", `<!doctype html><input aria-label="Topic" value="old"
+      oninput="parent.postMessage(this.value === 'lakes' && event.isTrusted ? 'done' : 'unexpected', '*')">`);
+    const url = fx.page("/outer-entry", `<!doctype html><title>Ready</title>
+      <input id="next" value="keep"><iframe src="${fx.crossSiteUrl("/child-entry")}"></iframe>
+      <script>window.onmessage = event => { document.title += "-" + event.data; next.focus() }</script>`);
+    await call("agent_browser_open", { url });
+    const tree = textOf(await call("agent_browser_snapshot", { compact: true }));
+    const ref = /textbox "Topic".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const answer = await call("agent_browser_fill", { selector: "@" + ref, text: "lakes" });
+    expect(answer.isError, textOf(answer)).not.toBe(true);
+    await expect.poll(async () => textOf(await call("agent_browser_eval", { script: 'document.title + "/" + next.value' }))).toBe('"Ready-done/keep"');
+  }, 30_000);
+
+  run("keeps a full selection through input handlers and reports a field limit without echoing the text", async () => {
+    const url = fx.page("/selected-fill", `<!doctype html>
+      <input id="topic" value="old" onbeforeinput="this.setSelectionRange(1,1)">
+      <input id="short" maxlength="4">`);
+    await call("agent_browser_open", { url });
+    const replaced = await call("agent_browser_fill", { selector: "#topic", text: "lakes" });
+    expect(replaced.isError, textOf(replaced)).not.toBe(true);
+    const limit = await call("agent_browser_fill", { selector: "#short", text: "mountains" });
+    expect(limit.isError, textOf(limit)).not.toBe(true);
+    expect(textOf(limit)).toContain("value_truncated");
+    expect(textOf(limit)).not.toContain("mountains");
+    const fields = await call("agent_browser_eval", { script: "[topic.value, short.value]" });
+    expect(JSON.parse(textOf(fields))).toEqual(["lakes", "moun"]);
+  }, 30_000);
+
   run("binds shadow form selectors to the matching field and refuses a second match", async () => {
     const url = fx.page("/form-component", `<!doctype html><title>Ready</title><main id="host"></main><script>
       const root = host.attachShadow({ mode: "open" });

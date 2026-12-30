@@ -1,7 +1,7 @@
 import { BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, TransportError } from "../browser-lost-call.ts";
 import type { RefIndex } from "../browser-steps.ts";
 import { DriverError } from "./cdp/errors.ts";
-import { nestedHover, shadowFieldRef, UnconfirmedPointer, verifiedPointer, type PointerAction } from "./agent-pointer.ts";
+import { nestedHover, shadowFieldRef, UnconfirmedPointer, verifiedAction, type PointerAction } from "./agent-pointer.ts";
 import type { AgentCommand } from "./agent-tab.ts";
 import { agentBrowserSelector, type agentBrowserText, targetCheck, targetRefusal } from "./agent-selector.ts";
 
@@ -64,12 +64,16 @@ export async function prepareTarget(tool: string, args: Record<string, unknown>,
   const check = targetCheck(tool, args, field);
   const action = POINTER_ACTIONS.get(tool);
   const ref = typeof selector === "string" ? refs?.get(selector) : undefined;
-  if (url && action && typeof selector === "string" && (ref || check?.action === "evaluate") && defaultPointerOptions(action, args)) {
+  const fill = tool === "agent_browser_fill" && typeof args.text === "string" &&
+    Object.keys(args).every(key => key === "selector" || key === "text") ? { text: args.text } : null;
+  const input = fill ?? (action && defaultPointerOptions(action, args) ? action : null);
+  if (url && input && typeof selector === "string" && (ref || check?.action === "evaluate")) {
     try {
-      const outcome = await verifiedPointer(command, url, selector, ref, label, action, beforeInput);
+      const outcome = await verifiedAction(command, url, selector, ref, label, input, beforeInput);
       if (outcome) {
-        const data = { [`${action}ed`]: selector, ...(outcome === "dialog" ? { dialogOpened: true } : {}) };
-        return { content: [{ type: "text", text: JSON.stringify({ success: true, data, error: null }) }] };
+        const data = { [fill ? "filled" : `${action}ed`]: selector, ...(outcome === "dialog" ? { dialogOpened: true } : {}) };
+        const warning = typeof outcome === "object" ? outcome.warning : undefined;
+        return { content: [{ type: "text", text: JSON.stringify({ success: true, data, error: null, warning }) }] };
       }
     } catch (error) {
       if (error instanceof UnconfirmedPointer) throw new TransportError(error.message);

@@ -1,0 +1,164 @@
+// The editable-field rule follows T3 Code's apps/server/src/preview/ServerBrowserPage.ts,
+// Copyright 2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
+import { FIELD_BINDING, SNAPSHOT_INDEX } from "./controls.ts";
+import { DriverError, isGone } from "./errors.ts";
+import { callOnNode, valueInWorld } from "./evaluate.ts";
+import type { FrameTree } from "./frames.ts";
+import type { Keyboard } from "./keyboard.ts";
+import type { NodeHandle } from "./refs.ts";
+
+export const EDITABLE = `function () {
+  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  const valueTypes = ["date", "datetime-local", "month", "time", "week"];
+  const isInput = this instanceof HTMLInputElement;
+  const type = isInput ? (this.type || "text").toLowerCase() : "";
+  const textControl = this instanceof HTMLTextAreaElement || (isInput && !nonText.includes(type));
+  if (!(textControl || this.isContentEditable) || this.disabled || this.readOnly) return null;
+  return { kind: isInput && valueTypes.includes(type) ? "value" : this.isContentEditable && !textControl ? "contenteditable" : "text" };
+}`;
+
+export const notEditable = () => new DriverError("not-editable", "The target is not an enabled text field, so no text was typed.");
+
+const EDIT_GUARD = "Symbol.for('omb.edit.guard')";
+
+// Chrome 151 can redirect Input.insertText during beforeinput. A blurred editor can even
+// receive text at its last selection without another beforeinput event. For a closed
+// shadow root, focusout identifies only its host, which need not be editable.
+const GUARD_EDIT = `(field, active) => {
+  const key = ${EDIT_GUARD};
+  globalThis[key]?.();
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const value = () => field?.value ?? field?.textContent;
+  const previous = value();
+  let pending, blocked = false, blurred = false;
+  const refuse = () => {
+    if (!pending) return;
+    blocked = true;
+    pending.preventDefault();
+    pending.stopImmediatePropagation();
+  };
+  window.addEventListener("focusout", event => {
+    if (event.isTrusted && !event.relatedTarget && !event.composedPath().includes(field) && document.activeElement === document.body) {
+      document.getSelection()?.removeAllRanges();
+    }
+  }, options);
+  window.addEventListener("beforeinput", event => {
+    if (!event.isTrusted) return;
+    pending = event;
+    if (!active?.()) refuse();
+  }, options);
+  if (field) {
+    field.addEventListener("blur", () => {
+      blurred = true;
+      refuse();
+    }, options);
+    const accept = event => {
+      if (!event.isTrusted || !event.composedPath().includes(field)) return;
+      pending = null;
+      blurred = false;
+      controller.abort();
+    };
+    window.addEventListener("input", accept, options);
+    const root = field.getRootNode();
+    if (root !== document) root.addEventListener("input", accept, options);
+    window.addEventListener("beforeinput", event => {
+      if (event !== pending || event.defaultPrevented || blocked) return;
+      if (!active()) return refuse();
+      if (field.selectionStart != null && (field.selectionStart !== 0 || field.selectionEnd !== field.value.length)) {
+        field.setSelectionRange(0, field.value.length);
+      }
+    }, { signal: controller.signal });
+  }
+  const clean = () => {
+    controller.abort();
+    clearTimeout(timer);
+    delete globalThis[key];
+    const cancelled = pending && (pending.defaultPrevented || field?.readOnly || field?.disabled);
+    return blocked || blurred || !!(cancelled && previous !== pending.data && value() === previous);
+  };
+  const timer = setTimeout(clean, 1500);
+  globalThis[key] = clean;
+}`;
+
+const REPLACE = `function (binding) {
+  const identity = ${FIELD_BINDING};
+  const hint = this.placeholder;
+  const expected = binding ?? identity(this);
+  const same = () => identity(this, hint) === expected;
+  const active = () => this.isConnected && this.getRootNode().activeElement === this && same();
+  if (binding && !same()) return "changed";
+  this.focus();
+  if (!this.isConnected || this.matches(":disabled") || this.readOnly) return false;
+  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) this.select();
+  else {
+    const range = document.createRange();
+    range.selectNodeContents(this);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  if (!active()) return false;
+  (${GUARD_EDIT})(this, active);
+  return "ready";
+}`;
+
+interface EditOptions {
+  beforeInput?: () => void;
+  discoverFrames?: () => Promise<void>;
+}
+
+export async function replaceSelection(frames: FrameTree, handle: NodeHandle, keyboard: Keyboard, text: string, options: EditOptions = {}): Promise<void> {
+  const watched = new Set<string>();
+  let blocked;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const others = frames.all().filter(frame => frame.id !== handle.frameId);
+      const pending = await Promise.allSettled(others.map(async frame => {
+        await valueInWorld(frames, frame.id, `(${GUARD_EDIT})(null)`, { readOnly: false });
+        watched.add(frame.id);
+      }));
+      const failure = pending.find(entry => entry.status === "rejected");
+      if (!failure) break;
+      if (attempt > 0 || !isGone(failure.reason)) throw failure.reason;
+      await options.discoverFrames?.();
+    }
+    options.beforeInput?.();
+    const ready = await callOnNode<false | "ready" | "changed">(frames, handle, REPLACE, [handle.fieldBinding ?? null]);
+    if (ready === "changed") throw changedField();
+    if (!ready) throw notEditable();
+    watched.add(handle.frameId);
+    options.beforeInput?.();
+    if (text) await keyboard.insertText(text);
+    else await keyboard.press("Backspace");
+  } finally {
+    blocked = await Promise.all([...watched].map(id =>
+      valueInWorld<boolean>(frames, id, `globalThis[${EDIT_GUARD}]?.()`, { readOnly: false }).catch(() => false)));
+  }
+  if (blocked.some(Boolean)) throw notEditable();
+}
+
+const changedField = () => new DriverError("stale-ref", "The field changed. Take a fresh snapshot before filling it.");
+
+export async function textEntry(frames: FrameTree, handle: NodeHandle, token?: string) {
+  const entry = await callOnNode<{ maxLength: number; binding: string } | "changed" | null>(frames, handle, `function (token) {
+    const kind = (${EDITABLE}).call(this)?.kind;
+    if ((kind !== "text" && kind !== "contenteditable") || this.matches(":disabled") ||
+        this.closest("[aria-disabled]")?.getAttribute("aria-disabled")?.toLowerCase() === "true") return null;
+    const binding = (${FIELD_BINDING})(this);
+    if (token) {
+      const index = globalThis[${SNAPSHOT_INDEX}];
+      if (index?.token !== token) return "changed";
+      if (index.fields.has(this)) {
+        if (index.fields.get(this) !== binding) return "changed";
+      } else {
+        const previous = index.replacements.get(binding);
+        if (!previous || previous.deref()?.isConnected) return "changed";
+      }
+    }
+    return { maxLength: this.maxLength ?? -1, binding };
+  }`, [token ?? null], { readOnly: true });
+  if (entry === "changed") throw changedField();
+  return entry;
+}

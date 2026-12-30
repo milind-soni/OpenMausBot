@@ -12,6 +12,7 @@ export interface NodeHandle {
   rowName?: string;
   linkUrl?: string;
   actionBinding?: string | null;
+  fieldBinding?: string;
 }
 
 /** Ref numbers come from one counter per browser, so a ref from one tab never names an element in another. */

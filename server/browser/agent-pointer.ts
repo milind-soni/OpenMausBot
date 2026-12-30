@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR } from "./cdp/controls.ts";
+import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR, FIELD_BINDING, FIELD_ROLES, FIELD_SELECTOR, SNAPSHOT_INDEX as INDEX } from "./cdp/controls.ts";
 import { callInWorld, callOnNode, resolveInWorld, valueInWorld } from "./cdp/evaluate.ts";
-import { DriverError } from "./cdp/errors.ts";
+import { DriverError, isGone } from "./cdp/errors.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
+import { replaceSelection, textEntry } from "./cdp/field-edit.ts";
 import { FrameTree } from "./cdp/frames.ts";
 import { Mouse } from "./cdp/input.ts";
 import { Navigations } from "./cdp/navigations.ts";
@@ -25,6 +26,7 @@ export interface NativeRef {
   inFrame: boolean;
   frameRef?: string;
   anchor?: SnapshotAnchor;
+  fieldAnchor?: SnapshotAnchor;
 }
 
 interface AxNode {
@@ -89,7 +91,40 @@ async function frameTargets(frames: FrameTree, owners: number[], ownerBox?: Reco
   }));
 }
 
-const INDEX = "Symbol.for('omb.snapshot.nodes')";
+// Chrome lists out-of-process frames as separate targets outside Page.getFrameTree.
+async function attachEmbedded(frames: FrameTree) {
+  const connection = frames.mainSession.connection;
+  type Target = { targetId: string; type: string; parentFrameId?: string; parentId?: string };
+  const { targetInfos } = await connection.root.send<{ targetInfos: Target[] }>("Target.getTargets", { filter: [{ type: "iframe" }] });
+  const seen = new Set<string>();
+  for (;;) {
+    const children = targetInfos.filter(({ targetId, type, parentFrameId, parentId }) => {
+      const parent = parentFrameId && frames.get(parentFrameId);
+      const current = frames.get(targetId);
+      return type === "iframe" && parent && frames.rootOf(parent.session) === parentId &&
+        (!current || current.session === parent.session) && !seen.has(targetId);
+    });
+    if (!children.length) return;
+    await Promise.all(children.map(async ({ targetId, parentFrameId }) => {
+      seen.add(targetId);
+      const child = await attach(connection, targetId).catch((error: unknown) => {
+        if (isGone(error)) return null;
+        throw error;
+      });
+      if (!child || child.session.detached) return;
+      if (child.tree.frame.id !== targetId || child.tree.frame.parentId !== parentFrameId) throw new Error("The frame changed.");
+      frames.watch(child.session, targetId);
+      frames.adopt(child.tree, child.session);
+    }));
+  }
+}
+
+async function prepareEmbedded(frames: FrameTree) {
+  await attachEmbedded(frames);
+  for (const frame of frames.all()) {
+    if (frame.id !== frames.mainFrameId) void frames.world(frame.id).catch(() => {});
+  }
+}
 
 const HIDDEN = '[inert],[aria-hidden="true" i]';
 const VISIBLE_ACTION = `element => {
@@ -106,11 +141,34 @@ const SAME_TARGET = `function (id, box, token) {
   return true;
 }`;
 
-async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>): Promise<NodeHandle | null> {
-  const owner = ref.anchor?.frameOwner;
-  if (ref.inFrame && ref.anchor && !owner) return null;
+async function fieldByBox(frames: FrameTree, frameId: string, id: unknown, box: Record<string, unknown>, ref: NativeRef) {
+  const { session, result } = await callInWorld(frames, frameId, `function (id, box) {
+    const fields = document.querySelectorAll(id ? "#" + CSS.escape(id) : "input,textarea,[contenteditable]");
+    let target;
+    for (const field of fields) {
+      if (field.getAttribute("id") !== id || !(${SAME_RECT}).call(field, box)) continue;
+      if (target) return null;
+      target = field;
+    }
+    return target;
+  }`, [id, box]);
+  if (!result.objectId) return null;
+  const node = await handleOf(session, frameId, result.objectId);
+  const { nodes } = await session.send<{ nodes: AxNode[] }>("Accessibility.queryAXTree", { backendNodeId: node.backendNodeId });
+  return nodes.some(n => !n.ignored && n.backendDOMNodeId === node.backendNodeId &&
+    key(n.role?.value ?? "", n.name?.value ?? "") === key(ref.role, ref.name)) ? node : null;
+}
+
+async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>, fill = false): Promise<NodeHandle | null> {
+  const anchor = fill ? ref.fieldAnchor ?? ref.anchor : ref.anchor;
+  const owner = anchor?.frameOwner;
+  if (ref.inFrame && anchor && !owner) return null;
   const targets = ref.inFrame ? await frameTargets(frames, owner ? [owner] : await frameOwners(frames), ownerBox) :
     [{ session: frames.mainSession, frameId: frames.mainFrameId }];
+  if (fill && !ref.anchor && targets.length === 1 && FIELD_ROLES.has(ref.role)) {
+    const field = await fieldByBox(frames, targets[0]!.frameId, id, box, ref);
+    if (field) return field;
+  }
   if (ref.anchor && targets.length === 1 && ACTION_ROLES.has(ref.role)) {
     const quick = await identifiedControl(frames, targets[0]!.frameId, id, box, ref.role, ref.anchor.token);
     if (quick) return quick;
@@ -256,14 +314,27 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
     const location = document.location;
     const nodes = new WeakSet();
     const records = new WeakMap();
+    const fields = new WeakMap();
+    const replacements = new Map();
+    const identity = ${FIELD_BINDING};
     const describe = ${VISIBLE_ACTION};
     const owners = [];
     const counts = Object.create(null);
     const collect = root => {
-      for (const element of root.querySelectorAll("select,iframe")) {
-        if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) continue;
-        if (element.localName === "iframe") owners.push(new WeakRef(element));
-        else counts.option = (counts.option || 0) + element.options.length;
+      for (const element of root.querySelectorAll("select,iframe,input,textarea,[contenteditable]")) {
+        if (element.localName === "select" || element.localName === "iframe") {
+          if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) continue;
+          if (element.localName === "iframe") owners.push(new WeakRef(element));
+          else {
+            counts.option = (counts.option || 0) + element.options.length;
+            if (!element.multiple && element.size <= 1) counts.field = (counts.field || 0) + 1;
+          }
+        } else if (element.matches('${FIELD_SELECTOR}') && !element.closest('[hidden],${HIDDEN}')) {
+          if (element.checkVisibility({ visibilityProperty: true })) counts.field = (counts.field || 0) + 1;
+          const key = identity(element);
+          fields.set(element, key);
+          replacements.set(key, replacements.has(key) ? null : new WeakRef(element));
+        }
       }
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -279,13 +350,18 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
       }
     };
     collect(document);
-    document.defaultView[${INDEX}] = { token, nodes, records, collect, owners, capture };
+    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, owners, capture };
     return { loadingUrl: document.readyState === "complete" ? null : location.href, counts };
   })(document, ${JSON.stringify(token)})`, { readOnly: false });
 }
 
+function bindAnchor(ref: NativeRef, anchor: SnapshotAnchor) {
+  if (FIELD_ROLES.has(ref.role.toLowerCase())) ref.fieldAnchor = anchor;
+  else ref.anchor = anchor;
+}
+
 function takeRole(counts: Record<string, number>, role: string) {
-  const type = role === "summary" ? "disclosuretriangle" : role;
+  const type = FIELD_ROLES.has(role) ? "field" : role === "summary" ? "disclosuretriangle" : role;
   if (!counts[type]) return false;
   counts[type]--;
   return true;
@@ -361,7 +437,7 @@ async function indexFrames(
     const roles = captured?.counts;
     if (captured && roles && refs.every(ref => takeRole(roles, ref.role.toLowerCase()))) {
       const child = { ...anchor, frameOwner: captured.owner };
-      for (const ref of refs) ref.anchor = child;
+      for (const ref of refs) bindAnchor(ref, child);
       return;
     }
     const [target] = await frameTargets(frames, selected, known ? undefined : box);
@@ -370,7 +446,7 @@ async function indexFrames(
     const token = randomUUID();
     const { counts } = await indexDocument(frames, frameId, token);
     const child = { ...anchor, token, frameOwner };
-    for (const ref of refs) ref.anchor = child;
+    for (const ref of refs) bindAnchor(ref, child);
     if (!signal.aborted && refs.some(ref => !takeRole(counts, ref.role.toLowerCase()))) {
       await indexClosedRoots(frames, frameId, token, signal);
     }
@@ -400,8 +476,8 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal, c
     for (const [id, ref] of refs) {
       const role = ref.role.toLowerCase();
       if (role === "iframe" && !ref.inFrame) names.set(id, ref.name);
-      if (!ACTION_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
-      ref.anchor = anchor;
+      if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
+      bindAnchor(ref, anchor);
       if (!ref.inFrame) {
         if (!takeRole(counts, role)) missing = true;
       } else if (ref.frameRef) {
@@ -441,13 +517,22 @@ export class UnconfirmedPointer extends Error {}
 export type PointerAction = "click" | "hover" | "check" | "uncheck";
 
 // Only the owning daemon's active tab may receive input. Neither a page-supplied point nor a name alone identifies the target.
-export async function verifiedPointer(command: AgentCommand, url: string, selector: string, ref: NativeRef | undefined, label: Label, action: PointerAction, beforeInput: () => void): Promise<false | "done" | "dialog"> {
+export async function verifiedAction(command: AgentCommand, url: string, selector: string, ref: NativeRef | undefined, label: Label, action: PointerAction | { text: string }, beforeInput: () => void): Promise<false | "done" | "dialog" | { warning: string }> {
   if (!/^https?:\/\//iu.test(url)) return false;
-  const click = action !== "hover";
+  const click = typeof action === "string" && action !== "hover";
   const checked = action === "check" ? true : action === "uncheck" ? false : undefined;
-  const page = await connect(command, url);
+  const inspect = () => Promise.all([
+    ref && command({ action: "getattribute", selector, attribute: "id" }),
+    ref && command({ action: "boundingbox", selector }),
+    ref?.frameRef ? command({ action: "boundingbox", selector: "@" + ref.frameRef }) : null,
+  ] as const);
+  const [page, identity] = await Promise.all([
+    connect(command, url),
+    typeof action === "object" && ref ? inspect().catch((error: unknown) => ({ error })) : null,
+  ]);
+  const anchor = typeof action === "object" ? ref?.fieldAnchor ?? ref?.anchor : ref?.anchor;
   const unverified = () => {
-    if (ref?.anchor || ref?.frameRef) throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot before acting.");
+    if (anchor || ref?.frameRef) throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot before acting.");
     return false as const;
   };
   if (!page) return unverified();
@@ -457,27 +542,27 @@ export async function verifiedPointer(command: AgentCommand, url: string, select
     const frames = new FrameTree(session, tree.frame.id);
     frames.adopt(tree);
     if (frames.main?.url !== url) return unverified();
-    if (ref?.anchor && (ref.anchor.tab !== tab || ref.anchor.loader !== tree.frame.loaderId)) {
+    if (anchor && (anchor.tab !== tab || anchor.loader !== tree.frame.loaderId)) {
       throw new DriverError("stale-ref", "This ref belongs to a different page. Take a fresh snapshot.");
     }
     const lifecycle = new Lifecycle(session, tree.frame.id);
     const navigations = new Navigations(session, frames, lifecycle);
     const dialogs = new Dialogs();
     dialogs.watch(session);
-    const [id, box, owner] = await Promise.all([
-      ref && command({ action: "getattribute", selector, attribute: "id" }),
-      ref && command({ action: "boundingbox", selector }),
-      ref?.frameRef ? command({ action: "boundingbox", selector: "@" + ref.frameRef }) : null,
+    if (identity && "error" in identity) throw identity.error;
+    const [[id, box, owner]] = await Promise.all([
+      identity ?? inspect(),
       session.send("Page.enable"),
       click && session.send("Page.setLifecycleEventsEnabled", { enabled: true }),
     ]);
+    const embedded = typeof action === "object" && !ref?.inFrame ? prepareEmbedded(frames).catch((error: unknown) => ({ error })) : null;
     const deadline = Date.now() + 300;
     let handle: NodeHandle;
     if (ref) {
       if (!id?.success || id.data?.origin !== url || !box?.success || !box.data) return unverified();
       const { x, y, width, height } = box.data;
       if (owner && (!owner.success || !owner.data)) return unverified();
-      const match = await matchingNode(frames, ref, id.data.value, { x, y, width, height }, owner?.data ?? undefined);
+      const match = await matchingNode(frames, ref, id.data.value, { x, y, width, height }, owner?.data ?? undefined, typeof action === "object");
       if (!match) return unverified();
       handle = { ...match, actionName: ref.name.trim().replace(/\s+/gu, " ") };
     } else {
@@ -486,6 +571,21 @@ export async function verifiedPointer(command: AgentCommand, url: string, select
     if (handle.session !== session) {
       dialogs.watch(handle.session);
       await handle.session.send("Page.enable");
+    }
+    if (typeof action === "object") {
+      const [editable, active, prepared] = await Promise.all([textEntry(frames, handle, ref?.fieldAnchor?.token), activeTab(command, url), embedded ?? attachEmbedded(frames)]);
+      if (prepared) throw prepared.error;
+      if (!editable) return false;
+      handle.fieldBinding = editable.binding;
+      if (active !== tab) throw new DriverError("stale-ref", "The active tab changed. Take a fresh snapshot.");
+      beforeInput();
+      const keyboard = new Keyboard(session, { mac: process.platform === "darwin" });
+      const edit = replaceSelection(frames, handle, keyboard, action.text, { beforeInput, discoverFrames: () => attachEmbedded(frames) });
+      if (await untilDialog({ dialogs }, edit)) return "dialog";
+      if (editable.maxLength >= 0 && action.text.length > editable.maxLength) {
+        return { warning: "value_truncated: The text exceeds the field's character limit (maxlength). Check how much was accepted." };
+      }
+      return "done";
     }
     if (checked !== undefined && !await needsToggle(frames, handle, checked)) return "done";
     beforeInput();
