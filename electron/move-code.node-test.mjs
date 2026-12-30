@@ -11,13 +11,13 @@ const PART = 8 * 1024 * 1024;
 /** Two ends and a pack of `size` bytes between them; `said` answers a route of an end before its usual answer. */
 function world({ size = 20, said = () => null } = {}) {
   const pack = Buffer.alloc(size, 7), sha256 = createHash("sha256").update(pack).digest("hex");
-  const w = { calls: [], arrived: Buffer.alloc(0), naps: 0, project: { id: "m1" } };
+  const w = { calls: [], arrived: Buffer.alloc(0), naps: 0, project: { id: "m1" }, cwd: "/home/me/app" };
   const end = (where, usual) => async (method, route, body) => {
     const what = `${where} ${method} ${route.replace("/api/bot-moves/rover/code", "")}`;
     w.calls.push(what);
     return said(what, w, body) ?? usual(what, body);
   };
-  const source = { call: end("from", (what) => (what.endsWith("/look") ? reply(200, { v: 1, goes: true }) : what.endsWith("/pack") ? reply(200, { v: 1, goes: true, manifest: MANIFEST, pack: { size, sha256 } }) : reply(200, { v: 1 }))),
+  const source = { call: end("from", (what) => (what.endsWith("/look") ? reply(200, { v: 1, goes: true }) : what.endsWith("/pack") ? reply(200, { v: 1, goes: true, manifest: MANIFEST, pack: { size, sha256 } }) : what.includes("/api/bots?") ? reply(200, { bots: [{ id: "rover", cwd: w.cwd }] }) : reply(200, { v: 1 }))),
     async fetch(route) {
       w.calls.push(`from GET ${route.replace("/api/bot-moves/rover/code", "").split("&")[1]}`);
       const query = new URL(route, "http://x").searchParams, offset = Number(query.get("offset"));
@@ -32,7 +32,7 @@ function world({ size = 20, said = () => null } = {}) {
     return reply(200, { received: w.arrived.length });
   } };
   w.code = createCodeCarrier({ botId: "rover", id: "m1", source: async () => source, target: async () => target, sleep: async () => { w.naps++; },
-    refuse: (look) => Object.assign(new Error(look.why), { refused: true, look }), kept: { read: () => w.project, write: (change) => { w.project = { ...w.project, ...change }; } } });
+    called: (folder) => folder.replace("/home/me", "~"), refuse: (look) => Object.assign(new Error(look.why ?? look.now.join(" ")), { refused: true, look }), kept: { read: () => w.project, write: (change) => { w.project = { ...w.project, ...change }; } } });
   Object.assign(w, { pack, target });
   return w;
 }
@@ -176,22 +176,58 @@ test("a place takes code only when it says so, and a bot with no folder has none
   assert.deepEqual(await lookAtCode({ botId: "rover", source: { call: async () => reply(500) }, there: THERE }), { goes: false, why: "unread", params: {} });
 });
 
+test("only what the person agreed to goes: looked at before the copy, and again once the bot is held, before it is packed", async () => {
+  const older = "Older commits in ~/app contain .env, and those go along.", asked = (w) => w.calls.filter((call) => /look|bots|pack/u.test(call));
+  const said = (what, w) => (what.endsWith("/look") ? reply(200, { goes: true, ...(w.history ? { history: w.history } : {}) }) : null);
+  for (const step of ["prepare", "carry"]) {
+    for (const [change, now] of [[{ cwd: "/home/me/other" }, GOES("~/other")], [{ history: ".env" }, older], [{ history: "a/.env" }, older.replace(".env", "a/.env")]]) {
+      const w = world({ said });
+      w.project.agreed = [GOES("~/app"), older.replace(".env", "b/.env")];
+      await w.code[step]();
+      assert.equal(asked(w).length, step === "carry" ? 3 : 2);
+      w.calls.length = 0;
+      Object.assign(w, change);
+      await assert.rejects(w.code[step](), (error) => error.refused && error.message === now);
+      assert.equal(w.calls.some((call) => call.endsWith("/pack")), false);
+      assert.deepEqual(Object.keys(w.project), ["id", "agreed"], "no failure of the carrying");
+      // Agreed to as it is now, it goes.
+      w.project.agreed = [GOES("~/app"), GOES("~/other"), now];
+      await w.code[step]();
+    }
+    const less = world({ said });
+    less.project.agreed = [GOES("~/app"), older];
+    await less.code[step]();
+    const before = world({ said });
+    before.history = ".env";
+    await before.code[step]();
+    assert.equal(before.calls.some((call) => call.includes("/api/bots")), false, "a move written down before the lines were kept goes on");
+    const away = world({ said: (what, w) => (what.includes("/api/bots") ? { ok: false, status: 503, body: null } : said(what, w)) });
+    away.project.agreed = [GOES("~/app")];
+    await assert.rejects(away.code[step](), (error) => !error.refused);
+  }
+});
+
+const GOES = (folder) => `The code in ${folder} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`;
 test("to My Cloud: one line for all the code that goes, one for each that stays, and none read for a large choice", async () => {
   const stays = { b: "busy" }, asked = [];
   const source = { call: async (_, route) => { const id = route.split("/")[3]; asked.push(id); return reply(200, stays[id] ? { goes: false, why: stays[id] } : { goes: true }); } };
   const described = { capabilities: { botCode: 1 } }, name = "My Cloud";
   const bots = ["a", "b", "c", "d"].map((id) => ({ id, folder: id === "d" ? null : `~/${id}` }));
-  assert.deepEqual(await codeForCloud({ bots, source, described, name }), { goes: { a: "~/a", c: "~/c" }, lines: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "~/b stays where it is: a merge or rebase in it isn't finished."] });
+  assert.deepEqual(await codeForCloud({ bots, source, described, name }), { goes: { a: { folder: "~/a", said: [GOES("~/a")] }, c: { folder: "~/c", said: [GOES("~/c")] } }, lines: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
+    "~/b stays where it is: a merge or rebase in it isn't finished."], said: ["The code in ~/a, ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
   assert.deepEqual(asked, ["a", "b", "c"]);
-  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name }), { goes: { a: "~/a" }, lines: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "Older commits in ~/a contain .env, and those go along."] });
-  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."] });
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name }), { goes: { a: { folder: "~/a", said: [GOES("~/a"), "Older commits in ~/a contain .env, and those go along."] } }, lines: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
+    "Older commits in ~/a contain .env, and those go along."], said: ["The code in ~/a goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.", "Older commits in ~/a contain .env, and those go along."] });
+  const inWords = await codeForCloud({ bots: bots.slice(0, 1), source: { call: async () => reply(200, { goes: true, history: ".env" }) }, described, name, t: (key) => key });
+  assert.deepEqual([inWords.lines, inWords.said.length], [["native.moveCode.goes", "native.moveCode.history"], 2], "what a yes keeps is in one language, line for line");
+  assert.match(inWords.said[1], /contain \.env/u);
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described, name, stuck: (id) => (id === "a" ? { why: "failed", params: {} } : null) }), { goes: {}, lines: ["~/a stays where it is: taking its code to My Cloud didn't work."], said: [] });
   const seen = [], ahead = { tip: "abc", roots: ["r"] };
   const looks = { call: async (_, route, body) => { seen.push(body.there); return reply(200, body.there.tip ? { goes: false, why: "ahead", params: { branch: "main" } } : { goes: true, unchecked: true }); } };
-  assert.deepEqual(await codeForCloud({ bots: [bots[0], bots[2]], source: looks, described, name, there: (id) => (id === "a" ? ahead : null) }), { goes: { c: "~/c" }, lines: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
-    "Older commits in ~/c go along too. There wasn't time to check them for .env files.", "~/a stays where it is: My Cloud has commits on main that it doesn't."] });
+  assert.deepEqual(await codeForCloud({ bots: [bots[0], bots[2]], source: looks, described, name, there: (id) => (id === "a" ? ahead : null) }), { goes: { c: { folder: "~/c", said: [GOES("~/c"), "Older commits in ~/c go along too. There wasn't time to check them for .env files."] } }, lines: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
+    "Older commits in ~/c go along too. There wasn't time to check them for .env files.", "~/a stays where it is: My Cloud has commits on main that it doesn't."],
+    said: ["The code in ~/c goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.", "Older commits in ~/c go along too. There wasn't time to check them for .env files."] });
   assert.deepEqual([seen[0], seen[1].tip, seen[1].roots], [ahead, null, []], "what My Cloud said of itself when that code last could not go there");
-  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."] });
-  assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [] });
+  assert.deepEqual(await codeForCloud({ bots: bots.slice(0, 1), source, described: { capabilities: {} }, name }), { goes: {}, lines: ["~/a stays where it is: My Cloud needs an update first."], said: [] });
+  assert.deepEqual(await codeForCloud({ bots: Array.from({ length: 11 }, (_, n) => ({ id: `x${n}`, folder: "~/x" })), source, described, name }), { goes: {}, lines: [], said: [] });
 });

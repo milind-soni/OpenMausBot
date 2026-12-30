@@ -51,6 +51,7 @@ test("cut short at each step, a later look finishes it; its hold lapses, so the 
     assert.deepEqual(await w.halfway.line(CLOUD, ["a"], MINE), ["a"], cut);
     if (cut === "moved") assert.equal(w.bots.a.lapse, true);
     assert.equal(w.halfway.marks(CLOUD).a.line, undefined);
+    assert.equal(w.halfway.marks(CLOUD).a.refused, undefined, "no answer is no refusal");
     away = false;
     assert.deepEqual(await w.halfway.line(CLOUD, ["a"], MINE), []);
     assert.deepEqual(w.bots.a, { state: "moved", team: MINE }, cut);
@@ -62,8 +63,16 @@ test("a copy that answers someone waits; one that is gone, or is another place's
   const w = there({ busy: null, other }, (_method, id, body) => (id === "busy" && body?.state === "moving" ? reply(409, { busy: "Ada" }) : null));
   for (const id of ["busy", "gone", "other"]) w.halfway.made(CLOUD, id);
   assert.deepEqual(await w.halfway.line(CLOUD, ["busy", "gone", "other"], MINE), ["busy"]);
-  assert.deepEqual(Object.keys(w.halfway.marks(CLOUD)), ["busy"]);
+  assert.deepEqual(w.halfway.marks(CLOUD), { busy: { team: MINE.id } }, "asked again, as one that gave no answer");
   assert.equal(w.bots.other, other);
+});
+
+test("a copy My Cloud won't take for that is marked, and asked again after a restart", async () => {
+  const w = there({ a: null }, (_method, _id, body) => (body?.state === "moving" ? reply(409, { error: "no" }) : null));
+  w.halfway.made(CLOUD, "a");
+  assert.deepEqual(await w.halfway.line(CLOUD, ["a"], MINE), ["a"]);
+  assert.deepEqual(w.halfway.marks(CLOUD), { a: { team: MINE.id, refused: true } }, "it answered, and didn't take it");
+  assert.deepEqual(parseHalfway(w.halfway.marks(CLOUD)), { a: { team: MINE.id } });
 });
 
 test("going there on purpose, the line is a bot again before anything else, also one held half-way; My Cloud not answering stops that", async () => {
@@ -77,6 +86,16 @@ test("going there on purpose, the line is a bot again before anything else, also
   down = false;
   assert.equal(await w.halfway.lift(CLOUD, ["a", "never"], w.session), null);
   assert.equal(w.bots.a, null);
+  assert.deepEqual(w.halfway.marks(CLOUD), {});
+});
+
+test("a line a move of everything already holds as coming back stays held: it is that move's now", async () => {
+  const held = { state: "moving", back: true, team: MINE }, w = there({ a: null });
+  w.halfway.made(CLOUD, "a");
+  await w.halfway.line(CLOUD, ["a"], MINE);
+  w.bots.a = held;
+  assert.equal(await w.halfway.lift(CLOUD, ["a"], w.session), null);
+  assert.equal(w.bots.a, held);
   assert.deepEqual(w.halfway.marks(CLOUD), {});
 });
 

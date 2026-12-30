@@ -166,8 +166,8 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     /** This computer's server's private port, asked as a send asks it: another move's sends share it. */
     handoff: (what) => handoff.request(server(), what),
     /** The one-time move to My Cloud (cloud-send.mjs): a pass that carries everything, `final` the one after this computer
-     * stops, and the check of what arrived. `files: false` leaves the bots' files. */
-    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope, chosen: true } : {}), ...(options?.files === false ? { files: false } : {}) }),
+     * stops, and the check of what arrived. `files: false` leaves the bots' files, `repair` what My Cloud changed since. */
+    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope, chosen: true } : {}), ...(options?.files === false ? { files: false } : {}), ...(options?.repair === true ? { repair: true } : {}) }),
     check: (options) => send.check(options),
     /** What a move of chosen bots made on My Cloud before it arrived there (cloud-send-halfway.mjs). */
     halfway: () => send.halfway(),

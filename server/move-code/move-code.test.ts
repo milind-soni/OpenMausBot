@@ -329,6 +329,16 @@ describe("what stays behind", () => {
     put(src, "config/.env.local", "KEY=1"); commit(src, "by mistake");
     rmSync(join(src, "config", ".env.local")); commit(src, "taken out");
     expect(await secretInHistory(await read("one"))).toBe("config/.env.local");
+    put(src, ".env", "KEY=2"); commit(src, "another"); rmSync(join(src, ".env")); commit(src, "taken out too");
+    expect(await secretInHistory(await read("two")), "every one, so that one added later is seen to be new").toBe(".env, config/.env.local");
+    const names = Array.from({ length: 12 }, (_, n) => `packages/service-${String(n).padStart(2, "0")}/.env`);
+    for (const name of names) put(src, name, "KEY=3");
+    commit(src, "many"); for (const name of names) rmSync(join(src, name)); commit(src, "all out");
+    const many = await secretInHistory(await read("many"));
+    expect(many).toMatch(/^\.env, config\/\.env\.local, packages\/service-00\/\.env, .* \+\d$/u);
+    expect(many!.length).toBeLessThan(170);
+    put(src, `packages/service-99/.env`, "KEY=4"); commit(src, "one more"); rmSync(join(src, "packages/service-99/.env")); commit(src, "out");
+    expect(await secretInHistory(await read("more"))).not.toBe(many);
     expect(await secretInHistory(await read("late"), 0)).toBeUndefined();
   });
 

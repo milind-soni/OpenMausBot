@@ -45,10 +45,12 @@ export interface ArrivedDeps {
   lineLanguage?: LineLanguage;
   /** The person hears what stayed on the computer the bots came from (cloud-connections-stayed.ts). */
   stayed?(language?: string): void;
+  /** This bot is live here now. */
+  landed?(botId: string): void;
 }
 
 const arrivedBody = z.object({ v: z.literal(1), computer: z.string().trim().min(1).max(120), webhooks: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(500),
-  place: z.string().trim().min(1).max(120).optional() });
+  place: z.string().trim().min(1).max(120).optional(), bots: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(1_000).optional() });
 
 /** False when the path is not this route. */
 export async function arrivedRoute(deps: ArrivedDeps, { req, res, path, method, auth, json, readBody }: RouteContext): Promise<boolean> {
@@ -72,6 +74,7 @@ export async function arrivedRoute(deps: ArrivedDeps, { req, res, path, method, 
   writeFileAtomic(join(deps.dataDir, FILE), JSON.stringify({ computer: body.data.computer, at: kept?.at ?? Date.now(), told: [...told] }), { mode: 0o600 });
   for (const line of telling) deps.store.appendMessage(line.threadId, { role: "bot", kind: "text", text: webhookMovedLine(line.name, body.data.place, deps.lineLanguage?.(owner.person)) });
   deps.stayed?.(deps.lineLanguage?.(owner.person));
+  for (const id of body.data.bots ?? []) deps.landed?.(id);
   json(res, 200, { v: 1, told: telling.length });
   return true;
 }

@@ -2926,6 +2926,25 @@ all arrived, and freezes this computer's copy so nothing runs in two places
 Import & export. [docs/verification/cloud-send.md](verification/cloud-send.md) has the
 tests.
 
+A bot that lived on My Cloud before and came back left its line there. The move
+holds that line as coming back, brings it up to date, and makes the bot live
+there again once this computer is frozen (`electron/one-home-lines.mjs`); a move
+that stops before that leaves the line as it was. It holds the line of a stopped
+move the same way. A line an older app's move left is made live at a newer app's
+first start: what changed on My Cloud since that move stays, the rest goes there
+from the frozen copy, and what doesn't arrive after three tries is named on the
+done line. Once this computer's bots are home again, such a bot is shown here,
+looked at once per app version. The bot's project code isn't carried by **Move
+everything**, so a bot that had a checkout of its own on My Cloud works in that
+one again, as it was left.
+The files of a bot that comes back, to this computer or to My Cloud, take the
+place of what it kept there only when that is known to be older: each server
+writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,
+`server/move-files-came.ts`), and a file's date is never asked. The older one is
+set aside in `move-back-kept/`. A file changed in the place the bot was away
+from, or one from before this was written down, keeps its name, and the one that
+arrives lies beside it as "notes (My Cloud).md".
+
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
 (`server/move-changes.ts`, `shared/move-changes.ts`): teammates it handed work to
@@ -2960,7 +2979,13 @@ fails twice to be carried stops the move, and the next confirm says it stays, so
 the bot can go without it. A copy the stopped move had already made on My Cloud
 becomes the line that says the bot lives on this computer
 (`electron/cloud-send-halfway.mjs`), as soon as My Cloud answers; a bot that was
-there before, or that the person copied there, stays as it is. The routes answer only the owner's session, and on a
+there before, or that the person copied there, stays as it is. No other move
+takes the bot to My Cloud before that copy is that line: without an answer the
+move says My Cloud can't be reached and tries again, and when My Cloud won't take
+it for that, the move ends and says there is a copy to remove. A yes on the card a
+bot puts up carries the lines the card showed of the project; when the project
+says something else as the move starts (another folder, a `.env` in older commits),
+nothing is sent and the card asks again with it. The routes answer only the owner's session, and on a
 computer only its own app: no paired phone can read a project there.
 **Move everything** leaves the code where it is.
 

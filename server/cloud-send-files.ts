@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import type { CloudOwner } from "./cloud-owner-lines.ts";
+import { cameTo, recordCame } from "./move-files-came.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { omittedFromWorkspaceBackup } from "./workspace-backup.ts";
@@ -29,11 +30,12 @@ const PLACE = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]
  * links engines read. */
 const CARRIED_OTHERWISE = /^workspaces\/[\w-]{1,128}\/(?:MEMORY\.md$|memory(?:\/|$)|skills(?:\/|$)|moved-projects(?:\/|$))|^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/\.(?:claude|agents|grok)(?:\/|$)/u;
 
-export interface BotFile { path: string; size: number; sha256: string }
+/** `came`: what a move last put at this path here (move-files-came.ts), in a listing the sender plans from. */
+export interface BotFile { path: string; size: number; sha256: string; came?: string }
 
 export interface MoveFilesDeps {
   dataDir: string;
-  /** `movedTo.back`: the bot is coming back here (bot-moves.ts), and what it kept here gives way to what arrives. */
+  /** `movedTo.back`: the bot is coming back here (bot-moves.ts), and a file it kept here that the sender names gives way. */
   bots(): ReadonlyArray<{ id: string; movedTo?: { at: number } }>;
   owner(auth: RequestAuth): CloudOwner | null;
 }
@@ -179,6 +181,12 @@ async function setAside(dataDir: string, path: string, hold: string): Promise<bo
   try { await rename(join(dataDir, path), join(dataDir, aside)); return true; } catch { return false; }
 }
 
+/** The last part of a file, stored: said to the sender, and kept for when the bot goes back (move-files-came.ts). */
+function stored(dataDir: string, botId: string, { path, sha256 }: { path: string; sha256: string }, more: { setAside?: true } = {}) {
+  recordCame(dataDir, botId, path, sha256);
+  return { status: 201, body: { stored: true, ...more } };
+}
+
 /** One part of a file: 200 `{ received }` until the last, then 201 `{ stored }`, or 409 `{ conflict }` when the path holds a
  * file the move may not replace; 409 `{ received }` when the part does not start where My Cloud's copy ends. */
 async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infer<typeof putSchema>): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -213,19 +221,21 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
   const there = await lstat(target).catch(() => null);
   if (there && !there.isFile()) return { status: 409, body: { conflict: true } };
   if (there && await sha256Of(target) === sha256) { await unlink(partial).catch(() => {}); return { status: 201, body: { stored: false } }; }
-  // The bot is coming back: the file it kept here is older than the one that arrives, which takes its place; the kept one
-  // is set aside under the data folder, never deleted.
-  if (there && returning !== null && await setAside(deps.dataDir, path, `${botId}-${returning}`)) {
+  const named = mode === "replace" && Boolean(there && expect) && await sha256Of(target) === expect;
+  // The bot is coming back, and the file it kept here is the one the sender knows is older than what arrives (planFiles):
+  // that takes its place, and the kept one is set aside under the data folder, never deleted. Any other file here may be
+  // the person's own work since, so it is a conflict like any.
+  if (named && returning !== null && await setAside(deps.dataDir, path, `${botId}-${returning}`)) {
     await link(partial, target);
     await unlink(partial).catch(() => {});
-    return { status: 201, body: { stored: true, setAside: true } };
+    return stored(deps.dataDir, botId, query, { setAside: true });
   }
-  if (mode === "replace" && there && expect && await sha256Of(target) === expect) {
+  if (named) {
     const placed = join(staging(deps.dataDir), `${randomUUID()}.placing`);
     await link(partial, placed);
     await rename(placed, target);
     await unlink(partial).catch(() => {});
-    return { status: 201, body: { stored: true } };
+    return stored(deps.dataDir, botId, query);
   }
   if (there) return { status: 409, body: { conflict: true } };
   try { await link(partial, target); }
@@ -234,7 +244,7 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
     throw error;
   }
   await unlink(partial).catch(() => {});
-  return { status: 201, body: { stored: true } };
+  return stored(deps.dataDir, botId, query);
 }
 
 /** False when the path is not this route. */
@@ -251,7 +261,13 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
   }
   if (method === "GET") {
     await tidyPartials(deps.dataDir);
-    json(res, 200, { v: 1, files: await listBotFiles(deps.dataDir, deps.bots().map((bot) => bot.id)), space: space(deps.dataDir) });
+    const files: BotFile[] = [];
+    for (const { id } of deps.bots()) {
+      if (files.length >= MAX_BOT_FILES || !/^[\w-]{1,128}$/u.test(id)) continue;
+      const came = cameTo(deps.dataDir, id);
+      for (const file of await listBotFiles(deps.dataDir, [id])) files.push(came.has(file.path) ? { ...file, came: came.get(file.path)! } : file);
+    }
+    json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir) });
     return true;
   }
   if (method !== "POST") { json(res, 405, { error: "method not allowed" }); return true; }

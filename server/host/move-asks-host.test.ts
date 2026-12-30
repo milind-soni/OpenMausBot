@@ -228,7 +228,7 @@ describe("who may say yes", () => {
     expect(f.refusal(PHONE, "allow")).toContain("on your computer");
     f.answer("allow");
     expect(f.ask().state).toBe("asking");
-    const code = { goes: true, lines: ["The code in ~/book goes along."], folder: "~/book" };
+    const code = { goes: true, lines: ["The code in ~/book goes along."] };
     expect((await f.act({ act: "code", place: "s11111111", code })).body.ask, "of another place").not.toHaveProperty("code");
     await f.act({ act: "code", place: "cloud", code });
     expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Move", "Cancel"], subtitle: "The code in ~/book goes along. It starts once Scout is done answering. Keep your computer awake until the move is done." });
@@ -253,7 +253,7 @@ describe("who may say yes", () => {
     expect((await f.act({ act: "accept", place: mini, by: MINI })).status, "pressed twice").toBe(200);
     f.told.mockClear();
     // Its app couldn't: the card asks again, and this computer's app is asked to name a place a phone here could confirm.
-    expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it." });
+    expect((await f.act({ act: "refused", error: "Mac mini can't take it." })).body.ask).toEqual({ state: "asking", note: "Finish the report", error: "Mac mini can't take it.", was: [expect.any(String)] });
     expect(f.told).toHaveBeenCalledTimes(1);
   });
 
@@ -270,6 +270,34 @@ describe("who may say yes", () => {
     expect(f.ask()).not.toHaveProperty("code");
     expect(f.card()[0]!.card!.options).toEqual(["Cancel"]);
     expect(f.told).toHaveBeenCalledTimes(1);
+  });
+
+  it("asked again, the card is a new request: a yes from a phone that still shows the old one agrees to nothing it didn't say", async () => {
+    const f = fixture();
+    f.raise();
+    await f.act({ act: "suggest", places: PLACES });
+    await f.act({ act: "code", place: "cloud", code: { goes: true, lines: ["The code in ~/book goes along."] } });
+    const shown = f.id();
+    await f.act({ act: "accept", place: CLOUD, by: LAPTOP });
+    await f.act({ act: "go" });
+    await f.act({ act: "refused", error: "Older commits in ~/book contain .env, and those go along." });
+    await f.act({ act: "code", place: "cloud", code: { goes: true, lines: ["The code in ~/book goes along.", "Older commits in ~/book contain .env, and those go along."] } });
+    expect(f.asks.respondRefusal(PHONE, f.threadId, shown, "allow")).toBe("This card is no longer open.");
+    expect(f.asks.answer(f.threadId, shown, "allow")).toBe(false);
+    expect(f.ask()).toMatchObject({ state: "asking", was: [shown] });
+    expect(f.card()).toHaveLength(1);
+    // The bot asks once more in the same turn: that says something else as well.
+    const second = f.id();
+    f.raise({ to: "hetzner-1", note: "Go on" });
+    expect(f.asks.answer(f.threadId, second, "allow")).toBe(false);
+    expect(f.ask()).toMatchObject({ state: "asking", was: [shown, second], to: "hetzner-1" });
+    await f.act({ act: "suggest", places: PLACES });
+    await f.act({ act: "code", place: "s11111111", code: null });
+    expect(f.refusal(PHONE, "allow")).toBeNull();
+    // A no is one, whichever it still shows.
+    expect(f.asks.respondRefusal(PHONE, f.threadId, shown, "deny")).toBeNull();
+    expect(f.asks.answer(f.threadId, shown, "deny")).toBe(true);
+    expect(f.ask().state).toBe("declined");
   });
 
   it("suggests the place the person named, and none when none or several fit", async () => {
@@ -336,6 +364,41 @@ describe("before it moves", () => {
     expect((await f.act({ act: "refused", error: "Update hetzner-1 to move bots here." })).body.ask).toMatchObject({ state: "asking", error: "Update hetzner-1 to move bots here." });
     expect(f.card()[0]!.card).not.toHaveProperty("dismissed");
     expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).body.ask).not.toHaveProperty("error");
+  });
+
+  it("a bot that arrives by another move has no card left that asks; one whose own move this is waits for its word", async () => {
+    const f = await accepted();
+    await f.act({ act: "go" });
+    f.asks.landed(f.bot.id);
+    expect(f.ask().state).toBe("moving");
+    await f.act({ act: "refused", error: "Remove the copy on My Cloud, then try again." });
+    f.asks.landed("another");
+    expect(f.ask()).toMatchObject({ state: "asking", error: expect.any(String) });
+    f.asks.landed(f.bot.id);
+    expect(f.ask().state).toBe("ended");
+    expect(f.ask()).not.toHaveProperty("error");
+    expect(f.card()[0]!.card).toMatchObject({ dismissed: true });
+    expect(f.started).toEqual([]);
+  });
+
+  it("one on its way that nobody speaks of within a minute ends too, a later one does not, and its move's word still counts after that", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const f = await accepted();
+      await f.act({ act: "go" });
+      f.asks.landed(f.bot.id);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(f.ask().state).toBe("moving");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(f.ask().state).toBe("ended");
+      expect((await f.act({ act: "arrived", place: CLOUD })).body.ask).toMatchObject({ state: "moved", wentOn: true });
+      expect(f.ask()).not.toHaveProperty("landed");
+      expect(f.started).toHaveLength(1);
+      const late = await accepted();
+      late.asks.landed("another");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(late.ask().state).toBe("waiting");
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps an accepted card over a restart, and a new line still cancels it", async () => {

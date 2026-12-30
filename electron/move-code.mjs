@@ -4,10 +4,11 @@
 //
 // The code goes only when the step the person confirmed said so (`project` in the move's journal entry, with the name
 // both ends know this carrying by). Once agreed it is never left behind quietly: a move whose code can't go any more
-// stops, and says why. One whose carrying fails by itself is tried TRIES times and then stops too, and one that both ends
-// keep breaking off after they answered is tried QUIET_TRIES times; the step says from then on that the code stays, so the
-// bot can go without it. The parts pass through this app's memory only, so a move this computer carries for two others
-// leaves none here.
+// stops, and says why. So does one whose bot has since come to work on something the step did not say (`agreed`). One
+// whose carrying fails by itself is tried TRIES times and then stops too, and one that both ends keep breaking off
+// after they answered is tried QUIET_TRIES times; the step says from then on that the code stays, so the bot can go
+// without it. The parts pass through this app's memory only, so a move this computer carries for two others leaves none
+// here.
 import { randomUUID } from "node:crypto";
 
 import nativeText from "./native-text.cjs";
@@ -42,6 +43,10 @@ export const takesCode = (described) => Number(described?.capabilities?.botCode)
 /** What the step says of code that goes: that it does, and what its older commits hold that would otherwise stay behind. */
 export const codeLines = (look, names, t = nativeText.englishText.t) => [codeLine(look, names, t),
   ...(look.goes && look.history ? [t("native.moveCode.history", { folder: names.folder, file: look.history })] : look.goes && look.unchecked ? [t("native.moveCode.unchecked", { folder: names.folder })] : [])];
+
+/** The lines of code that goes in one language, whichever the step shows them in: what a yes agreed to, so that what would
+ * be said later is held against it. Nothing for code that stays. */
+export const codeSaid = (look, names) => (look.goes ? codeLines(look, names) : []);
 
 /**
  * What the step says of the code, in one line. `names`: how the page calls the folder and both places; a place is null
@@ -108,23 +113,24 @@ const CLOUD = Object.freeze({ git: "ok", ignoresCase: false, pathRoom: 3_900, fr
 const READ_AT_MOST = 10;
 
 /**
- * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, and the folder of each bot
- * whose code goes, by its id. `described`: My Cloud's own description; null when it did not answer in time. `stuck(id)`:
- * why a bot's code could not be carried there just now. `there(id)`: what My Cloud said of itself when that code last could
- * not go there.
+ * What the step says of the code of the bots about to go to My Cloud: `lines` for the page, `goes`: of each bot whose
+ * code goes, by its id, its folder and what a yes agrees to of it (`codeSaid`), and `said`: the lines of what goes,
+ * which come first, as `codeSaid` keeps them. `described`: My Cloud's own description; null when it did not answer in
+ * time. `stuck(id)`: why a bot's code could not be carried there just now. `there(id)`: what My Cloud said of itself
+ * when that code last could not go there.
  * @param {{ bots: Array<{ id: string, folder: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, there?(id: string): unknown, t?(key: string, params?: Record<string, string | number>): string }} input
  */
 export async function codeForCloud({ bots, source, described, name, stuck = () => null, there = () => null, t = nativeText.englishText.t }) {
-  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], until = lookUntil();
-  if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [] };
+  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], older = [], until = lookUntil();
+  if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [], said: [] };
   for (const { id, folder } of working) {
     const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: there(id) ?? CLOUD, until }).catch(() => ({ goes: false, why: "unread" }));
     const names = { folder, from: null, place: name }, kept = look?.goes ? stuck(id) : null;
-    if (look?.goes && !kept) { goes[id] = folder; history.push(...codeLines(look, names, t).slice(1)); }
+    if (look?.goes && !kept) { goes[id] = { folder, said: codeSaid(look, names) }; history.push(...codeLines(look, names, t).slice(1)); older.push(...goes[id].said.slice(1)); }
     else if (look) stays.push(codeLine(kept ? { goes: false, ...kept } : look, names, t));
   }
-  const folders = Object.values(goes);
-  return { goes, lines: [...(folders.length ? [codeLine({ goes: true }, { folder: folders.join(", "), from: null, place: name }, t)] : []), ...history, ...stays] };
+  const folder = Object.values(goes).map((code) => code.folder).join(", "), line = (words) => (folder ? [codeLine({ goes: true }, { folder, from: null, place: name }, words)] : []);
+  return { goes, lines: [...line(t), ...history, ...stays], said: [...line(), ...older] };
 }
 
 /** What a move's journal keeps of the tries that failed: how many, by themselves (`failures`, and the last one's why) or
@@ -133,11 +139,12 @@ export const stuckCode = (project) => (Number(project?.failures) >= TRIES || Num
 
 /**
  * One bot's code on one move. `source` and `target` answer that end's session, proved for this run. `refuse(look)`: the
- * error a move stops for good with, when code that was agreed to can't go any more. `kept`: the project's entry in the
- * move's journal, which counts the tries that failed.
- * @param {{ botId: string, id: string, source(): Promise<CodeSource>, target(): Promise<CodeTarget>, refuse(look: { why: string, params: Record<string, string> }): Error, kept: { read(): any, write(change: Record<string, unknown>): void }, sleep?(ms: number): Promise<void>, log?(line: string): void }} deps
+ * error a move stops for good with, when code that was agreed to can't go any more; with `now`, the lines that say what would
+ * go instead. `called(folder)`: a working folder there, as the step calls it. `kept`: the project's entry in the move's
+ * journal, which counts the tries that failed, and holds the lines agreed to (`agreed`; none in one from before they were).
+ * @param {{ botId: string, id: string, source(): Promise<CodeSource>, target(): Promise<CodeTarget>, refuse(look: { why: string, params: Record<string, string> } | { now: string[] }): Error, called?(folder: string): string | null, t?(key: string, params?: Record<string, string | number>): string, kept: { read(): any, write(change: Record<string, unknown>): void }, sleep?(ms: number): Promise<void>, log?(line: string): void }} deps
  */
-export function createCodeCarrier({ botId, id, source, target, refuse, kept, sleep = nap, log = () => {} }) {
+export function createCodeCarrier({ botId, id, source, target, refuse, called = (folder) => folder, kept, sleep = nap, log = () => {}, t = nativeText.englishText.t }) {
   const route = `/api/bot-moves/${botId}/code`;
   const refused = (look) => Object.assign(refuse(look), { refused: true });
   const thereOf = (to) => codeThere(botId, to).catch((error) => {
@@ -164,9 +171,20 @@ export function createCodeCarrier({ botId, id, source, target, refuse, kept, sle
       throw error;
     }
   };
+  /** The bot goes on until it is held, and may work elsewhere by now, or in a project that holds more. What would go is
+   * said again, and has to be what the person agreed to; less than that is fine. */
+  const asAgreed = async (from, look) => {
+    const agreed = kept.read()?.agreed;
+    if (!look?.goes || !Array.isArray(agreed)) return;
+    const bots = await from.call("GET", "/api/bots?messages=0", undefined, { timeoutMs: 60_000 });
+    if (!bots.ok || !Array.isArray(bots.body?.bots)) throw failed(bots);
+    const at = bots.body.bots.find((bot) => bot?.id === botId)?.cwd, names = { folder: (typeof at === "string" && called(at)) || "" };
+    const said = codeSaid(look, names), now = codeLines(look, names, t).filter((_line, line) => !agreed.includes(said[line]));
+    if (now.length) throw refused({ now });
+  };
   const looked = counted([source, target], async (from, to) => {
     const there = await thereOf(to), look = await lookAtCode({ botId, source: from, there, sleep });
-    if (look?.goes !== false) return;
+    if (look?.goes !== false) return asAgreed(from, look);
     kept.write({ there });
     throw refused(look);
   });
@@ -178,10 +196,12 @@ export function createCodeCarrier({ botId, id, source, target, refuse, kept, sle
       if (stuck) throw refused(stuck);
       await looked();
     },
-    /** Packs the code of the held bot and brings it to the other side, unpacked and checked there; what is there whole
-     * already is not carried again. */
+    /** Packs the code of the held bot, if it is still what was agreed to, and brings it to the other side, unpacked and
+     * checked there; what is there whole already is not carried again. */
     carry: counted([source, target], async (from, to) => {
-      const made = await answered(from.call, `${route}/pack`, { id, there: await thereOf(to) }, { sleep });
+      const there = await thereOf(to);
+      if (Array.isArray(kept.read()?.agreed)) await asAgreed(from, await lookAtCode({ botId, source: from, there, sleep }));
+      const made = await answered(from.call, `${route}/pack`, { id, there }, { sleep });
       if (!made.ok) throw failed(made);
       // The bot was taken out of its folder since: there is no code to carry.
       if (made.body?.goes === null) throw stays({ why: "none", params: {} });

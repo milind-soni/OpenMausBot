@@ -12,8 +12,8 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
-import { codeLines, codeThere, lookAtCode, lookUntil, takesCode } from "./move-code.mjs";
-import { shownFolder } from "./move-lending.mjs";
+import { codeLines, codeSaid, codeThere, lookAtCode, lookUntil, takesCode } from "./move-code.mjs";
+import { folderName, shownFolder } from "./move-lending.mjs";
 import { openServerSession, serverRequests } from "./own-home-main.mjs";
 import { bothSignals, createPlaceMove, movesOneBot } from "./place-move.mjs";
 import { readyAis } from "./places-together.mjs";
@@ -217,7 +217,13 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     to: other,
     forgotten: (key) => key !== CLOUD && ownPlaces()?.knows(key) === false,
     journal, sendState, now, log, t,
-    before: async (key) => { if (key === CLOUD) await toCloud.settle?.(); },
+    // Nothing of the bot goes to My Cloud while a stopped move's copy there is not this computer's line for sure: seen to
+    // after the bot arrived, it would hide the one that is live.
+    before: async (key, botId) => {
+      const left = key === CLOUD ? await toCloud.settle?.(botId) : null;
+      if (left === "silent") throw Object.assign(new Error(t("native.placeMove.unreachable", { place: t("cloudSetup.myCloud") })), { code: "unreachable", place: t("cloudSetup.myCloud") });
+      return left === "refused" ? "taken" : null;
+    },
     onChange: () => { settle(); told(); publish(); },
     ...engineDeps,
   });
@@ -302,7 +308,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     if (!folder) return null;
     const session = async (place) => (place === self ? { call: async (method, route, body, options) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(options?.timeoutMs ?? ASK_MS), ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })) } : place.session());
     const names = { folder, from: from.name, place: going.name };
-    const said = async (look, place = names.place) => ({ goes: look.goes, lines: codeLines(look, { ...names, place }, words), folder });
+    const said = async (look, place = names.place) => ({ goes: look.goes, lines: codeLines(look, { ...names, place }, words), said: codeSaid(look, { ...names, place }), folder });
     // A computer's own server gives and takes a project only through the app on it.
     if ([from, going].some((end) => (ownPlaces()?.places() ?? []).some((listed) => listed.key === end.place.key && listed.kind === "home-computer"))) return said({ goes: false, why: "homeComputer" });
     try {
@@ -320,11 +326,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     }
   }
   /** What the page is told, which its next yes agrees to. */
-  const noted = (botId, key, code) => { if (code?.goes) agreed.set(botId, { key, folder: code.folder }); else agreed.delete(botId); return code && { goes: code.goes, lines: code.lines }; };
-  const agreedCode = (botId, key) => { const code = agreed.get(botId); agreed.delete(botId); return code?.key === key ? { folder: code.folder } : null; };
-  /** A folder on another place, as a page calls it: by its own name, as the path there says nothing here. */
-  const folderName = (folder) => (typeof folder === "string" ? folder.split(/[\\/]/u).filter(Boolean).at(-1) ?? null : null);
-
+  const noted = (botId, key, code) => { if (code?.goes) agreed.set(botId, { key, folder: code.folder, said: code.said }); else agreed.delete(botId); return code && { goes: code.goes, lines: code.lines, ...(code.goes ? { said: code.said } : {}) }; };
+  const agreedCode = (botId, key) => { const code = agreed.get(botId); agreed.delete(botId); return code?.key === key ? { folder: code.folder, said: code.said } : null; };
   /** What the confirm says of a bot that lives on another place moving to the place with `key` (here, or carried on),
    * read at the place it is in over its owner's session. */
   async function factsFrom(line, key, words) {
@@ -385,7 +388,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   }
   /** The engine writes a move down before its first wait, so one it refuses is said to whoever started it. */
   const launch = (input) => { start(input)?.catch?.((error) => log(`place move: ${error?.message ?? error}`)); return { started: true }; };
-  /** `said`: the folder whose code the person agreed goes along (null: none), from a card that kept it (move-asks-main.mjs);
+  /** `said`: the folder whose code the person agreed goes along, and by which lines (null: none), from a card's yes (move-asks-main.mjs);
    * a menu's yes is the one its own confirm just showed. */
   async function begin(botId, key, said) {
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
@@ -461,8 +464,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     views: () => moves.views(),
     /** Starts what "Move to" starts, for a bot of this computer or of a line here; it throws the sentence that says why not. */
     begin,
-    /** The folder whose code this page last said goes along with the bot to the place with `key`; null when it said none does. */
-    agreed: (botId, key) => { const code = agreed.get(botId); return code?.key === key ? { folder: code.folder } : null; },
     /** What a confirm would say of the bot's code now: null when it works in no folder, nothing at all when nobody could say. */
     code: async (botId, key, words) => (await factsOf(botId, key, words))?.code,
     /** Where the bot lives by this computer's own line for it: "computer", another place's key, or null when this

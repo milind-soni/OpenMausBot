@@ -39,9 +39,9 @@ export type MoveOptions = { folder?: boolean; code?: boolean; commands: boolean;
 const READ_AFTER_MS = 250;
 
 /** The two lines that matter most of what moving this one bot changes, and those of its code, with its working folder lent as
- * a move without this step's choices lends it. `code`: its project goes along. `reading`: it is not known yet whether it
+ * a move without this step's choices lends it. `code`: what they say of its project that goes along, null when it stays. `reading`: it is not known yet whether it
  * does, and Move waits for that. */
-export function useMoveChangeLines(id: string | null): { lines: string[]; code: boolean; reading: boolean } {
+export function useMoveChangeLines(id: string | null): { lines: string[]; code: string[] | null; reading: boolean } {
   const [known, setKnown] = useState<{ id: string; value: Known | null } | null>(null);
   const [code, setCode] = useState<{ id: string; value: Exclude<MoveFacts["code"], "reading"> | null } | null>(null);
   const together = togetherState(usePlacesTogether());
@@ -54,7 +54,7 @@ export function useMoveChangeLines(id: string | null): { lines: string[]; code: 
     return () => { alive = false; };
   }, [id]);
   const said = known && known.id === id ? known.value : null;
-  if (!said) return { lines: [], code: false, reading: Boolean(id && bridge()?.moveChanges) && known?.id !== id };
+  if (!said) return { lines: [], code: null, reading: Boolean(id && bridge()?.moveChanges) && known?.id !== id };
   // Without a folder there is no code to wait for.
   const reading = Boolean(bridge()?.moveCode && said.facts.folders > 0 && code?.id !== id);
   const goes = code?.id === id ? code.value ?? undefined : undefined;
@@ -63,7 +63,7 @@ export function useMoveChangeLines(id: string | null): { lines: string[]; code: 
   // Code never goes without its line: those all show, beside the two others.
   const ofCode = (line: MoveChangeLine) => line.kind === "code" || line.kind === "reading";
   const lines = moveChanges(value.facts, lending, defaultMoveChoice(value.facts, lending)), others = lines.filter((line) => !ofCode(line)).slice(0, 2);
-  return { lines: lines.filter((line) => ofCode(line) || others.includes(line)).map((line) => moveChangeText(line, value.facts)), code: (goes?.goes ?? 0) > 0, reading };
+  return { lines: lines.filter((line) => ofCode(line) || others.includes(line)).map((line) => moveChangeText(line, value.facts)), code: goes?.goes ? goes.said ?? [] : null, reading };
 }
 
 /** What moving `ids` changes, as the confirm or the chooser shows it; `bot` names the one bot moving. `choice` is what the
