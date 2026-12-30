@@ -90,6 +90,17 @@ export function recoveryTarget(
   };
 }
 
+export function requestRecovery(
+  previous: Pick<QuotaRequest, "messageId" | "recoveringRowId" | "failureRowId"> | undefined,
+  messageId: string | undefined,
+  options?: Pick<QuotaRequest, "attemptedRecoveryModels" | "recoveryLimits">,
+) {
+  const { attemptedRecoveryModels, recoveryLimits } = options ?? {};
+  const recoveringRowId = attemptedRecoveryModels?.length && messageId && previous?.messageId === messageId
+    ? previous.recoveringRowId ?? previous.failureRowId : undefined;
+  return { messageId, attemptedRecoveryModels, recoveryLimits, recoveringRowId };
+}
+
 export function recordFailure(owner: QuotaRequest | undefined, replayed: boolean, turnId: string | undefined, row: Message) {
   if (!replayed && owner?.turnId && owner.turnId === turnId && row.requestMessageId === owner.messageId) owner.failureRowId = row.id;
 }

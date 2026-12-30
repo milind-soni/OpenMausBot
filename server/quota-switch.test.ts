@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { quotaResend } from "./host/quota-switch.ts";
+import { quotaResend, requestRecovery } from "./host/quota-switch.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
@@ -20,6 +20,16 @@ const defaultSelection = (): ModelSelection => ({ instanceId: "claude", model: "
 const caps = (extra: Partial<ProviderAdapter["capabilities"]> = {}): ProviderAdapter["capabilities"] =>
   ({ sessionModelSwitch: "unsupported", ...extra });
 const available = async (): Promise<ProviderSnapshot> => ({ state: "available", authenticated: true });
+
+it("only retries of the same request retain the original failure", () => {
+  const previous = { messageId: "ask", failureRowId: "first" };
+  const retry = { attemptedRecoveryModels: [defaultSelection()] };
+  expect(requestRecovery(previous, "ask", retry).recoveringRowId).toBe("first");
+  expect(requestRecovery({ ...previous, recoveringRowId: "original" }, "ask", retry).recoveringRowId).toBe("original");
+  expect(requestRecovery(previous, "other", retry).recoveringRowId).toBeUndefined();
+  expect(requestRecovery(previous, "ask").recoveringRowId).toBeUndefined();
+  expect(requestRecovery({ failureRowId: "first" }, undefined, retry).recoveringRowId).toBeUndefined();
+});
 
 function engine(instanceId: string, driverKind: string, displayName: string, overrides: Partial<QuotaSwitchEngine> = {}): QuotaSwitchEngine {
   return {
