@@ -117,7 +117,8 @@ export function spelling(settings: Map<string, string[]>): string[] {
   const kept = ["core.autocrlf", "core.eol", "core.filemode", "core.symlinks", "core.ignorecase", "core.precomposeunicode"];
   return kept.flatMap((key) => { const value = last(settings, key); return value === undefined ? [] : [`${key}=${value}`]; });
 }
-function personFile(settings: Map<string, string[]>, key: string, name: string): string {
+/** The person's own file of ignored names or attributes. */
+export function personFile(settings: Map<string, string[]>, key: string, name: string): string {
   const set = last(settings, key);
   if (set) return set.replace(/^~(?=\/)/u, homedir());
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", name);
@@ -304,14 +305,31 @@ async function read({ folder, scratch, there, others = [], limits = CODE_LIMITS,
 
 const HISTORY_MS = 5_000;
 
-/** An environment file in the older commits that go along, which leaves with them; null when there is none, and undefined
+/** What a step's one line has room for, of names in older commits. */
+const NAMES_ROOM = 160;
+const shorter = (path: string) => (path.length > 80 ? `${path.slice(0, 30)}\u2026${path.slice(-49)}` : path);
+/** These names in one line, always in the same order: one that joins them later changes the line, though it may only count
+ * those there is no room for. */
+function namesLine(paths: Iterable<string>): string {
+  const [first = "", ...rest] = [...paths].sort();
+  let said = shorter(first), more = rest.length;
+  for (const path of rest) {
+    if (said.length + path.length + 2 > NAMES_ROOM) break;
+    said += `, ${path}`;
+    more--;
+  }
+  return more ? `${said} +${more}` : said;
+}
+
+/** The environment files in the older commits that go along, which leave with them; null when there is none, and undefined
  * when there are too many commits to tell in this time. */
 export async function secretInHistory({ manifest, where }: Project, limitMs = HISTORY_MS): Promise<string | null | undefined> {
   try {
     // Every name it ever added: asking Git for the few that matter takes it several times as long.
     const named = await git({ ...where, until: Math.min(where.until, Date.now() + limitMs) }, ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=AT", "--diff-merges=first-parent", manifest.tip]);
     // As text, whatever it was written in: these names go nowhere.
-    return named.out.toString("utf8").split("\0").find((path) => path && envPath(path)) ?? null;
+    const found = new Set(named.out.toString("utf8").split("\0").filter((path) => path && envPath(path)));
+    return found.size ? namesLine(found) : null;
   } catch { return undefined; }
 }
 

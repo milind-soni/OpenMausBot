@@ -156,6 +156,15 @@ describe("the one-time move's line", () => {
   });
 });
 
+describe("the line once this computer's bots are home", () => {
+  it("names a project a bot has here twice now, and which of the two came from My Cloud", () => {
+    const code = [{ bot: "Dev", left: "~/data/app-2", folder: "~/data/app" }], extra = ["Dev: ~/data/app-2 couldn't simply be brought up to date, so nothing in it was changed. The code is in ~/data/app."];
+    expect(moveLine({ phase: "back", kept: true, code }, "local")).toMatchObject({ kind: "done", extra });
+    expect(moveLine({ phase: "back", code }, "local")).toMatchObject({ kind: "done", extra });
+    expect(moveLine({ phase: "back", kept: true }, "local")).toMatchObject({ extra: [] });
+  });
+});
+
 describe("the line on a computer whose bots came home to another one", () => {
   const since = Date.UTC(2026, 9, 21, 12);
   it("names that computer and the date of this computer's own copy, with automations off, and closes like the others", () => {

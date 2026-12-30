@@ -27,12 +27,12 @@ export function movePlaces(known: PlaceMoveState, from: string): MovePlace[] {
 }
 
 /** The place the card opens on: the one the person named or the best one that stays on; My Cloud's setup when there is no
- * place yet that could take the bot and they didn't name another. */
+ * place yet that could take the bot and they didn't name another, or none besides it. */
 export function firstPlace(said: string | undefined, places: readonly MovePlace[]): MovePlace | null {
   const found = suggestMovePlace(said, places);
   if (found) return found;
   const setup = places.find((place) => place.state === "setup");
-  return setup && (said?.trim() ? matchMovePlace(said, places) === setup : !places.some((place) => place.state === "ready")) ? setup : null;
+  return setup && (places.length === 1 || (said?.trim() ? matchMovePlace(said, places) === setup : !places.some((place) => place.state === "ready"))) ? setup : null;
 }
 
 export const placeName = (place: Pick<MovePlace, "kind" | "name">): string =>

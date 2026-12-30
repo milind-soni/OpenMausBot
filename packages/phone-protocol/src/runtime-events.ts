@@ -260,7 +260,7 @@ export type RuntimeEvent = RuntimeEventBase &
     // `setup`: fixed by installing or configuring something, not by retrying.
     // `terminal`: the complete turn failed, not a transient error.
     // `claudeUpdate`: this Claude Code is too old for the model.
-    // `trialCredit`: the trial's Claude credit refused the call.
+    // `trialCredit`: the Cloud's Claude credit, a trial's or a plan's, refused the call.
     // `stalled`: the engine went silent and the turn was stopped as stuck.
     // `limitResetsAt`: epoch ms when the usage limit refusing this account resets, when the engine says.
     // `limit`: a usage limit refused this turn: the account's on this engine ("engine"), one model's own window

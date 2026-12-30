@@ -3,8 +3,10 @@
 // computer's server (server/bot-moves.ts). Moving a bot from My Cloud into a team runs on the same phases (team-move.mjs):
 // here one move carries a whole choice of bots to the "team" My Cloud, with the send kept to those bots (cloud-send.mjs).
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
+import { shownFolder } from "./move-lending.mjs";
 import nativeText from "./native-text.cjs";
 import { createTeamMove, ownHold, parseTeamMoves, RETRY_MS } from "./team-move.mjs";
 import { QUEUE_POLL_MS, switchOn } from "./one-home.mjs";
@@ -187,11 +189,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     /** The code each bot that goes takes along, where the person agreed to it (move-code.mjs). Asked for as each step
      * begins: `prepare` leaves out the bots with nothing to move. */
     const code = (going = ids()) => Object.entries(record(current().projects) ? current().projects : {}).flatMap(([botId, agreed]) => (going.includes(botId) && typeof agreed?.id === "string"
-      ? [createCodeCarrier({ botId, id: agreed.id, source: async () => ({ call: (method, route, body) => local.call(method, route, body), fetch: localFetch }), target: session, sleep, log,
+      ? [createCodeCarrier({ botId, id: agreed.id, source: async () => ({ call: (method, route, body) => local.call(method, route, body), fetch: localFetch }), target: session, sleep, log, t, called: (folder) => shownFolder(folder, homedir()),
         kept: { read: () => current().projects?.[botId], write: (change) => { const { projects } = current(); note(move.bot.id, { projects: { ...projects, [botId]: { ...projects[botId], ...change } } }); } },
         refuse: (look) => {
           const bot = list(current().bots).find((entry) => entry.id === botId)?.name ?? move.bot.name;
-          const said = t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: agreed.folder, from: null, place: MY_CLOUD.name }, t) });
+          const said = look.now ? t("native.moveCode.changed", { bot, reason: look.now.join(" ") }) : t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: look.folder ?? agreed.folder, from: null, place: MY_CLOUD.name }, t) });
           const { projects } = current();
           note(move.bot.id, { codeError: said, projects: { ...projects, [botId]: { ...projects?.[botId], said } } });
           return Object.assign(new Error(said), { final: true });
@@ -312,7 +314,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             if (!live.ok) throw Object.assign(new Error(live.body?.error ?? "My Cloud did not take the bot back."), { status: live.status });
           }
           const webhooks = held.flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
-          const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks });
+          const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, bots: ids() });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });
           send.settled?.(ids());
           const going = new Set(ids());
@@ -376,7 +378,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       for (const id of going) unmoved.delete(id);
       const id = `bots-${randomUUID()}`;
       void engine.start({ bot: { id, name: fresh[0].name }, team: MY_CLOUD, bots: fresh, account, ...(lines.length ? { returning: lines, linesThere: lines } : {}), ...(keepFolders ? {} : { keepFolders: false }),
-        ...(fresh.some((bot) => typeof code[bot.id] === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id] === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].slice(0, 300) }])) } : {}),
+        ...(fresh.some((bot) => typeof code[bot.id]?.folder === "string") ? { projects: Object.fromEntries(fresh.filter((bot) => typeof code[bot.id]?.folder === "string").map((bot) => [bot.id, { id: randomUUID(), folder: code[bot.id].folder.slice(0, 300), ...(Array.isArray(code[bot.id].said) ? { agreed: code[bot.id].said } : {}) }])) } : {}),
         ...(Object.keys(known).length ? { known } : {}),
         ...(typeof commandsError === "string" && commandsError ? { commandsError: commandsError.slice(0, 300) } : {}) }).finally(tidy).catch((error) => log(`bot move: ${error?.message ?? error}`));
       return id;
@@ -401,7 +403,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       if (!id) return;
       try { await leaveGone(); } catch (error) { log(`bot move: ${error?.message ?? error}`); return; }
       const move = moves().find((entry) => entry.bot.id === id);
-      if (move?.stopped && record(move.projects)) note(id, { projects: Object.fromEntries(Object.entries(move.projects).map(([botId, project]) => [botId, { id: project?.id, folder: project?.folder }])) });
+      if (move?.stopped && record(move.projects)) note(id, { projects: Object.fromEntries(Object.entries(move.projects).map(([botId, project]) => [botId, { id: project?.id, folder: project?.folder, ...(project?.agreed ? { agreed: project.agreed } : {}) }])) });
       await engine.retry(id);
     },
     /** Why this bot's code could not be carried to My Cloud the last time it was to go there, until it goes there. */

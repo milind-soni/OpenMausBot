@@ -1,7 +1,7 @@
 // Dev-only gallery of the card a bot puts up when its person asks it to move, served at /move-ask-preview.html; not in
 // the packaged app. It mounts the real chat over a fixed store with no server behind it, and the desktop app's own
 // answers over fixed places.
-// ?state=cloud|server|home|code|code-reading|code-history|code-server|code-stays|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|past|lent|setup-free|setting-up|overtaken|cancelled|declined|offer-declined&skin=midnight|daylight
+// ?state=cloud|server|home|code|code-reading|code-history|code-server|code-stays|back|pick|setup|error|browser|waiting|moving|failed|moved|moved-home|wrote-first|past|lent|setup-free|setting-up|overtaken|cancelled|declined|offer-declined|stays|stays-setting-up|stays-browser|stays-declined&skin=midnight|daylight
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { MoveAskCard } from "../shared/move-ask";
@@ -26,7 +26,7 @@ const VPS: PlaceMoveTarget = { key: "s1b2c3d4e", kind: "own-server", name: "Stud
 const OLD: PlaceMoveTarget = { key: "s2c3d4e5f", kind: "own-server", name: "Old box", state: "update" };
 const NOTE = "Finish the last two chapters of the report, then send the link.";
 const GOES = { goes: true, lines: ["The code in ~/work/report goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] };
-const OFFERED = "The first three chapters are saved. I work only while this computer is on, and the card shows a way to go on without it.";
+const OFFERED = "I work only while this computer is on, and I stay here. Once your My Cloud is ready, you can copy me there with my chats and memory.";
 const ON_CLOUD = { id: "my-cloud", name: "My Cloud" };
 const FREE = { status: "connected", account: { id: "a1", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" } };
 const CLOUD = { key: "cloud", kind: "my-cloud", name: "My Cloud" } as const;
@@ -59,22 +59,28 @@ const SCENES: Record<string, Scene> = {
   overtaken: { ask: { state: "overtaken", place: CLOUD }, said: "Move to my cloud.", after: "Sure, I'll stay here and add the chart first." },
   cancelled: { ask: { state: "cancelled", place: CLOUD }, said: "Move to my cloud." },
   declined: { ask: { state: "declined", place: CLOUD }, said: "Move to my cloud." },
+  // MausBot itself, which stays: the offer alone, then bought, then on another page.
+  stays: { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
+  "stays-setting-up": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", account: { ...FREE, entitlement: { plan: "pro", tier: "pro", status: "active" }, machine: { status: "provisioning" } }, reply: OFFERED },
+  "stays-browser": { ask: { offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", browser: true, reply: OFFERED },
+  "stays-declined": { ask: { state: "declined", offer: true, stays: true, note: "" }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
   "offer-declined": { ask: { state: "declined", offer: true }, said: "I'm getting on a plane, keep going without my laptop.", places: [], cloud: "setup", reply: OFFERED },
 };
 const scene = SCENES[shown] ?? SCENES.cloud!;
 const ask = { state: "asking", note: NOTE, ...scene.ask } as MoveAskCard;
+const NAME = ask.stays ? "MausBot" : "Rover";
 const settled = ask.state !== "asking";
 
 const message = (id: string, minutes: number, fields: Partial<Message>): Message => ({ id, at: AT + minutes * 60_000, role: "bot", kind: "text", text: "", ...fields }) as Message;
 const messages = [
   message("ask", 0, { role: "user", text: scene.said }),
-  message("card", 1, { kind: "options", card: { title: moveAskTitle("Rover", ask.place), subtitle: "", options: ["Move", "Cancel"], requestId: "ask-1", tool: "move_bot", ...(settled ? { dismissed: true } : {}), moveAsk: ask } }),
+  message("card", 1, { kind: "options", card: { title: moveAskTitle(NAME, ask.place), subtitle: "", options: ["Move", "Cancel"], requestId: "ask-1", tool: "move_bot", ...(settled ? { dismissed: true } : {}), moveAsk: ask } }),
   message("reply", 2, { text: scene.reply ?? "The first three chapters are saved. You can confirm the move on the card." }),
   ...(scene.after ? [message("after", 4, { text: scene.after })] : []),
 ];
 const bot: Bot = {
   title: "", description: "", notifications: true, unread: false, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
-  id: scene.lives?.id.startsWith("place-") ? `${MINI.key}:rover` : scene.far || scene.lives ? "cloud:rover" : "rover", name: "Rover", color: "teal", threadId: THREAD, mainThreadId: THREAD, busy: false,
+  id: scene.lives?.id.startsWith("place-") ? `${MINI.key}:rover` : scene.far || scene.lives ? "cloud:rover" : "rover", name: NAME, color: "teal", threadId: THREAD, mainThreadId: THREAD, busy: false,
   tasks: [{ threadId: THREAD, title: "Yearly report", createdAt: AT }], messages,
 } as Bot;
 const line = { ...bot, id: "rover", threadId: "line", mainThreadId: "line", tasks: [], messages: [], hidden: true, movedTo: { state: "moved", at: AT, team: scene.lives ?? ON_CLOUD } } as Bot;
