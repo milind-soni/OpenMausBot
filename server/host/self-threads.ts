@@ -7,6 +7,9 @@ export const SELF_THREAD_REFUSAL = "Only a person's own request can open separat
 
 /** `handoff`: this turn runs a teammate's hand-off. `requestLine`: the latest line from the user role in this conversation,
  * which a bot's own opening or a teammate's ask marks with `peerAsk`; a person's or a routine's line has none. */
-export function selfThreadRefusal(input: { handoff: boolean; requestLine: { peerAsk?: unknown } | undefined }): string | undefined {
-  return input.handoff || input.requestLine?.peerAsk ? SELF_THREAD_REFUSAL : undefined;
+export function selfThreadRefusal({ handoff, requestLine }: { handoff: boolean; requestLine: { peerAsk?: unknown; steered?: boolean; automated?: boolean } | undefined }): string | undefined {
+  if (handoff && requestLine?.steered && !requestLine.peerAsk && !requestLine.automated) {
+    return "This turn is still handling a teammate's hand-off, so it cannot open a new thread. If the person asked for a new chat, tell them to ask again once this turn ends. Do not retry.";
+  }
+  return handoff || requestLine?.peerAsk ? SELF_THREAD_REFUSAL : undefined;
 }
