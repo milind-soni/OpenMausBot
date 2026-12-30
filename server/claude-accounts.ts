@@ -9,7 +9,7 @@ import type { InstanceConfig, InstanceConfigMap } from "./contracts.ts";
 import { addEndpointSchema } from "./openai-compat-endpoints.ts";
 import { customHeadersPatchSchema } from "./drivers/openai-compat-headers.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS, resolveClaudeConfigDir } from "./drivers/claude.ts";
-import { findCliCandidates } from "./env-path.ts";
+import { findCliCandidates, findCliInNewTerminal } from "./env-path.ts";
 import { resolveCli } from "./procs.ts";
 
 const displayName = z.string().trim().min(1).max(80).refine((value) => !/\p{Cc}/u.test(value), "Name cannot contain control characters");
@@ -108,9 +108,10 @@ export function claudeSignInCommand(cli: string, directory: string, platform: No
 
 export function claudeAccountInfo(instanceId: string, entry: InstanceConfig, cli: string) {
   const directory = configuredAccountDirectory(entry);
+  const bareNameWorks = !directory && (findCliInNewTerminal("claude") ?? "claude") === (findCliCandidates(cli)[0] ?? cli);
   return {
     configDir: directory,
-    signInCommand: claudeSignInCommand(cli, directory),
+    signInCommand: bareNameWorks ? "claude auth login" : claudeSignInCommand(cli, directory),
     signInShell: process.platform === "win32" ? "powershell" as const : "sh" as const,
     isDefault: instanceId === "claude",
   };

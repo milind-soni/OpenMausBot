@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeAccountInfo, claudeSignInCommand, createClaudeAccountSchema, newClaudeAccount } from "./claude-accounts.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS } from "./drivers/claude.ts";
-import { registerPathDir, unregisterPathDir } from "./env-path.ts";
+import { registerPathDir, resetPathCacheForTests, unregisterPathDir } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import { EventBus } from "./harness/bus.ts";
@@ -60,6 +60,31 @@ describe("named Claude accounts", () => {
     } finally {
       unregisterPathDir(bin);
       await removeTempDir(bin);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("shows a command that runs in a new terminal: the bare name where it is found, else the copy the app found", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb O'Neil $HOME `id` é "));
+    const bin = join(home, ".local", "bin");
+    const shownWith = (path: string) => {
+      vi.stubEnv("PATH", path);
+      resetPathCacheForTests();
+      return claudeAccountInfo("claude", { driver: "claudeAgent" }, "claude").signInCommand;
+    };
+    try {
+      vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+      vi.stubEnv("OMB_TEST_SEALED_PATH", "1");
+      vi.stubEnv("HOME", home);
+      expect(shownWith("")).toBe("claude auth login");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "claude"), "#!/bin/sh\necho \"signed in: $*\"\n", { mode: 0o755 });
+      const pasted = execFileSync("/bin/sh", ["-c", shownWith("")], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+      expect(pasted).toBe("signed in: auth login\n");
+      expect(shownWith(bin)).toBe("claude auth login");
+    } finally {
+      vi.unstubAllEnvs();
+      resetPathCacheForTests();
+      await removeTempDir(home);
     }
   });
 

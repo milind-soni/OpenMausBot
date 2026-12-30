@@ -237,6 +237,13 @@ export function findCliCandidates(name: string, path: string = augmentedPath()):
   return out;
 }
 
+/** The copy of `name` a newly opened terminal window runs. Linux opens a non-login shell, which skips the ~/.profile
+ * that Ubuntu adds ~/.local/bin in, so there the login shell's PATH promises too much. */
+export function findCliInNewTerminal(name: string): string | undefined {
+  const path = process.platform === "linux" ? process.env.PATH : loginShellPath ?? process.env.PATH;
+  return findCliCandidates(name, path ?? "")[0];
+}
+
 // Windows: libuv ignores PATHEXT, Node refuses to spawn a .cmd without shell:true since CVE-2024-27980, and there is no #!.
 // shell:true is out (cmd would mangle the JSON drivers pass in argv), so npm .cmd shims resolve to what they wrap, node
 // shebang scripts to `node <script>`, and a PowerShell -File .cmd to powershell.exe plus its sibling .ps1. An unknown

@@ -838,6 +838,10 @@ export function EngineSetup({
         </p>
       )}
 
+      {!signInOnly && instance.driverKind === "claudeAgent" && install?.platform === "win32" && !install.server && (
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">{t("engineSetup.powerShell")}</p>
+      )}
+
       {!signInOnly && install?.needsNode && !install.server && (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">
           {t("engineSetup.needsNode").split("{npm}").flatMap((part, index) =>

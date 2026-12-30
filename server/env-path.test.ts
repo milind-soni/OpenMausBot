@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   augmentedPath,
   findCliCandidates,
+  findCliInNewTerminal,
   harnessHome,
   registerFallbackPathDir,
   registerPathDir,
@@ -103,6 +104,11 @@ describe("augmentedPath", () => {
 
       resetPathCache();
       expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin);
+
+      mkdirSync(rcOnlyBin, { recursive: true });
+      writeFileSync(join(rcOnlyBin, "omb-rc-cli"), "");
+      expect(findCliCandidates("omb-rc-cli")).toEqual([join(rcOnlyBin, "omb-rc-cli")]);
+      expect(findCliInNewTerminal("omb-rc-cli")).toBe(process.platform === "linux" ? undefined : join(rcOnlyBin, "omb-rc-cli"));
     } finally {
       if (previousShell === undefined) delete process.env.SHELL;
       else process.env.SHELL = previousShell;
