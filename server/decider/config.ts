@@ -1,6 +1,7 @@
 // The decision model's settings in config.json (server/decider): schema and type, kept out of server/config.ts.
 import { z } from "zod";
 import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
+import { DECIDER_REASONING_LEVELS, type DeciderReasoning } from "./types.ts";
 
 /** What a saved `decider.openrouterModel` must look like; the model picker
  * offers only ids that match it. */
@@ -23,7 +24,8 @@ export const CUSTOM_MODEL_ID_MAX = 128;
  * server instead of the vendor's (operator settings with no UI);
  * `openrouterModel` is an OpenRouter model id and `openrouterApi` says
  * whether it is a chat model or one of OpenRouter's decisions models
- * (`chat` when absent); `jobs` switches each
+ * (`chat` when absent); `reasoning` is the level a chat model is asked to think at, sent only when one is chosen;
+ * `jobs` switches each
  * decision on or off. Not `decisions`: that section is the authorization
  * log's retention. */
 export const deciderConfigSchema = z.object({
@@ -55,6 +57,7 @@ export const deciderConfigSchema = z.object({
     .regex(OPENROUTER_MODEL_ID, "an OpenRouter model id looks like vendor/model")
     .optional(),
   openrouterApi: z.enum(["chat", "decisions"]).optional(),
+  reasoning: z.enum(DECIDER_REASONING_LEVELS).optional(),
   baseUrl: z
     .string()
     .trim()
@@ -89,6 +92,8 @@ export interface DeciderConfig {
   openrouterModel?: string;
   /** Which OpenRouter API `openrouterModel` is served by: absent is `chat`. */
   openrouterApi?: "chat" | "decisions";
+  /** The level a chat model is asked to think at, on OpenRouter or a custom gateway. Absent or `default`: nothing is sent. */
+  reasoning?: DeciderReasoning;
   openrouterBaseUrl?: string;
   workersAiToken?: string;
   workersAiAccountId?: string;
