@@ -296,22 +296,67 @@ describe("Switch AI in a room", () => {
     ({ id: "room-1", threadId, name: "Plan", memberIds: ["bot-1", "bot-2"], messages, busyBotId: busy ? "bot-1" : null, working: busy }) as unknown as Group;
   const askAgain: Action = { type: "sendGroup", groupId: "room-1", threadId: "room-thread", text: "Plan my week", mentions: ["bot-1", "bot-2"] };
   const scout = { ...bot(false), id: "bot-2", name: "Scout", threadId: "thread-2" };
+  const change = { modelSelection: { instanceId: "claude", model: "opus" }, updateBotDefault: true };
+  const patch = (body: object) => ["/api/bots/bot-1/tasks/thread-1", { method: "PATCH", body: JSON.stringify(body) }];
+  const check = patch({ ...change, checkBeforeStopping: "room-thread" });
+  const showError = vi.fn();
   const pick = async (outcome?: string, askIds = ["bot-1", "bot-2"]) => {
     stopAnswer = outcome ? { ok: true, outcome } : { ok: true };
     show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(true) }));
     act(() => switchRoomAi({ botId: "bot-1", threadId: "room-thread", turnId: "turn-1", requestMessageId: "ask-1", room: { groupId: "room-1", askIds } },
-      bot(false), { instanceId: "claude", model: "opus" }, vi.fn()));
+      bot(false), { instanceId: "claude", model: "opus" }, showError));
     await settle(0);
   };
 
-  it("stops the room's turn, sets the quiet bot's own model once the room is idle, and asks it and whoever waited behind it again", async () => {
+  it("asks the server first, stops the room's turn, sets the quiet bot's own model once the room is idle, and asks it and whoever waited behind it again", async () => {
     await pick();
-    expect(api.mock.calls).toEqual([["/api/groups/room-1/interrupt", { method: "POST", body: JSON.stringify({ threadId: "room-thread", turnId: "turn-1" }) }]]);
+    expect(api.mock.calls).toEqual([check, ["/api/groups/room-1/interrupt", { method: "POST", body: JSON.stringify({ threadId: "room-thread", turnId: "turn-1" }) }]]);
     await settle();
-    expect(saves()).toEqual([]);
+    expect(saves()).toEqual([check]);
     show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
     await settle();
-    expect(saves()).toEqual([["/api/bots/bot-1/tasks/thread-1", { method: "PATCH", body: JSON.stringify({ modelSelection: { instanceId: "claude", model: "opus" }, updateBotDefault: true }) }]]);
+    expect(saves()).toEqual([check, patch(change)]);
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it.each([
+    ["the bot is busy in its own chat", Object.assign(new Error("the bot is working — stop it before changing models"), { status: 409, body: { errorKey: "serverError.model.botBusy" } }), "Maus is working in another thread"],
+    ["any other reason", Object.assign(new Error("On this Cloud only its owner can change it."), { status: 403 }), "On this Cloud only its owner can change it."],
+  ])("stops nothing and says why, once, when the server would refuse: %s", async (_why, refusal, said) => {
+    showError.mockReset();
+    saveAnswers = [() => Promise.reject(refusal)];
+    await pick();
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(api.mock.calls).toEqual([check]);
+    expect(showError.mock.calls).toEqual([[said]]);
+    expect(store).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pick already under way when a second one is refused", async () => {
+    await pick();
+    saveAnswers = [() => Promise.reject(busyRefusal())];
+    act(() => switchRoomAi({ botId: "bot-1", threadId: "room-thread", turnId: "turn-1", requestMessageId: "ask-1", room: { groupId: "room-1", askIds: ["bot-1", "bot-2"] } },
+      bot(false), { instanceId: "claude", model: "haiku" }, showError));
+    await settle(0);
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it("sends the message again on the old AI, after one save, when something takes the bot after the check", async () => {
+    saveAnswers = [() => Promise.resolve({ ok: true }), () => Promise.reject(busyRefusal())];
+    await pick();
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle(AI_SWITCH_SETTLE_MS * 10);
+    expect(saves()).toEqual([check, patch(change)]);
+    expect(store.mock.calls).toEqual([[{ type: "error", message: busyRefusal().message }], [askAgain]]);
+  });
+
+  it("asks again when the person has gone to another chat while the turn stops", async () => {
+    await pick();
+    show(createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
     expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
   });
 
