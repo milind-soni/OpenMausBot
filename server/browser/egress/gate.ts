@@ -122,7 +122,7 @@ function socksAddress(host: string): Buffer {
 
 /** Open a no-auth SOCKS5 tunnel to a numeric, already policy-checked destination. */
 async function connectSocks5(proxy: { host: string; port: number }, target: GateTarget): Promise<Socket> {
-  const socket = connect({ host: proxy.host, port: proxy.port });
+  const socket = connect({ host: proxy.host, port: proxy.port, noDelay: true });
   socket.on("error", () => {});
   socket.setTimeout(10_000, () => socket.destroy(new Error("SOCKS5 proxy handshake timed out.")));
   let pending = Buffer.alloc(0);
@@ -277,6 +277,8 @@ export function openGate(options: GateOptions): Promise<EgressGate> {
   const resolve = options.resolve ?? resolveTarget;
   const sockets = new Set<Socket>();
   const track = (socket: Socket) => {
+    // Linux delayed ACKs can hold the next short TLS record for 40 ms on either leg of the tunnel.
+    socket.setNoDelay(true);
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());

@@ -48,6 +48,25 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(again.tools.map((tool) => tool.name)).toEqual(names);
   }, 120_000);
 
+  run("opens a large page once and can use the initial ref for a button named on load", async () => {
+    fx.route("/icon.svg", { type: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>', delayMs: 200 });
+    const products = Array.from({ length: 1_100 }, (_, index) => `<button>Product number ${index}</button>`).join("");
+    const url = fx.page("/catalog", `<!doctype html><title>Catalog</title>
+      <button onclick="document.title='Other'">Cancel</button>
+      <button id="next" onclick="if (event.isTrusted) document.title='Next page'">Pending</button>
+      <img src="/icon.svg">
+      <script>addEventListener("load", () => document.getElementById("next").textContent = "Continue")</script>
+      ${products}`);
+    const opened = await call("agent_browser_open", { url });
+    expect(opened.isError, textOf(opened)).not.toBe(true);
+    const ref = /button "Continue" \[ref=(e\d+)\]/u.exec(textOf(opened))?.[1];
+    expect(ref).toBeTruthy();
+    const clicked = await call("agent_browser_click", { selector: `@${ref}` });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Next page"');
+    expect(fx.requests.filter(request => request.endsWith("/catalog"))).toHaveLength(1);
+  }, 30_000);
+
   run("can press the observed button and open the next page after a stylesheet blocks the first paint", async () => {
     fx.route("/held.css", { body: "button { color: green }", type: "text/css", delayMs: 45_000 });
     const url = fx.page("/slow-style", `<!doctype html><title>Pending</title><link rel="stylesheet" href="/held.css">

@@ -2,6 +2,7 @@ import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
+import { pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
@@ -32,7 +33,7 @@ export const BROWSER_CALL_DEFAULTS = { requestTimeoutMs: 120_000, laneWaitMs: 30
 const LATE = Symbol("late");
 
 const MAX_REQUEST_BYTES = 1_048_576;
-const MAX_RESPONSE_BYTES = 16_777_216;
+export const MAX_RESPONSE_BYTES = 16_777_216;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const HOST_ENV = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATH", "Path", "TMPDIR", "TMP", "TEMP", "SystemRoot", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"];
 
@@ -299,7 +300,7 @@ type ClientEntry = { key: string; client: BrowserClient };
 export type CloseBrowser = (session: string, spec: BrowserSpawnSpec) => Promise<boolean>;
 /** Sends one command to the session's running agent-browser daemon. Throws TransportError when it does not answer in time. */
 export type RelayCommand = (spec: BrowserSpawnSpec, session: string, command: Record<string, unknown>, timeoutMs: number) =>
-  Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string }>;
+  Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string; warning?: string; code?: string }>;
 
 export class BrowserRuntime {
   private gates = new Map<string, Gate>();
@@ -582,9 +583,20 @@ export class BrowserRuntime {
             if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
           }
         }
-        if (method === "tools/call" && !dispatched && !prepared) { dispatched = true; gate.dispatched++; }
+        if (method === "tools/call" && !dispatched && !prepared) {
+          beforeDispatch?.();
+          if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (gate.uncertain || gate.closing || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+          dispatched = true;
+          gate.dispatched++;
+        }
         const engineTimeoutMs = Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs));
         const relayed = method === "tools/call" && toolName !== undefined ? RELAYED_TOOLS.get(toolName) : undefined;
+        const relay = this.relayCommand;
+        const pageRelay = stepState?.aliveBefore && !remote && ownsBrowserViewport(spec.env) && spec.env.AGENT_BROWSER_NO_WEBMCP === "1"
+          ? relay?.bind(null, spec, session) : undefined;
+        const page = pageRelay && pageCommand(toolName, args);
+        if (page && pageRelay) prepared = await runPageCommand(pageRelay, page, engineTimeoutMs);
         let result = prepared ?? (relayed
           ? await this.relayTool(session, spec, relayed, args, engineTimeoutMs, remote)
           : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs));
@@ -604,7 +616,6 @@ export class BrowserRuntime {
           }
         }
         let incompleteUrl: string | undefined;
-        const relay = this.relayCommand;
         if (call?.tool === "agent_browser_open" && relay && !remote && ownsBrowserViewport(spec.env)) {
           const timeout = timedOutNavigation(args, result);
           const current = () => !call.stopped() && gate.restarts === restarts && followUpMs() > 0 && call.alive();
@@ -626,7 +637,9 @@ export class BrowserRuntime {
           anchors = pointerIndex();
           const observeStarted = performance.now();
           try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            observation = followUpMs() <= 0 ? { isError: true, content: [] }
+              : page && pageRelay ? await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs())
+              : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
           } catch (error) {
             if (error instanceof TransportError) throw error;
             observation = { isError: true, content: [] };

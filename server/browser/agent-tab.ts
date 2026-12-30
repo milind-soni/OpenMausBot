@@ -20,8 +20,9 @@ export async function activeTab(command: AgentCommand, url?: string): Promise<st
 }
 
 export async function connect(command: AgentCommand, url?: string) {
-  const { localDevToolsUrl } = await import("../browser-dialogs.ts");
-  const [tab, endpoint] = await Promise.all([activeTab(command, url), command({ action: "cdp_url" })]);
+  const [tab, endpoint, { localDevToolsUrl }] = await Promise.all([
+    activeTab(command, url), command({ action: "cdp_url" }), import("../browser-dialogs.ts"),
+  ]);
   if (!tab) return null;
   const address = localDevToolsUrl(endpoint.data?.cdpUrl);
   if (!address) return null;

@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 import { browserDaemonFile, inRunningBrowser } from "./browser-engine.ts";
 import { processAlive } from "./browser-processes.ts";
-import { browserRuntimeEnv, type BrowserSpawnSpec } from "./browser-runtime.ts";
+import { browserRuntimeEnv, MAX_RESPONSE_BYTES, type BrowserSpawnSpec } from "./browser-runtime.ts";
 
 export interface RelayTarget { session: string; binaryPath: string; env: NodeJS.ProcessEnv }
 
@@ -18,6 +18,8 @@ export interface RelayAnswer {
   success: boolean;
   data: Record<string, unknown> | null;
   error?: string;
+  code?: string;
+  warning?: string;
   launched: boolean;
 }
 
@@ -72,12 +74,14 @@ export async function relay(port: number, command: Record<string, unknown>, opti
   }
   let parsed: Record<string, unknown> | null = null;
   try { parsed = record(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch {}
-  if (!parsed) return { success: false, data: null, error: `The browser relay answered HTTP ${status}.`, launched: false };
+  if (!parsed || typeof parsed.success !== "boolean") return { success: false, data: null, code: "outcome_unknown", error: `The browser relay answered HTTP ${status}.`, launched: false };
   const data = record(parsed.data);
   const lifecycle = record(data?.lifecycle);
   return {
     success: parsed.success === true && status >= 200 && status < 300,
     data,
+    ...(typeof parsed.warning === "string" ? { warning: parsed.warning } : {}),
+    ...(status >= 500 ? { code: "outcome_unknown" } : typeof parsed.code === "string" ? { code: parsed.code } : {}),
     ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
     launched: lifecycle?.launched === true,
   };
@@ -176,7 +180,7 @@ export async function typeText(ports: RelayPorts, target: RelayTarget, text: str
 
 export async function runCommand(ports: RelayPorts, target: RelayTarget, command: Record<string, unknown>, timeoutMs: number): Promise<RelayAnswer> {
   const port = await openPort(ports, target);
-  try { return await relay(port, command, { timeoutMs, maxBytes: 65_536 }); }
+  try { return await relay(port, command, { timeoutMs, maxBytes: command.action === "snapshot" ? MAX_RESPONSE_BYTES : 65_536 }); }
   catch (error) {
     if (error instanceof RelayTimeout) ports.trip(target.session);
     throw error;

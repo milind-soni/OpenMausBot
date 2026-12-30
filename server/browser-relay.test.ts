@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RelayPorts, RelayTimeout, captureFrame, relay, relayTarget, typeText } from "./browser-relay.ts";
+import { RelayPorts, RelayTimeout, captureFrame, relay, relayTarget, runCommand, typeText } from "./browser-relay.ts";
 import { FakeRelay } from "./testing/fake-relay.ts";
 
 const relays: FakeRelay[] = [];
@@ -31,6 +31,19 @@ describe("the engine's loopback command relay", () => {
     try {
       await expect(relay((redirecting.address() as { port: number }).port, { action: "console" }, { timeoutMs: 1_000 })).rejects.toThrow();
     } finally { await new Promise((resolve) => redirecting.close(resolve)); }
+  });
+
+  it("accepts large snapshot trees without raising the limit for other commands", async () => {
+    const daemon = await fake();
+    const snapshot = '- button "Product" [ref=e1]\\n'.repeat(3_000);
+    const server = createServer((_req, res) => res.end(JSON.stringify({ success: true, data: { snapshot } })));
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const ports = new RelayPorts();
+    ports.port = async () => (server.address() as { port: number }).port;
+    try {
+      await expect(runCommand(ports, daemon.target, { action: "snapshot" }, 1_000)).resolves.toMatchObject({ data: { snapshot } });
+      await expect(runCommand(ports, daemon.target, { action: "console" }, 1_000)).rejects.toThrow(/too large/);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   });
 
   it("caps an answer's size and times out a daemon that does not answer", async () => {
