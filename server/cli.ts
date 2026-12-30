@@ -40,7 +40,7 @@ import { routeCli } from "./cli-usage.ts";
 import { api, readGivenToken, refusedAsService, serviceTrustHelp, setServeOwnerToken } from "./cli-local-server.ts";
 import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
-import { cliCommand, commandFor, type ServerPlace } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
+import { cliCommand, commandFor, type ServerPlace } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, runningElsewhere, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
@@ -336,8 +336,8 @@ export async function runPair(options: CliOptions): Promise<number> {
   const unread = readGivenToken(options.tokenFile);
   if (unread) { console.error(unread); return 2; }
   if (!(await serverUp(options.port))) {
-    console.error(`No MausBot server is running here. Start it: ${commandFor(options)("serve")}. If it runs on another port or in another folder, add its --port or --data-dir.`);
-    return 1;
+    const { running, text } = await runningElsewhere(options); console.error(running ? `${text}, so the code is for that one. For another server, add its --port.` : text);
+    if (running) options = running; else return 1;
   }
   const advertised = await api(options.port, "/api/auth/pairing").catch(() => ({ status: 0, body: {} as any }));
   const origin = options.publicUrl ?? (typeof advertised.body?.publicUrl === "string" ? advertised.body.publicUrl : undefined);
@@ -394,7 +394,7 @@ export async function runSessions(options: CliOptions): Promise<number> {
 export async function runStatus(options: CliOptions, io: CliIo = defaultIo()): Promise<number> {
   const body: any = await fetch(`http://127.0.0.1:${options.port}/.well-known/openmausbot/environment`).then((r) => r.json()).catch(() => null);
   if (body && options.json) io.log(JSON.stringify(body, null, 2));
-  if (!body) io.error(`No MausBot server is running here. Start it: ${commandFor(options)("serve")}`);
+  if (!body) { const { running, text } = await runningElsewhere(options); io.error(running ? `${text}: ${commandFor(running)("account status")}` : text); }
   if (body && !options.json) {
     io.log(`Server "${body.label}"   running · MausBot ${body.version} on ${body.platform}\n  Local        127.0.0.1:${options.port}`);
     const address = await api(options.port, "/api/auth/pairing").then((r) => (typeof r.body?.publicUrl === "string" ? r.body.publicUrl as string : null)).catch(() => null);
@@ -642,9 +642,9 @@ async function planTunnel(options: CliOptions, log: (line: string) => void, reco
 }
 
 export async function runServe(options: CliOptions, log: (line: string) => void = console.log): Promise<number> {
-  const { browserEngineStatus, describeBrowserEngine } = await import("./browser-engine.ts");
-  if (await serverUp(options.port)) {
-    console.error(`something already answers on http://127.0.0.1:${options.port}; use ${commandFor(options)("pair")} against it, or --port for a second server`);
+  const { browserEngineStatus, describeBrowserEngine } = await import("./browser-engine.ts"), running = await atRunningServer({ ...options, portChosen: false });
+  if (await serverUp(running.port)) {
+    console.error(`something already answers on http://127.0.0.1:${running.port}; use ${commandFor(running)("pair")} against it, or give a second server its own --port and --data-dir`);
     return 1;
   }
   let publicUrl = options.publicUrl ?? (options.local ? undefined : envPublicUrl(process.env, log));

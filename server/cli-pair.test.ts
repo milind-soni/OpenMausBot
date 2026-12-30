@@ -1,7 +1,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runPair, type CliOptions } from "./cli.ts";
+import { runPair, runServe, runStatus, type CliOptions } from "./cli.ts";
+import { listenUrlPath } from "./listen-url.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -176,7 +177,19 @@ describe("openmausbot pair", () => {
   it("says how to start a server when none runs", async () => {
     fetchMock.mockImplementation(async () => { throw new Error("offline"); });
     expect(await runPair(options)).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No MausBot server is running here. Start it: openmausbot serve --port 18451 --data-dir "));
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^No MausBot server answers on port 18451 or from the data folder .*add its --port or --data-dir\. To start one: openmausbot serve --port 18451 --data-dir /));
+  });
+
+  it("on a port where nothing answers, finds the server that runs in the data folder", async () => {
+    writeFileSync(listenUrlPath(dataDir), JSON.stringify({ url: `http://127.0.0.1:${options.port}`, pid: process.pid }));
+    const wrong = { ...options, port: 9000, portChosen: true }, error = vi.fn();
+    expect(await runPair(wrong)).toBe(0);
+    expect(printed()).toContain(`${advertisedOrigin}/pair#code=${code}`);
+    expect(console.error).toHaveBeenLastCalledWith("No MausBot server answers on port 9000. The one in this data folder runs on port 18451, so the code is for that one. For another server, add its --port.");
+    expect(await runStatus(wrong, { log: vi.fn(), error, ask: vi.fn() })).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("The one in this data folder runs on port 18451: openmausbot account status --port 18451 --data-dir "));
+    expect(await runServe(wrong)).toBe(1);
+    expect(console.error).toHaveBeenLastCalledWith("something already answers on http://127.0.0.1:18451; use openmausbot pair --port 18451 against it, or give a second server its own --port and --data-dir");
   });
 });
 

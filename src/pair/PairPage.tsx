@@ -66,7 +66,8 @@ export function noCodeHint(environment: EnvironmentDescriptor | null, ownPage = 
 }
 
 /** The command that makes a code on this server, as its own terminal takes it. Docker and Podman run it where the port is
- * known; elsewhere the page's port is the server's own only on a private address, with no proxy in front. */
+ * known; elsewhere the page's port is likely the server's own on a private address. Behind a forward it is not, and
+ * `pair` then finds the server its data folder names (cli-ports.ts runningElsewhere). */
 export function makeCodeCommand(environment: EnvironmentDescriptor | null, where: { protocol: string; hostname: string; port?: string } | null): string {
   const install = environment?.capabilities.install;
   if (install === "docker") return "docker compose exec omb openmausbot pair";
