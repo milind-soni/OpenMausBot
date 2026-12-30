@@ -451,6 +451,7 @@
   "server.mcp.card.remove": "Hapus {name}?",
   "server.mcp.card.internet": "Diakses melalui internet. Setelah aktif, bot Anda dapat menggunakan alatnya.",
   "server.mcp.card.local": "Berjalan di komputer ini.",
+  "server.mcp.card.testing": "{name} masih diuji. Saat pertama kali dijalankan bisa sampai dua menit, lalu bot melanjutkan.",
   "server.mcp.card.elsewhere": "Berjalan di {computer}.",
   "server.mcp.card.newKey": "kunci baru untuk {key}",
   "server.mcp.card.cleared": "Menghapus {items} yang tersimpan.",

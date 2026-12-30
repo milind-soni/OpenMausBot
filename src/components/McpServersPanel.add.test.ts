@@ -693,6 +693,43 @@ describe("A saved server's switch", () => {
     expect(calls("PATCH")).toEqual([]);
   });
 
+  it("Test says the first start may be a download, asks on until the test ends, and leaves every other server usable", async () => {
+    const answers: Array<(result: Record<string, unknown>) => void> = [];
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && path === "/api/mcp/servers/notes/test"
+      ? new Promise((resolve) => { answers.push(resolve); }) : previous(path, init));
+    fixture.servers = [
+      { name: "notes", command: "npx", args: ["-y", "notes-mcp"], envKeys: [], enabled: false },
+      { name: "mail", type: "http", url: "https://mail.example.com/mcp", headerKeys: [], enabled: false },
+    ];
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Refresh MCP servers']")!.click());
+    await settle();
+    const row = (name: string) => [...host.querySelectorAll("[data-mcp-row]")].find((element) => element.textContent?.startsWith(name))!;
+    const controls = (name: string) => [...row(name).querySelectorAll<HTMLButtonElement>("[data-mcp-row-actions] button")];
+    await act(async () => controls("notes").find((element) => element.textContent?.trim() === "Test")!.click());
+    await settle();
+    const waiting = () => host.querySelector("[data-mcp-testing]")?.textContent?.trim();
+    expect(waiting()).toBe("The first start downloads it, which can take up to two minutes.");
+    expect(controls("notes").every((element) => element.disabled)).toBe(true);
+    expect(controls("mail").some((element) => element.disabled)).toBe(false);
+    expect(button("Add server")!.disabled).toBe(false);
+    await act(async () => row("mail").querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await settle();
+    expect(calls("PATCH")).toEqual([{ url: "/api/mcp/servers/mail", body: { enabled: true } }]);
+
+    await act(async () => answers[0]!({ ok: false, reason: "starting", error: "It is still starting." }));
+    await settle();
+    expect(answers).toHaveLength(2);
+    expect(waiting()).toBe("The first start downloads it, which can take up to two minutes.");
+    expect(host.textContent).not.toContain("It is still starting.");
+    await act(async () => answers[1]!({ ok: true, tools: [{ name: "read_notes" }] }));
+    await settle();
+    expect(waiting()).toBeUndefined();
+    expect(host.textContent).toContain("Connected: 1 tool");
+    expect(controls("notes").some((element) => element.disabled)).toBe(false);
+    expect(calls("PATCH", "/api/mcp/servers/notes"), "Test alone switches nothing on").toEqual([]);
+  });
+
   it("keeps a server a passing test just switched on, on, when a click lands right after", async () => {
     const now = vi.spyOn(Date, "now");
     try {

@@ -2,7 +2,6 @@ import { stripVTControlCharacters } from "node:util";
 
 import { APP_EXTENSION_KEY } from "../shared/app.ts";
 import { packageRunnerArgs } from "../shared/package-runner.ts";
-import { redactSecretsInText } from "../shared/redact.ts";
 import { augmentedPath } from "./env-path.ts";
 import {
   PROVIDER_CREDENTIAL_ENV,
@@ -16,6 +15,7 @@ import { MAX_REMOTE_MCP_BYTES, McpHttpError, McpRpcError, REMOTE_MCP_STARTUP_MS,
 import { discoverMcpAuth } from "./mcp-oauth-discovery.ts";
 import { isRemoteMcpServer, type StoredMcpServer, type StoredRemoteMcpServer, type StoredStdioMcpServer } from "./mcp-registry.ts";
 import { startCheckTimeout } from "./mcp-start-time.ts";
+import { isSecretName, redactSecretsInText } from "./redact.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
 
 export interface McpProbeTool {
@@ -148,17 +148,39 @@ function probeRedactionSecrets(server: StoredRemoteMcpServer): Record<string, st
   return asSecrets([...Object.values(server.headers).flatMap(valueSecrets), server.oauth?.clientSecret ?? "", ...urlSecrets(server.url)]);
 }
 
+/** `error`, `Production`, `DEBUG`: a setting that a server's message may well use as a word. */
+const ORDINARY_WORD = /^(?:[A-Za-z]?[a-z]{1,11}|[A-Z]{1,12})$/u;
+const holdsSecret = (name: string) => isSecretName(name) || /pass|pwd|auth|cred/iu.test(name) || !/\w{2}/u.test(name);
+
+/** A configured value and what a server may repeat of it: the text in its quotes, each value in its JSON, the parts of its
+ * address. An ordinary word counts only under a name that may stand for a secret. */
+function configuredSecrets(name: string, value: string): string[] {
+  const unquoted = /^\s*(["'])(.*)\1\s*$/su.exec(value)?.[2];
+  if (unquoted !== undefined) return [value, ...configuredSecrets(name, unquoted)];
+  let json: unknown;
+  try { json = JSON.parse(value); } catch { /* most values are not JSON */ }
+  const held = json && typeof json === "object" ? Object.entries(json).flatMap(([key, each]) =>
+    configuredSecrets(holdsSecret(name) ? name : key, typeof each === "string" ? each : JSON.stringify(each))) : [];
+  const parts = valueSecrets(value).filter((part) => holdsSecret(name) || !ORDINARY_WORD.test(part));
+  if (!value.includes("://") || !URL.canParse(value)) return [...held, ...parts];
+  const { username, password } = new URL(value);
+  return [...held, ...parts, ...urlSecrets(value), ...[username, password, converted(username, decodeURIComponent), converted(password, decodeURIComponent)].filter((part) => part.length >= 4)];
+}
+
+const RUNNER_COMMANDS: ReadonlySet<string> = new Set(["dlx", "exec", "tool", "run"]);
+const VERSION = /^(?:python)?\d[\d.]*$/u;
+
 /** Every configured value a command server was started with, but for option names and the package a package runner was told
  * to run: without its name, "not found" says nothing. */
 function commandSecrets(server: StoredStdioMcpServer): Record<string, string> {
-  const ran = packageRunnerArgs(server)?.find((arg) => !arg.startsWith("-") && !arg.includes("://"));
-  const given = server.args.filter((arg) => arg !== ran)
-    .flatMap((arg) => [arg.startsWith("-") ? "" : arg, /^[^=:]*[=:](.*)$/su.exec(arg)?.[1] ?? "", /^-[^-](.*)$/su.exec(arg)?.[1] ?? ""]);
-  const values = [...Object.values(server.env), ...given].flatMap((value) => {
-    if (!value.includes("://") || !URL.canParse(value)) return valueSecrets(value);
-    const { username, password } = new URL(value);
-    return [...valueSecrets(value), ...urlSecrets(value), ...[username, password, converted(username, decodeURIComponent), converted(password, decodeURIComponent)].filter((part) => part.length >= 4)];
+  const ran = packageRunnerArgs(server)?.find((arg) => !arg.startsWith("-") && !arg.includes("://") && !RUNNER_COMMANDS.has(arg) && !VERSION.test(arg));
+  const given = server.args.flatMap((arg, index): Array<[string, string]> => {
+    if (arg === ran) return [];
+    const [, name = "", assigned = ""] = /^([^=:]*)[=:](.*)$/su.exec(arg) ?? [];
+    const option = server.args[index - 1] ?? "";
+    return [[option.startsWith("--") ? option : "", arg.startsWith("-") ? "" : arg], [name, assigned], ["", /^-[^-](.*)$/su.exec(arg)?.[1] ?? ""]];
   });
+  const values = [...Object.entries(server.env), ...given].flatMap(([name, value]) => configuredSecrets(name, value));
   return asSecrets(values.flatMap((value) => [value, converted(value, encodeURIComponent), JSON.stringify(value).slice(1, -1)]));
 }
 

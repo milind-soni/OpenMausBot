@@ -443,6 +443,7 @@
   "server.mcp.card.remove": "{name} verwijderen?",
   "server.mcp.card.internet": "Bereikbaar via internet. Eenmaal ingeschakeld kunnen je bots de tools ervan gebruiken.",
   "server.mcp.card.local": "Draait op deze computer.",
+  "server.mcp.card.testing": "{name} wordt nog getest. De eerste start kan tot twee minuten duren, daarna gaat de bot verder.",
   "server.mcp.card.elsewhere": "Draait op {computer}.",
   "server.mcp.card.newKey": "nieuwe sleutel voor {key}",
   "server.mcp.card.cleared": "Wist de bewaarde {items}.",

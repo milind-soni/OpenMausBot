@@ -350,6 +350,7 @@
   "server.mcp.card.remove": "นำ {name} ออกไหม",
   "server.mcp.card.internet": "เชื่อมต่อผ่านอินเทอร์เน็ต เมื่อเปิดใช้แล้ว บอทจะใช้เครื่องมือของเซิร์ฟเวอร์นี้ได้",
   "server.mcp.card.local": "ทำงานบนคอมพิวเตอร์เครื่องนี้",
+  "server.mcp.card.testing": "{name} ยังทดสอบอยู่ การเริ่มครั้งแรกอาจใช้เวลาถึงสองนาที จากนั้นบอทจะทำงานต่อ",
   "server.mcp.card.elsewhere": "ทำงานบน {computer}",
   "server.mcp.card.newKey": "คีย์ใหม่สำหรับ {key}",
   "server.mcp.card.cleared": "ล้าง {items} ที่บันทึกไว้",

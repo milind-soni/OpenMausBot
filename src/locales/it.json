@@ -370,6 +370,7 @@
   "server.mcp.card.remove": "Rimuovere {name}?",
   "server.mcp.card.internet": "Raggiunto via internet. Una volta attivo, i tuoi bot possono usarne gli strumenti.",
   "server.mcp.card.local": "Viene eseguito su questo computer.",
+  "server.mcp.card.testing": "{name} è ancora in fase di test. Il primo avvio può richiedere fino a due minuti, poi il bot continua.",
   "server.mcp.card.elsewhere": "Viene eseguito su {computer}.",
   "server.mcp.card.newKey": "nuova chiave per {key}",
   "server.mcp.card.cleared": "Cancella i valori salvati: {items}.",

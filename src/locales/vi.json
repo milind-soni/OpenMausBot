@@ -219,6 +219,7 @@
   "server.mcp.card.remove": "Gỡ {name}?",
   "server.mcp.card.internet": "Kết nối qua internet. Khi bật, các bot của bạn có thể dùng công cụ của nó.",
   "server.mcp.card.local": "Chạy trên máy tính này.",
+  "server.mcp.card.testing": "{name} vẫn đang được kiểm tra. Lần khởi động đầu tiên có thể mất đến hai phút, sau đó bot sẽ tiếp tục.",
   "server.mcp.card.elsewhere": "Chạy trên {computer}.",
   "server.mcp.card.newKey": "khóa mới cho {key}",
   "server.mcp.card.cleared": "Xóa các giá trị đã lưu: {items}.",

@@ -440,6 +440,7 @@
   "server.mcp.card.remove": "إزالة {name}؟",
   "server.mcp.card.internet": "يُوصل إليه عبر الإنترنت. بعد تشغيله، يمكن لبوتاتك استخدام أدواته.",
   "server.mcp.card.local": "يعمل على هذا الكمبيوتر.",
+  "server.mcp.card.testing": "ما زال اختبار {name} جاريًا. قد يستغرق التشغيل الأول حتى دقيقتين، ثم يواصل البوت عمله.",
   "server.mcp.card.elsewhere": "يعمل على {computer}.",
   "server.mcp.card.newKey": "مفتاح جديد لـ {key}",
   "server.mcp.card.cleared": "يمسح {items} المحفوظة.",

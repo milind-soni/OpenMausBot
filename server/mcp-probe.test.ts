@@ -259,6 +259,35 @@ describe("custom MCP probe", () => {
       expect(output!.split("\n").map((line) => line.split(" ")[0])).toEqual(["env", "db", "args", "other"]);
     });
 
+    it("masks a key inside a JSON value or its quotes, as Notion's server takes its headers", async () => {
+      const output = await printed(`
+        const headers = JSON.parse(env.OPENAPI_MCP_HEADERS);
+        console.error("sent", headers.Authorization, "alone", headers.Authorization.split(" ")[1], "nested", JSON.parse(env.CONFIG).db.password);
+        console.error("quoted", env.NOTES_KEY.slice(1, -1), env.OTHER_KEY.slice(1, -1));
+      `, { env: {
+        OPENAPI_MCP_HEADERS: '{"Authorization": "Bearer nk-fake-4821", "Notion-Version": "2022-06-28"}', CONFIG: '{"db": {"password": "hunter"}}',
+        NOTES_KEY: '"q1-fake-77"', OTHER_KEY: "'q2-fake-78'",
+      } });
+      expect(output).toBe("sent [redacted] alone [redacted] nested [redacted]\nquoted [redacted] [redacted]");
+    });
+
+    it("leaves an ordinary word that is also a setting readable, and masks it when its name may stand for a secret", async () => {
+      expect(await printed(`console.error("npm error in production", "user postgres", "mode stdio");`, {
+        env: { LOG_LEVEL: "error", DB_PASS: "postgres" }, args: ["--mode", "stdio", "--stage=production"],
+      })).toBe("npm error in production user [redacted] mode stdio");
+      expect(await printed(`console.error("given hunter and letmein");`, { args: ["--password", "hunter", "letmein"] })).toBe("given [redacted] and [redacted]");
+    });
+
+    it.skipIf(process.platform === "win32").each([
+      ["pnpm", ["dlx", "notes-mcpp"]], ["uv", ["tool", "run", "notes-mcpp"]], ["uvx", ["--python", "3.12", "notes-mcpp"]], ["pipx", ["run", "notes-mcpp"]],
+    ])("keeps the package %s was told to run readable, and nothing after it", async (runner, args) => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-probe-runner-"));
+      try {
+        writeFileSync(join(dir, runner), `#!${process.execPath}\nconsole.error(process.argv.at(-2) + " not found, given " + process.argv.at(-1));\nprocess.exit(1);`, { mode: 0o755 });
+        expect(await probeMcpServer({ command: join(dir, runner), args: [...args, "given-secret"], env: {}, enabled: false })).toMatchObject({ ok: false, output: "notes-mcpp not found, given [redacted]" });
+      } finally { await removeTempDir(dir); }
+    });
+
     it("is plain text: no control codes, no stack frames, and only the last lines", async () => {
       expect(await printed(`
         process.stderr.write("\\u001b[1mError:\\u001b[0m Missing NOTES_KEY\\u0007\\r\\n    at main (server.js:1:1)\\n\\n\\u202eodd\\n");
