@@ -2,6 +2,7 @@
 import type { ResolvedSender } from "../../shared/wire.ts";
 import type { CaptureTurn, RoomLine } from "../memory-capture.ts";
 import type { Message } from "../store.ts";
+import { ownersWords } from "../message-origin.ts";
 import { extractTurnImages } from "../turn-images.ts";
 
 const ROOM_CAPTURE_LINES = 12;
@@ -14,7 +15,7 @@ export function roomCaptureTurn(path: readonly Message[], botId: string, turnId:
   for (const message of path.slice(lastSpoke + 1, replyAt)) {
     if (message.skipMemoryCapture || message.kind !== "text" || !message.text?.trim()) continue;
     if (message.role === "user") {
-      if (message.peerAsk || message.aside) continue;
+      if (message.peerAsk || message.aside || message.relayed || message.automated || message.via === "api" || !ownersWords(message, ownerSent)) continue;
       const text = extractTurnImages(message.text).text;
       people.add(message.sender?.id);
       lines.push(ownerSent(message.sender) ? { by: "person", name: "Person", text } : { by: "other", name: message.sender?.name ?? "Someone", text });
