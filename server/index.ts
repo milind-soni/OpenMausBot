@@ -12193,6 +12193,10 @@ ROUTES.push(
     patchMessage: (threadId, messageId, patch) => { store.patchMessage(threadId, messageId, patch); },
     maybeResumeConnectors,
     releaseCardNode,
+    session: (id) => sessions.record(id),
+    visibleFor: (auth) => visibleTo(viewerFor(auth)),
+    // A hosted workspace asks its own service about each request, which a watch has none of.
+    mayCarryOn: () => !HOSTED_WORKSPACE && !workspaceMaintenance.active && !moveFreeze.frozen() && !restartHold.held() && !cloudPowerNow()?.sleeping(),
   }),
   createBotCloudComputerRoutes({
     store,
