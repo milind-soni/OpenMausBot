@@ -171,6 +171,13 @@ describe("phone push switch", () => {
     access = null;
     offer();
     expect(lines).toEqual([lines[0], lines[0]]);
+
+    access = ACCESS;
+    expect(await push.register(PHONE, { platform: "apns", token: APNS })).toMatchObject({ push: "on", relay: "registered" });
+    access = null;
+    offer();
+    offer();
+    expect(lines).toHaveLength(3);
   });
 
   it("with no account to push as, keeps a phone's registration and queues nothing, then pushes once there is one", async () => {

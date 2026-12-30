@@ -312,6 +312,7 @@ export class PhonePush {
     // A Cloud home cannot see its Admin's switch; while the Admin refuses, saying `on` would tell the phone untruly that
     // alerts arrive with the app closed.
     if (!("credential" in access) && this.now() < this.refusedUntil) return "off";
+    this.warnedNoAccount = false;
     return "on";
   }
 
@@ -495,7 +496,6 @@ export class PhonePush {
       if (!this.devices.length) return;
       const status = this.status();
       if (status === "off" || (status === "no-account" && this.warnedNoAccount)) return;
-      if (status === "on") this.warnedNoAccount = false;
       const notification = pushableOf(frame.notification);
       if (!notification || !isPushKind(notification.kind)) return;
       const room = this.options.room(notification);
