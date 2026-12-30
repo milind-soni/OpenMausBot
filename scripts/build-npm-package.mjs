@@ -38,6 +38,7 @@ cpSync(join(root, "LICENSE"), join(out, "LICENSE"));
 
 // The bin lives next to the bundle so serverEntry() finds index.js by path.
 copyFileSync(join(root, "scripts", "npm-cli.mjs"), join(out, "cli.js"));
+copyFileSync(join(root, "server", "old-node.mjs"), join(out, "dist-server", "old-node.mjs"));
 
 writeFileSync(
   join(out, "package.json"),

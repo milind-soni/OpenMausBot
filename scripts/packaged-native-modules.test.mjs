@@ -36,7 +36,8 @@ describe("packaged native modules", () => {
       writeFileSync(join(checkout, file), "");
     }
     mkdirSync(join(checkout, "scripts"));
-    for (const script of ["build-npm-package.mjs", "npm-cli.mjs"]) copyFileSync(join(root, "scripts", script), join(checkout, "scripts", script));
+    mkdirSync(join(checkout, "server"));
+    for (const file of ["scripts/build-npm-package.mjs", "scripts/npm-cli.mjs", "server/old-node.mjs"]) copyFileSync(join(root, file), join(checkout, file));
     execFileSync(process.execPath, [join(checkout, "scripts", "build-npm-package.mjs")], { stdio: "pipe" });
     const manifest = JSON.parse(readFileSync(join(checkout, "release", "npm", "package.json"), "utf8"));
     expect(manifest.dependencies).toEqual(pins);

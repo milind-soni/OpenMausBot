@@ -1,15 +1,11 @@
 #!/usr/bin/env node
-// The npm package's command. An old Node.js lacks modules the server imports, and it resolves every static import
-// before it runs a line of this file, so the program itself is only ever imported dynamically.
-import { readFileSync } from "node:fs";
+// The npm package's command. Node.js resolves every static import before it runs a line of this file, so the program,
+// which an old Node.js cannot load, is imported dynamically.
+import { loadFailure } from "./dist-server/old-node.mjs";
 
-const { engines } = JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8"));
-const needed = engines.node.replace(">=", "");
-const found = process.versions.node;
-
-if (found.localeCompare(needed, "en", { numeric: true }) < 0) {
-  console.error(`MausBot needs Node.js ${needed} or newer, but this computer has Node.js ${found}. Install the new version from https://nodejs.org, then run the same command again.`);
+import("./dist-server/openmausbot.js").catch((error) => {
+  const failure = loadFailure(error);
+  if (failure === error) throw error;
+  console.error(failure.message);
   process.exitCode = 1;
-} else {
-  import("./dist-server/openmausbot.js");
-}
+});

@@ -9,6 +9,7 @@ import {
 } from "./service-unit.ts";
 import { defaultSentinelOut, outRefusal } from "./sentinel/paths.ts";
 import { cliCommand } from "./cli-invocation.ts";
+import { requireDeclaredNode } from "./old-node.mjs";
 
 export interface ServiceInstallInput {
   action: "install" | "uninstall";
@@ -73,6 +74,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
     for (const line of plan.deactivate) io.log(`  ${line}`);
     return 0;
   }
+  requireDeclaredNode();
   let script = input.script;
   if (unstableInstallWarning(script)) {
     const pinned = pinnedCopy(input, io);
