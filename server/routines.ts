@@ -1179,9 +1179,9 @@ export class RoutineManager {
     if (eventRun?.eventStarted) return; const spent = argsRun ? spentScriptArgs(argsRun, routine) : null; if (spent && argsRun) return this.failRun(argsRun, spent);
     const snapshot = cloneRoutine(routine), revision = routine.updatedAt, ran = scriptRanFor(routine);
     if (eventRun) startEvent(eventRun, routine, () => this.save()); if (argsRun) startScriptArgs(argsRun, () => this.save());
-    this.checking.add(key);
-    let result: RoutineCheckResult;
+    this.checking.add(key); let result: RoutineCheckResult;
     try {
+      if (snapshot.scriptRun?.result === "pending" && routine.scriptRun?.result === "unknown" && eventRun?.event?.type !== "workflow.timeout") this.emitRoutine(routine);
       result = await hook.check(snapshot, { manual: manual !== undefined, ...(eventRun?.event ? { event: eventRun.event } : {}), ...(hold ? { hold } : {}), ...(argsRun ? { argsOverride: { value: argsRun.scriptArgs! } } : {}) });
     } catch (error) {
       console.error(`routines: the checks of ${routineId} failed`, error);
