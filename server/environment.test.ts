@@ -206,6 +206,9 @@ describe("environment identity", () => {
     expect(stranger.version).toBe("0.1.200");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: true })).toMatchObject({ label: hostname(), platform: process.platform, version: "0.1.200" });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false })).toMatchObject({ label: hostname(), platform: process.platform });
+    process.env.OMB_TERMINAL_START = "1";
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false })).toEqual({ ...stranger, capabilities: { ...stranger.capabilities, terminalStart: true } });
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, signedIn: false }).capabilities).not.toHaveProperty("terminalStart");
     process.env.OMB_SERVER_NAME = "Public Box";
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false }).label).toBe("Public Box");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false, label: "Acme" }).label).toBe("Acme");

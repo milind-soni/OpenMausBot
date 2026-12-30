@@ -314,7 +314,24 @@ describe("CLI startup lifecycle", () => {
     expect(pairings).toEqual(guided ? [{}] : []);
     expect(output.includes(`http://127.0.0.1:${options.port}/pair#code=${code}`)).toBe(guided);
     expect(output.includes("MausBot is running")).toBe(guided);
-    expect(output.includes("serve --lan                      this network only, not encrypted")).toBe(!guided);
+    expect(/openmausbot serve --lan --port \d+ --data-dir \S+ +this network only, not encrypted/.test(output)).toBe(!guided);
+  });
+
+  it.each<[string, Partial<CliOptions>, boolean, string | undefined]>([
+    ["openmausbot", { guided: true, pair: true }, true, "1"],
+    ["openmausbot --no-pair", { guided: true, pair: false }, true, undefined],
+    ["serve with a way in", { guided: false, pair: true, publicUrl: "https://maus.example.test" }, true, "1"],
+    ["the same with --no-pair, as after a restart", { guided: false, pair: false, publicUrl: "https://maus.example.test" }, true, undefined],
+    ["the same as a service", { guided: false, pair: true, publicUrl: "https://maus.example.test" }, false, undefined],
+    ["the same for a phone's code only", { guided: false, pair: true, publicUrl: "https://maus.example.test", phone: "ios" }, true, undefined],
+    ["serve with no way in", { guided: false, pair: true }, true, undefined],
+  ])("tells the server whether its terminal shows a sign-in code: %s", async (_case, given, tty, told) => {
+    vi.stubEnv("OMB_TERMINAL_START", "1");
+    Object.defineProperty(process.stdout, "isTTY", { value: tty, configurable: true });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({}, { status: 503 })));
+    mocks.spawn.mockImplementation(() => { const child = childProcess(); queueMicrotask(() => child.emit("exit", 0, null)); return child; });
+    await runServe({ ...options, ...given }, vi.fn());
+    expect(mocks.spawn.mock.calls[0]![2].env.OMB_TERMINAL_START).toBe(told);
   });
 
   it.each(process.platform === "win32" ? [true] : [true, false])("ends a guided start with its window; serve reads its settings again (guided: %s)", async (guided) => {

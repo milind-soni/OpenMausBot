@@ -92,7 +92,7 @@ describe("openmausbot pair", () => {
     expect(printed()).toMatch(new RegExp(`Pairing code {3}${code} {3}works once, until .+ · everything`));
     expect(printed()).toContain(`Link           ${advertisedOrigin}/pair#code=${code}`);
     expect(printed()).toMatch(/[▀▄█]/);
-    expect(printed()).toContain("For a phone (chat and approvals only)   openmausbot pair --phone");
+    expect(printed()).toContain("For a phone (chat and approvals only)   openmausbot pair --phone --port 18451");
     expect(printed()).not.toContain("doesn't reach");
   });
 
@@ -119,6 +119,7 @@ describe("openmausbot pair", () => {
     const carried = fetchMock.mock.calls.filter(([, init]) => new Headers(init?.headers).get("authorization") !== null).map(([url]) => new URL(String(url)));
     expect(new Set(carried.map((url) => url.href))).toEqual(new Set([`http://127.0.0.1:${options.port}/api/auth/pairing`]));
     expect(printed()).not.toContain("omb_sess_fixture");
+    expect(printed(), "without the token the server refuses it").toMatch(/openmausbot pair --phone --token-file \S+admin-token --port 18451/);
   });
 
   it("--phone mints a chat-only code", async () => {
@@ -175,7 +176,7 @@ describe("openmausbot pair", () => {
   it("says how to start a server when none runs", async () => {
     fetchMock.mockImplementation(async () => { throw new Error("offline"); });
     expect(await runPair(options)).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No MausBot server is running here. Start it: openmausbot serve"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No MausBot server is running here. Start it: openmausbot serve --port 18451 --data-dir "));
   });
 });
 

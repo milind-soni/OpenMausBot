@@ -163,7 +163,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged || input.ownHome === true ? { botCode: 1 as const } : {}),
       ...(input.cloudHome === true && input.cloudTeam === true ? { cloudTeam: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
-      ...(input.desktopManaged ? {} : { install: serverInstall() }),
+      ...(input.desktopManaged ? {} : { install: serverInstall(), ...(process.env.OMB_TERMINAL_START === "1" ? { terminalStart: true as const } : {}) }),
       emailSignIn: input.emailSignIn === true,
       // The phone app signs in by emailed code too (POST /api/auth/email/app-verify with platform ios or android).
       ...(input.emailSignIn === true ? { phoneEmail: 1 as const } : {}),

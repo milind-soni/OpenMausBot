@@ -65,6 +65,16 @@ export function noCodeHint(environment: EnvironmentDescriptor | null, ownPage = 
   return ownPage ? "reopen" : "app";
 }
 
+/** The command that makes a code on this server, as its own terminal takes it. Docker and Podman run it where the port is
+ * known; elsewhere the page's port is the server's own only on a private address, with no proxy in front. */
+export function makeCodeCommand(environment: EnvironmentDescriptor | null, where: { protocol: string; hostname: string; port?: string } | null): string {
+  const install = environment?.capabilities.install;
+  if (install === "docker") return "docker compose exec omb openmausbot pair";
+  if (install === "podman-service") return "podman exec -it openmausbot openmausbot pair";
+  const port = where?.protocol === "http:" && isPrivateHost(where.hostname) && where.port && where.port !== "8799" ? ` --port ${where.port}` : "";
+  return `${install === "source" ? "pnpm omb" : "npx openmausbot"} pair${port}`;
+}
+
 /** The link opens the phone app, so only a phone or tablet is offered it. A tablet asking for desktop sites says
  * Macintosh (iPad) or Linux (Android) and is told apart by its touch screen. */
 export function phoneBrowser(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent, touchPoints = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0): boolean {
@@ -241,7 +251,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment?.platform && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome, codeInTerminal: hint === "command" && where !== null && isLoopbackHost(where.hostname) })}
+          {pairIntro({ mode, sent, email, cloudHome, codeInTerminal: environment?.capabilities.terminalStart === true && where !== null && isLoopbackHost(where.hostname) })}
         </p>
         {reasonWorthShowing(reason, reasonKey) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason, reasonKey)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -347,7 +357,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
             ) : null}
             {hint === "command" ? (
               <p className="mt-3 text-[13px] text-ink-secondary">
-                {t("pair.noCode")} <code className="select-all rounded bg-inset px-1.5 py-0.5 text-[12px] text-ink">npx openmausbot pair</code>
+                {t("pair.noCode")} <code className="select-all rounded bg-inset px-1.5 py-0.5 text-[12px] text-ink">{makeCodeCommand(environment, where)}</code>
               </p>
             ) : hint ? (
               <p className="mt-3 text-[13px] text-ink-secondary">{t(hint === "app" ? "pair.noCode.app" : "pair.noCode.reopen", { app: productName() })}</p>

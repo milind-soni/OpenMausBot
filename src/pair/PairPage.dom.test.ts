@@ -52,16 +52,26 @@ it("tells a signed-out visitor of an unnamed server no host name, version or OS"
   expect(host.textContent).not.toMatch(/Version /);
 });
 
+const IN_TERMINAL = "Enter the code shown in the terminal where MausBot is running.", FROM_SERVER = "Enter the pairing code from the server.";
 it.each([
-  ["the terminal, on a server the CLI runs", "operator", "Enter the code shown in the terminal where MausBot is running.", "npx openmausbot pair"],
-  ["the app's Settings, on one the desktop app runs", "desktop-managed", "Enter the pairing code from the server.", "make one in Settings → Devices"],
-])("tells a new browser on the server's own computer that its code is in %s", async (_case, selfUpdate, intro, noCode) => {
-  vi.stubGlobal("location", { protocol: "http:", hostname: "127.0.0.1", origin: "http://127.0.0.1:8799", search: "" });
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "", capabilities: { selfUpdate } })));
+  ["openmausbot, or serve with a way in, in a terminal", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://127.0.0.1:8799", IN_TERMINAL, "On the server, run npx openmausbot pair"],
+  ["the same on another port", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://127.0.0.1:9100", IN_TERMINAL, "run npx openmausbot pair --port 9100"],
+  ["the same, opened from another computer", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://192.168.1.20:9100", FROM_SERVER, "run npx openmausbot pair --port 9100"],
+  ["the same, through a proxy whose port is not the server's", { selfUpdate: "operator", install: "npx", terminalStart: true }, "https://maus.example.com:8443", FROM_SERVER, "On the server, run npx openmausbot pair"],
+  ["serve with no way in, serve --no-pair or a service", { selfUpdate: "operator", install: "npx" }, "http://127.0.0.1:9100", FROM_SERVER, "run npx openmausbot pair --port 9100"],
+  ["a checkout", { selfUpdate: "operator", install: "source" }, "http://127.0.0.1:8799", FROM_SERVER, "run pnpm omb pair"],
+  ["Docker Compose", { selfUpdate: "operator", install: "docker" }, "http://localhost:8080", FROM_SERVER, "run docker compose exec omb openmausbot pair"],
+  ["the Podman service", { selfUpdate: "operator", install: "podman-service" }, "http://127.0.0.1:9100", FROM_SERVER, "run podman exec -it openmausbot openmausbot pair"],
+  ["the desktop app", { selfUpdate: "desktop-managed" }, "http://127.0.0.1:8799", FROM_SERVER, "make one in Settings → Devices."],
+])("tells a new browser where its code is, and what makes one: %s", async (_case, capabilities, address, intro, noCode) => {
+  const { protocol, hostname, port, origin } = new URL(address);
+  vi.stubGlobal("location", { protocol, hostname, port, origin, search: "" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "", capabilities })));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null, reason: "unauthorized: this browser is not signed in", reasonKey: "serverError.auth.browserNotSignedIn" })));
+  const hint = () => [...host.querySelectorAll("form p")].at(-1)?.textContent;
   await vi.waitFor(() => {
     expect(host.textContent).toContain(intro);
-    expect(host.textContent).toContain(noCode);
+    expect(hint()?.endsWith(noCode), hint()).toBe(true);
   });
   expect(host.textContent).not.toContain("unauthorized");
 });
