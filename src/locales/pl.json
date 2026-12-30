@@ -7869,7 +7869,6 @@
   "phone.pair.needsSignInLine": "Wymaga darmowego logowania w {app}.",
   "phone.pair.relaySignedOut": "Brak połączenia: przekaźnik telefonu na tym komputerze wymaga osobnego darmowego logowania w {app}, niezależnie od sekcji Twoje konto. Ten sam e-mail zadziała.",
   "settings.browser.rowTitle": "Wbudowana przeglądarka",
-  "settings.browser.installsFirst": "Instaluje się, gdy bot pierwszy raz otworzy stronę.",
   "settings.browser.localSitesPlain": "Pozwala botom otwierać strony na tym komputerze i w sieci domowej.",
   "settings.profiles.noneYet": "Brak udostępnionych profili.",
   "settings.profiles.addTitle": "Dodaj profil przeglądarki",

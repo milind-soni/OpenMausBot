@@ -13121,7 +13121,6 @@
   "phone.pair.needsSignInLine": "Vereist gratis inloggen bij {app}.",
   "phone.pair.relaySignedOut": "Niet verbonden: de telefoonrelay van deze computer moet apart gratis inloggen bij {app}, los van Je account. Hetzelfde e-mailadres werkt.",
   "settings.browser.rowTitle": "Ingebouwde browser",
-  "settings.browser.installsFirst": "Wordt geïnstalleerd zodra een bot voor het eerst een website opent.",
   "settings.browser.noChrome": "Klaar. Bots gebruiken een eenvoudige browser omdat Google Chrome niet is geïnstalleerd.",
   "settings.browser.noChromeFix": "Veel sites blokkeren deze browser. Installeer Google Chrome en start {app} opnieuw.",
   "settings.browser.noChromeMyChrome": "Als een site bots nog steeds blokkeert, geef de bot dan een Mijn Chrome-profiel bij Browserprofielen.",

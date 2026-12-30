@@ -10499,7 +10499,6 @@
   "phone.pair.needsSignInLine": "Ücretsiz bir {app} girişi gerekir.",
   "phone.pair.relaySignedOut": "Bağlı değil: bu bilgisayarın telefon aktarıcısı, Hesabınız'dan ayrı olarak kendi ücretsiz {app} girişine ihtiyaç duyar. Aynı e-posta olur.",
   "settings.browser.rowTitle": "Yerleşik tarayıcı",
-  "settings.browser.installsFirst": "Bir bot ilk kez web sitesi açtığında kurulur.",
   "settings.browser.noChrome": "Hazır. Botlar, Google Chrome yüklü olmadığından temel bir tarayıcı kullanır.",
   "settings.browser.noChromeFix": "Birçok site bunu engelliyor. Google Chrome'u yükleyin ve {app}'yi yeniden başlatın.",
   "settings.browser.noChromeMyChrome": "Bir site hâlâ botları engelliyorsa, bota Tarayıcı profillerinde bir My Chrome profili verin.",

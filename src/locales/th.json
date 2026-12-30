@@ -12457,7 +12457,6 @@
   "phone.pair.needsSignInLine": "ต้องลงชื่อเข้าใช้ {app} ฟรี",
   "phone.pair.relaySignedOut": "ยังไม่ได้เชื่อมต่อ: รีเลย์โทรศัพท์ของคอมพิวเตอร์นี้ต้องลงชื่อเข้าใช้ {app} ฟรีแยกต่างหาก ไม่เกี่ยวกับบัญชีของคุณ ใช้อีเมลเดียวกันได้",
   "settings.browser.rowTitle": "เบราว์เซอร์ในตัว",
-  "settings.browser.installsFirst": "ติดตั้งครั้งแรกเมื่อบอทเปิดเว็บไซต์",
   "settings.browser.noChrome": "พร้อมแล้ว บอทใช้เบราว์เซอร์พื้นฐานเพราะยังไม่ได้ติดตั้ง Google Chrome",
   "settings.browser.noChromeFix": "หลายเว็บไซต์บล็อกเบราว์เซอร์นี้ ติดตั้ง Google Chrome แล้วรีสตาร์ต {app}",
   "settings.browser.noChromeMyChrome": "หากเว็บไซต์ยังบล็อกบอท ให้กำหนดโปรไฟล์ My Chrome ให้บอทในการตั้งค่าโปรไฟล์เบราว์เซอร์",

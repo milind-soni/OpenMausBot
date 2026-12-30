@@ -4957,7 +4957,6 @@
   "phone.pair.needsSignInLine": "Потрібен безкоштовний вхід у {app}.",
   "phone.pair.relaySignedOut": "Не підключено: ретранслятору телефона на цьому комп’ютері потрібен окремий безкоштовний вхід у {app}, не пов’язаний з розділом «Ваш обліковий запис». Підійде та сама пошта.",
   "settings.browser.rowTitle": "Вбудований браузер",
-  "settings.browser.installsFirst": "Встановлюється, коли бот уперше відкриває сайт.",
   "settings.browser.localSitesPlain": "Дозволяє ботам відкривати сайти на цьому комп’ютері та в домашній мережі.",
   "settings.profiles.noneYet": "Спільних профілів поки немає.",
   "settings.profiles.addTitle": "Додати профіль браузера",

@@ -786,7 +786,7 @@ export function AccessSection({
           <div>
             <div className="text-[15px] font-medium text-ink">{t("botAccess.browser.title")}</div>
             <div className="mt-0.5 text-[13px] text-ink-secondary">
-              {!desktopBrowser
+              {!desktopBrowser && browserEnabled
                 ? browserBlockedOnWindows && !browserInstallable
                   ? t("botAccess.browser.windowsUnavailable")
                   : browserUnavailableReason(state.config)

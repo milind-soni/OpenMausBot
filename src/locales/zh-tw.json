@@ -10741,7 +10741,6 @@
   "phone.pair.needsSignInLine": "需要免費登入 {app}。",
   "phone.pair.relaySignedOut": "未連線：這台電腦的手機中繼需要另外免費登入 {app}，與「你的帳號」分開。可以使用同一個電子郵件。",
   "settings.browser.rowTitle": "內建瀏覽器",
-  "settings.browser.installsFirst": "機器人第一次開啟網站時安裝。",
   "settings.browser.localSitesPlain": "讓機器人開啟這台電腦和你家用網路上的網站。",
   "settings.profiles.noneYet": "還沒有共用的設定檔。",
   "settings.profiles.addTitle": "新增瀏覽器設定檔",
