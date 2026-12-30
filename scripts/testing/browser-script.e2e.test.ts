@@ -337,6 +337,21 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/deferred.js"))).toHaveLength(1);
   }, 30_000);
 
+  run("checks the final controls when parsing finishes during recovery but a deferred script is still pending", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/parse.js", { type: "text/javascript", body: 'document.title = "Parsed"', delayMs: 2_500 });
+    fx.route("/controls.js", { type: "text/javascript", body: 'document.querySelector("button").textContent = "Choose"', delayMs: 6_600 });
+    const url = fx.page("/stages", '<!doctype html><button>Pending</button><script src="/parse.js"></script><script defer src="/controls.js"></script>');
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('document.readyState === "loading" && performance.getEntriesByType("paint").length > 0')).toBe(true);
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read("document.body.innerText")).toBe("Choose");
+    for (const path of ["/stages", "/parse.js", "/controls.js"]) {
+      expect(fx.requests.filter(request => request.endsWith(path))).toHaveLength(1);
+    }
+  }, 30_000);
+
   run("leaves an unfinished document alone and lets the next page receive input", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/before-body.css", { type: "text/css", body: "button { color: red }", delayMs: 15_000 });

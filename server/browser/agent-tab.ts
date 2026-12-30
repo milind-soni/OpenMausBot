@@ -89,6 +89,7 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs, s
         Array.from(document.querySelectorAll('link[rel~="stylesheet" i][href]:not([rel~="alternate" i])'))
           .filter(link => !link.sheet && !link.disabled && matchMedia(link.media || "all").matches);
       if (!stalled && !blocked.length && !painted && !parsed()) return false;
+      const parsing = painted && document.readyState === "loading";
       const waitingForScripts = (stalled || (painted && document.readyState === "interactive")) && !parsed();
       const waitMs = Math.min(${remaining}, waitingForScripts ? 1_000 : painted && !parsed() ? 5_000 : 750);
       try {
@@ -101,7 +102,10 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs, s
           };
           const afterParse = () => requestAnimationFrame(() => requestAnimationFrame(() =>
             finish(here() && parsed() && document.body?.getClientRects().length > 0)));
-          const timer = setTimeout(() => finish(waitingForScripts && here() ? "pending" : false), waitMs);
+          const timer = setTimeout(() => {
+            const progressed = parsing && document.readyState !== "loading";
+            finish((waitingForScripts || progressed) && here() ? "pending" : false);
+          }, waitMs);
           if (parsed()) afterParse();
           else document.addEventListener("DOMContentLoaded", afterParse, { once: true });
         });
