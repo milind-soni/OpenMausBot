@@ -156,4 +156,16 @@ describe("routine list", () => {
     expect(list({ runs: [run, pending] })).toContain("Latest: Waiting");
     expect(list({ runs: [run, pending] })).toContain("Waiting for work it handed on to finish");
   });
+
+  it("shows the average cost of a run and the month at its schedule, warns past the cap, and shows nothing without costs", () => {
+    const markup = list({ costs: { [routine.id]: { runs: 3, perRunUsd: 0.2, monthlyUsd: 144 } } });
+    expect(markup).toContain("≈ $0.20 a run · ≈ $144.00/mo (Every hour)");
+    expect(markup).not.toContain("data-routine-cost-over-cap");
+    expect(list({ costs: { [routine.id]: { runs: 3, perRunUsd: 0.2, monthlyUsd: 144, overCap: true } } })).toContain("goes over your monthly usage cap");
+    expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.005 } } })).toContain("≈ $0.005 a run");
+    expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.005 } } })).not.toContain("/mo");
+    expect(list({ costs: { [routine.id]: { runs: 1, perRunUsd: 0.0002, monthlyUsd: 0.0004 } } })).toContain("≈ &lt;$0.001 a run");
+    expect(list({ costs: { other: { runs: 1, perRunUsd: 1 } } })).not.toContain("data-routine-cost");
+    expect(list()).not.toContain("data-routine-cost");
+  });
 });

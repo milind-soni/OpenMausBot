@@ -126,6 +126,7 @@
   "shared/model-request.ts",
   "shared/notification.ts",
   "shared/point-and-ask.ts",
+  "shared/routine-cost.ts",
   "shared/routine-run.ts",
   "shared/runtime-events.ts",
   "shared/server-update.ts",
