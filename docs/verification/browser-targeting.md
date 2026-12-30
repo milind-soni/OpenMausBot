@@ -18,6 +18,7 @@ export OMB_CDP_E2E=1
 export OMB_UI_E2E=1
 
 pnpm exec vitest run server/browser/cdp/s4-targets.e2e.test.ts \
+  server/browser/cdp/s4-actions.e2e.test.ts scripts/testing/browser-input.e2e.test.ts \
   scripts/testing/browser-script.e2e.test.ts server/browser/egress/gate.test.ts \
   server/browser/pane/pane.test.ts --maxWorkers=1
 pnpm --silent bench:agent-browser-targets 3 all > agent.json
@@ -57,6 +58,17 @@ whether the person took over between waits. A deferred script that never
 returns can therefore delay an error by ten more seconds. Verify that a script
 finishing just before a recheck can still complete the paint check. A recovered
 open must retain its timeout warning.
+
+For a navigation that stalls before the response arrives, delay the response
+headers separately from a slow stylesheet, script or image. Test a second
+navigation to the same URL, a different active tab, a new document taking
+over, a short remaining budget and a first page that never responds. The
+local agent can wait up to 15 seconds for a pending navigation to reach the
+requested URL, then up to 15 seconds for the new document. These limits
+share the tool's remaining budget. Include time spent waiting for actions
+that never become possible. Verify the original tab, the document start
+time, one request, a usable first reference and a working follow-up page.
+Check for a timeout warning after a successful recovery.
 
 The action tests change the value submitted by a button, the option behind a
 checkbox or radio, and the panel controlled by a tab. A reference captured
@@ -100,6 +112,32 @@ frame identified in the snapshot should receive a press.
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.
+
+## Check fills and clears
+
+Exercise both a CSS selector and a saved reference. Give two controls
+different starting values, then have the first control advance focus after
+input. Verify which control received each trusted input, the final values,
+and whether the action reported success. A single replacement should leave
+the second control untouched even when a handler selects its contents.
+Also test a field that formats input, a character limit, a placeholder that
+disappears on focus, and a field that deliberately cancels an edit.
+
+Repeat after reusing a row, moving a field between forms and changing the
+name of the data it submits. Try the change before focus, on focus and
+during `beforeinput`. A fresh reference on the new record must still work.
+Check open and closed components, same-site and cross-site frames, and
+focus transfers followed immediately by blur. Use synthetic data. Inspect
+the resulting tree for masked values and count individual `DOM.resolveNode`
+calls when testing large forms.
+
+Track normal edits, expected refusals and races separately. A race can end
+in a completed edit to the exact field or a refusal with both controls
+unchanged and zero input events. Report how often a former completion
+became a refusal even when it meets this safety condition. A reported
+success with the wrong value fails the check. Key-by-key typing, date
+pickers, custom widgets and remote sessions have their own input paths.
+Keep their checks separate from text replacement in a local browser.
 
 ## Compare a change
 
