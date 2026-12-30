@@ -2998,8 +2998,8 @@ writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). What it
 left with is written down once the check has passed, and only for files that
 stand under their own name in the other place: one kept beside another there is
 not among them. No time or
-date is ever asked. The older one is set aside in `move-back-kept/`, one a second
-pass finds there under the next number. A file changed in the place the bot was
+date is ever asked. The original stays in `move-back-kept/`. Later passes keep edited
+copies under the next number and discard unchanged intermediate copies. A file changed in the place the bot was
 away from, or one from before this was written down, keeps its name, and the one
 that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
 takes "Notes.md" and "notes.md" for one name, or the two ways to write an
