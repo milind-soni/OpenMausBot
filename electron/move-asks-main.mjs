@@ -46,6 +46,7 @@ export function parseMoveAsks(value) {
  *   copies?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
+ *   refuses?(from: string, key: string): string | null,
  *   changed?(): void,
  *   lookMs?: number,
  *   now?(): number,
@@ -58,9 +59,9 @@ export function parseMoveAsks(value) {
  * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
  * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
- * `letGo`: a refused move is closed. `changed`: the page asks again.
+ * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, refuses = () => null, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -139,6 +140,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
       try {
+        const no = refuses(entry.at, entry.to.key);
+        if (no) throw new Error(no);
         await begin(entry.botId, entry.to.key, entry.code ? await promised(entry) : null);
       } catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
@@ -258,6 +261,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       const [at, listed] = await Promise.all([livesOn(botId), places()]).catch((error) => { throw new Error(said(error)); });
       const to = listed.find((place) => place.key === key && place.state !== "setup");
       if (at === null) throw new Error(t("native.placeMove.refused.gone"));
+      if (refuses(at, key)) throw new Error(refuses(at, key));
       if (!to || at === key) throw new Error(t("native.placeMove.notAPlace"));
       if (!entryOf(id)) put({ id, botId, ...(card.code ? { code: { said: list(card.code).map((line) => String(line).slice(0, LINE)).slice(0, 10) } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
       return advance(id);

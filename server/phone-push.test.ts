@@ -138,6 +138,73 @@ describe("phone push switch", () => {
     expect(() => readFileSync(join(dataDir, PHONE_PUSH_FILE))).toThrow();
   });
 
+  it("explains a missing relay account once until push recovers, without logging phone or chat data", async () => {
+    let access: typeof ACCESS | null = null;
+    const lines: string[] = [];
+    const { push, setEnabled, liveKeys } = harness({ access: () => access, log: (line) => lines.push(line) });
+    const offer = () => push.offer({ notification: notification(), seq: 1 }, everyone);
+    offer();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    setEnabled(false);
+    offer();
+    expect(lines).toEqual([]);
+
+    setEnabled(true);
+    liveKeys.add(PHONE);
+    offer();
+    liveKeys.delete(PHONE);
+    push.offer({ notification: notification(), seq: 1 }, () => false);
+    expect(lines).toEqual([]);
+    offer();
+    offer();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("serve --relay, run openmausbot account login --relay");
+    expect(lines[0]).toContain("For other serve modes, run openmausbot account login.");
+    expect(lines[0]).not.toContain(APNS);
+    expect(lines[0]).not.toContain(PHONE);
+    expect(lines[0]).not.toContain(notification().body);
+    expect(lines[0]).not.toContain(notification().botName);
+    expect(lines[0]).not.toContain(notification().threadId);
+
+    access = ACCESS;
+    offer();
+    await push.flush();
+    access = null;
+    offer();
+    expect(lines).toHaveLength(1);
+    clock += PUSH_COALESCE_MS;
+    offer();
+    expect(lines).toEqual([lines[0], lines[0]]);
+
+    access = ACCESS;
+    expect(await push.register(PHONE, { platform: "apns", token: APNS })).toMatchObject({ push: "on", relay: "registered" });
+    access = null;
+    offer();
+    offer();
+    expect(lines).toHaveLength(3);
+  });
+
+  it.each([["done", PUSH_DEVICE_LOW_MAX], ["approval", PUSH_DEVICE_WINDOW_MAX]] as const)(
+    "waits for room under the hourly %s limit before warning about a missing account", async (kind, limit) => {
+      let access: typeof ACCESS | null = ACCESS;
+      const lines: string[] = [];
+      const { push, relay } = harness({ access: () => access, log: (line) => lines.push(line) });
+      await push.register(PHONE, { platform: "apns", token: APNS });
+      for (let seq = 0; seq < limit; seq++) {
+        push.offer({ notification: notification({ kind, threadId: `th_sent_${seq}` }), seq }, everyone);
+      }
+      await push.flush();
+      expect(relay.sends()).toHaveLength(limit);
+      access = null;
+      push.offer({ notification: notification({ kind }), seq: limit }, everyone);
+      expect(lines).toEqual([]);
+      clock += PUSH_DEVICE_WINDOW_MS;
+      push.offer({ notification: notification({ kind }), seq: limit + 1 }, everyone);
+      expect(lines).toHaveLength(1);
+      expect(push.pending()).toBe(0);
+    },
+  );
+
   it("with no account to push as, keeps a phone's registration and queues nothing, then pushes once there is one", async () => {
     let access: typeof ACCESS | null = null;
     const { push, relay } = harness({ access: () => access });
