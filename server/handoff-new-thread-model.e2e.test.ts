@@ -532,3 +532,91 @@ describe("a picked hand-off across a restart", () => {
     }
   }, hostTimeout(90_000));
 });
+
+describe("two requesters of the same picked hand-off", () => {
+  it("answers separately when the picked models differ, and once when both picked the same model", async () => {
+    const server = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY } });
+    try {
+      const { ok, profile, newBot } = client(server);
+      const tasksOf = async (botId: string) => (((await profile(botId)).tasks ?? []) as Array<{ threadId: string }>);
+      const turns = () => {
+        try {
+          return readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { botId: string; model?: string; prompt?: unknown });
+        } catch { return []; }
+      };
+      const threadMessages = async (threadId: string) =>
+        (await ok("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ roomRequest?: { phase?: string }; tool?: { name: string } }>;
+      const allMessages = async (botId: string) => (await Promise.all((await tasksOf(botId)).map((task) => threadMessages(task.threadId).catch(() => [])))).flat();
+      const notesFor = async (botId: string) => (await allMessages(botId)).filter((message) => message.tool?.name.startsWith("notice: Another teammate asked the same a moment ago")).length;
+      const requestsFor = async (botId: string) => (await allMessages(botId)).filter((message) => message.roomRequest?.phase === "request").length;
+      const ask = async (botId: string, text: string) => {
+        const sent = await ok("POST", `/api/bots/${botId}/messages`, { text, threadId: (await profile(botId)).threadId });
+        expect(sent.ok).toBe(true);
+      };
+      const opus = { instanceId: "claude", model: "claude-opus-5" };
+
+      const one = await newBot("Reshare helper one");
+      const first = await newBot("Reshare requester one");
+      const second = await newBot("Reshare requester two");
+      const message = "How long would restoring the production database from backup take?";
+      const gate = join(server.dataDir, "picked-share-one-go");
+      writeFileSync(server.planPath, JSON.stringify({
+        [first]: { turns: [
+          { steps: [{ arguments: { bot_ids: [one], message, thread: "new", consult: true, model_selection: sonnet, reason: "First scoped request" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [second]: { turns: [
+          { steps: [{ arguments: { bot_ids: [one], message, thread: "new", consult: true, model_selection: opus, reason: "Second scoped request" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [one]: { reply: "Restoring takes about four hours.", gateFile: gate },
+      }));
+      const before = (await tasksOf(one)).length;
+      await ask(first, "Ask the helper for the restore estimate.");
+      await expect.poll(() => requestsFor(one), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+      await ask(second, "Ask the helper for the restore estimate too.");
+      await expect.poll(async () => (await tasksOf(one)).length, { timeout: 30_000 }).toBe(before + 2);
+      await expect.poll(async () => (await requestsFor(one)) >= 2 || (await notesFor(one)) > 0, { timeout: 30_000 }).toBe(true);
+      writeFileSync(gate, "go");
+      await expect.poll(() => turns().filter((turn) => turn.botId === one).length, { timeout: 30_000 }).toBe(2);
+      await expect.poll(() => turns().filter((turn) => turn.botId === first || turn.botId === second).length, { timeout: 30_000 }).toBe(4);
+      const apart = turns().filter((turn) => turn.botId === one);
+      expect(apart.map((turn) => turn.model).sort()).toEqual(["claude-opus-5", "claude-sonnet-5"]);
+      for (const turn of apart) expect(JSON.stringify(turn.prompt)).toContain(message);
+      expect(await notesFor(one)).toBe(0);
+
+      const same = await newBot("Reshare helper two");
+      const third = await newBot("Reshare requester three");
+      const fourth = await newBot("Reshare requester four");
+      const sameMessage = "How long would failing over to the standby database take?";
+      const sameGate = join(server.dataDir, "picked-share-two-go");
+      writeFileSync(server.planPath, JSON.stringify({
+        [third]: { turns: [
+          { steps: [{ arguments: { bot_ids: [same], message: sameMessage, thread: "new", consult: true, model_selection: opus, reason: "First same pick" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [fourth]: { turns: [
+          { steps: [{ arguments: { bot_ids: [same], message: sameMessage, thread: "new", consult: true, model_selection: opus, reason: "Second same pick" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [same]: { reply: "Failover takes about ten minutes.", gateFile: sameGate },
+      }));
+      const beforeSame = (await tasksOf(same)).length;
+      await ask(third, "Ask the helper for the failover estimate.");
+      await expect.poll(() => requestsFor(same), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+      await ask(fourth, "Ask the helper for the failover estimate too.");
+      await expect.poll(async () => (await tasksOf(same)).length, { timeout: 30_000 }).toBe(beforeSame + 2);
+      await expect.poll(() => notesFor(same), { timeout: 30_000 }).toBe(1);
+      writeFileSync(sameGate, "go");
+      await expect.poll(() => turns().filter((turn) => turn.botId === same).length, { timeout: 30_000 }).toBe(1);
+      await expect.poll(() => turns().filter((turn) => turn.botId === third || turn.botId === fourth).length, { timeout: 30_000 }).toBe(4);
+      const together = turns().filter((turn) => turn.botId === same);
+      expect(together).toHaveLength(1);
+      expect(together[0]).toMatchObject({ model: "claude-opus-5" });
+      expect(JSON.stringify(together[0]!.prompt)).toContain(sameMessage);
+      expect(await notesFor(same)).toBe(1);
+    } finally {
+      await server.close();
+    }
+  }, hostTimeout(120_000));
+});
