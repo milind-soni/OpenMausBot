@@ -352,6 +352,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       const view = cardMove(botId);
       return view ? { key: view.to.key, name: view.to.name, ...(view.state === "refused" ? { refused: view.error ?? t("native.placeMove.failed", { bot: view.bot.name, place: view.to.name }) } : {}) } : null;
     },
+    // A sign-in that can't be checked now says nothing; only one that was read does.
+    sold: () => { const state = account()?.state(); return state?.status === "connected" && !noCloudYet(state); },
+    copies: () => !cloudTakesBots() && copy.state().available,
     letGo: (botId) => { botMove.letGo(botId); placeMove.cancel(botId); },
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
@@ -443,7 +446,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return !(chooses && choice.read()?.answered !== true && (await botsHere()).length > 1);
     },
     frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
-    bots: async () => (await botsHere()).length,
+    // What a copy would carry: MausBot too, once the person wrote to it.
+    bots: async () => (await local.json("/api/cloud-send?move=1"))?.items?.filter((item) => item?.kind === "bot" && !item.unspoken).length ?? 0,
     counts: async () => {
       const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
       return countCopy(items?.items, chats?.conversations, send.forCopy());
