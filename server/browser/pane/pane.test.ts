@@ -398,6 +398,14 @@ describe("deleting a bot's browser with the pane", () => {
 describe("the pane's identity", () => {
   it("is Electron's Chromium as it is: the driver sends no user agent, client hint, automation switch or main-world script", async () => {
     const { main, call } = setup();
+    const worlds = new Map<number, string>();
+    main.answer = ({ method, params, tab }) => {
+      if (method !== "Page.createIsolatedWorld") return;
+      expect(params.worldName).toBeTruthy();
+      const executionContextId = 1000 + worlds.size;
+      worlds.set(executionContextId, tab);
+      return { executionContextId };
+    };
     await call("agent_browser_open", { url: "https://example.com/form" });
     await call("agent_browser_fill", { selector: "#name", text: "Ada" });
     await call("agent_browser_click", { selector: "#go" });
@@ -406,7 +414,13 @@ describe("the pane's identity", () => {
     const sent = main.commands;
     expect(sent.filter((command) => /UserAgentOverride|setDeviceMetricsOverride|setAutomationOverride/.test(command.method))).toEqual([]);
     expect(sent.filter((command) => command.method === "Page.addScriptToEvaluateOnNewDocument" && !command.params.worldName)).toEqual([]);
-    expect(sent.filter((command) => (command.method === "Runtime.evaluate" || command.method === "Runtime.callFunctionOn") && command.params.contextId === undefined && command.params.objectId === undefined)).toEqual([]);
+    expect(worlds.size).toBeGreaterThan(0);
+    for (const { method, params, tab } of sent) {
+      if (method !== "Runtime.evaluate" && method !== "Runtime.callFunctionOn") continue;
+      if (method === "Runtime.callFunctionOn" && typeof params.objectId === "string" && params.objectId) continue;
+      const id = method === "Runtime.evaluate" ? params.contextId : params.executionContextId;
+      expect(typeof id === "number" && worlds.get(id)).toBe(tab);
+    }
     expect(JSON.stringify(sent)).not.toMatch(/Firefox|webdriver|AutomationControlled|Google Chrome/);
     FORM.elements[1]!.value = "";
   });
