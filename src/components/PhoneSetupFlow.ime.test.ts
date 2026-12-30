@@ -23,6 +23,7 @@ const controller = (over: Partial<PhoneSetupController>): PhoneSetupController =
   email: "ada@example.com",
   code: "",
   codeSent: false,
+  resendAt: 0,
   busy: false,
   accountBusy: false,
   error: null,

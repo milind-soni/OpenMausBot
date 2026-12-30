@@ -67,6 +67,7 @@ import {
 import { ConnectionDetail } from "./ConnectionDetail";
 import { FirewallNotes } from "./HostFirewallNote";
 import { PhonePairingQr } from "./PhonePairingQr";
+import { PhoneSetupCodeActions, RESEND_CODE_AFTER_MS } from "./PhoneSetupCodeActions";
 import { PhoneSetupSignInRoutes } from "./PhoneSetupSignInRoutes";
 import { productName } from "../lib/brand";
 
@@ -130,6 +131,8 @@ export interface PhoneSetupController {
   email: string;
   code: string;
   codeSent: boolean;
+  /** When the code step may ask for another code. */
+  resendAt: number;
   busy: boolean;
   accountBusy: boolean;
   error: string | null;
@@ -167,6 +170,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
   const [email, setEmailState] = useState(profileEmail);
   const [code, setCodeState] = useState("");
   const [codeSent, setCodeSent] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
@@ -522,7 +526,9 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
       .then((next) => {
         if (!mounted.current || setupGeneration.current !== generation) return;
         setAccount(next);
+        setCodeState("");
         setCodeSent(true);
+        setResendAt(Date.now() + RESEND_CODE_AFTER_MS);
       })
       .catch((cause: unknown) => {
         if (!mounted.current || setupGeneration.current !== generation) return;
@@ -782,6 +788,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
     email,
     code,
     codeSent,
+    resendAt,
     busy: actionBusy || pairingBusy,
     accountBusy,
     error,
@@ -951,18 +958,7 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
             >
               {c.accountBusy ? t("phone.signIn.working") : c.codeSent ? t("phone.signIn.verify") : t("phone.signIn.sendCode")}
             </button>
-            {c.codeSent && (
-              <button
-                disabled={c.accountBusy}
-                onClick={c.changeEmail}
-                className="text-[12px] text-ink-secondary hover:text-ink disabled:opacity-40"
-              >
-                {t("phone.signIn.otherEmail")}
-              </button>
-            )}
-            {c.codeSent && !actionError && (
-              <p className="text-[12px] text-ink-secondary">{t("phone.signIn.expires")}</p>
-            )}
+            {c.codeSent && <PhoneSetupCodeActions c={c} failed={Boolean(actionError)} />}
           </div>
         )}
 

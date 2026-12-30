@@ -204,15 +204,26 @@ describe("Companion account service", () => {
     const requestId = "44444444-4444-4444-8444-444444444444";
     const client = readyClient({
       requestOTP: vi.fn(async () => {
-        throw new ControlPlaneError("rate_limited", 429, requestId);
+        throw new ControlPlaneError("rate_limited", 429, requestId, 661_000);
       }),
     });
     const { service } = serviceFixture({ client });
 
     const request = service.requestCode("ada@example.com");
-    await expect(request).rejects.toThrow("Too many attempts were made");
+    await expect(request).rejects.toThrow("Too many attempts were made. Wait 12 minutes, then try again.");
     await expect(request).rejects.toThrow(`Reference: ${requestId}`);
     await expect(request).rejects.not.toThrow("Secure access could not be updated");
+  });
+
+  it("says the code was not sent when the email could not go out", async () => {
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("email_not_sent", 503);
+      }),
+    });
+    const { service } = serviceFixture({ client });
+
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("We could not send the code. Try again.");
   });
 
   it("does not classify local settled-state failures as request failures", async () => {

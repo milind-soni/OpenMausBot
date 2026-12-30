@@ -10,7 +10,8 @@ export const FRIENDLY_MESSAGES = Object.freeze({
   forbidden: "The secure connection request was not allowed. Try signing in again.",
   signed_out: "Your sign-in expired. Email yourself a new code to reconnect.",
   network_unavailable: "OpenMausBot could not reach its secure connection service. Check your internet and try again.",
-  rate_limited: "Too many attempts were made. Wait a little, then try again.",
+  rate_limited: "Too many attempts were made. Wait {wait}, then try again.",
+  email_not_sent: "We could not send the code. Try again.",
   credential_rotation_rate_limited: "This computer was reconnected too often. Wait a little, then try again.",
   installation_limit_reached: "This account has reached its computer limit. Remove an old computer and try again.",
   installation_exists: "This computer is already connected. Try again to recover it.",
@@ -30,7 +31,7 @@ function retryWait(retryAfterMs) {
   const seconds = Math.ceil((retryAfterMs ?? 0) / 1_000);
   if (!(seconds > 0)) return "a few minutes";
   if (seconds < 90) return `${seconds} seconds`;
-  return `${Math.round(seconds / 60)} minutes`;
+  return `${Math.ceil(seconds / 60)} minutes`;
 }
 
 export function friendlyCompanionAccountError(error) {
