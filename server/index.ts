@@ -4967,7 +4967,7 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
 
 const { feedbackCheck, captureTurnFor, captureRoomTurnFor, roomCaptureAllowed, canLearnFromTurn } = createTurnCapture({
   store, ownerSent, roomFeedsBot, roomEnabled: () => roomMemoryCaptureEnabled(cfg) && !CLOUD_HOME,
-  writer: feedbackWriter(botForThread, builtInMemoryOn, sideJobs, askedBy.conversation),
+  writer: feedbackWriter(botForThread, sideJobs, askedBy.conversation),
 });
 const missedRules = createMissedRules({ path: join(DATA_DIR, "missed-rules.json"), held: (botId, evidence) => heldBySkill([evidence], personRuleSkillTexts(teamHost.baseBotId(botId))) });
 const comingBack = returningOwnerNotes(store, ownerSent, teamHost.baseBotId, missedRules);

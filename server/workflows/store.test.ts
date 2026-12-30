@@ -24,7 +24,9 @@ afterEach(() => {
 
 it("opens an empty schema twice without binding legacy jobs, and refuses a future schema", () => {
   expect(store.find(scope, routine)).toBeUndefined();
-  expect(statSync(path).mode & 0o777).toBe(0o600);
+  // Windows exposes only the read-only attribute through Node's file mode, not the access control list.
+  const permissionMask = process.platform === "win32" ? 0o600 : 0o777;
+  expect(statSync(path).mode & permissionMask).toBe(0o600);
   store.close();
   store = createWorkflowStore(path);
   expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 16 });

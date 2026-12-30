@@ -64,13 +64,12 @@ export function createTurnCapture({ store, writer, roomEnabled, roomFeedsBot, ow
 
 export function feedbackWriter(
   botForThread: (botId: string, threadId: string) => BotRecord | null,
-  memoryOn: (bot: BotRecord, threadId: string) => boolean,
   jobs: SideJobs,
   askedBy: (threadId: string) => string | undefined,
 ): TurnCaptureDeps["writer"] {
   return (botId, threadId) => {
     const bot = botForThread(botId, threadId);
-    if (!bot || !memoryOn(bot, threadId)) return null;
+    if (!bot || bot.memoryEnabled === false) return null;
     return jobs.text("chat-feedback", botId, { threadId, modelSelection: bot.modelSelection, askedBy: askedBy(threadId), ownOnly: true });
   };
 }

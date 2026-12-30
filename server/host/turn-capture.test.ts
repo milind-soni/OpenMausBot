@@ -2,14 +2,16 @@ import { expect, it, vi } from "vitest";
 import type { Message } from "../store.ts";
 import { createTurnCapture } from "./turn-capture.ts";
 
-it.each(["private", "room"])("shares the feedback decision with %s memory capture", async mode => {
+const cases = ["private", "room"].flatMap(mode => ["feedback", "temporary", "uncertain"].map(kind => ({ mode, kind })));
+
+it.each(cases)("shares the $kind decision with $mode memory capture", async ({ mode, kind }) => {
   const from = mode === "room" ? { botId: "scout", name: "Scout", color: "blue" } : undefined;
   const messages: Message[] = [
     { id: "a", role: "bot", kind: "text", at: 1, text: "Friday, led by Sam.", from },
     { id: "b", role: "user", kind: "text", at: 2, text: "Owner first.", sendId: "sent" },
     { id: "c", role: "bot", kind: "text", at: 3, text: "Sam, launching Friday.", turnId: "turn", from },
   ];
-  const generateText = vi.fn(async () => JSON.stringify({ kind: "feedback", preference: "Owner first" }));
+  const generateText = vi.fn(async () => JSON.stringify({ kind, preference: kind === "feedback" ? "Owner first" : "" }));
   const capture = createTurnCapture({
     ownerSent: sender => !sender,
     store: {
