@@ -1418,12 +1418,7 @@ type DesktopPrivateMessage = { type: "openmausbot:move-asks" | "openmausbot:conn
   bot?: ReturnType<typeof wireBot>;
   error?: string;
 } | {
-  type: "approval-trusted-mode-confirm-result";
-  requestId: string;
-  ok: boolean;
-  error?: string;
-} | {
-  type: "approval-trusted-mode-activate-result" | "approval-trusted-mode-finalize-result";
+  type: "approval-trusted-mode-confirm-result" | "approval-trusted-mode-activate-result" | "approval-trusted-mode-finalize-result";
   requestId: string;
   ok: boolean;
   error?: string;
