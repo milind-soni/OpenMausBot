@@ -14502,6 +14502,7 @@
   "agentSessions.clearSelection": "清除",
   "agentSessions.claudeCode": "Claude Code",
   "agentSessions.codex": "Codex",
+  "agentSessions.pi": "Pi",
   "agentSessions.sort": "排序工作階段",
   "agentSessions.sort.updated": "最後更新",
   "agentSessions.sort.created": "建立時間",

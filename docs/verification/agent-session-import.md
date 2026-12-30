@@ -1,20 +1,23 @@
 # Import a terminal agent session
 
-A conversation started in Claude Code or Codex on this computer can be opened
-as an OpenMausBot conversation: its chat is imported, its folder becomes the
-conversation's working folder, and the next message continues the conversation.
-The dialog lists both terminal agents. A session of the bot's own agent resumes
-natively; a session of the other agent is imported as its transcript, and the
-bot's next message starts a new engine session with that history replayed.
+A conversation started in Claude Code, Codex, or Pi on this
+computer can be opened as an OpenMausBot conversation: its chat is imported,
+its folder becomes the conversation's working folder, and the next message
+continues the conversation.
+The dialog lists all supported terminal agents. A session of the bot's own agent
+resumes natively when that engine supports native continuation; a session of
+another agent (or a managed/isolated account without a shared native store) is
+imported as its transcript, and the bot's next message starts a new engine
+session with that history replayed.
 
 Entry: a bot's sidebar menu → **Import a session…**, in Simple and Advanced
-modes. It appears for a bot whose model runs on Claude Code or Codex. The dialog
-lists the CLI's own sessions for either agent, each with its title, folder and
-time. The header carries an agent filter, refresh and close; the search, a
-"history refreshed" line, the count and a sort (last updated or created) sit
-above the list. The filter lists Claude Code and Codex, with the bot's own agent
-chosen first; choosing the other shows its sessions with a line that they will
-open as a new conversation on this bot. The dialog opens with the newest 250
+modes. It appears for any bot running on a registered agent driver (`claudeAgent`,
+`codex`, `piAgent`). The dialog lists the CLI's own sessions for each
+selected agent, each with its title, folder and time. The header carries an agent
+filter, refresh and close; the search, a "history refreshed" line, the count and
+a sort (last updated or created) sit above the list. The filter lists all
+built-in agents with the bot's own agent chosen first; choosing others shows
+their sessions with a line that they will open as a new conversation on this bot. The dialog opens with the newest 250
 sessions; the search runs on the server over every session file — id, title,
 folder, model, last reply and the whole conversation text through a local FTS5
 index — not only the loaded page, and a matched row shows the passage it
@@ -60,15 +63,21 @@ a conversation already holds is not offered again.
   substring matches (including camelCase and CJK), snippets mark matched terms,
   sessions another conversation owns are filtered out, and result pages carry an
   `fts:` cursor.
-- The filter menu lists Claude Code and Codex as multi-select checkboxes with
+- The Pi list scans `<PI_CODING_AGENT_DIR>/sessions` (up to two levels deep),
+  follows Pi's `id`/`parentId` tree to the active branch, respects
+  `session_info` renames and `compaction` (`firstKeptEntryId`), pairs `toolCall`
+  and `toolResult` rows, and stages an atomic copy into the conversation's own
+  `pi-sessions/` directory for native resume so `~/.pi/agent/sessions/` is never
+  mutated.
+- The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
   The bot's own agent is checked first; checking another combines their sessions
   under the same search and sort (grouping shared folders together and showing
   each row's agent mark) and shows a line saying cross-agent sessions will open
   as a new conversation on this bot. Clearing selection empties the list with a
-  quick **Select all** button. A bot whose engine is neither shows no import
-  entry.
+  quick **Select all** button. A bot whose engine has no registered provider
+  shows no import entry.
 - A session's creation time is the first timestamp its transcript records,
   falling back to the file's modification time when it records none. Sorting by
   created or by last updated changes the page order and the cursor's key; the
@@ -260,9 +269,8 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent other than Claude Code and Codex. Only those two are discovered,
-  searched and imported; the filter lists both, and a bot whose engine is
-  neither shows no import entry.
+- Any agent outside the registered providers (Claude Code, Codex, Pi). A bot
+  whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the
   copy and the cursor, but the fixture does not run a Codex turn, so the real

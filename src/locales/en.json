@@ -14856,6 +14856,7 @@
   "agentSessions.clearSelection": "Clear",
   "agentSessions.claudeCode": "Claude Code",
   "agentSessions.codex": "Codex",
+  "agentSessions.pi": "Pi",
   "agentSessions.sort": "Sort sessions",
   "agentSessions.sort.updated": "Last updated",
   "agentSessions.sort.created": "Created",

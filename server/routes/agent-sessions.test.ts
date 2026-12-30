@@ -249,7 +249,9 @@ describe("GET /api/bots/:id/agent-sessions", () => {
     expect(cleared.status).toBe(200);
     expect(cleared.body.sessions).toEqual([]);
     expect(cleared.body.total).toBe(0);
-    expect(cleared.body.agents.map((entry: any) => entry.id)).toEqual(["claude", "codex"]);
+    expect(cleared.body.agents.map((entry: any) => entry.id)).toEqual([
+      "claude", "codex", "pi",
+    ]);
 
     expect((await call("GET", `/api/bots/${bot.id}/agent-sessions?agent=claude,gemini`)).status).toBe(400);
   });
@@ -314,6 +316,29 @@ describe("POST /api/bots/:id/agent-sessions/import", () => {
     handler = createAgentSessionRoutes(deps);
     expect((await call("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "codex", sessionId: SESSION })).status).toBe(201);
     expect(store.patchTask).toHaveBeenCalledWith(bot.id, "thread-1", { importedSession: SESSION, importedSessionAgent: "codex", resumeCursors: { codex: SESSION } });
+  });
+
+  it("imports a Pi session natively, staging its file into pi-sessions and recording the staged cursor path", async () => {
+    const piHome = join(root, ".pi", "agent");
+    const piDataDir = join(root, "pi-data");
+    const piFolder = join(piHome, "sessions", "--project--");
+    mkdirSync(piFolder, { recursive: true });
+    mkdirSync(piDataDir, { recursive: true });
+    writeFileSync(join(piFolder, `2026-11-01T10-00-00-000Z_${SESSION}.jsonl`), [
+      { type: "session", version: 3, id: SESSION, timestamp: "2026-11-01T10:00:00.000Z", cwd: project },
+      { type: "message", id: "u1", parentId: null, timestamp: "2026-11-01T10:00:01.000Z", message: { role: "user", content: "Stage Pi session" } },
+      { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-01T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Staged." }] } },
+    ].map((line) => JSON.stringify(line)).join("\n"));
+
+    source = { agent: "pi", instanceId: "pi", home: piHome, dataDir: piDataDir, native: true };
+    handler = createAgentSessionRoutes(deps);
+    const imported = await call("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "pi", sessionId: SESSION });
+    expect(imported.status).toBe(201);
+    const patchArg = store.patchTask.mock.calls[0]?.[2] as { importedSession: string; importedSessionAgent: string; resumeCursors?: { pi?: string } };
+    expect(patchArg.importedSession).toBe(SESSION);
+    expect(patchArg.importedSessionAgent).toBe("pi");
+    expect(patchArg.resumeCursors?.pi).toContain(join(piDataDir, "pi-sessions"));
+    expect(statSync(patchArg.resumeCursors!.pi!).size).toBeGreaterThan(0);
   });
 
   it("imports another agent's session as a transcript replay", async () => {
@@ -404,6 +429,7 @@ describe("POST /api/bots/:id/agent-sessions/import", () => {
     expect(page1.body.agents).toEqual([
       { id: "claude", label: "Claude Code" },
       { id: "codex", label: "Codex" },
+      { id: "pi", label: "Pi" },
       { id: "custom-slow", label: "Custom Slow" },
     ]);
     expect(page1.body.sessions.map((session: any) => session.id)).toEqual(["custom:alpha/1"]);

@@ -9,7 +9,7 @@ import type { BotRecord, TaskRecord } from "./store.ts";
 import type { AgentSessionProvider } from "./agent-sessions/provider.ts";
 import { createDefaultAgentSessionRegistry } from "./agent-sessions/providers/built-in.ts";
 import { AgentSessionRegistry } from "./agent-sessions/registry.ts";
-import { createAgentSessionRoutesFor, type ManagedAgentSessionRoutes } from "./agent-sessions/wiring.ts";
+import { createAgentSessionRoutesFor, sessionImportField, type ManagedAgentSessionRoutes } from "./agent-sessions/wiring.ts";
 
 const CLAUDE_SESSION = "11111111-1111-4111-8111-111111111111";
 const CODEX_SESSION = "22222222-2222-4222-8222-222222222222";
@@ -117,10 +117,18 @@ describe("createAgentSessionRoutesFor", () => {
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
 
-  it("refuses a bot whose engine is neither Claude Code nor Codex", async () => {
+  it("refuses a bot whose engine has no registered session provider", async () => {
     const listed = await call(routesFor("openaiCompat"), "/api/bots/bot-1/agent-sessions");
     expect(listed.status).toBe(400);
-    expect(listed.body.error).toContain("doesn't run on Claude Code or Codex");
+    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, or Pi");
+  });
+
+  it("maps every registered driver kind through sessionImportField", async () => {
+    const registry = createDefaultAgentSessionRegistry();
+    expect(sessionImportField(registry, "claudeAgent")).toEqual({ sessionImportAgent: "claude" });
+    expect(sessionImportField(registry, "codex")).toEqual({ sessionImportAgent: "codex" });
+    expect(sessionImportField(registry, "piAgent")).toEqual({ sessionImportAgent: "pi" });
+    expect(sessionImportField(registry, "openai-compat")).toEqual({});
   });
 
   it("lists the other agent's sessions for a native bot with cross-agent reason and registered agent descriptors", async () => {
@@ -131,6 +139,7 @@ describe("createAgentSessionRoutesFor", () => {
     expect(listed.body.agents).toEqual([
       { id: "claude", label: "Claude Code" },
       { id: "codex", label: "Codex" },
+      { id: "pi", label: "Pi" },
     ]);
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
@@ -181,7 +190,7 @@ describe("createAgentSessionRoutesFor", () => {
 
     const refused = await call(routesFor("openaiCompat", cfg, { registry }), "/api/bots/bot-1/agent-sessions");
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain("Claude Code, Codex, Agent A, or Agent B");
+    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Agent A, or Agent B");
 
     const handler = routesFor("instA", cfg, { bots: [existingBot], registry });
     const listA = await call(handler, "/api/bots/bot-1/agent-sessions?agent=agent-a");

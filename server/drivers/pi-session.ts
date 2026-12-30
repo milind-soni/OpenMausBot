@@ -7,11 +7,11 @@ import type { SendTurnInput } from "../contracts.ts";
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 
 /** Explicit box grants bypass audience filtering: never grant the shared sessions root. */
-export function piSessionDir(turn: Pick<SendTurnInput, "threadId" | "botId">, instanceId: string): string {
+export function piSessionDir(turn: Pick<SendTurnInput, "threadId" | "botId">, instanceId: string, dataDir = DATA_DIR): string {
   const audience = engineHomes.scope();
   if (engineHomes.active() && audience === null) throw new Error("Pi session requires an audience context");
   const key = createHash("sha256").update(JSON.stringify([instanceId, turn.botId ?? null, turn.threadId])).digest("hex");
-  return join(DATA_DIR, "pi-sessions", audience ?? "local", key);
+  return join(dataDir, "pi-sessions", audience ?? "local", key);
 }
 
 export function piTurnArgs(dir: string): string[] {

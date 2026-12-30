@@ -1,7 +1,11 @@
 import { api } from "./api";
 import type { Bot } from "./store";
 
-export type ImportAgent = "claude" | "codex" | (string & {});
+export type ImportAgent =
+  | "claude"
+  | "codex"
+  | "pi"
+  | (string & {});
 
 /** Creates the conversation from an imported terminal session and selects it, without blocking the dispatcher. */
 export function runImportAgentSession(

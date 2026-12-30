@@ -303,3 +303,39 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 90_000);
+
+it("lists, searches, and imports Pi sessions in an isolated fixture", async () => {
+  const fixture = await launchVerificationServer({ ...process.env });
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${fixture.info.url}${path}`, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() as any };
+  };
+  try {
+    const home = fixture.info.dataDir;
+    const project = join(home, "multi-agent-project");
+    mkdirSync(project, { recursive: true });
+
+    // Seed Pi session under fixture HOME/.pi/agent/sessions.
+    const piDir = join(home, ".pi", "agent", "sessions", "--multi--");
+    mkdirSync(piDir, { recursive: true });
+    writeFileSync(join(piDir, `2026-11-30T09-00-00-000Z_${SESSION}.jsonl`), [
+      { type: "session", version: 3, id: SESSION, timestamp: "2026-11-30T09:00:00.000Z", cwd: project },
+      { type: "message", id: "u1", parentId: null, timestamp: "2026-11-30T09:00:01.000Z", message: { role: "user", content: "Pi prompt for PELICAN." } },
+      { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-30T09:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Pi remembered PELICAN." }] } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
+    const { bot } = (await api("POST", "/api/bots", { name: "Multi-agent importer" })).body;
+
+    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi&q=PELICAN`);
+    expect(combined.status).toBe(200);
+    expect(combined.body.total).toBe(1);
+    expect(combined.body.agents.map((a: any) => a.id)).toEqual([
+      "claude", "codex", "pi",
+    ]);
+  } finally {
+    await fixture.close();
+  }
+}, 90_000);

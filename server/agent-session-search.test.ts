@@ -559,4 +559,34 @@ describe("AgentSessionSearch", () => {
       scoped.close();
     }
   });
+
+  it("indexes and searches Pi sessions (including CJK)", async () => {
+    const sharedDir = join(root, "multi-workspace");
+    mkdirSync(sharedDir, { recursive: true });
+
+    const piHome = join(root, ".pi", "agent");
+    mkdirSync(join(piHome, "sessions", "--multi--"), { recursive: true });
+    writeFileSync(join(piHome, "sessions", "--multi--", `2026-11-01T10-00-00-000Z_${FIRST}.jsonl`), [
+      { type: "session", version: 3, id: FIRST, timestamp: "2026-11-01T10:00:00.000Z", cwd: sharedDir },
+      { type: "message", id: "u1", parentId: null, timestamp: "2026-11-01T10:00:01.000Z", message: { role: "user", content: "Pi shared token ALBATROSS" } },
+      { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-01T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Pi notes 架构重构完成" }] } },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
+    const targets = [
+      { agent: "pi", home: piHome },
+    ] as const;
+
+    for (const target of targets) {
+      expect(await search.sync(target.agent, target.home)).toMatchObject({ indexed: 1, removed: 0 });
+    }
+
+    const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
+    expect(combined?.total).toBe(1);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["pi"]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 1)).toBe(true);
+
+    // CJK match inside Pi reply.
+    const cjk = await search.search("pi", piHome, "架构重构");
+    expect(cjk?.sessions[0]?.snippet).toContain("[架构重构]");
+  });
 });
