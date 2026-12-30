@@ -230,6 +230,48 @@ describe("a routine's script on the scheduler", () => {
     expect(h.started).toHaveLength(0);
   });
 
+  it("keeps a scheduled script's progress across restart without triggering failure spacing", async () => {
+    const fixture = harness();
+    const routine = fixture.create("return state ? {result:'verified',done:true} : {state:7,result:'partial'};");
+    await first(fixture);
+    fixture.manager.close(); fixture.restart();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: 7, failures: 0, result: "partial" });
+    await every(fixture);
+    expect(fixture.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { result: "verified" } });
+  });
+
+  it.each(["verified", "timeout", "missing"])("keeps the script receipt separate from execution on %s", async (mode) => {
+    const fixture = harness();
+    const routine = fixture.create(`if (!state) return {state:42, result:'pending', resume:{types:['ready'], key:'42', at:now+10000}};
+      if (event.data?.missing) return {done:true};
+      return {result:'verified', done:true};`, { schedule: { type: "event" } });
+    const publish = async (id: string, key: string) => {
+      const run = fixture.manager.enqueueEvent(routine.id, { id, type: "ready", data: { key, missing: mode === "missing" } });
+      await fixture.tick(); await fixture.drain();
+      return fixture.manager.runById(run.id);
+    };
+    const first = await publish("start", "42");
+    expect(first).toMatchObject({ status: "completed", scriptResult: "pending" });
+    fixture.manager.close(); fixture.restart();
+    await publish("wrong", "43");
+    expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("pending");
+    if (mode === "timeout") {
+      fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
+      expect(fixture.manager.routineById(routine.id)?.scriptRun?.runs).toBe(1);
+      expect(fixture.closed()).toBe(1);
+    } else {
+      const wake = await publish("wake", "42");
+      expect(wake?.status).toBe(mode === "missing" ? "failed" : "completed");
+      expect((await publish("wake", "42"))?.id).toBe(wake?.id);
+    }
+    fixture.manager.close(); fixture.restart();
+    expect(fixture.manager.runById(first!.id)?.scriptResult).toBe("pending");
+    expect(fixture.manager.routineById(routine.id)).toMatchObject({
+      enabled: mode !== "verified", scriptRun: { result: mode === "verified" ? "verified" : "unknown", state: 42 },
+    });
+    expect(fixture.started).toHaveLength(0);
+  });
+
   it("previews decisions without invoking tools, starting AI or changing durable state", async () => {
     const h = harness();
     const routine = h.create("if (event.type === 'late') return {resume:{at:1}}; if (event.type === 'tool') await tools.app('github','GITHUB_X',{}); return {state:42,send:{prompt:'review'}};", { schedule: { type: "event" } });
