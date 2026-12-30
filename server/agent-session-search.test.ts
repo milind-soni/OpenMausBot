@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, Hermes, and OpenCode sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, Hermes, OpenCode, and OpenCode 2 sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -629,12 +629,20 @@ describe("AgentSessionSearch", () => {
     const opencodeHome = join(root, "opencode");
     mkdirSync(opencodeHome, { recursive: true });
     const ocV1Id = "ses_V1LegacyBase62Id000001";
+    const ocV2Id = "ses_AaBbCcDdEeFf123456";
     const ocDb = new DatabaseSync(join(opencodeHome, "opencode.db"));
     ocDb.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
       CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
     `);
+    ocDb.prepare("INSERT INTO session_v2 VALUES (?, NULL, ?, ?, NULL, ?, ?)").run(ocV2Id, sharedDir, "OpenCode 2 Session", 1793538000000, 1793538010000);
+    ocDb.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run("m1", ocV2Id, "user", 1, 1793538001000, 1793538001000, JSON.stringify({ text: "OpenCode 2 prompt" }));
+    ocDb.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run("m2", ocV2Id, "assistant", 2, 1793538002000, 1793538002000, JSON.stringify({ content: [] }));
+    ocDb.prepare("INSERT INTO session_part VALUES (?, ?, 0, 'text', 1793538003000, 1793538003000, ?)").run("m2", ocV2Id, JSON.stringify({ type: "text", text: "OpenCode 2 shared token ALBATROSS" }));
     ocDb.prepare("INSERT INTO session VALUES (?, NULL, ?, ?, ?, ?)").run(ocV1Id, sharedDir, "OpenCode V1 Session", 1793537000000, 1793537010000);
     ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run("vm1", ocV1Id, 1793537001000, 1793537001000, JSON.stringify({ role: "user" }));
     ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)").run("vp1", "vm1", ocV1Id, 1793537001000, 1793537001000, JSON.stringify({ type: "text", text: "OpenCode V1 shared token ALBATROSS" }));
@@ -648,6 +656,7 @@ describe("AgentSessionSearch", () => {
       { agent: "grok", home: grokHome },
       { agent: "hermes", home: hermesHome },
       { agent: "opencode", home: opencodeHome },
+      { agent: "opencode2", home: opencodeHome },
     ] as const;
 
     for (const target of targets) {
@@ -655,14 +664,20 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(7);
+    expect(combined?.total).toBe(8);
     expect(combined?.sessions.map((s) => s.agent).sort()).toEqual([
-      "antigravity", "deepseek", "grok", "hermes", "muse", "opencode", "pi",
+      "antigravity", "deepseek", "grok", "hermes", "muse", "opencode", "opencode2", "pi",
     ]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 7)).toBe(true);
+    expect(combined?.sessions.every((s) => s.projectSessions === 8)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");
     expect(cjk?.sessions[0]?.snippet).toContain("[架构重构]");
+
+    // Case-sensitive Base62 taken filter on OpenCode 2.
+    const takenWrongCase = await search.search("opencode2", opencodeHome, "ALBATROSS", { taken: new Set([ocV2Id.toLowerCase()]) });
+    expect(takenWrongCase?.total).toBe(1);
+    const takenExact = await search.search("opencode2", opencodeHome, "ALBATROSS", { taken: new Set([ocV2Id]) });
+    expect(takenExact?.total).toBe(0);
   });
 });

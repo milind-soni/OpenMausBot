@@ -35,7 +35,16 @@ const AGENT_CATALOG: Readonly<Record<string, AgentCatalogEntry>> = {
   deepseek: { labelKey: "agentSessions.deepseekHarness", renderIcon: () => <DeepSeekMark size={16} /> },
   grok: { labelKey: "agentSessions.grok", renderIcon: () => <GrokMark size={16} /> },
   hermes: { labelKey: "agentSessions.hermes", renderIcon: () => <HermesMark size={16} /> },
-  opencode: { labelKey: "agentSessions.opencode", renderIcon: () => <OpenCodeMark size={16} /> },
+  opencode: {
+    labelKey: "agentSessions.opencode",
+    renderIcon: () => <OpenCodeMark size={16} />,
+    companionAgents: ["opencode2"],
+  },
+  opencode2: {
+    labelKey: "agentSessions.opencode2",
+    renderIcon: () => <OpenCodeMark size={16} />,
+    companionAgents: ["opencode"],
+  },
 };
 
 export function getAgentLabel(id: ImportAgent, fallbackLabels?: ReadonlyMap<ImportAgent, string>): string {

@@ -306,7 +306,7 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
   }
 }, 90_000);
 
-it("lists, searches, and imports Pi, DeepSeek Harness, and Hermes sessions in an isolated fixture", async () => {
+it("lists, searches, and imports Pi, DeepSeek Harness, Hermes, and OpenCode 2 sessions in an isolated fixture", async () => {
   const fixture = await launchVerificationServer({ ...process.env });
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -351,13 +351,29 @@ it("lists, searches, and imports Pi, DeepSeek Harness, and Hermes sessions in an
     hermesDb.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('hermes-fixture-1', 'assistant', 'Hermes remembered PELICAN.', 1796029252)").run();
     hermesDb.close();
 
+    // Seed OpenCode 2 (V2 + 2.4 session_part) SQLite session under fixture XDG_DATA_HOME/opencode/opencode.db.
+    const ocDir = join(home, ".local", "share", "opencode");
+    mkdirSync(ocDir, { recursive: true });
+    const ocId = "ses_FixtureBase62Case99";
+    const ocDb = new DatabaseSync(join(ocDir, "opencode.db"));
+    ocDb.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, type TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+    ocDb.prepare("INSERT INTO session_v2 VALUES (?, NULL, ?, ?, NULL, ?, ?)").run(ocId, project, "OpenCode 2 PELICAN session", 1796029300000, 1796029310000);
+    ocDb.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run("m1", ocId, "user", 1, 1796029301000, 1796029301000, JSON.stringify({ text: "OpenCode 2 prompt for PELICAN." }));
+    ocDb.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)").run("m2", ocId, "assistant", 2, 1796029302000, 1796029302000, JSON.stringify({ content: [] }));
+    ocDb.prepare("INSERT INTO session_part VALUES (?, ?, 0, 'text', 1796029303000, 1796029303000, ?)").run("m2", ocId, JSON.stringify({ type: "text", text: "OpenCode 2 remembered PELICAN." }));
+    ocDb.close();
+
     const { bot } = (await api("POST", "/api/bots", { name: "Multi-agent importer" })).body;
 
-    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek,hermes&q=PELICAN`);
+    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek,hermes,opencode2&q=PELICAN`);
     expect(combined.status).toBe(200);
-    expect(combined.body.total).toBe(3);
+    expect(combined.body.total).toBe(4);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok", "hermes", "opencode",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok", "hermes", "opencode", "opencode2",
     ]);
 
     const importedDsh = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" });
@@ -375,6 +391,14 @@ it("lists, searches, and imports Pi, DeepSeek Harness, and Hermes sessions in an
     expect(hermesMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
       ["user", "text", "Hermes prompt for PELICAN."],
       ["bot", "text", "Hermes remembered PELICAN."],
+    ]);
+
+    const importedOc2 = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "opencode2", sessionId: ocId });
+    expect(importedOc2.status).toBe(201);
+    const ocMessages = (await api("GET", `/api/threads/${importedOc2.body.task.threadId}/messages?limit=20`)).body.messages;
+    expect(ocMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
+      ["user", "text", "OpenCode 2 prompt for PELICAN."],
+      ["bot", "text", "OpenCode 2 remembered PELICAN."],
     ]);
   } finally {
     await fixture.close();

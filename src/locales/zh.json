@@ -13257,6 +13257,7 @@
   "agentSessions.grok": "Grok",
   "agentSessions.hermes": "Hermes",
   "agentSessions.opencode": "OpenCode",
+  "agentSessions.opencode2": "OpenCode 2",
   "agentSessions.sort": "排序会话",
   "agentSessions.sort.updated": "上次更新",
   "agentSessions.sort.created": "创建时间",

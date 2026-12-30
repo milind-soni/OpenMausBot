@@ -120,10 +120,10 @@ describe("createAgentSessionRoutesFor", () => {
   it("refuses a bot whose engine has no registered session provider", async () => {
     const listed = await call(routesFor("openaiCompat"), "/api/bots/bot-1/agent-sessions");
     expect(listed.status).toBe(400);
-    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, or OpenCode");
+    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, or OpenCode 2");
   });
 
-  it("maps every registered driver kind through sessionImportField and keeps grokBuild non-native", async () => {
+  it("maps every registered driver kind through sessionImportField, treats both opencode and opencode2 as native for opencodeGo, and keeps grokBuild non-native", async () => {
     const registry = createDefaultAgentSessionRegistry();
     expect(sessionImportField(registry, "claudeAgent")).toEqual({ sessionImportAgent: "claude" });
     expect(sessionImportField(registry, "codex")).toEqual({ sessionImportAgent: "codex" });
@@ -148,6 +148,11 @@ describe("createAgentSessionRoutesFor", () => {
     expect(listed.status).toBe(200);
     expect(listed.body.native).toBe(false);
     expect(listed.body.nonNativeReason).toBe("cross-agent");
+
+    const ocCombined = await call(routesFor("opencodeGo", cfg), "/api/bots/bot-1/agent-sessions?agent=opencode,opencode2");
+    expect(ocCombined.status).toBe(200);
+    expect(ocCombined.body.native).toBe(true);
+    expect(ocCombined.body.agentMeta).toEqual({ opencode: { native: true }, opencode2: { native: true } });
   });
 
   it("lists the other agent's sessions for a native bot with cross-agent reason and registered agent descriptors", async () => {
@@ -165,6 +170,7 @@ describe("createAgentSessionRoutesFor", () => {
       { id: "grok", label: "Grok" },
       { id: "hermes", label: "Hermes" },
       { id: "opencode", label: "OpenCode" },
+      { id: "opencode2", label: "OpenCode 2" },
     ]);
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
@@ -215,7 +221,7 @@ describe("createAgentSessionRoutesFor", () => {
 
     const refused = await call(routesFor("openaiCompat", cfg, { registry }), "/api/bots/bot-1/agent-sessions");
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, Agent A, or Agent B");
+    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, OpenCode 2, Agent A, or Agent B");
 
     const handler = routesFor("instA", cfg, { bots: [existingBot], registry });
     const listA = await call(handler, "/api/bots/bot-1/agent-sessions?agent=agent-a");

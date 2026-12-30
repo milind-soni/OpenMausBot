@@ -1,7 +1,7 @@
 # Import a terminal agent session
 
 A conversation started in Claude Code, Codex, Pi, Antigravity, Muse Code,
-DeepSeek Harness, Grok, Hermes, or OpenCode on this
+DeepSeek Harness, Grok, Hermes, OpenCode, or OpenCode 2 on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -18,7 +18,8 @@ modes. It appears for any bot running on a registered agent driver (`claudeAgent
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all
-built-in agents with the bot's own agent chosen first; choosing others shows
+built-in agents with the bot's own agent chosen first (and both OpenCode and
+OpenCode 2 selected together for an OpenCode bot); choosing others shows
 their sessions with a line that they will open as a new conversation on this bot. The dialog opens with the newest 250
 sessions; the search runs on the server over every session file — id, title,
 folder, model, last reply and the whole conversation text through a local FTS5
@@ -106,6 +107,11 @@ a conversation already holds is not offered again.
   completed `kv['migration.v1-v2']` import) and pre-1.2 legacy `storage/` JSON
   files, preserving case-sensitive Base62 `ses_...` IDs and decoding tool parts
   and compaction summaries.
+- The OpenCode 2 list scans `<XDG_DATA_HOME>/opencode/` (`opencode.db`, channel
+  DBs `opencode-*.db`, or `$OPENCODE_DB`) for `session_v2` / `session_message`
+  and OpenCode 2.4 `session_part` rows (`parent_id IS NULL`, `time_archived IS
+  NULL`) using covering-index discovery aggregates and lazy `session_part`
+  hydration, resuming natively on `opencodeGo` bots alongside OpenCode V1.
 - The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
@@ -306,7 +312,7 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode). A bot
+- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, OpenCode 2). A bot
   whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the

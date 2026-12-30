@@ -11,6 +11,7 @@ export type ImportAgent =
   | "grok"
   | "hermes"
   | "opencode"
+  | "opencode2"
   | (string & {});
 
 /** Creates the conversation from an imported terminal session and selects it, without blocking the dispatcher. */

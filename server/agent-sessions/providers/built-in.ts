@@ -7,6 +7,7 @@ import { GrokSessionProvider } from "./grok.ts";
 import { HermesSessionProvider } from "./hermes.ts";
 import { MuseSessionProvider } from "./muse.ts";
 import { OpenCodeSessionProvider } from "./opencode.ts";
+import { OpenCode2SessionProvider } from "./opencode2.ts";
 import { PiSessionProvider } from "./pi.ts";
 
 export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
@@ -20,5 +21,6 @@ export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
     GrokSessionProvider,
     HermesSessionProvider,
     OpenCodeSessionProvider,
+    OpenCode2SessionProvider,
   ]);
 }
