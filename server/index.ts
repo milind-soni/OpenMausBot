@@ -1,4 +1,5 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
+import { createSuggestionsHost } from "./host/suggestions-host.ts";
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { createChatFeedbackRoute } from "./routes/chat-feedback.ts";
 import { feedbackInstruction, feedbackWriteRefused, protectsFeedback, type FeedbackCheck } from "./chat-feedback.ts";
