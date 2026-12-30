@@ -627,14 +627,14 @@ export class BrowserSteps {
       const page = geometry ?? parseGeometry(raw);
       const selector = typeof call.args.selector === "string" ? call.args.selector : "";
       const stayed = state.typedOn !== null && page !== null && page.url === state.typedOn.url && page.loadedAt === state.typedOn.loadedAt;
-      const checkable = typing && stayed && !/[\r\n]/u.test(String(call.args.text));
-      const missed = !ok || !selector ? null : state.disabled ? disabledTarget(tool)
-        : checkable && await holdsText(read, selector, String(call.args.text)) === false ? textNotLanded(tool) : null;
+      const singleLine = typing && !/[\r\n]/u.test(String(call.args.text));
+      const held = singleLine && stayed && selector && !state.disabled ? await holdsText(read, selector, String(call.args.text)) : null;
+      const missed = !ok || !selector ? null : state.disabled ? disabledTarget(tool) : held === false ? textNotLanded(tool) : null;
       if (missed) {
         out.failed = true;
         out.parts.push({ type: "text", text: missed });
         this.inputLog.record({ who: "bot", reason: state.disabled ? "target_not_actionable" : "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
-      } else if (typing && (geometry || raw !== undefined) && typedLanded(geometry, raw) === false) {
+      } else if (singleLine && held === null && (!state.typedOn || !page || stayed) && typedLanded(geometry, raw) === false) {
         this.inputLog.record({ who: "bot", reason: "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
       }
       this.health.setPage(call.session, page?.url ?? null, page?.loadedAt ?? null);

@@ -253,6 +253,26 @@ describe("around every bot's browser call", () => {
     expect(lines.join("\n")).not.toContain("ada");
   });
 
+  it("counts a confirmed fill once even when the page moves focus or opens the results", async () => {
+    const lines: string[] = [];
+    const { daemon, run } = await setup({ inputLog: createBrowserInputLog((line) => lines.push(line)) });
+    daemon.geometry.typed = false;
+    daemon.elements = { "#search": { value: "webgpu" }, "#rich": { text: "Web GPU" }, "#empty": { value: "" } };
+    for (const selector of ["#search", "#rich"]) {
+      const result = await run("fill", { selector, text: "webgpu" });
+      expect(result.failed).toBeUndefined();
+    }
+    await run("fill", { selector: "#empty", text: "webgpu" }, () => { daemon.geometry.url += "?q=webgpu"; });
+    await run("type", { selector: "#empty", text: "webgpu\n" });
+    expect(lines).toEqual([]);
+    expect(daemon.actions().filter(action => action === "inputvalue")).toHaveLength(2);
+    const dropped = await run("fill", { selector: "#empty", text: "webgpu" });
+    expect(dropped.failed).toBe(true);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("typed_not_landed");
+    expect(lines[0]).not.toContain("webgpu");
+  });
+
   it("calls a click on a disabled target, and a fill or type whose text is not in its target, an error, as the engine does not", async () => {
     const lines: string[] = [];
     const { daemon, run } = await setup({ inputLog: createBrowserInputLog((line) => lines.push(line)) });
