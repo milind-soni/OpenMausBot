@@ -362,7 +362,7 @@ export class FakeChrome implements CdpTransport {
       case "Runtime.callFunctionOn": {
         const fn = String(params.functionDeclaration);
         const args = (params.arguments as Array<{ value?: unknown }> | undefined) ?? [];
-        if (fn.includes("querySelectorAll(css)") || fn.includes("createTreeWalker")) {
+        if (params.objectId === "document" && (fn.includes("querySelectorAll(css)") || fn.includes("createTreeWalker"))) {
           const wanted = String(args[0]?.value ?? "");
           const found = page.elements.map((element, i) => ({ element, i })).filter(({ element }) => (fn.includes("createTreeWalker") ? element.name.toLowerCase().includes(wanted.toLowerCase()) : element.selector === wanted));
           return found.length === 1 ? { result: { type: "object", objectId: `node-${found[0]!.i + 1}` } } : { result: { type: "number", value: found.length } };
@@ -422,7 +422,15 @@ export class FakeChrome implements CdpTransport {
   #call(page: FakePage, fn: string, objectId: string, args: Array<{ value?: unknown }>): unknown {
     const index = Number(objectId.replace("node-", "")) - 1;
     const element = page.elements[index];
-    if (fn.includes("wantEnabled")) return { disabled: false, covering: null };
+    if (fn.includes("wantEnabled")) {
+      if (!element?.box) return { problem: "hidden" };
+      const [left, top, width, height] = element.box;
+      const point = { x: left + width / 2, y: top + height / 2 };
+      if (args[1]?.value && this.#elementAt(page, point.x, point.y) !== index) return { problem: "covered", covering: "another element" };
+      const preferred = args[4]?.value as { x: number; y: number } | null;
+      const armed = Boolean(args[5]?.value) && (!args[0]?.value || (preferred?.x === point.x && preferred.y === point.y));
+      return { points: [point], name: element.name, role: element.role, armed, ...this.viewport };
+    }
     if (fn.includes("nonText") && fn.includes("contenteditable")) return element?.editable ? { kind: "text" } : null;
     if (fn.includes("root.activeElement")) return page.focused === index;
     if (fn.includes("innerText ?? this.textContent")) return element ? element.value ?? element.name : "";

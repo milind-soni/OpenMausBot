@@ -50,6 +50,8 @@
     "bench:registry": "node --experimental-strip-types scripts/bench-registry.ts",
     "bench:runtime-reads": "node --experimental-strip-types scripts/bench-runtime-reads.ts",
     "bench:today": "node --experimental-strip-types scripts/bench-today.ts",
+    "bench:browser-targets": "node --experimental-strip-types scripts/bench-browser-targets.ts",
+    "bench:agent-browser-targets": "node --experimental-strip-types scripts/bench-agent-browser-targets.ts",
     "bench:browser-stream": "node --experimental-strip-types scripts/bench-browser-stream.ts",
     "bench:desktop": "node --experimental-strip-types scripts/bench-desktop.ts",
     "perf:gate": "node --experimental-strip-types scripts/perf-gate/run.ts",

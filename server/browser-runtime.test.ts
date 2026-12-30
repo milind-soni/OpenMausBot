@@ -619,6 +619,7 @@ describe("server-owned browser MCP runtime", () => {
     const commands: Array<{ session: string; command: Record<string, unknown> }> = [];
     const value = runtime({ relayCommand: async (_spec, session, command) => {
       commands.push({ session, command });
+      if (command.action === "evaluate") return { success: true, data: { result: 1 } };
       return { success: true, data: { selector: "#cv", uploaded: 1, lifecycle: { launched: false, relaunchedBrowser: false } } };
     } });
     const result = await value.agentRpc("s", spec(), "tools/call", {
@@ -626,12 +627,25 @@ describe("server-owned browser MCP runtime", () => {
     }) as { isError?: boolean; content: Array<{ text: string }> };
     await value.agentRpc("s", spec(), "tools/call", { name: BROWSER_HOVER_TOOL, arguments: { selector: "@e4", files: ["/files/cv.pdf"] } });
     expect(commands).toEqual([
+      { session: "s", command: { action: "evaluate", script: expect.stringContaining('querySelectorAll("#cv")') } },
       { session: "s", command: { action: "upload", selector: "#cv", files: ["/files/cv.pdf"] } },
       { session: "s", command: { action: "hover", selector: "@e4" } },
     ]);
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text).toContain('"uploaded":1');
     expect(result.content[0].text).not.toContain("lifecycle");
+  });
+
+  it("does not send input when a selector matches several elements", async () => {
+    const relayCommand = vi.fn(async () => ({ success: true, data: { result: 2 } }));
+    const value = runtime({ relayCommand });
+    const engine = spec();
+    for (const name of ["agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_select", BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL]) {
+      const result = await value.agentRpc("ambiguous", engine, "tools/call", { name, arguments: { selector: ".open" } });
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple.*@e/u) }] });
+    }
+    expect(relayCommand).toHaveBeenCalledTimes(6);
+    expect(value.interrupted("ambiguous")).toBe(false);
   });
 
   it("answers a refused relay command as a tool error, and a silent one as a lost call", async () => {
@@ -662,7 +676,7 @@ describe("server-owned browser MCP runtime", () => {
         return { content: [{ type: "text", text: `ran ${name}` }] };
       },
       command: async () => { throw new Error("no page read in this test"); },
-      callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: { uploaded: 1 }, launched: false }; },
+      callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: body.action === "evaluate" ? { result: 1 } : { uploaded: 1 }, launched: false }; },
       screenshot: async () => Buffer.from(""),
       loginEngine: async () => null,
       plan: async () => { throw new Error("no plan in this test"); },
@@ -677,7 +691,7 @@ describe("server-owned browser MCP runtime", () => {
     await value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "http://far.test/" } });
     expect(tools.slice(3).map(([name]) => name)).toEqual(["agent_browser_open", "agent_browser_snapshot"]);
     await value.agentRpc("far", daemon.spec, "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] } });
-    expect(commands).toEqual([{ action: "upload", selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] }]);
+    expect(commands).toEqual([{ action: "hover", selector: "@e1" }, { action: "evaluate", script: expect.stringContaining('querySelectorAll("#cv")') }, { action: "upload", selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] }]);
     expect(relayCommand).not.toHaveBeenCalled();
     // Lost there: latched as any lost call, and the check that it ended is asked there too.
     silent = true;

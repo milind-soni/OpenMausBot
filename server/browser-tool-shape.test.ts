@@ -133,6 +133,44 @@ describe("browser tool shaping", () => {
     }
   });
 
+  it("keeps late row hints without cutting a ref, and leaves ordinary tool output alone", () => {
+    const start = '- link "Top" [ref=e1]';
+    const end = '  - button "Open" [disabled, ref=e113] hint="in:Birch"';
+    const text = [start, ...Array<string>(1_150).fill('- text: Previous invoices'), '- row "Birch"', end].join("\n");
+    const result = { content: [{ type: "text", text }] };
+    const shape = (toolName: string) => (shapeBrowserToolResult(result, { toolName, budget: 4_000 }) as typeof result).content[0]!.text;
+    for (const toolName of ["agent_browser_snapshot", "agent_browser_open"]) {
+      const shaped = shape(toolName);
+      expect(shaped.length).toBeLessThan(4_600);
+      expect(shaped).toContain(start);
+      expect(shaped).toContain('- row "Birch"\n' + end);
+      expect(shaped).toContain("TRUNCATED by OpenMausBot");
+    }
+    expect(shape("agent_browser_get_text")).not.toContain(end);
+  });
+
+  it("adds the last section of a dense snapshot without losing any previously shown refs", () => {
+    const links = Array.from({ length: 1_200 }, (_, i) => `- link "Invoice ${i}" [ref=e${i + 1}]`);
+    const footer = '- heading "Footer" [level=2, ref=e1201]\n- button "Finish" [ref=e1202] hint="in:Footer"';
+    const result = { content: [{ type: "text", text: links.join("\n") + "\n" + footer }] };
+    const shape = (toolName: string) => (shapeBrowserToolResult(result, { toolName }) as typeof result).content[0]!.text;
+    const refs = (tree: string) => new Set(tree.match(/\bref=e\d+\]/gu));
+    const previous = refs(shape("agent_browser_get_text"));
+    const snapshot = shape("agent_browser_snapshot");
+    expect(snapshot).toContain(footer);
+    expect(snapshot).toContain("lines omitted");
+    expect(snapshot.length).toBeLessThan(DEFAULT_BROWSER_RESULT_BUDGET + 600);
+    const shown = refs(snapshot);
+    expect([...previous].filter(ref => !shown.has(ref))).toEqual([]);
+  });
+
+  it("keeps the usual text window when the initial lines already contain every ref", () => {
+    const text = '- button "First" [ref=e1]\n' + "- text: Notices\n".repeat(1_200);
+    const result = { content: [{ type: "text", text }] };
+    const shaped = shapeBrowserToolResult(result, { toolName: "agent_browser_snapshot", budget: 1_500 }) as typeof result;
+    expect(shaped.content[0]!.text).not.toContain("(lines omitted)");
+  });
+
   it("cuts oversized text to the budget and says how to narrow the next call", () => {
     const text = "line of accessibility tree\n".repeat(4_000);
     const shaped = shapeBrowserToolResult({ content: [{ type: "text", text }], structuredContent: {} }, { toolName: "agent_browser_snapshot" }) as { content: Array<{ text: string }> };

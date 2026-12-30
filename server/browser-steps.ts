@@ -13,8 +13,9 @@ import { RelayPorts, RelayTimeout, relay, relayPorts, relayTarget, type RelayAns
 import { attachesToChrome, type BrowserSpawnSpec } from "./browser-runtime.ts";
 import type { RemoteEngine, RemoteOf } from "./browser-remote.ts";
 import { planAction, PLANNED_TOOLS, type PlannedRead, type TapeEntry } from "./browser-plan.ts";
-import { sanitizeUrl, scrubBrowserResult } from "./browser-tool-shape.ts";
+import { OBSERVE_PAGE_SCRIPT, parsePageText, sanitizeUrl, scrubBrowserResult, type PageState } from "./browser-tool-shape.ts";
 import { browserEgress } from "./browser/egress/registry.ts";
+import type { NativeRef } from "./browser/agent-pointer.ts";
 import { browserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
 import { chromeLauncher } from "./browser/chrome/launcher.ts";
 
@@ -252,35 +253,39 @@ function pageKey(href: string): string | null {
 }
 
 export class RefIndex {
-  private refs = new Map<string, { role: string; name: string; inFrame: boolean }>();
+  private refs = new Map<string, NativeRef>();
+
+  values(): Iterable<NativeRef> { return this.refs.values(); }
+  entries(): Iterable<[string, NativeRef]> { return this.refs.entries(); }
 
   replace(texts: readonly string[], refs?: unknown): void {
     this.refs.clear();
-    const frames: number[] = [];
+    const frames: { indent: number; ref?: string }[] = [];
     for (const text of texts) {
       for (const line of text.split("\n")) {
         const item = /^(\s*)- ([^\s"[\]]+)(?: "((?:[^"\\]|\\.)*)")?/u.exec(line);
         if (!item) continue;
         const indent = item[1]!.length;
-        while (frames.length && frames.at(-1)! >= indent) frames.pop();
-        const ref = /\[ref=(e\d+)\]/u.exec(line)?.[1];
+        while (frames.length && frames.at(-1)!.indent >= indent) frames.pop();
+        const ref = /^\s+\[(?:[^\]\n]*, )?ref=(e\d+)\]/u.exec(line.slice(item[0].length))?.[1];
         let name = item[3] ?? "";
         try { name = JSON.parse(`"${name}"`) as string; } catch {}
-        if (ref) this.refs.set(ref, { role: item[2]!, name, inFrame: frames.length > 0 });
-        if (item[2]!.toLowerCase() === "iframe") frames.push(indent);
+        const frameRef = frames.length === 1 ? frames[0]!.ref : undefined;
+        if (ref) this.refs.set(ref, { role: item[2]!, name, inFrame: frames.length > 0, ...(frameRef && { frameRef }) });
+        if (item[2]!.toLowerCase() === "iframe") frames.push({ indent, ref });
       }
     }
     for (const [ref, value] of Object.entries(record(refs) ?? {})) {
       const known = this.refs.get(ref);
       const entry = record(value);
       if (!entry) continue;
-      this.refs.set(ref, { role: String(entry.role ?? known?.role ?? ""), name: String(entry.name ?? known?.name ?? ""), inFrame: known?.inFrame ?? false });
+      this.refs.set(ref, { ...known, role: String(entry.role ?? known?.role ?? ""), name: String(entry.name ?? known?.name ?? ""), inFrame: known?.inFrame ?? false });
     }
   }
 
   clear(): void { this.refs.clear(); }
 
-  get(selector: string): { role: string; name: string; inFrame: boolean } | undefined {
+  get(selector: string): NativeRef | undefined {
     const ref = /^@?(e\d+)$/u.exec(selector.trim())?.[1];
     return ref ? this.refs.get(ref) : undefined;
   }
@@ -509,6 +514,15 @@ export class BrowserSteps {
 
   private target(call: { session: string; spec: SessionSpec }): RelayTarget { return relayTarget(call.spec, call.session); }
 
+  async observePage(call: StepCall, timeoutMs: number): Promise<PageState | null> {
+    if (call.stopped() || this.remote(call.session) || this.ports.isTripped(call.session)) return null;
+    const target = this.target(call);
+    const probe = await this.probe(target);
+    if (!probe?.connected || call.stopped()) return null;
+    const answer = await this.reader(target, probe, timeoutMs)({ action: "evaluate", script: OBSERVE_PAGE_SCRIPT });
+    return answer?.success ? parsePageText(answer.data?.result) : null;
+  }
+
   /** Never throws. */
   async before(call: StepCall): Promise<StepState> {
     const tape = this.tapes.get(call.session);
@@ -562,7 +576,6 @@ export class BrowserSteps {
       ? this.write(call, state, { ok, imageSkipped: call.alive() ? "person-took-control" : "turn-ended", engineMs, ...facts }) : null;
     try {
       if (ok && (REFS_RESET.has(tool) || (tool === "agent_browser_click" && call.args.newTab === true))) steps.refs.clear();
-      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) steps.refs.replace(textsOf(result), engineData(result)?.refs);
       if (ok && tool === "agent_browser_screenshot" && call.args.annotate === true) steps.refs.clear();
       if (ok && tool === "agent_browser_close") {
         steps.running = false;
@@ -581,6 +594,7 @@ export class BrowserSteps {
       if ((aliveAfter === true && state.aliveBefore === false) || engineStarted || startedElsewhere) {
         await this.started(call, steps, state.wasRunning || startedElsewhere, out);
       }
+      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) steps.refs.replace(textsOf(result), engineData(result)?.refs);
       if (aliveAfter !== null) steps.running = aliveAfter;
       if (!probe?.connected) {
         if (state.recorded) await this.write(call, state, { ok, imageSkipped: aliveAfter === false ? "no-browser" : "page-not-responding", engineMs });

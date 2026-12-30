@@ -41,6 +41,42 @@ describe("the engine's loopback command relay", () => {
     await expect(relay(daemon.port, { action: "errors" }, { timeoutMs: 100 })).rejects.toBeInstanceOf(RelayTimeout);
   });
 
+  it("refuses an oversized declared answer before waiting for its body", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "Content-Length": 1_000_000 });
+      response.flushHeaders();
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as { port: number }).port;
+      await expect(relay(port, { action: "console" }, { timeoutMs: 500, maxBytes: 1_024 })).rejects.toThrow(/too large/u);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it("bounds the full response time and reads UTF-8 split between chunks", async () => {
+    const message = Buffer.from(JSON.stringify({ success: true, data: { text: "初めて 🎉" } }));
+    const server = createServer((request, response) => {
+      request.resume();
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.write(message.subarray(0, message.length - 5));
+      if (++calls === 1) setImmediate(() => response.end(message.subarray(-5)));
+    });
+    let calls = 0;
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as { port: number }).port;
+      await expect(relay(port, { action: "errors" }, { timeoutMs: 1_000, maxBytes: message.length })).resolves.toMatchObject({ success: true, data: { text: "初めて 🎉" } });
+      await expect(relay(port, { action: "errors" }, { timeoutMs: 150 })).rejects.toBeInstanceOf(RelayTimeout);
+      expect(calls).toBe(2);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   it("finds the port in the daemon's .stream file, and trusts it only for a daemon that names this session", async () => {
     const daemon = await fake("bot-a");
     const ports = new RelayPorts();

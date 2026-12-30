@@ -1,0 +1,85 @@
+export const INTERACTIVE = new Set([
+  "button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "menuitem",
+  "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "treeitem", "iframe",
+  "disclosureTriangle", "date", "dateTime", "inputTime", "colorWell",
+]);
+
+export const CONTROL_SELECTOR = [
+  "a[href]", "button", "input", "select", "textarea", "summary", "iframe", "[onclick]", '[tabindex]:not([tabindex^="-"])', '[contenteditable]:not([contenteditable="false" i])', "audio[controls]", "video[controls]",
+  ...Array.from(INTERACTIVE, (role) => `[role~="${role}" i]`),
+].join(",");
+
+export const BUTTON_TEXT = `element => {
+  if (!element.querySelector('[role="tooltip"], [aria-hidden="true" i]')) return element.innerText || element.textContent || "";
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let caption = "";
+  for (let node = walker.nextNode(); node && caption.length < 512; node = walker.nextNode()) {
+    if (!node.parentElement?.closest('[role="tooltip"], [aria-hidden="true" i], [hidden], script, style')) caption += node.data;
+  }
+  return caption.trim() ? caption : element.innerText || element.textContent || "";
+}`;
+
+export const ROW_LABEL = `element => {
+  const row = element.closest('tr, [role="row"]');
+  const header = row?.querySelector(':scope > th:not([scope="col"]), :scope > [role="rowheader"]')
+    ?? row?.querySelector(':scope > :is(td,[role="cell"],[role="gridcell"]):first-child');
+  return (header?.getAttribute("aria-label") || header?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+}`;
+
+export const ACTION_ROLES = new Set([
+  "button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem", "switch", "radio", "checkbox",
+]);
+
+export const ACTION_SELECTOR = [
+  "button", "a[href]", "summary", "input[type=submit]", "input[type=button]", "input[type=image]", "input[type=reset]",
+  ...Array.from(ACTION_ROLES, role => `[role~="${role}" i]`),
+].join(",");
+
+export const SUBMISSION = `button => {
+  const form = button.form;
+  if (!form || !["submit", "image"].includes(button.type)) return;
+  const read = (key, fallback) => button.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
+  const path = read("action", "");
+  let url = path || location.href;
+  try { url = new URL(url, document.baseURI).href; } catch {}
+  return JSON.stringify([url, read("method", "get").toLowerCase(), read("target", "")]);
+}`;
+
+export interface AXName {
+  value?: unknown;
+  sources?: Array<{ type?: string; value?: { value?: unknown } }>;
+}
+
+const COUNT = / \(\d+\)$/u;
+
+// Chrome 151 and 159 keep the visible caption as a superseded name source when ARIA supplies the accessible name.
+export function actionCaption(name: AXName | undefined): string | undefined {
+  const contents = name?.sources?.find(s => s.type === "contents");
+  if (!contents) return;
+  const caption = String(contents.value?.value ?? "").replace(/\s+/gu, " ").trim().slice(0, 512);
+  const label = String(name?.value ?? "").replace(/\s+/gu, " ").trim();
+  return caption.replace(COUNT, "") === label ? label : caption;
+}
+
+export const ACTION_DETAILS = `action => {
+  const details = {};
+  const labelledBy = action.getAttribute("aria-labelledby");
+  const references = labelledBy?.trim().split(/\\s+/).map(id => {
+    const node = action.getRootNode().getElementById(id);
+    return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
+  }).join(" ");
+  const label = references || action.getAttribute("aria-label");
+  const caption = action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : (${BUTTON_TEXT})(action);
+  const name = ((label || caption).trim() || action.getAttribute("alt") || action.title || "").replace(/\\s+/g, " ").trim().slice(0, 512);
+  details.name = name;
+  details.row = (${ROW_LABEL})(action);
+  if (action.matches("a[href]")) details.url = action.href;
+  details.submission = (${SUBMISSION})(action);
+  const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
+  const visible = text && text.replace(${COUNT}, "") === name ? name : text;
+  details.caption = visible;
+  details.role = action.getAttribute("role")?.trim().toLowerCase() ||
+    (action.matches("a[href]") ? "link" : action.matches("summary") ? "DisclosureTriangle" : "button");
+  details.identity = JSON.stringify([name, visible, details.role, action.type, details.row, details.url, details.submission, action.getAttribute("formaction")]);
+  return details;
+}`;

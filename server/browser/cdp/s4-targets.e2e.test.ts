@@ -1,0 +1,341 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { hostTimeout } from "../../testing/host-timeout.ts";
+import type { CdpPage } from "./page.ts";
+import { FixtureServer } from "./testing/fixtures.ts";
+import { CHROME, forbiddenCommands, startChrome, type RunningChrome } from "./testing/real-chrome.ts";
+import { controlCases, exerciseTarget, mutationCases, recordCases, targetCases } from "./testing/target-cases.ts";
+
+describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
+  let fx: FixtureServer;
+  let run: RunningChrome;
+  let page: CdpPage;
+  beforeAll(async () => {
+    fx = await FixtureServer.start();
+    run = await startChrome("targets");
+    page = await run.browser.waitForPage();
+    await page.emulateSize({ width: 1280, height: 720 });
+  }, hostTimeout(180_000));
+
+  afterAll(async () => {
+    await run?.close();
+    await fx?.close();
+  });
+
+  it.each([...targetCases, ...controlCases, ...mutationCases, ...recordCases])("$name", async (scenario) => {
+    const result = await exerciseTarget(fx, page, run.trace, scenario, scenario.refuse ? 400 : 1_500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each([
+    { selector: 'xpath=//button[@id="invoice"]' },
+    { selector: '//button[normalize-space()="Open invoice"]' },
+    { selector: "xpath=//button", refuse: "ambiguous" as const },
+    { selector: "xpath=//button[@id='missing']", refuse: "not-found" as const },
+    { selector: "xpath=//button[", refuse: "invalid-selector" as const },
+    { selector: "xpath=//button[@id='invoice']/text()", refuse: "invalid-selector" as const },
+    { selector: "xpath=count(//button)", refuse: "invalid-selector" as const },
+  ])("resolves XPath only to a single element for $selector", async ({ selector, refuse }) => {
+    const html = '<button id="invoice" data-pick="target">Open invoice</button><button data-pick="other">Refund</button>';
+    const result = await exerciseTarget(fx, page, run.trace, { name: selector, html, selector, refuse }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each([
+    { name: "three pixels of the edge", masks: '<aside style="left:103px;width:200px"></aside>' },
+    { name: "a gap between covers", masks: '<aside style="left:75px;width:51px"></aside><aside style="left:141px;width:160px"></aside>' },
+    { name: "only part of a remote frame", masks: '<aside style="left:103px;width:200px"></aside>', frame: "cross" as const },
+  ])("finds a hit when the page exposes $name", async ({ name, masks, frame }) => {
+    const subject = frame ? "<iframe></iframe>" : '<button data-pick="target" id="invoice">Open invoice</button>';
+    const html = subject + masks.replaceAll("<aside", '<aside data-pick="other"') + "<style>aside{position:absolute;z-index:1;top:40px;height:100px}</style>";
+    const result = await exerciseTarget(fx, page, run.trace, { name, html, frame }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each(["same", "cross"] as const)("checks a narrow opening above a %s frame without querying Chrome for each point", async (frame) => {
+    const html = `<iframe style="width:400px;height:200px"></iframe>
+      <aside data-pick="other" style="left:80px;width:50px"></aside>
+      <aside data-pick="other" style="left:149px;width:125px"></aside>
+      <style>aside{position:absolute;top:40px;height:100px;z-index:1}</style>`;
+    const start = run.trace.length;
+    const result = await exerciseTarget(fx, page, run.trace, { name: "gap over frame", html, frame }, 650);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+    expect(run.trace.slice(start).filter(item => item.method === "DOM.getNodeForLocation").length).toBeLessThan(10);
+  });
+
+  it.each([
+    { name: "a menu action", html: '<div role="menu"><div data-pick="target" role="menuitem" id="invoice">Open invoice</div></div>' },
+    { name: "a tab", html: '<div role="tablist"><div data-pick="target" role="tab" id="invoice">Open invoice</div></div>' },
+    { name: "a disclosure", html: '<details><summary data-pick="target" id="invoice">Open invoice</summary></details>' },
+    { name: "a visible caption with a fixed aria-label", html: '<button aria-label="Open invoice" data-pick="target" id="invoice">Open invoice</button>' },
+  ])("does not press $name that changed on hover", async ({ name, html }) => {
+    const script = '<script>invoice.onmouseenter=()=>{invoice.textContent="Delete";invoice.dataset.pick="other"}</script>';
+    const result = await exerciseTarget(fx, page, run.trace, { name, html: html + script, selector: "#invoice", refuse: "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each(["table", "grid"])("checks the name of a recycled %s row without a row header", async (kind) => {
+    const action = '<button id="invoice" data-pick="target">Open invoice</button>';
+    const html = kind === "grid"
+      ? `<div role="grid"><div role="row"><div role="gridcell" id="account">Birch</div><div role="gridcell">${action}</div></div></div>`
+      : `<table><tr><td id="account">Birch</td><td>${action}</td></tr></table>`;
+    const afterSnapshot = 'account.textContent="Maple";invoice.dataset.pick="other"';
+    const result = await exerciseTarget(fx, page, run.trace, { name: "recycled row", html, afterSnapshot, refuse: "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it("hits the button around a covered caption and ignores an invisible copy", async () => {
+    const html = `<button data-pick="other" style="visibility:hidden">Open invoice</button>
+      <button id="invoice" data-pick="target"><span>Open invoice</span></button>
+      <aside data-pick="other" style="position:absolute;left:121px;top:70px;width:118px;height:36px">Copied</aside>`;
+    const result = await exerciseTarget(fx, page, run.trace, { name: "covered caption", html, selector: 'text="Open invoice"' }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it("keeps the named action when its decorative counter changes on hover", async () => {
+    await page.navigate(fx.page("/counter", '<!doctype html><button onmouseenter="this.lastElementChild.textContent=2" onclick="document.title=42">Continue <span aria-hidden="true">1</span></button>'));
+    const { tree } = await page.snapshot();
+    const ref = /button "Continue\s*".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.evaluate("document.title")).toBe("42");
+  });
+
+  it.each(["Continue (3)", "Delete (3)", "Continue ($3)"])("checks the visible caption when a badge appears on hover — %s", async (caption) => {
+    const html = `<button id="invoice" data-pick="target" aria-label="Continue">Continue</button>
+      <script>invoice.onmouseenter=()=>{invoice.textContent=${JSON.stringify(caption)}}</script>`;
+    const refuse = caption === "Continue (3)" ? undefined : "stale-ref" as const;
+    const result = await exerciseTarget(fx, page, run.trace, { name: "badge", html, selector: "#invoice", refuse }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each([
+    { change: 'invoice.textContent="Cancel subscription"', name: "different visible text" },
+    { change: 'invoice.setAttribute("role","switch")', name: "different role" },
+    { change: 'invoice.textContent="Open invoice (3)"', name: "numeric badge", valid: true },
+  ])("checks a fixed accessible name against the snapshot after a $name", async ({ change, name, valid }) => {
+    const html = '<button id="invoice" data-pick="target" aria-label="Open invoice">Open invoice</button>';
+    const afterSnapshot = valid ? change : change + ';invoice.dataset.pick="other"';
+    const result = await exerciseTarget(fx, page, run.trace, { name, html, afterSnapshot, refuse: valid ? undefined : "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it("refuses a tab whose role was removed after the snapshot", async () => {
+    const html = '<button role="tab" id="invoice" data-pick="target">Open invoice</button>';
+    const afterSnapshot = 'invoice.removeAttribute("role");invoice.dataset.pick="other"';
+    const result = await exerciseTarget(fx, page, run.trace, { name: "removed tab", html, afterSnapshot, refuse: "stale-ref" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it("leaves a checkbox alone when entry has already checked it", async () => {
+    const html = '<!doctype html><title>Log</title><input id="box" type="checkbox" onmouseenter="this.checked=true" onpointerdown="document.title+=1">';
+    await page.navigate(fx.page("/toggle", html));
+    await page.mouse.move(300, 200);
+    expect(await page.check({ selector: "#box" })).toEqual({ checked: true, changed: true });
+    expect(await page.evaluate("document.title")).toBe("Log");
+    expect(await page.evaluate("box.checked")).toBe(true);
+  });
+
+  it("fills the date and time controls by their own refs", async () => {
+    await page.navigate(fx.page("/dates", '<input type="date" aria-label="Day"><input type="time" aria-label="Start"><input type="month" aria-label="Month">'));
+    const { tree } = await page.snapshot();
+    for (const [name, value] of [["Day", "2026-10-02"], ["Start", "11:45"], ["Month", "2026-10"]]) {
+      const ref = tree.split("\n").find((line) => line.includes(`"${name}"`))?.match(/\[ref=(e\d+)\]/)?.[1];
+      expect(ref, tree).toBeTruthy();
+      await page.fill({ ref: ref! }, value);
+    }
+    expect(await page.evaluate('[...document.querySelectorAll("input")].map(input=>input.value)')).toEqual(["2026-10-02", "11:45", "2026-10"]);
+  });
+
+  it("keeps custom controls reachable after a long list of plain text", async () => {
+    const list = "<p>Read the invoice</p>".repeat(200);
+    await page.navigate(fx.page("/list", `${list}<div style="cursor:pointer">Manage</div><div onclick="this.textContent='Opened'">Open</div>`));
+    const { tree } = await page.snapshot();
+    expect(tree).toMatch(/\[ref=e\d+\] \[cursor=pointer\][:\s]+(?:- text: )?Manage/);
+    const ref = /\[ref=(e\d+)\]: Open$/.exec(tree)?.[1];
+    expect(ref).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.visibleText()).toContain("Opened");
+  });
+
+  it("waits for the child to receive the move when a fresh iframe misses the first one", async () => {
+    fx.page("/remote-control", `<button style="margin:50px" onpointermove="this.dataset.ready='yes'"
+      onpointerdown="document.title=this.dataset.ready||'early'">Export</button>`);
+    await page.navigate(fx.page("/remote-owner", `<iframe src="${fx.crossSiteUrl("/remote-control")}"></iframe>`));
+    const frameId = page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id;
+    const { tree } = await page.snapshot();
+    const ref = /"Export".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await page.mouse.move(2, 2);
+    const move = vi.spyOn(page.mouse, "move").mockResolvedValueOnce(undefined);
+    try {
+      await page.click({ ref: ref! }, { timeoutMs: 1_000 });
+      expect(move.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      move.mockRestore();
+    }
+    expect(await page.evaluate("document.title", { frameId })).toBe("yes");
+  });
+
+  it.each([
+    { name: "retries a missed move", missed: true, hide: false },
+    { name: "accepts a menu opening on entry", missed: false, hide: true },
+  ])("frame hover $name", async ({ missed, hide }) => {
+    fx.page("/remote-menu", `<button style="margin:50px" onpointerover="document.title='Menu'; this.hidden=${hide}">Actions</button>`);
+    await page.navigate(fx.page("/menu-owner", `<iframe src="${fx.crossSiteUrl("/remote-menu")}"></iframe>`));
+    const frameId = page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id;
+    const { tree } = await page.snapshot();
+    const ref = /"Actions".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await page.mouse.move(2, 2);
+    const move = vi.spyOn(page.mouse, "move");
+    if (missed) move.mockResolvedValueOnce(undefined);
+    try {
+      await page.hover({ ref: ref! }, { timeoutMs: 1_000 });
+      expect(await page.evaluate("document.title", { frameId })).toBe("Menu");
+      if (missed) expect(move.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      move.mockRestore();
+    }
+  });
+
+  it.each([
+    { cross: false, inside: true },
+    { cross: true, inside: true },
+    { cross: false, inside: false },
+    { cross: true, inside: false },
+  ])("stops a late cover at frame press (cross site $cross, inside $inside)", async ({ cross, inside }) => {
+    const listen = `<script>document.addEventListener("pointerdown", e => document.title=e.target.id || "pressed", true)</script>`;
+    const url = fx.page("/frame-press", `<button style="margin:40px" id="pay">Pay</button>${listen}`);
+    await page.navigate(fx.page("/frame-page", `<iframe src="${cross ? fx.crossSiteUrl("/frame-press") : url}"></iframe>${listen}`));
+    const frameId = page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id;
+    const { tree } = await page.snapshot();
+    const ref = /"Pay".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const inject = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<button id="other" style="position:fixed;inset:0">Delete</button>')`,
+        { frameId: inside ? frameId : page.frames.mainFrameId });
+      if (cross && !inside) await page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))))");
+      await click(button, count);
+    });
+    try {
+      await expect(page.click({ ref: ref! }, { timeoutMs: 900 })).rejects.toThrow(/changed/);
+    } finally {
+      inject.mockRestore();
+    }
+    expect(await page.evaluate("document.title")).toBe("");
+    expect(await page.evaluate("document.title", { frameId })).toBe("");
+  });
+
+  it("allows subpixel frame drift while the pointer still hits the same button", async () => {
+    const url = fx.page("/drifting", '<button onclick="document.title=42">Preview</button>');
+    await page.navigate(fx.page("/frame-drift", `<iframe src="${url}"></iframe>`));
+    const frameId = page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id;
+    const { tree } = await page.snapshot();
+    const ref = /"Preview".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const move = page.mouse.move.bind(page.mouse);
+    let shift = 0;
+    const drift = vi.spyOn(page.mouse, "move").mockImplementation(async (x, y) => {
+      await move(x, y);
+      await page.evaluate(`document.querySelector("iframe").style.transform="translateX(${shift += .25}px)"`);
+    });
+    try {
+      await page.click({ ref: ref! }, { timeoutMs: 400 });
+      expect(await page.evaluate("document.title", { frameId })).toBe("42");
+    } finally {
+      drift.mockRestore();
+    }
+  });
+
+  it("reports a partial press and stops the background click when a cover appears before release", async () => {
+    await page.navigate(fx.page("/release-race", `<!doctype html><title>Ready</title>
+      <button id="review" onpointerdown="document.title='Pressed'; document.querySelector('aside').hidden=false">Review</button>
+      <aside hidden style="position:fixed;inset:0">Another action</aside>
+      <script>document.addEventListener("click", () => document.title = "Clicked", true)</script>`));
+    await expect(page.click({ selector: "#review" })).rejects.toThrow(/after pointerdown/u);
+    expect(await page.evaluate("document.title")).toBe("Pressed");
+  });
+
+  it("blocks delivery to an overlay inserted between verification and pointerdown", async () => {
+    await page.navigate(fx.page("/racing-cover", `<button id="open">Open</button><script>
+      window.addEventListener("pointerdown", e => document.body.dataset.aimed = e.target.id, true);
+      for (const type of ["pointerdown", "mousedown", "click"]) document.addEventListener(type, e => {
+        document.body.dataset.delivered = (document.body.dataset.delivered || "") + e.target.id;
+      }, true);
+    </script>`));
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const inject = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<button id="other" style="position:fixed;inset:0">Delete</button>')`);
+      await click(button, count);
+    });
+    try {
+      await expect(page.click({ selector: "#open" })).rejects.toThrow(/changed/);
+    } finally {
+      inject.mockRestore();
+    }
+    expect(await page.evaluate("document.body.dataset.aimed")).toBe("other");
+    expect(await page.evaluate("document.body.dataset.delivered || ''")).toBe("");
+    await page.click({ selector: "#other" });
+    expect(await page.evaluate("document.body.dataset.delivered")).toBe("otherotherother");
+  });
+
+  it("does not send the second press of a double click to a replacement", async () => {
+    await page.navigate(fx.page("/double", `<button id="open">Open</button><script>
+      document.addEventListener("pointerdown", e => document.body.dataset.hits = (document.body.dataset.hits || "") + e.target.id);
+      document.querySelector("button").onclick = e => e.target.outerHTML = '<button id="delete">Delete</button>';
+    </script>`));
+    await expect(page.click({ selector: "#open" }, { clickCount: 2, timeoutMs: 500 })).rejects.toThrow(/1 click/);
+    expect(await page.evaluate("document.body.dataset.hits")).toBe("open");
+  });
+
+  it("checks the drag source after scrolling the destination into view", async () => {
+    await page.navigate(fx.page("/drag-source", `<style>body{height:3600px}#to{margin-top:2400px}</style>
+      <button draggable="true" id="from">From</button><div id="to">To</div>
+      <script>document.addEventListener("pointerdown", e => document.title = e.target.id || "background")</script>`));
+    await expect(page.drag({ selector: "#from" }, { selector: "#to" }, { timeoutMs: 500 })).rejects.toThrow();
+    expect(await page.evaluate("document.title")).toBe("");
+  });
+
+  it("keeps form values masked when Chrome loses the frame during attribute lookup", async () => {
+    await page.navigate(fx.page("/mask", '<input autocomplete="one-time-code" value="753951"><input value="Invoices">'));
+    const lookup = vi.spyOn(page.frames, "inWorld").mockRejectedValueOnce(new Error("Frame gone"));
+    try {
+      const { tree } = await page.snapshot();
+      expect(tree).toContain("••••");
+      expect(tree).not.toContain("753951");
+    } finally {
+      lookup.mockRestore();
+    }
+    const next = await page.snapshot();
+    expect(next.tree).toContain("Invoices");
+    expect(next.tree).not.toContain("753951");
+  });
+
+  it("keeps the actions after a grid of static cells", async () => {
+    const grid = "<table>" + ("<tr>" + "<td>0</td>".repeat(8) + "</tr>").repeat(46) + "</table>";
+    await page.navigate(fx.page("/grid", `${grid}<div style="cursor:pointer" onclick="document.title='saved'">Save all</div>`));
+    const { tree } = await page.snapshot();
+    const ref = /\[ref=(e\d+)\] \[cursor=pointer\]: Save all/u.exec(tree)?.[1];
+    expect(ref, tree.slice(-200)).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.evaluate("document.title")).toBe("saved");
+  });
+
+  it("finds controls after more than a thousand candidates without exposing secret fields", async () => {
+    const notes = "<p>Invoice details</p>".repeat(1_200);
+    const custom = '<div style="cursor:pointer" onclick="document.title=1">Send payment</div>';
+    await page.navigate(fx.page("/many-controls", notes + custom + '<input value="709431" autocomplete="one-time-code">'));
+    const { tree } = await page.snapshot();
+    expect(tree).not.toContain("709431");
+    expect(tree).toContain("••••");
+    const ref = /\[ref=(e\d+)\] \[cursor=pointer\]: Send payment/u.exec(tree)?.[1];
+    expect(ref).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.evaluate("document.title")).toBe("1");
+  });
+
+  it("uses only permitted driver commands", () => {
+    expect(forbiddenCommands(run.trace)).toEqual([]);
+  });
+});

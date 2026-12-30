@@ -1,13 +1,16 @@
 import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
+import { indexTargets, type AgentCommand } from "./browser/agent-pointer.ts";
+import { agentBrowserText } from "./browser/agent-selector.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
 import type { BrowserSteps, StepCall, StepContext } from "./browser-steps.ts";
 import type { RemoteOf } from "./browser-remote.ts";
 import { HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
-import { BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, lostCallToolError, recoveredResult, restartedUnderToolError, stillBusyToolError, stuckBrowserToolError } from "./browser-lost-call.ts";
+import { BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, TransportError, lostCallToolError, recoveredResult, restartedUnderToolError, stillBusyToolError, stuckBrowserToolError } from "./browser-lost-call.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { refusedSlot, SharedToolLists, slotRefusal, type BrowserRoom } from "./browser-room.ts";
 
@@ -17,39 +20,9 @@ export interface BrowserSpawnSpec {
   env: Record<string, string | undefined>;
 }
 
-export const BROWSER_CONTROL_REFUSAL = "Browser tools are paused while a person controls this browser. Wait for them to hand control back; do not try another browser or execution tool.";
-export { BROWSER_RESTART_TOOL };
-const BROWSER_RESTART_TOOL_SPEC = {
-  name: BROWSER_RESTART_TOOL,
-  description: "Close and restart your browser. Use this only when a browser tool says the browser must be restarted, or it stays busy after a call that did not answer. Every open tab is closed and unsaved page state such as form input is lost; sign-ins stay unless it is a temporary browser. Afterwards open the page you need again and check whether the interrupted action already happened before repeating it.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
-export const BROWSER_UPLOAD_TOOL = "agent_browser_upload";
-export const BROWSER_HOVER_TOOL = "agent_browser_hover";
-/** agent-browser 0.37.0 offers upload and hover only in its 156-tool "all" profile, so OMB runs these two through the daemon's relay. */
-const RELAYED_TOOL_SPECS = [
-  {
-    name: BROWSER_UPLOAD_TOOL,
-    description: "Put files into a file input (<input type=\"file\">), then submit its form as usual. files are absolute paths of files the person attached to this conversation or files in your own working folder; any other path is refused.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector", "files"],
-      properties: {
-        selector: { type: "string", minLength: 1, description: "The file input: an @eN ref from a snapshot, or a CSS selector." },
-        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "Absolute paths of the files to put in the input." },
-      },
-    },
-  },
-  {
-    name: BROWSER_HOVER_TOOL,
-    description: "Move the mouse over an element, for menus and tooltips that open on hover.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector"],
-      properties: { selector: { type: "string", minLength: 1, description: "An @eN ref from a snapshot, or a CSS selector." } },
-    },
-  },
-];
-type RelayedToolSpec = (typeof RELAYED_TOOL_SPECS)[number];
-const RELAYED_TOOLS: ReadonlyMap<string, RelayedToolSpec> = new Map(RELAYED_TOOL_SPECS.map((spec) => [spec.name, spec]));
+export { BROWSER_CONTROL_REFUSAL, BROWSER_RESTART_TOOL, TransportError };
+export { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser/agent-actions.ts";
+
 const idleClosedNote = (saves: boolean) => `Your browser sat unused and was closed; this call opened it again. Pages you had open are gone (${saves ? "saved sign-ins are kept" : "it is a temporary browser, so its sign-ins are gone too"}), so open the page you need again before using earlier @eN refs.`;
 const PERSON_RESTARTED = "The person restarted your browser from the Browser panel; this call ran in the fresh browser. Pages you had open are gone, so open the page you need again before using earlier @eN refs, and check whether an interrupted action already happened before repeating it.";
 const LANE_BUSY = "Your previous browser call is still running; wait for it to finish, then call again.";
@@ -57,10 +30,6 @@ const LANE_BUSY = "Your previous browser call is still running; wait for it to f
 export const BROWSER_CALL_DEFAULTS = { requestTimeoutMs: 120_000, laneWaitMs: 30_000, callBudgetMs: HARNESS_CALL_BUDGET_MS, followUpReserveMs: 15_000 } as const;
 const LATE = Symbol("late");
 
-const PAGE_ACTIONS: ReadonlySet<string> = new Set([
-  "agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_press",
-  "agent_browser_check", "agent_browser_uncheck", "agent_browser_select", BROWSER_UPLOAD_TOOL, BROWSER_HOVER_TOOL,
-]);
 const MAX_REQUEST_BYTES = 1_048_576;
 const MAX_RESPONSE_BYTES = 16_777_216;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -79,8 +48,6 @@ export function attachesToChrome(env: NodeJS.ProcessEnv): boolean {
 export function ownsBrowserViewport(env: NodeJS.ProcessEnv): boolean {
   return env.AGENT_BROWSER_HEADLESS === "1" && !attachesToChrome(env);
 }
-
-export class TransportError extends Error {}
 
 /** One timed browser action (ms), logged with OMB_BROWSER_TIMING=1; `inFlight` is this session's work already running. */
 export interface BrowserTiming {
@@ -345,7 +312,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand; private remote?: RemoteOf;
-  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan">>;
+  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan" | "observePage" | "refs">>;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
   readonly pageSizes = new PageSizes({
@@ -543,7 +510,9 @@ export class BrowserRuntime {
           .then(pageAddress, (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
         if (toolName === "agent_browser_eval" && await this.holds.refuses(session, pageUrl)) return { isError: true, content: [{ type: "text", text: SECRET_ON_PAGE }] };
         // Launch and session parameters OMB owns never reach the engine from a call.
-        const request = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
+        const pageAction = method === "tools/call" && toolName !== undefined && PAGE_ACTIONS.has(toolName);
+        const stripped = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
+        const request = pageAction ? actionTarget(stripped) : stripped;
         const args = (request as { arguments?: unknown } | null)?.arguments;
         const call: StepCall | null = this.steps && method === "tools/call" && toolName !== undefined ? {
           session, spec, tool: toolName, args: args && typeof args === "object" ? args as Record<string, unknown> : {}, ctx,
@@ -552,14 +521,15 @@ export class BrowserRuntime {
           resize: () => this.pageSizes.again(session),
         } : null;
         if (call && remote && this.steps!.plan && this.steps!.planned?.(call)) remote = await this.steps!.plan(call, remote, () => { beforeDispatch?.(); if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL); dispatched = true; gate.dispatched++; }, Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs))); // one request, dispatched as it goes out (browser-plan.ts)
-        const stepsStarted = performance.now();
-        const stepState = call ? await this.steps!.before(call) : null;
-        phases.stepsMs = performance.now() - stepsStarted;
         // Read with eval, not a snapshot: agent-browser's snapshot renumbers every @eN ref the model holds.
         const observePage = async (): Promise<PageState | null> => {
           if (followUpMs() <= 0) return null;
           const observeStarted = performance.now();
           try {
+            if (call && !remote && this.steps?.observePage) {
+              const page = await this.steps.observePage(call, Math.min(5_000, followUpMs()));
+              if (page || call.stopped() || followUpMs() <= 0) return page;
+            }
             return parsePageState(await callTool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT, timeoutMs: 5_000 }, followUpMs()));
           } catch (error) {
             if (error instanceof TransportError) throw error;
@@ -568,19 +538,55 @@ export class BrowserRuntime {
             phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
           }
         };
+        const stepsStarted = performance.now();
+        const canObserveEarly = pageAction && call && !remote && this.steps?.observePage && !call.ctx?.record;
+        const [stepState, observed] = await Promise.all([
+          call ? this.steps!.before(call) : null,
+          canObserveEarly ? observePage() : null,
+        ]);
+        phases.stepsMs = performance.now() - stepsStarted;
+        const pointerIndex = () => {
+          const relay = this.relayCommand;
+          if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
+          return indexTargets(body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())))).catch(() => undefined);
+        };
+        let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
         let before: PageState | null = null;
-        if (method === "tools/call" && toolName !== undefined && PAGE_ACTIONS.has(toolName)) {
-          before = await observePage();
+        let prepared: unknown;
+        let engineStarted = performance.now();
+        if (pageAction) {
+          before = canObserveEarly ? observed : await observePage();
+          engineStarted = performance.now();
           beforeDispatch?.();
-          if (!dispatched && this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (!dispatched && gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (!dispatched && (remote || this.relayCommand)) {
+            const command: AgentCommand = (body) => {
+              const timeout = Math.max(1, Math.min(5_000, followUpMs()));
+              return remote ? remote.callCommand(body, timeout) : this.relayCommand!(spec, session, body, timeout);
+            };
+            const local = !remote && ownsBrowserViewport(spec.env);
+            const given = args && typeof args === "object" ? args as Record<string, unknown> : {};
+            const refs = local ? this.steps?.refs?.(session) : undefined;
+            const raw = (stripped as { arguments?: Record<string, unknown> } | null)?.arguments?.selector;
+            const label = local && typeof raw === "string" ? agentBrowserText(raw) : null;
+            const targetResult = await prepareTarget(toolName, given, command, local ? before?.url : undefined, refs, label, () => {
+              beforeDispatch?.();
+              if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+              if (gate.uncertain || gate.closing || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+              if (!dispatched) { dispatched = true; gate.dispatched++; }
+            });
+            if (stepState && targetResult && !("isError" in targetResult)) stepState.disabled = false;
+            prepared = targetResult;
+            beforeDispatch?.();
+            if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          }
         }
-        const engineStarted = performance.now();
-        if (method === "tools/call" && !dispatched) { dispatched = true; gate.dispatched++; }
+        if (method === "tools/call" && !dispatched && !prepared) { dispatched = true; gate.dispatched++; }
         const engineTimeoutMs = Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs));
         const relayed = method === "tools/call" && toolName !== undefined ? RELAYED_TOOLS.get(toolName) : undefined;
-        let result = relayed
+        let result = prepared ?? (relayed
           ? await this.relayTool(session, spec, relayed, args, engineTimeoutMs, remote)
-          : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs);
+          : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs));
         phases.engineMs = performance.now() - engineStarted;
         beforeDispatch?.();
         if (method === "tools/list") {
@@ -601,6 +607,7 @@ export class BrowserRuntime {
           beforeDispatch?.();
           if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
           let observation: unknown;
+          anchors = pointerIndex();
           const observeStarted = performance.now();
           try {
             observation = followUpMs() <= 0 ? { isError: true, content: [] } : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
@@ -628,6 +635,10 @@ export class BrowserRuntime {
         }
         const afterStarted = performance.now();
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;
+        if (anchors && !call?.stopped() && !(result as { isError?: boolean } | null)?.isError) {
+          const apply = await anchors;
+          if (apply) apply(this.steps?.refs?.(session).values() ?? []);
+        }
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();
         const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[] };
@@ -971,16 +982,4 @@ export class BrowserRuntime {
   async closeAll(): Promise<void> {
     await Promise.all([...new Set([...this.clients.keys(), ...this.gates.keys(), ...this.holds.sessions()])].map((session) => this.close(session)));
   }
-}
-
-function toolNameOf(params: unknown): string | undefined {
-  const name = (params as { name?: unknown } | null)?.name;
-  return typeof name === "string" ? name : undefined;
-}
-
-function withOmbTools(result: unknown): unknown {
-  if (!result || typeof result !== "object" || !Array.isArray((result as { tools?: unknown }).tools)) return result;
-  const own = [...RELAYED_TOOL_SPECS, BROWSER_RESTART_TOOL_SPEC];
-  const tools = ((result as { tools: unknown[] }).tools).filter((tool) => !own.some((spec) => spec.name === (tool as { name?: unknown } | null)?.name));
-  return { ...result, tools: [...tools, ...own] };
 }

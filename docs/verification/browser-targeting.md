@@ -1,0 +1,100 @@
+# Browser target accuracy
+
+Use this check when changing how the agent chooses and presses controls. It
+measures two paths. The agent-browser fixture goes through the runtime, tool
+router, page observation and script tool. The Chrome driver fixture calls the
+driver directly. Compare each path with its own baseline.
+
+## Run on a disposable profile
+
+Install the locked dependencies with `pnpm install --frozen-lockfile`. Use the
+same Chrome executable in both checkouts. On Linux, point to the browser binary
+itself if the distribution's wrapper depends on the usual login environment.
+
+```sh
+export OMB_CDP_CHROME=/opt/google/chrome/chrome
+export AGENT_BROWSER_EXECUTABLE_PATH="$OMB_CDP_CHROME"
+export OMB_CDP_E2E=1
+export OMB_UI_E2E=1
+
+pnpm exec vitest run server/browser/cdp/s4-targets.e2e.test.ts \
+  scripts/testing/browser-script.e2e.test.ts --maxWorkers=1
+pnpm --silent bench:agent-browser-targets 3 all > agent.json
+pnpm --silent bench:browser-targets 3 500 all > chrome.json
+```
+
+The first agent-browser run can download the repository's pinned binary. Set
+`OMB_AGENT_BROWSER_PATH` to a matching binary to use one already installed.
+Each command launches a fresh browser with a temporary home or profile, hosts
+its own pages on loopback and cleans up on exit. No logged-in browser, model
+key or live site is needed.
+
+The first argument sets the number of rounds. The final argument selects
+`targets`, `controls`, `mutations`, `records` or `all`. The Chrome driver's
+middle argument sets the action timeout in milliseconds. The short 500 ms
+budget keeps repeated checks of blocked controls inexpensive. Separately run
+`pnpm --silent bench:browser-targets 1 15000 all` to exercise the production
+timeout. The agent-browser fixture uses its regular action timeout.
+
+Both scripts write one JSON document to standard output. A failed scenario
+makes the process exit with status 1 **after** it writes the results. Keep
+that file. A missing or incomplete file is a harness failure.
+
+## Compare a change
+
+Prepare two checkouts, each with its lockfile installed. To measure an older
+revision that lacks this harness, copy only these five files from the checkout
+under test into the baseline, preserving their paths.
+
+- `scripts/bench-agent-browser-targets.ts`
+- `scripts/bench-browser-targets.ts`
+- `scripts/testing/agent-browser-fixture.ts`
+- `scripts/testing/agent-target-cases.ts`
+- `server/browser/cdp/testing/target-cases.ts`
+
+Use the same machine, Node version, executables, suite, rounds and timeouts.
+Run one version at a time. Each invocation opens a fresh browser, warms it
+up, then alternates forward and reverse case order. Alternate which version
+goes first across pairs of invocations. Without the new package scripts on
+the older revision, run the entry points directly on **both** checkouts.
+
+```sh
+node --experimental-strip-types scripts/bench-agent-browser-targets.ts 3 all > agent-01.json
+node --experimental-strip-types scripts/bench-browser-targets.ts 3 500 all > chrome-01.json
+```
+
+Give the comparison command the baseline file first for every pair, regardless
+of execution order. Use separate comparisons for the two engines.
+
+```sh
+node --experimental-strip-types scripts/compare-browser-targets.ts \
+  base/agent-01.json candidate/agent-01.json \
+  base/agent-02.json candidate/agent-02.json
+```
+
+The comparison rejects a different case order, expectation, timeout or number
+of trials. It exits with status 1 for a previously passing trial that fails or
+a new wrong target. A gain elsewhere does not cancel a loss. Inspect the
+individual samples for failures that persist on both versions. Time alone
+does not change the exit status.
+
+## Read the evidence
+
+The fixture marks the intended control and each distractor. It captures the
+first trusted pointer-down at the window (`aim`), then records the pointer-down
+and click at the document. A wrong aim counts even if a later event handler
+stops delivery. The fixture explicitly accounts for double-clicks and label
+activation. For hover it checks pointer entry. A refusal requires the expected
+failure with no press. Missing references, unexpected exceptions and timeouts
+are not successful refusals.
+
+Pair samples by session, round and name. Separate successful actions from
+correct refusals. The speed comparison uses only positive cases that worked
+on **both** versions in every measured round. Use the median for a typical
+call and the nearest-rank 95th percentile for slower calls. `totalMs` adds
+`actionMs` to the agent runtime's navigation and snapshot time (`openMs`), or
+to the Chrome driver's `snapshotMs`. A negative time delta is faster.
+
+These cases deliberately include difficult pages. They test the browser
+implementation once given a specific target. Model selection of a target,
+user account state and live-site reliability require separate evaluation.

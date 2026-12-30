@@ -4,6 +4,7 @@
 // every pass starts with `stream_status` and reads only when Chrome is connected.
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readFileSync, rmSync } from "node:fs";
+import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,6 +25,8 @@ export interface RelayAnswer {
 export class RelayTimeout extends Error {}
 
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+// Browser commands must stay on loopback even when Node's global HTTP agent uses a proxy.
+const loopback = new Agent({ keepAlive: true, maxFreeSockets: 4 });
 export const PROBE_MS = 250;
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -32,43 +35,48 @@ function record(value: unknown): Record<string, unknown> | null {
 
 /** Resolves with the daemon's answer, success or not; rejects on a timeout, a closed port or an oversized answer. */
 export async function relay(port: number, command: Record<string, unknown>, options: { timeoutMs: number; maxBytes?: number }): Promise<RelayAnswer> {
-  const origin = `http://127.0.0.1:${port}`;
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Invalid browser relay port.");
+  const body = JSON.stringify(command);
   const maxBytes = options.maxBytes ?? MAX_ANSWER_BYTES;
-  let response: Response;
   const signal = AbortSignal.timeout(Math.max(1, options.timeoutMs));
+  const chunks: Buffer[] = [];
+  let status: number;
   try {
-    response = await fetch(`${origin}/api/command`, {
-      method: "POST", redirect: "error", signal,
-      // The relay accepts only a same-origin request (stream_http.rs).
-      headers: { "Content-Type": "application/json", Origin: origin },
-      body: JSON.stringify(command),
+    status = await new Promise<number>((resolve, reject) => {
+      const req = request({
+        agent: loopback, hostname: "127.0.0.1", port, path: "/api/command", method: "POST", signal,
+        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), Origin: `http://127.0.0.1:${port}` },
+      }, (res) => {
+        const refuse = (reason: string) => {
+          reject(new Error(reason));
+          res.destroy();
+        };
+        const code = res.statusCode ?? 0;
+        res.once("error", reject);
+        if (code >= 300 && code < 400) return refuse("The browser relay tried to redirect a command.");
+        if (Number(res.headers["content-length"]) > maxBytes) return refuse("The browser's answer was too large.");
+        let bytes = 0;
+        res.on("data", (chunk: Buffer) => {
+          bytes += chunk.byteLength;
+          if (bytes > maxBytes) return refuse("The browser's answer was too large.");
+          chunks.push(chunk);
+        });
+        res.once("end", () => resolve(code));
+      });
+      req.once("error", reject);
+      req.end(body);
     });
   } catch (error) {
     if (signal.aborted) throw new RelayTimeout("The browser did not answer in time.");
     throw error;
   }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    if (response.body) {
-      for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > maxBytes) throw new Error("The browser's answer was too large.");
-        chunks.push(Buffer.from(chunk));
-      }
-    }
-  } catch (error) {
-    await response.body?.cancel().catch(() => {});
-    if (signal.aborted) throw new RelayTimeout("The browser did not answer in time.");
-    throw error;
-  }
   let parsed: Record<string, unknown> | null = null;
   try { parsed = record(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch {}
-  if (!parsed) return { success: false, data: null, error: `The browser relay answered HTTP ${response.status}.`, launched: false };
+  if (!parsed) return { success: false, data: null, error: `The browser relay answered HTTP ${status}.`, launched: false };
   const data = record(parsed.data);
   const lifecycle = record(data?.lifecycle);
   return {
-    success: parsed.success === true && response.ok,
+    success: parsed.success === true && status >= 200 && status < 300,
     data,
     ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
     launched: lifecycle?.launched === true,

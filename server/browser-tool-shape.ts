@@ -1,7 +1,8 @@
 // agent-browser 0.37.0's core profile advertises 29 tools at ~12.5k tokens, mostly fifteen launch/session parameters
 // repeated on every tool, and every result arrives twice (text plus a 3-5x larger structuredContent that Codex keeps in history).
 import { BrowserHostError, loaderMissingLibrary, sandboxRefused } from "./browser/chrome/host-setup.ts";
-import { trimResultText } from "./mcp-trim.ts";
+import { trimResultText, TRUNCATION_MARK } from "./mcp-trim.ts";
+import { fitSnapshotRefs } from "./browser/snapshot-budget.ts";
 
 /** A model must never set these: `session` reaches another bot's browser, `extraArgs`/`caCert`/`headed`/`webgpu`/`webmcp`
  * change the launch (`headed` overrides AGENT_BROWSER_HEADED), `all` on close closes every bot's browser, and a
@@ -100,8 +101,13 @@ export const OBSERVE_PAGE_SCRIPT =
 export function parsePageState(result: unknown): PageState | null {
   if (!isRecord(result) || result.isError === true || !Array.isArray(result.content)) return null;
   const text = (result.content as unknown[]).find((part) => isRecord(part) && part.type === "text" && typeof part.text === "string") as { text: string } | undefined;
+  return parsePageText(text?.text);
+}
+
+export function parsePageText(text: unknown): PageState | null {
+  if (typeof text !== "string") return null;
   try {
-    let value: unknown = JSON.parse(text?.text ?? "");
+    let value: unknown = JSON.parse(text);
     if (typeof value === "string") value = JSON.parse(value);
     if (isRecord(value) && typeof value.url === "string" && typeof value.title === "string" && typeof value.text === "string") {
       return { url: value.url, title: value.title, text: value.text };
@@ -210,7 +216,17 @@ export function shapeBrowserToolResult(result: unknown, options: { toolName?: st
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return part;
     textParts++;
     if (result.isError === true && process.platform === "linux") host ??= launchHostError(part.text);
-    const outcome = trimResultText({ text: withoutLifecycle(part.text), budget, toolName: options.toolName });
+    const snapshot = options.toolName === "agent_browser_snapshot" || options.toolName === "agent_browser_open";
+    const text = snapshot
+      ? part.text.replace(/^([ \t]*- [\w-]+ )"((?:[^"\\\n]|\\.)*)"(?= \[[^\n]*\bref=e\d+\])/gmu, (_match, prefix: string, label: string) => `${prefix}"${label.trim()}"`)
+      : part.text;
+    const body = withoutLifecycle(text);
+    const outcome = trimResultText({ text: body, budget, toolName: options.toolName });
+    if (snapshot && outcome.trimmed) {
+      const note = TRUNCATION_MARK + ". Some lines are omitted below.\n";
+      const compact = fitSnapshotRefs(body, budget - note.length, line => line.length, outcome.text);
+      if (compact) return { ...part, text: note + compact + BROWSER_NARROWING_HINT };
+    }
     return { ...part, text: outcome.trimmed ? outcome.text + BROWSER_NARROWING_HINT : outcome.text };
   });
   if (!textParts) return { ...result, content };

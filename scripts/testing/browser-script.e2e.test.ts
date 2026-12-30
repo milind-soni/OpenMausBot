@@ -2,23 +2,15 @@
 // through the router, against the same steps as single calls; the page view a script answers with; and a person
 // taking the browser mid-script. Runs when agent-browser resolves (tools directory, OMB_AGENT_BROWSER_PATH or PATH) or
 // OMB_UI_E2E=1 asks for the download; otherwise skipped.
-import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { agentBrowserIntegration, closeBrowserSession, prepareBrowserSessionState, resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
+import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { relayCommand } from "../../server/browser-relay.ts";
-import { BROWSER_CONTROL_REFUSAL, BrowserRuntime, browserRuntimeEnv, type BrowserSpawnSpec } from "../../server/browser-runtime.ts";
-import { FixtureServer } from "../../server/browser/cdp/testing/fixtures.ts";
-import { openGate, type EgressGate } from "../../server/browser/egress/gate.ts";
-import { refusalFor } from "../../server/browser/egress/policy.ts";
-import { RuntimeRouter, type ChromeEngine } from "../../server/browser/engines.ts";
+import { BROWSER_CONTROL_REFUSAL } from "../../server/browser-runtime.ts";
 import { SCRIPT_TOOL } from "../../server/browser/script-tool.ts";
 import { formScript, pagingScript, scriptFixtures, SINGLE_CALLS } from "../../server/browser/testing/script-pages.ts";
-import { removeTempDir } from "../../server/testing/cleanup.ts";
-import { ensureUiBrowser, UI_TOOLS_DIR } from "./control-omb-ui.ts";
+import { startAgentBrowserFixture, textOf } from "./agent-browser-fixture.ts";
+import { UI_TOOLS_DIR } from "./control-omb-ui.ts";
 
 const forced = process.env.OMB_UI_E2E === "1";
 const enabled = forced || Boolean(resolveAgentBrowserBinary({ dataDir: UI_TOOLS_DIR, env: process.env }));
@@ -26,63 +18,26 @@ if (!enabled) {
   console.log(`skipping browser script e2e: no agent-browser binary resolves (looked in ${UI_TOOLS_DIR}, OMB_AGENT_BROWSER_PATH and PATH); set OMB_UI_E2E=1 to install the pinned release`);
 }
 const run = enabled ? it : it.skip;
-const posix = process.platform !== "win32";
-
-type Answer = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 
 describe("a browser script on agent-browser and its Chrome", () => {
-  let fx: FixtureServer;
-  let home = "";
-  let sockets = "";
-  let spec: BrowserSpawnSpec;
-  let runtime: BrowserRuntime;
-  let router: RuntimeRouter;
-  let gate: EgressGate | undefined;
-  const session = `omb-script-${randomBytes(3).toString("hex")}`;
+  type Fixture = Awaited<ReturnType<typeof startAgentBrowserFixture>>;
+  let fixture: Fixture;
+  let fx: Fixture["fx"];
+  let call: Fixture["call"];
 
   beforeAll(async () => {
     if (!enabled) return;
-    const browser = await ensureUiBrowser(process.env, () => {}, UI_TOOLS_DIR);
-    fx = await FixtureServer.start();
+    fixture = await startAgentBrowserFixture();
+    ({ fx, call } = fixture);
     scriptFixtures(fx);
-    home = mkdtempSync(join(tmpdir(), "omb-script-e2e-"));
-    // Unix socket paths must stay short (macOS temp paths are long).
-    sockets = mkdtempSync(join(posix ? "/tmp" : tmpdir(), "omb-sc-"));
-    mkdirSync(join(home, "tmp"), { recursive: true });
-    // Chrome on Windows opens no debugging port under a home without this folder.
-    if (!posix) mkdirSync(join(home, "AppData", "Local"), { recursive: true });
-    // Desktop rules: the fixture pages are a local dev server.
-    gate = await openGate({ decide: (destination, addresses) => refusalFor(destination, addresses, {
-      host: "desktop", ownPort: () => false, botPort: async () => false, localNetwork: true, allowed: () => false,
-    }) });
-    const integration = agentBrowserIntegration({
-      binaryPath: browser.binary, session, encryptionKey: randomBytes(32).toString("hex"), persistent: false, egressPort: gate.port,
-      env: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, ...(browser.chrome ? { AGENT_BROWSER_EXECUTABLE_PATH: browser.chrome } : {}) },
-    });
-    spec = { ...integration, env: { ...integration.env, HOME: home, USERPROFILE: home, TMPDIR: join(home, "tmp"), AGENT_BROWSER_SOCKET_DIR: sockets } };
-    await prepareBrowserSessionState(browser.binary, session, { env: spec.env, persistent: false });
-    runtime = new BrowserRuntime({
-      relayCommand: (value, name, command, timeoutMs) => relayCommand(value, name, command, timeoutMs),
-      closeBrowser: (name, value) => closeBrowserSession(value.command, browserRuntimeEnv({ ...value.env, AGENT_BROWSER_SESSION: name })),
-    });
-    // The router over the real runtime: the script tool lives there, above both engines.
-    router = new RuntimeRouter(runtime, {} as ChromeEngine);
+    const first = await call("agent_browser_open", { url: fx.page("/ready", "<title>Ready</title>") });
+    if (first.isError) throw new Error(textOf(first));
   }, 600_000);
 
-  afterAll(async () => {
-    if (!enabled) return;
-    if (spec) await closeBrowserSession(spec.command, browserRuntimeEnv({ ...spec.env, AGENT_BROWSER_SESSION: session })).catch(() => false);
-    await runtime?.closeAll();
-    await fx?.close();
-    await gate?.close();
-    if (home) await removeTempDir(home);
-    if (sockets) await removeTempDir(sockets);
-  }, 60_000);
-
-  const call = (name: string, args: Record<string, unknown> = {}) => router.agentRpc(session, spec, "tools/call", { name, arguments: args }) as Promise<Answer>;
-  const textOf = (answer: Answer) => answer.content.map((part) => part.text ?? "").join("\n");
+  afterAll(async () => { await fixture?.close(); }, 60_000);
 
   run("lists the script tool with agent-browser's own tools", async () => {
+    const { router, session, spec } = fixture;
     const listed = await router.agentRpc(session, spec, "tools/list", {}) as { tools: Array<{ name: string; description: string }> };
     const names = listed.tools.map((tool) => tool.name);
     expect(names.indexOf(SCRIPT_TOOL)).toBe(names.indexOf("agent_browser_snapshot") + 1);
@@ -91,6 +46,307 @@ describe("a browser script on agent-browser and its Chrome", () => {
     const again = await router.agentRpc(session, spec, "tools/list", {}) as { tools: Array<{ name: string }> };
     expect(again.tools.map((tool) => tool.name)).toEqual(names);
   }, 120_000);
+
+  run("uses a small opening in a clipping path without pressing its neighbour", async () => {
+    const url = fx.page("/aperture", `<!doctype html><title>Ready</title>
+      <button onclick="document.title='Other'">Cancel</button>
+      <button id="save" onclick="document.title='Saved'">Save</button>
+      <style>button{position:absolute;left:50px;top:75px;width:170px;height:60px}#save{clip-path:inset(3px 112px 35px 40px)}</style>`);
+    await call("agent_browser_open", { url });
+    const result = await call("agent_browser_click", { selector: "#save" });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("Saved");
+  }, 60_000);
+
+  run("waits for a late selector and reports a single click after the button is enabled", async () => {
+    const url = fx.page("/late-button", '<!doctype html><title>Log</title><main></main>');
+    await call("agent_browser_open", { url });
+    const delay = (script: string) => call("agent_browser_eval", { script: `setTimeout(() => { ${script} }, 180); 0` });
+    await delay('document.body.innerHTML = `<button id="next" onclick="document.title+=1">Continue</button>`');
+    const first = await call("agent_browser_click", { selector: "#next" });
+    expect(first.isError, textOf(first)).not.toBe(true);
+    await call("agent_browser_eval", { script: 'document.querySelector("button").disabled = true' });
+    const page = textOf(await call("agent_browser_snapshot", {}));
+    const ref = /button "Continue".*ref=(e\d+)/u.exec(page)?.[1];
+    expect(ref, page).toBeTruthy();
+    await delay('document.querySelector("button").disabled = false');
+    const second = await call("agent_browser_click", { selector: "@" + ref });
+    expect(second.isError, textOf(second)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("Log11");
+  }, 60_000);
+
+  run("keeps the named action when its decorative counter changes", async () => {
+    const url = fx.page("/counter", '<!doctype html><button onclick="document.title=42">Continue <span aria-hidden="true">1</span></button>');
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Continue\s*".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: 'document.querySelector("span").textContent = "2"' });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("42");
+  }, 60_000);
+
+  run("allows a new numeric badge on the same explicitly named action", async () => {
+    const url = fx.page("/badge", '<!doctype html><button id="go" aria-label="Continue" onclick="document.title=42"><span>Continue</span></button>');
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Continue".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: 'go.append(" (3)")' });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("42");
+  }, 60_000);
+
+  run("keeps the same role and caption through redundant ARIA changes", async () => {
+    const url = fx.page("/same-role", '<!doctype html><button id="go" onclick="document.title=42">Continue</button>');
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Continue".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: 'go.setAttribute("role","button");go.setAttribute("aria-label"," Continue  ")' });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("42");
+  }, 60_000);
+
+  run("checks and unchecks without pressing a button revealed over the field", async () => {
+    for (const verb of ["check", "uncheck"]) {
+      const url = fx.page("/toggle-" + verb, `<!doctype html><title>Ready</title>
+        <input type="checkbox" aria-label="News" id="news" ${verb === "uncheck" ? "checked" : ""}
+          style="width:120px;height:45px;margin:30px" onmouseenter="cover.hidden=false">
+        <button id="cover" hidden style="position:fixed;inset:0">Send</button>
+        <script>addEventListener("pointerdown", () => document.title="Pressed", true)</script>`);
+      const page = textOf(await call("agent_browser_open", { url }));
+      const ref = /checkbox "News".*ref=(e\d+)/u.exec(page)?.[1];
+      expect(ref, page).toBeTruthy();
+      const answer = await call("agent_browser_" + verb, { selector: verb === "check" ? "#news" : "@" + ref });
+      expect(answer.isError, textOf(answer)).toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+      expect(textOf(await call("agent_browser_eval", { script: "news.checked" }))).toBe(String(verb === "uncheck"));
+    }
+  }, 60_000);
+
+  run("confirms checkbox state without toggling it twice", async () => {
+    const url = fx.page("/toggle-on-entry", `<!doctype html><title>Log</title>
+      <input id="auto" type="checkbox" onmouseenter="this.checked=true" onpointerdown="document.title+='A'">
+      <div id="control" role="switch" aria-checked="false" onpointerdown="document.title+='B'"
+        onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')==='false')">Updates</div>`);
+    await call("agent_browser_open", { url });
+    for (const selector of ["#auto", "#control", "#control"]) {
+      const result = await call("agent_browser_check", { selector });
+      expect(result.isError, textOf(result)).not.toBe(true);
+    }
+    const result = await call("agent_browser_uncheck", { selector: "#control" });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogBB"');
+    expect(textOf(await call("agent_browser_eval", { script: "auto.checked" }))).toBe("true");
+  }, 60_000);
+
+  run("binds shadow form selectors to the matching field and refuses a second match", async () => {
+    const url = fx.page("/form-component", `<!doctype html><title>Ready</title><main id="host"></main><script>
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = '<input id="name" aria-label="Name"><textarea id="note" aria-label="Note"></textarea><select id="choice" aria-label="Plan"><option>Basic</option><option>Plus</option></select><input type="checkbox" id="news" aria-label="Updates">';
+    </script>`);
+    await call("agent_browser_open", { url });
+    const result = await call(SCRIPT_TOOL, { script: 'await page.fill("#name", "Ada"); await page.type("#note", "No rush"); await page.select("#choice", ["Plus"]); await page.check("#news")', view: false });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    const read = (script: string) => call("agent_browser_eval", { script }).then(textOf);
+    expect(await read('Array.from(root.children,e=>e.type==="checkbox"?e.checked:e.value).join("|")')).toBe('"Ada|No rush|Plus|true"');
+    await read('document.body.insertAdjacentHTML("beforeend", `<input id="name">`)');
+    const refused = await call("agent_browser_fill", { selector: "#name", text: "Wrong" });
+    expect(refused.isError, textOf(refused)).toBe(true);
+    expect(await read('document.querySelector("#name").value + root.querySelector("#name").value')).toBe('"Ada"');
+  }, 60_000);
+
+  run("verifies the target with explicit primary click defaults", async () => {
+    const url = fx.page("/defaults", `<!doctype html><title>Ready</title>
+      <button id="pay" onmouseenter="this.textContent='Subscribe'" onpointerdown="document.title='Pressed'">Preview</button>`);
+    await call("agent_browser_open", { url });
+    const answer = await call("agent_browser_click", { selector: "#pay", button: "left", human: false, newTab: false });
+    expect(answer.isError, textOf(answer)).toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+  }, 60_000);
+
+  run("refuses a recycled row and a menu item that changes on entry", async () => {
+    const url = fx.page("/recycle", `<title>Ready</title><table><tr><td id="account">Birch</td>
+      <td><button>Open invoice</button></td></tr></table>
+      <div role="menu"><div role="menuitem" id="entry" onmouseenter="this.textContent='Delete'">Preview</div></div>
+      <script>document.addEventListener("pointerdown", () => document.title="Pressed", true)</script>`);
+    const page = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Open invoice".*?ref=(e\d+)/u.exec(page)?.[1];
+    expect(ref, page).toBeTruthy();
+    await call("agent_browser_eval", { script: 'account.textContent="Maple"' });
+    for (const selector of ["@" + ref, "#entry"]) {
+      const result = await call("agent_browser_click", { selector });
+      expect(result.isError, textOf(result)).toBe(true);
+    }
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready"');
+  }, 60_000);
+
+  run("requires one target in a repeated row and keeps the right ref usable after a refusal", async () => {
+    const rows = ["Aurora", "Birch", "Cedar"].map((name) =>
+      `<tr><td>${name}</td><td><button class="open" onpointerdown="document.title+='${name}'">Open</button></td></tr>`);
+    const url = fx.page("/target-rows", `<title>Log</title><table>${rows.join("")}</table>`);
+    const page = textOf(await call("agent_browser_open", { url }));
+    const ref = /button "Open" \[ref=(e\d+)\] hint="in:Birch"/u.exec(page)?.[1];
+    expect(ref, page).toBeTruthy();
+    for (const selector of [".open", "xpath=//button", "text=Open"]) {
+      const result = await call("agent_browser_click", { selector });
+      expect(result.isError, textOf(result)).toBe(true);
+      expect(textOf(result)).toMatch(/multiple.*@e/iu);
+    }
+    const script = await call(SCRIPT_TOOL, { script: 'await page.click("text=Open")', view: false });
+    expect(script.isError, textOf(script)).toBe(true);
+    expect(textOf(script)).toMatch(/multiple.*@e/iu);
+    const clicked = await call("agent_browser_click", { selector: `@${ref}` });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogBirch"');
+  }, 120_000);
+
+  run("binds CSS and text inside open shadow roots and refuses duplicates outside", async () => {
+    const url = fx.page("/component", `<title>Log</title><div id="host"></div><script>
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = '<button id="inside">Open&nbsp;invoice</button>';
+      root.querySelector("button").onpointerdown = () => document.title += "A";
+    </script>`);
+    await call("agent_browser_open", { url });
+    const selector = 'text="Open invoice"';
+    const first = await call("agent_browser_click", { selector });
+    expect(first.isError, textOf(first)).not.toBe(true);
+    const script = await call(SCRIPT_TOOL, { script: 'await page.click("#inside")', view: false });
+    expect(script.isError, textOf(script)).not.toBe(true);
+    await call("agent_browser_eval", { script: `document.body.insertAdjacentHTML("beforeend", '<button onpointerdown="document.title+=1">Open invoice</button>')` });
+    for (const value of ["button", selector]) {
+      const one = await call("agent_browser_click", { selector: value });
+      expect(one.isError, textOf(one)).toBe(true);
+      const many = await call(SCRIPT_TOOL, { script: `await page.click(${JSON.stringify(value)})`, view: false });
+      expect(many.isError, textOf(many)).toBe(true);
+    }
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogAA"');
+  }, 60_000);
+
+  run("checks a ref again after pointer entry before any button press", async () => {
+    for (const change of ["target.hidden=true", "target.disabled=true", "target.remove()", "target.style.left='300px'"]) {
+      const url = fx.page("/hover", `<title>Log</title><style>
+        button { position:absolute; left:80px; top:80px; width:150px; height:50px }
+        </style><button onpointerdown="document.title+='Wrong'">Other</button>
+        <button id="target" onmouseenter="${change}" onpointerdown="document.title+='Right'">Open</button>`);
+      const page = textOf(await call("agent_browser_open", { url }));
+      const ref = /button "Open" \[ref=(e\d+)\]/u.exec(page)?.[1];
+      expect(ref, page).toBeTruthy();
+      const answer = await call("agent_browser_click", { selector: `@${ref}` });
+      const moved = change.includes("left");
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" })), change).toBe(moved ? '"LogRight"' : '"Log"');
+      expect(!!answer.isError, textOf(answer)).toBe(!moved);
+    }
+  }, 60_000);
+
+  run("uses only a verified part of an obstructed button and never presses a nested action", async () => {
+    const style = "<style>#target{display:block;position:absolute;left:80px;top:50px;width:180px;height:50px} #other{position:absolute;top:0;left:50px;width:80px;height:50px}</style>";
+    const record = `<script>document.addEventListener("pointerdown", e => document.title += e.isTrusted ? e.target.id : "untrusted")</script>`;
+    const other = '<button id="other">Refund</button>';
+    for (const [kind, control] of [
+      ["nested", `<div role="button" aria-label="Open" id="target">Open${other}</div>`],
+      ["covered", `<button id="target">Open</button>${other}<style>#other{left:130px;top:50px}</style>`],
+      ["blocked", `<div role="button" aria-label="Open" id="target">Open${other}</div><style>#other{left:0;width:100%}</style>`],
+    ]) {
+      const page = textOf(await call("agent_browser_open", { url: fx.page("/nested", "<title>Log</title>" + style + record + control) }));
+      const ref = /button "Open" \[ref=(e\d+)\]/u.exec(page)?.[1];
+      expect(ref, page).toBeTruthy();
+      const clicked = await call("agent_browser_click", { selector: `@${ref}` });
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" })), kind).toBe(kind === "blocked" ? '"Log"' : '"Logtarget"');
+      expect(!!clicked.isError, textOf(clicked)).toBe(kind === "blocked");
+    }
+  }, 60_000);
+
+  run("checks the frame owner before pressing inside a cross-site iframe", async () => {
+    fx.page("/frame-button", '<button style="width:200px;height:50px" onpointerdown="parent.postMessage(1,`*`)">Open</button>');
+    for (const blocked of [true, false]) {
+      const url = fx.page("/frame-page", `<title>Log</title>
+        <iframe src="${fx.crossSiteUrl("/frame-button")}"></iframe>
+        <button style="position:absolute;top:0;left:0;height:100px;width:${blocked ? 320 : 30}px">Other</button>
+        <script>addEventListener("message", () => document.title+="X")</script>`);
+      const page = textOf(await call("agent_browser_open", { url }));
+      const ref = /button "Open" \[ref=(e\d+)\]/u.exec(page)?.[1];
+      expect(ref, page).toBeTruthy();
+      const clicked = await call("agent_browser_click", { selector: `@${ref}` });
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe(blocked ? '"Log"' : '"LogX"');
+      expect(!!clicked.isError, textOf(clicked)).toBe(blocked);
+    }
+  }, 60_000);
+
+  run("ignores replacement buttons and actions renamed between observation and press", async () => {
+    const button = '<button id="send" onpointerdown="document.title+=1">Send</button>';
+    const replacement = `send.outerHTML='${button}'`;
+    for (const [when, change, via] of [
+      ["before", replacement, "ref"],
+      ["before", 'send.textContent = "Delete"', "ref"],
+      ["enter", replacement, "ref"],
+      ["enter", replacement, "css"],
+      ["enter", replacement, "script"],
+      ["enter", 'send.setAttribute("aria-label", "Delete")', "ref"],
+      ["enter", 'send.textContent = "Delete"', "css"],
+    ] as const) {
+      await fixture.resetMouse();
+      const url = fx.page("/replacement", `<title>Log</title>${button}<script>${when === "enter" ? `send.onmouseenter=()=>{${change}}` : ""}</script>`);
+      const page = textOf(await call("agent_browser_open", { url }));
+      const ref = /button "Send" \[ref=(e\d+)\]/u.exec(page)?.[1];
+      expect(ref, page).toBeTruthy();
+      if (when === "before") await call("agent_browser_eval", { script: change });
+      const clicked = via === "script" ? await call(SCRIPT_TOOL, { script: 'await page.click("#send")', view: false })
+        : await call("agent_browser_click", { selector: via === "ref" ? `@${ref}` : "#send" });
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" })), when + via).toBe('"Log"');
+      expect(clicked.isError, textOf(clicked)).toBe(true);
+    }
+  }, 60_000);
+
+  run("follows a sliding button and ignores its decorative tooltip", async () => {
+    const url = fx.page("/moving", `<title>Log</title><button style="transition:transform .1s" id="pay" onclick="document.title+=1">Pay</button>
+      <script>pay.onmouseenter=()=>{
+        pay.style.transform='translateX(150px)';
+        pay.insertAdjacentHTML("beforeend",'<span role="tooltip">Pay by card</span>');
+      }</script>`);
+    for (const selector of ['role=button[name="Pay"]', '"Pay"', "#pay"]) {
+      await fixture.resetMouse();
+      await call("agent_browser_open", { url });
+      const result = await call("agent_browser_click", { selector });
+      expect(result.isError, textOf(result)).not.toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log1"');
+    }
+  }, 60_000);
+
+  run("reports a confirmation immediately and leaves it for a person to answer", async () => {
+    const url = fx.page("/confirm", `<title>Log</title><button id="ask" onclick="document.title += confirm('Proceed?') ? 'Y' : 'N'">Review</button>`);
+    await call("agent_browser_open", { url });
+    const click = await call("agent_browser_click", { selector: "#ask" });
+    const dismiss = await relayCommand(fixture.spec, fixture.session, { action: "dialog", response: "dismiss" }, 2_000);
+    expect(dismiss.success).toBe(true);
+    expect(click.isError, textOf(click)).not.toBe(true);
+    expect(textOf(click)).toMatch(/"dialogOpened":\s*true/u);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogN"');
+  }, 60_000);
+
+  run("preserves a visible first match and refuses a hidden first match", async () => {
+    const shown = '<button class="save" onpointerdown="document.title+=1">Save</button>';
+    const hidden = '<button class="save" hidden onpointerdown="document.title+=2">Save</button>';
+    for (const first of [false, true]) {
+      await call("agent_browser_open", { url: fx.page("/hidden", "<title>Log</title>" + (first ? hidden + shown : shown + hidden)) });
+      const answer = await call("agent_browser_click", { selector: ".save" });
+      expect(!!answer.isError, textOf(answer)).toBe(first);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe(first ? '"Log"' : '"Log1"');
+    }
+  }, 60_000);
+
+  run("direct actions understand the same text and CSS selectors as scripts", async () => {
+    const url = fx.page("/selectors", `<title>Log</title><button hidden>Open</button>
+      <button id="open" onclick="document.title+='A'"><span>Open</span></button>
+      <button onclick="document.title+='B'">It's "ready"</button>`);
+    await call("agent_browser_open", { url });
+    for (const selector of ['text="Open"', 'button:has-text("open")', "css=#open", `text=It's "ready"`]) {
+      const clicked = await call("agent_browser_click", { selector });
+      expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    }
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogAAAB"');
+  }, 60_000);
 
   run("fills a form, submits it and reads the result in one call, and answers with the new page's refs", async () => {
     // Full Chrome headless on macOS sometimes stalls on a fresh browser's first page; take it here, before the timings.
@@ -195,6 +451,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
     await call("agent_browser_open", { url: fx.url("/form") });
     const running = call(SCRIPT_TOOL, { script: `await page.fill("#name", "Ada");\nawait sleep(1500);\ntry { await page.fill("#email", "ada@example.com"); } catch {}\nawait page.click("#go");\nreturn "submitted";` });
     await new Promise((resolve) => setTimeout(resolve, 600));
+    const { runtime, session } = fixture;
     await runtime.take(session, "local-owner");
     const answer = await running;
     const text = textOf(answer);

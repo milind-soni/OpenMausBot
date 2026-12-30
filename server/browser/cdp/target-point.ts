@@ -1,0 +1,382 @@
+import { randomUUID } from "node:crypto";
+import { actionCaption, ACTION_DETAILS, ACTION_SELECTOR, CONTROL_SELECTOR, type AXName } from "./controls.ts";
+import { DriverError, isGone, messageOf } from "./errors.ts";
+import { callOnNode, valueInWorld } from "./evaluate.ts";
+import type { FrameTree } from "./frames.ts";
+import type { Point } from "./input.ts";
+import type { NodeHandle } from "./refs.ts";
+
+type Probe =
+  | { problem: "gone" | "hidden" | "moving" | "disabled" }
+  | { problem: "covered"; covering: string }
+  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; submission?: string };
+
+export interface PointerGuard {
+  retryMove?: boolean;
+  frameTime?: number;
+  identity?: string | null;
+  token?: string;
+  intercept?: boolean;
+  childFrame?: string;
+  local?: Point;
+  scanFrame?: boolean;
+}
+
+const WATCH = "Symbol.for('omb.pointer.press')";
+
+// Chrome can re-hit-test between the DOM probe and Input.dispatchMouseEvent. Only intercept the verified mouse press.
+const WATCH_PRESS = `(token, point, permitted) => {
+  const slot = ${WATCH};
+  globalThis[slot]?.finish();
+  const listeners = new AbortController();
+  let started = false;
+  let blocked = false;
+  const finish = () => {
+    listeners.abort();
+    clearTimeout(timer);
+    delete globalThis[slot];
+    return blocked;
+  };
+  const timer = setTimeout(finish, 250);
+  globalThis[slot] = { token, finish };
+  const intercept = event => {
+    if (!event.isTrusted || event.button !== 0 || Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
+    if (event.type === "pointerdown") {
+      if (event.pointerType !== "mouse" || started) {
+        listeners.abort();
+        return;
+      }
+      started = true;
+      if (!permitted(event, true)) blocked = "press";
+    } else if (!started) return;
+    else if (!blocked && (event.type === "pointerup" || event.type === "click") && !permitted(event, false)) {
+      blocked = "release";
+    }
+    if (event.type === "click") listeners.abort();
+    if (!blocked) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    addEventListener(type, intercept, { capture: true, passive: false, signal: listeners.signal });
+  }
+}`;
+
+export async function checkPress(frames: FrameTree, guard: PointerGuard): Promise<void> {
+  if (!guard.token) return;
+  const token = guard.token;
+  delete guard.token;
+  const finish = (frameId: string) => valueInWorld<false | "press" | "release">(frames, frameId, `(() => {
+    const press = globalThis[${WATCH}];
+    return press?.token === ${JSON.stringify(token)} && press.finish();
+  })()`, { readOnly: false }).catch((error: unknown) => {
+    if (isGone(error) || (error instanceof DriverError && error.code === "not-found")) return false;
+    throw error;
+  });
+  const results = await Promise.all([finish(frames.mainFrameId), guard.childFrame && finish(guard.childFrame)]);
+  if (results.includes("release")) throw new DriverError("stale-ref", "The target changed after pointerdown. The press may have taken effect. Check the page before retrying.");
+  if (results.includes("press")) throw new DriverError("stale-ref", "The target changed at pointerdown. The click was blocked. Take a fresh snapshot.");
+}
+
+const HOVER = "Symbol.for('omb.pointer.hover')";
+
+const WATCH_HOVER = `(token, receives) => {
+  const slot = ${HOVER};
+  globalThis[slot]?.finish();
+  const listeners = new AbortController();
+  let seen = false;
+  const finish = () => {
+    listeners.abort();
+    clearTimeout(timer);
+    delete globalThis[slot];
+    return seen;
+  };
+  const timer = setTimeout(finish, 750);
+  globalThis[slot] = { token, finish };
+  const observe = event => {
+    if (!event.isTrusted || event.pointerType !== "mouse" || !receives(event)) return;
+    seen = true;
+    listeners.abort();
+  };
+  for (const type of ["pointerover", "pointermove"]) {
+    addEventListener(type, observe, { capture: true, passive: true, signal: listeners.signal });
+  }
+}`;
+
+export async function hoverDelivered(frames: FrameTree, handle: NodeHandle, guard: PointerGuard): Promise<boolean> {
+  if (!guard.token) return true;
+  const token = guard.token;
+  delete guard.token;
+  return valueInWorld<boolean>(frames, handle.frameId, `(() => {
+    const hover = globalThis[${HOVER}];
+    return hover?.token === ${JSON.stringify(token)} && hover.finish();
+  })()`, { readOnly: false });
+}
+
+const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, preferred, token, frameTime, identity, scanFrame) {
+  if (!this.isConnected) return { problem: "gone" };
+  const control = '${CONTROL_SELECTOR}';
+  const labelable = this.matches("input[type=checkbox], input[type=radio]");
+  const rects = () => {
+    const boxes = Array.from(this.getClientRects());
+    if (labelable) for (const label of this.labels || []) boxes.push(...label.getClientRects());
+    return boxes.filter(r => r.width * r.height > .99);
+  };
+  let boxes = rects();
+  if (!boxes.length) return { problem: "hidden" };
+  const missedFrame = inFrame && preferred && wantEnabled && !document.documentElement.matches(":is(*):hover");
+  if (waitForStable && !missedFrame) {
+    const frame = () => new Promise(resolve => {
+      const timer = setTimeout(resolve, 50);
+      requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
+    });
+    for (let attempt = 0; ; attempt++) {
+      const before = boxes;
+      if (preferred && !attempt) {
+        const repainted = frameTime != null && document.timeline.currentTime > frameTime &&
+          this.matches(":is(*):hover") && (inFrame || boxes.some(r => preferred.x >= r.left && preferred.x < r.right &&
+            preferred.y >= r.top && preferred.y < r.bottom)) && !document.getAnimations().length;
+        await Promise.all([repainted ? null : frame(), new Promise(resolve => setTimeout(resolve, 4))]);
+      } else await frame();
+      if (!this.isConnected) return { problem: "gone" };
+      boxes = rects();
+      if (!boxes.length) return { problem: "hidden" };
+      if (before.length === boxes.length && boxes.every((box, i) =>
+        ["left", "top", "right", "bottom"].every(k => Math.abs(box[k] - before[i][k]) < .5))) break;
+      if (!preferred || attempt >= 8) return { problem: "moving" };
+    }
+  }
+  const disabled = () => this.disabled === true || this.matches(":disabled") ||
+    this.closest("[aria-disabled]")?.getAttribute("aria-disabled")?.toLowerCase() === "true";
+  if (wantEnabled && disabled()) return { problem: "disabled" };
+  const positionMatters = this.matches('input[type=range],input[type=image],[role=slider],canvas,video,audio,iframe,img[usemap]');
+  const candidates = boxes.map(r => {
+    if (positionMatters) return { left: r.left, top: r.top, w: r.width, h: r.height };
+    const left = Math.max(0, r.left), top = Math.max(0, r.top);
+    return { left, top, w: Math.min(innerWidth, r.right) - left, h: Math.min(innerHeight, r.bottom) - top };
+  }).filter(r => r.w > 0 && r.h > 0);
+  if (!labelable) candidates.sort((a, b) => b.w * b.h - a.w * a.h);
+  const root = this.getRootNode();
+  const parent = node => {
+    if (node.assignedSlot) return node.assignedSlot;
+    if (root.mode === "closed" && node.parentNode === root.host) {
+      for (const slot of root.querySelectorAll("slot")) if (slot.assignedNodes().includes(node)) return slot;
+    }
+    return node.parentNode || node.host;
+  };
+  const acceptsChild = child => {
+    if (!wantEnabled || this.control === child) return true;
+    if (this.matches('[role="combobox"]') && child.matches('input,[role=textbox]')) return true;
+    if (this.matches(control) && !(this.matches("a[href]") && child.matches("button"))) return false;
+    const a = this.getBoundingClientRect(), b = child.getBoundingClientRect();
+    return b.left <= a.left + 1 && b.top <= a.top + 1 && b.right >= a.right - 1 && b.bottom >= a.bottom - 1;
+  };
+  const receives = hit => {
+    if (hit && !this.matches(control) && this.closest(control) === hit && getComputedStyle(this).pointerEvents === "none") return true;
+    for (let node = hit; node; node = parent(node)) {
+      if (node === this || (labelable && node.control === this)) return true;
+      if (node.matches?.(control) && !acceptsChild(node)) return false;
+    }
+    return false;
+  };
+  let covering, lastMiss;
+  const result = { points: [], width: innerWidth, height: innerHeight, frameTime: document.timeline.currentTime };
+  const actionDetails = () => {
+    if (!hitTest || !wantEnabled) return {};
+    const action = this.closest('${ACTION_SELECTOR}');
+    if (!action) return { role: labelable ? this.type : undefined };
+    const details = (${ACTION_DETAILS})(action);
+    if (action !== this) delete details.name;
+    return details;
+  };
+  Object.assign(result, actionDetails());
+  if (inFrame && preferred && wantEnabled) {
+    const path = root.querySelectorAll(":is(*):hover");
+    result.hovered = !missedFrame && !!path.length && receives(path[path.length - 1]);
+  }
+  const add = (x, y) => {
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    if (hitTest) {
+      let hit = root.elementFromPoint(x, y);
+      while (hit?.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+      if (hit && hit === lastMiss) return false;
+      if (!receives(hit)) { lastMiss = hit; covering ||= hit; return false; }
+    }
+    if (token && !result.armed) {
+      const received = event => {
+        const hit = event.composedPath()[0];
+        return receives(hit) || (root.mode === "closed" && hit === root.host && receives(root.elementFromPoint(event.clientX, event.clientY)));
+      };
+      if (!wantEnabled) {
+        result.armed = true;
+        (${WATCH_HOVER})(token, received);
+      } else if (preferred && x === preferred.x && y === preferred.y && result.hovered !== false && (result.identity ?? null) === identity) {
+        result.armed = true;
+        (${WATCH_PRESS})(token, preferred, (event, initial) =>
+          this.isConnected && (!initial || (!disabled() && actionDetails().identity === result.identity)) && received(event));
+      }
+    }
+    result.points.push({ x, y });
+    return !inFrame || !hitTest || result.points.length >= (scanFrame ? 145 : 17);
+  };
+  if (preferred && !positionMatters && add(preferred.x, preferred.y)) return result;
+  const offsets = positionMatters ? [[0,0]] : [[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
+  const regions = candidates.slice(0, 8);
+  const offset = (side, length, edge) => length / 2 + side * (length / 2 -
+    (edge ? Math.min(1.5, length / 4) : Math.min(8, length / 16)));
+  for (const edge of [false, true]) {
+    if (edge && (positionMatters || !hitTest)) break;
+    for (const [u, v] of offsets) {
+      if (edge && !u && !v) continue;
+      for (const box of regions) {
+        if (add(box.left + offset(u, box.w, edge), box.top + offset(v, box.h, edge))) return result;
+      }
+    }
+  }
+  if (result.points.length && !scanFrame) return result;
+  if (hitTest && !positionMatters) for (const box of regions) {
+    const step = Math.max(6, Math.sqrt(box.w * box.h * regions.length / 96));
+    const count = length => Math.min(24, Math.max(1, Math.round(length / step)));
+    const columns = count(box.w), rows = count(box.h);
+    for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+      if (add(box.left + (col + .5) * box.w / columns, box.top + (row + .5) * box.h / rows)) return result;
+    }
+  }
+  if (result.points.length) return result;
+  if (!covering) return { problem: "covered", covering: "nothing (the point is outside the page)" };
+  const id = covering.id ? "#" + covering.id : "";
+  const classes = typeof covering.className === "string" && covering.className.trim() ? "." + covering.className.trim().split(/\\s+/).slice(0, 2).join(".") : "";
+  const text = covering.isContentEditable || covering.matches("input, textarea") ? "" : (covering.innerText || covering.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 40);
+  return { problem: "covered", covering: "<" + covering.tagName.toLowerCase() + id + classes + ">" + (text ? " \\"" + text + "\\"" : "") };
+}`;
+
+function covered(covering: string): DriverError {
+  return new DriverError("covered", `The element is covered by ${covering}, which would get the click.`, { covering });
+}
+
+type Quad = [number, number, number, number, number, number, number, number];
+
+function project(content: Quad, u: number, v: number): Point {
+  const [x, y, rx, ry, dx, dy, bx, by] = content;
+  const det = (dx - rx) * (dy - by) - (dx - bx) * (dy - ry);
+  if (Math.abs(det) < 1e-6) throw covered("a collapsed frame");
+  const px = rx + bx - x - dx, py = ry + by - y - dy;
+  const g = (px * (dy - by) - py * (dx - bx)) / det;
+  const h = (py * (dx - rx) - px * (dy - ry)) / det;
+  const scale = 1 + g * u + h * v;
+  if (scale <= 0) throw covered("a folded frame");
+  return {
+    x: (x + (rx * (1 + g) - x) * u + (bx * (1 + h) - x) * v) / scale,
+    y: (y + (ry * (1 + g) - y) * u + (by * (1 + h) - y) * v) / scale,
+  };
+}
+
+interface FramePoint { point: Point; local: Point }
+
+async function throughFrame(frames: FrameTree, frameId: string, points: FramePoint[], width: number, height: number, hitTest: boolean, preferred?: Point): Promise<FramePoint> {
+  const frame = frames.get(frameId);
+  const parent = frame?.parentId ? frames.get(frame.parentId) : null;
+  if (!parent || !frame) throw new DriverError("not-found", "The frame is gone.");
+  const { session } = parent;
+  const root = frames.rootOf(session);
+  if (!root) throw new DriverError("not-found", "The frame is gone.");
+  const { backendNodeId } = await session.send<{ backendNodeId: number }>("DOM.getFrameOwner", { frameId });
+  const [{ model }, [scrollX, scrollY, outerWidth, outerHeight]] = await Promise.all([
+    session.send<{ model: { content: Quad } }>("DOM.getBoxModel", { backendNodeId }),
+    valueInWorld<[number, number, number, number]>(frames, root, "[scrollX, scrollY, innerWidth, innerHeight]"),
+  ]);
+  const projected: FramePoint[] = [];
+  for (const { point: inside, local } of points) {
+    let point = project(model.content, inside.x / width, inside.y / height);
+    if (preferred && root === frames.mainFrameId && Math.abs(point.x - preferred.x) < .5 && Math.abs(point.y - preferred.y) < .5) point = preferred;
+    if (point.x >= 0 && point.y >= 0 && point.x < outerWidth && point.y < outerHeight) projected.push({ point, local });
+  }
+  const visible: FramePoint[] = [];
+  let uncovered: boolean[] | undefined;
+  for (const [i, candidate] of projected.entries()) {
+    const { point } = candidate;
+    if (hitTest) {
+      if (i === 1 && parent.id === root && projected.length > 3) {
+        uncovered = await callOnNode<boolean[]>(frames, { session, frameId: root, backendNodeId }, `function (points) {
+          const root = this.getRootNode();
+          return points.map(({ x, y }) => root.elementFromPoint(x, y) === this);
+        }`, [projected.map(item => item.point)], { readOnly: true });
+      }
+      if (uncovered && !uncovered[i]) continue;
+      const hit = await session.send<{ frameId: string; backendNodeId: number }>("DOM.getNodeForLocation", {
+        x: Math.round(point.x + scrollX), y: Math.round(point.y + scrollY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false,
+      }).catch((error: unknown) => {
+        if (/No node found at given location/i.test(messageOf(error))) return null;
+        throw error;
+      });
+      // Chrome 151 and 159 report a local subframe's hit node, but the owner iframe for a remote renderer.
+      if (!hit || (session === frame.session ? hit.frameId !== frameId : hit.backendNodeId !== backendNodeId)) continue;
+    }
+    if (root === frames.mainFrameId) return candidate;
+    visible.push(candidate);
+  }
+  if (!visible.length) throw covered("another element over the frame");
+  return throughFrame(frames, root, visible, outerWidth, outerHeight, hitTest, preferred);
+}
+
+export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTest = true, wantEnabled = true, waitForStable = true, preferred, guard }: { hitTest?: boolean; wantEnabled?: boolean; waitForStable?: boolean; preferred?: Point; guard?: PointerGuard } = {}): Promise<Point> {
+  const inFrame = handle.frameId !== frames.mainFrameId;
+  const local = inFrame && preferred ? guard?.local : preferred;
+  const watchPress = wantEnabled && local && guard?.intercept !== false;
+  const watchHover = !wantEnabled && inFrame;
+  const token = guard && hitTest && (watchPress || watchHover) ? randomUUID() : null;
+  const probe = await callOnNode<Probe>(frames, handle, PROBE, [wantEnabled && hitTest, hitTest, inFrame, waitForStable, local ?? null, token, guard?.frameTime ?? null, guard?.identity ?? null, guard?.scanFrame === true], { readOnly: !token, awaitPromise: true });
+  if ("problem" in probe) {
+    switch (probe.problem) {
+      case "gone": throw new DriverError("not-found", "The element is gone.");
+      case "hidden": throw new DriverError("not-visible", "The element is not visible.");
+      case "moving": throw new DriverError("not-visible", "The element is still moving.");
+      case "disabled": throw new DriverError("not-editable", "The element is disabled.");
+      case "covered": throw covered(probe.covering);
+    }
+  }
+  if (guard && token && probe.armed) guard.token = token;
+  if (guard && wantEnabled) {
+    const changed = () => new DriverError("stale-ref", "The action changed. Take a fresh snapshot and check the target before clicking.");
+    const identity = probe.identity ?? null;
+    if (guard.identity !== undefined && guard.identity !== identity) throw changed();
+    if (handle.rowName && probe.row !== handle.rowName) throw changed();
+    if (handle.linkUrl && probe.url !== handle.linkUrl) throw changed();
+    if (handle.submission && probe.submission !== handle.submission) throw changed();
+    const differentName = handle.actionName && probe.name !== undefined && handle.actionName !== probe.name;
+    const differentRole = handle.actionRole && handle.actionRole !== probe.role;
+    const differentCaption = handle.actionCaption !== undefined && handle.actionCaption !== probe.caption;
+    if (guard.identity === undefined && (differentName || differentRole || differentCaption)) {
+      type Node = { ignored: boolean; backendDOMNodeId?: number; name?: AXName; role?: { value?: string } };
+      const { nodes } = await handle.session.send<{ nodes: Node[] }>("Accessibility.queryAXTree", { backendNodeId: handle.backendNodeId });
+      const current = nodes.find(node => !node.ignored && node.backendDOMNodeId === handle.backendNodeId);
+      if (!current || (handle.actionRole && current.role?.value !== handle.actionRole)) throw changed();
+      if (handle.actionName && String(current.name?.value ?? "").replace(/\s+/gu, " ").trim() !== handle.actionName) throw changed();
+      if (differentCaption && actionCaption(current.name) !== handle.actionCaption) throw changed();
+    }
+    guard.identity = identity;
+    guard.frameTime = probe.frameTime;
+    // Chrome 159 can route the first move to a new iframe's owner before the child renderer can receive input.
+    guard.retryMove = probe.hovered === false || (!!token && !probe.armed);
+  }
+  if (!inFrame) return probe.points[0]!;
+  const candidates = probe.points.map(point => ({ point, local: point }));
+  const hit = await throughFrame(frames, handle.frameId, candidates, probe.width, probe.height, hitTest, probe.hovered ? preferred : undefined).catch((error: unknown) => {
+    if (guard && frames.get(handle.frameId)?.parentId === frames.mainFrameId && error instanceof DriverError && error.code === "covered") guard.scanFrame = true;
+    throw error;
+  });
+  if (guard) {
+    guard.local = hit.local;
+    guard.scanFrame = false;
+  }
+  if (guard && wantEnabled && token && probe.armed && preferred && hit.point.x === preferred.x && hit.point.y === preferred.y) {
+    // Pointer events inside a frame do not bubble to its owner. A press here would land on a late cover.
+    await valueInWorld(frames, frames.mainFrameId, `(${WATCH_PRESS})(${JSON.stringify(token)}, ${JSON.stringify(preferred)}, () => false)`, { readOnly: false });
+    guard.childFrame = handle.frameId;
+  }
+  return hit.point;
+}

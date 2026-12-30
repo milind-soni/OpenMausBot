@@ -6,6 +6,12 @@ export interface NodeHandle {
   frameId: string;
   session: CdpSession;
   backendNodeId: number;
+  actionName?: string;
+  actionRole?: string;
+  actionCaption?: string;
+  rowName?: string;
+  linkUrl?: string;
+  submission?: string;
 }
 
 /** Ref numbers come from one counter per browser, so a ref from one tab never names an element in another. */
@@ -43,7 +49,10 @@ export class RefTable {
   refFor(handle: NodeHandle): string {
     const key = nodeKey(handle);
     const existing = this.#byNode.get(key);
-    if (existing) return existing;
+    if (existing) {
+      this.#byRef.set(existing, handle);
+      return existing;
+    }
     const ref = `e${this.#counter.take()}`;
     this.#byRef.set(ref, handle);
     this.#byNode.set(key, ref);
