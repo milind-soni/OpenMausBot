@@ -11,7 +11,7 @@ export interface NodeHandle {
   actionCaption?: string;
   rowName?: string;
   linkUrl?: string;
-  actionBinding?: string;
+  actionBinding?: string | null;
 }
 
 /** Ref numbers come from one counter per browser, so a ref from one tab never names an element in another. */

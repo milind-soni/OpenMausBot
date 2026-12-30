@@ -32,10 +32,29 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     { kind: "radio", tag: '<input id="invoice" type="radio" name="choice" aria-label="Open invoice" data-pick="target">', change: 'invoice.name="other"' },
     { kind: "tab", tag: '<button role="tab" aria-controls="first" id="invoice" data-pick="target">Open invoice</button><div id="first"></div><div id="second"></div>', change: 'invoice.setAttribute("aria-controls","second")' },
     { kind: "submitting tab", tag: '<form action="/save" onsubmit="event.preventDefault()"><button role="tab" id="invoice" aria-controls="first" data-pick="target">Open invoice</button><div id="first"></div></form>', change: 'invoice.form.action="/remove"' },
+    { kind: "new form", tag: '<form id="order" onsubmit="event.preventDefault()"></form><button id="invoice" data-pick="target">Open invoice</button>', change: 'invoice.setAttribute("form","order")' },
+    { kind: "new panel", tag: '<button role="tab" id="invoice" data-pick="target">Open invoice</button><div id="first"></div>', change: 'invoice.setAttribute("aria-controls","first")' },
+    { kind: "switch", tag: '<input role="switch" id="invoice" type="checkbox" name="account" value="23" aria-label="Open invoice" data-pick="target">', change: 'invoice.value="24"' },
   ])("rejects a changed action behind the same $kind label", async ({ kind, tag, change }) => {
     const afterSnapshot = change + ';invoice.dataset.pick="other"';
     const result = await exerciseTarget(fx, page, run.trace, { name: kind, html: tag, afterSnapshot, refuse: "stale-ref" }, 500);
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
+  it.each(["open", "closed"])("checks the destination of a submit button inside a shadow root with mode %s", async (mode) => {
+    const html = `<div id="host" data-pick="target"></div><script>
+      const root = host.attachShadow({mode: "${mode}"});
+      root.innerHTML = '<form action="/save" onsubmit="event.preventDefault()"><button>Open invoice</button></form>';
+      document.addEventListener("redirect", () => {
+        root.querySelector("form").action = "/delete";
+        host.dataset.pick = "other";
+      });
+    </script>`;
+    const same = await exerciseTarget(fx, page, run.trace, { name: mode, html }, 500);
+    expect(same, JSON.stringify(same)).toMatchObject({ passed: true, wrong: false });
+    const afterSnapshot = 'document.dispatchEvent(new Event("redirect"))';
+    const changed = await exerciseTarget(fx, page, run.trace, { name: mode, html, afterSnapshot, refuse: "stale-ref" }, 500);
+    expect(changed, JSON.stringify(changed)).toMatchObject({ passed: true, wrong: false });
   });
 
   it.each(["#choice", 'text="Select this"', 'xpath=//button[@id="choice"]'])("uses the isolated frame directly for %s", async (selector) => {

@@ -360,7 +360,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     if (guard.identity !== undefined && guard.identity !== identity) throw changed();
     if (handle.rowName && probe.row !== handle.rowName) throw changed();
     if (handle.linkUrl && probe.url !== handle.linkUrl) throw changed();
-    if (handle.actionBinding && probe.actionBinding !== handle.actionBinding) throw changed();
+    if (handle.actionBinding !== undefined && (probe.actionBinding || null) !== handle.actionBinding) throw changed();
     const differentName = handle.actionName && probe.name !== undefined && handle.actionName !== probe.name;
     const differentRole = handle.actionRole && handle.actionRole !== probe.role;
     const differentCaption = handle.actionCaption !== undefined && handle.actionCaption !== probe.caption;
