@@ -1,6 +1,6 @@
 // What a whole homecoming does with the checkouts it finds here (home.ts): both kept when this computer's holds work My
 // Cloud never had, and nothing brought back when My Cloud has it all.
-import { cpSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -36,6 +36,9 @@ describe("a checkout here that My Cloud's data took the place of", () => {
     ["a new file", (folder: string) => put(folder, "new.txt", "new here\n")],
     ["a removed file", (folder: string) => { run(folder, "rm", "-q", "--cached", "a.txt"); }],
     ["a commit on another branch", (folder: string) => { run(folder, "checkout", "-q", "-b", "idea"); put(folder, "a.txt", "an idea\n"); commit(folder); run(folder, "checkout", "-q", "main"); }],
+    ["a commit only a tag names", (folder: string) => { run(folder, "checkout", "-q", "--detach"); put(folder, "a.txt", "tagged\n"); commit(folder); run(folder, "tag", "tried"); run(folder, "checkout", "-q", "main"); }],
+    ["a commit only a tag with a message names", (folder: string) => { run(folder, "checkout", "-q", "--detach"); put(folder, "a.txt", "tagged\n"); commit(folder); run(folder, "tag", "-a", "tried", "-m", "Tried"); run(folder, "checkout", "-q", "main"); }],
+    ["a commit only a linked worktree is at", (folder: string) => { const linked = join(at.root, "linked"); run(folder, "worktree", "add", "-q", "--detach", linked); put(linked, "a.txt", "beside\n"); commit(linked); }],
     ["a stash", (folder: string) => { put(folder, "a.txt", "put away\n"); run(folder, "-c", "user.name=A", "-c", "user.email=a@example.com", "stash", "-q"); }],
   ])("with %s My Cloud never had comes back beside it, as it was, and My Cloud's isn't touched", async (_what, change) => {
     const w = home(), { here, cloud } = both(w, "b1");
@@ -59,6 +62,40 @@ describe("a checkout here that My Cloud's data took the place of", () => {
     const was = digest(here);
     expect(await w.keep(["b1"])).toEqual([]);
     expect([w.names("b1"), digest(here)]).toEqual([["app"], was]);
+  });
+
+  it("stays there too when the tags here name what My Cloud has, or what a remote's branch has", async () => {
+    const w = home(), { here } = both(w, "b1"), tree = run(here, "rev-parse", "HEAD^{tree}").trim();
+    run(here, "tag", "v1");
+    run(here, "tag", "-a", "v1-said", "-m", "One");
+    const there = run(here, "commit-tree", tree, "-m", "on the remote").trim();
+    run(here, "update-ref", "refs/remotes/origin/old", there);
+    run(here, "tag", "v0", there);
+    expect(await w.keep(["b1"])).toEqual([]);
+    expect(w.names("b1")).toEqual(["app"]);
+    run(here, "update-ref", "-d", "refs/remotes/origin/old");
+    expect(await w.keep(["b1"]), "now only the tag has it").toHaveLength(1);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("comes back beside My Cloud's when a folder in it can't be read, and holds up no other", async () => {
+    const w = home(), { here } = both(w, "b1"), { here: other } = both(w, "b2"), { here: third } = both(w, "b3");
+    put(here, "locked/new.txt", "new here\n");
+    put(third, "a.txt", "edited here\n");
+    chmodSync(join(here, "locked"), 0);
+    chmodSync(join(other, ".."), 0);
+    try {
+      expect((await w.keep(["b1", "b2", "b3"])).map(({ bot }) => bot)).toEqual(["b1", "b3"]);
+    } finally { for (const path of [join(here, "locked"), join(w.cloud("b1", "app-2"), "locked"), join(other, "..")]) if (existsSync(path)) chmodSync(path, 0o700); }
+  });
+
+  it("takes no name that is another one's here", async () => {
+    const w = home(), { here } = both(w, "b1"), second = repository(w.here("b1", "app-2"));
+    put(here, "a.txt", "edited here\n");
+    put(second, "a.txt", "the second one\n");
+    const was = [digest(here), digest(second)];
+    expect(await w.keep(["b1"])).toEqual([{ bot: "b1", left: w.cloud("b1", "app-3"), folder: w.cloud("b1", "app") }]);
+    expect([digest(w.cloud("b1", "app-3")), digest(w.cloud("b1", "app-2"))]).toEqual(was);
+    expect(w.names("b1")).toEqual(["app", "app-2", "app-3"]);
   });
 
   it("is back under its own name when My Cloud has none by that name, with nothing to say", async () => {

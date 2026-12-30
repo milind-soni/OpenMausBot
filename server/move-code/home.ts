@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { renameWithRetry, writeFileAtomic } from "../atomic.ts";
 import { readLastWorkspaceRestore } from "../workspace-backup.ts";
-import { git, text } from "./git.ts";
+import { git, parts, text } from "./git.ts";
 import { ownFolders, PROJECTS_DIR } from "./place.ts";
 import { locate, readProject, type There } from "./project.ts";
 
@@ -21,16 +21,29 @@ const ANY: There = { git: "ok", ignoresCase: false, pathRoom: 4_095, freeBytes: 
 const folderAt = async (path: string) => (await lstat(path).catch(() => null))?.isDirectory() === true;
 const taken = async (path: string) => (await lstat(path).catch(() => null)) !== null;
 
-/** Whether `mine` holds a commit on a branch, a stash, or a staged or other edit that `theirs` never had. One that can't be
- * read counts as if it did. */
+/** A tag's commit, also of one with a message of its own: My Cloud's checkouts are brought no tags. */
+const TAGGED = "%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)";
+const lines = (said: string) => said.split("\n").filter(Boolean);
+
+/** Whether `mine` holds a commit that a branch, a linked worktree or a tag names, a stash, or a staged or other edit that
+ * `theirs` never had. A tag's commit that a remote's branch has too is not lost with it. One that can't be read, or not all
+ * of it, counts as if it did. */
 async function lacks(theirs: string, mine: string, scratch: string): Promise<boolean> {
   try {
     const here = await readProject({ folder: mine, scratch, there: ANY, compare: true }), there = await locate(theirs);
     if (!there || here.partly) return true;
     const until = Date.now() + TIME_MS, { tip, index, work } = here.manifest;
-    const refs = text(await git({ cwd: here.top, gitDir: here.gitDir, until }, ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/stash"])).split("\n").filter(Boolean);
-    const said = text(await git({ cwd: there.top, gitDir: there.gitDir, until }, ["cat-file", "--batch-check"], { input: [...new Set([tip, index, work, ...refs])].map((id) => `${id}\n`).join("") }));
-    return said.split("\n").some((line) => line.endsWith(" missing"));
+    const own = { cwd: here.top, gitDir: here.gitDir, until };
+    // Git leaves out a folder it can't open, and only says so beside its answer.
+    if ((await git({ ...own, workTree: here.top }, ["ls-files", "-o", "--exclude-standard", "-z"])).said) return true;
+    const refs = lines(text(await git(own, ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/stash"])));
+    const heads = parts(await git(own, ["worktree", "list", "--porcelain", "-z"])).flatMap((line) => /^HEAD ([0-9a-f]+)$/u.exec(line)?.[1] ?? []).filter((id) => !/^0+$/u.test(id));
+    const tags = lines(text(await git(own, ["for-each-ref", `--format=${TAGGED}`, "refs/tags"])));
+    const missing = async (ids: string[]) => (ids.length ? lines(text(await git({ cwd: there.top, gitDir: there.gitDir, until }, ["cat-file", "--batch-check"], { input: [...new Set(ids)].map((id) => `${id}\n`).join("") }))) : [])
+      .flatMap((line) => /^([0-9a-f]+) missing$/u.exec(line)?.[1] ?? []);
+    if ((await missing([tip, index, work, ...refs, ...heads])).length) return true;
+    const tagged = await missing(tags);
+    return tagged.length > 0 && text(await git(own, ["rev-list", "--max-count=1", "--stdin", "--not", "--remotes"], { input: `${tagged.join("\n")}\n` })) !== "";
   } catch { return true; }
 }
 
@@ -46,7 +59,10 @@ export async function keepCheckouts(dataDir: string, id: string, bots: readonly 
   try { kept = recordSchema.parse(JSON.parse(readFileSync(file, "utf8"))).kept; } catch {}
   for (const bot of bots) {
     const mine = join(safety, "data", "workspaces", bot, PROJECTS_DIR);
-    const own = await folderAt(join(safety, "data", "workspaces", bot)) && await folderAt(mine) ? await readdir(mine) : [];
+    const own = await folderAt(join(safety, "data", "workspaces", bot)) && await folderAt(mine)
+      ? await readdir(mine).catch((error: unknown) => { log(`[server] a bot's checkouts from before it came home stay in the safety copy: ${String(error)}`); return []; }) : [];
+    /** Named already for another one of these, or another one's own name. */
+    const another = (as: string, name: string) => [...own, ...kept.filter((entry) => entry.bot === bot).map((entry) => entry.as)].some((one) => one !== name && one.toLowerCase() === as.toLowerCase());
     const names = new Set([...kept.filter((entry) => entry.bot === bot).map((entry) => entry.name), ...own.filter((name) => !name.startsWith("."))]);
     for (const name of [...names].sort()) {
       const from = join(mine, name);
@@ -59,7 +75,7 @@ export async function keepCheckouts(dataDir: string, id: string, bots: readonly 
           const needed = !(await taken(theirs)) || await lacks(theirs, from, scratch).finally(() => rm(scratch, { recursive: true, force: true }));
           if (!needed) continue;
           as = name;
-          for (let n = 2; await taken(join(root, as)); n++) as = `${name}-${n}`;
+          for (let n = 2; await taken(join(root, as)) || (as !== name && another(as, name)); n++) as = `${name}-${n}`;
           writeFileAtomic(file, JSON.stringify({ v: 1, kept: kept = [...kept, { bot, name, as }] }), { mode: 0o600 });
         }
         if (await folderAt(from) && !(await taken(join(root, as)))) renameWithRetry(from, join(root, as));

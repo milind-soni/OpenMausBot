@@ -22,6 +22,9 @@ const botsOf = (body) => new Map(list(body?.bots).filter((bot) => record(bot) &&
 const HOME_MS = 30 * 60_000;
 /** This often a repair that could not send everything is tried again before its bots go on without the rest. */
 const REPAIR_TRIES = 3;
+/** So many tries in which My Cloud stopped answering after part of the work was done use up none of those: the next goes on
+ * from there. No more than this, as a pass that hangs each time says so too. */
+const SLOW_TRIES = 10;
 /** Until the next try of a repair, or of a newer app's top-up: twice as long after each that failed, so one that never
  * works asks My Cloud twice a day. While My Cloud can't be reached at all it stays the first: nothing is asked of it. */
 const AGAIN_MS = 60 * 60_000, AGAIN_MAX_MS = 12 * AGAIN_MS;
@@ -173,14 +176,15 @@ export function createMoveLines({ local, installation, session, version = null, 
   /** Lines an older app's move left and did not hold: what their bots did here since they came back goes to My Cloud, their
    * files too, before they arrive. In a repair (`done`: that move is over) the person may have worked on them there since:
    * that stays. What did not get there is tried again, a few times, and so is a pass or a check that broke: then the bots
-   * go on without it, and the done line names it (`left`). A try My Cloud could not be reached in is none. */
+   * go on without it, and the done line names it (`left`). A try My Cloud could not be reached in is none, and neither is
+   * one a slow My Cloud cut short on its way, up to SLOW_TRIES of them. */
   async function holdLate(journal, done) {
     // A line that names a server says the bot is here only until a move or a repair that looks for lines has run
     // (`linesAt`): the bot may live on that server since.
     let next = await hold(journal, { late: true, ...(done ? { servers: !journal.linesAt && Number.isSafeInteger(journal.doneAt), before: journal.doneAt } : {}) });
     const all = linesOf(next), found = all.filter((line) => line.late);
     // Through: a try cut short after this only has the arrivals left to do.
-    const through = (more = {}) => write({ ...next, ...more, linesAt: version ?? undefined, lineTries: undefined, lines: all.length ? all.map(({ id, team }) => ({ id, team })) : undefined });
+    const through = (more = {}) => write({ ...next, ...more, linesAt: version ?? undefined, lineTries: undefined, slowTries: undefined, lines: all.length ? all.map(({ id, team }) => ({ id, team })) : undefined });
     if (!found.length) return through();
     const bots = found.map((line) => line.id);
     let tried = null;
@@ -188,6 +192,10 @@ export function createMoveLines({ local, installation, session, version = null, 
       tried = await once(bots, done);
       if (!tried.error && !tried.missing) return through();
       if (tried.error && !(await lines.reached())) throw Object.assign(tried.error, { unreached: true });
+    }
+    if (tried.slow && (next.slowTries ?? 0) < SLOW_TRIES) {
+      next = write({ ...next, slowTries: (next.slowTries ?? 0) + 1 });
+      throw Object.assign(tried.error, { slow: true });
     }
     const tries = (next.lineTries ?? 0) + 1, summary = tried.missing ? gapSummary(tried.missing) : "nothing that its check could find";
     if (tries < REPAIR_TRIES) {
@@ -201,10 +209,11 @@ export function createMoveLines({ local, installation, session, version = null, 
 
   /** One pass of these bots and its check: what is not there (`missing`, null when everything is), and what broke. A pass
    * that broke is checked all the same, as that can say what is missing. When the check can't, each bot is short of
-   * something nobody knows (`unchecked`), beside what the pass itself could not send. */
+   * something nobody knows (`unchecked`), beside what the pass itself could not send. `slow`: My Cloud stopped answering
+   * in one of the two after it had got somewhere (cloud-send-check.mjs `progressed`). */
   async function once(bots, done) {
-    let error = null, sent = null, report = null;
-    const broke = (cause) => { error ??= cause instanceof Error ? cause : new Error(String(cause)); return null; };
+    let error = null, sent = null, report = null, slow = false;
+    const broke = (cause) => { slow ||= cause?.progressed === true; error ??= cause instanceof Error ? cause : new Error(String(cause)); return null; };
     const asked = await local.call("POST", "/api/cloud-send/scope", { v: 1, bots });
     if (!asked.ok || typeof asked.body?.scope !== "string") broke(new Error("OpenMausBot on this computer did not answer."));
     else {
@@ -212,15 +221,17 @@ export function createMoveLines({ local, installation, session, version = null, 
       sent = await send.move({ final: true, ...what }).catch(broke);
       report = await send.check(what).catch(broke);
     }
-    if (report) return { error, missing: short(report, sent?.result) };
+    if (report) return { error, slow, missing: short(report, sent?.result) };
     const here = botsOf(await local.json("/api/bots?messages=0").catch(() => null)), known = short({ ok: true }, sent?.result) ?? {};
-    return { error, missing: { ...known, ok: false, unchecked: bots, names: Object.fromEntries(bots.map((id) => [id, here.get(id)?.name])) } };
+    return { error, slow, missing: { ...known, ok: false, unchecked: bots, names: Object.fromEntries(bots.map((id) => [id, here.get(id)?.name])) } };
   }
 
-  /** Each is live on My Cloud now; one that got there leaves the journal, so a move cut short goes on with the next. */
-  async function arrive(journal, chief = true) {
+  /** Each is live on My Cloud now; one that got there leaves the journal, so a move cut short goes on with the next.
+   * `may`: asked before each, and none arrives from the first no on. */
+  async function arrive(journal, chief = true, may = async () => true) {
     let next = journal;
     for (const line of lines ? linesOf(journal) : []) {
+      if (!(await may())) break;
       await lines.arrive(line, { chief });
       next = keeping(next, linesOf(next).filter((other) => other.id !== line.id));
     }
@@ -231,22 +242,21 @@ export function createMoveLines({ local, installation, session, version = null, 
     hold,
     arrive,
     /** The switch, or a repair once the move is over (`done`), in which My Cloud's Chief stays: every line held, and every one
-     * an older app's move left, is live there. Not while this computer isn't frozen, nor once it no longer is after a
-     * pass that took long: its bots are live here. */
+     * an older app's move left, is live there. Not while this computer isn't frozen, asked again before each of them, as a
+     * pass can take long: its bots are live here. */
     async land(journal, { done = false } = {}) {
       if (!lines || !(await local.frozen())) return journal;
       try {
-        const next = await holdLate(journal, done);
-        return await local.frozen() ? await arrive(next, !done) : next;
+        return await arrive(await holdLate(journal, done), !done, () => local.frozen());
       } catch (error) { throw error?.unreached || await lines.reached() ? error : Object.assign(error, { unreached: true }); }
     },
     /** The journal of a move that is over, whose repair or top-up failed: when it goes again. */
     waits(journal, error) {
-      const failed = error?.unreached ? 0 : (journal.failedTries ?? 0) + 1;
+      const failed = error?.unreached || error?.slow ? 0 : (journal.failedTries ?? 0) + 1;
       return { ...journal, ...(failed ? { failedTries: failed } : {}), retryAt: now() + Math.min(AGAIN_MAX_MS, AGAIN_MS * 2 ** Math.min(Math.max(failed - 1, 0), 8)) };
     },
     /** What a pass cut short wrote down since `journal`. */
-    since: (journal, read) => ({ ...journal, lines: read?.lines, linesAt: read?.linesAt, lineTries: read?.lineTries, stuck: read?.stuck }),
+    since: (journal, read) => ({ ...journal, lines: read?.lines, linesAt: read?.linesAt, lineTries: read?.lineTries, slowTries: read?.slowTries, stuck: read?.stuck }),
     /** The move stops before its switch: they are lines again. One My Cloud does not let go of now stays held, still
      * hidden, and the next try holds it as its own. */
     async letGo(journal) {

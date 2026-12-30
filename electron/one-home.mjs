@@ -240,7 +240,7 @@ export function createOneHome(deps) {
   /** No move has started, and the person is asked first which bots go (`deps.choosing`). */
   let choosing = false;
 
-  const read = () => parseJournal(deps.journal.read());
+  const read = () => { const journal = parseJournal(deps.journal.read()); return journal?.retryAt > now() + FROZEN_RETRY_MAX_MS ? { ...journal, retryAt: undefined } : journal; }; // No wait is that long: the clock was set back since.
   const kept = () => { try { return parseKeep(deps.keep?.read()).on; } catch { return false; } };
   const publish = () => { try { deps.onChange?.(view()); } catch {} };
   /** Each stage the journal enters is dated (`phaseAt`), so how long a move has stood still is known after a relaunch too. */

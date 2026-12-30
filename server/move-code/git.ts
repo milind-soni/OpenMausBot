@@ -36,7 +36,8 @@ export interface GitCall {
   /** Told the process it runs as. */
   started?(pid: number): void;
 }
-export interface GitAnswer { exit: number; out: Buffer; size: number; sha256: string }
+/** `said`: what it said beside its answer, such as a folder it could not open and left out. */
+export interface GitAnswer { exit: number; out: Buffer; size: number; sha256: string; said: string }
 
 const MAX_ANSWER = 256 * 1024 * 1024;
 
@@ -74,7 +75,7 @@ export function git(where: GitWhere, args: readonly string[], { input, allow = [
       const end = () => {
         if (failed) return reject(failed);
         if (exit === null || (exit !== 0 && !allow.includes(exit))) return reject(new GitFailed(`git ${args[0]} failed: ${said.trim().split("\n").at(-1) || `exit ${exit}`}`, exit));
-        resolve({ exit, out: Buffer.concat(chunks), size, sha256: file ? hash.digest("hex") : "" });
+        resolve({ exit, out: Buffer.concat(chunks), size, sha256: file ? hash.digest("hex") : "", said });
       };
       if (file && !file.destroyed) file.end(end); else end();
     });

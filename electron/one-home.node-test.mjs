@@ -627,6 +627,17 @@ test("a top-up after the move is done never sends workspace files, and a failed 
   assert.deepEqual(again.moveAsks.slice(-2), [{ final: true, files: false }, { final: true, files: false }]);
 });
 
+test("a wait longer than the longest is over: this computer's clock was set back since it began", async () => {
+  for (const [wait, went] of [[365 * 24 * 60 * 60_000, true], [FROZEN_RETRY_MAX_MS + 1, true], [FROZEN_RETRY_MAX_MS, false]]) {
+    const w = world();
+    await w.home.kick();
+    w.version = "0.1.122";
+    w.journal = { ...w.journal, retryAt: w.now() + wait };
+    await w.relaunch().kick();
+    assert.deepEqual([w.journal.version, w.journal.retryAt], went ? ["0.1.122", undefined] : ["0.1.121", w.now() + wait]);
+  }
+});
+
 test("one home reads the Admin's word: a ready Cloud the account may move to, and a held one that ended", () => {
   const state = (machine, extra = {}) => ({ status: "connected", account: { id: "acct-1" }, entitlement: { status: "active" }, machine, ...extra });
   assert.equal(oneHomeCloud({ status: "signed-out" }), null);
