@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeAccountInfo, claudeSignInCommand, createClaudeAccountSchema, newClaudeAccount } from "./claude-accounts.ts";
 import { CLAUDE_ACCOUNT_ENV_KEYS } from "./drivers/claude.ts";
+import { registerPathDir, unregisterPathDir } from "./env-path.ts";
+import { removeTempDir } from "./testing/cleanup.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import { EventBus } from "./harness/bus.ts";
 import { makeFakeDriver } from "./testing/fake-driver.ts";
@@ -44,6 +48,19 @@ describe("named Claude accounts", () => {
     const cli = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`;
     const output = execFileSync("/bin/sh", ["-c", claudeSignInCommand(cli, directory)], { encoding: "utf8", env: { ...process.env, ...Object.fromEntries(CLAUDE_ACCOUNT_ENV_KEYS.map(key => [key, "fixture-secret"])) } });
     expect(JSON.parse(output)).toEqual({ argv: ["auth", "login"], dir: directory, home: process.env.HOME });
+  });
+
+  it.skipIf(process.platform === "win32")("signs in with the copy the app found when the terminal's own PATH does not have it", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "omb home's folder "));
+    try {
+      writeFileSync(join(bin, "claude-fixture"), "#!/bin/sh\necho \"signed in: $*\"\n", { mode: 0o755 });
+      registerPathDir(bin);
+      const output = execFileSync("/bin/sh", ["-c", claudeSignInCommand("claude-fixture", "")], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+      expect(output).toBe("signed in: auth login\n");
+    } finally {
+      unregisterPathDir(bin);
+      await removeTempDir(bin);
+    }
   });
 
   it("replaces one instance and its event subscription without disposing or duplicating siblings", async () => {

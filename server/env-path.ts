@@ -61,6 +61,7 @@ function windowsKnownDirs(): string[] {
     join(appData, "npm"), // npm -g shims: claude, codex
     join(home, ".kimi-code", "bin"), // recover Kimi installs after a GUI launch too
     join(home, ".grok", "bin"), // x.ai installer
+    join(localAppData, "Programs", "OpenAI", "Codex", "bin"), // Codex installer
     join(localAppData, "agy", "bin"), // Antigravity installer
     join(localAppData, "devin", "cli", "bin"), // Devin CLI installer
     join(home, ".local", "bin"), // claude native installer
