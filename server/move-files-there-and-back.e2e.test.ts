@@ -80,10 +80,10 @@ it("a file changed on this computer while its bot was away keeps its name; one o
   expect(files("desktop", bot)).toEqual({ ...home, "both.md": "both, here again\n", "both (Studio 2).md": "both, on My Cloud again\n", "there.md": "there, on My Cloud again\n" });
 }, hostTimeout(600_000));
 
-it("a bot with nothing written down keeps each file this computer changed since it left, and its newest work takes the place of the rest", async () => {
+it("a bot that left with an older version, which wrote down nothing, keeps every file that differs, side by side, and stays so", async () => {
   const bot = await made("Old", START);
   await goes(bot);
-  rmSync(join(fx.root, "cloud", ".openmausbot", "move-files"), { recursive: true });
+  for (const side of ["cloud", "desktop"]) rmSync(join(fx.root, side, ".openmausbot", "move-files"), { recursive: true });
   write("cloud", bot, { "both.md": "both, on My Cloud\n", "there.md": "there, on My Cloud\n" });
   write("desktop", bot, { "both.md": "both, here\n", "here.md": "here, here\n" });
   await comesHome(bot);
@@ -92,15 +92,32 @@ it("a bot with nothing written down keeps each file this computer changed since 
     "dated.md": "dated 1\n",
     "here (Studio).md": "here 1\n", "here.md": "here, here\n",
     "still.md": "still 1\n",
-    "there.md": "there, on My Cloud\n",
+    "there (Studio).md": "there, on My Cloud\n", "there.md": "there 1\n",
   };
   expect(files("desktop", bot)).toEqual(home);
-  expect(aside("desktop", bot), "nobody touched it since the bot left").toEqual(["there 1\n"]);
+  expect(aside("desktop", bot), "nothing is set aside that nobody can say is older").toEqual([]);
   await goes(bot);
   expect(files("cloud", bot)).toEqual(home);
   await comesHome(bot);
   expect(files("desktop", bot)).toEqual(home);
-  expect(aside("desktop", bot)).toEqual(["there 1\n"]);
+  expect(aside("desktop", bot)).toEqual([]);
+}, hostTimeout(600_000));
+
+it("a folder the person puts in the place of the bot's keeps its name, though the disk says its files are older; a file that was the same in both places gives way", async () => {
+  const bot = await made("Fay", { "same.md": "same 1\n" }), site = (side: Place) => Object.fromEntries(readdirSync(file(side, bot, "site")).map((name) => [name, readFileSync(file(side, bot, `site/${name}`), "utf8")]));
+  mkdirSync(file("desktop", bot, "site"));
+  write("desktop", bot, { "site/index.html": "as the bot left it", "site/style.css": "plain" });
+  const own = join(fx.root, "own-site");
+  mkdirSync(own);
+  writeFileSync(join(own, "index.html"), "the person's own"); writeFileSync(join(own, "style.css"), "plain");
+  await goes(bot); await comesHome(bot); await goes(bot);
+  write("cloud", bot, { "site/index.html": "changed on My Cloud", "site/style.css": "changed too", "same.md": "same 2\n" });
+  renameSync(file("desktop", bot, "site"), join(fx.root, "site-before"));
+  renameSync(own, file("desktop", bot, "site"));
+  await comesHome(bot);
+  expect(site("desktop")).toEqual({ "index.html": "the person's own", "index (Studio).html": "changed on My Cloud", "style.css": "changed too" });
+  expect(files("desktop", bot)).toEqual({ "same.md": "same 2\n" });
+  expect(aside("desktop", bot)).toEqual(["plain", "same 1\n"]);
 }, hostTimeout(600_000));
 
 it("a file My Cloud renamed only in case arrives where the disk takes both for one name, and the move ends", async (context) => {

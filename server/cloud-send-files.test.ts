@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { foldsNames, listBotFiles, movedFilePath, moveFilesRoute, untouchedSince } from "./cloud-send-files.ts";
+import { foldsNames, listBotFiles, movedFilePath, moveFilesRoute } from "./cloud-send-files.ts";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -161,27 +160,37 @@ describe("My Cloud takes a file", () => {
     expect(readFileSync(record, "utf8")).toBe(`${JSON.stringify(["workspaces/b1/brought.md", sha("here")])}\n`);
   });
 
-  it("knows a file nobody touched since its bot left as the one it left with, written down or not, and by no date it was given", async () => {
-    const at = (name: string) => join(data, "workspaces", "b1", name), old = new Date(2020, 1, 1);
-    for (const name of ["left.md", "edited.md"]) writeFileSync(at(name), "as it left");
-    await delay(1_100);
-    movedTo = { team: { id: "team-1", name: "Cloud" }, state: "moved", at: Date.now() + 5, leftAt: Date.now() } as never;
-    await delay(1_100);
+  it("knows a file that is still what its bot left with, also from two places ago, and by no time the disk keeps", async () => {
+    const at = (name: string) => join(data, "workspaces", "b1", name), old = new Date(2020, 1, 1), team = { id: "team-1", name: "Cloud" };
+    const came = async (name: string) => (await listing()).find((entry) => entry.path === `workspaces/b1/${name}`)?.came;
+    const names = ["left.md", "edited.md", "late.md", "swapped/page.md"], all = async () => Promise.all([...names, "unpacked.md"].map(came));
+    mkdirSync(at("swapped")); mkdirSync(at("mine"));
+    for (const name of names) writeFileSync(at(name), "as it left");
+    writeFileSync(at("mine/page.md"), "the person's own, from before the bot left");
+    // What a move put here before is still said to the place it came from, on every pass of the bot's way out.
+    expect((await send({ ...file("workspaces/b1/carried.md", "newer", "new"), offset: 0 }, "newer")).status).toBe(201);
+    writeFileSync(at("carried.md"), "worked on here");
+    movedTo = { team, state: "moving", at: 5 } as never;
+    writeFileSync(at("late.md"), "before the last pass");
+    expect([await came("carried.md"), await came("carried.md")]).toEqual([sha("newer"), sha("newer")]);
+    writeFileSync(at("late.md"), "after it, and carried by none");
+    movedTo = { team, state: "moved", at: 9 } as never;
     writeFileSync(at("edited.md"), "since then");
     writeFileSync(at("unpacked.md"), "an old one, put here since");
     for (const name of ["edited.md", "unpacked.md"]) utimesSync(at(name), old, old);
-    const came = async (name: string) => (await listing()).find((entry) => entry.path === `workspaces/b1/${name}`)?.came;
-    expect([await came("left.md"), await came("edited.md"), await came("unpacked.md")]).toEqual([sha("as it left"), undefined, undefined]);
+    // A folder put in the place of another keeps every time of the files in it.
+    renameSync(at("swapped"), at("was")); renameSync(at("mine"), at("swapped"));
+    expect(await all()).toEqual([sha("as it left"), undefined, undefined, undefined, undefined]);
+    expect(await came("carried.md")).toBe(sha("worked on here"));
+    // On its way back, and once that stopped: what the way back put here counts from then on.
+    movedTo = { team, state: "moving", back: true, at: 20 } as never;
+    expect((await send({ ...file("workspaces/b1/left.md", "from there", "replace", { expect: sha("as it left") }), offset: 0 }, "from there")).status).toBe(201);
+    movedTo = { team, state: "moved", at: 20 } as never;
+    expect(await came("left.md")).toBe(sha("from there"));
+    writeFileSync(at("left.md"), "as it left");
+    expect(await came("left.md"), "put back by the person").toBe(sha("from there"));
     movedTo = undefined;
-    expect(await came("left.md"), "while the bot lives here any file may be newer").toBe(undefined);
-  });
-
-  it("says nothing of a file by a disk that keeps no such time, or only whole seconds that are too close", () => {
-    const left = 1_800_000_100_500;
-    expect([undefined, 0, Number.NaN, -5].map((time) => untouchedSince(time, left))).toEqual([false, false, false, false]);
-    expect([left - 20.5, left - 19.5, left + 1].map((time) => untouchedSince(time, left))).toEqual([true, false, false]);
-    expect([1_800_000_098_000, 1_800_000_099_000].map((time) => untouchedSince(time, left))).toEqual([true, false]);
-    expect(untouchedSince(1, 0), "live here").toBe(false);
+    expect(await came("carried.md"), "while the bot lives here any file may be newer").toBe(sha("newer"));
   });
 
   it("sets each file of a bot coming back aside in a place of its own, and is a conflict when it can't: nothing here is written over", async () => {

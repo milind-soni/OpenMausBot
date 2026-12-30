@@ -72,6 +72,12 @@ test("a file one of the two disks knows under another spelling of its name is th
   assert.equal(fileArrived(two[1], held(...there.values(), file(at("A (Studio).md"), "big")), mac), true);
   // Two there that this side's disk would take for one: which of them it is nobody knows.
   assert.deepEqual(goes([{ ...file(at("b.md"), "new"), came: sha("x") }], held(file(at("B.md"), "x"), file(at("b.MD"), "x"))), [[at("b.md"), "new"]]);
+  // Both here and both there: neither ever takes the other's place, however the hashes cross.
+  const pair = [{ ...file(at("c.md"), "one"), came: sha("two") }, { ...file(at("C.md"), "two"), came: sha("one") }];
+  assert.deepEqual(goes(pair, held(file(at("C.md"), "one"))).filter(([to]) => to === at("c.md")), []);
+  assert.deepEqual(goes([{ ...file(at("c.md"), "three"), came: sha("two") }, file(at("C.md"), "four")], held(file(at("c.MD"), "two"))), [[at("c.md"), "new"], [at("C.md"), "new"]]);
+  const letters = foldFor({ folds: { case: true } });
+  assert.deepEqual([["\u0131", "i"], ["\u0131", "I"], ["\u00df", "SS"], ["\u1e9e", "\u00df"], ["\u03a3", "\u03c2"], ["K", "k"]].map(([a, b]) => letters(`${a}.md`) === letters(`${b}.md`)), [false, false, true, true, true, true]);
   assert.equal(foldFor({ folds: { case: true } })("\u00c9.md") === foldFor({ folds: { case: true } })("e\u0301.md"), false, "a disk that ignores case alone");
 });
 

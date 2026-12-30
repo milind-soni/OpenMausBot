@@ -2953,15 +2953,13 @@ carries a `.env`, so each is also copied into My Cloud's checkout of the same
 project at the same path, if nothing is there and Git ignores it there
 (`server/move-code/env-back.ts`).
 The files of a bot that comes back, to this computer or to My Cloud, take the
-place of what it kept there only when that is known to be older: it is the file
-a move put there, by the hash each server writes down
-(`move-files/<bot>.ndjson`, `server/move-files-came.ts`), or nobody touched it
-since the bot left (`untouchedSince` in `server/cloud-send-files.ts`, by the
-time the disk itself keeps of a file's last change). A file's date is never
-asked, and where a disk can't say, both are kept. The older one is set aside in
-`move-back-kept/`, one a second pass finds there under the next number. A file
-changed in the place the bot was away from keeps its name, and the one that
-arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
+place of what it kept there only when that is known to be older: it is still the
+file a move put there, or the one the bot left with, by the hashes each server
+writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). No time or
+date is ever asked. The older one is set aside in `move-back-kept/`, one a second
+pass finds there under the next number. A file changed in the place the bot was
+away from, or one from before this was written down, keeps its name, and the one
+that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
 takes "Notes.md" and "notes.md" for one name, or the two ways to write an
 accent, a file renamed in only that is the same file and keeps the name it has
 there. The record goes when its bot is deleted.

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { arrivalMark, assertBotHere, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, lastLiveAt, MY_CLOUD_TEAM, personalTeam } from "./bot-moves.ts";
+import { arrivalMark, assertBotHere, botMoveRefusal, COMPUTER_TEAM_PREFIX, createBotMoves, MY_CLOUD_TEAM, personalTeam } from "./bot-moves.ts";
 import { arrivalsFile } from "./move-back.ts";
 import type { BotRecord } from "./store.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -246,28 +246,6 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(routines.every((routine) => !routine.enabled), "the bot lives on My Cloud: nothing of it runs here").toBe(true);
   });
 
-  it("knows when the bot was last live here for as long as it is away, also over a try to come back that stopped", async () => {
-    expect([lastLiveAt(undefined), lastLiveAt({ team: LAPTOP, state: "moving", at: 5 } as never)], "live here, or leaving").toEqual([0, 0]);
-    const { moves, bots } = place({ scout: "live" });
-    const left = (await moves.hold("scout", MY_CLOUD) as { movedTo: { at: number } }).movedTo.at;
-    moves.moved("scout", MY_CLOUD);
-    const seen = [lastLiveAt(scoutOf(bots).movedTo)];
-    await moves.hold("scout", MY_CLOUD, { back: true });
-    seen.push(lastLiveAt(scoutOf(bots).movedTo));
-    await moves.release("scout");
-    seen.push(lastLiveAt(scoutOf(bots).movedTo));
-    expect(seen).toEqual([left, left, left]);
-    await moves.hold("scout", MY_CLOUD, { back: true });
-    await moves.arrived("scout", MY_CLOUD, []);
-    expect(scoutOf(bots).movedTo).toBeUndefined();
-    // Written by an older version: only when its move ended, and the person may have worked here while it went on.
-    const old = place();
-    scoutOf(old.bots).movedTo.at = 100 * MINUTE;
-    expect(lastLiveAt(scoutOf(old.bots).movedTo)).toBe(40 * MINUTE);
-    await old.moves.hold("scout", MY_CLOUD, { back: true });
-    expect(lastLiveAt(scoutOf(old.bots).movedTo)).toBe(40 * MINUTE);
-  });
-
   it("refuses a live bot with the same id, however new; a first arrival is made held, and stays held or a line however long a try takes", async () => {
     const here = place({ scout: "live", createdAt: 10 * MINUTE });
     expect(await here.moves.hold("scout", MY_CLOUD, { back: true })).toEqual({ refused: "Scout is already here.", here: true });
@@ -335,7 +313,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     cloud.hooks[0]!.enabled = true;
     const held = await cloud.moves.hold("scout", LAPTOP, { lapse: true });
     expect(held).toMatchObject({ movedTo: { team: LAPTOP, state: "moving", held: ["routine:brief", "webhook:orders"], lapseAt: 40 * MINUTE } });
-    expect(cloud.moves.moved("scout", LAPTOP)).toEqual({ movedTo: { team: LAPTOP, state: "moved", at: 10 * MINUTE, leftAt: 10 * MINUTE, held: ["routine:brief", "webhook:orders"] },
+    expect(cloud.moves.moved("scout", LAPTOP)).toEqual({ movedTo: { team: LAPTOP, state: "moved", at: 10 * MINUTE, held: ["routine:brief", "webhook:orders"] },
       stays: { logins: 2, secrets: 1, onePassword: true, connections: ["linear"] } });
     expect([cloud.removed, cloud.routines.map((routine) => routine.enabled)], "kept, off").toEqual([[], [false, false]]);
     expect(cloud.moves.back("scout", LAPTOP), "a computer's line comes back if the person wants it").toEqual({ released: true });

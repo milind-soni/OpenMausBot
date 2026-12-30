@@ -12,9 +12,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import type { BotMovedTo } from "../shared/wire.ts";
-import { lastLiveAt } from "./bot-moves.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
-import { cameTo, recordCame } from "./move-files-came.ts";
+import { movedOf, recordCame, recordLeft } from "./move-files-came.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { omittedFromWorkspaceBackup } from "./workspace-backup.ts";
@@ -32,7 +31,8 @@ const PLACE = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]
  * links engines read. */
 const CARRIED_OTHERWISE = /^workspaces\/[\w-]{1,128}\/(?:MEMORY\.md$|memory(?:\/|$)|skills(?:\/|$)|moved-projects(?:\/|$))|^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/\.(?:claude|agents|grok)(?:\/|$)/u;
 
-/** `came`: what a move last put at this path here (move-files-came.ts), in a listing the sender plans from. */
+/** `came`: what a move last put at this path here, or the file itself where it is still the one the bot left here with
+ * (move-files-came.ts), in a listing the sender plans from. */
 export interface BotFile { path: string; size: number; sha256: string; came?: string }
 
 export interface MoveFilesDeps {
@@ -197,26 +197,16 @@ export const SET_ASIDE_DIR = "move-back-kept";
 const PLACES_ASIDE = 1_000;
 
 /** The file at `path` moved to `<dataDir>/move-back-kept/<hold>/<path>`, or beside that hold's folder under the next number
- * when an earlier pass of the same move took the place; false when that could not be done. `came`: what a move put at the
- * path. An earlier pass's own file is not kept once a newer one arrives, unless it was changed in that moment. */
-async function setAside(dataDir: string, path: string, hold: string, came: () => string | undefined): Promise<boolean> {
+ * when an earlier pass of the same move took the place (`again`); null when that could not be done. */
+async function setAside(dataDir: string, path: string, hold: string): Promise<{ aside: string; again: boolean } | null> {
   for (let nth = 1; nth <= PLACES_ASIDE; nth++) {
     const place = `${SET_ASIDE_DIR}/${nth > 1 ? `${hold}-${nth}` : hold}/${path}`, aside = join(dataDir, place);
-    if (!(await realFolders(dataDir, place))) return false;
+    if (!(await realFolders(dataDir, place))) return null;
     if (await lstat(aside).catch(() => null)) continue;
-    try { await rename(join(dataDir, path), aside); } catch { return false; }
-    if (nth > 1 && await sha256Of(aside) === came()) await unlink(aside).catch(() => {});
-    return true;
+    try { await rename(join(dataDir, path), aside); } catch { return null; }
+    return { aside, again: nth > 1 };
   }
-  return false;
-}
-
-/** Whether a file with this ctime was last touched before `left`. A ctime, unlike a date, can't be set, and unpacking or
- * restoring a file makes it new. A disk that keeps none (0) says nothing, and one that keeps whole seconds may be two behind;
- * a ctime can also be a clock tick behind. */
-export function untouchedSince(ctimeMs: number | undefined, left: number): boolean {
-  if (!left || !ctimeMs || !Number.isFinite(ctimeMs) || ctimeMs < 0) return false;
-  return ctimeMs + (ctimeMs % 1_000 === 0 ? 2_000 : 20) <= left;
+  return null;
 }
 
 /** The last part of a file, stored: said to the sender, and kept for when the bot goes back (move-files-came.ts). */
@@ -265,8 +255,16 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
   // the person's own work since, so it is a conflict like any.
   if (named && returning !== null) {
     // Never written over instead: it may have been changed since it was read.
-    if (!(await setAside(deps.dataDir, path, `${botId}-${returning}`, () => cameTo(deps.dataDir, botId).get(path)))) return { status: 409, body: { conflict: true } };
-    await link(partial, target);
+    const kept = await setAside(deps.dataDir, path, `${botId}-${returning}`);
+    if (!kept) return { status: 409, body: { conflict: true } };
+    try { await link(partial, target); }
+    catch (error) {
+      // As on a disk without hard links. The place is never left empty; a file that took it in this moment stays.
+      if (!(await lstat(target).catch(() => null))) await rename(kept.aside, target);
+      throw error;
+    }
+    // An earlier pass's own file is not kept once a newer one arrives, unless it was changed in that moment.
+    if (kept.again && await sha256Of(kept.aside) === movedOf(deps.dataDir, botId).came.get(path)) await unlink(kept.aside).catch(() => {});
     await unlink(partial).catch(() => {});
     return stored(deps.dataDir, botId, query, { setAside: true });
   }
@@ -305,13 +303,16 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
     for (const { id, movedTo } of deps.bots()) {
       if (files.length >= MAX_BOT_FILES || !/^[\w-]{1,128}$/u.test(id)) continue;
       const listed = await listBotFiles(deps.dataDir, [id]);
-      const came = cameTo(deps.dataDir, id, listed.length < MAX_BOT_FILES ? new Set(listed.map((file) => file.path)) : undefined);
-      const left = lastLiveAt(movedTo as BotMovedTo | undefined);
+      const all = listed.length < MAX_BOT_FILES, held = movedTo as (BotMovedTo & { back?: true }) | undefined;
+      const { came, left } = movedOf(deps.dataDir, id, all ? new Set(listed.map((file) => file.path)) : undefined);
+      // On its way back, or living elsewhere: a file that is still what the bot left with is older than what it brings.
+      const away = held !== undefined && (held.state === "moved" || held.back === true);
       for (const file of listed) {
-        // Untouched since the bot left, it is the file the bot left with, written down or not.
-        const was = left && untouchedSince((await lstat(join(deps.dataDir, file.path)).catch(() => null))?.ctimeMs, left) ? file.sha256 : came.get(file.path);
+        const was = away && left.get(file.path) === file.sha256 ? file.sha256 : came.get(file.path);
         files.push(was ? { ...file, came: was } : file);
       }
+      // Held to leave: the move lists the files once more now, and carries what this listing says.
+      if (held?.state === "moving" && !held.back) recordLeft(deps.dataDir, id, listed, all);
     }
     json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir), ...await foldsNames(deps.dataDir) });
     return true;

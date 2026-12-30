@@ -101,8 +101,6 @@ type Held = BotMovedTo & {
   lapseAt?: number;
   /** The bot is coming back here: hidden, no turns, compared by the move. */
   back?: true;
-  /** When it was last live here (`lastLiveAt`). */
-  leftAt?: number;
   /** A first arrival, made here already held (arrivalMark): stopped, it is the line of where it lives. */
   arrival?: true;
   /** What this place had of it before it came back: the MCP servers it used here (null: every one). */
@@ -113,16 +111,6 @@ type Held = BotMovedTo & {
 /** A first arrival's hold, set as the move makes the bot here (POST /api/bots `arriving`): hidden and held from its first
  * write, with nothing here before it. */
 export function arrivalMark(team: Team, at: number): Held { return { team, state: "moving", at, back: true, arrival: true, had: { mcp: [] } }; }
-
-/** A line from before `leftAt` was written down only says when its move ended. How long that took nobody knows: this much. */
-const LONG_MOVE_MS = 60 * 60_000;
-/** When a bot that lives elsewhere, or is coming back, was last live here; 0 while it is live here. What was written in its
- * folders since is the person's own, or a move's (cloud-send-files.ts). */
-export function lastLiveAt(movedTo: BotMovedTo | undefined): number {
-  const held = movedTo as Held | undefined;
-  if (!held || (held.state !== "moved" && !held.back)) return 0;
-  return held.leftAt ?? (held.state === "moved" ? held.at - LONG_MOVE_MS : 0);
-}
 
 /** `leaving`: where this computer's own app is moving the bot. */
 type HoldAnswer = { movedTo: Held } | { busy: string } | { refused: string; here?: true; leaving?: string };
@@ -211,7 +199,7 @@ export function createBotMoves(deps: BotMovesDeps) {
     if (held?.state === "moved") {
       if (held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       const { lapseAt: _lapse, ...kept } = held;
-      const next: Held = { ...kept, state: "moving", at: now(), leftAt: lastLiveAt(held), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null, optIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } };
+      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null, optIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } };
       set(bot.id, next, { hidden: true });
       return { movedTo: next };
     }
@@ -349,7 +337,7 @@ export function createBotMoves(deps: BotMovesDeps) {
         if (personalTeam(team.id)) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
         const { lapseAt: _lapse, ...kept } = held;
-        set(botId, { ...kept, state: "moved", leftAt: held.at, at: now() }, { hidden: true });
+        set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
       }
       const stays = team.id.startsWith(COMPUTER_TEAM_PREFIX) ? deps.stays?.(botId) : undefined;
       return { movedTo: movedOf(deps.store.bot(botId))!, ...(stays ? { stays } : {}) };

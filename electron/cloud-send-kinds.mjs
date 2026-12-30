@@ -56,7 +56,9 @@ export function keptBoth(path, label, nth = 1) {
 export function foldFor(...sides) {
   const folds = (what) => sides.some((side) => side?.folds?.[what] === true);
   const letters = folds("case"), accents = folds("accents");
-  return letters || accents ? (path) => { const one = accents ? path.normalize("NFC") : path; return letters ? one.toUpperCase().toLowerCase() : one; } : null;
+  // As the disks do: "ß" is "ss", but "ı" is a letter of its own and not "i".
+  const cased = (name) => name.split("ı").map((part) => part.toLowerCase().toUpperCase().toLowerCase()).join("ı");
+  return letters || accents ? (path) => { const one = accents ? path.normalize("NFC") : path; return letters ? cased(one) : one; } : null;
 }
 
 /** Whether My Cloud holds this file of this computer's: the same bytes at its path or under its kept-both name, by one
@@ -95,9 +97,10 @@ const outgrown = (file, held, here, fold) => file.came === held.sha256 || held.c
  * knows under another spelling of the same name is that file, and keeps the name it has there. */
 export function planFiles(here, there, sent, label, returning = new Set(), fold = null) {
   const mine = new Map(here.map((file) => [file.path, file]));
+  const spellings = fold ? Map.groupBy(here, (file) => fold(file.path)) : null;
   const spelled = fold ? Map.groupBy([...there.values()].filter((held) => !mine.has(held.path)), (held) => fold(held.path)) : null;
-  /** What My Cloud has at this path: under another spelling, only one that is no other file's here. */
-  const heldAt = (path) => { const others = there.has(path) ? null : spelled?.get(fold(path)); return others?.length === 1 ? others[0] : there.get(path); };
+  /** What My Cloud has at this path: under another spelling, only when one file here and one there have that name. */
+  const heldAt = (path) => { const others = there.has(path) ? null : spelled?.get(fold(path)); return others?.length === 1 && spellings.get(fold(path)).length === 1 ? others[0] : there.get(path); };
   const taken = new Set(mine.keys());
   /** A name beside that is no other file's, or that holds what an earlier pass put beside for this one. */
   const beside = (file) => {
