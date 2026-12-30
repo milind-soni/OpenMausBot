@@ -5785,6 +5785,7 @@
   "connectors.tab.connected": "已連線",
   "connectors.searchPlaceholder": "搜尋應用程式",
   "connectors.notConfigured": "已連線的應用程式暫時無法使用。請重新啟動主機後重試，或在主機上設定連線服務。",
+  "connectors.serviceRetrying": "目前無法連上已連線的應用程式。MausBot 會自動持續重試，恢復後此頁面會更新。",
   "connectors.openSettings": "開啟設定",
   "connectors.featuredBefore": "目前顯示精選應用程式。",
   "connectors.updateKey": "更新你的已連線應用程式金鑰",

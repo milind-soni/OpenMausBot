@@ -2392,6 +2392,7 @@
   "connectors.tab.connected": "Connectées",
   "connectors.searchPlaceholder": "Rechercher des apps",
   "connectors.notConfigured": "Les apps connectées sont temporairement indisponibles. Réessayez après avoir redémarré l'hôte, ou configurez-y le service de connexion.",
+  "connectors.serviceRetrying": "Les apps connectées sont injoignables pour le moment. MausBot continue d'essayer de lui-même, et cette page se mettra à jour dès qu'elles fonctionneront à nouveau.",
   "connectors.openSettings": "Ouvrir les réglages",
   "connectors.featuredBefore": "Affichage des apps en vedette.",
   "connectors.updateKey": "Mettez à jour votre clé des apps connectées",

@@ -114,6 +114,7 @@
   "keys.composio.personal.orgLabel": "سازمان Composio",
   "keys.composio.personal.useOrg": "استفاده از این سازمان",
   "connectors.composioDashboard.title": "پروژهٔ Composio شما برنامه‌هایی زیر کاربران دیگر Composio دارد",
+  "connectors.serviceRetrying": "اکنون دسترسی به برنامه‌های متصل ممکن نیست. MausBot خودش به تلاش ادامه می‌دهد و وقتی دوباره کار کنند، این صفحه به‌روز می‌شود.",
   "connectors.composioDashboard.hint": "هر اتصال متعلق به یک کاربر Composio است. انتخاب کنید این رایانه از برنامه‌های چه کسی استفاده کند؛ در Composio چیزی تغییر نمی‌کند.",
   "connectors.composioDashboard.user": "{user} · برنامه‌ها: {count}",
   "connectors.composioDashboard.use": "استفاده از این‌ها",

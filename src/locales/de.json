@@ -2549,6 +2549,7 @@
   "connectors.tab.connected": "Verbunden",
   "connectors.searchPlaceholder": "Apps suchen",
   "connectors.notConfigured": "Verbundene Apps sind vorübergehend nicht verfügbar. Versuch es nach einem Neustart des Hosts nochmal, oder richte dort den Verbindungsdienst ein.",
+  "connectors.serviceRetrying": "Verbundene Apps sind gerade nicht erreichbar. MausBot versucht es von selbst weiter, und diese Seite aktualisiert sich, sobald sie wieder funktionieren.",
   "connectors.openSettings": "Einstellungen öffnen",
   "connectors.featuredBefore": "Zeigt ausgewählte Apps.",
   "connectors.updateKey": "Schlüssel für verbundene Apps aktualisieren",

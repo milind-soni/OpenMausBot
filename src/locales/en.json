@@ -7546,6 +7546,7 @@
   "connectors.tab.connected": "Connected",
   "connectors.searchPlaceholder": "Search apps",
   "connectors.notConfigured": "Connected apps are temporarily unavailable. Retry after restarting the host, or configure the connection service there.",
+  "connectors.serviceRetrying": "Connected apps can't be reached right now. MausBot keeps trying on its own, and this page updates when they work again.",
   "connectors.setupTitle": "Connected apps are not set up yet",
   "connectors.setupNeeded": "Add a project key in Settings to connect Gmail, Slack and more.",
   "connectors.setupNeededRemote": "Add a project key under Self-host connected apps in the host's settings.",

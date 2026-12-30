@@ -6873,6 +6873,7 @@
   "connectors.tab.connected": "Conectados",
   "connectors.searchPlaceholder": "Buscar apps",
   "connectors.notConfigured": "Os apps conectados estão temporariamente indisponíveis. Tente novamente depois de reiniciar o computador anfitrião, ou configure lá o serviço de conexão.",
+  "connectors.serviceRetrying": "Não é possível acessar os apps conectados no momento. O MausBot continua tentando por conta própria, e esta página é atualizada quando eles voltarem a funcionar.",
   "connectors.setupNeeded": "Adicione uma chave de projeto em Configurações para conectar Gmail, Slack e outros.",
   "connectors.setupNeededRemote": "Adicione uma chave de projeto em “Hospedar os apps conectados por conta própria”, nas configurações do computador anfitrião.",
   "connectors.openSettings": "Abrir configurações",

@@ -6647,6 +6647,7 @@
   "connectors.tab.connected": "連携済み",
   "connectors.searchPlaceholder": "アプリを検索",
   "connectors.notConfigured": "連携済みアプリは一時的に利用できません。ホストを再起動してから再試行するか、そちらで接続サービスを設定してください。",
+  "connectors.serviceRetrying": "現在、連携済みアプリに接続できません。MausBot が自動で再試行を続けており、使えるようになるとこのページが更新されます。",
   "connectors.openSettings": "設定を開く",
   "connectors.featuredBefore": "おすすめのアプリを表示しています。",
   "connectors.updateKey": "接続済みアプリのキーを更新",
