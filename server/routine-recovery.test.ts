@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { TRIAL_CREDIT_REFUSED } from "../shared/trial-credit.ts";
+import { runSpacing } from "./routine-failure-spacing.ts";
 import {
   classifyRoutineFailure, dispatchRefusal, nextScheduledRun, retryNote, ROUTINE_BUSY_RECHECK_MS, ROUTINE_BUSY_WAIT_MS, weekRuns, type RoutineAlert,
 } from "./routine-recovery.ts";
@@ -507,6 +508,19 @@ describe("an unattended run only its owner can fix", () => {
     h.fail(trial.threadId!, TRIAL_CREDIT_REFUSED.used_up, { setup: true, trialCredit: "used_up" });
     expect(h.run(trial.id)).toMatchObject({ status: "failed", error: TRIAL_CREDIT_REFUSED.used_up });
     expect(h.failed[1]!.alert).toEqual({ detail: "The trial Claude credit can't run this. Sign in with your own Claude or ChatGPT account, or add an API key." });
+  });
+
+  it("a plan's empty credit is told once with its renewal date and never spaces the routine out", async () => {
+    const h = harness();
+    const usedUp = "Your $20 of Claude credit for this month is used up. It renews on 21 Jan. To keep your bots working until then, connect your own Claude or ChatGPT account, or an API key, on your Cloud.";
+    const routine = h.routine("maus-1");
+    for (let run = 0; run < 4; run += 1) {
+      const started = await h.start(routine.id);
+      h.fail(started.threadId!, usedUp, { setup: true, trialCredit: "used_up" });
+      expect(h.run(started.id)).toMatchObject({ status: "failed", error: usedUp, ownerCause: "credits" });
+    }
+    expect(h.failed.map(({ alert }) => alert)).toEqual([{ detail: usedUp }, null, null, null]);
+    expect(runSpacing(h.manager.listRoutines().find(({ id }) => id === routine.id)!, h.manager.listRuns())).toBeNull();
   });
 
   it("waits out a usage limit that resets within twelve hours, once, and says so once", async () => {
