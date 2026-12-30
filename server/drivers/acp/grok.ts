@@ -30,7 +30,7 @@ import { MAX_QUESTIONS, parseProtocolAskQuestions, pickedOptionLabels, questionA
 function withGrokEfforts(catalog: ModelCatalog): ModelCatalog {
   return {
     ...catalog,
-    options: catalog.options.map((model) => model.id === "grok-4.6" || model.id === "grok-4.7"
+    options: catalog.options.map((model) => !model.custom && !model.effortLevels && (model.id === "grok-4.6" || model.id === "grok-4.7")
       ? { ...model, effortLevels: ["low", "medium", "high", "xhigh"] as const }
       : model),
   };
@@ -525,6 +525,7 @@ export const GROK_SUPPORT: AcpSupport = {
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   allowReplayImageFallback: true,
   get models() { return withGrokEfforts(currentEngineCatalog("grok")); },
+  restoreModelCatalog: withGrokEfforts,
   resolveModels: (env) => mergeLocalInject(readGrokModelCatalog(env), env),
   // Grok's levels vary by model and the CLI validates lazily (a rejected level only logs); grok-4.5 rejects xhigh.
   effortLevels: ["low", "medium", "high"],
