@@ -8,6 +8,7 @@ import {
   ClaudeMark,
   CodexMark,
   DeepSeekMark,
+  GrokMark,
   PiMark,
   PresetProviderMark,
 } from "./ProviderIcons";
@@ -30,6 +31,7 @@ const AGENT_CATALOG: Readonly<Record<string, AgentCatalogEntry>> = {
   antigravity: { labelKey: "agentSessions.antigravity", renderIcon: () => <AntigravityMark size={16} /> },
   muse: { labelKey: "agentSessions.museCode", renderIcon: () => <PresetProviderMark preset="meta" size={16} /> },
   deepseek: { labelKey: "agentSessions.deepseekHarness", renderIcon: () => <DeepSeekMark size={16} /> },
+  grok: { labelKey: "agentSessions.grok", renderIcon: () => <GrokMark size={16} /> },
 };
 
 export function getAgentLabel(id: ImportAgent, fallbackLabels?: ReadonlyMap<ImportAgent, string>): string {

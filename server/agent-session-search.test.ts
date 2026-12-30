@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi, Antigravity, Muse, and DeepSeek sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, and Grok sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -607,11 +607,20 @@ describe("AgentSessionSearch", () => {
       zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "user/message", time: "2026-11-01T12:00:01.000Z", data: { content: "DeepSeek shared token ALBATROSS" } })}\n`)),
     ]));
 
+    const grokHome = join(root, ".grok");
+    const grokDir = join(grokHome, "sessions", encodeURIComponent(sharedDir), "grok-s1");
+    mkdirSync(grokDir, { recursive: true });
+    writeFileSync(join(grokDir, "summary.json"), JSON.stringify({ title: "Grok Session", cwd: sharedDir }));
+    writeFileSync(join(grokDir, "updates.jsonl"), `${JSON.stringify({
+      params: { _meta: { agentTimestampMs: 1793534400000 }, update: { sessionUpdate: "user_message", content: "Grok shared token ALBATROSS" } },
+    })}\n`);
+
     const targets = [
       { agent: "pi", home: piHome },
       { agent: "antigravity", home: geminiHome },
       { agent: "muse", home: museHome },
       { agent: "deepseek", home: dshHome },
+      { agent: "grok", home: grokHome },
     ] as const;
 
     for (const target of targets) {
@@ -619,9 +628,9 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(4);
-    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "deepseek", "muse", "pi"]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 4)).toBe(true);
+    expect(combined?.total).toBe(5);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "deepseek", "grok", "muse", "pi"]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 5)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");

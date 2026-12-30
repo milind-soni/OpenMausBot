@@ -343,7 +343,7 @@ it("lists, searches, and imports Pi and DeepSeek Harness sessions in an isolated
     expect(combined.status).toBe(200);
     expect(combined.body.total).toBe(2);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse", "deepseek",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok",
     ]);
 
     const importedDsh = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" });

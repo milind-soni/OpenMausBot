@@ -120,10 +120,10 @@ describe("createAgentSessionRoutesFor", () => {
   it("refuses a bot whose engine has no registered session provider", async () => {
     const listed = await call(routesFor("openaiCompat"), "/api/bots/bot-1/agent-sessions");
     expect(listed.status).toBe(400);
-    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, or DeepSeek Harness");
+    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, or Grok");
   });
 
-  it("maps every registered driver kind through sessionImportField", async () => {
+  it("maps every registered driver kind through sessionImportField and keeps grokBuild non-native", async () => {
     const registry = createDefaultAgentSessionRegistry();
     expect(sessionImportField(registry, "claudeAgent")).toEqual({ sessionImportAgent: "claude" });
     expect(sessionImportField(registry, "codex")).toEqual({ sessionImportAgent: "codex" });
@@ -131,7 +131,19 @@ describe("createAgentSessionRoutesFor", () => {
     expect(sessionImportField(registry, "antigravityAgent")).toEqual({ sessionImportAgent: "antigravity" });
     expect(sessionImportField(registry, "museCode")).toEqual({ sessionImportAgent: "muse" });
     expect(sessionImportField(registry, "deepseekAgent")).toEqual({ sessionImportAgent: "deepseek" });
+    expect(sessionImportField(registry, "grokAgent")).toEqual({ sessionImportAgent: "grok" });
+    expect(sessionImportField(registry, "grokBuild")).toEqual({ sessionImportAgent: "grok" });
     expect(sessionImportField(registry, "openai-compat")).toEqual({});
+
+    const cfg = {
+      instances: {
+        grokBuild: { driver: "grokBuild" },
+      },
+    } as unknown as AppConfig;
+    const listed = await call(routesFor("grokBuild", cfg), "/api/bots/bot-1/agent-sessions?agent=grok");
+    expect(listed.status).toBe(200);
+    expect(listed.body.native).toBe(false);
+    expect(listed.body.nonNativeReason).toBe("cross-agent");
   });
 
   it("lists the other agent's sessions for a native bot with cross-agent reason and registered agent descriptors", async () => {
@@ -146,6 +158,7 @@ describe("createAgentSessionRoutesFor", () => {
       { id: "antigravity", label: "Antigravity" },
       { id: "muse", label: "Muse Code" },
       { id: "deepseek", label: "DeepSeek Harness" },
+      { id: "grok", label: "Grok" },
     ]);
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
@@ -196,7 +209,7 @@ describe("createAgentSessionRoutesFor", () => {
 
     const refused = await call(routesFor("openaiCompat", cfg, { registry }), "/api/bots/bot-1/agent-sessions");
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Agent A, or Agent B");
+    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Agent A, or Agent B");
 
     const handler = routesFor("instA", cfg, { bots: [existingBot], registry });
     const listA = await call(handler, "/api/bots/bot-1/agent-sessions?agent=agent-a");

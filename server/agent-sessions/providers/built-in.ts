@@ -3,6 +3,7 @@ import { AntigravitySessionProvider } from "./antigravity.ts";
 import { ClaudeSessionProvider } from "./claude.ts";
 import { CodexSessionProvider } from "./codex.ts";
 import { DeepSeekSessionProvider } from "./deepseek.ts";
+import { GrokSessionProvider } from "./grok.ts";
 import { MuseSessionProvider } from "./muse.ts";
 import { PiSessionProvider } from "./pi.ts";
 
@@ -14,5 +15,6 @@ export function createDefaultAgentSessionRegistry(): AgentSessionRegistry {
     AntigravitySessionProvider,
     MuseSessionProvider,
     DeepSeekSessionProvider,
+    GrokSessionProvider,
   ]);
 }
