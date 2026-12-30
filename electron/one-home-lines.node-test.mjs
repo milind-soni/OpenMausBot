@@ -218,3 +218,17 @@ test("once the bots are home, this computer's server is asked for the projects i
   assert.deepEqual(await own.arrivedHome({ phase: "back" }), {});
   assert.deepEqual([asked[0], asked.at(-1)], [["POST", "/api/cloud-send/home", { v: 1, webhooks: ["w1"], restore: "r1" }], ["POST", "/api/cloud-send/home", { v: 1 }]]);
 });
+
+test("a move of everything names the settings My Cloud refused in any of its passes, unless they are as here by now, and a returned bot's project by its name", async () => {
+  const passes = [{ refused: [{ key: "bot:b1", label: "Vic", parts: ["soul"] }, { key: "bot:b2", label: "Ada", parts: ["model"] }] }, {}, { refused: [{ key: "bot:b2", label: "Ada", parts: ["title"] }] }];
+  const bots = [{ id: "b1", name: "Vic", cwd: "/x/workspaces/b1/moved-projects/app/web" }, { id: "b2", name: "Ada", cwd: "C:\\x\\moved-projects\\site" }, { id: "b3", name: "Kit", cwd: "/x/code/app" }];
+  const own = createMoveLines({ local: { json: async () => ({ bots }) }, session: null, send: { move: async () => ({ result: passes.shift() }) }, write: (value) => value, otherAccount: () => false, log: () => {}, later: () => {} });
+  let journal = { phase: "copy", lines: ["b1", "b3"].map((id) => ({ id, team: { id: "computer-1", name: "Air" } })) };
+  for (let pass = 0; pass < 3; pass++) journal = await own.pass(journal, { final: true });
+  assert.deepEqual(journal.refused, [{ key: "bot:b1", label: "Vic", parts: ["soul"] }, { key: "bot:b2", label: "Ada", parts: ["title"] }]);
+  const side = (soul, title) => ({ items: [{ key: "bot:b1", parts: { soul } }, { key: "bot:b2", parts: { title } }] });
+  const settings = "Some of its settings didn't reach My Cloud.", folder = { label: "Vic", error: "Its working folder app stays on this computer." };
+  assert.deepEqual(await own.staying(journal, [side("a", "a"), side("b", "a")], [{ label: "Vic", error: settings }]), { stuck: [{ label: "Vic", error: settings }, folder], refused: undefined });
+  assert.deepEqual((await own.staying(journal)).stuck, [{ label: "Vic", error: settings }, { label: "Ada", error: settings }, folder], "manifests that can't be read take nothing back");
+  assert.deepEqual(await own.staying({ phase: "check" }, [side("a", "a"), side("a", "a")]), { stuck: undefined, refused: undefined });
+});

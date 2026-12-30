@@ -379,7 +379,7 @@ export function createOneHome(deps) {
     waitingFor = waitingWhat = null;
     if (await queued()) return null;
     try { if (await heldElsewhere()) return null; } catch (error) { return failed({ ...journal, updating: undefined }, error, false); }
-    try { journal = await lines.hold(journal); await deps.send.move(); }
+    try { journal = await lines.pass(await lines.hold(journal)); }
     catch (error) { return error?.code === "outdated" ? (await letGo(), updating(await lines.letGo({ ...journal, lines: read()?.lines }), error)) : failed({ ...journal, updating: undefined }, error, false); }
     await letGo();
     return write({ ...journal, phase: "wait", retryAt: undefined, hourly: undefined, updating: undefined });
@@ -428,7 +428,7 @@ export function createOneHome(deps) {
   async function final(journal) {
     // Held since the freeze; asked again only for an app that started again frozen, which never waits for it here.
     await deps.lease?.take().catch(() => null);
-    try { journal = await lines.hold(journal); await deps.send.move({ final: true }); }
+    try { journal = await lines.pass(await lines.hold(journal), { final: true }); }
     catch (error) { return failed(journal, error, true); }
     return write({ ...journal, phase: "check", passes: 1 });
   }
@@ -450,18 +450,18 @@ export function createOneHome(deps) {
           if (key === first && again && (stuck = stayedBehind(report, t)).length) { log(`one home: moving on without what never arrived (${gapSummary(report)})`); break; }
           throw tagged(t("native.cloud.incomplete"), "incomplete", { gapKey: key, gaps: gapSummary(report) });
         }
-        await deps.send.move({ final: true });
+        journal = await lines.pass(journal, { final: true });
         passes += 1;
         write({ ...journal, passes });
       }
     } catch (error) { return failed({ ...journal, passes }, error, true); }
-    let counts = null;
+    let counts = null, both = [];
     try {
       const session = await deps.session();
-      try { counts = arrivedCounts(await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body); }
+      try { both = [await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body]; counts = arrivedCounts(...both); }
       finally { await session.close().catch(() => {}); }
     } catch {}
-    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...(stuck?.length ? { stuck } : {}) });
+    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...await lines.staying(journal, both, stuck) });
   }
 
   /** The point of no return: My Cloud switches on what was on here, and keeps which computer its bots came from. What was

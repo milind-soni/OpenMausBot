@@ -256,6 +256,25 @@ export function createMoveLines({ local, installation, session, version = null, 
       return keeping(journal, left);
     },
     home: async () => { await lines?.home(); },
+    /** A pass of everything; the journal, with the settings My Cloud refused in it or in one before (`refused`): the send's
+     * record takes a refused one for My Cloud's own, so neither a later pass nor the check says it again. */
+    async pass(journal, options) {
+      const said = list((await send.move(options))?.result?.refused), told = list(journal.refused).filter((entry) => !said.some((one) => one.key === entry.key));
+      return said.length || told.length ? { ...journal, refused: [...told, ...said].slice(0, 200) } : journal;
+    },
+    /** What else the done line names, beside what the check found (`stuck`): a setting My Cloud refused that still isn't as
+     * it is here, by both sides' manifests, and the project of a bot that came back, which a move of everything leaves here
+     * while the bot goes on in My Cloud's own checkout. By its name alone, as the line is on My Cloud's page. */
+    async staying(journal, [here, there] = [], stuck = null) {
+      const parts = (side) => new Map(list(side?.items).map((item) => [item.key, item.parts ?? {}])), mine = parts(here), theirs = parts(there);
+      const refused = list(journal.refused).filter((entry) => !mine.has(entry.key) || !theirs.has(entry.key) || list(entry.parts).some((part) => !(part in mine.get(entry.key)) || mine.get(entry.key)[part] !== theirs.get(entry.key)[part]));
+      const missing = short({ ok: true }, { refused }), came = new Set(linesOf(journal).map((line) => line.id));
+      const bots = came.size ? [...botsOf(await local.json("/api/bots?messages=0").catch(() => null)).values()] : [];
+      const code = bots.filter((bot) => came.has(bot.id)).map((bot) => [bot, /[\\/]moved-projects[\\/]([^\\/]+)/u.exec(bot.cwd ?? "")?.[1]]).filter(([, folder]) => folder)
+        .map(([bot, folder]) => ({ label: bot.name || t("room.aBot"), error: t("placeMove.confirm.folder", { folder }) }));
+      const all = [...list(stuck), ...(missing ? stayedBehind(missing, t) : []), ...code];
+      return { stuck: all.length ? all.filter((entry, at) => all.findIndex((one) => one.label === entry.label && one.error === entry.error) === at) : undefined, refused: undefined };
+    },
     /** The bots are home with My Cloud's data: this computer's server has them say so, and keeps the checkouts here that hold
      * what My Cloud's lack. What the line says of those (`code`); null when the server did not answer, to ask again. */
     async arrivedHome(journal) {

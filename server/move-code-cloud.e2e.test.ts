@@ -172,5 +172,7 @@ it("Move everything after a bot came back with its code: it is live on My Cloud 
   expect([there.hidden === true, there.movedTo, there.cwd]).toEqual([false, undefined, theirs]);
   expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
   expect([digest(src), digest(mine), state(theirs)]).toEqual(before);
+  expect((fx.oneHome.view() as { left?: unknown }).left, "the done line names each project that came back and stays here, never where it lies")
+    .toEqual(["Jo", "Bo"].map((label) => ({ label, error: `Its working folder ${label.toLowerCase()} stays on this computer.` })));
   expect((await fx.check()).gaps).toMatchObject({ items: [], parts: [], files: [] });
 }, hostTimeout(400_000));

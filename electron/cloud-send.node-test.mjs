@@ -241,6 +241,21 @@ test("either page asks only for the move's line, its Try again and closing it; n
   }
 });
 
+test("where a project lies on this computer is told to this computer's page alone", () => {
+  const code = [{ bot: "Dev", left: "~/x/app-2", folder: "~/x/app" }], cloud = "https://cloud.example";
+  for (const [origin, told] of [[LOCAL, { phase: "back", kept: true, code }], [cloud, { phase: "back", kept: true }]]) {
+    const handlers = new Map(), page = { mainFrame: { url: `${origin}/` }, send() {} };
+    installCloudSend({
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null,
+      server: () => null, local: async () => new Response("{}", { status: 503 }), home: () => ({ origin: cloud }),
+      cookieFetch: async () => new Response("", { status: 401 }), reconnect: async () => false, power: { asleep: () => false },
+      file: () => "/nonexistent/cloud-send.json", window: () => ({ isDestroyed: () => false, webContents: page }), localOrigin: () => LOCAL,
+      move: () => ({ view: () => ({ phase: "back", kept: true, code }) }),
+    });
+    assert.deepEqual(handlers.get("cloud-send:notice")({ page: "any" }).move, told);
+  }
+});
+
 test("cloud-send:teams returns empty teams outside My Cloud without throwing", async () => {
   const handlers = new Map();
   installTeamMove({
