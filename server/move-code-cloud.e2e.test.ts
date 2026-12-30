@@ -157,8 +157,12 @@ it("Move everything after a bot came back with its code: it is live on My Cloud 
   await over();
   const theirs = (await botOn(fx.onCloud, bot.id))!.cwd!;
   commit(theirs, "from My Cloud");
-  expect(await home(bot)).toMatchObject({ state: "done" });
+  // Its code comes home too, as the step the person confirms says: a checkout of its own here, as the folder has edits.
+  expect((await fx.call<{ code: { goes: boolean } }>("place-move:facts", "local", bot.id, "computer")).code.goes).toBe(true);
+  expect(await home(bot)).toMatchObject({ state: "done", project: { how: "own", left: named(src) } });
   const mine = (await botOn(fx.local, bot.id))!.cwd!;
+  expect([mine === src, run(mine, "log", "-1", "--format=%s").trim()]).toEqual([false, "from My Cloud"]);
+  put(mine, "here.txt", "here since\n");
   commit(mine, "here since");
   const before = [digest(src), digest(mine), state(theirs)];
   await fx.call("cloud-send:move-everything", "local");
