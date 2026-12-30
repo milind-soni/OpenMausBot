@@ -1,9 +1,10 @@
 // Whether a bot's answer to one requester may also answer another requester's same request (the coordinator's
 // shareAnswer): only where the same people see both requesters' conversations, and only when the bot works on both in
 // the same folder, since a question about files is answered from the files there. A conversation's own private folder
-// starts with nothing of either requester's, so two of those count as one. When either hand-off picked a model, both
-// must run on the same model now, effort and variant included, so an answer made on one model never answers a request
-// made for another.
+// starts with nothing of either requester's, so two of those count as one. When either hand-off picked a model, the
+// first must still run on the model it picked and the second must want that same model, effort and variant included, so
+// an answer made on one model never answers a request made for another. A first request without a picked model may
+// finish on a backup AI, so it never answers a picked request either.
 import { sep } from "node:path";
 
 import { sameModelSelection } from "../../shared/thread-model.ts";
@@ -20,8 +21,8 @@ export interface ShareAnswerDeps {
   botFolder(botId: string): string | undefined;
   /** Where conversations' own private folders live. */
   privateFolders: string;
-  /** The model the thread runs on now, and whether a hand-off picked its model. */
-  model(botId: string, threadId: string): { selection?: ModelSelection; picked: boolean };
+  /** The model the thread runs on now and the model a hand-off picked for it, if one did. */
+  model(botId: string, threadId: string): { selection?: ModelSelection; pickedModel?: ModelSelection };
 }
 
 export function createShareAnswer(deps: ShareAnswerDeps): (first: HandoffView, joiner: HandoffView) => boolean {
@@ -34,7 +35,10 @@ export function createShareAnswer(deps: ShareAnswerDeps): (first: HandoffView, j
     const a = deps.askedFrom(first), b = deps.askedFrom(joiner);
     if (a === undefined || b === undefined || deps.audienceOf(a) !== deps.audienceOf(b) || folder(first) !== folder(joiner)) return false;
     const firstModel = deps.model(first.botId, first.threadId), joinerModel = deps.model(joiner.botId, joiner.threadId);
-    if (!firstModel.picked && !joinerModel.picked) return true;
-    return firstModel.selection !== undefined && joinerModel.selection !== undefined && sameModelSelection(firstModel.selection, joinerModel.selection);
+    if (firstModel.pickedModel === undefined && joinerModel.pickedModel === undefined) return true;
+    if (firstModel.pickedModel === undefined) return false;
+    if (firstModel.selection === undefined || !sameModelSelection(firstModel.selection, firstModel.pickedModel)) return false;
+    const wanted = joinerModel.pickedModel ?? joinerModel.selection;
+    return wanted !== undefined && sameModelSelection(wanted, firstModel.pickedModel);
   };
 }

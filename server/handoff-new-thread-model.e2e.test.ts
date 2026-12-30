@@ -619,4 +619,59 @@ describe("two requesters of the same picked hand-off", () => {
       await server.close();
     }
   }, hostTimeout(120_000));
+
+  it("does not share with a picked joiner when the first request had no model choice", async () => {
+    const server = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY } });
+    try {
+      const { ok, profile, newBot } = client(server);
+      const tasksOf = async (botId: string) => (((await profile(botId)).tasks ?? []) as Array<{ threadId: string }>);
+      const turns = () => {
+        try {
+          return readFileSync(`${server.planPath}.evidence.jsonl`, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { botId: string; model?: string; prompt?: unknown });
+        } catch { return []; }
+      };
+      const threadMessages = async (threadId: string) =>
+        (await ok("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as Array<{ roomRequest?: { phase?: string }; tool?: { name: string } }>;
+      const allMessages = async (botId: string) => (await Promise.all((await tasksOf(botId)).map((task) => threadMessages(task.threadId).catch(() => [])))).flat();
+      const notesFor = async (botId: string) => (await allMessages(botId)).filter((message) => message.tool?.name.startsWith("notice: Another teammate asked the same a moment ago")).length;
+      const requestsFor = async (botId: string) => (await allMessages(botId)).filter((message) => message.roomRequest?.phase === "request").length;
+      const ask = async (botId: string, text: string) => {
+        const sent = await ok("POST", `/api/bots/${botId}/messages`, { text, threadId: (await profile(botId)).threadId });
+        expect(sent.ok).toBe(true);
+      };
+
+      const helper = await newBot("Unpicked share helper");
+      const first = await newBot("Unpicked share first");
+      const second = await newBot("Unpicked share second");
+      const message = "How long would migrating the object store to the new region take?";
+      const gate = join(server.dataDir, "unpicked-share-go");
+      writeFileSync(server.planPath, JSON.stringify({
+        [first]: { turns: [
+          { steps: [{ arguments: { bot_ids: [helper], message, thread: "new", consult: true, reason: "No model choice" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [second]: { turns: [
+          { steps: [{ arguments: { bot_ids: [helper], message, thread: "new", consult: true, model_selection: sonnet, reason: "Picked the default model" } }], reply: "Asked the helper." },
+          { reply: "Heard back." },
+        ] },
+        [helper]: { reply: "Migrating takes about two hours.", gateFile: gate },
+      }));
+      const before = (await tasksOf(helper)).length;
+      await ask(first, "Ask the helper for the migration estimate.");
+      await expect.poll(() => requestsFor(helper), { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+      await ask(second, "Ask the helper for the migration estimate too.");
+      await expect.poll(async () => (await tasksOf(helper)).length, { timeout: 30_000 }).toBe(before + 2);
+      await expect.poll(async () => (await requestsFor(helper)) >= 2 || (await notesFor(helper)) > 0, { timeout: 30_000 }).toBe(true);
+      writeFileSync(gate, "go");
+      await expect.poll(() => turns().filter((turn) => turn.botId === helper).length, { timeout: 30_000 }).toBe(2);
+      await expect.poll(() => turns().filter((turn) => turn.botId === first || turn.botId === second).length, { timeout: 30_000 }).toBe(4);
+      const worked = turns().filter((turn) => turn.botId === helper);
+      expect(worked).toHaveLength(2);
+      expect(worked.map((turn) => turn.model)).toEqual(["claude-sonnet-5", "claude-sonnet-5"]);
+      for (const turn of worked) expect(JSON.stringify(turn.prompt)).toContain(message);
+      expect(await notesFor(helper)).toBe(0);
+    } finally {
+      await server.close();
+    }
+  }, hostTimeout(120_000));
 });

@@ -814,6 +814,29 @@ describe("RuntimeCoordinator: one answer to the same request from two teammates"
     expect(w.host.reports.map((report) => report.child.id).sort()).toEqual([first.node.id, second.node.id].sort());
   });
 
+  it("works on the second request itself when sharing no longer holds once the first completes", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    let shares = 0;
+    w.host.shareAnswer = () => ++shares === 1;
+    const first = send(w, chief, "gen-1", undefined, builder, ASK);
+    const second = send(w, lead, "gen-2", undefined, builderForLead, ASKED_AGAIN);
+    w.coordinator.tick(); await flush();
+    expect(joined).toEqual([{ node: second.node.id, first: first.node.id }]);
+    expect(w.host.runs.map((run) => run.node.id)).toEqual([first.node.id]);
+    await w.host.release(first.node.id, { ok: true, text: "About 15 days." });
+    w.coordinator.tick(); await flush();
+    await vi.waitFor(() => expect(w.host.held.has(second.node.id)).toBe(true), { timeout: 5_000 });
+    expect(w.host.runs.filter((run) => run.node.botId === "builder").map((run) => run.node.id)).toEqual([first.node.id, second.node.id]);
+    await w.host.release(second.node.id, { ok: true, text: "About 20 days." });
+    w.coordinator.tick(); await flush();
+    const answered = await settledChild(w, second.node.id);
+    expect(answered.result).toBe("About 20 days.");
+    expect(w.coordinator.node(first.node.id)?.result).toBe("About 15 days.");
+    expect(w.host.reports.map((report) => report.child.id).sort()).toEqual([first.node.id, second.node.id].sort());
+    expect(shares).toBe(2);
+  });
+
   it("gives the answer at once when it came while the second request waited for its turn", async () => {
     const w = world(hold);
     sharing(w);

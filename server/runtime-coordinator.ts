@@ -906,7 +906,11 @@ export class RuntimeCoordinator implements Coordinator {
         return { kind: "continue", text: "", note: "Do this assignment with the changes below instead of waiting on the other assignment." };
       }
       if (first?.unshareableAmendment || first?.amendments?.length || first?.pendingAmendments?.length) return undefined;
-      if (first?.status === "completed") return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
+      if (first?.status === "completed") {
+        // The first thread may have been moved to another model while it worked.
+        if (!this.host.shareAnswer?.(this.project(first), this.project(a))) return undefined;
+        return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
+      }
       if (!first || isTerminal(first)) return undefined;
       this.runtime.progress(a.id);
       await Promise.race([stopped, new Promise<void>(resolve => setTimeout(resolve, JOIN_POLL_MS))]);

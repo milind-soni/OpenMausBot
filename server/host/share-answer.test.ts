@@ -18,7 +18,7 @@ function rule(over: {
   audiences?: Record<string, string>;
   pinned?: Record<string, string | null>;
   botFolder?: string;
-  models?: Record<string, { selection?: ModelSelection; picked?: boolean }>;
+  models?: Record<string, { selection?: ModelSelection; pickedModel?: ModelSelection }>;
 } = {}) {
   const asked: Record<string, string> = { "scout-turn": "scout-chat", "quill-turn": "quill-chat" };
   return createShareAnswer({
@@ -29,7 +29,7 @@ function rule(over: {
     privateFolders: PRIVATE,
     model: (_botId, threadId) => {
       const one = over.models?.[threadId];
-      return { selection: one?.selection, picked: one?.picked ?? false };
+      return { selection: one?.selection, pickedModel: one?.pickedModel };
     },
   });
 }
@@ -63,33 +63,45 @@ describe("whether a bot's answer to one requester may answer another's same requ
   });
 
   it("never shares with a joiner that picked a different model", () => {
-    expect(rule({ models: { "bolt-for-scout": { selection: sonnet, picked: false }, "bolt-for-quill": { selection: opus, picked: true } } })(first, joiner)).toBe(false);
+    expect(rule({ models: { "bolt-for-scout": { selection: sonnet }, "bolt-for-quill": { selection: opus, pickedModel: opus } } })(first, joiner)).toBe(false);
   });
 
   it("never shares when the first picked a different model and the joiner did not pick", () => {
-    expect(rule({ models: { "bolt-for-scout": { selection: opus, picked: true }, "bolt-for-quill": { selection: sonnet, picked: false } } })(first, joiner)).toBe(false);
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: opus }, "bolt-for-quill": { selection: sonnet } } })(first, joiner)).toBe(false);
   });
 
   it("shares when both picked the same model", () => {
-    expect(rule({ models: { "bolt-for-scout": { selection: opus, picked: true }, "bolt-for-quill": { selection: opus, picked: true } } })(first, joiner)).toBe(true);
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: opus }, "bolt-for-quill": { selection: opus, pickedModel: opus } } })(first, joiner)).toBe(true);
   });
 
-  it("shares when one picked the model the other already runs on by default", () => {
-    expect(rule({ models: { "bolt-for-scout": { selection: opus, picked: false }, "bolt-for-quill": { selection: opus, picked: true } } })(first, joiner)).toBe(true);
-    expect(rule({ models: { "bolt-for-scout": { selection: opus, picked: true }, "bolt-for-quill": { selection: opus, picked: false } } })(first, joiner)).toBe(true);
+  it("never shares when only the joiner picked a model: the first could finish on a backup", () => {
+    expect(rule({ models: { "bolt-for-scout": { selection: opus }, "bolt-for-quill": { selection: opus, pickedModel: opus } } })(first, joiner)).toBe(false);
+  });
+
+  it("shares when only the first picked the model the joiner already runs on by default", () => {
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: opus }, "bolt-for-quill": { selection: opus } } })(first, joiner)).toBe(true);
   });
 
   it("never shares the same model with a different effort", () => {
     const high = { ...opus, effort: "high" as const }, low = { ...opus, effort: "low" as const };
-    expect(rule({ models: { "bolt-for-scout": { selection: high, picked: true }, "bolt-for-quill": { selection: low, picked: true } } })(first, joiner)).toBe(false);
+    expect(rule({ models: { "bolt-for-scout": { selection: high, pickedModel: high }, "bolt-for-quill": { selection: low, pickedModel: low } } })(first, joiner)).toBe(false);
+  });
+
+  it("never shares when the first picked one model but now runs on another the joiner picked", () => {
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: sonnet }, "bolt-for-quill": { selection: opus, pickedModel: opus } } })(first, joiner)).toBe(false);
+  });
+
+  it("shares when the joiner moved off its picked model while the first still runs on it", () => {
+    expect(rule({ models: { "bolt-for-scout": { selection: sonnet, pickedModel: sonnet }, "bolt-for-quill": { selection: opus, pickedModel: sonnet } } })(first, joiner)).toBe(true);
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: opus }, "bolt-for-quill": { selection: opus, pickedModel: sonnet } } })(first, joiner)).toBe(false);
   });
 
   it("keeps sharing when neither picked a model, even when their models differ", () => {
-    expect(rule({ models: { "bolt-for-scout": { selection: sonnet, picked: false }, "bolt-for-quill": { selection: opus, picked: false } } })(first, joiner)).toBe(true);
+    expect(rule({ models: { "bolt-for-scout": { selection: sonnet }, "bolt-for-quill": { selection: opus } } })(first, joiner)).toBe(true);
   });
 
   it("never shares a picked model when either effective selection is unknown", () => {
-    expect(rule({ models: { "bolt-for-scout": { picked: true }, "bolt-for-quill": { selection: opus, picked: false } } })(first, joiner)).toBe(false);
-    expect(rule({ models: { "bolt-for-scout": { selection: opus, picked: false }, "bolt-for-quill": { picked: true } } })(first, joiner)).toBe(false);
+    expect(rule({ models: { "bolt-for-scout": { pickedModel: opus }, "bolt-for-quill": { selection: opus } } })(first, joiner)).toBe(false);
+    expect(rule({ models: { "bolt-for-scout": { selection: opus, pickedModel: opus }, "bolt-for-quill": {} } })(first, joiner)).toBe(false);
   });
 });
