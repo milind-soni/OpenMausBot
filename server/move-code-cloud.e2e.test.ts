@@ -165,6 +165,8 @@ it("Move everything after a bot came back with its code: it is live on My Cloud 
   put(mine, "here.txt", "here since\n");
   commit(mine, "here since");
   const before = [digest(src), digest(mine), state(theirs)];
+  await expect(async () => fx.call("cloud-send:move-everything", "local")).rejects.toThrow(/no My Cloud/);
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true, moves: true } };
   await fx.call("cloud-send:move-everything", "local");
   const phase = () => (existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "");
   await expect.poll(async () => { await fx.oneHome.kick(); return phase(); }, { timeout: 200_000, interval: 500 }).toBe("done");
