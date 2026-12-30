@@ -1,7 +1,7 @@
 import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, Monitor, MoreHorizontal, Pin, PinOff, RefreshCw, Star, TextCursorInput, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, Monitor, MoreHorizontal, Pin, PinOff, RefreshCw, Split, Star, TextCursorInput, Trash2 } from "lucide-react";
 import type { Action, AppState, Bot, BotProject, InstanceInfo, Task } from "@/state/store";
 import { threadOwnModel, ThreadModelMark } from "./BotModelBadge";
 import { api } from "@/state/store";
@@ -29,6 +29,38 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { ShareRowItems } from "./conversation-share/ShareRowItems";
 import { SubagentBadge } from "./SubagentBadge";
 import { readAheadIntent } from "@/state/use-thread-prefetch";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
+
+
+
+/** Menu item for split-screen thread selection. Extracted to keep SidebarThreadRow clean. */
+function SplitScreenMenuItem({ task, ownerId, setMenu, actionRef }: { task: ThreadRowTask; ownerId: string; setMenu: Dispatch<SetStateAction<ThreadMenuAt | null>>; actionRef: RefObject<HTMLButtonElement | null> }) {
+  const handleSplit = () => {
+    const store = useSplitScreenStore.getState();
+    const sameAsLeft = store.left !== null && store.left.botId === ownerId && store.left.threadId === task.threadId;
+    const sameAsRight = store.right !== null && store.right.botId === ownerId && store.right.threadId === task.threadId;
+    if (sameAsLeft || sameAsRight) {
+      store.clear();
+    } else if (store.left === null) {
+      store.setLeft({ botId: ownerId, threadId: task.threadId }, actionRef.current);
+    } else if (store.right === null) {
+      store.setRight({ botId: ownerId, threadId: task.threadId }, actionRef.current);
+    } else {
+      store.clear();
+    }
+    setMenu(null);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleSplit}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"
+    >
+      <Split size={16} />{t("splitScreen.title")}
+    </button>
+  );
+}
 
 export { isSnoozed, orderedThreadList };
 
@@ -545,6 +577,7 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
       {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><TextCursorInput size={16} />{t("task.renameAria")}</button>}
       {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
+      <SplitScreenMenuItem task={task} ownerId={ownerId} setMenu={setMenu} actionRef={actionRef} />
       {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
       {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
       {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>

@@ -31,11 +31,14 @@ import { TeamSidebar } from "@/components/team/TeamSidebar";
 import { TeamBotDirectory } from "@/components/TeamBotDirectory";
 import { DirectMessages } from "@/components/DirectMessages";
 import { ChatView } from "@/components/ChatView";
+import { SplitScreenView } from "@/components/SplitScreenView";
 import { HandoffExchangeHost } from "@/components/HandoffExchange";
 import { useRoomFeed } from "@/components/room-feed/use-room-feed";
 import { useFeedThreadFull } from "@/components/room-feed/feed-fit";
 import { PHONE_LAYOUT, SIDEBAR_AND_BOT_PANEL_FIT, SIDEBAR_AND_NARROW_PANEL_FIT, SIDEBAR_AND_PANEL_FIT, SIDEBAR_INLINE, TOUCH_SCREEN, TWO_SIDE_PANELS_FIT, useMediaQuery } from "@/lib/use-media-query";
 import { anySidePanel, panelsMovingSidebar, sidebarFoldsForPanel, sidePanelFloats, type OpenSidePanels } from "@/lib/sidebar-fold";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
+import { openExactThread } from "@/state/thread-navigation";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
@@ -167,6 +170,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
   useAiSwitchKeeper({ bots, dispatch });
   const showThreads = useShowThreads();
+  const splitScreen = useSplitScreenStore();
+  const splitScreenActive = splitScreen.left !== null && splitScreen.right !== null;
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
   const unreadCount =
@@ -314,7 +319,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || shortcutsOpen || skillsFinder) return;
+      if (e.defaultPrevented || e.isComposing || shortcutsOpen || skillsFinder || splitScreenActive) return;
       if (shouldOpenKeyboardShortcuts(e)) {
         e.preventDefault();
         dispatch({ type: "toggleShortcuts", open: true });
@@ -380,11 +385,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bots, selectedId, activeView, shortcutsOpen, skillsFinder, chatBot, showThreads, makesBots, dispatch]);
+  }, [bots, selectedId, activeView, shortcutsOpen, skillsFinder, splitScreenActive, chatBot, showThreads, makesBots, dispatch]);
 
   useThreadCycleKeys();
   usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
-  useReadShownChatOnFocus(Boolean(skillsFinder));
+  useReadShownChatOnFocus(Boolean(skillsFinder) || splitScreenActive);
   useEffect(() => {
     if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);
     else showBrowserUnread(unreadCount);
@@ -507,7 +512,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   if (!layoutKnown) return <div data-look="app" aria-busy="true" className="h-full bg-app" />;
   return (
-    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
+    <>
+    <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined} inert={splitScreenActive}>
       {/* The team layout counts Skills Finder with the other open dialogs. */}
       <PhoneBack enabled={phoneLayout || (shell && touchScreen)} layered={shell} steps={(phoneLayout ? phoneBackSteps(backPlace) : 0) + (skillsFinder && !shell ? 1 : 0)} onBack={stepBack} />
       <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
@@ -666,6 +672,19 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         visible={capabilities.windowChrome === "win-caption" && Boolean(window.ogb?.windowControls)}
       />
     </div>
+    {splitScreenActive && (
+      <SplitScreenView
+        left={splitScreen.left}
+        right={splitScreen.right}
+        onClose={splitScreen.clear}
+        onSwap={() => splitScreen.setBoth(splitScreen.right, splitScreen.left)}
+        onOpenThread={(thread) => {
+          splitScreen.clear();
+          openExactThread(dispatch, thread, store.state(), showThreads);
+        }}
+      />
+    )}
+    </>
   );
 }
 

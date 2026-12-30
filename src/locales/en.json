@@ -16210,5 +16210,12 @@
   "resultTemplate.tie": "Tied for lowest",
   "resultTemplate.title": "Compare stays",
   "resultTemplate.total": "Total",
-  "resultTemplate.try": "Try sample"
+  "resultTemplate.try": "Try sample",
+  "splitScreen.title": "Split screen",
+  "splitScreen.swap": "Swap sides",
+  "splitScreen.close": "Close split screen",
+  "splitScreen.left": "Left",
+  "splitScreen.right": "Right",
+  "splitScreen.threadLabel": "Thread:",
+  "splitScreen.botLabel": "Bot:"
 }

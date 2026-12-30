@@ -405,10 +405,10 @@ Motion explains a change. It never decorates.
   something, for a beat that explains a change, and under the pointer (its
   eyes follow, it blinks). Every change blends in over about 300ms, and it
   settles and stops when the reason ends.
-- **Respect reduced motion.** Pair every transition with
-  `motion-reduce:transition-none` and every animation with
-  `motion-reduce:animate-none`, or gate it in CSS on
-  `prefers-reduced-motion` and `[data-reduced-motion="true"]`.
+- **Respect reduced motion.** Gate every transition and animation on **both**
+  the system preference (`motion-reduce:transition-none` /
+  `motion-reduce:animate-none` or `@media (prefers-reduced-motion: reduce)`)
+  and the app's reduced-motion setting (`:root[data-reduced-motion="true"]`).
 
 ## 11. Words
 

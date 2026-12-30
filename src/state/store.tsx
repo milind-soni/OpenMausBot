@@ -1,4 +1,5 @@
 import { sendEdit } from "./send-edit";
+import { emitSplitScreenActive, emitSplitScreenMessage, getSplitScreenMessages, useSplitScreenStore } from "@/lib/split-screen-store";
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, saveSettings, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
@@ -801,13 +802,14 @@ function patchGroupCard(state: AppState, groupId: string, messageId: string, pat
   };
 }
 
-function cardMessages(state: AppState, botId: string, groupId?: string, threadId?: string): Message[] | undefined {
+function cardMessages(state: AppState, botId: string, groupId?: string, threadId?: string): readonly Message[] | undefined {
   const panel = state.forkPanel;
   if (threadId && panel?.threadId === threadId && panel.kind === (groupId ? "group" : "bot") && panel.ownerId === (groupId ?? botId)) {
     return panel.messages;
   }
   const host = groupId ? state.groups.find((group) => group.id === groupId) : state.bots.find((bot) => bot.id === botId);
-  return !threadId || host?.threadId === threadId ? host?.messages : undefined;
+  if (!threadId || host?.threadId === threadId) return host?.messages;
+  return getSplitScreenMessages(threadId);
 }
 
 function patchThreadCard(state: AppState, action: { botId: string; messageId: string; threadId?: string; groupId?: string }, patch: Partial<OptionCardData>): AppState {
@@ -2061,6 +2063,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         : stateRef.current.bots.find((b) => b.id === action.botId);
       return { host, card: cardMessages(stateRef.current, action.botId, action.groupId, action.threadId)?.find((m) => m.id === action.messageId)?.card, inRoom: !!action.groupId };
     };
+    const emitSplitCardPatch = (threadId: string | undefined, messageId: string, patch: Partial<OptionCardData>) => {
+      if (!threadId) return;
+      const existing = getSplitScreenMessages(threadId)?.find((m) => m.id === messageId);
+      if (!existing?.card) return;
+      emitSplitScreenMessage(threadId, { ...existing, card: { ...existing.card, ...patch } }, true);
+    };
     const persistCard = (botId: string, messageId: string, patch: Partial<OptionCardData>, threadId?: string) => {
       serverFetch(`/api/bots/${botId}/cards/${messageId}`, {
         method: "PATCH",
@@ -2373,6 +2381,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "answerCard": {
           const { host, card, inRoom } = cardTarget(action);
+          emitSplitCardPatch(action.threadId, action.messageId, {
+            answered: action.answer,
+            ...(card?.requestId ? { pendingAnswer: action.answer } : inRoom ? {} : { dismissed: true }),
+          });
           void waitForExecutionSettings(executionBotsBeforeAction, action.threadId)
             .then(async () => {
               if (card?.requestId && host) {
@@ -2399,6 +2411,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             })
             .catch((error) => {
               if (card?.requestId && host) {
+                emitSplitCardPatch(action.threadId, action.messageId, { answered: undefined, pendingAnswer: undefined });
                 rawDispatch({ type: "answerCardFailed", botId: action.botId, messageId: action.messageId, answer: action.answer, threadId: action.threadId, groupId: action.groupId });
               }
               showError(error);
@@ -2407,6 +2420,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "dismissCard": {
           const { host, card, inRoom } = cardTarget(action);
+          emitSplitCardPatch(action.threadId, action.messageId, { dismissed: true });
           if (card?.requestId && host) {
             api(`/api/threads/${action.threadId ?? host.threadId}/respond`, {
               method: "POST",
@@ -2903,7 +2917,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             navigationSince,
             taskIdsAtStart,
             resumeId: readLastConversation() ?? undefined, home,
-          }); recheckRuns(bots);
+          });
+          const hydratedState = store.getState();
+          const liveOwners = new Set([
+            ...hydratedState.bots.map((b) => b.id),
+            ...hydratedState.groups.map((g) => g.id),
+          ]);
+          useSplitScreenStore.getState().reconcileOwners(liveOwners);
+          for (const group of hydratedState.groups) {
+            if (!Array.isArray(group.tasks)) continue;
+            const liveIds = group.tasks.map((task) => task.threadId);
+            if (group.threadId) liveIds.push(group.threadId);
+            useSplitScreenStore.getState().retainThreads(group.id, liveIds);
+          }
+          recheckRuns(bots);
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
@@ -2947,7 +2974,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       switch (frame.kind) {
-        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break; case "thread.deleted": noteDeleted(frame.botId, frame.threadIds); rawDispatch({ type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds, asOf: frame.asOf }); break;
+        case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break; case "thread.deleted": noteDeleted(frame.botId, frame.threadIds); useSplitScreenStore.getState().removeThreads(frame.botId, frame.threadIds); rawDispatch({ type: "threadsDeleted", botId: frame.botId, threadIds: frame.threadIds, asOf: frame.asOf }); break;
         case "departmentMeta": rawDispatch({ type: "departmentMeta", departmentMeta: frame.departmentMeta }); break;
         case "bots.order":
           rawDispatch({ type: "botsOrdered", botIds: frame.botIds });
@@ -2959,6 +2986,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message": {
           rawDispatch({ type: "messageAdded", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message });
+          emitSplitScreenMessage(frame.threadId, frame.message as Message);
           if (frame.message?.role === "user" && typeof frame.message.queueId === "string") {
             rawDispatch({
               type: "consumePendingQueued",
@@ -2975,10 +3003,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "message.patch":
           rawDispatch({ type: "messagePatched", threadId: frame.threadId, message: frame.message as Message });
           rawDispatch({ type: "forkPanelMessage", threadId: frame.threadId, message: frame.message as Message, patch: true });
+          emitSplitScreenMessage(frame.threadId, frame.message as Message, true);
           noteAppPagePatch(frame.threadId, frame.message as Message);
           break;
         case "thread":
           rawDispatch({ type: "threadActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
+          emitSplitScreenActive(frame.threadId, frame.activeLeafId);
           rawDispatch({ type: "forkPanelActive", threadId: frame.threadId, activeLeafId: frame.activeLeafId });
           break;
         case "bot": {
@@ -2994,6 +3024,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "group": {
           const group = frame.group as Partial<Group> & { id: string };
+          if (Array.isArray(group.tasks)) {
+            const prevGroup = stateRef.current.groups.find((candidate) => candidate.id === group.id);
+            const liveIds = group.tasks.map((task) => task.threadId);
+            const mainId = group.threadId ?? prevGroup?.threadId;
+            if (mainId) liveIds.push(mainId);
+            const liveSet = new Set(liveIds);
+            const removedIds = (prevGroup?.tasks ?? []).map((task) => task.threadId).filter((id) => !liveSet.has(id));
+            useSplitScreenStore.getState().retainThreads(group.id, liveIds, removedIds);
+          }
           markVisibleGroupThreadsRead(stateRef.current, group, document.hasFocus());
           rawDispatch({ type: "groupPatched", group });
           break;
@@ -3009,6 +3048,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;
         case "group.deleted":
+          useSplitScreenStore.getState().removeOwner(frame.groupId);
           rawDispatch({ type: "groupDeleted", groupId: frame.groupId });
           break;
         case "runtime": {
@@ -3040,6 +3080,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "bot.deleted":
           botPatchQueue.cancel(frame.botId);
+          useSplitScreenStore.getState().removeOwner(frame.botId);
           rawDispatch({ type: "deleteBot", botId: frame.botId, asOf: frame.asOf });
           break;
         case "live.call": {

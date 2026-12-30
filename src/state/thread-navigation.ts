@@ -7,6 +7,7 @@ import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
 import { teamThreadToOpen } from "./team-side";
 import { openFeedThread, roomFeedShows, type FeedRoom } from "@/lib/room-feed";
+import { useSplitScreenStore } from "@/lib/split-screen-store";
 
 interface NotificationThreadOwner extends Partial<FeedRoom> {
   id: string;
@@ -27,6 +28,11 @@ export function visibleNotificationThread(
   threadId?: string,
 ): string | null {
   if (state.skillsFinder) return null;
+  const split = useSplitScreenStore.getState();
+  if (split.isActive()) {
+    if (!threadId) return null;
+    return split.left?.threadId === threadId || split.right?.threadId === threadId ? threadId : null;
+  }
   if (threadId && state.forkPanel?.threadId === threadId) return threadId;
   if (state.activeView !== "chat") return null;
   const room = state.groups.find((candidate) => candidate.id === state.selectedId);
@@ -218,6 +224,39 @@ export function openThread(
   } else if (owner) openBotThread(dispatch, owner, target.threadId, threadsShown, false, sidebar);
   else if (named) openBot(dispatch, named, threadsShown);
   dispatch({ type: "revealThread", threadId: sidebar === "preserve" ? null : target.threadId });
+  if (group || owner) return true;
+  dispatch({ type: "notice", notice: { kind: "thread-gone", botName: named?.name ?? null } });
+  return false;
+}
+
+/** Opens the exact thread a split-screen pane expands to without pre-selecting an owner's other current thread (which
+ * would clear its unread mark before the target switch succeeds). */
+export function openExactThread(
+  dispatch: (action: Action) => void,
+  target: ThreadTarget,
+  state: ThreadOpeningState,
+  threadsShown: boolean,
+): boolean {
+  const owns = (owner: NotificationThreadOwner) =>
+    owner.threadId === target.threadId || (owner.tasks ?? []).some((task) => task.threadId === target.threadId);
+  const named = state.bots.find((candidate) => candidate.id === target.botId);
+  const group = state.groups.find(owns), owner = group ? undefined : state.bots.find(owns) ?? (leavesRunsOut(named) ? named : undefined);
+  if (group) {
+    if (roomFeedShows(state.config, group)) {
+      dispatch({ type: "select", id: group.id });
+      dispatch(openFeedThread(group.id, target.threadId));
+    } else if (group.threadId === target.threadId) {
+      dispatch({ type: "select", id: group.id });
+    } else {
+      dispatch({ type: "switchGroupTask", groupId: group.id, threadId: target.threadId, selectOnSuccess: true });
+    }
+  } else if (owner) {
+    if (owner.threadId === target.threadId) dispatch({ type: "select", id: owner.id });
+    else dispatch({ type: "switchTask", botId: owner.id, threadId: target.threadId });
+  } else if (named) {
+    openBot(dispatch, named, threadsShown);
+  }
+  dispatch({ type: "revealThread", threadId: target.threadId });
   if (group || owner) return true;
   dispatch({ type: "notice", notice: { kind: "thread-gone", botName: named?.name ?? null } });
   return false;

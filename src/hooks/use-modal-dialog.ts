@@ -19,9 +19,11 @@ function insideNestedDialog(target: EventTarget | null, dialog: HTMLElement): bo
 }
 
 /** The dialog element needs `tabIndex={-1}` so it can take focus when it has no field to start in. */
-export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose: () => void) {
+export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose: () => void, returnFocusEl?: HTMLElement | null) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const returnFocusRef = useRef(returnFocusEl);
+  returnFocusRef.current = returnFocusEl;
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -56,7 +58,10 @@ export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose
     return () => {
       leave();
       dialog.removeEventListener("keydown", onKey);
-      previousFocus?.focus();
+      const target = previousFocus?.isConnected && previousFocus !== document.body
+        ? previousFocus
+        : returnFocusRef.current?.isConnected ? returnFocusRef.current : null;
+      target?.focus();
     };
   }, [dialogRef]);
 }

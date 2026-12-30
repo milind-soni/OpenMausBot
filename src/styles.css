@@ -4947,6 +4947,7 @@ button:disabled.bg-danger {
 :root[data-reduced-motion="true"] .thread-tab,
 :root[data-reduced-motion="true"] .thread-tab::before,
 :root[data-reduced-motion="true"] .thread-tab-indicator { animation: none !important; transition: none !important; }
+:root[data-reduced-motion="true"] [data-split-screen-pane] { transition: none; }
 
 /* Daylight and Midnight set titles at a medium weight: `font-semibold` reads this token. Not in the skins' token blocks,
    which every skin must match one for one. */
