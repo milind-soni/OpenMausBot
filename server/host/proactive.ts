@@ -18,7 +18,7 @@ import { createConnectedReads, OUTLOOK_LIST_TOOL, READ_APPS, type ReadApp } from
 import { evaluateConnectorTools } from "../connector-verdict.ts";
 import type { DecisionRow } from "../decision-log.ts";
 import type { ProviderAdapter } from "../contracts.ts";
-import { createReadAndDraft, readAppOf, wrongAccountCall, type ReadAndDraftDeps } from "../read-and-draft.ts";
+import { createReadAndDraft, isReadAndDraftEngine, readAppOf, wrongAccountCall, type ReadAndDraftDeps } from "../read-and-draft.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
 import { heldRoutineOf, routineWhereOf } from "../routine-list.ts";
 import type { Routine, RoutineChecks, RoutineManager, RoutineRun } from "../routines.ts";
@@ -36,8 +36,6 @@ import type { ValueKind } from "./value-ledger.ts";
 
 export { WATCH_NAME } from "./default-watch.ts";
 export const WATCH_FILE = "watch.json";
-/** The engines whose every tool use outside a run's allowlist reaches OpenMausBot's answerer and is refused there. */
-const FENCED_ENGINES = new Set(["claudeAgent"]);
 const READ_SLUG: Record<ReadApp, string> = { gmail: "GMAIL_FETCH_EMAILS", outlook: OUTLOOK_LIST_TOOL, googlecalendar: "GOOGLECALENDAR_EVENTS_LIST" };
 const ACTIVE = new Set(["queued", "running", "waiting"]);
 const MAX_HANDED = 50;
@@ -81,6 +79,7 @@ export interface ProactiveDeps {
   notify(notification: Notification | null): void;
   engineName(instanceId: string): string;
   needsYou(): NeedsYouItem[];
+  decisions?: BriefDeps["decisions"];
   hostTimeZone(): string | undefined;
   decide(row: Omit<DecisionRow, "at">): void;
   stale(event: RequestOpened): boolean;
@@ -153,7 +152,7 @@ export function createProactive(deps: ProactiveDeps) {
   const fenced = (routine: Routine): boolean => {
     const bot = store.bot(routine.botId);
     const selection = bot && (deps.routineModel?.(routine) ?? bot.modelSelection);
-    return Boolean(selection && FENCED_ENGINES.has(deps.registry.get(selection.instanceId)?.driverKind ?? ""));
+    return Boolean(selection && isReadAndDraftEngine(deps.registry.get(selection.instanceId)?.driverKind));
   };
   const runs = (): RoutineRun[] => [...(deps.routines()?.listRuns() ?? [])].reverse();
   const owner = () => proactiveOwner(store);
@@ -166,7 +165,7 @@ export function createProactive(deps: ProactiveDeps) {
 
   const brief = createBrief({
     store, dataDir: deps.dataDir, hosted: deps.team, watching, mainThread: deps.mainThread, threadBusy: deps.threadBusy, runs,
-    needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
+    decisions: deps.decisions, needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
     notify: (bot, threadId, detail) => deps.notify(briefNotification(bot, threadId, detail)),
     // The brief reads back what its routine's checks found, from the same accounts.
     session: () => {

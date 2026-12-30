@@ -816,3 +816,58 @@ describe("background engine calls across bots", () => {
     expect(most).toBe(2);
   });
 });
+
+it("allows a pinned comparison only through an explicit comparison capability", async () => {
+  const { jobs, state, codex, claude } = setup();
+  const scout = state.bots.get("codex")!;
+  scout.modelSelection = { instanceId: "codex", model: "chosen" };
+  expect(jobs.text("workflow-compare", "codex")).toBeNull();
+  codex.instance.generateComparisonText = codex.instance.generateMemoryText!;
+  const runner = jobs.text("workflow-compare", "codex")!;
+  await runner.generateText("classify");
+  expect(codex.calls[0]?.options).toMatchObject({ model: "chosen", requireModel: true, finalTextOnly: true });
+  expect(codex.calls[0]?.options?.fallback).toBeUndefined();
+  scout.modelSelection = { instanceId: "codex", model: "changed" };
+  await expect(runner.generateText("again")).rejects.toMatchObject({ status: 409 });
+  expect(codex.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(0);
+});
+
+it("compares on one exact allowed text model without helper or background fallback",async()=>{
+  const {jobs,state,codex,openrouter,claude}=setup();
+  expect(jobs.text("workflow-compare","codex")).toBeNull();
+  expect(codex.calls).toHaveLength(0);
+  const selection={instanceId:"openrouter",model:"provider/allowed"};
+  state.bots.get("openrouter")!.modelSelection=selection;
+  const runner=jobs.text("workflow-compare","openrouter")!;
+  await runner.generateText("Sample");
+  expect(openrouter.calls[0]?.options).toMatchObject({model:selection.model,requireModel:true,finalTextOnly:true});
+  expect(openrouter.calls[0]?.options?.fallback).toBeUndefined();
+  expect(runner.comparison?.cost()).toBe(0.002);
+  expect(state.booked).toHaveLength(1);
+  state.cappedBots.add("openrouter");
+  await expect(runner.generateText("Again")).rejects.toThrow(/usage cap/);
+  expect(openrouter.calls).toHaveLength(1);
+  expect(claude.calls).toHaveLength(0);
+});
+
+it("never sends the queued comparison after its viewer loses access",async()=>{
+  const {workflowCompareModel}=await import("./side-jobs.ts");
+  const {jobs,openrouter,state}=setup();
+  state.bots.get("openrouter")!.modelSelection={instanceId:"openrouter",model:"provider/allowed"};
+  const compare=workflowCompareModel(jobs,"openrouter")!;
+  await expect(compare.generate("Private example",new AbortController().signal,()=>{throw Error("revoked")})).rejects.toThrow("revoked");
+  expect(openrouter.calls).toHaveLength(0);
+  expect(state.booked).toHaveLength(0);
+});
+
+it("classifies feedback on the pinned engine without falling back to a helper", async () => {
+  const { jobs, state, codex, claude } = setup();
+  state.bots.get("codex")!.modelSelection = { instanceId: "codex", model: "chosen" };
+  expect(jobs.text("chat-feedback", "codex")).toBeNull();
+  codex.instance.generateComparisonText = codex.instance.generateMemoryText!;
+  const runner = jobs.text("chat-feedback", "codex")!;
+  await runner.generateText("classify");
+  expect(codex.calls[0]?.options).toMatchObject({ model: "chosen", requireModel: true, finalTextOnly: true });
+  expect(claude.calls).toHaveLength(0);
+});
