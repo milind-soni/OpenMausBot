@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const fault = vi.hoisted(() => ({ maxBytes: Infinity, stopAfter: Infinity, closed: 0 }));
+const fault = vi.hoisted(() => ({ maxBytes: Infinity, stopAfter: Infinity, closed: 0, noLinks: false }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+  return { ...fs, link: async (...args: Parameters<typeof fs.link>) => {
+    if (fault.noLinks) throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" });
+    return fs.link(...args);
+  }, open: async (...args: Parameters<typeof fs.open>) => {
     const handle = await fs.open(...args);
     if (String(args[0]).endsWith(".partial") && args[1] === "a") {
       const write = handle.write.bind(handle), close = handle.close.bind(handle);
@@ -29,14 +32,14 @@ let dataDir: string;
 const path = "workspaces/b1/report.csv";
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "omb-move-writes-"));
-  Object.assign(fault, { maxBytes: Infinity, stopAfter: Infinity, closed: 0 });
+  Object.assign(fault, { maxBytes: Infinity, stopAfter: Infinity, closed: 0, noLinks: false });
 });
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
-async function send(whole: Buffer, offset: number, bytes: Buffer) {
+async function send(whole: Buffer, offset: number, bytes: Buffer, more: { mode?: string; expect?: string } = {}, movedTo?: { at: number }) {
   let answer: { status: number; body: unknown } | undefined;
-  const query = new URLSearchParams({ path, size: String(whole.length), sha256: createHash("sha256").update(whole).digest("hex"), offset: String(offset), mode: "new" });
-  await moveFilesRoute({ dataDir, bots: () => [{ id: "b1" }], owner: () => ({ person: "p_owner", name: "Amit" }) }, {
+  const query = new URLSearchParams({ path, size: String(whole.length), sha256: createHash("sha256").update(whole).digest("hex"), offset: String(offset), mode: "new", ...more });
+  await moveFilesRoute({ dataDir, bots: () => [{ id: "b1", ...(movedTo ? { movedTo } : {}) }], owner: () => ({ person: "p_owner", name: "Amit" }) }, {
     path: "/api/cloud-send/files", method: "POST", url: new URL(`http://127.0.0.1/api/cloud-send/files?${query}`), auth: {} as never,
     req: Readable.from([bytes]) as never, res: { setHeader() {} } as never,
     json: ((_res: unknown, status: number, body: unknown) => { answer = { status, body }; }) as never,
@@ -84,4 +87,18 @@ it("still creates an empty moved file without attempting a write", async () => {
   expect(await send(Buffer.alloc(0), 0, Buffer.alloc(0))).toEqual({ status: 201, body: { stored: true } });
   expect(readFileSync(join(dataDir, path))).toHaveLength(0);
   expect(fault.closed).toBe(1);
+});
+
+it("never leaves the place of a file it set aside empty, as on a disk without hard links", async () => {
+  const kept = Buffer.from("the bot left with this"), newer = Buffer.from("newer"), back = { team: { id: "team-1", name: "Cloud" }, state: "moving", back: true, at: 7 };
+  const from = (offset: number) => send(newer, offset, newer.subarray(offset), { mode: "replace", expect: createHash("sha256").update(kept).digest("hex") }, back);
+  mkdirSync(join(dataDir, "workspaces", "b1"), { recursive: true });
+  writeFileSync(join(dataDir, path), kept);
+  fault.noLinks = true;
+  await expect(from(0)).rejects.toThrow("operation not supported");
+  expect(readFileSync(join(dataDir, path))).toEqual(kept);
+  expect(existsSync(join(dataDir, "move-back-kept", "b1-7", path)), "it is in one place").toBe(false);
+  fault.noLinks = false;
+  expect(await from(newer.length), "all of it is there from the try before").toEqual({ status: 201, body: { stored: true, setAside: true } });
+  expect([readFileSync(join(dataDir, path)), readFileSync(join(dataDir, "move-back-kept", "b1-7", path))]).toEqual([newer, kept]);
 });
