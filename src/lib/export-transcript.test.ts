@@ -4,6 +4,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { visibleMessages, type Bot, type Message } from "@/state/store";
 import { composeMessage, fileAttachment } from "./composer-attachments";
 import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
+import { splitChangeList } from "../../shared/check-work";
 import { WIDGET_SAMPLES } from "../../shared/widget-samples";
 import { parseWidgetInput, widgetToText } from "../../shared/widget";
 import {
@@ -232,6 +233,12 @@ describe("export-transcript", () => {
     const sanitizedMarkdown = formatReplyMarkdown({ text: cleaned, author: "Coder", at: 1 });
     expect(sanitizedMarkdown).not.toContain("<SYSTEM_MESSAGE>");
     expect(fromMarkdown(sanitizedMarkdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
+
+    const checked = `${leaked}\n<what-changed>\n- fixed\n</what-changed>`;
+    const checkedAnswer = splitChangeList(stripLeakedSystemHarnessMessages(checked, { preserveIndentation: true }), false, { preserveIndentation: true }).answer;
+    const checkedMarkdown = formatReplyMarkdown({ text: checkedAnswer, author: "Coder", at: 1 });
+    expect(checkedMarkdown).not.toContain("<what-changed>");
+    expect(fromMarkdown(checkedMarkdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
 
     const manyCrlf = `Start${"\r\n".repeat(20_000)}End`;
     expect(formatReplyMarkdown({ text: manyCrlf, author: "Coder", at: 1 })).toContain(manyCrlf);

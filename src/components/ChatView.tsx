@@ -187,7 +187,7 @@ const Bubble = memo(function Bubble({
     canSpeak: message.kind === "text" && !peer && !shell, canWatch: message.kind === "text" && message.role === "bot" && !peer,
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
-    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at, text: fixListOpen === undefined ? stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }) : splitChangeList(stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }), fixListOpen).answer },
+    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at, text: fixListOpen === undefined ? stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }) : splitChangeList(stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }), fixListOpen, { preserveIndentation: true }).answer },
     pin: !pinnable ? undefined : {
       pinned,
       onToggle: () => dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } }),
