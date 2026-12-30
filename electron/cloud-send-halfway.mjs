@@ -65,8 +65,8 @@ export function createHalfway({ entry, persist, open }) {
     /** These bots go there on purpose now: what a stopped move left of each is a bot again, unless a move of everything
      * already holds that line as coming back (one-home-lines.mjs), which it makes live, or lets go of, itself. `copy`: this
      * computer as a line names it (`team`), and the bots that live here and have a line there (`live`): theirs are lifted
-     * too, whoever made them, but never one that names another place, nor one of a bot that is not live here. The first answer that does not
-     * say so, or null. */
+     * too, whoever made them, but never one that names another place, nor one of a bot that is not live here. The first
+     * answer that does not say so, or null. */
     async lift(origin, ids, session, copy = null) {
       for (const id of ids) {
         const mark = marks(origin)[id];
