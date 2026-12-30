@@ -443,12 +443,12 @@ describe("Grok CLI turns (fake CLI)", () => {
     const withEffort = join(scratch, "grok-effort.json");
     await create(GrokAgentDriver);
     process.env.FAKE_ACP_DUMP = withEffort;
-    await instance.adapter.sendTurn({ threadId: "t-effort", text: "hi", effort: "high" });
+    await instance.adapter.sendTurn({ threadId: "t-effort", text: "hi", model: "grok-4.6", effort: "xhigh" });
     await recorder.until((e) => e.type === "turn.completed");
 
     const seen = argvOf(withEffort);
     expect(seen).toContain("--reasoning-effort");
-    expect(seen[seen.indexOf("--reasoning-effort") + 1]).toBe("high");
+    expect(seen[seen.indexOf("--reasoning-effort") + 1]).toBe("xhigh");
 
     const without = join(scratch, "grok-no-effort.json");
     await create(GrokAgentDriver);

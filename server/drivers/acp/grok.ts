@@ -27,7 +27,16 @@ import { allowsTool, canUseMcpServer, narrowsNativeTools, parseToolScope } from 
 import { OWN_APPS_SERVER } from "../../../shared/own-apps.ts";
 import { MAX_QUESTIONS, parseProtocolAskQuestions, pickedOptionLabels, questionAnswersById, repeatsQuestionText } from "../../../shared/ask-question.ts";
 
-export const STATIC_GROK_MODELS: ModelCatalog = bundledEngineCatalog("grok");
+function withGrokEfforts(catalog: ModelCatalog): ModelCatalog {
+  return {
+    ...catalog,
+    options: catalog.options.map((model) => model.id === "grok-4.6" || model.id === "grok-4.7"
+      ? { ...model, effortLevels: ["low", "medium", "high", "xhigh"] as const }
+      : model),
+  };
+}
+
+export const STATIC_GROK_MODELS: ModelCatalog = withGrokEfforts(bundledEngineCatalog("grok"));
 
 const SLUG = ENGINE_MODEL_ID.grok;
 
@@ -95,7 +104,7 @@ function unquote(raw: string): string {
 
 /** Local slugs from ~/.grok/config.toml, which `grok -m <slug>` accepts, plus the cloud defaults. */
 export function readGrokModelCatalog(env: Record<string, string | undefined> = process.env): ModelCatalog {
-  const fixed = currentEngineCatalog("grok");
+  const fixed = withGrokEfforts(currentEngineCatalog("grok"));
   const path = join(grokHome(env), "config.toml");
   let text = "";
   try {
@@ -515,7 +524,7 @@ export const GROK_SUPPORT: AcpSupport = {
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   allowReplayImageFallback: true,
-  get models() { return currentEngineCatalog("grok"); },
+  get models() { return withGrokEfforts(currentEngineCatalog("grok")); },
   resolveModels: (env) => mergeLocalInject(readGrokModelCatalog(env), env),
   // Grok's levels vary by model and the CLI validates lazily (a rejected level only logs); grok-4.5 rejects xhigh.
   effortLevels: ["low", "medium", "high"],
