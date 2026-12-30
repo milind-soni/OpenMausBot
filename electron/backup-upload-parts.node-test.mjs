@@ -45,9 +45,48 @@ test("a part that arrived though its answer said otherwise is not sent twice: th
     state.text += body.toString();
     return reply(409, { received: 40, total: text.length, complete: false });
   });
-  const said = await uploadInParts(file, text.length, put, { partBytes: 40 });
+  const said = await uploadInParts(file, text.length, put, { partBytes: 40, wait: async () => {} });
   assert.equal(said.ok, true);
   assert.equal(held.text, text);
+});
+
+test("a lost network answer only retries the part, including the final part, without dropping the backup", async (t) => {
+  const text = "abcdefghij".repeat(10), lost = new Set(), waits = [], dropped = [];
+  const { file, held, put } = fixture(t, text, (route, body, state) => {
+    const offset = Number(new URL(route, "http://localhost").searchParams.get("offset"));
+    if (![40, 80].includes(offset) || lost.has(offset)) {
+      if (offset === 80 && state.text.length === text.length) return reply(200, { received: text.length, complete: true });
+      return null;
+    }
+    lost.add(offset);
+    state.text += body.toString();
+    throw new TypeError("fetch failed");
+  });
+  const said = await uploadInParts(file, text.length, put, { partBytes: 40, wait: async (ms) => waits.push(ms), drop: async (route) => dropped.push(route) });
+  assert.equal(said.ok, true);
+  assert.equal(held.text, text);
+  assert.deepEqual(held.routes.map((route) => Number(new URL(route, "http://localhost").searchParams.get("offset"))), [0, 40, 40, 80, 80]);
+  assert.equal(waits.length, 2);
+  assert.deepEqual(dropped, []);
+});
+
+test("a temporary HTTP failure retries only that part, but repeated failures give up and cancel", async (t) => {
+  const text = "abcdefghij".repeat(10), waits = [], dropped = [];
+  let failedOnce = false;
+  const recovering = fixture(t, text, (route) => {
+    if (!failedOnce && route.includes("offset=40&")) { failedOnce = true; return reply(408); }
+    return null;
+  });
+  const options = { partBytes: 40, wait: async (ms) => waits.push(ms), drop: async (route) => dropped.push(route) };
+  assert.equal((await uploadInParts(recovering.file, text.length, recovering.put, options)).ok, true);
+  assert.equal(recovering.held.text, text);
+  assert.equal(waits.length, 1);
+  assert.deepEqual(dropped, []);
+
+  const failing = fixture(t, text, () => reply(503));
+  assert.equal((await uploadInParts(failing.file, text.length, failing.put, options)).status, 503);
+  assert.ok(failing.held.routes.length > 1 && failing.held.routes.length <= 6);
+  assert.equal(dropped.length, 1);
 });
 
 test("a refusal of a part is the upload's answer, and a server that never takes the next part is not asked for ever", async (t) => {
@@ -55,7 +94,7 @@ test("a refusal of a part is the upload's answer, and a server that never takes 
   const refused = fixture(t, text, (route) => (route.includes("offset=40&") ? reply(413, { error: "Invalid backup upload." }) : null));
   assert.deepEqual(await uploadInParts(refused.file, text.length, refused.put, { partBytes: 40 }), reply(413, { error: "Invalid backup upload." }));
   const stuck = fixture(t, text, () => reply(409, { received: 0, total: text.length, complete: false }));
-  const said = await uploadInParts(stuck.file, text.length, stuck.put, { partBytes: 40 });
+  const said = await uploadInParts(stuck.file, text.length, stuck.put, { partBytes: 40, wait: async () => {} });
   assert.deepEqual([said.ok, said.status], [false, 409]);
   assert.ok(stuck.held.routes.length <= 7, String(stuck.held.routes.length));
 });
