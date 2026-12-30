@@ -459,6 +459,7 @@ describe("CI outputs", () => {
       "server/check-work-team.e2e.test.ts",
       "server/client-notifications.e2e.test.ts",
       "server/cloud-connections.e2e.test.ts",
+      "server/cloud-credit-queue.e2e.test.ts",
       "server/cloud-lending-browser.e2e.test.ts",
       "server/cloud-lending-chrome.e2e.test.ts",
       "server/cloud-lending-memory.e2e.test.ts",
