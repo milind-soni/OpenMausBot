@@ -193,7 +193,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         kept: { read: () => current().projects?.[botId], write: (change) => { const { projects } = current(); note(move.bot.id, { projects: { ...projects, [botId]: { ...projects[botId], ...change } } }); } },
         refuse: (look) => {
           const bot = list(current().bots).find((entry) => entry.id === botId)?.name ?? move.bot.name;
-          const said = look.now ? t("native.moveCode.changed", { bot, reason: look.now.join(" ") }) : t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: agreed.folder, from: null, place: MY_CLOUD.name }, t) });
+          const said = look.now ? t("native.moveCode.changed", { bot, reason: look.now.join(" ") }) : t("native.moveCode.refused", { bot, reason: codeLine({ goes: false, ...look }, { folder: look.folder ?? agreed.folder, from: null, place: MY_CLOUD.name }, t) });
           const { projects } = current();
           note(move.bot.id, { codeError: said, projects: { ...projects, [botId]: { ...projects?.[botId], said } } });
           return Object.assign(new Error(said), { final: true });

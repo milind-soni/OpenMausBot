@@ -153,7 +153,8 @@ there is no brief at all. Its row says
   desktop awake or wakes a sleeping Cloud. Plain mail checks run whenever the
   machine is awake anyway.
 - Every other routine keeps main's rules: one quick automatic retry, usage
-  limits waited out, one notice per owner cause.
+  limits waited out, one notice per owner cause and a reminder about once a day
+  while it lasts.
 
 ## State and privacy
 
