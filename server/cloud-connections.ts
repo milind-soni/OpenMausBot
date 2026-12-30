@@ -5,9 +5,10 @@
 // My Cloud has it, this computer forgets its copy, so the two never spend one refresh token.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../shared/package-format.ts";
+import { launcherOf } from "../shared/package-runner.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
 import { isPersonalKey } from "./composio-project.ts";
 import type { ComposioIdentity } from "./composio-share.ts";
@@ -100,10 +101,6 @@ function pathHere(value: string): boolean {
   const pieces = [value, ...value.split("=").slice(1)].flatMap((piece) => [piece, piece.split(":")[0] ?? ""]);
   return pieces.some((piece) => piece === "~" || piece.startsWith("~/") || piece.startsWith("./") || piece.startsWith("../")
     || piece.startsWith("file:") || (isAbsolute(piece) && piece.length > 1 && existsSync(piece)));
-}
-
-export function launcherOf(command: string): string {
-  return basename(command.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
 }
 
 const MAIL_PROGRAM = /(?:^|[^a-z])(?:imap|smtp|e-?mail|himalaya)(?:[^a-z]|$)/iu;

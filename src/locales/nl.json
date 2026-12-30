@@ -7260,6 +7260,8 @@
   "mcp.check.savedOff": "Bewaard, maar uit: de test is mislukt. {reason} Je bots kunnen de server gebruiken zodra hij aan staat.",
   "mcp.check.testingOff": "Uit totdat een test slaagt: wordt nu getest.",
   "mcp.check.tryAgain": "Opnieuw",
+  "mcp.check.firstDownload": "Bij de eerste start wordt hij gedownload, dat kan tot twee minuten duren.",
+  "mcp.check.output": "Wat de server meldde:",
   "mcp.check.keysRefused": "De server accepteerde de sleutels niet ({reason}). Controleer de waarden van {names}.",
   "mcp.check.keysNeeded": "De server liet de verbinding niet toe ({reason}). Waarschijnlijk is er een sleutel nodig: voeg die toe via Sleutels herstellen.",
   "mcp.check.fixKeys": "Sleutels herstellen",

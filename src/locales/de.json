@@ -3382,6 +3382,8 @@
   "mcp.check.failed": "Verbindung fehlgeschlagen. {reason}",
   "mcp.check.failedOff": "Verbindung fehlgeschlagen, daher bleibt er aus. {reason}",
   "mcp.check.tryAgain": "Erneut versuchen",
+  "mcp.check.firstDownload": "Beim ersten Start wird er heruntergeladen, das kann bis zu zwei Minuten dauern.",
+  "mcp.check.output": "Ausgabe des Servers:",
   "mcp.check.keysRefused": "Der Server hat die Schlüssel nicht akzeptiert ({reason}). Prüfe die Werte von {names}.",
   "mcp.check.keysNeeded": "Der Server hat den Zugriff verweigert ({reason}). Wahrscheinlich braucht er einen Schlüssel: Füge ihn über „Schlüssel korrigieren“ hinzu.",
   "mcp.check.fixKeys": "Schlüssel korrigieren",

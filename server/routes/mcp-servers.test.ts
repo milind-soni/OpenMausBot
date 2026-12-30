@@ -356,6 +356,14 @@ describe("a phone paired through the companion", () => {
     expect((cfg.mcpServers as Record<string, { command?: string }>).warehouse.command).toBeUndefined();
   });
 
+  it("is not sent what a failed command server printed, which this computer's own page is", async () => {
+    const { cfg, post, base } = await serve();
+    cfg.mcpServers = { notes: { command: process.execPath, args: ["--no-such-option-here"], env: {}, enabled: true } };
+    expect(await (await post("/api/mcp/servers/notes/test", {})).json()).toMatchObject({ ok: false, output: expect.stringContaining("bad option") });
+    const phone = await (await send(base, "POST", "/api/mcp/servers/notes/test")).json();
+    expect(phone).toEqual({ ok: false, error: "The server stopped before the MCP handshake finished." });
+  });
+
   it("can still switch a command server set up on this computer", async () => {
     const { cfg, post, base } = await serve();
     expect((await post("/api/mcp/servers", { name: "notes", command: "npx", args: ["-y", "notes-mcp"], enabled: false })).status).toBe(201);

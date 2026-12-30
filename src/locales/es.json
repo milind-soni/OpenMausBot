@@ -4823,6 +4823,8 @@
   "mcp.check.failed": "No se pudo conectar. {reason}",
   "mcp.check.failedOff": "No se pudo conectar, así que sigue apagado. {reason}",
   "mcp.check.tryAgain": "Reintentar",
+  "mcp.check.firstDownload": "En el primer inicio se descarga, lo que puede tardar hasta dos minutos.",
+  "mcp.check.output": "Lo que mostró el servidor:",
   "mcp.check.keysRefused": "El servidor no aceptó las claves ({reason}). Revisa los valores de {names}.",
   "mcp.check.keysNeeded": "El servidor no dejó pasar la conexión ({reason}). Seguramente necesita una clave: añádela con «Corregir las claves».",
   "mcp.check.fixKeys": "Corregir las claves",

@@ -8094,6 +8094,8 @@
   "mcp.check.savedOff": "Kaydedildi ancak kapalı: test başarısız oldu. {reason} Açıldıktan sonra botlarınız onu kullanabilir.",
   "mcp.check.testingOff": "Bir testi geçene kadar kapalı: şimdi test ediliyor.",
   "mcp.check.tryAgain": "Tekrar dene",
+  "mcp.check.firstDownload": "İlk başlatmada indirilir, bu iki dakikaya kadar sürebilir.",
+  "mcp.check.output": "Sunucunun yazdığı:",
   "mcp.check.keysRefused": "Sunucu anahtarları kabul etmedi ({reason}). {names} değerlerini kontrol edin.",
   "mcp.check.keysNeeded": "Sunucu bağlantıya izin vermedi ({reason}). Muhtemelen bir anahtar gerekiyor: Anahtarları düzelt ile ekleyin.",
   "mcp.check.fixKeys": "Anahtarları düzelt",

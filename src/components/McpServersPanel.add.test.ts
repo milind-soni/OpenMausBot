@@ -74,7 +74,7 @@ beforeEach(async () => {
     if (method === "GET" && path === "/api/team/my-connections") return { mcp: fixture.personalMcp.map((name) => ({ name })) };
     if (method === "POST" && path === "/api/mcp/servers") {
       fixture.sharedHeaders[body.name] = body.headers ?? {};
-      fixture.servers = [...fixture.servers, { name: body.name, type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}), enabled: false }];
+      fixture.servers = [...fixture.servers, { name: body.name, ...(body.command ? { command: body.command, args: body.args, envKeys: [] } : { type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}) }), enabled: false }];
       return { servers: fixture.servers };
     }
     if (method === "POST" && path.endsWith("/test")) return fixture.test;
@@ -671,6 +671,26 @@ describe("A saved server's switch", () => {
     await settle();
     expect(host.querySelector("[data-mcp-testing]")).toBeNull();
     expect(host.textContent).toContain("Connected: 1 tool");
+  });
+
+  it("says the first start may be a download, then shows what the server printed as plain text", async () => {
+    let answer: (result: Record<string, unknown>) => void = () => {};
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && path.endsWith("/test")
+      ? new Promise((resolve) => { answer = resolve; }) : previous(path, init));
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "npx -y notes-mcpp");
+    await click("Add");
+    expect(host.querySelector("[data-mcp-testing]")?.textContent?.trim())
+      .toBe("Off until it passes a test: testing it now. The first start downloads it, which can take up to two minutes.");
+    await act(async () => answer({ ok: false, error: "The server stopped before the MCP handshake finished.", output: "npm error 404 <b>Not Found</b>\nhttps://registry.npmjs.org/notes-mcpp" }));
+    await settle();
+    expect(host.querySelector("[data-mcp-testing]")).toBeNull();
+    expect(host.textContent).toContain("Saved, but off: the test failed. The server stopped before the MCP handshake finished.");
+    const output = host.querySelector("[data-mcp-output]")!;
+    expect(output.textContent).toBe("npm error 404 <b>Not Found</b>\nhttps://registry.npmjs.org/notes-mcpp");
+    expect(output.children).toHaveLength(0);
+    expect(calls("PATCH")).toEqual([]);
   });
 
   it("keeps a server a passing test just switched on, on, when a click lands right after", async () => {

@@ -7766,6 +7766,8 @@
   "mcp.check.savedOff": "Saved, but off: the test failed. {reason} Your bots can use it once it's on.",
   "mcp.check.testingOff": "Off until it passes a test: testing it now.",
   "mcp.check.tryAgain": "Try again",
+  "mcp.check.firstDownload": "The first start downloads it, which can take up to two minutes.",
+  "mcp.check.output": "What the server printed:",
   "mcp.check.keysRefused": "The server didn't accept the keys ({reason}). Check the values of {names}.",
   "mcp.check.keysNeeded": "The server didn't let it in ({reason}). It probably needs a key: add it with Fix the keys.",
   "mcp.check.fixKeys": "Fix the keys",

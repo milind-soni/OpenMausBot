@@ -5928,6 +5928,8 @@
   "mcp.check.savedOff": "已儲存，但為關閉狀態：測試失敗。{reason} 開啟後你的機器人即可使用。",
   "mcp.check.testingOff": "在通過測試前保持關閉：正在測試。",
   "mcp.check.tryAgain": "重試",
+  "mcp.check.firstDownload": "首次啟動時需要下載，最多可能需要兩分鐘。",
+  "mcp.check.output": "伺服器輸出的內容：",
   "mcp.check.keysRefused": "伺服器不接受這些金鑰（{reason}）。請檢查 {names} 的值。",
   "mcp.check.keysNeeded": "伺服器拒絕了連線（{reason}）。它可能需要一個金鑰：請用「修正金鑰」新增。",
   "mcp.check.fixKeys": "修正金鑰",

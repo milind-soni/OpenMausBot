@@ -38,6 +38,7 @@ import { SavedKeysReset } from "./SavedKeysReset";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { HOSTED_KEY_HEADER, HOSTED_MCP_APPS, hostedConnections, hostedEntry, hostedMcpApp, hostedServerName, mcpServerConnected, ownMcpServer, PARTNER_APPS, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { usesFixedMcpList } from "../../shared/mcp-bot-access";
+import { packageRunnerArgs } from "../../shared/package-runner";
 import { CHAT_TOOL_LIMIT, chatToolBudgetFit } from "../../shared/tool-budget";
 
 export interface ProbeResult {
@@ -49,6 +50,8 @@ export interface ProbeResult {
   /** `keys`: the server refused the headers it was sent; `unreachable` and `timeout` may pass on a second try. */
   reason?: "keys" | "unreachable" | "timeout";
   status?: number;
+  /** What a command server printed before it failed, scrubbed by the server. Any program's words: shown as plain text. */
+  output?: string;
   /** This panel's own note: the test ran right after the server was saved, so a failure means it was saved but off. */
   saved?: boolean;
 }
@@ -818,7 +821,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                   <McpAppsSwitch<McpServerListing> server={server} disabled={busy !== null || signingIn !== null} onSaved={(next) => { loadGeneration.current += 1; listed(next); }} />{renderSignIn(server)}
                   {connecting === server.name && !server.enabled && !result && (
                     <div role="status" data-mcp-testing className="mt-3 flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-[12px] text-ink-secondary">
-                      <Loader2 size={13} className="animate-spin" aria-hidden="true" /> {t("mcp.check.testingOff")}
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" /> <span>{t("mcp.check.testingOff")}{!isRemoteMcpListing(server) && packageRunnerArgs(server) ? ` ${t("mcp.check.firstDownload")}` : ""}</span>
                     </div>
                   )}
                   {result && signingIn !== server.name && (
@@ -835,6 +838,12 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                               {t(result.reason === "keys" ? "mcp.check.fixKeys" : "mcp.check.tryAgain")}
                             </button>
                           ) : null}
+                          {result.output && (
+                            <div className="w-full min-w-0">
+                              <p>{t("mcp.check.output")}</p>
+                              <pre dir="ltr" data-mcp-output className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">{result.output}</pre>
+                            </div>
+                          )}
                         </>
                       )}
                     </div>

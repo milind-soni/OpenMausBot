@@ -32,10 +32,11 @@ function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mc
 }
 
 /** Security: what a paired phone gets of the settings list. The rest (a command, its arguments, header names and an
- * address's path and query) can hold keys, so it is built field by field, never spread. */
-function pairedDeviceList<T extends object>(body: T): T | { servers: unknown[] } {
-  const servers = (body as { servers?: unknown }).servers;
-  if (!Array.isArray(servers)) return body;
+ * address's path and query) can hold keys, so it is built field by field, never spread. A test's answer comes without what
+ * the server printed. */
+function pairedDeviceList(body: object): object {
+  const { servers, output: _output, ...rest } = body as { servers?: unknown; output?: unknown };
+  if (!Array.isArray(servers)) return rest;
   return {
     servers: servers.map((server: { name: string; enabled: boolean; url?: string; auth?: string }) => ({
       name: server.name,

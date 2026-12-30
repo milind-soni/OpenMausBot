@@ -5266,6 +5266,8 @@
   "mcp.check.failed": "Nie udało się połączyć. {reason}",
   "mcp.check.failedOff": "Nie udało się połączyć, więc serwer pozostaje wyłączony. {reason}",
   "mcp.check.tryAgain": "Spróbuj ponownie",
+  "mcp.check.firstDownload": "Przy pierwszym uruchomieniu jest pobierany, co może potrwać do dwóch minut.",
+  "mcp.check.output": "Co wypisał serwer:",
   "mcp.check.keysRefused": "Serwer nie przyjął kluczy ({reason}). Sprawdź wartości: {names}.",
   "mcp.check.keysNeeded": "Serwer nie wpuścił połączenia ({reason}). Prawdopodobnie potrzebuje klucza: dodaj go przyciskiem Popraw klucze.",
   "mcp.check.fixKeys": "Popraw klucze",

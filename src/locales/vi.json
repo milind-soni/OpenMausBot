@@ -5614,6 +5614,8 @@
   "mcp.check.failed": "Không kết nối được. {reason}",
   "mcp.check.failedOff": "Không kết nối được nên máy chủ vẫn tắt. {reason}",
   "mcp.check.tryAgain": "Thử lại",
+  "mcp.check.firstDownload": "Lần khởi động đầu tiên sẽ tải máy chủ về, có thể mất đến hai phút.",
+  "mcp.check.output": "Nội dung máy chủ in ra:",
   "mcp.check.keysRefused": "Máy chủ không chấp nhận khóa ({reason}). Hãy kiểm tra giá trị của {names}.",
   "mcp.check.keysNeeded": "Máy chủ không cho kết nối ({reason}). Có lẽ máy chủ cần một khóa: hãy thêm bằng Sửa khóa.",
   "mcp.check.fixKeys": "Sửa khóa",
