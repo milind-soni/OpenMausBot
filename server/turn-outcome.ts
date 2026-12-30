@@ -160,5 +160,10 @@ export function nothingRan(rows: readonly Message[], since: number, turnId: stri
 /** Security invariant: the server log gets the failure's class and HTTP status, never the provider's words, which can name the account. */
 export function logFailedTurn(event: { threadId: string; turnId?: string; message: string }): void {
   const status = httpStatusOf(event.message);
-  console.warn(`[omb-turn] thread=${event.threadId} turn=${event.turnId ?? "none"} failed: ${classifyError({ text: event.message }).reason}${status ? ` HTTP ${status}` : ""}`);
+  let { reason } = classifyError({ text: event.message });
+  if (reason === "unknown" && status === null) {
+    if (/\bupstream model is rate limited\b/i.test(event.message)) reason = "rate_limited";
+    else if (/\b(?:upstream model|provider|service) is temporarily unavailable\b/i.test(event.message)) reason = "server_error";
+  }
+  console.warn(`[omb-turn] thread=${event.threadId} turn=${event.turnId ?? "none"} failed: ${reason}${status ? ` HTTP ${status}` : ""}`);
 }
