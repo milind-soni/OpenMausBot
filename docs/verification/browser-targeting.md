@@ -49,10 +49,39 @@ requests for the document and the first trusted press. A delayed page can
 need one more snapshot. A repeat navigation would risk running the page's
 startup actions twice.
 
+Test the deadline with a script that runs after parsing, a parser-blocking
+script, an image, and a navigation away. When a visible document has finished
+parsing and is waiting for DOMContentLoaded, recovery can wait up to 15
+seconds after the navigation timeout. It checks the remaining call budget and
+whether the person took over between waits. A deferred script that never
+returns can therefore delay an error by ten more seconds. Verify that a script
+finishing just before a recheck can still complete the paint check. A recovered
+open must retain its timeout warning.
+
 The action tests change the value submitted by a button, the option behind a
 checkbox or radio, and the panel controlled by a tab. A reference captured
 before one of these changes should fail without a press. The pane tests check
 that each selector lookup uses the isolated context created for its own tab.
+
+Repeat a caption in different named groups, then recycle the original
+element for a new record. Include a header inside a formatted table cell,
+a form whose owner changes, an expanding control linked to a different panel
+and a link that becomes a download. Check a new reference after each refusal.
+Unrelated text, whitespace and a change of expanded state alone should not
+invalidate the target.
+
+Change a link or form destination during pointer-down, mouse-down and
+pointer-up. The initial press has already reached the page in these tests.
+Check that the page receives no click, that the tool reports a partial press
+and that the action does not run twice. A disclosure that attaches its first
+panel as it expands should still get its click. Keep these cases separate from
+refusals before any input was sent.
+
+For controls that move on pointer entry, record the control's bounds at
+pointer-down and click. Verify both the target and its final position.
+Include delayed, stepped and slow-start transitions. Also animate a container
+around a stationary button. Compare the extra wait on that button separately
+from time spent following a moving target.
 
 Also check open and closed shadow roots. Repeat the same action after a
 fresh snapshot to confirm that a valid control still works. The fixtures
@@ -146,3 +175,11 @@ matched successes and separately report all attempts, including failures.
 Report the number of faster and slower pairs and the median of the paired
 differences. This median can differ from the difference between two pooled
 medians, especially when the sample includes a few slow sites.
+
+To isolate snapshot speed, load the page once in a fresh signed-out profile.
+Alternate which implementation reads it first. Give each call its own
+reference table, then compare the printed trees and the Chrome node IDs behind
+the references. Keep public page contents out of the results by comparing
+fingerprints in memory. Report identical pairs, mismatches, failed reads and
+truncated trees alongside elapsed time. Check native select menus, custom
+options and masked values on controlled pages as well.
