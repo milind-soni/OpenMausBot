@@ -22,11 +22,11 @@ const scout = {
 } as unknown as Bot;
 
 /** The app at `at`: a fresh module registry each time, as a window that opens on that address. */
-async function open(at: string) {
+async function open(at: string, bots: Bot[] = [scout], extra: Partial<AppState> = {}) {
   window.history.replaceState(window.history.state, "", at);
   vi.resetModules();
   const { default: App } = await import("./App");
-  state = { ...initialState, connected: true, hydrated: true, bots: [scout], selectedId: "scout", config: {} as AppState["config"],
+  state = { ...initialState, connected: true, hydrated: true, bots, selectedId: "scout", config: {} as AppState["config"], ...extra,
     instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] }, snapshot: { state: "available", authenticated: true } }] };
   await act(async () => { root.render(createElement(App)); for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0)); });
 }
@@ -54,4 +54,35 @@ it("the main window shows the sidebar and the bot list's button; a chat's own wi
   expect(has("[data-chathead-pill]")).toBe(true);
   expect(document.title).toContain("Scout");
   expect(location.search).toContain("popout=1");
+});
+
+const sideScout = { ...scout, tasks: [...(scout.tasks ?? []), { threadId: "side", title: "Side", createdAt: 2 }] } as unknown as Bot;
+const reopen = async () => {
+  await act(async () => root.unmount());
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+};
+
+it("a chat's own window draws no other chat until the one it was opened for is on screen", async () => {
+  // The page loaded on the bot's main thread; the window was opened for another of the bot's threads.
+  await open("/?thread=side&bot=scout&popout=1", [sideScout]);
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  expect(has("[data-chathead-pill]")).toBe(false);
+  expect(document.title).toContain("Scout");
+  // A switch under way to it is still no chat to draw.
+  await reopen();
+  await open("/?thread=side&bot=scout&popout=1", [{ ...sideScout, switchingTo: "side" } as unknown as Bot]);
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  expect(has("[data-chathead-pill]")).toBe(false);
+  // Once that thread is on screen, the window is the chat.
+  await reopen();
+  await open("/?thread=side&bot=scout&popout=1", [{ ...sideScout, threadId: "side" } as unknown as Bot]);
+  expect(has("[data-own-chat-waiting]")).toBe(false);
+  expect(has("[data-chathead-pill]")).toBe(true);
+});
+
+it("a chat's own window shows the chat its bot has, with the notice, once the chat proves gone", async () => {
+  await open("/?thread=gone&bot=scout&popout=1", [sideScout], { notice: { kind: "thread-gone", botName: null } });
+  expect(has("[data-own-chat-waiting]")).toBe(false);
+  expect(has("[data-chathead-pill]")).toBe(true);
 });

@@ -233,6 +233,18 @@ describe("a conversation a reloaded page put back on screen unread", () => {
     expect(page.launchTagged({ type: "select", id: "bot" } as never)).toEqual({ type: "select", id: "bot" });
   });
 
+  it("makes no launch move in a chat's own window, whose chat is the one on its address", async () => {
+    vi.stubGlobal("window", { location: { search: "?thread=side&bot=bot&popout=1" } });
+    try {
+      const page = await reloaded();
+      let moved = false;
+      page.launchNavigation(() => { moved = true; });
+      expect(moved).toBe(false);
+      const move = { type: "switchTask", botId: "bot", threadId: "main" };
+      expect(page.launchTagged(move as never)).toBe(move);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("keeps a bot announced without its conversations unread when a thread beside it is read", async () => {
     const page = await reloaded();
     const state = { selectedId: "bot", activeView: "chat", groups: [], forkPanel: { kind: "bot", ownerId: "bot", threadId: "fork" },
