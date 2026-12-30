@@ -1,7 +1,7 @@
 import { useCallback, useId, useState } from "react";
 
 import {
-  GEMINI_LIVE_VOICE_OPTIONS, geminiLiveVoice, LIVE_HISTORY_MIN, LIVE_VOICE_OPTIONS,
+  CODEX_LIVE_VOICE_OPTIONS, codexLiveVoice, GEMINI_LIVE_VOICE_OPTIONS, geminiLiveVoice, LIVE_HISTORY_MIN, LIVE_VOICE_OPTIONS,
   liveHistoryCaps, resolveLiveHistoryLimits,
 } from "../../shared/live-call";
 import { intlLocale, t } from "@/lib/i18n";
@@ -53,12 +53,12 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const botProvider = bot?.liveOverride?.provider ?? live.provider;
   const copy = liveKeyCopy(live.provider);
   const hasKey = live.keySource === (fish ? "fishAudio" : gemini ? "gemini" : elevenlabs ? "elevenlabs" : "live");
-  // Gemini has its own voices, kept apart from the GPT-Live one.
-  const voiceOptions = gemini ? GEMINI_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS;
-  const voice = gemini ? geminiLiveVoice(live.geminiVoice) : live.voice || "marin";
+  // Gemini and Codex each have their own voices, kept apart from the GPT-Live one.
+  const voiceOptions = gemini ? GEMINI_LIVE_VOICE_OPTIONS : codex ? CODEX_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS;
+  const voice = gemini ? geminiLiveVoice(live.geminiVoice) : codex ? codexLiveVoice(live.codexVoice) : live.voice || "marin";
   const known = voiceOptions.some((option) => option.id === voice);
 
-  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "readTypedReplies" | "freeTalk" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
+  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "codexVoice" | "readTypedReplies" | "freeTalk" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
     setSaving(true);
     setError(null);
     try {
@@ -130,17 +130,17 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
     >
       <LiveProviderSettings locked={keySaving} onSaving={setProviderSaving} />
       {/* Fish Audio and ElevenLabs calls speak in their agent's own voice. */}
-      {!codex && bot && botProvider !== "fish" && botProvider !== "elevenlabs" && (
-        <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
+      {bot && botProvider !== "fish" && botProvider !== "elevenlabs" && (
+        <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} codex={botProvider === "codex"} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
       )}
-      {!codex && !fish && !elevenlabs && <>
+      {!fish && !elevenlabs && <>
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-secondary">{t(bot ? "call.live.defaultVoice" : "call.live.voice")}</span>
         <Select
           size="sm"
           value={voice}
           disabled={saving}
-          onChange={(event) => void save(gemini ? { geminiVoice: event.target.value } : { voice: event.target.value })}
+          onChange={(event) => void save(gemini ? { geminiVoice: event.target.value } : codex ? { codexVoice: event.target.value } : { voice: event.target.value })}
         >
           {!known && <option value={voice}>{voice}</option>}
           {voiceOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}

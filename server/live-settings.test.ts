@@ -39,6 +39,8 @@ describe("live settings", () => {
     expect(liveSettingsFor({ live: { voice: "cedar", geminiVoice: "Kore", geminiModel: "gemini-3.1-flash-live-preview" } } as AppConfig))
       .toMatchObject({ voice: "cedar", geminiVoice: "Kore", geminiModel: "gemini-3.1-flash-live-preview" });
     expect(liveSettingsFor({ live: { geminiVoice: "", geminiModel: "" } } as AppConfig)).not.toHaveProperty("geminiVoice");
+    expect(liveSettingsFor({ live: { voice: "cedar", codexVoice: "cove" } } as AppConfig)).toMatchObject({ voice: "cedar", codexVoice: "cove" });
+    expect(liveSettingsFor({ live: { codexVoice: "" } } as AppConfig)).not.toHaveProperty("codexVoice");
     expect(liveSettingsFor({ live: { geminiModel: "" } } as AppConfig)).not.toHaveProperty("geminiModel");
     expect(liveCallEndpoint({ live: { provider: "gemini", geminiModel: "gemini-3.1-flash-live-preview" } } as AppConfig, {})?.model)
       .toBe("gemini-3.1-flash-live-preview");
