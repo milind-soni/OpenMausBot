@@ -55,6 +55,12 @@ export function refusalWait(error, status, now) {
   return { refusal: error, retryAt: now + error.retryAfterMs };
 }
 
+/** The computer's clock can be set back during a wait: the wait then starts over, never longer than the service asked for. */
+export function capWait(phase, now) {
+  const longest = now + phase?.refusal?.retryAfterMs;
+  return phase?.retryAt > longest ? { ...phase, retryAt: longest } : phase;
+}
+
 /** The phase as it reads now: a refusal's words count down to `retryAt` and end with it. */
 export function phaseAt({ refusal, retryAt, ...phase }, now) {
   if (!refusal) return phase;

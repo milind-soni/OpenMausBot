@@ -118,3 +118,70 @@ it("offers a signed-in browser no code before the page knows where it is", async
   answer(descriptor({ label: "studio-box" }));
   await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>("#pair-code")?.value).toBe("ABCD-EFGH-JK23"));
 });
+
+const LIMITED = { status: 429, body: { error: "no new code was sent because too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.sendLimited", errorParams: { time: "14:05" } } };
+const NOT_SENT = { status: 502, body: { error: "the sign-in email could not be sent; try again in a moment", errorKey: "serverError.email.notSent" } };
+const SENT = { status: 200, body: { ok: true } };
+
+async function emailPage(...sends: Array<{ status: number; body: object }>) {
+  const posts: Array<[string, Record<string, unknown>]> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const step = /auth\/email\/(start|verify)$/.exec(url)?.[1];
+    if (!step) return descriptor({ label: "studio-box" });
+    posts.push([step, JSON.parse(String(init?.body))]);
+    const answer = step === "start" ? sends.shift()! : SENT;
+    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+  }));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null, initialEmail: "ada@example.com" })));
+  const settled = () => new Promise((done) => setTimeout(done, 20));
+  const press = async (label: string) => {
+    flushSync(() => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    await settled();
+  };
+  const type = async (id: string, value: string) => {
+    const field = host.querySelector<HTMLInputElement>(id)!;
+    flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settled();
+  };
+  await settled();
+  return { posts, press, type, codeBox: () => host.querySelector("#signin-code"), text: () => host.textContent ?? "" };
+}
+
+it("over the send limit, a person signs in with a code they already have, and nothing claims a new one was sent", async () => {
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  const page = await emailPage(LIMITED);
+  await page.press("Send code");
+  expect(page.text()).toContain("no new code was sent because too many were asked for; try again at 14:05");
+  expect(page.text()).not.toContain("We emailed");
+  await page.type("#signin-code", "12345678");
+  await page.press("Sign in");
+  expect(page.posts).toEqual([["start", { email: "ada@example.com" }], ["verify", expect.objectContaining({ email: "ada@example.com", code: "12345678" })]]);
+  expect(replace).toHaveBeenCalledOnce();
+  replace.mockRestore();
+});
+
+it.each([["the send limit", LIMITED, "no new code was sent"], ["a mail failure", NOT_SENT, "the sign-in email could not be sent"]])("a new code refused by %s leaves the code box for the one sent before", async (_case, refusal, words) => {
+  const page = await emailPage(SENT, refusal);
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  expect(page.text()).toContain(words);
+  expect(page.text()).toContain("We emailed an 8-digit code to ada@example.com");
+});
+
+it("shows no code box when the first email did not go out, nor for another address", async () => {
+  const page = await emailPage(NOT_SENT, LIMITED, NOT_SENT);
+  await page.press("Send code");
+  expect(page.text()).toContain("the sign-in email could not be sent");
+  expect(page.codeBox()).toBeNull();
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  await page.type("#signin-email", "bob@example.com");
+  expect(page.codeBox()).toBeNull();
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
+});

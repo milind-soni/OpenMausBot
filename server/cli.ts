@@ -40,7 +40,7 @@ import { routeCli } from "./cli-usage.ts";
 import { api, readGivenToken, refusedAsService, SERVICE_TRUST_HELP, setServeOwnerToken } from "./cli-local-server.ts";
 import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
-import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
+import { askForSignInCode } from "./cli-sign-in-code.ts"; import { cliCommand, cliPrefix, commandFor } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
@@ -492,13 +492,8 @@ export async function runLogin(options: CliOptions, io: CliIo = defaultIo()): Pr
     io.error(`an email address is needed: ${cliCommand("login --email you@example.com")}`);
     return 1;
   }
-  try {
-    await account.service.requestCode(email);
-  } catch (error) {
-    io.error(`could not send a sign-in code: ${message(error)}`);
-    return 1;
-  }
-  const code = (await io.ask(`Enter the 8-digit code we emailed to ${email}: `)).trim();
+  const code = await askForSignInCode(account.service, email, io);
+  if (code === null) return 1;
   let state;
   try {
     state = await account.service.verifyCode(email, code);

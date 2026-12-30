@@ -241,6 +241,25 @@ describe("Companion account service", () => {
     }
   });
 
+  it("never shows a longer wait than the service asked for when the clock is set back, and still counts down", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 429, "", 900_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("Wait 15 minutes");
+
+    now -= 3 * 60 * 60_000;
+    const retryAt = now + 900_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 15 minutes, then try again.", retryAt });
+    now += 600_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 5 minutes, then try again.", retryAt });
+    now += 300_000;
+    expect(await service.state()).not.toHaveProperty("message");
+  });
+
   it("does not repeat a sign-in refusal whose wait was never stated", async () => {
     const client = readyClient({
       verifyOTP: vi.fn(async () => {

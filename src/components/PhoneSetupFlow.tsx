@@ -177,7 +177,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
   const [email, setEmailState] = useState(profileEmail);
   const [code, setCodeState] = useState("");
   const [codeSent, setCodeSent] = useState(false);
-  const [resendAt, setResendAt] = useState(0);
+  const [resendAt, setResendAt] = useState<number | "refusalEnds">(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
@@ -553,6 +553,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
     const normalized = email.trim().toLowerCase();
     if (!remote || code.length !== 8) return;
     const generation = setupGeneration.current;
+    setResendAt((at) => at === "refusalEnds" ? account?.retryAt ?? 0 : at);
     setAccountBusy(true);
     setProvisioning(true);
     setSetupTimedOut(false);
@@ -578,7 +579,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
       .finally(() => {
         if (mounted.current && setupGeneration.current === generation) setAccountBusy(false);
       });
-  }, [code, email, openPairing]);
+  }, [account?.retryAt, code, email, openPairing]);
 
   const retryAccount = useCallback(() => {
     const remote = companionAccountBridge();
@@ -795,7 +796,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
     email,
     code,
     codeSent,
-    resendAt,
+    resendAt: resendAt === "refusalEnds" ? account?.retryAt ?? 0 : resendAt,
     busy: actionBusy || pairingBusy,
     accountBusy,
     error,
@@ -823,7 +824,7 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
     haveCode: () => {
       setCodeState("");
       setAccountError(null);
-      setResendAt(account?.retryAt ?? 0);
+      setResendAt("refusalEnds");
       setCodeSent(true);
     },
     start,

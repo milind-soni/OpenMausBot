@@ -126,6 +126,17 @@ describe("asking for another sign-in code", () => {
     expect(verifyCode.mock.calls).toEqual([["ada@example.com", "12345678"]]);
   });
 
+  it("follows a wait that was shortened after the clock was set back, on the code step too", async () => {
+    refuseNextRequest(12);
+    await click("Email me a code");
+    await click("I already have a code");
+    vi.setSystemTime(Date.now() - 3 * 60 * 60_000);
+    retryAt = Date.now() + 12 * 60_000;
+    await settle(2_000);
+    expect(button(/^Resend code in 11:5\d$/)?.disabled).toBe(true);
+    expect(alertText()).toBeUndefined();
+  });
+
   it("never shows the code step when the email did not go out", async () => {
     requestCode.mockRejectedValueOnce(rejected("We could not send the code. Try again."));
     await click("Email me a code");
