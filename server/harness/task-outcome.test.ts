@@ -80,3 +80,22 @@ it("keeps interrupted operations uncertain, excludes other origins and skips ord
   expect(resumeProgress("Hello", "b", undefined, () => { throw new Error("unexpected lookup"); })).toBe("");
   expect(taskCheck("bot", "t", "a", "Explain CSV", undefined, false)).toBeUndefined();
 });
+
+it("verifies the specific reported path even when a filename comes first", () => {
+  const root = mkdtempSync(join(tmpdir(), "ledger-check-"));
+  try {
+    const check = taskCheck("bot", "t", "a", "Create ledger.csv", root, false)!;
+    const folder = mkdtempSync(join(root, "batch one-"));
+    const file = join(folder, "ledger.csv");
+    writeFileSync(file, "id,amount\nA,50\n");
+    const verify = (reply: string) => settleTask(check, reply, () => []);
+    const result = verify("Created `ledger.csv` with one row.\n\n`" + file + "`");
+    expect(result.checkedFile?.path).toBe(join(folder.slice(root.length + 1), "ledger.csv"));
+    writeFileSync(join(root, "ledger.csv"), "id,amount\nA,0\n");
+    expect(verify("Saved ledger.csv at ../ledger.csv").turnSucceeded).toBe(false);
+    expect(verify("`" + file + "` or other/ledger.csv").turnSucceeded).toBe(false);
+    expect(verify(JSON.stringify({ path: "../ledger.csv", content: "ledger.csv" })).turnSucceeded).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
