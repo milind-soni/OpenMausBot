@@ -75,7 +75,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         w.cards[key] ??= { ...w.cards[w.lives] };
         w.going = { key, name: key };
       },
-      code: async (_botId, key, words) => { w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said } : w.code; },
+      code: async (_botId, key, words) => { w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said.filter((line) => !line.startsWith("folder:")) } : w.code; },
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
       now: () => clock, timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1); } },
       log: (line) => w.logs.push(line),
@@ -383,5 +383,27 @@ test("the computer the bot was on sent all its bots to My Cloud meanwhile: the c
     if (phase === "move") w.going = { key: "computer", name: "Work laptop", refused: "Rover is already moving to My Cloud." };
     await w.wake();
     assert.deepEqual([w.cards.cloud.state, w.cards.cloud.error, parseMoveAsks(w.journal)], phase === "move" ? ["asking", "Rover is already moving to My Cloud.", []] : ["cancelled", undefined, []]);
+  }
+});
+
+test("a folder of the same name elsewhere goes nowhere on a yes to the first, from the page and from a phone, whose card carries which one it was", async () => {
+  const [first, second] = ["a", "b"].map((digit) => `folder:${digit.repeat(64)}`), here = { ...GOES, said: [...GOES.said, first] }, there = { ...GOES, said: [...GOES.said, second] };
+  const w = world();
+  w.busy = true;
+  await w.asks.accept({ ...CARD, code: here.said }, SERVER);
+  Object.assign(w, { busy: false, code: there });
+  await w.wake();
+  assert.deepEqual([w.begun, state(w, "computer"), w.cards.computer.error], [0, "asking", GOES.lines[0]]);
+  for (const [now, begun] of [[here, 1], [there, 0]]) {
+    const phone = world();
+    phone.code = here;
+    await phone.asks.kick();
+    assert.equal(phone.cards.computer.code.folder, first);
+    assert.equal(phone.cards.computer.code.lines.some((line) => line.startsWith("folder:")), false, "it is not shown");
+    phone.code = now;
+    Object.assign(phone.cards.computer, { state: "waiting", by: "env-computer", phone: true });
+    await phone.asks.kick();
+    await phone.settle();
+    assert.equal(phone.begun, begun);
   }
 });

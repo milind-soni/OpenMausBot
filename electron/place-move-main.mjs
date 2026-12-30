@@ -308,7 +308,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     if (!folder) return null;
     const session = async (place) => (place === self ? { call: async (method, route, body, options) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(options?.timeoutMs ?? ASK_MS), ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })) } : place.session());
     const names = { folder, from: from.name, place: going.name };
-    const said = async (look, place = names.place) => ({ goes: look.goes, lines: codeLines(look, { ...names, place }, words), said: codeSaid(look, { ...names, place }), folder });
+    const said = async (look, place = names.place) => ({ goes: look.goes, lines: codeLines(look, { ...names, place }, words), said: codeSaid(look, { ...names, place }, bot.cwd), folder });
     // A computer's own server gives and takes a project only through the app on it.
     if ([from, going].some((end) => (ownPlaces()?.places() ?? []).some((listed) => listed.key === end.place.key && listed.kind === "home-computer"))) return said({ goes: false, why: "homeComputer" });
     try {
@@ -339,7 +339,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const bot = list(bots.body?.bots).find((entry) => record(entry) && entry.id === line.id);
     if (!bots.ok || !bot) return null;
     const webhooks = list(hooks.body?.webhooks).filter((hook) => record(hook) && hook.botId === line.id && hook.enabled === true).length;
-    const folder = folderName(bot.cwd), code = await codeFacts({ id: line.id, name: line.name }, { place: found.place, name: found.place.name }, { place: going, name: key === COMPUTER ? null : going.name }, folder, words);
+    const folder = folderName(bot.cwd), code = await codeFacts({ id: line.id, name: line.name, cwd: bot.cwd }, { place: found.place, name: found.place.name }, { place: going, name: key === COMPUTER ? null : going.name }, folder, words);
     return { ...moveFacts({ bot, instances: instances.ok ? instances.body : null, there: ready, folder: null }), code, bot: { id: line.id, name: String(bot.name ?? line.name) },
       to: { key, name: going.name }, from: { key: found.key, name: found.place.name }, webhooks };
   }

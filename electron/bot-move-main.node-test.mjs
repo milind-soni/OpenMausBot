@@ -709,7 +709,7 @@ test("code that can't go any more once its bot is held: every bot goes on here, 
   assert.equal(w.holds.size, 0);
   assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH"), []);
   assert.equal(w.move.view().phase, "failed");
-  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: a merge or rebase in it isn't finished. To move Bot 1 without it, start the move again.");
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. /work/b1 stays where it is: a merge or rebase in it isn't finished. To move Bot 1 without it, start the move again.", "with its folder as it is now");
   assert.deepEqual(steps.slice(-2), ["DELETE b1/code", "DELETE b1/code"]);
   const count = steps.length;
   w.advance(3_600_000);
@@ -747,7 +747,7 @@ test("code that fails each time it is carried stops the choice, and is named as 
   for (let tries = 0; tries < 4; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
   assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 2);
   assert.equal(w.holds.size, 0);
-  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: taking its code to My Cloud didn't work. To move Bot 1 without it, start the move again.");
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. /work/b1 stays where it is: taking its code to My Cloud didn't work. To move Bot 1 without it, start the move again.");
   assert.deepEqual([w.move.codeStuck("b0"), w.move.codeStuck("b1")], [null, { why: "failed", params: {} }]);
   // "Try again" is another go at it.
   await w.move.retry();
@@ -757,7 +757,7 @@ test("code that fails each time it is carried stops the choice, and is named as 
   assert.equal(w.move.moving().includes("b1"), true);
 });
 
-const AHEAD = "~/code/app stays where it is: My Cloud has commits on main that it doesn't.";
+const AHEAD = "/work/b0 stays where it is: My Cloud has commits on main that it doesn't.";
 for (const [why, params] of [["ahead", { branch: "main" }], ["noRoom", {}]]) {
   test(`${why}: code My Cloud turns away after the person's yes is known at the next step, and the bot goes without it`, async () => {
     const there = { git: "ok", tip: "abc", roots: ["r"] };
@@ -765,7 +765,7 @@ for (const [why, params] of [["ahead", { branch: "main" }], ["noRoom", {}]]) {
     w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
     await settle(w);
     assert.equal(w.move.view().phase, "failed");
-    assert.match(w.move.view().codeError, /^Bot 0 didn't move, because its code can't go along any more\. ~\/code\/app stays/u);
+    assert.match(w.move.view().codeError, /^Bot 0 didn't move, because its code can't go along any more\. \/work\/b0 stays/u);
     assert.deepEqual(w.move.codeThere("b0"), there);
     assert.deepEqual(w.move.moving(), [], "it can be chosen again");
     w.move.start(bots(1));
@@ -852,7 +852,7 @@ test("a bot another move takes leaves the choice that stopped: its line speaks o
   assert.match(w.move.view().codeError, /^Bot 0 didn't move/u);
   w.move.letGo("b0");
   assert.deepEqual([w.move.view().bot.name, w.move.view().bots], ["Bot 1", 1]);
-  assert.match(w.move.view().codeError, /^Bot 1 didn't move.*~\/code\/b1/u);
+  assert.match(w.move.view().codeError, /^Bot 1 didn't move.*\/work\/b1/u);
   w.clear();
   await Promise.all([w.move.retry(), w.move.retry()]);
   await settle(w);

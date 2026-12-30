@@ -4,7 +4,8 @@
 //   GET    there   what this place is, for a project that would come here
 //   POST   look    whether the bot's project can go there, and if not why; `history`: an environment file in its older
 //                  commits, which go along; `unchecked`: there are too many to tell
-//   POST   pack    packs it, and says what the pack is; asked while the bot is held
+//   POST   pack    packs it, and says what the pack is, which folder it was read from, and what `look` says of its older
+//                  commits; asked while the bot is held
 //   GET    part    a part of that pack
 //   POST   part    a part of a pack arriving here
 //   POST   stage   unpacks and checks what arrived, beside everything else
@@ -34,7 +35,8 @@ import { PASS, type RouteHandler } from "./pass.ts";
 const ID = z.string().regex(/^[\w-]{1,64}$/u);
 const SHA = z.string().regex(/^[0-9a-f]{64}$/u);
 const base = { v: z.literal(1), ask: ID };
-const lookSchema = z.object({ ...base, there: thereSchema });
+/** `moving`: a move asks, so nobody waits for the answer. */
+const lookSchema = z.object({ ...base, there: thereSchema, moving: z.boolean().optional() });
 const packSchema = z.object({ ...base, id: ID, there: thereSchema });
 const packed = z.object({ size: z.number().int().min(1).max(CODE_LIMITS.pack), sha256: SHA });
 const stageSchema = z.object({ ...base, id: ID, manifest: manifestSchema, pack: packed });
@@ -45,6 +47,8 @@ const putSchema = z.object({ id: ID, sha256: SHA, offset: z.coerce.number().int(
 
 const ANSWER_MS = 10_000;
 const KEPT_MS = 60_000;
+/** The most the older commits are read for while a move waits, and nobody at a step. */
+const MOVING_MS = 60_000;
 const LEFT_MS = 24 * 60 * 60_000;
 
 interface Answer { status: number; body: Record<string, unknown> }
@@ -60,6 +64,8 @@ export interface BotMoveCodeDeps {
   /** How long a request waits for its answer. */
   answerMs?: number;
 }
+
+const olderSaid = (history: string | null | undefined) => (history === undefined ? { unchecked: true } : history ? { history } : {});
 
 /** Folders a move left behind more than a day ago. */
 async function tidy(folder: string): Promise<void> {
@@ -98,26 +104,27 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
   ];
   const readingDir = (bot: string, id: string) => join(reading, `${bot}-${id}`);
 
-  async function look(bot: Bot, { ask, there }: z.infer<typeof lookSchema>): Promise<Answer> {
+  async function look(bot: Bot, { ask, there, moving }: z.infer<typeof lookSchema>): Promise<Answer> {
     if (!bot.cwd) return { status: 200, body: { v: 1, goes: null } };
     await tidy(reading);
     const scratch = readingDir(bot.id, `look-${ask}`);
     try {
-      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project);
-      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...(history === undefined ? { unchecked: true } : history ? { history } : {}) } };
+      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project, moving ? MOVING_MS : undefined);
+      return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...olderSaid(history) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
 
   async function pack(bot: Bot, { id, there }: z.infer<typeof packSchema>): Promise<Answer> {
-    if (!bot.cwd) return { status: 200, body: { v: 1, goes: null } };
+    const { cwd } = bot;
+    if (!cwd) return { status: 200, body: { v: 1, goes: null } };
     const folder = readingDir(bot.id, id), scratch = join(folder, "read");
     // Read again each time: the bot may have worked since a pack was made for an earlier try.
     await rm(folder, { recursive: true, force: true });
     await mkdir(folder, { recursive: true, mode: 0o700 });
     try {
-      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) });
+      const project = await readProject({ folder: cwd, scratch, there, others: others(bot) }), history = await secretInHistory(project, MOVING_MS);
       const made: Packed = await packProject(project, join(folder, "pack"));
-      return { status: 200, body: { v: 1, goes: true, manifest: project.manifest, pack: made } };
+      return { status: 200, body: { v: 1, goes: true, folder: cwd, manifest: project.manifest, pack: made, ...olderSaid(history) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
 
