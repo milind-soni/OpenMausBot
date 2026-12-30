@@ -6064,6 +6064,7 @@
   "native.placeMove.relay.unchecked": "{place} sagt, {bot} lebt auf {other}, was sich gerade nicht prüfen lässt. Es wurde nichts umgezogen; versuche es erneut, sobald {other} erreichbar ist.",
   "native.moveCode.goes": "Der Code in {folder} kommt mit, samt nicht committeter Änderungen. Von Git ignorierte Dateien und .env-Dateien bleiben zurück.",
   "native.moveCode.refused": "{bot} ist nicht umgezogen, weil der Code nicht mehr mitkommen kann. {reason} Starte den Umzug erneut, um {bot} ohne ihn umzuziehen.",
+  "native.moveCode.changed": "{bot} ist nicht umgezogen, weil sich geändert hat, was mitkommen würde. {reason} Starte den Umzug erneut, um {bot} damit umzuziehen.",
   "native.moveCode.stays.none": "{folder} bleibt, wo es ist: Es ist kein Git-Projekt mit einem Commit.",
   "native.moveCode.stays.home": "{folder} bleibt, wo es ist: Ein Benutzerordner kommt nicht mit.",
   "native.moveCode.stays.shared": "{folder} bleibt, wo es ist: {other} arbeitet auch darin.",

@@ -83,6 +83,8 @@ export interface BotMovesDeps {
   mcp?(botId: string): { all: string[]; command: string[]; /** Every selected-only one, the switched-off ones too. */ optIn?: string[] };
   /** Where what each arrival did is kept (move-back.ts arrivalsFile). */
   arrivals?: Arrivals;
+  /** A bot is live here now, brought by a move. */
+  landed?(botId: string): void;
   /** What My Cloud keeps of the person's when this bot leaves it for a computer. */
   stays?(botId: string): StaysOnCloud;
   /** On a computer: what its own app moves away. */
@@ -359,6 +361,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       for (const hook of facts.on.webhooks) await switchTo(`webhook:${hook.id}`, true);
       for (const trigger of facts.on.appEvents) await switchTo(`app-event:${trigger.id}`, true);
       set(botId, undefined, { hidden: held.archived ?? false });
+      deps.landed?.(botId);
       return { arrived: facts };
     },
     /** My Cloud ended: a bot that moved there is here again as it was when it went, its automations left off. Only a line

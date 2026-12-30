@@ -5,3 +5,4 @@ export function moveLending(input: {
 }): { paused: boolean; folderLent: boolean; terminal: boolean };
 /** The folder as the person reads it: "~/code/app" under their home folder on macOS and Linux; anything else as it is. */
 export function shownFolder<T extends string | null>(folder: T, home: string, platform?: string): T;
+export function folderName(folder: unknown): string | null;

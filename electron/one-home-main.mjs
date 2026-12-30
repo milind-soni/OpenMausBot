@@ -342,11 +342,11 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return [{ key: "computer", kind: "this-computer", name: here?.name ?? t("place.local"), state: "ready" },
         ...(more?.cloud && (more.cloud !== "setup" || await sendDeps.sellsCloud?.() !== false) ? [{ key: "cloud", kind: "my-cloud", name: t("cloudSetup.myCloud"), state: more.cloud }] : []), ...places];
     },
-    begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code.folder } : {}) : placeMove.begin(botId, key, code)),
+    begin: async (botId, key, code) => (await fromHere(botId, key) ? moveBots([botId], code ? { folder: false, code: true } : undefined, code ? { [botId]: code } : {}) : placeMove.begin(botId, key, code)),
     async code(botId, key, words) {
       if (!await fromHere(botId, key)) return placeMove.code(botId, key, words);
       const { goes, lines, said } = await codeOf([botId], words);
-      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, said, ...(goes[botId] ? { folder: goes[botId] } : {}) } : null;
+      return goes[botId] || lines.length ? { goes: Boolean(goes[botId]), lines, said, ...(goes[botId] ? { folder: goes[botId].folder } : {}) } : null;
     },
     moving(botId) {
       const view = cardMove(botId);
@@ -503,7 +503,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   sendDeps.ipcMain.handle("cloud-send:bot-choices", onPage("cloud-send:bot-choices", async () => ({ bots: (await botsHere()).map((bot) => ({ id: bot.id, name: bot.name })) })));
   // What moving these bots changes for them, before the person presses Move: their setup from this computer's server,
   // and what this computer lends My Cloud now.
-  /** The folder, as the step named it, of each bot whose code the step last said goes along, by the bot's id. */
+  /** The folder, as the step named it, of each bot whose code the step last said goes along, and the lines that said so, by
+   * the bot's id. */
   const agreedCode = new Map();
   async function codeOf(ids, words = t) {
     const all = (await local.json("/api/bots?messages=0"))?.bots ?? [];
@@ -542,7 +543,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // step showed it, and are whenever it says nothing); `commands` asks main's own dialog, which defaults to Cancel, to let
   // the person's Clouds run commands here, unless they may already; `code`: the page, or the card, said that code goes
   // along. A grant that fails is said on the move's own line.
-  // `agreed`: the folder of each bot whose code goes along: what the step said as Move was pressed, whatever is read of the
+  // `agreed`: the folder of each bot whose code goes along, and the lines that said so: what the step said as Move was pressed, whatever is read of the
   // bots from here on, or what a card kept.
   async function moveBots(ids, options, agreed = Object.fromEntries(agreedCode)) {
     const code = options?.code === true ? agreed : {};

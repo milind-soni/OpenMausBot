@@ -12690,6 +12690,7 @@
   "native.placeMove.relay.unchecked": "{place} says {bot} lives on {other}, which can't be checked right now. Nothing was moved; try again once {other} can be reached.",
   "native.moveCode.goes": "The code in {folder} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.",
   "native.moveCode.refused": "{bot} didn't move, because its code can't go along any more. {reason} To move {bot} without it, start the move again.",
+  "native.moveCode.changed": "{bot} didn't move, because what would go along has changed. {reason} To move {bot} with it, start the move again.",
   "native.moveCode.stays.none": "{folder} stays where it is: it isn't a Git project with a commit.",
   "native.moveCode.stays.home": "{folder} stays where it is: a home folder doesn't go along.",
   "native.moveCode.stays.shared": "{folder} stays where it is: {other} works in it too.",

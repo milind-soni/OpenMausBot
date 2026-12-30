@@ -11720,6 +11720,7 @@
   "native.placeMove.relay.unchecked": "{place} によると {bot} は {other} にいますが、今は確認できません。何も移動していません。{other} に接続できるようになったらもう一度お試しください。",
   "native.moveCode.goes": "{folder} のコードは、未コミットの変更も含めて一緒に移ります。Git が無視するファイルと .env ファイルは残ります。",
   "native.moveCode.refused": "コードを一緒に移せなくなったため、{bot} は移動しませんでした。{reason} コードなしで {bot} を移すには、もう一度移動を始めてください。",
+  "native.moveCode.changed": "一緒に移す内容が変わったため、{bot} は移動しませんでした。{reason} この内容で {bot} を移すには、もう一度移動を始めてください。",
   "native.moveCode.stays.none": "{folder} は今の場所に残ります。コミットのある Git プロジェクトではありません。",
   "native.moveCode.stays.home": "{folder} は今の場所に残ります。ホームフォルダーは移せません。",
   "native.moveCode.stays.shared": "{folder} は今の場所に残ります。{other} もここで作業しています。",

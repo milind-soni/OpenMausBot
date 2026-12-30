@@ -9347,6 +9347,7 @@
   "native.placeMove.relay.unchecked": "{place}에 따르면 {bot}은(는) {other}에 있는데 지금은 확인할 수 없어요. 아무것도 옮기지 않았어요. {other}에 연결되면 다시 시도하세요.",
   "native.moveCode.goes": "{folder}의 코드가 커밋하지 않은 변경까지 함께 옮겨져요. Git이 무시하는 파일과 .env 파일은 남아요.",
   "native.moveCode.refused": "코드를 더는 함께 옮길 수 없어서 {bot}을(를) 옮기지 않았어요. {reason} 코드 없이 {bot}을(를) 옮기려면 이동을 다시 시작하세요.",
+  "native.moveCode.changed": "함께 옮길 내용이 바뀌어서 {bot}을(를) 옮기지 않았어요. {reason} 이 내용과 함께 {bot}을(를) 옮기려면 이동을 다시 시작하세요.",
   "native.moveCode.stays.none": "{folder}은(는) 지금 자리에 남아요. 커밋이 있는 Git 프로젝트가 아니에요.",
   "native.moveCode.stays.home": "{folder}은(는) 지금 자리에 남아요. 홈 폴더는 옮겨지지 않아요.",
   "native.moveCode.stays.shared": "{folder}은(는) 지금 자리에 남아요. {other}도 여기서 작업해요.",

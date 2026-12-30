@@ -8960,6 +8960,7 @@
   "native.placeMove.relay.unchecked": "{place} podaje, że {bot} działa na {other}, czego teraz nie da się sprawdzić. Nic nie zostało przeniesione; spróbuj ponownie, gdy {other} będzie osiągalny.",
   "native.moveCode.goes": "Kod z {folder} przenosi się razem z niezatwierdzonymi zmianami. Pliki ignorowane przez Git i pliki .env zostają.",
   "native.moveCode.refused": "Bot {bot} nie został przeniesiony, bo jego kod nie może już przenieść się z nim. {reason} Aby przenieść bota {bot} bez kodu, zacznij przenoszenie od nowa.",
+  "native.moveCode.changed": "Bot {bot} nie został przeniesiony, bo zmieniło się to, co miało przenieść się z nim. {reason} Aby przenieść bota {bot} razem z tym, zacznij przenoszenie od nowa.",
   "native.moveCode.stays.none": "{folder} zostaje na swoim miejscu: to nie jest projekt Git z commitem.",
   "native.moveCode.stays.home": "{folder} zostaje na swoim miejscu: folderu domowego się nie przenosi.",
   "native.moveCode.stays.shared": "{folder} zostaje na swoim miejscu: pracuje w nim też {other}.",

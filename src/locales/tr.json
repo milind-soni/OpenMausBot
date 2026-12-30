@@ -14362,6 +14362,7 @@
   "native.placeMove.relay.unchecked": "{place}, {bot} için {other} üzerinde olduğunu söylüyor; bu şu an kontrol edilemiyor. Hiçbir şey taşınmadı; {other} erişilebilir olunca yeniden dene.",
   "native.moveCode.goes": "{folder} içindeki kod, commit edilmemiş değişiklikleriyle birlikte taşınır. Git'in yok saydığı dosyalar ve .env dosyaları geride kalır.",
   "native.moveCode.refused": "{bot} taşınmadı, çünkü kodu artık birlikte gidemiyor. {reason} {bot} botunu kodsuz taşımak için taşımayı yeniden başlat.",
+  "native.moveCode.changed": "{bot} taşınmadı, çünkü birlikte gidecekler değişti. {reason} {bot} botunu bunlarla taşımak için taşımayı yeniden başlat.",
   "native.moveCode.stays.none": "{folder} olduğu yerde kalır: commit'i olan bir Git projesi değil.",
   "native.moveCode.stays.home": "{folder} olduğu yerde kalır: ana klasör taşınmaz.",
   "native.moveCode.stays.shared": "{folder} olduğu yerde kalır: {other} da içinde çalışıyor.",

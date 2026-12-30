@@ -11360,6 +11360,7 @@
   "native.placeMove.relay.unchecked": "{place} dice che {bot} vive su {other}, che ora non si può verificare. Non è stato spostato nulla; riprova quando {other} sarà raggiungibile.",
   "native.moveCode.goes": "Il codice in {folder} va con lui, con le modifiche non ancora in un commit. I file ignorati da Git e i file .env restano qui.",
   "native.moveCode.refused": "{bot} non è stato spostato perché il suo codice non può più andare con lui. {reason} Per spostare {bot} senza codice, avvia di nuovo lo spostamento.",
+  "native.moveCode.changed": "{bot} non è stato spostato perché è cambiato ciò che andrebbe con lui. {reason} Per spostare {bot} con questo contenuto, avvia di nuovo lo spostamento.",
   "native.moveCode.stays.none": "{folder} resta dov'è: non è un progetto Git con almeno un commit.",
   "native.moveCode.stays.home": "{folder} resta dov'è: una cartella personale non si sposta.",
   "native.moveCode.stays.shared": "{folder} resta dov'è: ci lavora anche {other}.",

@@ -11348,6 +11348,7 @@
   "native.placeMove.relay.unchecked": "{place} 表示 {bot} 在 {other} 上，但目前无法确认。没有移动任何东西；等能连上 {other} 时再试一次。",
   "native.moveCode.goes": "{folder} 里的代码会一起移动，包括未提交的修改。Git 忽略的文件和 .env 文件会留下。",
   "native.moveCode.refused": "{bot} 没有移动，因为它的代码已经无法一起移动。{reason} 要在不带代码的情况下移动 {bot}，请重新开始移动。",
+  "native.moveCode.changed": "{bot} 没有移动，因为要一起移动的内容已经改变。{reason} 要带着这些内容移动 {bot}，请重新开始移动。",
   "native.moveCode.stays.none": "{folder} 会留在原处：它不是有提交的 Git 项目。",
   "native.moveCode.stays.home": "{folder} 会留在原处：主文件夹不能一起移动。",
   "native.moveCode.stays.shared": "{folder} 会留在原处：{other} 也在里面工作。",

@@ -3235,6 +3235,7 @@
   "native.placeMove.relay.unchecked": "{place} می‌گوید {bot} روی {other} است که الان نمی‌شود بررسی‌اش کرد. چیزی منتقل نشد؛ وقتی {other} در دسترس بود دوباره امتحان کنید.",
   "native.moveCode.goes": "کد داخل {folder} همراه با تغییرات کامیت‌نشده‌اش می‌آید. فایل‌هایی که Git نادیده می‌گیرد و فایل‌های .env می‌مانند.",
   "native.moveCode.refused": "{bot} منتقل نشد، چون کدش دیگر نمی‌تواند همراهش برود. {reason} برای انتقال {bot} بدون آن، انتقال را دوباره شروع کنید.",
+  "native.moveCode.changed": "{bot} منتقل نشد، چون آنچه قرار بود همراهش برود تغییر کرده است. {reason} برای انتقال {bot} همراه با آن، انتقال را دوباره شروع کنید.",
   "native.moveCode.stays.none": "{folder} سر جایش می‌ماند: پروژه Git با دست‌کم یک کامیت نیست.",
   "native.moveCode.stays.home": "{folder} سر جایش می‌ماند: پوشه خانه منتقل نمی‌شود.",
   "native.moveCode.stays.shared": "{folder} سر جایش می‌ماند: {other} هم در آن کار می‌کند.",
