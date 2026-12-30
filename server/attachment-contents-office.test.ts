@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { utils, write } from "xlsx";
 
 import { withAttachmentContents } from "./attachment-contents.ts";
+import { OFFICE_MESSAGE_MAX_BYTES, officeText } from "./office-text.ts";
 import { buildZip, type ZipFixtureMember } from "./testing/zip-fixture.ts";
 
 const ID = "11111111-2222-4333-8444-555555555555";
@@ -19,6 +20,13 @@ const xlsx = (rows: string, more: ZipFixtureMember[] = [], workbook = "") => bui
   { name: "xl/_rels/workbook.xml.rels", data: relationships(["/xl/worksheets/sheet1.xml"]) },
   { name: "xl/worksheets/sheet1.xml", data: `<worksheet><sheetData>${rows}</sheetData></worksheet>` },
   ...more,
+]);
+
+/** A presentation that lists the same slide `times` times. */
+const deck = (times: number, slide: Omit<ZipFixtureMember, "name">, target = "slides/slide1.xml") => buildZip([
+  { name: "ppt/presentation.xml", data: `<p:sldId r:id="rId1"/>`.repeat(times) },
+  { name: "ppt/_rels/presentation.xml.rels", data: relationships([target]) },
+  { name: "ppt/slides/slide1.xml", ...slide },
 ]);
 
 describe("Office files and files with no reader, for an engine that cannot open files", () => {
@@ -63,9 +71,42 @@ describe("Office files and files with no reader, for an engine that cannot open 
       + `<row r="2"><c r="A2" s="1"><v>44561</v></c><c r="B2" s="2"><v>1.5</v></c><c r="C2" s="3"><v>30</v></c><c r="D2" s="4"><v>0.5</v></c><c r="E2" s="5"><v>44561.25</v></c><c r="F2"><v>44561</v></c></row>`
       + `<row><c><v>7</v></c><c/><c><v>8</v></c></row>`;
     const [today] = read(attach(`${ID}.xlsx`, xlsx(rows, [{ name: "xl/styles.xml", data: styles }])));
-    expect(today!.text).toBe("Sheet: Sales\n\ttwo lines\t=SUM(A1:A9)\t2\n2021-12-31\t1.5\t30\t12:00:00\t2021-12-31 06:00:00\t44561\n7\t\t8\n\n");
+    expect(today!.text).toBe("Sheet: Sales\n\ttwo lines\t=SUM(A1:A9)\t2\n2021-12-31\t36:00\t30\t12:00:00\t2021-12-31 06:00:00\t44561\n7\t\t8\n\n");
     const [mac] = read(attach(`${ID}.xlsx`, xlsx(`<row r="1"><c r="A1" s="1"><v>43099</v></c></row>`, [{ name: "xl/styles.xml", data: styles }], `<workbookPr date1904="1"/>`)));
     expect(mac!.text).toContain("2021-12-31");
+  });
+
+  it.each([
+    ["[h]:mm", "1.5", "36:00"],
+    ["[h]:mm", "0.333333333333333", "8:00"],
+    ["[hh]:mm:ss;@", "1.16672453703704", "28:00:05"],
+    ["[$-407][h]:mm", "-0.0625", "-1:30"],
+    ["[h]\" h of \"mm", "1.5", "36:00"],
+    ["[h]", "1.5", "36"],
+    ["[mm]:ss", "0.0631944444444444", "91:00"],
+    ["[s]", "0.00104166666666667", "90"],
+    ["h:mm", "0.333333333333333", "08:00:00"],
+    ["h:mm AM/PM", "0.739583333333333", "17:45:00"],
+    ["h:mm", "1.5", "12:00:00"],
+    ["yyyy\\-mm\\-dd\\ hh:mm", "44561.25", "2021-12-31 06:00:00"],
+    ["mmmm", "44561", "2021-12-31"],
+    ["0.0%", "0.155", "15.5%"],
+    ["0%;[Red]-0%", "-0.07", "-7%"],
+    ["0.00\"%\"", "0.2", "0.2"],
+    ["#,##0.00\\ [$€-407]", "1234.5", "1234.5"],
+    ["0.00E+00", "1234.5", "1234.5"],
+    ["General", "0.333", "0.333"],
+  ])("shows a cell formatted %s holding %s as %s", (format, value, shown) => {
+    const formatCode = format.replaceAll('"', "&quot;");
+    const styles = `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${formatCode}"/></numFmts><cellXfs><xf numFmtId="164"/></cellXfs></styleSheet>`;
+    const [contents] = read(attach(`${ID}.xlsx`, xlsx(`<row r="1"><c r="A1" s="0"><v>${value}</v></c></row>`, [{ name: "xl/styles.xml", data: styles }])));
+    expect(contents!.text).toBe(`Sheet: Sales\n${shown}\n\n`);
+  });
+
+  it.each([[10, "150%"], [20, "12:00:00"], [45, "12:00:00"], [46, "36:00:00"], [2, "1.5"]])("shows 1.5 in built-in format %i as %s", (id, shown) => {
+    const styles = `<styleSheet><cellXfs><xf numFmtId="${id}"/></cellXfs></styleSheet>`;
+    const [contents] = read(attach(`${ID}.xlsx`, xlsx(`<row r="1"><c r="A1" s="0"><v>1.5</v></c></row>`, [{ name: "xl/styles.xml", data: styles }])));
+    expect(contents!.text).toBe(`Sheet: Sales\n${shown}\n\n`);
   });
 
   it("gives a presentation's slides in the order they are shown", () => {
@@ -116,6 +157,11 @@ describe("Office files and files with no reader, for an engine that cannot open 
     expect(contents!.error).toMatch(/don't guess/);
   });
 
+  it("says so for a presentation that holds only pictures", () => {
+    const [contents] = read(attach(`${ID}.pptx`, deck(2, { data: "<p:sld><p:pic/></p:sld>" })));
+    expect(contents!.error).toMatch(/No text was found.*don't guess/);
+  });
+
   it("says so for an upload that is gone, and for one the budget never reached", () => {
     const gone = `<attached-file path="${join(uploads, `${ID}.docx`)}" name="gone.docx" />`;
     expect(read(gone)[0]!.error).toMatch(/could not be read from disk/);
@@ -140,18 +186,40 @@ describe("Office files and files with no reader, for an engine that cannot open 
       expect(contents!.text).toBe("x&b;&f;y\n");
     });
 
+    const words = "<a:t>word</a:t>";
+    it.each([
+      ["is stored and declares no size", { data: words + " ".repeat(200 * 1024), method: 0 as const, declaredBytes: 0 }, OFFICE_MESSAGE_MAX_BYTES / (128 * 1024)],
+      ["holds next to nothing", { data: words }, OFFICE_MESSAGE_MAX_BYTES / (4 * 1024)],
+    ])("stops reading a slide listed 100,000 times once the message's budget is spent, when it %s", (_label, slide, most) => {
+      const path = join(uploads, `${ID}.pptx`), work = { left: OFFICE_MESSAGE_MAX_BYTES };
+      writeFileSync(path, deck(100_000, slide));
+      const { text, truncated } = officeText(path, 1024 * 1024, work);
+      const reads = text.match(/word/g)!.length;
+      expect(reads).toBeGreaterThan(1);
+      expect(reads).toBeLessThanOrEqual(most);
+      expect(truncated).toBe(true);
+    });
+
+    it("tells the model nothing was read when a file spends the budget without any text", () => {
+      const slide = { data: Buffer.alloc(200 * 1024, "<a>"), method: 0 as const, declaredBytes: 0 };
+      const [contents] = read(attach(`${ID}.pptx`, deck(100_000, slide)));
+      expect(contents!.error).toMatch(/could not be read.*don't guess/);
+      expect(contents!.text).toBeUndefined();
+    });
+
     it.each([
       ["a part that unpacks far past its size", `${ID}.docx`, () => buildZip([{ name: "word/document.xml", data: Buffer.alloc(200 * 1024 * 1024, 0x20), declaredBytes: 100 }])],
       ["a part that honestly declares 200 MB", `${ID}.docx`, () => buildZip([{ name: "word/document.xml", data: Buffer.alloc(200 * 1024 * 1024, 0x20) }])],
       ["a tag that never ends", `${ID}.docx`, () => docx("<".repeat(1_000_000) + "a ".repeat(1_000_000))],
       ["thousands of empty tags", `${ID}.docx`, () => docx("<a>".repeat(1_300_000))],
       ["a number format of open brackets", `${ID}.xlsx`, () => xlsx("", [{ name: "xl/styles.xml", data: `<numFmts><numFmt numFmtId="164" formatCode="${"[".repeat(3_000_000)}"/></numFmts>` }])],
+      ["thousands of cells in one endless number format", `${ID}.xlsx`, () => xlsx(`<row>${`<c s="0"><v>1</v></c>`.repeat(30_000)}</row>`, [{ name: "xl/styles.xml", data: `<numFmt numFmtId="164" formatCode="[h]${"0".repeat(3_000_000)}"/><cellXfs>${`<xf numFmtId="164"/>`.repeat(40_000)}</cellXfs>` }])],
       ["cells that jump across the sheet", `${ID}.xlsx`, () => xlsx(`<row>${`<c r="XFD1"><v>1</v></c><c r="A1"><v>1</v></c>`.repeat(80_000)}</row>`)],
-      ["a deck that names one large slide thousands of times", `${ID}.pptx`, () => buildZip([
-        { name: "ppt/presentation.xml", data: `<p:sldId r:id="rId1"/>`.repeat(5_000) },
-        { name: "ppt/_rels/presentation.xml.rels", data: relationships(["slides/slide1.xml"]) },
-        { name: "ppt/slides/slide1.xml", data: "<a>".repeat(1_300_000) },
-      ])],
+      ["a deck that names one large slide thousands of times", `${ID}.pptx`, () => deck(5_000, { data: "<a>".repeat(1_300_000) })],
+      ["a deck whose slides all name one endless path", `${ID}.pptx`, () => deck(100_000, { data: "" }, "a/".repeat(1_500_000))],
+      ["cells that all show one string of a million tabs", `${ID}.xlsx`, () => xlsx(`<row>${`<c t="s"><v>0</v></c>`.repeat(100_000)}</row>`, [{ name: "xl/sharedStrings.xml", data: `<si><t>${"\t".repeat(1_000_000)}</t></si>` }])],
+      ["one long cell that closes again and again", `${ID}.xlsx`, () => xlsx(`<row><c ${"a".repeat(1_000_000)}><v>1</v>${"</c>".repeat(100_000)}</row>`)],
+      ["one text of forged markers", `${ID}.docx`, () => docx(paragraph("[Records from a: b] ".repeat(200_000)))],
     ])("answers within the budget for %s, attached five times", (_label, name, bytes) => {
       const tag = attach(name, bytes());
       const started = performance.now();

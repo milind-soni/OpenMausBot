@@ -5,32 +5,43 @@ import { listZipSync, readZipMemberSync, type ZipMember } from "./zip-archive.ts
 
 /** Security: the most one part is read and unpacked, whatever it declares, so a crafted file cannot hold the server up. */
 const PART_LIMITS = { compressedBytes: 128 * 1024, bytes: 4 * 1024 * 1024 };
-/** Security: the most all Office files in one message unpack to together. */
+/** Security: the most all Office files in one message may cost together, counted in bytes read or unpacked. */
 export const OFFICE_MESSAGE_MAX_BYTES = 12 * 1024 * 1024;
+/** Security: what every part read costs at least, so one that holds or declares nothing cannot be read without end. */
+const PART_MIN_BYTES = 4 * 1024;
 const MAX_ENTRIES = 5_000;
 const DIRECTORY_MAX_BYTES = 1024 * 1024;
+/** What each listed entry costs: the size of a directory record without its name. */
+const ENTRY_BYTES = 46;
 
 const NOT_READ = "[text not read]";
 
-/** `cut` turns true once anything the file holds was left out for size or could not be read. */
+/** `cut` turns true once anything the file holds was left out for size or could not be read. Part names are
+ * case-insensitive (ECMA-376 part 2), so `names` and `read` have them in lower case. */
 interface Package {
-  names: string[];
+  names: ReadonlySet<string>;
   cut: boolean;
   room: number;
   read(name: string): string;
 }
 
 function openPackage(path: string, room: number, work: { left: number }): Package {
+  if (work.left <= 0) throw new Error("the message's budget is spent");
   const { total, records } = listZipSync(path, { maxEntries: MAX_ENTRIES, maxDirectoryBytes: DIRECTORY_MAX_BYTES });
-  // Part names are case-insensitive (ECMA-376 part 2).
+  work.left -= records.length * ENTRY_BYTES;
   const members = new Map<string, ZipMember | null>(records.map(({ name, member }) => [name.toLowerCase(), member]));
   return {
-    names: [...members.keys()],
+    names: new Set(members.keys()),
     cut: total > records.length,
     room,
     read(name) {
-      const member = members.get(name.toLowerCase());
-      const cost = member ? Math.min(member.uncompressedBytes, PART_LIMITS.bytes) : 0;
+      const member = members.get(name);
+      // The declared size bounds what a compressed part unpacks to, and says nothing about a stored one.
+      const cost = member ? Math.max(
+        PART_MIN_BYTES,
+        Math.min(member.compressedBytes, PART_LIMITS.compressedBytes),
+        member.compression === 8 ? Math.min(member.uncompressedBytes, PART_LIMITS.bytes) : 0,
+      ) : 0;
       if (!member || cost > work.left) {
         this.cut = true;
         return "";
@@ -89,42 +100,55 @@ function paragraphs(xml: string, room: number): string {
 }
 
 function word(file: Package): string {
-  const main = file.names.find((name) => /^word\/document\d*\.xml$/.test(name));
+  const main = [...file.names].find((name) => /^word\/document\d*\.xml$/.test(name));
   if (!main) throw new Error("not a Word document");
-  const notes = ["word/footnotes.xml", "word/endnotes.xml"].filter((name) => file.names.includes(name));
+  const notes = ["word/footnotes.xml", "word/endnotes.xml"].filter((name) => file.names.has(name));
   return [main, ...notes].map((name) => paragraphs(file.read(name), file.room)).join("\n");
 }
 
-/** The parts the main part `xml` lists as `element`, in its order, with the names it gives them. */
+/** The parts the main part `xml` lists as `element`, in its order, with the names it gives them. Security: a target is
+ * resolved once, not each time it is listed. */
 function listedParts(file: Package, folder: string, main: string, xml: string, element: string): Array<{ label: string; part: string }> {
   const targets = new Map<string, string>();
   for (const { name, tag } of tokens(file.read(`${folder}/_rels/${main}.rels`))) {
-    if (name === "Relationship") targets.set(attribute(tag, /\sId="([^"]*)"/), attribute(tag, /\sTarget="([^"]*)"/));
+    if (name !== "Relationship") continue;
+    const target = attribute(tag, /\sTarget="([^"]*)"/);
+    const part = (target.startsWith("/") ? target.slice(1) : posix.join(folder, target)).toLowerCase();
+    targets.set(attribute(tag, /\sId="([^"]*)"/), part);
   }
   const parts: Array<{ label: string; part: string }> = [];
   for (const { name, tag, closes } of tokens(xml)) {
     if (name !== element || closes) continue;
-    const target = targets.get(attribute(tag, /\s[^\s:="]+:id="([^"]*)"/)) ?? "";
-    parts.push({ label: attribute(tag, /\sname="([^"]*)"/), part: target.startsWith("/") ? target.slice(1) : posix.join(folder, target) });
+    parts.push({ label: attribute(tag, /\sname="([^"]*)"/), part: targets.get(attribute(tag, /\s[^\s:="]+:id="([^"]*)"/)) ?? "" });
   }
   return parts;
 }
 
 function mainPart(file: Package, name: string): string {
-  if (!file.names.includes(name)) throw new Error(`no ${name}`);
+  if (!file.names.has(name)) throw new Error(`no ${name}`);
   return file.read(name);
 }
 
-function slides(file: Package): string {
-  const presentation = mainPart(file, "ppt/presentation.xml");
-  let out = "";
-  for (const [index, { part }] of listedParts(file, "ppt", "presentation.xml", presentation, "sldId").entries()) {
+/** Each part's text under its heading, or nothing when no part holds any. */
+function headed(file: Package, parts: Array<{ heading: string; part: string }>, textOf: (xml: string) => string): string {
+  let out = "", found = false;
+  for (const { heading, part } of parts) {
     if (out.length > file.room) break;
-    out += `Slide ${index + 1}\n${paragraphs(file.read(part), file.room)}\n`;
+    const text = textOf(file.read(part));
+    found ||= text.trim() !== "";
+    out += `${heading}\n${text}\n`;
   }
-  return out;
+  return found ? out : "";
 }
 
+function slides(file: Package): string {
+  const listed = listedParts(file, "ppt", "presentation.xml", mainPart(file, "ppt/presentation.xml"), "sldId");
+  return headed(file, listed.map(({ part }, index) => ({ heading: `Slide ${index + 1}`, part })), (xml) => paragraphs(xml, file.room));
+}
+
+const oneLine = (text: string) => text.replace(/[\t\r\n]+/g, " ");
+
+/** Security: put on one line here, because any number of cells may show the same string. */
 function sharedStrings(xml: string): string[] {
   const strings: string[] = [];
   let current = "", inText = false, inPhonetic = false;
@@ -133,42 +157,72 @@ function sharedStrings(xml: string): string[] {
     if (name === "t") inText = opens;
     else if (name === "rPh") inPhonetic = opens;
     else if (name === "si" && !opens) {
-      strings.push(current);
+      strings.push(oneLine(current));
       current = "";
     }
   }
   return strings;
 }
 
-/** ECMA-376 part 1, 18.8.30: the number formats every reader knows by id, 27-36 and 50-58 being East Asian dates. */
-const builtInDate = (id: number) => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58);
+/** How a cell style shows its number, when that is not as the plain number. */
+type Show = (value: number) => string;
 
-/** `[h]:mm` counts elapsed hours, so it is a length of time and not a date. */
-function isDateFormat(code: string): boolean {
-  return !/\[[hms]+\]/i.test(code) && /[ymdhs]/i.test(code.replace(/"[^"]*"|\\.|\[[^[\]]*\]/g, ""));
+/** ECMA-376 part 1, 18.8.30: the number formats every reader knows by id, 27-36 and 50-58 being East Asian dates. */
+function builtInFormat(id: number): string {
+  if (id === 9 || id === 10) return "0%";
+  if ((id >= 18 && id <= 21) || id === 45 || id === 47) return "h:mm:ss";
+  if (id === 46) return "[h]:mm:ss";
+  return (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? "yyyy" : "";
 }
 
-/** Which cell styles show their number as a date. */
-function dateStyles(xml: string): boolean[] {
-  const custom = new Map<number, boolean>(), styles: boolean[] = [];
+/** Excel counts days from 1900, or from 1904 in a workbook made on an old Mac; 2958466 is the year 10000. */
+const DAYS_END = 2_958_466;
+
+function dateText(days: number, from1904: boolean, timeOnly: boolean): string {
+  const serial = days + (from1904 ? 1462 : 0);
+  if (!(days >= 0 && serial < DAYS_END)) return String(days);
+  const [date, time] = new Date(Math.round((serial - 25_569) * 86_400) * 1000).toISOString().slice(0, 19).split("T") as [string, string];
+  if (timeOnly || days < 1) return time;
+  return time === "00:00:00" ? date : `${date} ${time}`;
+}
+
+/** A length of time in `units` of so many seconds, the first of which counts on past its usual end. */
+function elapsedText(days: number, units: number[]): string {
+  if (!(Math.abs(days) < DAYS_END)) return String(days);
+  const seconds = Math.round(Math.abs(days) * 86_400);
+  const shown = units.map((unit, index) => index ? String(Math.floor(seconds / unit) % 60).padStart(2, "0") : Math.floor(seconds / unit));
+  return `${days < 0 && seconds ? "-" : ""}${shown.join(":")}`;
+}
+
+/** Only dates, times, lengths of time (`[h]:mm`) and percentages; any other format leaves the plain number. Security: the
+ * code is read here once, not for each cell. */
+function showAs(code: string, from1904: boolean): Show | undefined {
+  // The first section is the one for positive numbers.
+  const format = code.toLowerCase().replace(/"[^"]*"|\\./g, "").split(";", 1)[0]!;
+  const elapsed = /\[([hms])\1*\]/.exec(format);
+  if (elapsed) {
+    const units = [3600, 60, 1].slice("hms".indexOf(elapsed[1]!), format.includes("s") ? 3 : format.includes("m") ? 2 : 1);
+    return (value) => elapsedText(value, units);
+  }
+  const plain = format.replace(/\[[^[\]]*\]/g, "");
+  if (/[ymdhs]/.test(plain)) {
+    const timeOnly = /[hs]/.test(plain) && !/[yd]/.test(plain);
+    return (value) => dateText(value, from1904, timeOnly);
+  }
+  return plain.includes("%") ? (value) => `${Number((value * 100).toPrecision(15))}%` : undefined;
+}
+
+function cellStyles(xml: string, from1904: boolean): Array<Show | undefined> {
+  const custom = new Map<number, Show | undefined>(), styles: Array<Show | undefined> = [];
   let inCells = false;
   for (const { name, tag, opens, closes } of tokens(xml)) {
     if (name === "cellXfs") inCells = opens;
     if (closes) continue;
     const id = Number(attribute(tag, /\snumFmtId="(\d+)"/));
-    if (name === "numFmt") custom.set(id, isDateFormat(attribute(tag, /\sformatCode="([^"]*)"/)));
-    else if (inCells && name === "xf") styles.push(custom.get(id) ?? builtInDate(id));
+    if (name === "numFmt") custom.set(id, showAs(attribute(tag, /\sformatCode="([^"]*)"/), from1904));
+    else if (inCells && name === "xf") styles.push(custom.has(id) ? custom.get(id) : showAs(builtInFormat(id), from1904));
   }
   return styles;
-}
-
-/** Excel counts days from 1900, or from 1904 in a workbook made on an old Mac; 2958466 is the year 10000. */
-function dateText(value: string, from1904: boolean): string {
-  const days = Number(value), serial = days + (from1904 ? 1462 : 0);
-  if (!(days >= 0 && serial < 2_958_466)) return value;
-  const [date, time] = new Date(Math.round((serial - 25_569) * 86_400) * 1000).toISOString().slice(0, 19).split("T") as [string, string];
-  if (days < 1) return time;
-  return time === "00:00:00" ? date : `${date} ${time}`;
 }
 
 const columnOf = (letters: string) => [...letters].reduce((column, letter) => column * 26 + letter.charCodeAt(0) - 64, 0) - 1;
@@ -186,12 +240,13 @@ function sheetRows(xml: string, room: number, show: (cell: { type: string; style
       const letters = /\sr="([A-Z]{1,3})\d/.exec(tag)?.[1];
       at = letters ? columnOf(letters) : at + 1;
       cell = tag;
-      value = formula = "";
     } else if (name === "c" && closes) {
       const shown = value ? show({ type: attribute(cell, /\st="([^"]*)"/), style: Number(attribute(cell, /\ss="(\d+)"/)), value }) : formula && `=${formula}`;
+      // Security: a second `</c>` finds nothing here to show again.
+      cell = value = formula = "";
       if (!shown) continue;
       const missing = Math.max(at - tabs, 0);
-      line += "\t".repeat(missing) + shown.replace(/[\t\r\n]+/g, " ");
+      line += "\t".repeat(missing) + oneLine(shown);
       tabs += missing;
     } else if (name === "row" && closes) {
       if (line) out += `${line}\n`;
@@ -205,28 +260,24 @@ function sheetRows(xml: string, room: number, show: (cell: { type: string; style
 
 function workbook(file: Package): string {
   const main = mainPart(file, "xl/workbook.xml"), sheets = listedParts(file, "xl", "workbook.xml", main, "sheet");
-  const optional = (name: string) => file.names.includes(name) ? file.read(name) : "";
-  const strings = sharedStrings(optional("xl/sharedstrings.xml")), dates = dateStyles(optional("xl/styles.xml"));
+  const optional = (name: string) => file.names.has(name) ? file.read(name) : "";
   let from1904 = false;
   for (const { name, tag } of tokens(main)) if (name === "workbookPr") from1904 = /\sdate1904="(?:1|true)"/.test(tag);
-  let out = "";
-  for (const { label, part } of sheets) {
-    if (out.length > file.room) break;
-    out += `Sheet: ${label}\n${sheetRows(file.read(part), file.room, ({ type, style, value }) => {
-      if (type === "s") return strings[Number(value)] ?? NOT_READ;
-      if (type === "b") return value === "1" ? "TRUE" : "FALSE";
-      return (type === "" || type === "n") && dates[style] ? dateText(value, from1904) : value;
-    })}\n`;
-  }
-  return out;
+  const strings = sharedStrings(optional("xl/sharedstrings.xml")), styles = cellStyles(optional("xl/styles.xml"), from1904);
+  return headed(file, sheets.map(({ label, part }) => ({ heading: `Sheet: ${label}`, part })), (xml) => sheetRows(xml, file.room, ({ type, style, value }) => {
+    if (type === "s") return strings[Number(value)] ?? NOT_READ;
+    if (type === "b") return value === "1" ? "TRUE" : "FALSE";
+    const show = type === "" || type === "n" ? styles[style] : undefined;
+    return show && Number.isFinite(Number(value)) ? show(Number(value)) : value;
+  }));
 }
 
 const READERS: Readonly<Record<string, (file: Package) => string>> = { ".docx": word, ".xlsx": workbook, ".pptx": slides };
 
-/** The words and cell values of a .docx, .xlsx or .pptx. It stops soon after `room` characters, and `truncated` says
- * something was left out. Throws for a file that is not one, such as one locked with a password. */
+/** The words and cell values of a .docx, .xlsx or .pptx, at most `room` characters; `truncated` says something was left
+ * out. Throws for a file that is not one, such as one locked with a password. */
 export function officeText(path: string, room: number, work: { left: number }): { text: string; truncated: boolean } {
   const file = openPackage(path, room, work);
   const text = READERS[extname(path)]!(file);
-  return { text, truncated: file.cut || text.length > room };
+  return { text: text.slice(0, room), truncated: file.cut || text.length > room };
 }
