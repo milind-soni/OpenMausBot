@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
-import { cidrAsRange, createSystemProxyCache, macProxyFromScutil, systemProxyEnvironment } from "./system-proxy.mjs";
+import { cidrAsRange, createSystemNetworkFetch, createSystemProxyCache, macProxyFromScutil, systemProxyEnvironment } from "./system-proxy.mjs";
 
 const SCUTIL = `<dictionary> {
   ExceptionsList : <array> {
@@ -151,5 +151,34 @@ describe("main.mjs's use of the system proxy", () => {
     pending[0]({});
     await older;
     expect(cache.latest()).toEqual({ HTTPS_PROXY: "http://new:2" });
+  });
+});
+
+describe("the fetch sign-in uses", () => {
+  it("waits for the app to be ready, then sends the request as given, without cookies or cache", async () => {
+    let ready;
+    const sent = [];
+    const answer = new Response("ok");
+    const signIn = createSystemNetworkFetch({
+      app: { whenReady: () => new Promise((resolve) => { ready = resolve; }) },
+      net: { fetch: async (...args) => { sent.push(args); return answer; } },
+    });
+    const { signal } = new AbortController();
+
+    const pending = signIn("https://cloud.example.test/token", { method: "POST", redirect: "error", signal, credentials: "include" });
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+    ready();
+
+    expect(await pending).toBe(answer);
+    expect(sent).toEqual([["https://cloud.example.test/token", { method: "POST", redirect: "error", signal, cache: "no-store", credentials: "omit" }]]);
+  });
+
+  it("is given to the Cloud sign-in, the account sign-in and its relay tokens", () => {
+    const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+    expect(main).toContain("signInFetch = createSystemNetworkFetch({ app, net })");
+    expect(main).toContain("cloudAccountClient({ fetch: signInFetch, ...options,");
+    expect(main).toContain("createControlPlaneClient({ baseURL, fetchImpl: signInFetch })");
+    expect(main).toMatch(/createDesktopCompanionE2E\(\{[^}]*fetchImpl: signInFetch,/);
   });
 });

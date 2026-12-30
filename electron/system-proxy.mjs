@@ -83,3 +83,14 @@ export function createSystemProxyCache(lookup = systemProxyEnvironment) {
     },
   };
 }
+
+/** A main-process `fetch` that reaches the internet as the person's browser does. Node's own ignores the system proxy and
+ * trusts only its bundled certificates; Electron's `net` follows the system proxy (manual, PAC or WPAD) and trusts what the
+ * system trusts. Electron 43 has no network before the app is ready, and unlike Node keeps the app's web cookies and a
+ * response cache, which these requests must not touch. */
+export function createSystemNetworkFetch({ app, net }) {
+  return async (url, init) => {
+    await app.whenReady();
+    return net.fetch(url, { ...init, cache: "no-store", credentials: "omit" });
+  };
+}
