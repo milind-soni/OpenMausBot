@@ -139,8 +139,8 @@ export interface ConfigStatus {
     /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
      * servers, where the 1.7 s default applies. */
     callPauseMs?: number;
-    /** "elevenlabs": Scribe with own ElevenLabs key; "openaiCompat": custom OpenAI-compatible STT server. Absent: default. */
-    hearWith?: "elevenlabs" | "openaiCompat";
+    /** "elevenlabs": Scribe with own ElevenLabs key; "openaiCompat": custom OpenAI-compatible STT server; "device": opt out of overrides and URL fallback. Absent: default. */
+    hearWith?: "device" | "elevenlabs" | "openaiCompat";
     /** The language the person speaks to Scribe or OpenAI-compatible STT (ISO 639 code); absent lets it detect. */
     hearLanguage?: string;
     /** Base URL of an OpenAI-compatible speech-to-text server (/v1/audio/transcriptions). */

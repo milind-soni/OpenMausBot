@@ -23,6 +23,19 @@ export const openaiCompatSttConfigured = (config: ConfigStatus | null | undefine
 export const openaiCompatChosen = (config: ConfigStatus | null | undefined) =>
   config?.tts?.hearWith === "openaiCompat" && openaiCompatSttConfigured(config);
 
+/** An OpenAI-compatible speech-to-text server is available as a URL-only fallback (not explicitly opted out via "device"). */
+export const openaiCompatFallbackActive = (config: ConfigStatus | null | undefined) =>
+  openaiCompatSttConfigured(config) && config?.tts?.hearWith !== "device";
+
+/** Whether OpenAI-compatible speech-to-text is the effective server-side hearing provider (explicitly chosen, or URL-only fallback ahead of no higher-priority key). */
+export function openaiCompatEffective(config: ConfigStatus | null | undefined): boolean {
+  if (openaiCompatChosen(config)) return true;
+  if (!openaiCompatFallbackActive(config)) return false;
+  if (scribeChosen(config) || deepseekHears(config)) return false;
+  if (savedState(keyEntry("fishAudio"), config).configured || ownElevenLabsKey(config)) return false;
+  return true;
+}
+
 /** The person's own ElevenLabs key is saved (not the plan's included voice). */
 export function ownElevenLabsKey(config: ConfigStatus | null | undefined): boolean {
   const eleven = savedState(keyEntry("elevenlabs"), config);
@@ -128,7 +141,7 @@ export function fishListeningReady(config: ConfigStatus | null | undefined): boo
   if (deepseekHears(config)) return savedState(keyEntry("deepseek"), config).configured;
   if (savedState(keyEntry("fishAudio"), config).configured) return true;
   if (ownElevenLabsKey(config)) return true;
-  return openaiCompatSttConfigured(config);
+  return openaiCompatFallbackActive(config);
 }
 
 /** The key this computer still needs before the server can hear it, if any. */

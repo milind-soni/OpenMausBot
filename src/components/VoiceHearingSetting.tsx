@@ -1,13 +1,14 @@
 import { useContext, useEffect, useState } from "react";
-import { AudioLines } from "lucide-react";
 import { api, type ConfigStatus } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
+import { desktopCapabilitiesNow } from "@/lib/desktop";
 import { intlLocale, t } from "@/lib/i18n";
-import { openaiCompatChosen, openaiCompatSttConfigured, ownElevenLabsKey, scribeChosen } from "@/lib/speech";
-import { KEY_CONTENT, KEY_FIELD } from "./keys/KeyRow";
+import { openaiCompatChosen, openaiCompatEffective, openaiCompatSttConfigured, ownElevenLabsKey, pageRecords, scribeChosen, speechCapabilities } from "@/lib/speech";
+import { desktopStore } from "./keys/key-save";
+import { KEY_FIELD } from "./keys/KeyRow";
 import { Select } from "./Select";
-import { SettingRow, SettingsLook, SettingsMark, Switch } from "./SettingsPrimitives";
+import { SettingRow, SettingsLook, Switch } from "./SettingsPrimitives";
 
 /** Languages offered for Scribe / OpenAI-compatible STT (ISO 639-1); "" lets the service detect the language itself. */
 export const HEAR_LANGUAGES = [
@@ -27,6 +28,32 @@ export function languageOptions(saved = ""): Array<{ code: string; name: string 
   return codes.map((code) => ({ code, name: names?.of(code) ?? code })).sort((a, b) => a.name.localeCompare(b.name, intlLocale()));
 }
 
+function sttOrigin(url: string): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a Bearer API key would be sent over unencrypted http:// to a non-loopback host. */
+export function isInsecureRemoteSttKey(baseUrl: string, hasKey: boolean): boolean {
+  if (!hasKey) return false;
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1" && host !== "[::1]" && !/^127\.\d+\.\d+\.\d+$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
 type HearingPatch = {
   hearWith?: "device" | "elevenlabs" | "openaiCompat";
   hearLanguage?: string;
@@ -35,18 +62,15 @@ type HearingPatch = {
   sttKey?: string;
 };
 
-/** Server-side speech-to-text controls: OpenAI-compatible STT server (base URL, model, optional write-only API key)
- * and, when the person's own ElevenLabs key is saved, the Scribe switch, plus a shared language hint. */
-export function VoiceHearingSetting() {
-  const { hasElevenKey, scribeOn, compatConfigured, compatOn, savedUrl, savedModel, keyConfigured, language } = useStoreSelector((s) => ({
-    hasElevenKey: ownElevenLabsKey(s.config),
-    scribeOn: scribeChosen(s.config),
+/** OpenAI-compatible STT server configuration panel (base URL, model, optional write-only API key).
+ * Routes key saves and removals through the desktop encrypted store when available, falling back to /api/config otherwise. */
+export function SpeechToTextServerPanel() {
+  const { compatConfigured, compatOn, savedUrl, savedModel, keyConfigured } = useStoreSelector((s) => ({
     compatConfigured: openaiCompatSttConfigured(s.config),
     compatOn: openaiCompatChosen(s.config),
     savedUrl: s.config?.tts?.sttBaseUrl ?? "",
     savedModel: s.config?.tts?.sttModel ?? "",
     keyConfigured: Boolean(s.config?.tts?.sttKeyConfigured),
-    language: s.config?.tts?.hearLanguage ?? "",
   }), sameFields);
   const dispatch = useStoreDispatch();
   const [urlDraft, setUrlDraft] = useState(savedUrl);
@@ -54,86 +78,90 @@ export function VoiceHearingSetting() {
   const [keyDraft, setKeyDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const settings = useContext(SettingsLook);
 
   useEffect(() => { setUrlDraft(savedUrl); }, [savedUrl]);
   useEffect(() => { setModelDraft(savedModel); }, [savedModel]);
 
-  const save = (tts: HearingPatch, onSuccess?: () => void) => {
-    setSaving(true);
-    setError(null);
-    api("/api/config", { method: "PUT", body: JSON.stringify({ tts }) })
-      .then((status: ConfigStatus) => {
-        dispatch({ type: "configStatus", config: status });
-        onSuccess?.();
-      })
-      .catch((failure: Error) => setError(failure.message))
-      .finally(() => setSaving(false));
-  };
-
-  const saveCompatServer = () => {
+  const saveCompatServer = async () => {
     const nextUrl = urlDraft.trim();
-    if (nextUrl && !/^https?:\/\//i.test(nextUrl)) {
+    const nextKey = keyDraft.trim();
+    if ((nextUrl && !/^https?:\/\//i.test(nextUrl)) || (nextKey && !nextUrl)) {
       setError(t("voice.serverAddressError"));
       return;
     }
-    const patch: HearingPatch = {
-      sttBaseUrl: nextUrl,
-      sttModel: modelDraft.trim(),
-    };
-    const nextKey = keyDraft.trim();
-    if (nextKey) patch.sttKey = nextKey;
-    if (!nextUrl && compatOn) patch.hearWith = "device";
-    save(patch, () => { if (nextKey) setKeyDraft(""); });
+    const nextModel = modelDraft.trim();
+    const store = desktopStore("sttApiKey");
+    const originChanged = sttOrigin(nextUrl) !== sttOrigin(savedUrl);
+    setSaving(true);
+    setError(null);
+    try {
+      const patch: HearingPatch = { sttBaseUrl: nextUrl, sttModel: nextModel };
+      if (!nextUrl && compatOn) patch.hearWith = "device";
+      if (nextKey && !store) patch.sttKey = nextKey;
+      let status: ConfigStatus = await api("/api/config", { method: "PUT", body: JSON.stringify({ tts: patch }) });
+      if (store) {
+        if (nextKey) status = await store(nextKey);
+        else if (originChanged && keyConfigured) status = await store("");
+      }
+      dispatch({ type: "configStatus", config: status });
+      if (nextKey) setKeyDraft("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const clearCompatServer = () => {
-    const patch: HearingPatch = { sttBaseUrl: "", sttModel: "", sttKey: "" };
-    if (compatOn) patch.hearWith = "device";
-    save(patch, () => { setUrlDraft(""); setModelDraft(""); setKeyDraft(""); });
+  const clearCompatServer = async () => {
+    const store = desktopStore("sttApiKey");
+    setSaving(true);
+    setError(null);
+    try {
+      const patch: HearingPatch = { sttBaseUrl: "", sttModel: "" };
+      if (!store) patch.sttKey = "";
+      if (compatOn) patch.hearWith = "device";
+      let status: ConfigStatus = await api("/api/config", { method: "PUT", body: JSON.stringify({ tts: patch }) });
+      if (store && keyConfigured) status = await store("");
+      dispatch({ type: "configStatus", config: status });
+      setUrlDraft("");
+      setModelDraft("");
+      setKeyDraft("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const removeCompatKey = () => {
-    save({ sttKey: "" }, () => setKeyDraft(""));
+  const removeCompatKey = async () => {
+    const store = desktopStore("sttApiKey");
+    setSaving(true);
+    setError(null);
+    try {
+      const status: ConfigStatus = store
+        ? await store("")
+        : await api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { sttKey: "" } }) });
+      dispatch({ type: "configStatus", config: status });
+      setKeyDraft("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSaving(false);
+    }
   };
-
-  const elevenToggle = (
-    <Switch
-      checked={scribeOn}
-      disabled={saving}
-      aria-label={t("voice.hearWithEleven")}
-      onClick={() => save({ hearWith: scribeOn ? "device" : "elevenlabs" })}
-    />
-  );
-
-  const compatToggle = (
-    <Switch
-      checked={compatOn}
-      disabled={saving || !compatConfigured}
-      aria-label={t("voice.hearWithOpenAiCompat")}
-      onClick={() => save({ hearWith: compatOn ? "device" : "openaiCompat" })}
-    />
-  );
-
-  const showLanguage = scribeOn || compatOn || compatConfigured;
-  const languageHelpKey = scribeOn ? "voice.hearLanguage.help" : "voice.stt.languageHelp";
-  const picker = (
-    <Select size="sm" aria-label={t("voice.hearLanguage")} value={language} disabled={saving} onChange={(event) => save({ hearLanguage: event.target.value })}>
-      <option value="">{t("voice.hearLanguage.auto")}</option>
-      {languageOptions(language).map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
-    </Select>
-  );
 
   const dirty = urlDraft.trim() !== savedUrl || modelDraft.trim() !== savedModel || keyDraft.trim().length > 0;
+  const effectiveHasKey = Boolean(keyDraft.trim()) || (keyConfigured && sttOrigin(urlDraft) === sttOrigin(savedUrl));
+  const insecureHttpKey = isInsecureRemoteSttKey(urlDraft, effectiveHasKey);
 
-  const compatForm = (
+  return (
     <div data-voice-stt-compat className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="url"
           value={urlDraft}
           onChange={(e) => { setError(null); setUrlDraft(e.target.value); }}
-          onKeyDown={(e) => e.key === "Enter" && saveCompatServer()}
+          onKeyDown={(e) => e.key === "Enter" && dirty && void saveCompatServer()}
           disabled={saving}
           placeholder={t("voice.stt.serverPlaceholder")}
           aria-label={t("voice.stt.server")}
@@ -145,7 +173,7 @@ export function VoiceHearingSetting() {
           type="text"
           value={modelDraft}
           onChange={(e) => { setError(null); setModelDraft(e.target.value); }}
-          onKeyDown={(e) => e.key === "Enter" && saveCompatServer()}
+          onKeyDown={(e) => e.key === "Enter" && dirty && void saveCompatServer()}
           disabled={saving}
           placeholder={t("voice.stt.modelPlaceholder")}
           aria-label={t("voice.stt.model")}
@@ -159,28 +187,87 @@ export function VoiceHearingSetting() {
           type="password"
           value={keyDraft}
           onChange={(e) => { setError(null); setKeyDraft(e.target.value); }}
-          onKeyDown={(e) => e.key === "Enter" && saveCompatServer()}
+          onKeyDown={(e) => e.key === "Enter" && dirty && void saveCompatServer()}
           disabled={saving}
           placeholder={keyConfigured ? t("voice.stt.keySaved") : t("voice.stt.keyPlaceholder")}
           aria-label={t("voice.stt.key")}
           autoComplete="off"
           className={cn(KEY_FIELD, "w-auto min-w-[min(100%,14rem)] flex-1")}
         />
-        <button type="button" onClick={saveCompatServer} disabled={saving || !dirty} className="ui-button shrink-0">
+        <button type="button" onClick={() => void saveCompatServer()} disabled={saving || !dirty} className="ui-button shrink-0">
           {t("voice.stt.save")}
         </button>
         {keyConfigured && (
-          <button type="button" onClick={removeCompatKey} disabled={saving} className="ui-button shrink-0">
+          <button type="button" onClick={() => void removeCompatKey()} disabled={saving} className="ui-button shrink-0">
             {t("voice.stt.removeKey")}
           </button>
         )}
         {compatConfigured && (
-          <button type="button" onClick={clearCompatServer} disabled={saving} className="ui-button shrink-0">
+          <button type="button" onClick={() => void clearCompatServer()} disabled={saving} className="ui-button shrink-0">
             {t("voice.stt.clear")}
           </button>
         )}
       </div>
+      {insecureHttpKey && <p role="status" className="text-[12px] leading-4 text-warning">{t("voice.stt.httpKeyWarning")}</p>}
+      {error && <div role="alert" className="text-[12px] leading-4 text-danger">{error}</div>}
     </div>
+  );
+}
+
+/** Switches for ElevenLabs Scribe and OpenAI-compatible STT hearing, plus a shared language hint. */
+export function VoiceHearingSetting() {
+  const { config, hasElevenKey, scribeOn, compatConfigured, compatOn, language } = useStoreSelector((s) => ({
+    config: s.config,
+    hasElevenKey: ownElevenLabsKey(s.config),
+    scribeOn: scribeChosen(s.config),
+    compatConfigured: openaiCompatSttConfigured(s.config),
+    compatOn: openaiCompatChosen(s.config),
+    language: s.config?.tts?.hearLanguage ?? "",
+  }), sameFields);
+  const dispatch = useStoreDispatch();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const settings = useContext(SettingsLook);
+
+  if (!hasElevenKey && !compatConfigured) return null;
+
+  const capabilities = speechCapabilities(desktopCapabilitiesNow(), config);
+  const compatActive = compatOn || (pageRecords(capabilities, config) && openaiCompatEffective(config));
+
+  const save = (tts: HearingPatch) => {
+    setSaving(true);
+    setError(null);
+    api("/api/config", { method: "PUT", body: JSON.stringify({ tts }) })
+      .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
+      .catch((failure: Error) => setError(failure.message))
+      .finally(() => setSaving(false));
+  };
+
+  const elevenToggle = (
+    <Switch
+      checked={scribeOn}
+      disabled={saving}
+      aria-label={t("voice.hearWithEleven")}
+      onClick={() => save({ hearWith: scribeOn ? "device" : "elevenlabs" })}
+    />
+  );
+
+  const compatToggle = (
+    <Switch
+      checked={compatActive}
+      disabled={saving || !compatConfigured}
+      aria-label={t("voice.hearWithOpenAiCompat")}
+      onClick={() => save({ hearWith: compatActive ? "device" : "openaiCompat" })}
+    />
+  );
+
+  const showLanguage = scribeOn || compatActive;
+  const languageHelpKey = scribeOn ? "voice.hearLanguage.help" : "voice.stt.languageHelp";
+  const picker = (
+    <Select size="sm" aria-label={t("voice.hearLanguage")} value={language} disabled={saving} onChange={(event) => save({ hearLanguage: event.target.value })}>
+      <option value="">{t("voice.hearLanguage.auto")}</option>
+      {languageOptions(language).map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+    </Select>
   );
 
   const alert = error ? <span role="alert" className="text-danger">{error}</span> : undefined;
@@ -193,20 +280,8 @@ export function VoiceHearingSetting() {
             {elevenToggle}
           </SettingRow>
         )}
-        <SettingRow
-          title={t("voice.stt.server")}
-          subtitle={t("voice.stt.server.help")}
-          leading={<SettingsMark><AudioLines size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></SettingsMark>}
-          message={!hasElevenKey ? alert : undefined}
-          className="pb-2"
-        >
-          {null}
-        </SettingRow>
-        <div className="px-4 pb-3">
-          <div className={KEY_CONTENT}>{compatForm}</div>
-        </div>
         {compatConfigured && (
-          <SettingRow title={t("voice.hearWithOpenAiCompat")} subtitle={t("voice.hearWithOpenAiCompat.help")} leading={<span aria-hidden="true" />}>
+          <SettingRow title={t("voice.hearWithOpenAiCompat")} subtitle={t("voice.hearWithOpenAiCompat.help")} leading={<span aria-hidden="true" />} message={!hasElevenKey ? alert : undefined}>
             {compatToggle}
           </SettingRow>
         )}
@@ -230,19 +305,6 @@ export function VoiceHearingSetting() {
           {elevenToggle}
         </div>
       )}
-      <div className="flex flex-col gap-1.5 px-3 py-2.5">
-        <div className="flex items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center">
-            <SettingsMark><AudioLines size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" /></SettingsMark>
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-medium leading-5 text-ink">{t("voice.stt.server")}</div>
-            <div className="mt-0.5 text-[12px] leading-4 text-ink-secondary">{t("voice.stt.server.help")}</div>
-          </div>
-        </div>
-        <div className={KEY_CONTENT}>{compatForm}</div>
-        {error && <div role="alert" className={cn(KEY_CONTENT, "text-[12px] text-danger")}>{error}</div>}
-      </div>
       {compatConfigured && (
         <div className="flex items-center justify-between gap-4 px-3 py-2.5">
           <div className="min-w-0">
@@ -261,6 +323,7 @@ export function VoiceHearingSetting() {
           {picker}
         </div>
       )}
+      {error && <div role="alert" className="px-3 pb-2 text-[12px] text-danger">{error}</div>}
     </div>
   );
 }

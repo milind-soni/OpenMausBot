@@ -6,7 +6,7 @@ import { createEndpointer, fishSpeech } from "./fish-speech";
 import { t } from "./i18n";
 import { chooseMicrophone } from "./microphone";
 import { CALL_PAUSE_MS_DEFAULT } from "../../shared/live-call";
-import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, openaiCompatChosen, openaiCompatSttConfigured, recordsClips, scribeChosen, speechBridge, speechCapabilities } from "./speech";
+import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, openaiCompatChosen, openaiCompatEffective, openaiCompatSttConfigured, recordsClips, scribeChosen, speechBridge, speechCapabilities } from "./speech";
 
 const withDictation = (dictation: DesktopCapabilities["dictation"]): DesktopCapabilities =>
   ({ ...initialDesktopCapabilities(), dictation });
@@ -334,5 +334,15 @@ describe("hearing through an OpenAI-compatible STT server", () => {
     expect(openaiCompatSttConfigured(noUrl)).toBe(false);
     expect(openaiCompatChosen(noUrl)).toBe(false);
     expect(fishListeningReady(noUrl)).toBe(false);
+  });
+
+  it("honors explicit hearWith=device opt-out so fallback stops using compatible STT", () => {
+    const optedOut = { tts: { hearWith: "device", sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+    expect(openaiCompatSttConfigured(optedOut)).toBe(true);
+    expect(openaiCompatChosen(optedOut)).toBe(false);
+    expect(openaiCompatEffective(optedOut)).toBe(false);
+    expect(fishListeningReady(optedOut)).toBe(false);
+    expect(listensHere(withDictation(FISH), optedOut)).toBe(false);
+    expect(listensHere(withDictation(WINDOWS), optedOut)).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import { stripWorkspaceCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../creden
 import type { AppConfig } from "../config.ts";
 import { AudioRefused } from "./audio-refused.ts";
 import { ttsConfigSchema } from "./config.ts";
+import { sttSavePatch, usableSttKey } from "./hearing-config.ts";
 import { describeVoice } from "./index.ts";
 import { apiRoot, DEFAULT_STT_MODEL, transcribe } from "./openai-compat-stt.ts";
 
@@ -85,11 +86,20 @@ describe("openai-compat-stt", () => {
 
   it("does not echo remote error bodies on auth or server failures", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("leaked-key-sk-12345", { status: 401 })));
-    await expect(transcribe(new Uint8Array([1]), "audio/wav", { baseUrl: "http://127.0.0.1:8000", key: "sk-12345" }))
-      .rejects.toThrow(/rejected the API key/);
+    const authErr = await transcribe(new Uint8Array([1]), "audio/wav", { baseUrl: "http://127.0.0.1:8000", key: "sk-12345" }).then(() => null, (e: unknown) => e);
+    expect(authErr).toBeInstanceOf(Error);
+    const authMsg = (authErr as Error).message;
+    expect(authMsg).toMatch(/rejected the API key/);
+    expect(authMsg).not.toContain("leaked-key-sk-12345");
+    expect(authMsg).not.toContain("sk-12345");
+
     vi.stubGlobal("fetch", vi.fn(async () => new Response("leaked-transcript", { status: 500 })));
-    await expect(transcribe(new Uint8Array([1]), "audio/wav", { baseUrl: "http://127.0.0.1:8000" }))
-      .rejects.toThrow(/unavailable right now/);
+    const serverErr = await transcribe(new Uint8Array([1]), "audio/wav", { baseUrl: "http://127.0.0.1:8000", key: "sk-12345" }).then(() => null, (e: unknown) => e);
+    expect(serverErr).toBeInstanceOf(Error);
+    const serverMsg = (serverErr as Error).message;
+    expect(serverMsg).toMatch(/unavailable right now/);
+    expect(serverMsg).not.toContain("leaked-transcript");
+    expect(serverMsg).not.toContain("sk-12345");
   });
 
   it("reports connection failure on network error or invalid JSON", async () => {
@@ -139,6 +149,26 @@ describe("openai-compat STT config hygiene", () => {
     expect(status.sttModel).toBe("whisper-1");
     expect(status.sttKeyConfigured).toBe(true);
     expect(JSON.stringify(status)).not.toContain("super-secret-stt-key");
+  });
+
+  it("binds sttKey to its server origin, invalidates on origin change, and keeps same-origin edits", () => {
+    const onA = { sttBaseUrl: "https://a.example.com/v1", sttKey: "secret-a", sttKeyFor: "https://a.example.com" };
+    expect(sttSavePatch(undefined, { sttBaseUrl: "https://a.example.com/v1", sttKey: "secret-a" }))
+      .toEqual({ sttBaseUrl: "https://a.example.com/v1", sttKey: "secret-a", sttKeyFor: "https://a.example.com" });
+    // Same-origin path or model edit preserves the saved key.
+    expect(sttSavePatch(onA, { sttBaseUrl: "https://a.example.com/v2", sttModel: "moonshine" } as Partial<NonNullable<AppConfig["tts"]>>))
+      .toEqual({ sttBaseUrl: "https://a.example.com/v2", sttModel: "moonshine" });
+    expect(sttSavePatch(onA, { sttModel: "moonshine" } as Partial<NonNullable<AppConfig["tts"]>>)).toEqual({ sttModel: "moonshine" });
+    // Changing origin without a new key clears sttKey and marks sttKeyFor="nowhere" so an env copy cannot revive it.
+    const moved = sttSavePatch(onA, { sttBaseUrl: "https://b.example.com/v1" });
+    expect(moved).toEqual({ sttBaseUrl: "https://b.example.com/v1", sttKey: "", sttKeyFor: "nowhere" });
+    expect(usableSttKey({ ...onA, ...moved, sttKey: "stale-env-secret" })).toBeUndefined();
+    expect(describeVoice({ tts: { ...onA, ...moved, sttKey: "stale-env-secret" } } as AppConfig).sttKeyConfigured).toBeUndefined();
+    // Never accepts client-supplied sttKeyFor.
+    expect(sttSavePatch(onA, { sttBaseUrl: "https://b.example.com/v1", sttKeyFor: "https://b.example.com" }))
+      .toEqual({ sttBaseUrl: "https://b.example.com/v1", sttKey: "", sttKeyFor: "nowhere" });
+    // Saving a key without a URL is rejected.
+    expect(() => sttSavePatch(undefined, { sttKey: "orphan" })).toThrow();
   });
 
   it("strips OMB_STT_API_KEY from child agent environments", () => {

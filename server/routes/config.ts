@@ -1,4 +1,5 @@
 import { liveSavePatch } from "../live-config.ts";
+import { sttSavePatch } from "../tts/hearing-config.ts";
 import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
 import { ABOUT_ME_MAX, normalizeAboutMe } from "../people-about.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
@@ -675,6 +676,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         // profile saved and the settings beside it unsaved: a member's own two fields, never a setting of this server's.
         saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
+        if (patch.tts) patch.tts = sttSavePatch(cfg.tts, patch.tts);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
         if (changingVoiceProvider) store.clearVoiceSelections();
         if (externalSecretStorage) {

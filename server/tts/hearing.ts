@@ -4,6 +4,7 @@ import { AudioRefused, TRANSCRIBE_TIMEOUT_MS, type RecordingMime } from "./audio
 import * as elevenlabs from "./elevenlabs.ts";
 import * as deepseek from "./deepseek.ts";
 import * as fish from "./fish.ts";
+import { usableSttKey } from "./hearing-config.ts";
 import * as openaiCompatStt from "./openai-compat-stt.ts";
 import { voiceProvider } from "./index.ts";
 import { oggOpusFits } from "./ogg-opus.ts";
@@ -21,20 +22,21 @@ const scribeNoVerbatim = (env: NodeJS.ProcessEnv = process.env): boolean => env.
 function selection(cfg: AppConfig) {
   // Explicit OpenAI-compatible STT when chosen with a server URL; else Scribe when chosen with own ElevenLabs key;
   // else DeepSeek voice hears with DeepSeek alone; otherwise Fish Audio, then own ElevenLabs key (never the plan's
-  // included voice), and finally OpenAI-compatible STT when a server URL is configured.
+  // included voice), and finally OpenAI-compatible STT when a server URL is configured and not opted out via "device".
   const sttBaseUrl = cfg.tts?.sttBaseUrl?.trim() ?? "";
   const openaiCompatChosen = cfg.tts?.hearWith === "openaiCompat" && Boolean(sttBaseUrl);
+  const openaiCompatOptedOut = cfg.tts?.hearWith === "device";
   const ownEleven = voiceCredential(cfg.tts?.key);
   const scribeChosen = !openaiCompatChosen && cfg.tts?.hearWith === "elevenlabs" && ownEleven !== null && !ownEleven.included;
   const deepseekKey = !openaiCompatChosen && !scribeChosen && voiceProvider(cfg) === "deepseek" ? (cfg.deepseek?.key ?? "") : null;
   const key = !openaiCompatChosen && deepseekKey === null && !scribeChosen ? cfg.tts?.fishKey : undefined;
   const own = openaiCompatChosen || key || deepseekKey !== null ? null : ownEleven;
   const eleven = own?.included ? null : own;
-  const openaiCompat = openaiCompatChosen || (!scribeChosen && deepseekKey === null && !key && !eleven && Boolean(sttBaseUrl))
+  const openaiCompat = openaiCompatChosen || (!openaiCompatOptedOut && !scribeChosen && deepseekKey === null && !key && !eleven && Boolean(sttBaseUrl))
     ? {
         baseUrl: sttBaseUrl,
         model: cfg.tts?.sttModel?.trim() || undefined,
-        key: cfg.tts?.sttKey?.trim() || undefined,
+        key: usableSttKey(cfg.tts),
         language: cfg.tts?.hearLanguage || undefined,
       }
     : null;

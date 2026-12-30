@@ -619,7 +619,7 @@ describe("phone voice memos", () => {
 
     let first = true;
     expect((await memo(wav(1), "openai-compat", () => true, () => {
-      if (!first) return { tts: { hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:9999" } } as AppConfig;
+      if (!first) return { tts: { hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:9999", sttModel: "moonshine" } } as AppConfig;
       first = false;
       return compatCfg();
     }))?.[0]).toBe(409);
@@ -681,6 +681,15 @@ describe("OpenAI-compatible STT routing", () => {
     const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
     expect(answers).toEqual([[200, { text: "from fish" }]]);
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("/v1/asr");
+  });
+
+  it("does not fall back to OpenAI-compatible STT when hearWith is explicitly device", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const cfg = { tts: { hearWith: "device", sttBaseUrl: "http://127.0.0.1:5124" } } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
+    expect(answers[0]?.[0]).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("decodes Ogg Opus to WAV and retries when OpenAI-compatible STT refuses audio/ogg with 415", async () => {
