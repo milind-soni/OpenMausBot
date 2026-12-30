@@ -6304,6 +6304,7 @@
   "chat.cloudSignIn.button": "Увійти в {name}",
   "chat.notice.signIn": "Увійти",
   "chat.notice.signInHint": "Відкрийте налаштування ШІ, щоб увійти знову",
+  "chat.noAi.line": "Щоб відповідати, {bot} потрібен ШІ. Підключіть той, яким уже користуєтеся, або встановіть OpenCode, щоб використовувати його безкоштовні моделі.",
   "chat.notice.cloudNotSignedIn": "У {name} ще не виконано вхід у Моїй хмарі.",
   "chat.notice.teamCloudNotSignedIn": "У {name} ще не виконано вхід у {team}.",
   "chat.notice.cloudNotSignedInResends": "У {name} ще не виконано вхід у Моїй хмарі. Щойно ви ввійдете, повідомлення надішлеться ще раз саме.",

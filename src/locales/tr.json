@@ -2576,6 +2576,7 @@
   "chat.error.signedOut": "{name} henüz oturum açmadı. Aşağıdan oturum açın, ardından mesajınızı tekrar gönderin.",
   "chat.notice.signIn": "Oturum aç",
   "chat.notice.signInHint": "Tekrar oturum açmak için AI ayarlarını açın",
+  "chat.noAi.line": "{bot} yanıt verebilmek için bir yapay zekâya ihtiyaç duyuyor. Zaten kullandığınız birini bağlayın veya ücretsiz modellerini kullanmak için OpenCode'u yükleyin.",
   "chat.error.pastUsageLimit": "Eski kullanım limiti uyarısı (sıfırlama zamanı geçti; mevcut kullanımı kontrol edin)",
   "chat.error.details": "Ayrıntılar",
   "chat.error.streamDroppedContinue": "Halihazırda nelerin yürütüldüğünü kontrol edin, ardından bu sohbette yalnızca kalan çalışmaları içeren bir takip gönderin.",

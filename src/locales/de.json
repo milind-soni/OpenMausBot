@@ -6264,6 +6264,7 @@
   "chat.cloudSignIn.button": "Bei {name} anmelden",
   "chat.notice.signIn": "Anmelden",
   "chat.notice.signInHint": "In den KI-Einstellungen erneut anmelden",
+  "chat.noAi.line": "{bot} braucht eine KI, um zu antworten. Verbinde eine, die du schon nutzt, oder installiere OpenCode, um die kostenlosen Modelle zu nutzen.",
   "chat.notice.cloudNotSignedIn": "{name} ist auf Meine Cloud noch nicht angemeldet.",
   "chat.notice.teamCloudNotSignedIn": "{name} ist auf {team} noch nicht angemeldet.",
   "chat.notice.cloudNotSignedInResends": "{name} ist auf Meine Cloud noch nicht angemeldet. Sobald du dich anmeldest, wird deine Nachricht von selbst noch einmal gesendet.",

@@ -5912,6 +5912,7 @@
   "chat.cloudSignIn.button": "{name} में साइन इन करें",
   "chat.notice.signIn": "साइन इन करें",
   "chat.notice.signInHint": "फिर से साइन इन करने के लिए AI सेटिंग्स खोलें",
+  "chat.noAi.line": "जवाब देने के लिए {bot} को एक AI चाहिए। वह AI जोड़ें जिसका आप पहले से उपयोग करते हैं, या OpenCode इंस्टॉल करके उसके मुफ़्त मॉडल उपयोग करें।",
   "chat.notice.cloudNotSignedIn": "{name} में मेरा क्लाउड पर अभी साइन इन नहीं किया गया है।",
   "chat.notice.teamCloudNotSignedIn": "{name} में {team} पर अभी साइन इन नहीं किया गया है।",
   "chat.notice.cloudNotSignedInResends": "{name} में मेरा क्लाउड पर अभी साइन इन नहीं किया गया है। साइन इन करते ही आपका संदेश अपने-आप दोबारा भेजा जाएगा।",

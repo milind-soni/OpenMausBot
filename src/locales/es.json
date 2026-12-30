@@ -8508,6 +8508,7 @@
   "chat.cloudSignIn.button": "Iniciar sesión en {name}",
   "chat.notice.signIn": "Iniciar sesión",
   "chat.notice.signInHint": "Abre los ajustes de IA para volver a iniciar sesión",
+  "chat.noAi.line": "{bot} necesita una IA para responder. Conecta una que ya uses o instala OpenCode para usar sus modelos gratuitos.",
   "chat.notice.cloudNotSignedIn": "{name} todavía no tiene la sesión iniciada en My Cloud.",
   "chat.notice.teamCloudNotSignedIn": "{name} todavía no tiene la sesión iniciada en {team}.",
   "chat.notice.cloudNotSignedInResends": "{name} todavía no tiene la sesión iniciada en My Cloud. Cuando inicies sesión, tu mensaje se volverá a enviar solo.",

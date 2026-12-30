@@ -3238,6 +3238,7 @@
   "chat.cloudSignIn.button": "تسجيل الدخول إلى {name}",
   "chat.notice.signIn": "تسجيل الدخول",
   "chat.notice.signInHint": "افتح إعدادات AI لتسجيل الدخول مرة أخرى",
+  "chat.noAi.line": "يحتاج {bot} إلى AI ليتمكن من الرد. اربط واحدًا تستخدمه بالفعل، أو ثبّت OpenCode لاستخدام نماذجه المجانية.",
   "chat.error.pastUsageLimit": "إشعار سابق بحد الاستخدام (انقضى وقت إعادة التعيين؛ تحقق من الاستخدام الحالي)",
   "chat.error.details": "التفاصيل",
   "chat.error.streamDroppedContinue": "تحقق مما تم تنفيذه بالفعل، ثم أرسل رسالة متابعة في هذه المحادثة تتضمن العمل المتبقي فقط.",

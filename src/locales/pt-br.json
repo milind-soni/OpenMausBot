@@ -3245,6 +3245,7 @@
   "chat.error.signedOut": "Você ainda não entrou na conta de {name}. Entre abaixo e envie sua mensagem novamente.",
   "chat.notice.signIn": "Entrar",
   "chat.notice.signInHint": "Abrir as configurações de IA para entrar novamente",
+  "chat.noAi.line": "{bot} precisa de uma IA para responder. Conecte uma que você já usa ou instale o OpenCode para usar os modelos gratuitos dele.",
   "chat.error.pastUsageLimit": "Aviso antigo de limite de uso (horário de redefinição já passou; confira o uso atual)",
   "chat.error.details": "Detalhes",
   "chat.error.partial": "Concluído em parte. A resposta chegou, mas uma etapa não deu certo. Confira essa etapa antes de confiar no resultado.",
