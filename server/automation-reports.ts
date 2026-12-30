@@ -205,10 +205,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     return lines.flatMap((message) => message.attachments ?? []).filter((file) => file.kind !== "image" || !file.fromTool);
   };
 
-  /** The widgets the run showed. Widget rows carry no turn, and a run that reuses an older conversation shares it with
-   * earlier runs, so the run's start bounds them. */
+  /** The widgets the run showed. Widget rows carry no turn, and a run that reuses a conversation shares it with
+   * earlier and later runs, so the run's start and end bound them. */
   const widgetsOf = (run: RoutineRun): Message[] =>
-    store.activePath(run.threadId!).filter((message) => message.kind === "widget" && message.widget?.root && message.at >= (run.startedAt ?? 0));
+    store.activePath(run.threadId!).filter((message) =>
+      message.kind === "widget" && message.widget?.root && message.at >= (run.startedAt ?? 0) && message.at <= (run.finishedAt ?? Infinity));
 
   /** A run that posted into a room or another thread stays quiet here unless it asks the person, sends a file or showed a
    * widget, which reaches the person only here. */
