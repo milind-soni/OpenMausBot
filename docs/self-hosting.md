@@ -1006,7 +1006,7 @@ rely on routines running unattended.
 
 ## Installing the engines without a terminal
 
-Engines whose installer is an npm package (Claude Code, Codex, OpenCode,
+Engines published as an npm package (Claude Code, Codex, OpenCode,
 MiniMax, pi) can be installed and updated from **Settings → AI → Providers** when
 npm is on the server's PATH. OMB runs `npm install -g` as its own user into
 `<data dir>/tools/npm`, so nothing needs sudo and nothing touches a global

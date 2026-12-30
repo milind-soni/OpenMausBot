@@ -4903,6 +4903,7 @@
   "engineSetup.preferTerminal": "Prefer a terminal?",
   "engineSetup.details": "Details",
   "engineSetup.needsNode": "Requires Node.js and {npm}.",
+  "engineSetup.powerShell": "Run this in PowerShell.",
   "engineSetup.viewGuide": "View setup guide",
   "engineSetup.cliUpdate.available": "Update available",
   "engineSetup.cliUpdate.versions": "Version {latest} is out. You have {current}.",
