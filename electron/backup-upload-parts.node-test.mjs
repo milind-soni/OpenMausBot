@@ -111,3 +111,34 @@ test("an upload that does not end whole is cancelled at the server, and one that
   await assert.rejects(uploadInParts(lost.file, text.length, lost.put, { partBytes: 40, id, drop }), /no answer/u);
   assert.deepEqual(dropped, [`/api/workspace-backup/uploads/${id}`, `/api/workspace-backup/uploads/${id}`]);
 });
+
+test("successive lost acknowledgements do not exhaust the budget while the upload advances", async (t) => {
+  const text = "abcdefgh", waits = [], dropped = [];
+  const { file, held, put } = fixture(t, text, (route, body, state) => {
+    const offset = Number(new URL(route, "http://localhost").searchParams.get("offset"));
+    if (offset !== state.text.length || offset === text.length - 1) return null;
+    state.text += body.toString();
+    throw new TypeError("response lost");
+  });
+  const said = await uploadInParts(file, text.length, put, {
+    partBytes: 1, wait: async (ms) => waits.push(ms), drop: async (route) => dropped.push(route),
+  });
+  assert.equal(said.ok, true);
+  assert.equal(held.text, text);
+  assert.equal(waits.length, text.length - 1);
+  assert.deepEqual(dropped, []);
+});
+
+test("oscillating offsets cannot renew the realignment budget", async (t) => {
+  const text = "abc", dropped = [];
+  const { file, held, put } = fixture(t, text, (route, body, state) => {
+    if (state.routes.length > 10) return reply(400);
+    return reply(409, { received: state.routes.length % 2, total: text.length, complete: false });
+  });
+  const said = await uploadInParts(file, text.length, put, {
+    partBytes: 1, wait: async () => {}, drop: async (route) => dropped.push(route),
+  });
+  assert.equal(said.status, 409);
+  assert.equal(held.routes.length, 7);
+  assert.equal(dropped.length, 1);
+});

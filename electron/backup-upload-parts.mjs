@@ -6,7 +6,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 /** One part; under the server's limit for a part. */
 export const PART_BYTES = 16 * 1024 ** 2;
-/** How many times in a row the server may say a part was not the next one before the upload gives up. */
+/** Limit out-of-turn replies that do not advance the upload's high-water mark. */
 const MAX_REALIGNS = 5;
 const MAX_PART_RETRIES = 5;
 const backoff = (attempt) => Math.min(16_000, 1_000 * 2 ** (attempt - 1));
@@ -47,7 +47,7 @@ async function putPart(put, route, part, wait) {
 async function sendParts(file, bytes, put, partBytes, id, wait) {
   const handle = await open(file, "r");
   try {
-    let offset = 0, realigned = 0;
+    let offset = 0, furthest = 0, realigned = 0;
     for (;;) {
       const part = Buffer.allocUnsafe(Math.min(partBytes, bytes - offset));
       let read = 0;
@@ -59,16 +59,20 @@ async function sendParts(file, bytes, put, partBytes, id, wait) {
       const said = await putPart(put, `/api/workspace-backup/uploads/${id}?offset=${offset}&total=${bytes}`, part, wait);
       const received = said.body?.received;
       // Out of turn (an answer was lost): the server says where the upload stands.
-      if (said.status === 409 && Number.isSafeInteger(received) && received >= 0 && received < bytes && said.body?.total === bytes && ++realigned <= MAX_REALIGNS) {
+      if (said.status === 409 && Number.isSafeInteger(received) && received >= 0 && received < bytes && said.body?.total === bytes) {
+        if (received <= furthest && ++realigned > MAX_REALIGNS) return said;
         if (received === offset) await wait(backoff(realigned));
-        offset = received;
-        continue;
+      } else {
+        if (!said.ok || !Number.isSafeInteger(received)) return said;
+        if (said.body.complete === true) return { ...said, body: { id } };
+        if (received <= offset) return { ok: false, status: said.status, body: { error: "This computer's server did not take the backup." } };
       }
-      if (!said.ok || !Number.isSafeInteger(received)) return said;
-      if (said.body.complete === true) return { ...said, body: { id } };
-      if (received <= offset) return { ok: false, status: said.status, body: { error: "This computer's server did not take the backup." } };
+      // A rewind and replay of the same bytes must not reset the retry budget.
+      if (received > furthest) {
+        furthest = received;
+        realigned = 0;
+      }
       offset = received;
-      realigned = 0;
     }
   } finally { await handle.close(); }
 }
