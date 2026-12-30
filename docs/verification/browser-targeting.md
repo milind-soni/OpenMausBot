@@ -62,6 +62,12 @@ outer host to the page's event listener. Verify the event inside the component
 as well as the tool result. A click reported as blocked after reaching the
 intended control could prompt an unsafe retry.
 
+For same-site and cross-site frames, replace the button or change the form
+destination after capturing a reference. Check inside the frame for both
+pointer-down and click. Neither event should fire until a fresh reference is
+used. Also move two frames with identical titles and button labels. Only the
+frame identified in the snapshot should receive a press.
+
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.

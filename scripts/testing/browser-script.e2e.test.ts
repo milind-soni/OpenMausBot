@@ -682,6 +682,71 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
+  for (const [origin, change] of [["same", "replacement"], ["same", "destination"], ["cross", "destination"], ["cross", "replacement"]]) {
+    run(`checks for a changed ${change === "destination" ? "form action" : "button"} in a ${origin}-site frame before pressing`, async () => {
+      const path = "/child-" + origin + "-" + change;
+      const child = fx.page(path, `<!doctype html><form action="/save"><button id="send">Continue</button></form>
+        <script>
+          const presses = [];
+          for (const name of ["pointerdown", "click"]) addEventListener(name, event => presses.push([name, event.isTrusted]));
+          addEventListener("submit", event => event.preventDefault());
+          addEventListener("message", event => {
+            if (event.source !== parent) return;
+            if (event.data === "change") {
+              const button = document.querySelector("button");
+              if ("${change}" === "destination") button.form.action = "/remove";
+              else button.replaceWith(button.cloneNode(true));
+            }
+            parent.postMessage(window[Symbol.for("omb.snapshot.nodes")] === undefined ? presses : "exposed", "*");
+          });
+        </script>`);
+      const src = origin === "cross" ? fx.crossSiteUrl(path) : child;
+      const url = fx.page(path + "-owner", `<iframe title="Edit" src="${src}"></iframe>`);
+      const read = async (message: string) => {
+        const script = `new Promise(resolve => {
+          const child = document.querySelector("iframe").contentWindow;
+          addEventListener("message", event => { if (event.source === child) resolve(event.data); }, { once: true });
+          child.postMessage("${message}", "*");
+        })`;
+        const answer = await call("agent_browser_eval", { script });
+        expect(answer.isError, textOf(answer)).not.toBe(true);
+        return JSON.parse(textOf(answer));
+      };
+      const selector = (text: string) => {
+        const ref = /button "Continue".*?ref=(e\d+)/u.exec(text)?.[1];
+        expect(ref, text).toBeTruthy();
+        return "@" + ref;
+      };
+      const original = selector(textOf(await call("agent_browser_open", { url })));
+      expect(await read("change")).toEqual([]);
+      const stale = await call("agent_browser_click", { selector: original });
+      expect(await read("verify")).toEqual([]);
+      expect(stale.isError, textOf(stale)).toBe(true);
+      const current = selector(textOf(await call("agent_browser_snapshot", { compact: true })));
+      const fresh = await call("agent_browser_click", { selector: current });
+      expect(fresh.isError, textOf(fresh)).not.toBe(true);
+      expect(await read("verify")).toEqual([["pointerdown", true], ["click", true]]);
+    }, 30_000);
+  }
+
+  run("distinguishes matching controls in frames with the same title after they move", async () => {
+    const source = (name: string) => fx.page("/frame-" + name, `<button onpointerdown="if(event.isTrusted)parent.document.title+='${name}'">Edit</button>`);
+    const url = fx.page("/frame-pair", `<title>Log</title><body style="display:flex">
+      <iframe title="Entry" src="${source("A")}"></iframe><iframe title="Entry" src="${source("B")}"></iframe>`);
+    const page = textOf(await call("agent_browser_open", { url }));
+    const refs = Array.from(page.matchAll(/button "Edit" \[ref=(e\d+)\]/gu), m => "@" + m[1]);
+    expect(refs, page).toHaveLength(2);
+    const moved = await call("agent_browser_eval", { script: `(() => {
+      const [a, b] = document.querySelectorAll("iframe");
+      b.style.order = "-1";
+      return b.getBoundingClientRect().x < a.getBoundingClientRect().x;
+    })()` });
+    expect(textOf(moved)).toBe("true");
+    const clicked = await call("agent_browser_click", { selector: refs[1] });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogB"');
+  }, 30_000);
+
   run("ignores replacement buttons and actions renamed between observation and press", async () => {
     const button = '<button id="send" onpointerdown="document.title+=1">Send</button>';
     const replacement = `send.outerHTML='${button}'`;

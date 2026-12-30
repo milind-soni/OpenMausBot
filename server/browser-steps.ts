@@ -597,7 +597,7 @@ export class BrowserSteps {
       }
       if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) {
         steps.refs.replace(textsOf(result), engineData(result)?.refs);
-        binding = anchors?.then(index => call.stopped() ? undefined : index?.bind(steps.refs.values())).catch(() => {});
+        binding = anchors?.then(index => call.stopped() ? undefined : index?.bind(steps.refs.entries())).catch(() => {});
       }
       if (aliveAfter !== null) steps.running = aliveAfter;
       if (!probe?.connected) {
