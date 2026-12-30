@@ -201,6 +201,7 @@ describe("the credit's engine on a Cloud home", () => {
     emit(runtimeError(upstream(402, "Your $5 trial Claude credit is used up.")));
     expect(seen.at(-1)).toMatchObject({ type: "runtime.error", message: TRIAL_CREDIT_REFUSED.used_up, setup: true, trialCredit: "used_up" });
     await vi.waitFor(() => expect(provider.status()).toBe("used_up"));
+    expect(provider.returns()).toBe(false);
     expect(await instance.snapshot()).toEqual({ state: "unavailable", reason: TRIAL_CREDIT_REFUSED.used_up });
     await expect(instance.adapter.sendTurn({ threadId: "t", text: "hi" } as never)).rejects.toThrow(TRIAL_CREDIT_REFUSED.used_up);
     await expect(instance.generateText!("a title, please")).rejects.toThrow(TRIAL_CREDIT_REFUSED.used_up);
@@ -215,6 +216,56 @@ describe("the credit's engine on a Cloud home", () => {
     const fresh = make({ registry: other.registry, fetch: relay(200, MODELS), credential: { ...credential, token: `omb_ai_${"n".repeat(43)}` } });
     await fresh.start();
     expect(fresh.status()).toBe("active");
+  });
+
+  it("a plan's credit used up reads the same and stops every bot, then lets a turn try again, since the same token pays again next period", async () => {
+    vi.useFakeTimers();
+    const { registry, loaded } = fakeRegistry(), onChange = vi.fn();
+    const provider = make({ registry, fetch: relay(200, MODELS), onChange });
+    await provider.start();
+    const { instance, emit, base } = loaded[0]!;
+    const seen: RuntimeEvent[] = [];
+    instance.adapter.onEvent(event => seen.push(event));
+    const turn = () => instance.adapter.sendTurn({ threadId: "t", text: "hi" } as never);
+    const usedUp = "upstream HTTP 402: Your $20 of Claude credit for this month is used up. It renews on 21 Nov. (plan_credit_used_up)";
+
+    emit(runtimeError("upstream HTTP 400: Too little left. (plan_credit_too_low)"));
+    expect(seen.at(-1)).toMatchObject({ message: TRIAL_CREDIT_REFUSED.too_low, trialCredit: "too_low" });
+    expect(provider.status()).toBe("active");
+    expect(provider.lasts()).toBe(true);
+
+    emit(runtimeError(usedUp));
+    expect(seen.at(-1)).toMatchObject({ message: TRIAL_CREDIT_REFUSED.used_up, setup: true, trialCredit: "used_up" });
+    expect(provider.status()).toBe("used_up");
+    expect(provider.returns()).toBe(true);
+    expect(await instance.snapshot()).toEqual({ state: "unavailable", reason: TRIAL_CREDIT_REFUSED.used_up });
+    await expect(turn()).rejects.toThrow(TRIAL_CREDIT_REFUSED.used_up);
+    expect(base.adapter.sendTurn).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(provider.status()).toBe("active");
+    expect(provider.returns()).toBe(false);
+    expect(onChange).toHaveBeenLastCalledWith([CLOUD_CREDIT_INSTANCE]);
+    expect(await instance.snapshot()).toMatchObject({ state: "available" });
+    await turn();
+    expect(base.adapter.sendTurn).toHaveBeenCalledOnce();
+
+    emit(runtimeError("upstream HTTP 402: Your plan has no Claude credit right now. (plan_credit_unavailable)"));
+    expect(provider.status()).toBe("ended");
+  });
+
+  it("a plan's refusal is not kept across a restart, but keys held until the credit ran out stay released", async () => {
+    const first = fakeRegistry();
+    const provider = make({ registry: first.registry, fetch: relay(200, MODELS) });
+    await provider.start();
+    vi.mocked(first.loaded[0]!.base.generateText!).mockRejectedValueOnce(new Error("upstream HTTP 402: Used up. (plan_credit_used_up)"));
+    await expect(first.loaded[0]!.instance.generateText!("a title")).rejects.toThrow(TRIAL_CREDIT_REFUSED.used_up);
+    expect(provider.status()).toBe("used_up");
+    expect(provider.lasts()).toBe(false);
+    const restarted = make({ registry: fakeRegistry().registry, fetch: relay(200, MODELS) });
+    await restarted.start();
+    expect(restarted.status()).toBe("active");
+    expect(restarted.lasts()).toBe(false);
   });
 
   it("a background call the relay refuses ends the credit too, and says it plainly", async () => {
