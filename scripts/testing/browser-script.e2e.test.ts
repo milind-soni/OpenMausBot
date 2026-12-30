@@ -804,6 +804,53 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Logright1"');
   }, 30_000);
 
+  run("waits for a longer slide and rechecks the action before pressing", async () => {
+    for (const changed of [false, true]) {
+      await fixture.resetMouse();
+      const url = fx.page("/slide", `<title>Log</title>
+        <div id="panel" style="position:fixed;top:80px;left:40px;transition:transform 700ms linear">
+          <button id="pay" onclick="document.title+=1">Pay</button>
+        </div>
+        <script>
+          pay.onpointerenter=()=>{
+            panel.style.transform='translateX(180px)';
+            if (${changed}) setTimeout(()=>{pay.textContent="Cancel"}, 430);
+          };
+          addEventListener("pointerdown", event=>{
+            document.title += event.isTrusted && event.target===pay && pay.getBoundingClientRect().left>=219.9 ? "right" : "early";
+          }, true);
+        </script>`);
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const ref = /button "Pay".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      const result = await call("agent_browser_click", { selector: "@" + ref });
+      expect(!!result.isError, textOf(result)).toBe(changed);
+      if (changed) expect(textOf(result)).toMatch(/changed/u);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe(changed ? '"Log"' : '"Logright1"');
+    }
+  }, 30_000);
+
+  run("waits for delayed padding only when the button moves with its container", async () => {
+    for (const fixed of [false, true]) {
+      await fixture.resetMouse();
+      const url = fx.page("/padding", `<!doctype html><title>Log</title>
+        <div id="panel" style="position:fixed;top:80px;left:40px;transition:padding-left ${fixed ? '5s' : '170ms 340ms'}">
+          <button id="pay" style="${fixed ? 'position:fixed;left:40px' : ''}" onclick="document.title+=1">Pay</button>
+        </div>
+        <script>
+          pay.onpointerenter=()=>{ panel.style.paddingLeft='180px' };
+          addEventListener("pointerdown", event=>{
+            const left = pay.getBoundingClientRect().left;
+            document.title += event.isTrusted && event.target === pay && left === ${fixed ? 40 : 220} ? "right" : "early";
+          }, true);
+        </script>`);
+      await call("agent_browser_open", { url });
+      const result = await call("agent_browser_click", { selector: '"Pay"' });
+      expect(result.isError, textOf(result)).not.toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Logright1"');
+    }
+  }, 30_000);
+
   run("follows a sliding button and ignores its decorative tooltip", async () => {
     const url = fx.page("/moving", `<title>Log</title><button style="transition:transform .1s" id="pay" onclick="document.title+=1">Pay</button>
       <script>pay.onmouseenter=()=>{

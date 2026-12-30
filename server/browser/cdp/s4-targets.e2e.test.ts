@@ -149,6 +149,38 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it("waits through a delayed slide even when the pointer is still over the button", async () => {
+    await page.mouse.move(2, 2);
+    await page.navigate(fx.page("/pending-slide", `<title>Log</title>
+      <div id="panel" style="position:absolute;left:40px;top:90px;transition:transform 100ms 650ms">
+        <button id="pay" onclick="document.title+=1">Pay</button>
+      </div>
+      <script>
+        pay.onpointerenter=()=>{ panel.style.transform='translateX(180px)' };
+        addEventListener("pointerdown", event=>{
+          document.title += event.isTrusted && event.target===pay && pay.getBoundingClientRect().left>=219.9 ? "ready" : "early";
+        }, true);
+      </script>`));
+    await page.click({ selector: "#pay" }, { timeoutMs: 2_500 });
+    expect(await page.evaluate("document.title")).toBe("Logready1");
+  });
+
+  it("waits through the pauses in a stepped layout transition before pressing", async () => {
+    await page.mouse.move(2, 2);
+    await page.navigate(fx.page("/stair", `<!doctype html><title>Log</title>
+      <div id="panel" style="position:absolute;left:40px;top:90px;transition:width 480ms steps(2,end);width:150px">
+        <button id="pay" style="position:absolute;right:0;width:150px" onclick="document.title+=1">Pay</button>
+      </div>
+      <script>
+        pay.onpointerenter=()=>{panel.style.width="330px"};
+        addEventListener("pointerdown", event=>{
+          document.title += event.isTrusted && event.target===pay && pay.getBoundingClientRect().left===220 ? "ready" : "early";
+        }, true);
+      </script>`));
+    await page.click({ selector: "#pay" }, { timeoutMs: 2_500 });
+    expect(await page.evaluate("document.title")).toBe("Logready1");
+  });
+
   it("allows a press during a fade and unrelated motion", async () => {
     const html = `<style>
       @keyframes fade { to { opacity: 0.8 } }

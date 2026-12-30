@@ -59,11 +59,13 @@ function refuseErrorPage(context: PointerContext): void {
 const NEXT_FRAME = "new Promise((resolve) => { requestAnimationFrame(() => resolve(1)); setTimeout(() => resolve(0), 50); })";
 
 async function actionablePoint(context: PointerContext, handle: NodeHandle & { ref?: string }, deadline: number, options: { hitTest?: boolean; wantEnabled?: boolean; afterMove?: Point; guard?: PointerGuard } = {}): Promise<Point> {
-  let afterMove = options.afterMove;
+  const { afterMove } = options;
+  let scroll = !afterMove;
   let triedCenter = false;
   for (;;) {
+    let delay = POLL_MS;
     try {
-      if (!afterMove) {
+      if (scroll) {
         await handle.session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: handle.backendNodeId }).catch((error: unknown) => {
           if (isGone(error)) throw error;
         });
@@ -72,14 +74,16 @@ async function actionablePoint(context: PointerContext, handle: NodeHandle & { r
     } catch (error) {
       if (isGone(error) || (error instanceof DriverError && error.code === "not-found")) throw gone(handle);
       if (!(error instanceof DriverError) || !["covered", "not-editable", "not-visible"].includes(error.code) || Date.now() >= deadline) throw error;
+      const motion = error.detail?.motionMs;
+      if (typeof motion === "number" && motion > 0) delay = Math.min(delay, motion);
       if (error.code === "covered" && !triedCenter) {
         triedCenter = true;
         await callOnNode(context.frames, handle, 'function () { this.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); }');
         continue;
       }
     }
-    afterMove = undefined;
-    await sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
+    scroll = true;
+    await sleep(Math.min(delay, Math.max(0, deadline - Date.now())));
   }
 }
 

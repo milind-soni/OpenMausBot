@@ -7,7 +7,8 @@ import type { Point } from "./input.ts";
 import type { NodeHandle } from "./refs.ts";
 
 type Probe =
-  | { problem: "gone" | "hidden" | "moving" | "disabled" }
+  | { problem: "gone" | "hidden" | "disabled" }
+  | { problem: "moving"; remainingMs?: number }
   | { problem: "covered"; covering: string }
   | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
 
@@ -132,18 +133,30 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
     }
     return node.parentNode || node.host;
   };
+  const disabled = () => this.disabled === true || this.matches(":disabled") ||
+    this.closest("[aria-disabled]")?.getAttribute("aria-disabled")?.toLowerCase() === "true";
+  const initialBoxes = boxes;
+  const sameBoxes = (before, threshold) => before.length === boxes.length && boxes.every((box, i) =>
+    ["left", "top", "right", "bottom"].every(k => Math.abs(box[k] - before[i][k]) < threshold));
   const pendingMotion = () => {
     for (let node = this; node; node = parent(node)) {
       if (node.nodeType !== Node.ELEMENT_NODE) continue;
       for (const animation of node.getAnimations()) {
         const effect = animation.effect;
-        if (animation.playState !== "running" || !Number.isFinite(effect?.getComputedTiming().endTime)) continue;
-        if (effect.getKeyframes().some(frame =>
-          ["transform", "translate", "rotate", "scale", "left", "top", "right", "bottom", "width", "height"]
-            .some(name => Object.hasOwn(frame, name)))) return true;
+        const timing = effect?.getComputedTiming();
+        if (animation.playState !== "running" || !Number.isFinite(timing?.endTime)) continue;
+        const keys = effect.getKeyframes();
+        const affects = properties => keys.some(frame => properties.some(name => Object.hasOwn(frame, name)));
+        if (affects(["transform", "translate", "rotate", "scale", "left", "top", "right", "bottom"])) return animation;
+        if (!affects(["width", "height",
+          "marginTop", "marginRight", "marginBottom", "marginLeft", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+          "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+          "rowGap", "columnGap", "gridTemplateRows", "gridTemplateColumns", "textIndent"])) continue;
+        const starting = animation.pending || animation.currentTime < timing.delay + 50;
+        const stepped = keys.length > 2 || [timing, ...keys].some(key => key.easing.startsWith("steps"));
+        if (starting || stepped || !sameBoxes(initialBoxes, .01)) return animation;
       }
     }
-    return false;
   };
   const missedFrame = inFrame && preferred && wantEnabled && !document.documentElement.matches(":is(*):hover");
   if (waitForStable && !missedFrame) {
@@ -162,14 +175,17 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
       if (!this.isConnected) return { problem: "gone" };
       boxes = rects();
       if (!boxes.length) return { problem: "hidden" };
-      if (before.length === boxes.length && boxes.every((box, i) =>
-        ["left", "top", "right", "bottom"].every(k => Math.abs(box[k] - before[i][k]) < .5)) &&
-          !(preferred && wantEnabled && pendingMotion())) break;
-      if (!preferred || attempt >= 8) return { problem: "moving" };
+      const still = sameBoxes(before, .5);
+      const motion = preferred && wantEnabled && (still || attempt >= 8) && pendingMotion();
+      if (still && !motion) break;
+      if (!preferred || attempt >= (motion ? 8 : 9)) {
+        if (motion && disabled()) return { problem: "disabled" };
+        const remainingMs = motion && motion.playbackRate > 0 && Number.isFinite(motion.currentTime)
+          ? (motion.effect.getComputedTiming().endTime - motion.currentTime) / motion.playbackRate : undefined;
+        return { problem: "moving", remainingMs };
+      }
     }
   }
-  const disabled = () => this.disabled === true || this.matches(":disabled") ||
-    this.closest("[aria-disabled]")?.getAttribute("aria-disabled")?.toLowerCase() === "true";
   if (wantEnabled && disabled()) return { problem: "disabled" };
   const positionMatters = this.matches('input[type=range],input[type=image],[role=slider],canvas,video,audio,iframe,img[usemap]');
   const candidates = boxes.map(r => {
@@ -352,7 +368,8 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     switch (probe.problem) {
       case "gone": throw new DriverError("not-found", "The element is gone.");
       case "hidden": throw new DriverError("not-visible", "The element is not visible.");
-      case "moving": throw new DriverError("not-visible", "The element is still moving.");
+      case "moving": throw new DriverError("not-visible", "The element is still moving.",
+        probe.remainingMs ? { motionMs: probe.remainingMs } : undefined);
       case "disabled": throw new DriverError("not-editable", "The element is disabled.");
       case "covered": throw covered(probe.covering);
     }

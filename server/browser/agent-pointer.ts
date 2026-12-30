@@ -424,9 +424,13 @@ async function whenReady<T>(check: () => Promise<T>, deadline: number, retry: (e
     try {
       return await check();
     } catch (error) {
+      if (!(error instanceof DriverError) || !retry(error)) throw error;
       const left = deadline - Date.now();
-      if (left <= 0 || !(error instanceof DriverError) || !retry(error)) throw error;
-      await new Promise(resolve => setTimeout(resolve, Math.min(50, left)));
+      const motion = error.detail?.motionMs;
+      const motionBudget = left + 1_000;
+      const wait = typeof motion === "number" && motion > 0 && motion <= motionBudget ? motion : left;
+      if (wait <= 0) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(50, wait)));
       beforeInput();
     }
   }
