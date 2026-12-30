@@ -38,6 +38,7 @@ it("fills every probe field from the state the quiet check read", () => {
     botWaitsTicking: "Boolean(botWaits.isTicking)",
     checkBacksTicking: "Boolean(checkBacks.isTicking)",
     teamBoardTicking: "Boolean(teamBoard.isTicking)",
+    suggestionsWorking: "proactive.suggestions?.working() === true",
     localVmImageBusy: "localVmImageBusy",
     localVmProvisionBusy: "localVmProvisionBusy",
     localVmModeChangeBusy: "Boolean(localVmModeChangeBusy)",

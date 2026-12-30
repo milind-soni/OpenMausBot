@@ -1,3 +1,4 @@
+import type { TaskCheck } from "../harness/task-outcome.ts";
 import type { TurnKind } from "../agents-turn.ts";
 import type { RoutineRunTrigger } from "../routines.ts";
 import type { ReportAnchor } from "./direct-request-result.ts";
@@ -13,7 +14,7 @@ import { resolveYourComputerAsk } from "../your-computer-consent.ts";
 export type DirectRequestOwner = QuotaRequest & {
   generation: string; reportAnchor?: ReportAnchor; generations: Set<string>; autoEffort?: ModelSelection;
   automation?: RoutineRunTrigger; automationRunId?: string;
-  personLine?: true; kind?: TurnKind;
+  personLine?: true; kind?: TurnKind; jsonOnly?: boolean; taskCheck?: TaskCheck;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 };
 
@@ -39,6 +40,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
     const receipt = await directDelivery({
       botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
       ...spoken, ...(attemptedRecoveryModels ? { userMessage: message, attemptedRecoveryModels, recoveryLimits } : {}), dataContext: message.dataContext, onDispatch,
+      ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
     });
     if (receipt.queued) onDispatch(true);
     return { dispatched };

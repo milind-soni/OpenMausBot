@@ -166,6 +166,52 @@ describe("the meeting's selected model", () => {
   });
 });
 
+describe("a suggestion", () => {
+  it("runs on the bot's own named model, never a small or helper one", async () => {
+    const { state, jobs, claude, openrouter } = setup({ helper: { instanceId: "openrouter" } });
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    await jobs.text("suggestion", "claude", {})!.generateText("Anything to suggest?");
+    expect(claude.calls[0]?.options).toMatchObject({ model: "claude-opus-5-6", requireModel: true });
+    expect(claude.calls[0]?.options?.fallback).toBeUndefined();
+    expect(openrouter.calls).toEqual([]);
+    expect(state.booked.map(({ row }) => row.trigger)).toEqual([{ kind: "bot", botId: "claude" }]);
+  });
+
+  it("runs on the engine's default when the bot names no model, through its background call", async () => {
+    const { state, jobs, codex } = setup();
+    state.instances.set("codex", { ...codex.instance, models: { default: "gpt-fake-default", options: [] } });
+    await jobs.text("suggestion", "codex", {})!.generateText("Anything to suggest?");
+    expect(codex.calls[0]?.options).toMatchObject({ model: "gpt-fake-default", requireModel: true });
+  });
+
+  it("is not written for a bot whose engine writes no background text, even with a helper set", () => {
+    const { state, jobs } = setup();
+    state.bots.get("pi")!.modelSelection = { instanceId: "pi", model: "pi-model" };
+    expect(jobs.text("suggestion", "pi", {})).toBeNull();
+  });
+
+  it("makes no call for a bot at its usage cap", async () => {
+    const { state, jobs, claude } = setup();
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    state.cappedBots.add("claude");
+    await expect(jobs.text("suggestion", "claude", {})!.generateText("p")).rejects.toThrow(/usage cap/);
+    expect(claude.calls).toEqual([]);
+  });
+
+  it("waits its turn behind other background calls, with no jumping ahead", async () => {
+    const { state, jobs, claude } = setup({ slots: createJobSlots(1) });
+    state.bots.get("claude")!.modelSelection = { instanceId: "claude", model: "claude-opus-5-6" };
+    const waiting = vi.fn();
+    await Promise.all([
+      jobs.text("memory", "claude")!.generateText("first"),
+      jobs.text("memory", "claude")!.generateText("second"),
+      jobs.text("suggestion", "claude", {})!.generateText("third", { waiting }),
+    ]);
+    expect(waiting).toHaveBeenCalled();
+    expect(claude.calls.map((call) => call.prompt)).toEqual(["first", "second", "third"]);
+  });
+});
+
 describe("background model settings", () => {
   const file = join(DATA_DIR, "config.json");
   beforeEach(() => {

@@ -11,6 +11,13 @@ export function namePlacesFor(team: () => boolean): void {
   teamLayout = team;
 }
 
+let leftOut: ReadonlySet<string> = new Set();
+/** Places this server does not have: never listed and never found. */
+export function leaveOutPlaces(ids: readonly SettingsPlaceId[]): void {
+  leftOut = new Set(ids);
+}
+const here = (): SettingsPlace[] => PLACES.filter((place) => !leftOut.has(place.id));
+
 const pathOf = (place: SettingsPlace): string => (teamLayout() ? place.teamPath ?? place.path : place.path);
 
 function described(place: SettingsPlace): string {
@@ -39,7 +46,7 @@ export function findPlaces(query: string, limit = 6): string[] {
   const words = query.toLowerCase().split(/[^\p{L}\p{N}&'-]+/u).filter((word) => word.length > 1);
   if (!words.length) return [];
   const phrase = words.join(" ");
-  return PLACES.map((place) => {
+  return here().map((place) => {
     const path = pathOf(place).toLowerCase();
     const whole = place.words.includes(phrase) || path.endsWith(phrase) ? 10 : 0;
     const score = words.reduce((sum, word) => sum + (place.words.includes(word) ? 3 : path.includes(word) || place.words.some((one) => one.includes(word)) ? 1 : 0), whole);
@@ -49,5 +56,5 @@ export function findPlaces(query: string, limit = 6): string[] {
 
 /** Every place, one per line, after how Settings opens: for directions no setting covers. */
 export function placesList(): string {
-  return [teamLayout() ? SETTINGS_HOW_TO_OPEN_TEAM : SETTINGS_HOW_TO_OPEN, ...PLACES.map(described)].join("\n");
+  return [teamLayout() ? SETTINGS_HOW_TO_OPEN_TEAM : SETTINGS_HOW_TO_OPEN, ...here().map(described)].join("\n");
 }

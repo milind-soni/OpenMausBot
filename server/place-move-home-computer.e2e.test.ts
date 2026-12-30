@@ -2,7 +2,7 @@
 // server, a computer at home whose own desktop app runs it, and My Cloud (scripts/testing/cloud-send-fixture.ts), with
 // main's own wiring for the move (scripts/testing/place-move-main.ts). The computer at home is switched off and on, and
 // this app is killed, at each point of a move that could leave two live bots or none. Disposable homes; no network.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { ownPlaceKey } from "../electron/own-places.mjs";
@@ -110,13 +110,17 @@ it("this computer to the computer at home, on to My Cloud, and back here: live i
   expect(readFileSync(join(home.dataDir, "workspaces", bot.id, "notes.md"), "utf8")).toBe("Rover's notes.");
   expect(await botOn(fx.local, bot.id)).toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: `place-${homeKey}`, name: "Mac mini" } } });
   await turn(home.own!, bot, "Written on the Mac mini.");
+  writeFileSync(join(home.dataDir, "workspaces", bot.id, "notes.md"), "Gone on with on the Mac mini.");
 
   await oneLive(bot.id, () => moveTo(bot, "cloud"));
   expect(await where(bot.id)).toBe("cloud");
   expect(await said(fx.onCloud, bot.threadId)).toContain("Written on the Mac mini.");
   await turn(fx.onCloud, bot, "Written on My Cloud.");
+  const folder = (side: string) => join(side, "workspaces", bot.id), notes = (side: string) => readdirSync(folder(side)).filter((name) => name.startsWith("notes")).map((name) => [name, readFileSync(join(folder(side), name), "utf8")]);
+  writeFileSync(join(folder(join(fx.root, "cloud", ".openmausbot")), "notes.md"), "Gone on with on My Cloud.");
 
   await oneLive(bot.id, () => moveTo(bot, "computer"));
+  expect(notes(fx.desktopDataDir), "nobody touched the one here since Rover left, two places ago").toEqual([["notes.md", "Gone on with on My Cloud."]]);
   expect(await where(bot.id)).toBe("laptop");
   const here = await said(fx.local, bot.threadId);
   expect(here).toContain("Written on the Mac mini.");
@@ -129,6 +133,7 @@ it("this computer to the computer at home, on to My Cloud, and back here: live i
   await oneLive(bot.id, () => moveTo(bot, "computer"));
   expect(await where(bot.id)).toBe("laptop");
   expect(await said(fx.local, bot.threadId)).toContain("A second visit.");
+  expect([notes(home.dataDir), notes(fx.desktopDataDir)]).toEqual([[["notes.md", "Gone on with on My Cloud."]], [["notes.md", "Gone on with on My Cloud."]]]);
 }, hostTimeout(600_000));
 
 it("this app is killed at each step, there and back: the move goes on and ends with one live bot", async () => {
