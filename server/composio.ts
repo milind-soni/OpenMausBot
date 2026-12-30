@@ -703,17 +703,11 @@ async function collectConnectorTools(cfg: AppConfig): Promise<Record<string, Con
 
 async function responseErrorFromBytes(status: number, bytes: Uint8Array): Promise<string> {
   try {
-    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    const message = body && typeof body === "object" && !Array.isArray(body)
-      ? (body as { error?: unknown }).error
-      : undefined;
-    if (message && typeof message === "object" && !Array.isArray(message)) {
-      const text = (message as { message?: unknown }).message;
-      if (typeof text === "string" && text) return text;
-    }
+    const body = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string | { message?: unknown } } | null;
+    const error = body?.error;
+    const message = typeof error === "string" ? error : error?.message;
     if (typeof message === "string" && message) return message;
-  } catch {
-  }
+  } catch {}
   return `Composio tools/list: HTTP ${status}`;
 }
 
