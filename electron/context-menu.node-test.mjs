@@ -287,18 +287,22 @@ test("Mac media clicks accept only exact message media grants", () => {
     }
     assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), true);
     assert.equal(downloads.openMessage(webContents, CLOUD, image, () => true), false);
-    assert.deepEqual(fetched, [VIDEO]);
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].split("&ombOpen=")[0], VIDEO);
   } finally { done(); }
 });
 
 test("only the initiating window can claim a media click and redirects are cancelled", () => {
   const { dir, done } = scratch();
   try {
-    const { downloads, webContents } = mediaDownloads(dir);
+    const { downloads, webContents, fetched } = mediaDownloads(dir);
     downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
     assert.equal(downloads.claim(downloadItem(), {}), false);
-    const item = downloadItem();
-    item.getURLChain = () => [VIDEO, CLOUD + "/other"];
+    const foreign = downloadItem({ url: fetched[0] });
+    assert.equal(downloads.claim(foreign, {}), true);
+    assert.equal(foreign.cancelled, true);
+    const item = downloadItem({ url: fetched[0] });
+    item.getURLChain = () => [fetched[0], CLOUD + "/other"];
     assert.equal(downloads.claim(item, webContents), true);
     assert.equal(item.cancelled, true);
     assert.equal(item.savePath, null);
@@ -308,7 +312,7 @@ test("only the initiating window can claim a media click and redirects are cance
 test("media clicks cannot overwrite pending saves or open after expiry", () => {
   const { dir, done } = scratch();
   try {
-    const { downloads, webContents, clock } = mediaDownloads(dir);
+    const { downloads, webContents, fetched, clock } = mediaDownloads(dir);
     const route = VIDEO.slice(CLOUD.length);
     downloads.start(webContents, VIDEO, "save");
     assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), false);
@@ -318,6 +322,28 @@ test("media clicks cannot overwrite pending saves or open after expiry", () => {
     assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), true);
     assert.equal(downloads.start(webContents, VIDEO, "save"), false);
     clock.now += 61000;
+    const late = downloadItem({ url: fetched.at(-1) });
+    assert.equal(downloads.claim(late, webContents), true);
+    assert.equal(late.cancelled, true);
+    assert.equal(late.savePath, null);
+  } finally { done(); }
+});
+
+test("a swept message download cannot consume a new click for the same file", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents, fetched, clock } = mediaDownloads(dir);
+    const click = () => downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+    assert.equal(click(), true);
+    clock.now += 61000;
+    assert.equal(click(), true);
+    const late = downloadItem({ url: fetched[0] });
+    assert.equal(downloads.claim(late, webContents), true);
+    assert.equal(late.cancelled, true);
+    assert.equal(late.savePath, null);
+    const current = downloadItem({ url: fetched[1] });
+    assert.equal(downloads.claim(current, webContents), true);
+    assert.ok(current.savePath);
     assert.equal(downloads.claim(downloadItem(), webContents), false);
   } finally { done(); }
 });
@@ -327,13 +353,13 @@ test("message clicks check the private copy and recheck consent after inspection
   try {
     for (const result of ["text/html", "revoked", "video/mp4"]) {
       let allowed = true;
-      const { downloads, webContents, opened } = mediaDownloads(dir, undefined, async (file) => {
+      const { downloads, webContents, fetched, opened } = mediaDownloads(dir, undefined, async (file) => {
         assert.equal(file, item.savePath);
         if (result === "revoked") allowed = false;
         return result === "text/html" ? result : "video/mp4";
       });
-      const item = downloadItem();
       assert.equal(downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => allowed), true);
+      const item = downloadItem({ url: fetched[0] });
       downloads.claim(item, webContents);
       await item.listeners("done")[0]({}, "completed");
       assert.deepEqual(opened, result === "video/mp4" ? [item.savePath] : []);
@@ -365,10 +391,10 @@ test("message downloads report interruptions but stay quiet on cancellation or l
   const { dir, done } = scratch();
   try {
     for (const [state, allowed, warnings] of [["interrupted", true, 1], ["cancelled", true, 0], ["interrupted", false, 0]]) {
-      const { downloads, webContents, told, opened } = mediaDownloads(dir);
+      const { downloads, webContents, fetched, told, opened } = mediaDownloads(dir);
       let active = true;
-      const item = downloadItem();
       downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => active);
+      const item = downloadItem({ url: fetched[0] });
       downloads.claim(item, webContents);
       active = allowed;
       await item.listeners("done")[0]({}, state);
@@ -390,9 +416,9 @@ test("message copies accept inspector aliases only for the matching container", 
       ["audio/opus", "text/html", false],
       ["video/mp4", undefined, false],
     ]) {
-      const { downloads, webContents, opened, told } = mediaDownloads(dir, undefined, async () => inspected);
-      const item = downloadItem({ mime });
+      const { downloads, webContents, fetched, opened, told } = mediaDownloads(dir, undefined, async () => inspected);
       downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+      const item = downloadItem({ url: fetched[0], mime });
       downloads.claim(item, webContents);
       await item.listeners("done")[0]({}, "completed");
       assert.deepEqual(opened, ok ? [item.savePath] : []);

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -145,9 +146,10 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
         if (at - request.at > PENDING_MS) forget(key);
       }
       if (pending.has(url) && (mode === "message" || pending.get(url).mode === "message")) return false;
-      pending.set(url, { mode, at, allowed, sender: mode === "message" ? webContents : null });
+      const target = mode === "message" ? url + "&ombOpen=" + randomUUID() : url;
+      pending.set(url, { mode, at, allowed, target, sender: mode === "message" ? webContents : null });
       try {
-        webContents.downloadURL(url);
+        webContents.downloadURL(target);
         return true;
       } catch (error) {
         forget(url);
@@ -157,12 +159,18 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
     },
     claim(item, sender) {
       const url = item.getURLChain?.()[0] ?? item.getURL();
-      const intent = pending.get(url);
-      if (!intent || (intent.sender && intent.sender !== sender)) return false;
-      forget(url);
-      if (now() - intent.at > PENDING_MS) return false;
+      const key = url.replace(/(\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file\?media=[\w-]{43})&ombOpen=[0-9a-f-]{36}$/, "$1");
+      const intent = pending.get(key);
+      if (key !== url && (intent?.target !== url || intent.sender !== sender)) {
+        item.cancel();
+        return true;
+      }
+      if (intent?.target !== url) return false;
+      forget(key);
+      const expired = now() - intent.at > PENDING_MS;
+      if (expired && intent.mode !== "message") return false;
       try {
-        if (intent.mode === "message" && (!intent.allowed?.() || item.getURLChain()?.length !== 1 || item.getURL() !== url)) item.cancel();
+        if (intent.mode === "message" && (expired || !intent.allowed?.() || item.getURLChain()?.length !== 1 || item.getURL() !== url)) item.cancel();
         else if (intent.mode === "open" || intent.mode === "message") openCopy(item, intent.allowed);
         else item.setSaveDialogOptions({ defaultPath: path.join(downloadsDir(), savedName(item)) });
       } catch (error) {
