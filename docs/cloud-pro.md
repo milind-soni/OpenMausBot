@@ -1724,9 +1724,11 @@ credit, the Admin also sets:
 - **A plan's monthly credit.** It runs through the same relay and engine. `402`
   `plan_credit_used_up` reads as used up, `402` `plan_credit_unavailable` as no
   longer on this Cloud and `400` `plan_credit_too_low` as too little left. The
-  same token pays again next period, so the first two are never kept: the
-  engine stops offering itself for 15 minutes, then the next turn tries the
-  credit again. Meanwhile My Cloud keeps its chats on screen instead of its
+  person reads the relay's own sentence, its renewal date included. The same
+  token pays again next period, so the first two are never kept: the engine
+  stops offering itself for one minute, then the next turn tries the credit
+  again, so a routine runs at its first slot after the credit returns.
+  Meanwhile My Cloud keeps its chats on screen instead of its
   engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
   key held while the credit lasts is released the first time it runs out and is
   not held again when the credit comes back.

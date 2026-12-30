@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
-import type { InstanceConfigMap, ModelCatalog, ProviderInstance, RuntimeEvent, TextGenerationOptions } from "./contracts.ts";
+import { newEventId, newId, type InstanceConfigMap, type ModelCatalog, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener, type TextGenerationOptions } from "./contracts.ts";
+import { httpErrorDetail } from "./drivers/openai-chat-refusals.ts";
 import type { ProviderRegistry } from "./harness/registry.ts";
 import type { ServiceCredential } from "./included-services.ts";
 import { TRIAL_CREDIT_NAME } from "../shared/trial-credit.ts";
-import { creditComesBack, TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal, type TrialCreditEnd } from "./trial-credit.ts";
+import { creditComesBack, creditRefusalWords, TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, type TrialCreditEnd } from "./trial-credit.ts";
 
 export const CLOUD_CREDIT_INSTANCE = "trial-credit";
 /** The credit is Claude's, so it shows Claude's mark, not the generic one of the relay it goes through. */
@@ -27,8 +28,9 @@ const CREDIT_CONTEXT_WINDOW = 200_000;
 /** The models it lists are asked for again this often while it cannot answer, at most. */
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const;
 /** The relay lists its models with or without credit left, so only a turn can find a plan's credit back: one may try this
- * long after a refusal, which costs nothing when it is refused again. */
-const PLAN_REFUSAL_MS = 15 * 60_000;
+ * long after a refusal, which costs nothing when it is refused again. Shorter than the shortest routine interval, so a
+ * routine runs again at its first slot after the credit returns. */
+const PLAN_REFUSAL_MS = 60_000;
 /** Listed for a credit refused before it ever listed a model, so it can say why; nothing is ever sent to it. */
 const PLACEHOLDER: readonly CreditModel[] = [{ id: "claude-haiku-4-5", label: "Claude Haiku 4.5" }];
 
@@ -76,6 +78,8 @@ export class CloudCreditProvider {
   private refused: TrialCreditEnd | null = null;
   /** The refusal lapses by itself and is never saved. */
   private comesBack = false;
+  /** Why it was refused, as a person reads it. */
+  private words = "";
   /** The credit was refused once, whether or not it came back since. */
   private ranOut = false;
   private models: CreditModel[] = [];
@@ -103,6 +107,7 @@ export class CloudCreditProvider {
     const saved = this.saved();
     if (saved) {
       this.refused = saved.refused ?? null;
+      if (this.refused) this.words = TRIAL_CREDIT_REFUSED[this.refused];
       this.ranOut = saved.ranOut === true;
       this.models = saved.models.length ? saved.models : [...PLACEHOLDER];
       await this.load();
@@ -124,8 +129,9 @@ export class CloudCreditProvider {
       });
       const text = await response.text().catch(() => "");
       const body = (() => { try { return JSON.parse(text) as unknown; } catch { return null; } })();
-      const refused = response.ok ? null : trialCreditRefusal(response.status, text);
-      if (refused && trialCreditEnds(refused)) { await this.refuse(refused, creditComesBack(text)); return; }
+      const failure = `upstream HTTP ${response.status}: ${httpErrorDetail(text)}`;
+      const refused = response.ok ? null : trialCreditFailure(failure);
+      if (refused && trialCreditEnds(refused)) { await this.refuse(refused, failure); return; }
       const models = response.ok ? parseCreditModels(body) : [];
       if (!models.length) throw new Error(`the relay answered ${response.status} with no model`);
       this.attempt = 0;
@@ -150,10 +156,12 @@ export class CloudCreditProvider {
     this.timer.unref?.();
   }
 
-  private async refuse(reason: TrialCreditEnd, comesBack: boolean): Promise<void> {
+  private async refuse(reason: TrialCreditEnd, failure: string): Promise<void> {
+    const comesBack = creditComesBack(failure);
     if (this.refused === reason && this.comesBack === comesBack) return;
     this.refused = reason;
     this.comesBack = comesBack;
+    this.words = creditRefusalWords(reason, failure);
     this.ranOut = true;
     clearTimeout(this.timer);
     if (comesBack) this.schedule(PLAN_REFUSAL_MS, () => {
@@ -179,48 +187,62 @@ export class CloudCreditProvider {
   private plain(event: RuntimeEvent): RuntimeEvent {
     if (event.type !== "runtime.error") return event;
     const refused = trialCreditFailure(event.message);
-    return refused ? { ...event, message: TRIAL_CREDIT_REFUSED[refused], ...(refused === "paused" ? {} : { setup: true }), trialCredit: refused } : event;
+    return refused ? { ...event, message: creditRefusalWords(refused, event.message), ...(refused === "paused" ? {} : { setup: true }), trialCredit: refused } : event;
   }
 
   private decorate(instance: ProviderInstance, models: ModelCatalog): ProviderInstance {
     instance.adapter.onEvent(event => {
       if (event.type !== "runtime.error") return;
       const refused = trialCreditFailure(event.message);
-      if (refused && trialCreditEnds(refused)) void this.refuse(refused, creditComesBack(event.message));
+      if (refused && trialCreditEnds(refused)) void this.refuse(refused, event.message);
     });
-    const blocked = () => this.refused ? new Error(TRIAL_CREDIT_REFUSED[this.refused]) : null;
+    const listeners = new Set<RuntimeEventListener>();
+    // Ends as the relay's own refusal does, so a chat, a room and a routine read both the same way.
+    const refuseTurn = (threadId: string, refused: TrialCreditEnd) => {
+      const turnId = newId(), message = this.words;
+      setImmediate(() => {
+        for (const body of [
+          { type: "turn.started" },
+          { type: "runtime.error", message, setup: true, terminal: true, trialCredit: refused },
+          { type: "turn.completed", ok: false, stopReason: "error", cost: null },
+        ] as const) {
+          const event: RuntimeEvent = { eventId: newEventId(), provider: instance.driverKind, threadId, turnId, createdAt: new Date().toISOString(), ...body };
+          for (const listener of listeners) listener(event);
+        }
+      });
+      return { turnId };
+    };
     return {
       ...instance, models,
       refreshModels: async () => {},
       installRuntime: undefined, startAuthentication: undefined, getAuthentication: undefined, completeAuthentication: undefined,
       cancelAuthentication: undefined, signOut: undefined,
       snapshot: async () => {
-        if (this.refused) return { state: "unavailable", reason: TRIAL_CREDIT_REFUSED[this.refused] };
+        if (this.refused) return { state: "unavailable", reason: this.words };
         const snapshot = await instance.snapshot();
         return { ...snapshot, authenticated: snapshot.state === "available", billing: "metered", account: undefined };
       },
       adapter: {
         ...instance.adapter,
         prestart: undefined, // every start goes through the check below
-        onEvent: listener => instance.adapter.onEvent(event => listener(this.plain(event))),
-        sendTurn: async input => {
-          const refused = blocked();
-          if (refused) throw refused;
-          return instance.adapter.sendTurn(input);
+        onEvent: listener => {
+          const stop = instance.adapter.onEvent(event => listener(this.plain(event)));
+          listeners.add(listener);
+          return () => { listeners.delete(listener); stop(); };
         },
+        sendTurn: async input => this.refused ? refuseTurn(input.threadId, this.refused) : instance.adapter.sendTurn(input),
       },
       // Background calls (a title, a summary) spend the credit too, and stop with it.
       ...(instance.generateText ? {
         generateText: async (prompt: string, options?: TextGenerationOptions) => {
-          const refused = blocked();
-          if (refused) throw refused;
+          if (this.refused) throw new Error(this.words);
           try {
             return await instance.generateText!(prompt, options);
           } catch (error) {
             const message = error instanceof Error ? error.message : "", reason = trialCreditFailure(message);
             if (!reason) throw error;
-            if (trialCreditEnds(reason)) void this.refuse(reason, creditComesBack(message));
-            throw new Error(TRIAL_CREDIT_REFUSED[reason]);
+            if (trialCreditEnds(reason)) void this.refuse(reason, message);
+            throw new Error(creditRefusalWords(reason, message));
           }
         },
       } : {}),

@@ -6,6 +6,7 @@
 // A teammate's failed thread takes the same verdict (host/chief-notices.ts).
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ServerText } from "../shared/server-text.ts";
+import { trialCreditKind } from "../shared/trial-credit.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
 import { engineFailureKind } from "./drivers/engine-errors.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexSignInRefused } from "./drivers/codex-errors.ts";
@@ -272,7 +273,8 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
     return { queued: true, ...(first ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;
-  const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? TRIAL_ACTION : OWNER_ACTION[verdict.cause];
+  // A plan's refusal says its own renewal date and way on.
+  const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? trialCreditKind(failure) ? TRIAL_ACTION : failure : OWNER_ACTION[verdict.cause];
   return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
     first ? { detail: action } : null);
 }
