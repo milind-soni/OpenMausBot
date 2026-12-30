@@ -206,10 +206,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     const stay = (event, target) => { if (target !== url()) event.preventDefault(); };
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
-    recoverPage(contents, {
-      reload: () => { log("chrome rail: its page went away; loading it again"); load(contents); },
-      gaveUp: () => { log("chrome rail: its page keeps going away; loading it at the next refresh"); unloaded = true; },
-    });
+    recoverPage(contents, { reload: () => { log("chrome rail: its page went away; loading it again"); unloaded = false; load(contents); } });
     contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); contents.send("rail:tabs", tabs); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });
