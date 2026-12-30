@@ -613,6 +613,105 @@ describe("an unattended run only its owner can fix", () => {
   });
 });
 
+describe("a room's unattended run", () => {
+  const CREDITS = "Your $20 of Claude credit for this month is used up. It renews on 21 Jan.";
+  const LEAD = "maus-1", MEMBER = "maus-2";
+
+  /** One routine in the shape of each room target; `solo` is a goal in the bot's own chat. */
+  function roomHarness(kind: "message" | "goal" | "solo") {
+    let tasks = 0;
+    const thread = () => ({ threadId: `room-thread-${++tasks}` });
+    const h = harness({ goalState: () => "ready", createGoalTask: thread, createTask: thread, startGoal: async () => {} });
+    const routine = h.manager.create({ name: "Standup", prompt: "Share the plan", botId: LEAD, target: kind === "message" ? "room-message" : "room-goal",
+      ...(kind === "solo" ? {} : { groupId: "room-1" }), schedule: { type: "daily", time: "09:00", weekdays: [3] } });
+    const send = (threadId: string, speaker: string, body: EventBody) =>
+      h.manager.handleRuntimeEvent({ eventId: `event-${Math.random()}`, provider: "fake", threadId, createdAt: new Date(0).toISOString(), ...body } as RuntimeEvent, kind === "solo" ? undefined : speaker);
+    return {
+      h, routine,
+      answer: (run: RoutineRun, speaker = LEAD) => send(run.threadId!, speaker, { type: "turn.completed", ok: true }),
+      refuse: (run: RoutineRun, message: string, speaker = LEAD, flags: Partial<Extract<RuntimeEvent, { type: "runtime.error" }>> = {}) => {
+        send(run.threadId!, speaker, { type: "runtime.error", message, ...flags });
+        send(run.threadId!, speaker, { type: "turn.completed", ok: false, stopReason: "error" });
+      },
+      end: (run: RoutineRun, ok: boolean) => {
+        if (kind === "message") h.manager.finishRoomMessageRun(run.id);
+        else h.manager.finishGoalRun(run.id, ok ? "completed" : "failed", ok ? "Done." : "Maus could not complete the coordination step.");
+        return h.run(run.id);
+      },
+      spaced: () => runSpacing(h.manager.listRoutines()[0]!, h.manager.listRuns()),
+    };
+  }
+
+  it.each(["message", "goal", "solo"] as const)("a %s that only the owner can let through is told once and never spaced out, until a run gets through", async (kind) => {
+    const { h, routine, answer, refuse, end, spaced } = roomHarness(kind);
+    const refused = async (message: string, flags?: Parameters<typeof refuse>[3]) => {
+      const run = await h.start(routine.id);
+      refuse(run, message, LEAD, flags);
+      await h.advance(MINUTE);
+      return end(run, false);
+    };
+    for (let slot = 0; slot < 5; slot++) {
+      expect(await refused(SIGNED_OUT, { setup: true })).toMatchObject({ status: "failed", ownerCause: "signed_out", error: `${SIGN_IN_ACTION} The AI said: “${SIGNED_OUT}”` });
+    }
+    expect(spaced()).toBeNull();
+    expect(await refused(CREDITS, { setup: true, trialCredit: "used_up" })).toMatchObject({ ownerCause: "credits", error: CREDITS });
+    expect(h.failed.flatMap(({ alert }) => alert ? [alert] : [])).toEqual([{ detail: SIGN_IN_ACTION }, { detail: CREDITS }]);
+    expect(h.runs().every((run) => run.retried === undefined)).toBe(true);
+
+    const through = await h.start(routine.id);
+    answer(through);
+    expect(end(through, true)).toMatchObject({ status: "completed" });
+    await h.advance(MINUTE);
+    await refused(SIGNED_OUT);
+    expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
+  });
+
+  it.each(["message", "goal", "solo"] as const)("a %s that fails for any other reason is spaced out as before", async (kind) => {
+    const { h, routine, refuse, end, spaced } = roomHarness(kind);
+    for (let slot = 0; slot < 3; slot++) {
+      const run = await h.start(routine.id);
+      refuse(run, CRASH);
+      await h.advance(MINUTE);
+      expect(end(run, false).ownerCause).toBeUndefined();
+    }
+    expect(spaced()).toMatchObject({ streak: 3 });
+    expect(h.failed.at(-1)!.alert?.detail).toContain("3 runs in a row failed");
+  });
+
+  it("names the bot that was refused, not the room's lead, whose own notices stay as they are", async () => {
+    const { h, routine, answer, refuse, end } = roomHarness("message");
+    const run = await h.start(routine.id);
+    answer(run);
+    refuse(run, SIGNED_OUT, MEMBER);
+    expect(end(run, false)).toMatchObject({ status: "failed", ownerCause: "signed_out", error: SIGNED_OUT });
+    expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION, botId: MEMBER });
+    const lead = await h.start(h.routine(LEAD).id);
+    h.fail(lead.threadId!, SIGNED_OUT);
+    expect(h.failed.at(-1)!.alert).toEqual({ detail: SIGN_IN_ACTION });
+  });
+
+  it.each([[SIGNED_OUT, CRASH], [CRASH, SIGNED_OUT]])("is spaced out when one bot failed on what the owner cannot fix (%s, then %s)", async (first, second) => {
+    const { h, routine, refuse, end } = roomHarness("message");
+    const run = await h.start(routine.id);
+    refuse(run, first, LEAD);
+    refuse(run, second, MEMBER);
+    const failed = end(run, false);
+    expect(failed.error).toBe(CRASH);
+    expect(failed.ownerCause).toBeUndefined();
+  });
+
+  it("spaces out a goal whose teammate was refused after the lead's turn was paid for", async () => {
+    const { h, routine, answer, refuse, end } = roomHarness("goal");
+    const run = await h.start(routine.id);
+    answer(run);
+    refuse(run, SIGNED_OUT, MEMBER);
+    expect(h.manager.roomFailures.awaitsOwner(run.id)).toBe(false);
+    const failed = end(run, false);
+    expect(failed).toMatchObject({ status: "failed", error: "Maus could not complete the coordination step." });
+    expect(failed.ownerCause).toBeUndefined();
+  });
+});
+
 describe("a run that OpenMausBot's shutdown cuts off", () => {
   it("stays running through the shutdown, and the next start picks it up once in its own thread", async () => {
     const h = harness();

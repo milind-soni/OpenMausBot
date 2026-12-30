@@ -43,6 +43,8 @@ export interface RoutineFailureFacts {
   /** Every call that failed was refused by the turn's own gate (a safety-floor block, or the person's no on a card),
    * and the reply was sent beside it: such a run completes, partly done, with the failed step kept in its error line. */
   refusedAfterReply?: boolean;
+  /** The bot whose turn failed, when a run has several. */
+  botId?: string;
 }
 
 /** On a failed run that only the owner's AI account could have let through: it spent nothing, so it does not count
@@ -61,7 +63,7 @@ export interface RefusedRunLine { text: string; partial?: false; lendingRefused?
 
 /** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
  * told goes to the owner alone: telling the Chief would start a paid turn every day. */
-export interface RoutineAlert { detail: string; reminder?: true }
+export interface RoutineAlert { detail: string; reminder?: true; /** The bot it is about, when not the run's own. */ botId?: string }
 
 /** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again. */
 export interface RoutineOwnerNotice { botId: string; cause: RoutineOwnerCause; at: number; failures: number; remindAt: number }
@@ -242,7 +244,9 @@ function ownerAlert(notices: RoutineOwnerNotice[], botId: string, cause: Routine
 
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
-  const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
+  const judged = classifyRoutineFailure(failure, facts), botId = facts.botId ?? run.botId;
+  // A room's run never starts again by itself: its message is already posted there.
+  const verdict: RoutineFailureClass = run.target === "bot" || judged.kind === "owner" ? judged : { kind: "final" };
   const again = run.retried
     ? failure === STREAM_IDLE_TIMEOUT
       ? codedLine("error", "routines.server.failedAfterStreamIdleRetry")
@@ -284,13 +288,14 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   // A recurring routine's next scheduled run, due within one interval after the reset, does the same work: no start at the reset.
   const nextCovers = reset !== undefined && facts.nextScheduled !== undefined && facts.nextScheduled.at <= reset + facts.nextScheduled.interval;
   if (reset && !nextCovers && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
-    return { queued: true, ...(firstNotice(notices, run.botId, verdict.cause, now) ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
+    return { queued: true, ...(firstNotice(notices, botId, verdict.cause, now) ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;
   // A plan's refusal says its own renewal date and way on.
   const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? trialCreditKind(failure) ? TRIAL_ACTION : failure : OWNER_ACTION[verdict.cause];
-  return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
-    run.deliver === "brief" ? null : ownerAlert(notices, run.botId, verdict.cause, action, now));
+  const alert = run.deliver === "brief" ? null : ownerAlert(notices, botId, verdict.cause, action, now);
+  return failed(verdict.cause === "signed_out" && botId === run.botId ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
+    alert && botId !== run.botId ? { ...alert, botId } : alert);
 }
 
 export function loadOwnerNotices(value: unknown): RoutineOwnerNotice[] {

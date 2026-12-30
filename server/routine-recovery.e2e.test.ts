@@ -271,6 +271,32 @@ it("never retries a signed-out engine, and tells the owner exactly once what to 
   expect((await s.prompts(first.threadId ?? (await s.run(first.id)).threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
 }, hostTimeout(90_000));
 
+it.each(["room-message", "room-goal", "bot's own goal"] as const)("fails a %s of a signed-out bot on one start, tells the owner once, and runs again once it is signed in", async (kind) => {
+  const s = await server();
+  const requests = join(s.dataDir, "claude-requests.ndjson");
+  const sent = () => { try { return readFileSync(requests, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+  const { group } = await s.api("POST", "/api/groups", { name: "Standup", memberIds: [s.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: s.bot.id } } });
+  const { routine } = await s.api("POST", "/api/routines", { name: "Inbox brief", prompt: "Summarise my inbox.", botId: s.bot.id, enabled: false,
+    target: kind === "room-message" ? kind : "room-goal", ...(kind === "bot's own goal" ? {} : { groupId: group.id }),
+    schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
+  const ended = async () => {
+    const { id } = await s.runNow(routine.id);
+    await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toMatch(/^(failed|completed)$/);
+    return s.run(id);
+  };
+  s.engine("not-logged-in", { FAKE_CLAUDE_PROMPTS: requests });
+  for (const starts of [1, 2, 3, 4]) {
+    const run = await ended();
+    expect(run).toMatchObject({ status: "failed", ownerCause: "signed_out", error: `${SIGN_IN} The AI said: “Not logged in · Please run /login”` });
+    expect(sent()).toBe(starts);
+  }
+  expect(s.notified()).toEqual([
+    expect.objectContaining({ kind: "routine-failed", title: "Inbox bot's routine failed", body: `Inbox brief: ${SIGN_IN}` }),
+  ]);
+  s.engine("happy", { FAKE_CLAUDE_REPLIES: JSON.stringify(['Done.\n<openmaus-goal>{"status":"completed","detail":"Done."}</openmaus-goal>']) });
+  expect(await ended()).toMatchObject({ status: "completed" });
+}, hostTimeout(120_000));
+
 it("reports a signed-out bot to its Chief once: a later reminder reaches only the owner", async () => {
   const s = await server();
   await s.api("PATCH", `/api/bots/${s.starter.id}`, { chiefOfStaff: true });
