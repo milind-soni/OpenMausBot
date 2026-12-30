@@ -18,7 +18,7 @@ type Move = { phase: string; stopped?: boolean; bots: Bot[] };
 let fx: CloudSendFixture, garage: Awaited<ReturnType<CloudSendFixture["addServer"]>>, own: ReturnType<typeof createOwnPlaces>, key: string;
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-twice-${randomBytes(8).toString("hex")}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "MacBook Air" } });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   garage = await fx.addServer("Garage", { env: PLAIN_GIT });
   let seen: unknown = null;
   own = createOwnPlaces({
@@ -249,6 +249,8 @@ it("a bot a person copied to My Cloud, before the move or after it stopped, stay
 it("Move everything after a move that stopped half-way: the bot is live on My Cloud, not a line of the computer it left", async () => {
   const bot = await halfway("Uma");
   await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  expect(() => fx.call("cloud-send:move-everything", "local"), "an account that may move single bots only").toThrow("This computer has no My Cloud to keep its bots from.");
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   await fx.call("cloud-send:move-everything", "local");
   await expect.poll(async () => { await fx.oneHome.kick(); return existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string }).phase : ""; }, { timeout: 200_000, interval: 500 }).toBe("done");
   expect(live(await botOn(fx.onCloud, bot.id))).toBe(true);

@@ -2926,6 +2926,13 @@ all arrived, and freezes this computer's copy so nothing runs in two places
 Import & export. [docs/verification/cloud-send.md](verification/cloud-send.md) has the
 tests.
 
+Single bots have a permission of their own, the session's `cloud.botMoves`: with
+it, or with `moves`, **Move to**, the chooser and a bot asked in its chat may take
+a bot from this computer to My Cloud (`electron/one-home-main.mjs`
+`cloudTakesBots`). With `botMoves` alone the move of everything never asks, starts
+or freezes anything. With neither, My Cloud isn't offered for a bot that lives on
+this computer, and one that already lives on My Cloud can still come back.
+
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
 (`server/move-changes.ts`, `shared/move-changes.ts`): teammates it handed work to

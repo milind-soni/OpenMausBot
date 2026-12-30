@@ -102,6 +102,7 @@ test("why no move starts, each by its own code, through the move's own gates: no
     ["cloud_not_ready", { state: signedIn({ machine: { status: "provisioning", origin: CLOUD, moves: true } }), cloudState: "provisioning" }],
     ["cloud_ended", { state: signedIn({ machine: { status: "stopped", origin: CLOUD, moves: true, hold: { until: 2_000_000_000_000 } } }), cloudState: "stopped" }],
     ["moves_off", { state: signedIn({ machine: { status: "ready", origin: CLOUD } }) }],
+    ["moves_off", { state: signedIn({ machine: { status: "ready", origin: CLOUD, botMoves: true } }) }],
     ["keep_here", { state: signedIn(), keep: { v: 1, on: true, at: 1 }, keepHere: true }],
     ["frozen_without_move", { state: signedIn(), frozen: true }],
     ["local_unavailable", { state: signedIn(), frozen: "down" }],
