@@ -385,7 +385,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const source = line.kind === "reply" ? replyOf(run, line.messageId) : undefined;
     const postedElsewhere = marks.get(run.id) === "posted";
     if (written) {
-      const noteOnly = line.kind === "reply" && source !== undefined && read(run, source).quiet;
+      const noteOnly = line.kind === "reply" && read(run, source).quiet;
       const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question: written.automation?.question !== undefined, recovered: written.automation?.recovered === true, noteOnly });
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id, ...(notice ? { notice } : {}) });
       return true;

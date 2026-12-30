@@ -506,13 +506,13 @@ describe("automation reports", () => {
     expect(f.runs.get(ok.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: last.id });
   });
 
-  const interruptedReport = async (note: string | null) => {
+  const interruptedReport = async (note: string | null, said: string | null = note === null ? "Acme replied about the order." : "NOTHING NEW") => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     const main = bot.threadId;
     let now = Date.parse("2026-12-01T08:00:00Z");
     const manager = new RoutineManager({
-      file: join(DATA_DIR, `routines-interrupted-${note === null ? "alert" : "note"}.json`),
+      file: join(DATA_DIR, `routines-interrupted-${note === null ? "alert" : said === null ? "silent" : "note"}.json`),
       now: () => now,
       emit: () => {},
       botState: () => "ready",
@@ -536,7 +536,7 @@ describe("automation reports", () => {
     expect(run).toBeDefined();
     manager.handleRuntimeEvent({ eventId: "done", provider: "fake", threadId: run.threadId!, createdAt: new Date(now).toISOString(), type: "turn.completed", ok: true });
     const turnId = `turn-${run.id}`;
-    store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: note === null ? "Acme replied about the order." : "NOTHING NEW", turnId, turnTerminal: true });
+    if (said !== null) store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: said, turnId, turnTerminal: true });
     const finished = manager.listRuns().find((candidate) => candidate.id === run.id)!;
     const notes = new Map<string, string>();
     if (note !== null) notes.set(run.id, note);
@@ -563,6 +563,12 @@ describe("automation reports", () => {
     expect(report).toMatchObject({ state: "posted", notice: "note" });
     expect(manager.routineById(routine.id)).toMatchObject({ enabled: true });
     expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeUndefined();
+  });
+
+  it("keeps an automation enabled when the run said nothing and only the app's note was appended before an interrupted write", async () => {
+    const { manager, routine, report } = await interruptedReport("This note is the app's own, not the bot's reply.", null);
+    expect(report).toMatchObject({ state: "posted", notice: "note" });
+    expect(manager.routineById(routine.id)).toMatchObject({ enabled: true });
   });
 
   it("pauses an automation when a real alert was appended before an interrupted write, even after restart", async () => {
