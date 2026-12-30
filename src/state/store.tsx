@@ -25,7 +25,7 @@ import { botOpensTo, prepareThreadSwitch, threadReveal, closeTrayUnlessShown, cl
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt";
+import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt"; import { confirmSend } from "@/lib/drafts";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { readSavedState, type SavedOwner } from "./saved-state";
 import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
@@ -2287,7 +2287,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 body: JSON.stringify({ text: action.text, replyToId: action.replyToId, threadId, sendId, ...(action.dataContext ? { dataContext: action.dataContext } : {}), ...(action.pointed?.length ? { pointed: action.pointed } : {}), ...(action.openPage ? { openPage: action.openPage } : {}), ...(action.mode === "goal" ? { mode: "goal" } : {}), ...(action.followUp ? { followUp: action.followUp } : {}), ...(action.mentions?.length ? { mentions: action.mentions } : {}), ...(action.apps?.length ? { apps: action.apps } : {}) }),
               }), arrived))
             .then((sent) => {
-              if (!("body" in sent)) return;
+              confirmSend(sendId); if (!("body" in sent)) return;
               applyDirectSendReceipt({
                 body: sent.body, sendId, text: action.text, followUp: action.followUp, held: t("composer.queued.steerHeld"), arrived,
                 dispatch: rawDispatch as never, notice: wrapped as never,
@@ -2517,7 +2517,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }),
             }), arrived))
             .then((sent) => {
-              if (!("body" in sent)) return;
+              confirmSend(sendId); if (!("body" in sent)) return;
               const body = sent.body;
               if (body?.message && typeof body.threadId === "string") {
                 rawDispatch({ type: "messageAdded", threadId: body.threadId, message: body.message });

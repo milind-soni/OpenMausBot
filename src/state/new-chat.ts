@@ -235,7 +235,7 @@ export function createNewChat(effects: Effects) {
       effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: optimisticUserMessage(first.text, first.sendId) } });
     }
     made.then((threadId) => {
-      if (isNewChatThread(sending.threadId)) noteNewChatLanding(sending.sendId, threadId);
+      noteNewChatLanding(sending.sendId, threadId);
       effects.dispatch({ ...sending, threadId });
     }, (error: unknown) => {
       const still = effects.state().newChat;

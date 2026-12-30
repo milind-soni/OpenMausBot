@@ -26,6 +26,7 @@ import {
   appendDraftAttachments,
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
+  holdUnsentSend,
   markDraftEdited,
   saveDrafts,
   prependComposerDraft,
@@ -37,12 +38,11 @@ import {
   useComposerDraft,
   useComposerChannelMode,
   useDraftAttachmentPending, useSendOnRequest, keepReadingPlaceFor,
-  useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
 import { inMentionSections, MentionMenu, teammateChoices, typedSpaceAgain, unmatchedMention, type MentionChoice } from "./MentionMenu"; import { useMentionApps } from "./use-mention-apps"; import { appsField } from "@/lib/app-mentions"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
-import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends } from "./ComposerFailedSends";
+import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends, useUnsentSends } from "./ComposerFailedSends";
 import { MentionTextarea, revealCaret } from "./MentionTextarea"; import { useSuggestedReply } from "./use-suggested-reply"; import { SUGGESTION_HINT_ID, SuggestedReplyGhost } from "./SuggestedReplyGhost";
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
@@ -190,7 +190,7 @@ export function Composer({
   );
   const forkOwnerId = composerForkOwner({ phone, group, botId: bot?.id, threadId: threadId && !isNewChatThread(threadId) ? threadId : undefined, startsThread: Boolean(onSendGroup) });
   const attachmentPending = useDraftAttachmentPending(draftId);
-  const failedSends = useFailedComposerSends(draftId); const picks = mentionPicksFor(draftId);
+  const failedSends = useUnsentSends(draftId, group?.messages ?? bot?.messages); const picks = mentionPicksFor(draftId);
   const [channelMode, setChannelMode] = useComposerChannelMode(draftId);
   const editText = useCallback(
     (next: string) => {
@@ -547,6 +547,7 @@ export function Composer({
       return;
     }
     forgetFailedComposerSend(draftId, failed.id);
+    holdUnsentSend(draftId, failed);
     const retry = {
       sendId: failed.sendId,
       text: failed.requestText,
@@ -604,6 +605,7 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
+      holdUnsentSend(sentDraftId, sentDraft);
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false }); if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
@@ -625,6 +627,7 @@ export function Composer({
         ...sentDraft, ...(points ? { pointed: points.pointed, commentIds: points.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
+      holdUnsentSend(sentDraftId, sending);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),

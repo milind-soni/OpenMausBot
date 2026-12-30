@@ -10,6 +10,9 @@ const KEY = "omb-drafts";
 const ATTACHMENTS_KEY = "omb-draft-attachments";
 const SEND_IDS_KEY = "omb-draft-send-ids";
 const CHANNEL_MODES_KEY = "omb-draft-channel-modes";
+const UNSENT_KEY = "omb-unsent-sends";
+// The browser gives one origin about 5 MB for everything it stores, composer drafts included.
+const UNSENT_MAX_CHARS = 1_000_000;
 // Outside React, so a late failure from an unmounted composer cannot overwrite a newer draft.
 const draftRevisions = new Map<string, number>();
 const replyDrafts = new Map<string, string>();
@@ -570,12 +573,67 @@ export function failedComposerSends(id: string): FailedComposerSend[] {
   return failedSends.get(id) ?? [];
 }
 
+/** A send the server has not confirmed, kept where a reload or a relaunch finds it. */
+type UnsentSend = FailedComposerSendInput & { draftId: string };
+
+function storedUnsentSends(): UnsentSend[] {
+  try {
+    const stored: unknown = JSON.parse(getStore()?.getItem(UNSENT_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((send): send is UnsentSend =>
+      [send?.draftId, send?.sendId, send?.threadId, send?.text, send?.requestText].every((field) => typeof field === "string")) : [];
+  } catch {
+    return [];
+  }
+}
+
+function storeUnsentSends(sends: UnsentSend[]): void {
+  const kept = [...sends];
+  while (kept.length > 1 && JSON.stringify(kept).length > UNSENT_MAX_CHARS) kept.shift();
+  try {
+    getStore()?.setItem(UNSENT_KEY, JSON.stringify(kept));
+  } catch {
+  }
+}
+
+function dropUnsentSend(sendId: string): void {
+  const sends = storedUnsentSends();
+  const kept = sends.filter((send) => send.sendId !== sendId);
+  if (kept.length < sends.length) storeUnsentSends(kept);
+}
+
+/** Keeps a send until `confirmSend`: a page that closes first shows it again beside its draft, with a Retry that
+ * carries the same send identity. */
+export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): void {
+  storeUnsentSends([...storedUnsentSends().filter((send) => send.sendId !== sent.sendId), {
+    draftId,
+    sendId: sent.sendId,
+    text: sent.text,
+    requestText: sent.requestText,
+    replyToId: sent.replyToId,
+    threadId: sent.threadId,
+    channelMode: sent.channelMode,
+    mentions: sent.mentions,
+    followUp: sent.followUp,
+    pointed: sent.pointed,
+    commentIds: sent.commentIds,
+  }]);
+}
+
+/** The server has this send: nothing offers to send it again. */
+export function confirmSend(sendId: string): void {
+  dropUnsentSend(sendId);
+  for (const [draftId, sends] of failedSends) {
+    for (const failed of sends) if (failed.sendId === sendId) forgetFailedComposerSend(draftId, failed.id);
+  }
+}
+
 export function rememberFailedComposerSend(
   id: string,
   input: FailedComposerSendInput,
 ): FailedComposerSend {
   const failed = { ...input, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
   failedSends.set(id, [...failedComposerSends(id), failed]);
+  holdUnsentSend(id, input);
   publishFailedSends(id);
   return failed;
 }
@@ -584,14 +642,20 @@ const newChatLandings = new Map<string, string>();
 
 /** The blank chat's first send is retried in the conversation it created. A failure after that lands in that conversation's draft. */
 export function noteNewChatLanding(sendId: string | undefined, threadId: string): void {
-  if (sendId) newChatLandings.set(sendId, threadId);
+  if (!sendId) return;
+  newChatLandings.set(sendId, threadId);
+  const held = storedUnsentSends().find((send) => send.sendId === sendId);
+  if (held) holdUnsentSend(landedDraftId(held, threadId), { ...held, threadId, replyToId: undefined });
 }
+
+const landedDraftId = (sent: { draftId: string; threadId: string }, threadId: string): string =>
+  `${sent.draftId.slice(0, -sent.threadId.length)}${threadId}`;
 
 function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
   const threadId = sent.sendId ? newChatLandings.get(sent.sendId) : undefined;
   if (!threadId || !sent.threadId?.startsWith("new-chat-") || !sent.draftId.endsWith(`:${sent.threadId}`)) return sent;
   newChatLandings.delete(sent.sendId);
-  const draftId = `${sent.draftId.slice(0, -sent.threadId.length)}${threadId}`;
+  const draftId = landedDraftId(sent, threadId);
   // The blank chat's revision is not this conversation's. An untouched new conversation takes the prompt back; one the person already edited keeps its text and holds the failure beside it.
   return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
 }
@@ -625,11 +689,16 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot, keepBeside
   const retry = { sendId: sent.sendId, requestText: sent.requestText, ...(sent.commentIds?.length ? { commentIds: sent.commentIds } : {}) };
   restoredSends.set(sent.draftId, retry);
   setStoredSendId(getStore(), sent.draftId, retry);
+  saveDrafts();
+  dropUnsentSend(sent.sendId);
   return "restored";
 }
 
 export function forgetFailedComposerSend(id: string, failedId: string): void {
-  const remaining = failedComposerSends(id).filter((failed) => failed.id !== failedId);
+  const sends = failedComposerSends(id);
+  const forgotten = sends.find((failed) => failed.id === failedId);
+  if (forgotten) dropUnsentSend(forgotten.sendId);
+  const remaining = sends.filter((failed) => failed.id !== failedId);
   if (remaining.length > 0) failedSends.set(id, remaining);
   else failedSends.delete(id);
   publishFailedSends(id);
@@ -757,4 +826,8 @@ export function useComposerDraft(
     [store, id],
   );
   return [text, setText, attachments, setAttachments];
+}
+
+for (const { draftId, ...send } of storedUnsentSends()) {
+  failedSends.set(draftId, [...failedComposerSends(draftId), { ...send, id: send.sendId }]);
 }

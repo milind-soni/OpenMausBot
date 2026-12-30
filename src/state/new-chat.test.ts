@@ -364,6 +364,23 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
   });
 
+  it("puts a first message that failed again after a retry back in the conversation the retry made", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    openBlank();
+    send("Hi", { onError: () => {
+      recoverFailedComposerSend({
+        draftId: `bot:bot:${DRAFT}`, revision: 0, attachments: [], sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT,
+      });
+    } });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("remade", ["a", "remade"]) }, 201));
+    rejectMessage = true;
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(getDraft(localStorage, "bot:bot:remade")).toBe("Hi"));
+    expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
+  });
+
   it("keeps a first message that could not make its conversation on screen, says so, and sends it again on retry", async () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
