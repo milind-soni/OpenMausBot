@@ -5,6 +5,7 @@ import { cloudAsleep, markCloudAsleep, markCloudResumed, onCloudPower, sleepingF
 import { relayEventSource, relayLink, type LiveEventSourceLike } from "./relay-server";
 import { recordBotTextMessage, recordRuntimeEvent } from "./voice-latency-probe";
 import { noteTurnEvent } from "@/state/turn-status";
+import { forgetSessionCommands, noteSessionCommandsEvent } from "@/state/session-commands";
 import { forgetLiveReplies, noteLiveReplyEvent, noteLiveReplyMessage } from "@/state/live-reply";
 
 export const LIVE_EVENTS_PATH = "/api/events";
@@ -139,6 +140,7 @@ export function publishLiveFrame(frame: ServerFrame): void {
 
 export function publishMissedFrames(): void {
   forgetLiveReplies();
+  forgetSessionCommands();
   for (const listener of liveFrameListeners) listener.onMissedFrames?.();
 }
 
@@ -188,6 +190,7 @@ function tapLiveFrame(frame: ServerFrame): void {
     // The chat's status line reads every live runtime frame; none of them is stored.
     noteTurnEvent(frame.event);
     noteLiveReplyEvent(frame.event);
+    noteSessionCommandsEvent(frame.event);
     recordRuntimeEvent(frame.event);
   } else if (frame.kind === "message" && frame.message?.role === "bot" && frame.message?.kind === "text") {
     noteLiveReplyMessage(frame.threadId, frame.message);

@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -93,6 +94,20 @@ describe("Antigravity skill staging", () => {
     rmSync(target);
     check("missing entry");
     expect(existsSync(target)).toBe(false);
+  });
+
+  it("stages a skill whose root folder is a link, as a linked skill folder provides it", () => {
+    const id = randomUUID();
+    const { source, cwd, file } = fixture(`linked-root-${id}`);
+    const real = join(DATA_DIR, `linked-root-real-${id}`);
+    renameSync(source, real);
+    symlinkSync(real, source, process.platform === "win32" ? "junction" : "dir");
+    const turn = { threadId: "thread", text: "Read " + JSON.stringify(file), skillFiles: [file] };
+    const staged = stageAntigravitySkills(turn, cwd, true);
+    const target = JSON.parse(staged.text.slice(5)) as string;
+    expect(readFileSync(target, "utf8")).toBe("Read references/guide.md.");
+    expect(readFileSync(join(dirname(target), "references", "guide.md"), "utf8")).toBe("Reviewed reference");
+    expect(stagedSkillSources().get(target)).toBe(file);
   });
 
   it("rejects source links", () => {

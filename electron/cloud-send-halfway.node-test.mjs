@@ -51,6 +51,7 @@ test("cut short at each step, a later look finishes it; its hold lapses, so the 
     assert.deepEqual(await w.halfway.line(CLOUD, ["a"], MINE), ["a"], cut);
     if (cut === "moved") assert.equal(w.bots.a.lapse, true);
     assert.equal(w.halfway.marks(CLOUD).a.line, undefined);
+    assert.equal(w.halfway.marks(CLOUD).a.refused, undefined, "no answer is no refusal");
     away = false;
     assert.deepEqual(await w.halfway.line(CLOUD, ["a"], MINE), []);
     assert.deepEqual(w.bots.a, { state: "moved", team: MINE }, cut);
@@ -62,7 +63,8 @@ test("a copy that answers someone waits; one that is gone, or is another place's
   const w = there({ busy: null, other }, (_method, id, body) => (id === "busy" && body?.state === "moving" ? reply(409, { busy: "Ada" }) : null));
   for (const id of ["busy", "gone", "other"]) w.halfway.made(CLOUD, id);
   assert.deepEqual(await w.halfway.line(CLOUD, ["busy", "gone", "other"], MINE), ["busy"]);
-  assert.deepEqual(Object.keys(w.halfway.marks(CLOUD)), ["busy"]);
+  assert.deepEqual(w.halfway.marks(CLOUD), { busy: { team: MINE.id, refused: true } }, "it answered, and didn't take it");
+  assert.deepEqual(parseHalfway(w.halfway.marks(CLOUD)), { busy: { team: MINE.id } }, "asked again after a restart");
   assert.equal(w.bots.other, other);
 });
 

@@ -6,7 +6,8 @@
 // making is a bot again first (`lift`).
 //
 // Per Cloud and by bot: `{}` made, `{ team }` being made this computer's line (`team`: this computer, as My Cloud names
-// it), `{ team, line: true }` that line.
+// it), `{ team, refused: true }` My Cloud answered that it won't take it for that, as when the bot there is another one's
+// by now, `{ team, line: true }` that line. A refusal is not kept across a restart: it is asked again.
 const ID = /^[\w-]{1,128}$/u;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const route = (id) => `/api/bot-moves/${id}`;
@@ -33,8 +34,10 @@ export function createHalfway({ entry, persist, open }) {
     async line(origin, ids, team) {
       const left = ids.filter((id) => marks(origin)[id] && !marks(origin)[id].line);
       if (!left.length) return [];
+      for (const id of left) if (marks(origin)[id].refused) set(origin, id, { team: team.id });
       const session = await open(), held = [], waiting = [];
       const ask = (method, id, body) => session.call(method, route(id), body).catch(() => ({ ok: false, status: 0, body: null }));
+      const refused = (id, { status }) => { if (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)) set(origin, id, { team: team.id, refused: true }); };
       try {
         for (const id of left) {
           const seen = await ask("GET", id), there = seen.body?.movedTo;
@@ -44,11 +47,14 @@ export function createHalfway({ entry, persist, open }) {
           if (there?.state === "moved") { set(origin, id, { team: team.id, line: true }); continue; }
           set(origin, id, { team: team.id });
           const answer = await ask("POST", id, { v: 1, state: "moving", team, lapse: true });
+          if (!answer.ok) refused(id, answer);
           (answer.ok ? held : waiting).push(id);
         }
         for (const id of held) {
           const kept = await ask("POST", id, { v: 1, state: "moved", team });
-          if (kept.ok) set(origin, id, { team: team.id, line: true }); else waiting.push(id);
+          if (kept.ok) { set(origin, id, { team: team.id, line: true }); continue; }
+          refused(id, kept);
+          waiting.push(id);
         }
       } finally { await session.close().catch(() => {}); }
       return waiting;
