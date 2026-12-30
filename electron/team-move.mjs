@@ -123,14 +123,16 @@ export function createTeamMove(deps) {
     update(move.bot.id, null);
   }
 
-  /** The move fails before the switch: My Cloud's bot goes on, and the move tries again later from the copy. */
+  /** The move fails before the switch: My Cloud's bot goes on, and the move tries again later from the copy. One whose code
+   * is not what the person agreed to (`refused`, move-code.mjs) stops there: only they can say yes to it. */
   async function failed(io, move, error, frozen) {
     if (cancelled(move.bot.id)) return current(move.bot.id);
     const said = sentence(error?.message) ?? "The team did not answer.";
     log(`team move: ${move.bot.name} to ${move.team.name}: ${move.phase} failed (${said})`);
     const tries = (move.tries ?? 0) + 1;
     const released = frozen ? await thaw(io, move) : true;
-    return update(move.bot.id, { phase: "copy", passes: 0, tries, error: said, failing: true, retryAt: now() + RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)],
+    return update(move.bot.id, { phase: "copy", passes: 0, tries, error: said, failing: true,
+      ...(released && error?.refused === true ? { stopped: true, retryAt: undefined } : { retryAt: now() + RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] }),
       ...(released ? { thaw: undefined } : { thaw: true }) });
   }
 

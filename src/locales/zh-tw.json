@@ -9813,6 +9813,7 @@
   "native.placeMove.relay.unchecked": "{place} 表示 {bot} 在 {other} 上，但目前無法確認。沒有移動任何東西；等能連上 {other} 時再試一次。",
   "native.moveCode.goes": "{folder} 裡的程式碼會一起移動，包括未提交的修改。Git 忽略的檔案和 .env 檔案會留下。",
   "native.moveCode.refused": "{bot} 沒有移動，因為它的程式碼已經無法一起移動。{reason} 要在不帶程式碼的情況下移動 {bot}，請重新開始移動。",
+  "native.moveCode.changed": "{bot} 沒有移動，因為要一起移動的內容已經改變。{reason} 要帶著這些內容移動 {bot}，請重新開始移動。",
   "native.moveCode.stays.none": "{folder} 會留在原處：它不是有提交的 Git 專案。",
   "native.moveCode.stays.home": "{folder} 會留在原處：個人資料夾不能一起移動。",
   "native.moveCode.stays.shared": "{folder} 會留在原處：{other} 也在裡面工作。",

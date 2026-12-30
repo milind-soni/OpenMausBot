@@ -46,7 +46,8 @@ export function createHalfway({ entry, persist, open }) {
       for (const id of left) if (marks(origin)[id].refused) set(origin, id, { team: team.id });
       const session = await open(), held = [], waiting = [];
       const ask = (method, id, body) => session.call(method, route(id), body).catch(() => ({ ok: false, status: 0, body: null }));
-      const refused = (id, { status }) => { if (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)) set(origin, id, { team: team.id, refused: true }); };
+      // One in the middle of a reply (409 `busy`) is asked again, like one that gave no answer.
+      const refused = (id, { status, body }) => { if (!body?.busy && status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)) set(origin, id, { team: team.id, refused: true }); };
       try {
         for (const id of left) {
           const seen = await ask("GET", id), there = seen.body?.movedTo;
