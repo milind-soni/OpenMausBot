@@ -280,6 +280,20 @@ describe("a routine's script on the scheduler", () => {
     expect(fixture.started).toHaveLength(0);
   });
 
+  it("expires a pending receipt after the daily AI allowance is used", async () => {
+    const fixture = harness();
+    const routine = fixture.create(`if (!runs) return {send:{prompt:'review'}};
+      return {result:'pending', resume:{types:['ready'],key:'42',at:now+10000}};`, { schedule: { type: "event" } });
+    const sent = fixture.manager.enqueueEvent(routine.id, { id: "send", type: "start" });
+    await fixture.tick(); await fixture.drain(); fixture.complete(fixture.manager.runById(sent.id)!);
+    fixture.manager.enqueueEvent(routine.id, { id: "park", type: "wait" });
+    await fixture.tick(); await fixture.drain();
+    fixture.manager.update(routine.id, { maxAiRunsPerDay: 1 });
+    fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: "unknown", runs: 2 });
+    expect(fixture.started).toHaveLength(1);
+  });
+
   it("previews decisions without invoking tools, starting AI or changing durable state", async () => {
     const h = harness();
     const routine = h.create("if (event.type === 'late') return {resume:{at:1}}; if (event.type === 'tool') await tools.app('github','GITHUB_X',{}); return {state:42,send:{prompt:'review'}};", { schedule: { type: "event" } });
@@ -305,9 +319,11 @@ describe("a routine's script on the scheduler", () => {
     await h.tick();
     await expect.poll(() => h.calls.length).toBe(1);
     const consumed = h.manager.routineById(routine.id)?.scriptRun?.result;
+    const broadcast = h.emitted.findLast(item => item.kind === "routine")?.routine;
     h.manager.close(); release(); await h.drain();
     h.advance(MINUTE); h.restart(); await h.tick(); await h.drain();
     expect(consumed).toBe(receipt ? "unknown" : undefined);
+    if (receipt) expect(broadcast).toMatchObject({ scriptRun: { result: "unknown" } });
     expect(h.manager.routineById(routine.id)?.scriptRun?.result).toBe(consumed);
     expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeUndefined();
     expect(h.manager.listRuns().find(run => run.id === wake.id)?.status).toBe("failed");
