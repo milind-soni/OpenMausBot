@@ -719,6 +719,7 @@
   "cloudSignIn.intro": "Le Cloud fait tourner vos bots avec votre propre compte d'IA. Choisissez-en un ci-dessous ; la connexion reste dans le Cloud.",
   "cloudSignIn.limits": "Les limites de votre forfait IA s'appliquent aux bots qui travaillent jour et nuit. Pour un usage intensif, le forfait Claude Max d'Anthropic ou une clé API convient le mieux.",
   "cloudSignIn.codexHint": "Utilisez votre abonnement ChatGPT avec Codex.",
+  "cloudSignIn.opencodeHint": "Modèles gratuits, sans compte.",
   "cloudSignIn.missing": "Ce fournisseur de modèles n'est pas encore disponible dans le Cloud.",
   "cloudSignIn.creditUsedUp": "Votre crédit Claude d'essai est épuisé. Choisissez votre propre IA ci-dessous pour que vos bots continuent de travailler.",
   "cloudSignIn.creditEnded": "Le crédit Claude de l'essai n'est plus disponible dans le Cloud. Choisissez votre propre IA ci-dessous pour que vos bots continuent de travailler.",

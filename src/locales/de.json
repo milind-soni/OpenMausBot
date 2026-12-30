@@ -970,6 +970,7 @@
   "cloudSignIn.intro": "Die Cloud lässt deine Bots mit deinem eigenen KI-Konto laufen. Wähle unten eins; die Anmeldung bleibt in der Cloud.",
   "cloudSignIn.limits": "Die Limits deines KI-Tarifs gelten für Bots, die rund um die Uhr arbeiten. Für intensive Nutzung eignen sich der Claude Max-Tarif von Anthropic oder ein API-Schlüssel am besten.",
   "cloudSignIn.codexHint": "Nutze dein ChatGPT-Abo mit Codex.",
+  "cloudSignIn.opencodeHint": "Kostenlose Modelle, kein Konto nötig.",
   "cloudSignIn.missing": "Dieser Modellanbieter ist in der Cloud noch nicht verfügbar.",
   "cloudSignIn.creditUsedUp": "Dein Claude-Guthaben der Testphase ist aufgebraucht. Wähle unten deine eigene KI, damit deine Bots weiterarbeiten.",
   "cloudSignIn.creditEnded": "Das Claude-Guthaben der Testphase ist in der Cloud nicht mehr verfügbar. Wähle unten deine eigene KI, damit deine Bots weiterarbeiten.",

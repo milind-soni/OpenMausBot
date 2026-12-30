@@ -382,6 +382,26 @@ describe("with no AI working yet", () => {
     expect(f.onDone).toHaveBeenCalledExactlyOnceWith("maus");
   });
 
+  it("says OpenCode is free before it is picked, how much has downloaded after, and offers to try again when it fails", async () => {
+    let fail!: (cause: Error) => void;
+    f.api.mockImplementation((path: string, init?: { method?: string }) => {
+      if (!path.endsWith("/install")) return Promise.resolve({});
+      if (init?.method === "POST") return new Promise((_, reject) => { fail = reject; });
+      return Promise.resolve({ installing: true, step: { phase: "downloading", bytes: 41_200_000, total: 122_641_607 } });
+    });
+    f.state = { ...f.state, instances: [signIn(), notInstalledOpenCode] };
+    await show();
+    expect(host.querySelector("[data-first-ais]")!.textContent).toContain("Free models, no account needed.");
+    await press("Install OpenCode");
+    expect(button("Downloading… 41 of 123 MB")).toBeDefined();
+    await act(async () => fail(new Error("The OpenCode download stopped partway. Check the internet connection and try again.")));
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("The OpenCode download stopped partway.");
+    await press("Try again");
+    expect(f.api.mock.calls.filter(([path, init]) => path.endsWith("/install") && init?.method === "POST")).toHaveLength(2);
+    expect(button("Downloading… 41 of 123 MB")).toBeDefined();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("uses an OpenCode that already works only once its pill is pressed", async () => {
     f.state = { ...f.state, instances: [freeOpenCode, claude(false)] };
     await show();

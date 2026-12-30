@@ -483,8 +483,8 @@ function simpleStatus(instance: InstanceInfo, ready: boolean, inUse: boolean): {
   if (ready) return { tone: "success", text: withAccount(t("settings.ai.ready"), authenticated === true ? account?.email : undefined) };
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
   if (signedOut(instance)) return { tone: null, text: t("settings.account.notSignedIn") };
-  // What it still needs, in a few plain words: an account sign-in or a key.
-  const needs = instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
+  // What it still needs, in a few plain words: an account sign-in, a key, or nothing (OpenCode's free models).
+  const needs = instance.driverKind === "opencodeGo" ? t("cloudSignIn.opencodeHint") : instance.authentication !== undefined ? t("settings.ai.needsAccountOrKey") : t("settings.ai.needsKey");
   return { tone: null, text: `${t("settings.ai.notSetUp")} · ${needs}` };
 }
 
@@ -590,7 +590,7 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
         {folded > 0 && (
           <SettingsFoldRow id={more.id} title={t("settings.ai.moreProviders")} value={String(folded)} open={more.open} onToggle={more.onToggle}
             leading={<span aria-hidden="true" />}>
-            {others.map((instance) => row(instance, true))}
+            {others.map((instance) => row(instance, instance.driverKind !== "opencodeGo"))}
             <HiddenProviderRows hidden={hidden} />
           </SettingsFoldRow>
         )}
