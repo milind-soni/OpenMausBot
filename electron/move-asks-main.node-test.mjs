@@ -76,6 +76,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         w.going = { key, name: key };
       },
       code: async (_botId, key, words) => { w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said } : w.code; },
+      refuses: (from, key) => w.shut?.(from, key) ?? null,
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
       now: () => clock, timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const i = timers.indexOf(timer); if (i >= 0) timers.splice(i, 1); } },
       log: (line) => w.logs.push(line),
@@ -253,6 +254,27 @@ test("a request that got no answer is said in words, never as the network's own"
   const w = world({ engine: "silent" });
   await w.asks.accept(CARD, SERVER);
   assert.deepEqual([state(w, "computer"), w.cards.computer.error], ["asking", "That server can't be reached right now. Try again in a moment."]);
+});
+
+test("a move that may not begin from where the bot lives is said at once, and at the start to a yes from before; one under way goes on", async () => {
+  const w = world({ at: SERVER });
+  w.busy = true;
+  w.shut = (from, key) => (from === SERVER && key === "cloud" ? "Not there now." : null);
+  await assert.rejects(w.asks.accept(CARD, "cloud"), /^Error: Not there now\.$/u);
+  assert.deepEqual([state(w, SERVER), w.journal], ["asking", null]);
+  const { shut } = w;
+  w.shut = null;
+  await w.asks.accept(CARD, "cloud");
+  Object.assign(w, { busy: false, shut });
+  await w.wake();
+  assert.deepEqual([state(w, SERVER), w.cards[SERVER].error, w.begun], ["asking", "Not there now.", 0]);
+  w.shut = null;
+  await w.asks.accept(CARD, "cloud");
+  assert.equal(w.begun, 1);
+  w.shut = shut;
+  w.arrive();
+  await w.wake();
+  assert.equal(state(w, "cloud"), "moved");
 });
 
 test("a tool that waits is told every place but this computer, before there is a card", async () => {

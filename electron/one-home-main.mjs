@@ -313,7 +313,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     const client = account(), mine = oneHomeCloud(client?.state());
     return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
   };
-  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
+  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, cloudTakes: cloudTakesBots, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
     toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId),
       // What a stopped move left there of the bot, once it was seen to: "silent", My Cloud didn't say that it is this
@@ -353,6 +353,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return view ? { key: view.to.key, name: view.to.name, ...(view.state === "refused" ? { refused: view.error ?? t("native.placeMove.failed", { bot: view.bot.name, place: view.to.name }) } : {}) } : null;
     },
     letGo: (botId) => { botMove.letGo(botId); placeMove.cancel(botId); },
+    refuses: (from, key) => (from === "computer" ? null : placeMove.shut(key)),
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({

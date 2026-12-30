@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { noCloudYet } from "../../electron/one-home-main.mjs";
+import { movePlaces } from "@/lib/move-ask";
 import { resetPlaceMovesForTest, type PlaceMoveFacts, type PlaceMoveState } from "@/lib/place-move";
 import { initialState, StoreContext, type AppState, type Bot, type Message } from "@/state/store";
 import type { MoveAskCard } from "../../shared/move-ask";
@@ -226,6 +227,14 @@ it("no My Cloud is offered on an organization's desktop, one that doesn't sell i
   await panel();
   promotions = true;
   expect(q("[data-move-ask-action=setup]")).toBeNull();
+});
+
+it("My Cloud is a place for a bot on a server only while a move there may begin", () => {
+  const keys = (from: string) => movePlaces(now.state, from).map((place) => place.key);
+  expect(keys(VPS.key)).toEqual(["computer", "cloud", MINI.key]);
+  now.state = { ...now.state, sources: [VPS, MINI, { key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready", onward: false }] };
+  expect(keys(VPS.key)).toEqual(["computer", MINI.key]);
+  expect(keys("cloud")).toEqual(["computer", VPS.key, MINI.key]);
 });
 
 it("a bot opened from My Cloud comes back here, or goes on elsewhere; one this computer never moved can't be moved from it", async () => {
