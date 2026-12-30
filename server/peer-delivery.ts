@@ -20,13 +20,16 @@ export interface PeerDeliveryReceipt {
 
 // Detail can carry peer- or provider-authored text: flattened and clipped like a roster entry.
 const DETAIL_MAX = 200;
+const MODEL_MAX = 80;
 
-export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt): PeerDeliveryReceipt {
+export function peerDeliveryReceipt(receipt: PeerDeliveryReceipt & { model?: string }): PeerDeliveryReceipt {
+  const model = receipt.model ? clip(receipt.model, MODEL_MAX) : "";
+  const suffix = model ? ` · ${model}` : "";
   return {
     botId: receipt.botId,
     ...(receipt.botName ? { botName: receipt.botName } : {}),
     outcome: receipt.outcome,
-    detail: clip(receipt.detail, DETAIL_MAX) || "no detail recorded",
+    detail: (clip(receipt.detail, DETAIL_MAX - suffix.length) || "no detail recorded") + suffix,
     ...(receipt.instructionOnly ? { instructionOnly: true as const } : {}),
     ...(receipt.taskId ? { taskId: receipt.taskId } : {}),
     ...(receipt.requestId ? { requestId: receipt.requestId } : {}),

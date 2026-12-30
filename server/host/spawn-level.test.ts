@@ -250,4 +250,41 @@ describe("a model picked for a coordinate_bots thread is not swapped out", () =>
     h.store.appendMessage(picked.threadId, { role: "bot", kind: "text", text: "Reviewed." });
     expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
   });
+
+  it("refuses a moved picked thread that only has the hand-off's own request row", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "@Helper Review",
+      roomRequest: { id: REQUEST, phase: "request" }, from: { botId: "chief", name: "Chief", color: "blue" },
+    });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it");
+  });
+
+  it("lets a moved picked thread run once the teammate's own answer is present after the request row", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "@Helper Review",
+      roomRequest: { id: REQUEST, phase: "request" }, from: { botId: "chief", name: "Chief", color: "blue" },
+    });
+    h.store.appendMessage(picked.threadId, { role: "bot", kind: "text", text: "Reviewed." });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
+  });
+
+  it("refuses a moved picked thread whose only text is another bot's", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "Another bot's line.",
+      from: { botId: "other", name: "Other", color: "red" },
+    });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it");
+  });
 });

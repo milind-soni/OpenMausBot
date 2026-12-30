@@ -7,6 +7,7 @@ import { launchVerificationServer, runControlOmb, verificationServerArgs, verifi
 import { callTool, toolCallContextFromEnv } from "./drivers/agents-call.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
+import { launchRestartableServer } from "./testing/restartable-server.ts";
 
 const KEY = "handoff-new-thread-model";
 const sonnet = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -137,6 +138,21 @@ it("keeps today's behaviour when model_selection is left out", async () => {
   }, await mint(chief, (await profile(chief)).threadId));
   expect(await task(helper, sent.receipts[0].threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
   expect(sent.receipts[0].detail).not.toContain("Verification fixture · Claude Sonnet 5");
+
+  const before = new Set(((await profile(helper)).tasks as any[]).map((row) => row.threadId));
+  const threadId = (await profile(chief)).threadId as string;
+  const context = toolCallContextFromEnv({ OMB_HARNESS_URL: session.info.url, OMB_COMMS_TOKEN: await mint(chief, threadId), OMB_BOT_ID: chief, OMB_THREAD_ID: threadId });
+  for (const [message, selection] of [
+    ["Do this on the bot's usual model with a null choice.", null],
+    ['Do this on the bot\'s usual model with an empty choice.', ""],
+  ] as const) {
+    const result = await callTool("coordinate_bots", { bot_ids: [helper], message, thread: "new", reply: "none", model_selection: selection }, context);
+    expect(result.isError, result.text).toBeFalsy();
+  }
+  const opened = ((await profile(helper)).tasks as any[]).filter((row) => !before.has(row.threadId));
+  expect(opened).toHaveLength(2);
+  for (const row of opened) expect(row).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
+  expect(opened.every((row) => row.openedBy?.pickedModel === undefined)).toBe(true);
 }, 60_000);
 
 it("refuses an explicit model for standings, answers, amendments, unknown models and rooms without opening a thread", async () => {
@@ -236,7 +252,7 @@ const rejected = { ...opus, effort: "ultra" as const };
 const grant = ["mcp__docs__read"];
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-function client(info: VerificationServer["info"]) {
+function client(info: { url: string }) {
   const api = async (method: string, path: string, body?: unknown, token?: string) => {
     const response = await fetch(info.url + path, {
       method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : { origin: info.url }) },
@@ -487,4 +503,32 @@ describe("a coordinate_bots model selection that cannot run on every recipient",
     expect((await profile(good)).tasks).toHaveLength(goodBefore);
     expect((await profile(bad)).tasks).toHaveLength(badBefore);
   }, hostTimeout(60_000));
+});
+
+describe("a picked hand-off across a restart", () => {
+  it("keeps its picked model and recorded choice when the bot's default changes and the server restarts", async () => {
+    const server = await launchRestartableServer({ env: { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY } });
+    try {
+      const { ok, profile, task, mint, newBot } = client(server);
+      const chief = await newBot("Restart chief");
+      const helper = await newBot("Restart helper");
+      const main = (await profile(helper)).threadId as string;
+      const sent = await ok("POST", "/api/internal/coordinate-bots", {
+        botIds: [helper], message: "Review the export on the picked model.", thread: "new", reply: "none", title: "Picked across restart", modelSelection: opus,
+      }, await mint(chief, (await profile(chief)).threadId));
+      const handed = sent.receipts[0].threadId as string;
+      expect(await task(helper, handed)).toMatchObject({ modelSelection: opus, followsBotModel: false, openedBy: { pickedModel: opus } });
+
+      await ok("PATCH", `/api/bots/${helper}/tasks/${main}`, { modelSelection: opus, updateBotDefault: true });
+      expect(await profile(helper)).toMatchObject({ modelSelection: opus });
+      await ok("PATCH", `/api/bots/${helper}/tasks/${main}`, { modelSelection: sonnet, updateBotDefault: true });
+      expect(await profile(helper)).toMatchObject({ modelSelection: sonnet });
+
+      await server.stop();
+      await server.start();
+      expect(await task(helper, handed)).toMatchObject({ modelSelection: opus, followsBotModel: false, openedBy: { pickedModel: opus } });
+    } finally {
+      await server.close();
+    }
+  }, hostTimeout(90_000));
 });

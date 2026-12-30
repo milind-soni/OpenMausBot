@@ -13280,8 +13280,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
                   ? `runs in its own thread "${lane.title}", in parallel with the other room jobs; its result posts in this room and ${returns}`
                   : title
                     ? `${outsideRoomNote(addressedRoom, via)}sent to "${title}"; it runs after anything still running there${folder.ownFolder ? "; it works in its own folder, since in_my_folder shares yours only with bots shared with the same people" : ""}`
-                    : "handed to the coordinator; the teammate's turn has not started yet")) + (call.modelSelection ? ` · ${modelName(call.modelSelection)}` : ""),
-              requestId: node.id,
+                    : "handed to the coordinator; the teammate's turn has not started yet")),
+              requestId: node.id, ...(call.modelSelection ? { model: modelName(call.modelSelection) } : {}),
               ...(via === "room" ? {} : { threadId: node.threadId }),
             }));
             if (!duplicate) {

@@ -57,10 +57,12 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       let reason = chosen && ownThread ? cannotRun(chosen, bot) : null;
       if (picked) {
         const now = store.projectBotForTask(bot.id, threadId)?.modelSelection;
-        // Moved off its choice (a retired engine, used-up credit) before it said anything: that is a swap too. Once it has
-        // answered, a thread someone moved runs on where it was moved to.
+        // Moved off its choice (a retired engine, used-up credit) before it said anything: that is a swap too. Only the
+        // teammate's own text is an answer; the hand-off's request row is from the sender and marked "request". Once
+        // it has answered, a thread someone moved runs on where it was moved to.
         reason = sameModelSelection(now, picked) ? cannotRunNow(picked, bot)
-          : store.activePath(threadId).some((message) => message.role === "bot" && message.kind === "text") ? null
+          : store.activePath(threadId).some((message) => message.role === "bot" && message.kind === "text"
+            && message.roomRequest?.phase !== "request" && (!message.from || message.from.botId === bot.id)) ? null
           : `This thread no longer runs on ${deps.modelName(picked)}, the model chosen for it.`;
       }
       return reason ? `${reason} Nothing ran on another model in its place; open it again on a model list_models offers.` : null;
