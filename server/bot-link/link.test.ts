@@ -460,6 +460,16 @@ describe("the link between a computer and its Cloud", () => {
     expect(tool.text).toContain(nothingLeft);
   });
 
+  it("refuses a model choice for a bot of the other place instead of ignoring it", async () => {
+    const { computer, cloud } = await two();
+    const { answer, receipts } = await computer.handOff("local-writer", call(["Analyst"], "Review the draft.", { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }));
+    expect(answer.status).toBe(409);
+    expect(String(answer.body.error)).toContain("model_selection works only on teammates on this server");
+    expect(String(answer.body.error)).toContain("My Cloud");
+    expect(receipts[0]).toMatchObject({ outcome: "failed" });
+    expect(cloud.runs).toEqual([]);
+  });
+
   it("work goes from the Cloud to the computer over the same link, and a one-way notice returns nothing", async () => {
     const { computer, cloud } = await two();
     await cloud.handOff("cloud-analyst", call(["Writer"], "Draft the summary"));

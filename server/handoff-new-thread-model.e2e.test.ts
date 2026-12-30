@@ -90,6 +90,109 @@ it("keeps a hand-off on the bot's model when the latest pick cannot run, and a r
   expect(await task(helper, sent.receipts[0].threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
 }, 60_000);
 
+it("opens a new teammate thread on the model this call picks, without changing the bot default or its other threads", async () => {
+  const chief = await newBot("Pick chief");
+  const helper = await newBot("Pick helper");
+  const before = await profile(helper);
+  const sent = await ok("POST", "/api/internal/coordinate-bots", {
+    botIds: [helper], message: "Review the export independently on another model.", thread: "new", reply: "none", title: "Independent review", modelSelection: opus,
+  }, await mint(chief, (await profile(chief)).threadId));
+  expect(sent.receipts).toHaveLength(1);
+  const handed = sent.receipts[0].threadId as string;
+  expect(await task(helper, handed)).toMatchObject({ title: "Independent review", modelSelection: opus, followsBotModel: false });
+  expect(sent.receipts[0].detail.startsWith("on Verification fixture · Claude Opus 5: ")).toBe(true);
+  expect(sent.receipts[0].detail).not.toContain("Claude Opus 5".repeat(2));
+  const after = await profile(helper);
+  expect(after).toMatchObject({ modelSelection: before.modelSelection, approvalMode: before.approvalMode });
+  expect(after.alwaysAllow).toEqual(before.alwaysAllow);
+  expect(after.newThreadModel).toBe(before.newThreadModel);
+  expect(await task(helper, before.threadId)).toMatchObject({ modelSelection: before.modelSelection });
+}, 60_000);
+
+it("keeps today's behaviour when model_selection is left out", async () => {
+  const chief = await newBot("Plain chief");
+  const helper = await newBot("Plain helper");
+  const sent = await ok("POST", "/api/internal/coordinate-bots", {
+    botIds: [helper], message: "Do this on the bot's usual model.", thread: "new", reply: "none",
+  }, await mint(chief, (await profile(chief)).threadId));
+  expect(await task(helper, sent.receipts[0].threadId)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
+  expect(sent.receipts[0].detail.startsWith("on ")).toBe(false);
+}, 60_000);
+
+it("refuses an explicit model for standings, answers, amendments, unknown models and rooms without opening a thread", async () => {
+  const chief = await newBot("Refuse chief");
+  const helper = await newBot("Refuse helper");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const before = (await profile(helper)).tasks.length;
+  const refusals = [
+    [{ botIds: [helper], message: "Review.", modelSelection: opus }, 'thread "new"'],
+    [{ botIds: [helper], message: "Review.", thread: "new", modelSelection: { instanceId: "claude", model: "no-such-model" } }, "is not offered"],
+    [{ botIds: [helper], message: "Review.", thread: "new", modelSelection: { instanceId: "no-such-engine", model: "model" } }, "unavailable"],
+    [{ botIds: [helper], message: "Answer.", thread: "new", answers: "a1", modelSelection: opus }, "answers or amend"],
+    [{ botIds: [helper], message: "Amend.", thread: "new", amend: true, modelSelection: opus }, "answers or amend"],
+  ] as const;
+  for (const [body, said] of refusals) {
+    const refused = await api("POST", "/api/internal/coordinate-bots", body, token);
+    expect(refused.status, JSON.stringify(body)).toBe(400);
+    expect(String(refused.body.error), JSON.stringify(body)).toContain(said);
+  }
+  expect((await profile(helper)).tasks).toHaveLength(before);
+
+  const group = (await ok("POST", "/api/groups", {
+    name: "Model room", memberIds: [chief, helper], setup: { bulletin: "", defaultResponder: { kind: "member", botId: chief } },
+  })).group;
+  const roomToken = await mint(chief, group.threadId);
+  for (const [body, tokenToUse] of [
+    [{ botIds: [helper], message: "Review in its room.", thread: "new", modelSelection: opus }, roomToken],
+    [{ groupId: group.id, botIds: [helper], message: "Review in that room.", thread: "new", modelSelection: opus }, token],
+  ] as const) {
+    const refused = await api("POST", "/api/internal/coordinate-bots", body, tokenToUse);
+    expect(refused.status, JSON.stringify(body)).toBe(400);
+    expect(String(refused.body.error)).toContain("not in a room");
+  }
+  expect((await profile(helper)).tasks).toHaveLength(before);
+}, 60_000);
+
+it("opens two threads when the same bot gets the same message twice on different models in one turn", async () => {
+  const chief = await newBot("Twice chief");
+  const helper = await newBot("Twice helper");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const message = "Run the same independent check.";
+  const first = await ok("POST", "/api/internal/coordinate-bots", { botIds: [helper], message, thread: "new", reply: "none", modelSelection: opus }, token);
+  const second = await ok("POST", "/api/internal/coordinate-bots", { botIds: [helper], message, thread: "new", reply: "none", modelSelection: sonnet }, token);
+  expect(first.receipts[0]).toMatchObject({ outcome: "queued" });
+  expect(second.receipts[0]).toMatchObject({ outcome: "queued" });
+  expect(second.receipts[0].threadId).not.toBe(first.receipts[0].threadId);
+  expect(await task(helper, first.receipts[0].threadId)).toMatchObject({ modelSelection: opus, followsBotModel: false });
+  expect(await task(helper, second.receipts[0].threadId)).toMatchObject({ modelSelection: sonnet });
+  expect(second.receipts[0].detail).not.toContain("already sent");
+}, 60_000);
+
+it("keeps one thread and says already sent for a repeat with no model", async () => {
+  const chief = await newBot("Repeat chief");
+  const plain = await newBot("Repeat plain");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const before = (await profile(plain)).tasks.length;
+  const first = await ok("POST", "/api/internal/coordinate-bots", { botIds: [plain], message: "Same plain brief.", thread: "new", reply: "none" }, token);
+  const repeat = await ok("POST", "/api/internal/coordinate-bots", { botIds: [plain], message: "Same plain brief.", thread: "new", reply: "none" }, token);
+  expect(repeat.receipts[0].threadId).toBe(first.receipts[0].threadId);
+  expect(repeat.receipts[0].detail).toContain("already sent");
+  expect((await profile(plain)).tasks).toHaveLength(before + 1);
+}, 60_000);
+
+it("keeps one thread and says already sent for a repeat with the same explicit model", async () => {
+  const chief = await newBot("Repeat picked chief");
+  const picked = await newBot("Repeat picked helper");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const before = (await profile(picked)).tasks.length;
+  const first = await ok("POST", "/api/internal/coordinate-bots", { botIds: [picked], message: "Same picked brief.", thread: "new", reply: "none", modelSelection: opus }, token);
+  const repeat = await ok("POST", "/api/internal/coordinate-bots", { botIds: [picked], message: "Same picked brief.", thread: "new", reply: "none", modelSelection: opus }, token);
+  expect(repeat.receipts[0].threadId).toBe(first.receipts[0].threadId);
+  expect(repeat.receipts[0].detail).toContain("already sent");
+  expect((await profile(picked)).tasks).toHaveLength(before + 1);
+  expect(await task(picked, first.receipts[0].threadId)).toMatchObject({ modelSelection: opus, followsBotModel: false });
+}, 60_000);
+
 // Claude offers low through max. ultra is a real effort level the live engine rejects.
 const rejected = { ...opus, effort: "ultra" as const };
 const grant = ["mcp__docs__read"];
@@ -124,7 +227,7 @@ function client(info: VerificationServer["info"]) {
     await ok("PATCH", `/api/bots/${bot.id}/tasks/${(await profile(bot.id)).threadId}`, { modelSelection: sonnet, updateBotDefault: true });
     return bot.id;
   };
-  return { ok, profile, task, mint, newBot };
+  return { api, ok, profile, task, mint, newBot };
 }
 
 async function restart(fixture: VerificationServer, rewrite: (bots: any[]) => void): Promise<ChildProcess> {
@@ -254,5 +357,77 @@ describe("a Chief's fresh consult on a Codex pick", () => {
       modelSelection: codex, followsBotModel: false, approvalMode: "ask", alwaysAllow: [],
     });
     expect(await profile(helper)).toMatchObject({ approvalMode: helperMode, modelSelection: sonnet, newThreadModel: codex });
+  }, hostTimeout(60_000));
+
+  it("keeps an explicit model selection on a fresh consult at the bot's Ask level", async () => {
+    const { ok, profile, task, mint, newBot } = use();
+    const chief = await newBot("Explicit consult chief");
+    const helper = await newBot("Explicit consult helper");
+    const chiefThread = (await profile(chief)).threadId as string;
+    await ok("PATCH", `/api/bots/${helper}`, { approvalMode: "ask" });
+    const codex = {
+      instanceId: "codex",
+      model: (await ok("GET", "/api/instances")).instances.find((entry: { instanceId: string }) => entry.instanceId === "codex").models.default as string,
+    };
+    expect(await profile(helper)).toMatchObject({ modelSelection: sonnet, approvalMode: "ask" });
+    const fresh = await ok("POST", "/api/internal/coordinate-bots", {
+      botIds: [helper], message: "Which format should a new thread on this explicit Codex pick use?", thread: "new", consult: true, modelSelection: codex,
+    }, await mint(chief, chiefThread));
+    expect(await task(helper, fresh.receipts[0].threadId)).toMatchObject({
+      modelSelection: codex, followsBotModel: false, approvalMode: "ask", alwaysAllow: [],
+    });
+    expect(await profile(helper)).toMatchObject({ approvalMode: "ask", modelSelection: sonnet });
+    expect((await profile(helper)).newThreadModel).toBeUndefined();
+  }, hostTimeout(60_000));
+});
+
+describe("a coordinate_bots model selection that cannot run on every recipient", () => {
+  let fixture: VerificationServer;
+  const use = () => client(fixture.info);
+  const spare = { instanceId: "spare", model: "claude-opus-5" };
+
+  beforeAll(async () => {
+    fixture = await launchVerificationServer(
+      { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY },
+      undefined, undefined, undefined, undefined, undefined, [], undefined, undefined,
+      (config) => {
+        config.instances.spare = {
+          driver: "claudeAgent", displayName: "Spare Claude", enabled: false,
+          config: { cli: fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.meta.url)) },
+        };
+      },
+    );
+  }, hostTimeout(90_000));
+  afterAll(async () => { await fixture?.close(); });
+
+  it("refuses a model whose engine cannot run, names the recipient, and opens no thread", async () => {
+    const { api, profile, mint, newBot } = use();
+    const chief = await newBot("Unusable chief");
+    const helper = await newBot("Unusable helper");
+    const before = (await profile(helper)).tasks.length;
+    const refused = await api("POST", "/api/internal/coordinate-bots", {
+      botIds: [helper], message: "Review on the spare engine.", thread: "new", reply: "none", modelSelection: spare,
+    }, await mint(chief, (await profile(chief)).threadId));
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(String(refused.body.error)).toContain("Unusable helper");
+    expect(String(refused.body.error)).toContain("can't run now");
+    expect((await profile(helper)).tasks).toHaveLength(before);
+  }, hostTimeout(60_000));
+
+  it("validates every recipient before opening any thread", async () => {
+    const { api, ok, profile, mint, newBot } = use();
+    const chief = await newBot("All or nothing chief");
+    const good = await newBot("All or nothing good");
+    const bad = await newBot("All or nothing bad");
+    await ok("PATCH", `/api/bots/${good}/tasks/${(await profile(good)).threadId}`, { modelSelection: spare, updateBotDefault: true });
+    expect(await profile(good)).toMatchObject({ modelSelection: spare });
+    const goodBefore = (await profile(good)).tasks.length, badBefore = (await profile(bad)).tasks.length;
+    const refused = await api("POST", "/api/internal/coordinate-bots", {
+      botIds: [good, bad], message: "Review on the spare engine everywhere.", thread: "new", reply: "none", modelSelection: spare,
+    }, await mint(chief, (await profile(chief)).threadId));
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(String(refused.body.error)).toContain("All or nothing bad");
+    expect((await profile(good)).tasks).toHaveLength(goodBefore);
+    expect((await profile(bad)).tasks).toHaveLength(badBefore);
   }, hostTimeout(60_000));
 });

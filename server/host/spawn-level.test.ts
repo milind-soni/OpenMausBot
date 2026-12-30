@@ -13,11 +13,11 @@ const drivers: Record<string, string> = { claude: "claudeAgent", codex: "codex" 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
 
 /** The host's wiring (index.ts): a turn's level has its floors applied, and only the owner may raise one. */
-function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string> } = {}) {
+function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string>; givesWay?: (selection: ModelSelection, botModel: ModelSelection) => "unavailable" | "signed-out" | null } = {}) {
   const store = new Store(claude);
   const own = createOwnThreads({
     store, registry: { instances: () => [], cliTarget: (id) => ({ driverKind: drivers[id]! }) }, node: () => undefined,
-    current: () => undefined, proposalRefusal: () => null, givesWay: () => null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
+    current: () => undefined, proposalRefusal: () => null, givesWay: (selection, botModel) => options.givesWay?.(selection, botModel) ?? null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
     // sourceApprovalMode: a guest's or a fenced turn (`floored`) and a Bot API thread run at Ask, whatever the thread says.
     sourceLevel: (botId, threadId) => options.floored?.has(threadId) || store.taskByThread(botId, threadId)?.botApi
       ? "ask" : approvalModeFor(store.projectBotForTask(botId, threadId)!),
@@ -206,5 +206,26 @@ describe("a thread a bot opens from a conversation takes that conversation's lev
     const spawned = spawnAll(h, bot, api.threadId, teammate);
     expect(spawned.own).toEqual(["ask", "ask", "ask"]);
     expect(spawned.teammate).toEqual(["ask", "ask"]);
+  });
+});
+
+describe("a model picked for a coordinate_bots thread is not swapped out", () => {
+  beforeEach(() => {
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("fails an explicitly picked thread when its model cannot run, while default threads keep falling back", () => {
+    const h = host({ givesWay: (selection) => selection.instanceId === "codex" ? "unavailable" : null });
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    const fallback = h.store.createTask(bot.id, "Default", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true }, undefined, codex)!;
+    const own = h.store.createTask(bot.id, "Own", false, undefined, { botId: bot.id, name: bot.name, at: 1 }, undefined, codex)!;
+
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBe("gpt-5 can't run now: its engine is unavailable. Nothing ran on another model in its place; open it again on a model list_models offers.");
+    expect(h.own.swapRefusal(bot, fallback.threadId, false)).toBeNull();
+    expect(h.own.swapRefusal(bot, own.threadId)).toContain("Nothing ran on another model in its place");
+    const reloaded = new Store(claude);
+    expect(reloaded.taskByThread(bot.id, picked.threadId)?.openedBy?.pickedModel).toEqual(codex);
+    expect(reloaded.taskByThread(bot.id, fallback.threadId)?.openedBy?.pickedModel).toBeUndefined();
   });
 });

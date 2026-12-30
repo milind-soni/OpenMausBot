@@ -53,15 +53,15 @@ function withoutBlankTeamSetupFields(input: Json): Json {
 }
 
 /** Tools whose model choice (effort / variant) strict engines fill with blanks, and the argument that holds it. */
-const MODEL_CHOICE_ARGUMENT: Readonly<Record<string, string>> = { create_bot: "modelSelection", propose_model: "model_selection", start_thread: "model_selection" };
+const MODEL_CHOICE_ARGUMENT: Readonly<Record<string, string>> = { create_bot: "modelSelection", propose_model: "model_selection", start_thread: "model_selection", coordinate_bots: "model_selection" };
 
 export function dropBlankArguments(name: string, input: Json): Json {
   if (!jsonRecord(input)) return input;
   if (name === "propose_team_setup") return withoutBlankTeamSetupFields(input);
   const selectionKey = Object.hasOwn(MODEL_CHOICE_ARGUMENT, name) ? MODEL_CHOICE_ARGUMENT[name] : undefined;
-  if (selectionKey && input[selectionKey] !== undefined) return { ...input, [selectionKey]: withoutBlankModelChoice(input[selectionKey]) };
+  const withModel = selectionKey && input[selectionKey] !== undefined ? { ...input, [selectionKey]: withoutBlankModelChoice(input[selectionKey]) } : input;
   const keys = Object.hasOwn(BLANK_MEANS_LEFT_OUT, name) ? BLANK_MEANS_LEFT_OUT[name] : undefined;
-  const given = keys ? withoutBlank(input, keys, blankText) : input;
+  const given = keys ? withoutBlank(withModel, keys, blankText) : withModel;
   // append and prefer never use old_text, so a blank or null one there is only "not given".
   return name === "memory_update" && (input.action === "append" || input.action === "prefer") ? withoutBlank(given, ["old_text"]) : given;
 }

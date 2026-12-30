@@ -129,6 +129,13 @@ const MESSAGE_MAX = 12_000;
 const HANDOFF_REASON_MAX = 200;
 const HANDOFF_DONE_WHEN_MAX = 1_000;
 
+const MODEL_SELECTION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 }, variant: { type: "string", minLength: 1 } },
+  required: ["instanceId", "model"],
+} as const;
+
 const CHIEF_PROFILE_TARGET = " A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section.";
 const CHIEF_SKILL_ACTION = "teammates";
 const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in one go (action teammates).";
@@ -200,7 +207,9 @@ const TOOL_DEFINITIONS = [
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
       thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
-      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." },
+      model_selection: { ...MODEL_SELECTION_SCHEMA, description: "Only with thread \"new\": ids (and effort or variant) as list_models gives them; this thread only." },
+      in_my_folder: { type: "boolean", description: "Default true." },
       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
@@ -299,13 +308,7 @@ const TOOL_DEFINITIONS = [
         title: { type: "string", description: "The thread's name: one short line, at most 80 characters, specific enough to tell it apart from the others (for example \"QA: PR #412 login fix\")." },
         message: { type: "string", description: "The complete first message of the thread — everything the run needs, since it will not see this conversation." },
         folder: { type: "string", description: "Optional: the name of one of your existing folders to file the thread under. Leave out unless the person named one." },
-        model_selection: {
-          type: "object",
-          additionalProperties: false,
-          properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 }, variant: { type: "string", minLength: 1 } },
-          required: ["instanceId", "model"],
-          description: "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model.",
-        },
+        model_selection: { ...MODEL_SELECTION_SCHEMA, description: "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model." },
         report_back: { type: "boolean", description: "True: its result resumes you here; end your turn. Not in a room." },
         helper: { type: "boolean", description: "With report_back: a temporary helper. Its thread folds under Helpers while it works and is archived once its result is back." },
       },
@@ -328,7 +331,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "Ids for start_thread or coordinate_bots model_selection, by engine; some have variants. current is yours. more matches search. unusable: why not; unavailable: how to connect. Copy exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

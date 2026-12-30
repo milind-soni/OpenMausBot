@@ -41,10 +41,10 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
   return {
     own,
     refusal,
-    /** A report-back thread whose model can no longer run fails with this reason instead of running on the bot's own model. */
-    swapRefusal(bot: BotRecord, threadId: string): string | null {
-      const chosen = store.taskByThread(bot.id, threadId)?.modelSelection;
-      const reason = chosen && cannotRun(chosen, bot);
+    /** A thread whose chosen model can no longer run fails with this reason instead of running on the bot's own model. */
+    swapRefusal(bot: BotRecord, threadId: string, ownThread = true): string | null {
+      const task = store.taskByThread(bot.id, threadId), chosen = task?.modelSelection;
+      const reason = chosen && (ownThread || task?.openedBy?.pickedModel !== undefined) ? cannotRun(chosen, bot) : null;
       return reason ? `${reason} Nothing ran on another model in its place; open it again on a model list_models offers.` : null;
     },
     /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */

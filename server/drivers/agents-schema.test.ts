@@ -148,6 +148,7 @@ describe("every agents call is held to its full schema", () => {
 
   it("reads blank model effort and variant as left out, not as values out of bounds", () => {
     expect(all.filter(blankLeftOut).map(([label]) => label)).toEqual([
+      "coordinate_bots model_selection.effort minLength", "coordinate_bots model_selection.variant minLength",
       "start_thread model_selection.effort minLength", "start_thread model_selection.variant minLength",
     ]);
     const args = { title: "t", message: "m", model_selection: { instanceId: "codex", model: "gpt", effort: "", variant: "" } };
@@ -156,9 +157,11 @@ describe("every agents call is held to its full schema", () => {
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toContain("effort");
   });
 
-  it("accepts a variant in start_thread model_selection", () => {
+  it("accepts a variant in start_thread or coordinate_bots model_selection", () => {
     const args = { title: "t", message: "m", model_selection: { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" } };
     expect(outOfBounds("start_thread", fullInputSchema("start_thread"), args)).toBeUndefined();
+    expect(outOfBounds("coordinate_bots", fullInputSchema("coordinate_bots"), { bot_ids: ["a"], message: "m", thread: "new", model_selection: args.model_selection })).toBeUndefined();
+    expect(outOfBounds("coordinate_bots", fullInputSchema("coordinate_bots"), { bot_ids: ["a"], message: "m", thread: "new", model_selection: { instanceId: "", model: "m" } })).toContain("model_selection.instanceId");
   });
 
   it("reads a null as a field left out, and names every problem up to four", () => {

@@ -221,6 +221,17 @@ describe("team creation with every optional field filled in", () => {
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual(modelSelection);
   });
+
+  it("start_thread keeps its own refusal wording for a malformed model_selection", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("start_thread", { title: "Review", message: "Review it.", model_selection: { instanceId: "codex" } },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Review" }));
+    expect(result).toEqual({
+      text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.",
+      isError: true,
+    });
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("mcp_server", () => {
@@ -974,6 +985,18 @@ it("falls back to a nonblank camelCase groupId when group_id is blank", async ()
     const { result, calls } = await coordinate({ ...BASE, group_id: "room-9", groupId: "room-9" });
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.groupId).toBe("room-9");
+  });
+
+  it("forwards model_selection trimmed, drops blank effort or variant, and refuses a malformed choice before sending", async () => {
+    const { result, calls } = await coordinate({ ...BASE, thread: "new", model_selection: { instanceId: " codex ", model: " gpt-5 ", effort: " high ", variant: " " } });
+    expect(result.isError).toBeFalsy();
+    expect(calls).toEqual([{ path: "/api/internal/coordinate-bots", body: { botIds: ["bot-scout"], message: "Review the draft.", thread: "new", modelSelection: { instanceId: "codex", model: "gpt-5", effort: "high" } } }]);
+    for (const model_selection of [null, "codex", {}, { instanceId: "codex" }, { model: "gpt-5" }, { instanceId: "codex", model: "gpt-5", effort: 1 }, { instanceId: "codex", model: "gpt-5", variant: 1 }]) {
+      const refused = await coordinate({ ...BASE, thread: "new", model_selection });
+      expect(refused.result.isError, JSON.stringify(model_selection)).toBe(true);
+      expect(refused.result.text).toBe("coordinate_bots model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.");
+      expect(refused.calls).toEqual([]);
+    }
   });
 });
 

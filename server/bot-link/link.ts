@@ -623,6 +623,7 @@ export function createBotLink(deps: BotLinkDeps) {
     return context.problem ? context.problem
       : call.groupId && call.groupId !== context.address.groupId ? `${place}'s bots are in no room here: hand it to the bot from your own conversation, or from the room you are speaking in`
       : call.answers || call.post || call.ownThread ? `That does not reach ${place} yet: send the bot plain work or a question instead`
+      : call.modelSelection ? `That does not reach ${place} yet: model_selection works only on teammates on this server; leave it out for a bot on ${place}`
       : call.consult && call.reply === "none" ? "consult asks a question whose answer comes back to you; leave reply out" : null;
   }
   /** On a computer: work no person waits on, for a Cloud that cannot be reached now, that waits no longer (away.ts): why, or
