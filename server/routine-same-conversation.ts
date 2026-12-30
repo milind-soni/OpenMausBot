@@ -14,3 +14,11 @@ export function continuedConversation(runs: readonly RoutineRun[], run: RoutineR
   const previous = run.target === "bot" ? previousEventThread(runs, run) : null;
   return previous && exists(previous) ? previous : null;
 }
+
+/** A scheduled routine keeps one conversation for the person to read, not for the engine: a run that joins it starts a new
+ * session behind a fresh-start divider; the last run's report rides along only when the routine has continuity on.
+ * Otherwise run N reads every run before it, its stale tool results included, until a summary drops the bot's rules.
+ * A webhook or app event keeps its history: one conversation is opted into there, and its events can be one exchange. */
+export function startsFreshEachRun(run: Pick<RoutineRun, "sameConversation" | "target" | "triggerSource">): boolean {
+  return run.sameConversation === true && run.target === "bot" && run.triggerSource !== "webhook";
+}

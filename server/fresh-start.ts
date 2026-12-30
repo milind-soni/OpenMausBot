@@ -16,7 +16,7 @@ type FreshStartStore = Pick<Store, "activePath" | "appendMessage" | "patchTask" 
 
 /** Writes the session state first: a divider with the old session still resumable would look fresh and not be. `rewound`
  * makes the next turn send sessionReset, so a process kept warm for this thread is closed rather than reused. */
-export function startFresh(store: FreshStartStore, botId: string, threadId: string): Message | null {
+export function startFresh(store: FreshStartStore, botId: string, threadId: string, by: "person" | "harness" = "person"): Message | null {
   const task = store.taskByThread(botId, threadId);
   if (!task) return null;
   store.patchTask(botId, threadId, {
@@ -28,7 +28,7 @@ export function startFresh(store: FreshStartStore, botId: string, threadId: stri
   if (!newest || isFreshStart(newest)) return null;
   return store.appendMessage(threadId, {
     role: "bot", kind: "compaction",
-    compaction: { summary: "", firstKeptId: "", foldedThroughId: newest.id, tokensBefore: 0, by: "person", fresh: true },
+    compaction: { summary: "", firstKeptId: "", foldedThroughId: newest.id, tokensBefore: 0, by, fresh: true },
   });
 }
 
