@@ -480,7 +480,7 @@ async function sayLeft(here, there, going, localJson) {
     const but = files.filter((file) => stands.get(file.path) !== file.sha256).map((file) => sha(file.path).slice(0, 16));
     if (but.length > MOST_NAMED) continue;
     const left = sha(files.map((file) => `${file.path}\0${file.sha256}\n`).join(""));
-    await localJson(`/api/cloud-send/files?left=${left}${but.length ? `&but=${but.join(".")}` : ""}&bot=${bot}`, { timeoutMs: LOCAL_LISTING_MS }).catch(() => null);
+    try { await localJson(`/api/cloud-send/files?left=${left}${but.length ? `&but=${but.join(".")}` : ""}&bot=${bot}`, { timeoutMs: LOCAL_LISTING_MS }); } catch {}
   }
 }
 
