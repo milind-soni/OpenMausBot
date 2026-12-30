@@ -247,6 +247,9 @@ describe("My Cloud takes a file", () => {
     expect(await was()).toEqual([]);
     renameSync(at("lib/Table"), at("lib/table"));
     expect(await was(), "and back").toEqual([["workspaces/b1/lib/table/row.ts", "workspaces/b1/lib/Table/row.ts"]]);
+    if ((await read()).folds?.case) return;
+    mkdirSync(at("lib/TABLE")); writeFileSync(at("lib/TABLE/row.ts"), "two");
+    expect(await was(), "two that both could be it").toEqual([]);
   });
 
   it("sets each file of a bot coming back aside in a place of its own, and is a conflict when it can't: nothing here is written over", async () => {

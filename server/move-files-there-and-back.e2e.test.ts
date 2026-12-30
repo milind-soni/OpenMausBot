@@ -121,17 +121,21 @@ it("a folder the person puts in the place of the bot's keeps its name, though th
 }, hostTimeout(600_000));
 
 it("a file My Cloud renamed only in case arrives where the disk takes both for one name, and the move ends", async (context) => {
-  const bot = await made("Ida", { "notes.md": "notes 1\n", "plan.md": "plan 1\n" });
+  const bot = await made("Ida", { "notes.md": "notes 1\n", "plan.md": "plan 1\n", "strasse.md": "way 1\n" });
   if (!existsSync(file("desktop", bot, "NOTES.md"))) context.skip();
+  // Only some of these disks take "\u00df" and "ss" for one letter: with the same text the file is there either way.
+  const oneName = existsSync(file("desktop", bot, "stra\u00dfe.md"));
   await goes(bot);
   renameSync(file("cloud", bot, "notes.md"), file("cloud", bot, "Notes.md"));
   renameSync(file("cloud", bot, "plan.md"), file("cloud", bot, "Plan.md"));
+  renameSync(file("cloud", bot, "strasse.md"), file("cloud", bot, "stra\u00dfe.md"));
   writeFileSync(file("cloud", bot, "Plan.md"), "plan, on My Cloud\n");
   await comesHome(bot);
-  expect(Object.values(files("desktop", bot))).toEqual(["notes 1\n", "plan, on My Cloud\n"]);
+  expect(Object.values(files("desktop", bot))).toEqual(["notes 1\n", "plan, on My Cloud\n", "way 1\n"]);
+  expect(existsSync(file("desktop", bot, "stra\u00dfe.md"))).toBe(oneName);
   expect(aside("desktop", bot)).toEqual(["plan 1\n"]);
   await goes(bot);
-  expect(Object.keys(files("cloud", bot))).toHaveLength(2);
+  expect(Object.keys(files("cloud", bot))).toHaveLength(3);
 }, hostTimeout(600_000));
 
 it("a file kept beside My Cloud's own on the way out keeps its name here on the way back, whatever became of it there", async () => {

@@ -4,7 +4,7 @@
 // credential's fingerprint under a fresh nonce (this computer's private port against My Cloud's /verify-secrets).
 import { createHash, randomBytes } from "node:crypto";
 import { AUTOMATION_KINDS, EMPTY, unchangedThere, writtenWhole } from "./cloud-send-parts.mjs";
-import { fileArrived, foldFor } from "./cloud-send-kinds.mjs";
+import { fileArrived, foldFor, loose } from "./cloud-send-kinds.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -212,7 +212,7 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     // A copy sends a conversation's setting once: one cleared on My Cloud since is My Cloud's (`settled`).
     if (Object.keys(record(head.settings) ? head.settings : {}).some((key) => (!record(held.settings) || held.settings[key] === undefined) && !(copy && settled[head.threadId]?.includes(key)))) gaps.settings.push(head.threadId);
   }
-  const files = new Map(list(there.files).map((file) => [file.path, file])), fold = foldFor(here, there);
+  const files = new Map(list(there.files).map((file) => [file.path, file])), fold = loose(foldFor(here, there));
   for (const file of list(here.files)) {
     const bot = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u.exec(file.path)?.[1];
     if (bots.has(bot) && !fileArrived(file, files, fold)) gaps.files.push(file.path);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { createMoveKinds, fileArrived, foldFor, keptBoth, planFiles } from "./cloud-send-kinds.mjs";
+import { createMoveKinds, fileArrived, foldFor, keptBoth, loose, planFiles } from "./cloud-send-kinds.mjs";
 import { AT_ONCE } from "./cloud-send-together.mjs";
 import { growToFit, moveFit } from "./cloud-space.mjs";
 
@@ -78,6 +78,15 @@ test("a file one of the two disks knows under another spelling of its name is th
   assert.deepEqual(goes([{ ...file(at("c.md"), "three"), came: sha("two") }, file(at("C.md"), "four")], held(file(at("c.MD"), "two"))), [[at("c.md"), "new"], [at("C.md"), "new"]]);
   const letters = foldFor({ folds: { case: true } });
   assert.deepEqual([["\u0131", "i"], ["\u0131", "I"], ["\u00df", "ss"], ["\u1e9e", "\u00df"], ["\u03a3", "\u03c2"], ["K", "k"]].map(([a, b]) => letters(`${a}.md`) === letters(`${b}.md`)), [false, false, false, true, true, true]);
+  // Letters only some disks take for one: the same bytes are there under either name, and no other file ever gives way to it.
+  for (const [now, was] of [["stra\u00dfe.md", "strasse.md"], ["STRASSE.md", "stra\u00dfe.md"], ["\ufb01n.md", "fin.md"], ["\u0390.md", "\u0399\u0308\u0301.md"]]) {
+    const same = held(file(at(was), "one"));
+    assert.equal(fileArrived(file(at(now), "one"), same, loose(mac)), true, now);
+    assert.deepEqual(goes([file(at(now), "one")], same), []);
+    assert.equal(fileArrived(file(at(now), "two"), held(...same.values(), file(keptBoth(at(was), "Studio"), "two")), loose(mac)), true, "beside, by either name");
+  }
+  assert.deepEqual(goes([{ ...file(at("stra\u00dfe.md"), "two"), came: sha("one") }], held({ ...file(at("strasse.md"), "one"), came: sha("one") })), [[at("stra\u00dfe.md"), "new"]]);
+  assert.deepEqual(goes([file(at("stra\u00dfe.md"), "one"), file(at("strasse.md"), "one")], held(file(at("strasse.md"), "one"))), [[at("stra\u00dfe.md"), "new"]], "both here: both go");
   assert.equal(foldFor({ folds: { case: true } })("\u00c9.md") === foldFor({ folds: { case: true } })("e\u0301.md"), false, "a disk that ignores case alone");
 });
 

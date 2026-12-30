@@ -354,15 +354,15 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
       const all = listed.length < MAX_BOT_FILES, held = movedTo as (BotMovedTo & { back?: true }) | undefined;
       const present = new Set(listed.map((file) => file.path));
       const { came, left, gone } = movedOf(deps.dataDir, id, all ? present : undefined);
-      // Null for two that were one name but for its spelling: which of them it was nobody knows.
-      const before = new Map<string, string | null>();
-      for (const path of gone) before.set(oneSpelling(path), before.has(oneSpelling(path)) ? null : path);
+      // Null for two that were one name but for its spelling, or two here now: which of them it was nobody knows.
+      const single = (paths: string[]) => { const out = new Map<string, string | null>(); for (const path of paths) out.set(oneSpelling(path), out.has(oneSpelling(path)) ? null : path); return out; };
+      const before = single(gone), now = single(gone.length ? listed.map((file) => file.path).filter((path) => !came.has(path) && !left.has(path)) : []);
       // On its way back, or living elsewhere: a file that is still what the bot left with is older than what it brings.
       const away = held !== undefined && (held.state === "moved" || held.back === true);
       for (const file of listed) {
         const brought = away && left.get(file.path) === file.sha256 ? file.sha256 : came.get(file.path);
         // Renamed here only in case: no move knows it by this name, and the one it knew is gone.
-        const was = came.has(file.path) || left.has(file.path) ? null : before.get(oneSpelling(file.path));
+        const was = now.get(oneSpelling(file.path)) === file.path ? before.get(oneSpelling(file.path)) : null;
         files.push({ ...file, ...(brought ? { came: brought } : {}), ...(was ? { was } : {}) });
       }
       // Held to leave: what it leaves with now is said once the check has passed (`left`, above).

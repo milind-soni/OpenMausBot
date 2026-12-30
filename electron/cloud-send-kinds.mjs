@@ -52,14 +52,21 @@ export function keptBoth(path, label, nth = 1) {
 }
 
 /** One spelling for every name one of the two disks takes for the same (`folds`, server/cloud-send-files.ts foldsNames),
- * or null when both tell every name apart, as a server too old to say counts. */
+ * or null when both tell every name apart, as a server too old to say counts. `loosely`: also for letters only some disks
+ * take for one, "ß" and "ss" or "ﬁ" and "fi" (a Mac's does). That says the same bytes are there, and nothing else: a file
+ * never takes the place of one with such a name, both are kept. */
 export function foldFor(...sides) {
   const folds = (what) => sides.some((side) => side?.folds?.[what] === true);
   const letters = folds("case"), accents = folds("accents");
-  // Letter by letter: "ı" is not "i", and "ß" is not taken for "ss", as only some disks do (both files are kept then).
+  // Letter by letter, and "ı" is not "i".
   const cased = (name) => name.replace(/[^ıß]/gu, (letter) => { const upper = letter.toUpperCase(); return upper.length === letter.length ? upper.toLowerCase() : letter; });
-  return letters || accents ? (path) => { const one = accents ? path.normalize("NFC") : path; return letters ? cased(one) : one; } : null;
+  const written = (name) => name.split("ı").map((part) => part.toUpperCase().toLowerCase()).join("ı");
+  const spelled = accents ? (name) => name.normalize("NFC") : (name) => name;
+  if (!letters) return accents ? spelled : null;
+  return (path, loosely = false) => { const one = cased(spelled(path)); return spelled(loosely ? written(one) : one); };
 }
+/** `fold` for whether a file's bytes are there (foldFor `loosely`). */
+export const loose = (fold) => fold && ((path) => fold(path, true));
 
 /** Whether My Cloud holds this file of this computer's: the same bytes at its path or under its kept-both name, by one
  * spelling of either (`fold`). */
@@ -101,6 +108,9 @@ export function planFiles(here, there, sent, label, returning = new Set(), fold 
   const spelled = fold ? Map.groupBy([...there.values()].filter((held) => !mine.has(held.path)), (held) => fold(held.path)) : null;
   /** What My Cloud has at this path: under another spelling, only when one file here and one there have that name. */
   const heldAt = (path) => { const others = there.has(path) ? null : spelled?.get(fold(path)); return others?.length === 1 && spellings.get(fold(path)).length === 1 ? others[0] : there.get(path); };
+  // Two files here whose names only some disks take for one both go; the disk there says whether it holds both.
+  const sameBytes = loose(fold), alike = sameBytes ? Map.groupBy(here, (file) => sameBytes(file.path)) : null;
+  const arrived = (file) => fileArrived(file, there, alike?.get(sameBytes(file.path)).length === 1 ? sameBytes : fold);
   const taken = new Set(mine.keys());
   /** A name beside that is no other file's, or that holds what an earlier pass put beside for this one. */
   const beside = (file) => {
@@ -113,7 +123,7 @@ export function planFiles(here, there, sent, label, returning = new Set(), fold 
   };
   const plan = [];
   for (const file of here) {
-    if (fileArrived(file, there, fold)) continue;
+    if (arrived(file)) continue;
     const held = heldAt(file.path);
     if (!held) plan.push({ ...file, to: file.path, mode: "new" });
     else if (sent[held.path] === held.sha256 || (returning.has(ownerOf(file.path)) && outgrown(file, held, mine, fold))) plan.push({ ...file, to: held.path, mode: "replace", expect: held.sha256 });
