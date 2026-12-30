@@ -583,6 +583,9 @@ const support: AcpSupport = {
   },
   deviceSignIn: KIMI_DEVICE_SIGN_IN,
 
+  // kimi-code 2.11.1 answers session/load for a live session but keeps the MCP servers it was opened with, so their
+  // per-turn tokens stay those of the first turn.
+  restartOnMcpChange: true,
   // -m is a global commander option and must precede `acp` (0.29.1).
   resolveTurnModel: (model, env) => (model ? ensureKimiInjectAlias(model, env) : model),
   selectModel: { configId: "model" },
