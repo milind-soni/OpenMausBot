@@ -36,7 +36,7 @@ let appsReading: Promise<void> | null = null;
 function forgetComposioIdentity(cfg: AppConfig): void {
   identity = null;
   apps = null;
-  composio.connectionsChanged(cfg);
+  composio.connectionsOwnerChanged(cfg);
 }
 
 async function brokerFetch(path: string, init: RequestInit = {}): Promise<Response> {
