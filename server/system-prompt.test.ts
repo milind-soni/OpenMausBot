@@ -179,9 +179,12 @@ describe("buildSystemPrompt", () => {
       { id: "setup", label: "Setup", text: " Set yourself up." },
       { id: "skill-instructions", label: "Skill instructions", text: " Use the deploy skill." },
       { id: "routine-execution", label: "Routine execution", text: ROUTINE_EXECUTION_PROMPT },
+      { id: "routine-thread-rule", label: "Rules for this automation", text: " This conversation holds the runs." },
       { id: "automation-reply", label: "Automation reply", text: AUTOMATION_REPLY_PROMPT },
       { id: "webhook", label: "Webhook provenance", text: WEBHOOK_PROMPT },
     ]);
+    // a person's reply between two runs of a routine must not change the prefix those runs share
+    expect(built.volatile).toContain("This conversation holds the runs.");
     expect(built.volatile).toContain("Use the deploy skill.");
     expect(built.volatile).toContain(ROUTINE_EXECUTION_PROMPT);
     // a routine run that reports elsewhere reads the bot's own cached prefix

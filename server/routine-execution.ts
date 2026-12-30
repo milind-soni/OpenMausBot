@@ -63,6 +63,12 @@ export function continuityCarry(run: RoutineRun, routines: readonly Pick<Routine
   };
 }
 
+/** For a person's own turn in a conversation that holds a routine's runs. A rule said there lives only in that conversation: no
+ * memory capture reads it, and a summary drops it, while the routine's instructions are sent whole on every run. */
+export function routineThreadRulePrompt(routine: { id: string; name: string }): string {
+  return ` This conversation holds the runs of your automation ${JSON.stringify(routine.name)} (trigger id ${routine.id}). When the person tells you here how its runs should go from now on ("from now on…", "always…", "never…", "next time…", or a lasting correction of what a run did), put it in that automation's own instructions in this same turn, before you reply: read them in full with trigger_info, then use trigger action update with all of them and the person's rule added in their own words. For this automation that is the place for the rule, not a skill and not memory: its instructions reach every run whole, and a rule kept only in this conversation is lost when the conversation is summarized. Say in one line that you changed the automation. A request about this one run changes nothing.`;
+}
+
 export function composeExecutionPrompt(
   routine: { id: string; name: string; trigger: RoutineRunTrigger; runOn: RoutineRunOn },
   prompt: string,
