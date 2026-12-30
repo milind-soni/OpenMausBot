@@ -281,9 +281,11 @@ output just now` and the command's last two lines in the card.
 When the turn has sent nothing at all for two minutes, the line says so in both
 modes ("nothing new for 3 min"), counted from its last frame, never from before
 the turn. It says nothing while no turn has started (a room waiting for a member
-busy elsewhere) or the connection is down, and counts again after a reconnect that
-had to reload the chat. These replies say one sentence and then go silent for 15
-minutes:
+busy elsewhere), the bot waits for the person's answer or the connection is down,
+and counts again after a reconnect that had to reload the chat. For a bot in another
+place (My Cloud or an own server) that place's stream must also have brought a frame
+or a ping in the last 40 seconds, and the count starts again after any gap in it.
+These replies say one sentence and then go silent for 15 minutes:
 
 ```sh
 FAKE_CLAUDE_REPLIES='[["I will build it now.","Done."]]' FAKE_CLAUDE_STREAM_CADENCE=400:900000 \

@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { WorkingTimer } from "@/components/WorkingIndicator";
 import { phraseAt, phraseHoldMs } from "@/lib/live-activity";
 import { quietText, silenceText } from "@/lib/now-steps";
+import { placeStreamLive } from "@/lib/place-chat";
 import { useOnline } from "@/lib/use-online";
 import { useStoreSelector } from "@/state/store-select";
 import { useSilentSince } from "@/state/turn-status";
@@ -73,11 +74,11 @@ function QuietPart({ quiet }: { quiet: StepQuiet }) {
 
 /** "nothing new for 5 min" when the whole turn has gone silent; until then, and while that cannot be known (no turn has
  * started, or the connection is down), `children`. */
-function SilencePart({ threadId, since, children }: { threadId: string; since: number | null; children?: ReactNode }) {
+function SilencePart({ threadId, since, placed, children }: { threadId: string; since: number | null; placed: boolean; children?: ReactNode }) {
   const now = useSharedClock(15_000);
   const connected = useStoreSelector((state) => state.connected), online = useOnline();
   const lastFrame = useSilentSince(threadId);
-  const text = since !== null && connected && online ? silenceText(Math.max(lastFrame, since), now) : undefined;
+  const text = since !== null && connected && online && (!placed || placeStreamLive(now)) ? silenceText(Math.max(lastFrame, since), now) : undefined;
   return text ? <><Dot /><span data-turn-silent="" className="shrink-0 text-[12px] text-ink-tertiary">{text}</span></> : children;
 }
 
@@ -101,6 +102,7 @@ export function TurnPresence({
   hover,
   quiet,
   threadId,
+  placed = false,
   stepCount,
   milestones,
   voice,
@@ -127,6 +129,8 @@ export function TurnPresence({
   quiet?: StepQuiet;
   /** The thread whose live frames tell whether the turn has gone silent. */
   threadId?: string;
+  /** The bot lives in another place, so its frames come on that place's stream and not on this page's own. */
+  placed?: boolean;
   /** Tool calls started in the current turn, shown beside the timer while the bot is working. */
   stepCount?: number;
   milestones?: string;
@@ -210,7 +214,7 @@ export function TurnPresence({
           <span>{label ?? t("chat.typing")}</span>
         )}
       </span>
-      {quiet ? now && <QuietPart quiet={quiet} /> : silentThread ? <SilencePart threadId={silentThread} since={since}>{stepsDone}</SilencePart> : stepsDone}
+      {quiet ? now && <QuietPart quiet={quiet} /> : silentThread ? <SilencePart threadId={silentThread} since={since} placed={placed}>{stepsDone}</SilencePart> : stepsDone}
     </span>
   ) : showWorking ? (
     <span id={statusId} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 leading-none" data-turn-status>
@@ -247,7 +251,7 @@ export function TurnPresence({
           {quiet && <QuietPart quiet={quiet} />}
         </>
       )}
-      {silentThread && !quiet && <SilencePart threadId={silentThread} since={since} />}
+      {silentThread && !quiet && <SilencePart threadId={silentThread} since={since} placed={placed} />}
     </span>
   ) : null;
   return (

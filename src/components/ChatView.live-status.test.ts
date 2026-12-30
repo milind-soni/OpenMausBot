@@ -44,6 +44,7 @@ vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: (_props: Compon
 const { ChatView } = await import("./ChatView");
 const { noteTurnEvent, resetTurnLive } = await import("@/state/turn-status");
 const { publishMissedFrames } = await import("@/lib/live-events");
+const { keepLive, resetPlaceChatForTest } = await import("@/lib/place-chat");
 const { useActivityFocus } = await import("@/lib/activity-focus");
 
 const THREAD = "selected";
@@ -249,6 +250,78 @@ describe("Simple mode's working line", () => {
       render(busyBot([ask]));
       expect(silence()).toBe("nothing new for 6 min");
     });
+  });
+});
+
+describe.each([true, false])("a My Cloud bot's silence, on a stream of its own (advanced: %s)", (advanced) => {
+  type Stream = ReturnType<NonNullable<Parameters<typeof keepLive>[2]>["createEventSource"]>;
+  let streams: Stream[], shown: boolean, awake: boolean, page: EventTarget;
+  const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+  const arrives = (frame: object) => act(() => streams.at(-1)!.onmessage?.({ data: JSON.stringify(frame) }));
+  const words = () => arrives({ kind: "runtime", event: { eventId: `e${++seq}`, provider: "claudeAgent", threadId: THREAD, createdAt: "", turnId: "t1", type: "content.delta", streamKind: "assistant_text", delta: "more " } });
+  const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+  const healthy = async (seconds: number) => { for (let past = 0; past < seconds; past += 15) { await pass(15); arrives({ kind: "ping" }); } };
+  const setShown = (next: boolean) => act(() => { shown = next; page.dispatchEvent(new Event("visibilitychange")); });
+
+  beforeEach(() => {
+    mode.advanced = advanced;
+    [streams, shown, awake, page] = [[], true, true, new EventTarget()];
+    keepLive("cloud:bot", () => {}, {
+      createEventSource: () => { const stream: Stream = { onopen: null, onerror: null, onmessage: null, close: () => {} }; streams.push(stream); return stream; },
+      visible: () => shown, awake: async () => awake, target: page as unknown as Window,
+    });
+    streams[0]!.onopen?.();
+    arrives({ kind: "hello", resumed: false });
+    words();
+    render({ ...busyBot([ask]), id: "cloud:bot" });
+  });
+  afterEach(() => resetPlaceChatForTest());
+
+  it("is said at two minutes while the stream's pings keep coming, and ends with the next word", async () => {
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+    words();
+    expect(silence()).toBeUndefined();
+  });
+
+  it("is never said once the stream goes dead without closing, and counts from its first frame after that", async () => {
+    for (let past = 0; past < 5 * 60; past += 15) { await pass(15); expect(silence()).toBeUndefined(); }
+    arrives({ kind: "ping" });
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+  });
+
+  it("is not said after the window was hidden until the stream is back, and counts from then", async () => {
+    await healthy(120);
+    expect(silence()).toBe("nothing new for 2 min");
+    awake = false;
+    setShown(false);
+    await pass(170);
+    setShown(true);
+    expect(silence()).toBeUndefined();
+    await pass(15);
+    expect(silence()).toBeUndefined();
+    awake = true;
+    await pass(10);
+    expect(streams, "the look again found My Cloud awake").toHaveLength(2);
+    arrives({ kind: "hello", resumed: true });
+    expect(silence()).toBeUndefined();
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+  });
+
+  it("goes with the stream when it drops", async () => {
+    await healthy(120);
+    expect(silence()).toBe("nothing new for 2 min");
+    awake = false;
+    act(() => streams[0]!.onerror?.());
+    expect(silence()).toBeUndefined();
   });
 });
 

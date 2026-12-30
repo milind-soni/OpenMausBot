@@ -22,7 +22,7 @@ vi.mock("@/lib/team-shell", async (importOriginal) => ({ ...await importOriginal
 const { GroupView } = await import("./GroupView");
 const { noteTurnEvent, resetTurnLive } = await import("@/state/turn-status");
 afterAll(() => vi.unstubAllGlobals());
-afterEach(() => { resetTurnLive(); vi.useRealTimers(); fixture.shell = false; });
+afterEach(() => { resetTurnLive(); vi.useRealTimers(); fixture.shell = false; fixture.bots = [ada]; });
 
 const ada = { id: "ada", name: "Ada", color: "blue", busy: true, messages: [], notifications: true, unread: false, title: "", description: "", modelSelection: { instanceId: "test", model: "default" } } as unknown as Bot;
 fixture.bots = [ada];
@@ -64,5 +64,17 @@ describe("a room's speaker through a long turn", () => {
 
     const running = draw([ask, said, look], { busyBotId: "ada", working: true, turnStartedAt: look.at - 3 * 60_000 });
     expect(running, "a turn known to have started says how long it has been quiet").toContain("nothing new for 3 min");
+  });
+
+  it.each([true, false])("says nothing about silence while the speaker waits for the person's answer (team layout: %s)", (shell) => {
+    fixture.shell = shell;
+    vi.useFakeTimers({ now: at });
+    engine("turn.progress");
+    vi.setSystemTime(at + 3 * 60_000);
+    const question: Message = { id: "q", role: "bot", kind: "options", at: at + 6_000, from: said.from!, card: { title: "Red or blue?", options: [] } } as unknown as Message;
+    fixture.bots = [{ ...ada, activity: "waiting-on-you" }];
+    expect(draw([ask, said, question])).not.toContain("nothing new");
+    fixture.bots = [{ ...ada, activity: "working" }];
+    expect(draw([ask, said]), "a member that is only silent still says so").toContain("nothing new for 3 min");
   });
 });
