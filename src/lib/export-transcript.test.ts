@@ -3,6 +3,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 
 import { visibleMessages, type Bot, type Message } from "@/state/store";
 import { composeMessage, fileAttachment } from "./composer-attachments";
+import { stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard";
 import { WIDGET_SAMPLES } from "../../shared/widget-samples";
 import { parseWidgetInput, widgetToText } from "../../shared/widget";
 import {
@@ -225,6 +226,12 @@ describe("export-transcript", () => {
     const text = "\n    if ready:\n        run()\n";
     const markdown = formatReplyMarkdown({ text, author: "Coder", at: 1 });
     expect(fromMarkdown(markdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
+
+    const leaked = "<SYSTEM_MESSAGE>hidden</SYSTEM_MESSAGE>\n\n    if ready:\n        run()\n";
+    const cleaned = stripLeakedSystemHarnessMessages(leaked, { preserveIndentation: true });
+    const sanitizedMarkdown = formatReplyMarkdown({ text: cleaned, author: "Coder", at: 1 });
+    expect(sanitizedMarkdown).not.toContain("<SYSTEM_MESSAGE>");
+    expect(fromMarkdown(sanitizedMarkdown).children.at(-1)).toMatchObject({ type: "code", value: "if ready:\n    run()" });
   });
 
   it("names a reply file after its sender and the time it was sent", () => {

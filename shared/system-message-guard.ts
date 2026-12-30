@@ -110,7 +110,10 @@ function stripTeammateReports(text: string): string {
 }
 
 /** Strips leaked harness system messages and prompt injection preambles from text. */
-export function stripLeakedSystemHarnessMessages(text: string | null | undefined): string {
+export function stripLeakedSystemHarnessMessages(
+  text: string | null | undefined,
+  options?: { preserveIndentation?: boolean },
+): string {
   if (!text || typeof text !== "string") return "";
   let result = text.replace(SYSTEM_TAG_BLOCK_REGEX, "");
   result = result.replace(UNCLOSED_SYSTEM_TAG_REGEX, "");
@@ -118,6 +121,10 @@ export function stripLeakedSystemHarnessMessages(text: string | null | undefined
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
   result = stripTeammateReports(result);
+  if (options?.preserveIndentation) {
+    const trimmed = result.replace(/^(?:[ \t]*(?:\r\n?|\n))+/, "").replace(/(?:(?:\r\n?|\n)[ \t]*)+$/, "");
+    return trimmed.trim() ? trimmed : "";
+  }
   return result.trim();
 }
 
