@@ -43,7 +43,7 @@ const QUERY_CSS = `function (css) {
     for (const element of root.querySelectorAll(css)) found.push(element);
     for (const element of root.querySelectorAll("*")) if (element.shadowRoot) visit(element.shadowRoot);
   };
-  visit(this);
+  visit(document);
   return found.length === 1 ? found[0] : found.length;
 }`;
 
@@ -78,7 +78,7 @@ const QUERY_TEXT = `function (text, exact, pointer) {
       if (matches(element) && ![...element.children].some(matches)) found.push(element);
     }
   };
-  visit(this);
+  visit(document);
   if (found.length !== 1) return found.length;
   const label = found[0];
   if (pointer) {

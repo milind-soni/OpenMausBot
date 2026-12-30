@@ -26,6 +26,20 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it.each(["#choice", 'text="Select this"', 'xpath=//button[@id="choice"]'])("uses the isolated frame directly for %s", async (selector) => {
+    await page.navigate(fx.page("/isolated-query", `<button id="choice" onclick="if (event.isTrusted) document.title='Selected'">Select this</button>
+      <button onclick="document.title='Wrong'">Something else</button>
+      <script>
+        document.querySelectorAll = document.createTreeWalker = document.evaluate = () => { throw Error("page method"); };
+      </script>`));
+    const start = run.trace.length;
+    await page.click({ selector });
+    const commands = run.trace.slice(start);
+    expect(await page.evaluate("document.title")).toBe("Selected");
+    expect(commands.filter(({ method, params }) => method === "Runtime.evaluate" && params.expression === "document")).toHaveLength(0);
+    expect(commands.some(({ method, params }) => method === "Runtime.callFunctionOn" && typeof params.executionContextId === "number")).toBe(true);
+  });
+
   it.each([
     { selector: 'xpath=//button[@id="invoice"]' },
     { selector: '//button[normalize-space()="Open invoice"]' },
