@@ -25,7 +25,7 @@ beforeEach(async () => {
     });
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
-  fx = await launchCloudSendFixture({ cloudSignedIn: false, cloudEnv: {
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-credit-${randomBytes(8).toString("hex")}`, cloudSignedIn: false, cloudEnv: {
     OMB_CLOUD_AI_URL: `http://127.0.0.1:${(relay.address() as AddressInfo).port}/v1`, OMB_CLOUD_AI_TOKEN: `omb_ai_${randomBytes(32).toString("base64url")}`,
   } });
 }, hostTimeout(90_000));
