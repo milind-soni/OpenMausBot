@@ -201,10 +201,12 @@ const ownAddresses = () => Object.values(networkInterfaces()).flatMap((entries) 
  * which answers for its public name alone, would refuse every page. What edge-routes.caddy then runs before its host rules
  * (unset: nothing, a blank line): a request from a proxy in OMB_CLOUD_TRUSTED_PROXIES that names its client gets the public name.
  *
- * Security: `private_ranges` holds loopback and this machine's own addresses, where bots' processes are, so those are never
- * the proxy: not loopback, not an address the machine had at start, and not the address the connection came in on (a machine
- * resumed elsewhere may have a new one). Such a peer keeps the Host it sent and is counted as itself, whatever client it
- * names. The name opens no session: a local process could always send it itself (server/request-auth.ts decides who it is).
+ * Security: `private_ranges` holds loopback and this machine's own addresses, where bots' processes are. Never the proxy:
+ * loopback, an address the machine had at start, a peer that came in on loopback, and a peer whose address is the one it came
+ * in on. Such a peer keeps the Host it sent and is counted as itself, whatever client it names. Not caught: a process that
+ * connects from an address the machine got later to another one of its own. It gains the naming of a client (lockout, log)
+ * and no session: a local process could always send the public name itself (server/request-auth.ts decides who it is).
+ * `host` is the public address's host with its port, if it has one, as a browser's own Origin does.
  */
 export function edgeHostRule(env: NodeJS.ProcessEnv, host: string, own?: readonly string[]): string {
   const raw = env.OMB_CLOUD_EDGE_HOST_REWRITTEN?.trim() ?? "";
@@ -215,7 +217,7 @@ export function edgeHostRule(env: NodeJS.ProcessEnv, host: string, own?: readonl
   if (!proxies) invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN needs OMB_CLOUD_TRUSTED_PROXIES: the proxy that rewrites Host");
   const here = ["127.0.0.0/8", "::1", ...(own ?? ownAddresses()).filter((address) => isIP(address))].map((address) => `'${address}'`).join(", ");
   return [
-    `@fromHere expression \`remote_ip(${here}) || {http.request.remote.host} == {http.request.local.host}\``,
+    `@fromHere expression \`remote_ip(${here}) || {http.request.remote.host} == {http.request.local.host} || {http.request.local.host}.startsWith('127.') || {http.request.local.host} == '::1'\``,
     "vars @fromHere client_ip {remote_host}",
     "@hostRewritten {",
     `\tremote_ip ${proxies}`,
@@ -321,7 +323,7 @@ export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.
     OMB_WEBHOOK_PUBLIC_URL: env.OMB_WEBHOOK_PUBLIC_URL || config.publicOrigin,
     [CLOUD_SECRETS_FD_ENV]: String(SECRETS_FD),
   };
-  const hostRule = edgeHostRule(env, cloudHomeHost(config));
+  const hostRule = edgeHostRule(env, new URL(config.publicOrigin).host);
   const edge: NodeJS.ProcessEnv = {
     PATH: env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: "/tmp/omb-edge",
     XDG_DATA_HOME: "/tmp/omb-edge/data", XDG_CONFIG_HOME: "/tmp/omb-edge/config",
