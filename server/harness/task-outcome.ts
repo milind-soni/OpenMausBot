@@ -79,7 +79,7 @@ export function checkOutcome(check: TaskCheck, reply: string, messages: () => re
   return {};
 }
 
-export function resumeProgress(text: string, requestId: string, root: string | undefined, messages: () => readonly Message[]): string {
+export function resumeProgress(text: string, requestId: string, root: string | undefined, messages: () => readonly Message[], turnText = ""): string {
   if (!/^\s*(?:please\s+)?(?:resume|continue|pick up where|finish (?:the|that|this)|keep going)\b/i.test(text)) return "";
   const path = messages();
   const end = path.findLastIndex(m => m.id === requestId);
@@ -92,13 +92,14 @@ export function resumeProgress(text: string, requestId: string, root: string | u
   const steps = progress.flatMap(({ tool }) => tool && !tool.setup && /^[\w.-]{1,64}$/.test(tool.name)
     ? [tool.name + (tool.ok === undefined ? " unconfirmed" : tool.ok ? " succeeded" : " failed")] : []).slice(-8);
   const previous = progress.findLast(m => m.checkedFile)?.checkedFile;
-  const info = ["Prior request: " + request.text.slice(0, 800)];
+  const info = turnText.includes(request.text) ? [] : ["Prior request: " + request.text.slice(0, 800)];
   if (steps.length) info.push("Recent tool outcomes: " + steps.join(", "));
   if (root && previous) {
     const now = inspectOutput(root, previous.path);
     info.push("Output " + previous.path + ": " + (now.issue ?? (now.file?.sha256 === previous.sha256 ? "unchanged" : "changed since last check")) +
       (now.rows !== undefined ? ", data rows " + now.rows : ""));
   }
+  if (!info.length) return "";
   const note = renderRecall([{ source: "conversation", label: "Previous progress in this thread", at: request.at, snippet: info.join("\n"), literal: true }], 2400);
   return note ? "Recheck mutable state before resuming. Use the latest approved rules. Never repeat a side effect with an uncertain result without checking it first.\n" + note.text : "";
 }
