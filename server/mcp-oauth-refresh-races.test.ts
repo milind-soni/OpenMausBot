@@ -146,6 +146,19 @@ it("never presents a refresh token it already sent, so a rotating server does no
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
+it("ends the refused sign-in when a joined proactive refresh loses its reply", async () => {
+  manager.adopt("docs", resource, record("short", Date.now() + 30_000), () => true);
+  const first = manager.accessToken("docs", resource);
+  const request = await nextRequest();
+  const refused = manager.tokenRefused("docs", resource, "short-access");
+  request.response.destroy();
+  await first;
+  expect(await refused).toBe("ended");
+  expect(manager.authState("docs", resource)).toBe("needs-sign-in");
+  expect(await manager.accessToken("docs", resource)).toBeNull();
+  expect(requests).toHaveLength(0);
+});
+
 it("keeps using an unexpired access token after losing the refresh response", async () => {
   manager.adopt("docs", resource, record("short", Date.now() + 30_000), () => true);
   const first = manager.accessToken("docs", resource);

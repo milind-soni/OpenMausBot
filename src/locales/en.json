@@ -10234,7 +10234,7 @@
   "grokMove.connect.copy": "Copy the link",
   "grokMove.connect.where": "In Grok Bot, open Connect apps, choose Add a custom connector at the bottom, name it MausBot, paste this as the Server URL, then choose Add plugin.",
   "grokMove.connect.ask": "Then send this to any of your Grok Bots:",
-  "grokMove.connect.askPrompt": "Use the MausBot connector to move all my bots to MausBot, with their pages and files.",
+  "grokMove.connect.askPrompt": "Use the MausBot connector to move all my bots to MausBot, with their pages and files. If names repeat, add each bot’s ID to its name and use that name for its setup, pages and files.",
   "grokMove.connect.copyAsk": "Copy the request",
   "grokMove.connect.privacy": "The link stays on until you turn it off in Settings, and it never changes. What your agents send passes through {app}'s own service on the way to this computer and is not kept there. Anyone who has the link can send Bots and tasks here, so keep it to yourself.",
   "grokMove.connector.title": "MausBot MCP",
