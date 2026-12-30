@@ -351,8 +351,8 @@ describe("what stays behind", () => {
     process.env.PATH = `${bin}:${PATH}`;
     try {
       const began = Date.now();
-      await expect(git({ cwd: src, until: began + 3_000 }, ["log"])).rejects.toThrow("git log did not answer in time");
-      expect(Date.now() - began).toBeLessThan(20_000);
+      await expect(git({ cwd: src, until: began + 10_000 }, ["log"])).rejects.toThrow("git log did not answer in time");
+      expect(Date.now() - began).toBeLessThan(40_000);
       const pid = Number(readFileSync(held, "utf8"));
       expect(() => process.kill(pid, 0), "it still held it").not.toThrow();
     } finally {

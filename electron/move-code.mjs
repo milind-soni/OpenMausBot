@@ -208,7 +208,9 @@ export function createCodeCarrier({ botId, id, source, target, refuse, called = 
     const agreed = kept.read()?.agreed;
     if (!look?.goes || !Array.isArray(agreed)) return;
     const at = cwd ?? await worksIn(from), names = { folder: (at && called(at)) || "" };
-    const now = codeFresh({ lines: codeLines(look, names, t), said: codeSaid(look, names, at) }, agreed);
+    // A yes to older commits nobody had time to check holds for what the longer look of a move finds in them.
+    const unread = { goes: true, unchecked: true }, seen = look.history && agreed.includes(codeSaid(unread, names)[1]) ? unread : look;
+    const now = codeFresh({ lines: codeLines(seen, names, t), said: codeSaid(seen, names, at) }, agreed);
     if (now.length) throw refused({ now });
   };
   const looked = counted([source, target], async (from, to) => {

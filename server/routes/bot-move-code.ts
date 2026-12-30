@@ -63,6 +63,8 @@ export interface BotMoveCodeDeps {
     patchBot(id: string, patch: Partial<BotRecord>): unknown; patchTask(botId: string, threadId: string, patch: { cwd: string; resumeCursors: Record<string, never> }): unknown };
   /** How long a request waits for its answer. */
   answerMs?: number;
+  /** How long the older commits are read: for a step somebody waits at, and for a move. */
+  historyMs?: { step?: number; moving?: number };
 }
 
 const olderSaid = (history: string | null | undefined) => (history === undefined ? { unchecked: true } : history ? { history } : {});
@@ -76,7 +78,7 @@ async function tidy(folder: string): Promise<void> {
 }
 
 export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
-  const { dataDir, store, answerMs = ANSWER_MS } = deps;
+  const { dataDir, store, answerMs = ANSWER_MS, historyMs = {} } = deps, movingMs = historyMs.moving ?? MOVING_MS;
   const arriving = (bot: string) => join(dataDir, "workspaces", bot, PROJECTS_DIR, ".arriving");
   const reading = join(dataDir, "tmp", "move-code");
   const jobs = new Map<string, Promise<Answer>>(), last = new Map<string, Promise<unknown>>();
@@ -109,7 +111,7 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     await tidy(reading);
     const scratch = readingDir(bot.id, `look-${ask}`);
     try {
-      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project, moving ? MOVING_MS : undefined);
+      const project = await readProject({ folder: bot.cwd, scratch, there, others: others(bot) }), { manifest, weighs } = project, history = await secretInHistory(project, moving ? movingMs : historyMs.step);
       return { status: 200, body: { v: 1, goes: true, name: manifest.name, branch: manifest.branch, files: manifest.files, bytes: weighs + manifest.bytes, ...olderSaid(history) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }
   }
@@ -122,7 +124,7 @@ export function createBotMoveCodeRoutes(deps: BotMoveCodeDeps): RouteHandler {
     await rm(folder, { recursive: true, force: true });
     await mkdir(folder, { recursive: true, mode: 0o700 });
     try {
-      const project = await readProject({ folder: cwd, scratch, there, others: others(bot) }), history = await secretInHistory(project, MOVING_MS);
+      const project = await readProject({ folder: cwd, scratch, there, others: others(bot) }), history = await secretInHistory(project, movingMs);
       const made: Packed = await packProject(project, join(folder, "pack"));
       return { status: 200, body: { v: 1, goes: true, folder: cwd, manifest: project.manifest, pack: made, ...olderSaid(history) } };
     } finally { await rm(scratch, { recursive: true, force: true }); }

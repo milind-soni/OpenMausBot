@@ -210,6 +210,23 @@ test("only what the person agreed to goes: looked at before the copy, and again 
   }
 });
 
+test("a yes to older commits that there wasn't time to check holds when a move, which has longer, finds an environment file in them", async () => {
+  const names = { folder: "~/app", from: null, place: "Garage" }, unchecked = codeSaid({ goes: true, unchecked: true }, names, "/home/me/app");
+  const holds = { goes: true, history: ".env" };
+  const said = (what, w) => (what.endsWith("/look") ? reply(200, holds) : what.endsWith("/pack") ? reply(200, { ...holds, folder: w.cwd, manifest: MANIFEST, pack: { size: w.pack.length, sha256: createHash("sha256").update(w.pack).digest("hex") } }) : null);
+  for (const step of ["prepare", "carry"]) {
+    const w = world({ said });
+    w.project.agreed = unchecked;
+    await w.code[step]();
+    // Only for the folder it was said of.
+    w.cwd = "/home/me/other";
+    await assert.rejects(w.code[step](), (error) => error.refused && error.look.now.length === 2);
+    w.cwd = "/home/me/app";
+    w.project.agreed = codeSaid({ goes: true }, names, w.cwd);
+    await assert.rejects(w.code[step](), (error) => error.refused && error.look.now.length === 1);
+  }
+});
+
 test("a folder of the same name elsewhere is not the one agreed to, and a yes from before folders were marked is held to its lines", async () => {
   const names = { folder: "app", from: "Garage", place: null }, look = { goes: true, unchecked: true }, said = codeSaid(look, names, "/srv/a/app");
   assert.deepEqual([said.length, folderOf(said), folderOf(codeSaid(look, names))], [3, said[2], undefined]);

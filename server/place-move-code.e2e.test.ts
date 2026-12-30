@@ -423,8 +423,11 @@ it("a server from before code went along: the step says so, and the bot moves as
 }, hostTimeout(180_000));
 
 it("code that can't go any more after the yes stops the move with nothing changed, and the bot can still go without it", async () => {
-  const { bot, src } = await working("Merger");
+  const { bot } = await working("Merger");
   expect((await main.page("place-move:facts", bot.id, garageKey)).code.goes).toBe(true);
+  // It works in another folder by then, which is the one that is spoken of.
+  const src = repository(join(fx.root, "projects", "merger-second"));
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { cwd: src })).status).toBe(200);
   writeFileSync(join(src, ".git", "MERGE_HEAD"), `${run(src, "rev-parse", "HEAD").trim()}\n`);
   const before = digest(src);
   await main.page("place-move:start", bot.id, garageKey);

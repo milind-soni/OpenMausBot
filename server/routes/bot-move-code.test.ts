@@ -130,6 +130,18 @@ it("waits a while and then says it is working, and the same ask gets the one ans
   expect((await from.call("POST", `${ROUTE}/look`, ask)).body).toMatchObject({ goes: true, name: "app", branch: "main" });
 });
 
+it("a step that waits reads the older commits for a short time, a move and its pack for a longer one", async () => {
+  put(src, ".env", "KEY=1"); commit(src, "in"); rmSync(join(src, ".env")); commit(src, "out");
+  const there = await codeThere(BOT, await place("garage", "server", { ...coming }));
+  const said = async (name: string, historyMs: BotMoveCodeDeps["historyMs"]) => {
+    const from = await place(name, "computer", { cwd: src }, { historyMs });
+    const ask = async (what: string, more: object) => { const { history, unchecked } = (await from.call("POST", `${ROUTE}/${what}`, { v: 1, ask: `${what}-${Object.keys(more).length}`, there, ...more })).body; return history ?? (unchecked ? "unchecked" : "none"); };
+    return [await ask("look", {}), await ask("look", { moving: true }), await ask("pack", { id: "move-1" })];
+  };
+  expect(await said("short", { step: 0 })).toEqual(["unchecked", ".env", ".env"]);
+  expect(await said("long", { moving: 0 })).toEqual([".env", "unchecked", "unchecked"]);
+});
+
 it("a move that ended without a word leaves its files a day at most", async () => {
   const from = await place("laptop", "computer", { cwd: src }), to = await place("garage", "server", { ...coming });
   const code = carrier(from, to, "lost");

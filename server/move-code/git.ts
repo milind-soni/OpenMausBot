@@ -60,7 +60,7 @@ export function git(where: GitWhere, args: readonly string[], { input, allow = [
     const fail = (error: Error) => {
       failed ??= error;
       stopGroup(child, 0);
-      given ??= setTimeout(() => { for (const end of [child.stdin, child.stdout, child.stderr, file]) end?.destroy(); child.unref(); reject(failed!); }, GIVE_UP_MS);
+      given ??= setTimeout(() => { clearTimeout(timer); for (const end of [child.stdin, child.stdout, child.stderr, file]) end?.destroy(); child.unref(); reject(failed!); }, GIVE_UP_MS);
     };
     const timer = setTimeout(() => fail(new GitFailed(`git ${args[0]} did not answer in time`)), left);
     file?.on("error", (error) => fail(error));
