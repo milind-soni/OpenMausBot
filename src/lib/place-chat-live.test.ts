@@ -1,6 +1,7 @@
 // The live stream of a My Cloud bot open in place never wakes My Cloud by itself: once it has gone quiet it opens again
 // only after main says My Cloud is awake (the Admin's word), on a retry or on the person's input.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { silentSince } from "@/state/turn-status";
 import { keepLive, resetPlaceChatForTest } from "./place-chat";
 
 class Source {
@@ -82,7 +83,10 @@ it("a first open that never connects tries again at once, even while the Admin's
 
 it("reads the bot again as background work when the stream starts over", async () => {
   keepLive("cloud:scout", () => {}, platform());
+  silentSince("scout-thread");
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
   made[0]!.onmessage?.({ data: JSON.stringify({ kind: "hello", cursor: "s:1", resumed: false }) });
+  expect(silentSince("scout-thread"), "what came meanwhile was not seen, so its silence counts again").toBe(Date.now());
   await settle();
   const [path, init] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!;
   expect(String(path)).toBe("/api/bots/cloud%3Ascout?messages=80");

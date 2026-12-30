@@ -245,6 +245,9 @@ export interface SignedInSessionResponse {
   expiresAt: number;
   via: "bearer" | "cookie" | "ticket";
   environmentId: string;
+  /** Who is signed in, the same each time they sign in to this server. A device paired by code where nothing else says whose
+   * it is counts as a person of its own until it is paired again. Absent: a server from before this. */
+  person?: string;
   email?: string;
   owner?: string;
   hosted?: true;

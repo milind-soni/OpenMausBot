@@ -36,7 +36,7 @@ function codeOf(cause: string, tool: NonNullable<Message["tool"]>): FailureCode 
   const fixed = fixedCode(cause);
   if (fixed === START_CODES.notInstalled || NOT_RUNNABLE.test(cause)) return "engine_missing";
   if (fixed === "stalled" || STOPPED_FOR_TIME.test(cause)) return "timeout";
-  if (fixed?.startsWith("trial_")) return "provider_limit";
+  if (fixed?.startsWith("trial_") || tool.trialCredit) return "provider_limit";
   if (fixed) return "internal";
   if (rejectsKey(httpStatusOf(cause) ?? 0, cause) || NO_KEY.test(cause)) return "engine_auth";
   const kind = engineFailureKind(cause);
