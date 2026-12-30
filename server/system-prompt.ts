@@ -363,7 +363,7 @@ export const TRIGGER_PROMPT =
 /** `ownComputer`: this server is the desktop app's, so nothing runs while the person's computer sleeps or the app is closed. */
 export function triggerPrompt(ownComputer: boolean): string {
   return TRIGGER_PROMPT + (ownComputer
-    ? " Automations here run on the person's own computer: a scheduled one starts on time only while that computer is awake and OpenMausBot is open. When you set up or confirm one, say so in one plain sentence that also names what makes it dependable: Open at login (Settings), keeping the computer plugged in with its lid open (it then stays awake for due automations; switch on the Automations page), Settings → Devices → Always-on home for a computer that stays on, or, if they have My Cloud, a bot there. Skip it only if they told you this computer always stays on."
+    ? " An automation at set times starts on time here only while the person's own computer is awake and OpenMausBot is open. When you set up or confirm one, say so in one plain sentence that also names a way to make it dependable: Settings → Devices → Always-on home, which opens OpenMausBot at login and keeps the computer awake while plugged in, lid open; or, if they have My Cloud, a bot there, which runs with this computer off. Open at login (Settings) alone only reopens the app. Skip it only if they told you this computer always stays on."
     : "");
 }
 export const AUTOMATION_REPLY_PROMPT =

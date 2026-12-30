@@ -725,9 +725,11 @@ describe("how every bot replies", () => {
 
   it("says a scheduled automation needs the computer awake and the app open, only on the person's own computer", () => {
     const own = triggerPrompt(true);
-    expect(own).toContain("only while that computer is awake and OpenMausBot is open");
+    expect(own).toContain("An automation at set times starts on time here only while the person's own computer is awake and OpenMausBot is open");
     expect(own).toContain("say so in one plain sentence");
-    for (const way of ["Open at login", "switch on the Automations page", "Settings → Devices → Always-on home", "if they have My Cloud"]) expect(own).toContain(way);
+    expect(own).toContain("Always-on home, which opens OpenMausBot at login and keeps the computer awake while plugged in, lid open");
+    expect(own).toContain("if they have My Cloud, a bot there, which runs with this computer off");
+    expect(own).toContain("Open at login (Settings) alone only reopens the app");
     const alwaysOn = triggerPrompt(false);
     expect(alwaysOn).toContain("when the first run is");
     expect(alwaysOn).not.toMatch(/awake|Open at login|Always-on home/);
