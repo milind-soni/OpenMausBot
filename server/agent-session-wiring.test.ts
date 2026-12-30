@@ -120,7 +120,7 @@ describe("createAgentSessionRoutesFor", () => {
   it("refuses a bot whose engine has no registered session provider", async () => {
     const listed = await call(routesFor("openaiCompat"), "/api/bots/bot-1/agent-sessions");
     expect(listed.status).toBe(400);
-    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, or Hermes");
+    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, or OpenCode");
   });
 
   it("maps every registered driver kind through sessionImportField and keeps grokBuild non-native", async () => {
@@ -134,11 +134,13 @@ describe("createAgentSessionRoutesFor", () => {
     expect(sessionImportField(registry, "grokAgent")).toEqual({ sessionImportAgent: "grok" });
     expect(sessionImportField(registry, "grokBuild")).toEqual({ sessionImportAgent: "grok" });
     expect(sessionImportField(registry, "hermesAgent")).toEqual({ sessionImportAgent: "hermes" });
+    expect(sessionImportField(registry, "opencodeGo")).toEqual({ sessionImportAgent: "opencode" });
     expect(sessionImportField(registry, "openai-compat")).toEqual({});
 
     const cfg = {
       instances: {
         grokBuild: { driver: "grokBuild" },
+        opencodeGo: { driver: "opencodeGo" },
         hermes: { driver: "hermesAgent" },
       },
     } as unknown as AppConfig;
@@ -162,6 +164,7 @@ describe("createAgentSessionRoutesFor", () => {
       { id: "deepseek", label: "DeepSeek Harness" },
       { id: "grok", label: "Grok" },
       { id: "hermes", label: "Hermes" },
+      { id: "opencode", label: "OpenCode" },
     ]);
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
@@ -212,7 +215,7 @@ describe("createAgentSessionRoutesFor", () => {
 
     const refused = await call(routesFor("openaiCompat", cfg, { registry }), "/api/bots/bot-1/agent-sessions");
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, Agent A, or Agent B");
+    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes, OpenCode, Agent A, or Agent B");
 
     const handler = routesFor("instA", cfg, { bots: [existingBot], registry });
     const listA = await call(handler, "/api/bots/bot-1/agent-sessions?agent=agent-a");

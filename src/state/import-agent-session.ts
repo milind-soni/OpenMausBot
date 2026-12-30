@@ -10,6 +10,7 @@ export type ImportAgent =
   | "deepseek"
   | "grok"
   | "hermes"
+  | "opencode"
   | (string & {});
 
 /** Creates the conversation from an imported terminal session and selects it, without blocking the dispatcher. */

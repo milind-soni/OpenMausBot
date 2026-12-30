@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, and Hermes sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, Hermes, and OpenCode sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -626,6 +626,20 @@ describe("AgentSessionSearch", () => {
     hermesDb.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('hermes-s1', 'user', 'Hermes shared token ALBATROSS', 1793535001)").run();
     hermesDb.close();
 
+    const opencodeHome = join(root, "opencode");
+    mkdirSync(opencodeHome, { recursive: true });
+    const ocV1Id = "ses_V1LegacyBase62Id000001";
+    const ocDb = new DatabaseSync(join(opencodeHome, "opencode.db"));
+    ocDb.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+    ocDb.prepare("INSERT INTO session VALUES (?, NULL, ?, ?, ?, ?)").run(ocV1Id, sharedDir, "OpenCode V1 Session", 1793537000000, 1793537010000);
+    ocDb.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run("vm1", ocV1Id, 1793537001000, 1793537001000, JSON.stringify({ role: "user" }));
+    ocDb.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)").run("vp1", "vm1", ocV1Id, 1793537001000, 1793537001000, JSON.stringify({ type: "text", text: "OpenCode V1 shared token ALBATROSS" }));
+    ocDb.close();
+
     const targets = [
       { agent: "pi", home: piHome },
       { agent: "antigravity", home: geminiHome },
@@ -633,6 +647,7 @@ describe("AgentSessionSearch", () => {
       { agent: "deepseek", home: dshHome },
       { agent: "grok", home: grokHome },
       { agent: "hermes", home: hermesHome },
+      { agent: "opencode", home: opencodeHome },
     ] as const;
 
     for (const target of targets) {
@@ -640,9 +655,11 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(6);
-    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "deepseek", "grok", "hermes", "muse", "pi"]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 6)).toBe(true);
+    expect(combined?.total).toBe(7);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual([
+      "antigravity", "deepseek", "grok", "hermes", "muse", "opencode", "pi",
+    ]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 7)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");

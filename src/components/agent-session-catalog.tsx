@@ -10,6 +10,7 @@ import {
   DeepSeekMark,
   GrokMark,
   HermesMark,
+  OpenCodeMark,
   PiMark,
   PresetProviderMark,
 } from "./ProviderIcons";
@@ -34,6 +35,7 @@ const AGENT_CATALOG: Readonly<Record<string, AgentCatalogEntry>> = {
   deepseek: { labelKey: "agentSessions.deepseekHarness", renderIcon: () => <DeepSeekMark size={16} /> },
   grok: { labelKey: "agentSessions.grok", renderIcon: () => <GrokMark size={16} /> },
   hermes: { labelKey: "agentSessions.hermes", renderIcon: () => <HermesMark size={16} /> },
+  opencode: { labelKey: "agentSessions.opencode", renderIcon: () => <OpenCodeMark size={16} /> },
 };
 
 export function getAgentLabel(id: ImportAgent, fallbackLabels?: ReadonlyMap<ImportAgent, string>): string {
