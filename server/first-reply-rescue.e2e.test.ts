@@ -63,3 +63,28 @@ it("posts one rescue notice into a silent first reply, readable as plain text, a
     removeTempDir(scratch);
   }
 }, 120_000);
+
+it("names the person's message in a room's rescue notice, so it can be sent again on another AI", async () => {
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang", OMB_FIRST_REPLY_NOTICE_MS: "1500" });
+  const { url } = fixture.info;
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const result = await response.json() as any;
+    expect(response.ok, JSON.stringify(result)).toBe(true);
+    return result;
+  };
+  try {
+    const ids: string[] = [];
+    for (const name of ["Pip", "Scout"]) ids.push((await api("POST", "/api/bots", { name })).bot.id);
+    const { group } = await api("POST", "/api/groups", { name: "First task", memberIds: ids, setup: { defaultResponder: { kind: "everyone" }, bulletin: "" } });
+    const { threadId } = group;
+    await api("POST", `/api/groups/${group.id}/messages`, { threadId, text: "Draft a lead tracker", mentions: ids });
+    await vi.waitFor(async () => {
+      const messages = (await api("GET", `/api/threads/${threadId}/messages?limit=100`)).messages as any[];
+      const asked = messages.find((message) => message.role === "user");
+      expect(messages.find((message) => message.tool?.rescue)?.tool.rescue).toMatchObject({ botId: ids[0], threadId, groupId: group.id, requestMessageId: asked.id });
+    }, { timeout: 20_000, interval: 200 });
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);

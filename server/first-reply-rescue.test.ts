@@ -13,7 +13,7 @@ const event = (fields: Record<string, unknown>): RuntimeEvent =>
 let currentTurn = "turn-1";
 const started = (turnId = "turn-1", threadId = THREAD) => { currentTurn = turnId; return event({ type: "turn.started", turnId, threadId }); };
 
-function harness(options: { quiet?: boolean; speaker?: { botId: string; name: string; color: string }; live?: () => boolean; leftOpen?: Message[] } = {}) {
+function harness(options: { quiet?: boolean; speaker?: { botId: string; name: string; color: string }; live?: () => boolean; leftOpen?: Message[]; roomRequests?: Record<string, string> } = {}) {
   const rows = new Map<string, Message[]>();
   const append = vi.fn((threadId: string, message: Omit<Message, "id" | "at">) => {
     const row = { ...message, id: `m-${(rows.get(threadId)?.length ?? 0) + 1}`, at: Date.now() } as Message;
@@ -43,6 +43,7 @@ function harness(options: { quiet?: boolean; speaker?: { botId: string; name: st
     live: (_threadId, _turnId) => options.live?.() ?? true,
     leftOpen: () => (options.leftOpen ?? []).map((message) => ({ threadId: THREAD, message })),
     requests: { get: () => ({ messageId: `request-of-${currentTurn}`, turnId: currentTurn }) },
+    roomRequest: (_threadId, botId) => options.roomRequests?.[botId],
   });
   return { rescue, rows: (threadId = THREAD) => rows.get(threadId) ?? [], append, patch };
 }
@@ -258,5 +259,15 @@ describe("first-reply rescue", () => {
     rescue.onEvent(started());
     vi.advanceTimersByTime(20_000);
     expect(rows()[0]).toMatchObject({ from: speaker, tool: { rescue: { botId: "bot-1", groupId: "room-1" } } });
+  });
+
+  it.each([
+    ["names the person's message a room bot was asked with", { "bot-1": "ask-1" }, "ask-1"],
+    ["names no message for a room bot the person did not ask", { "bot-2": "ask-1" }, undefined],
+  ])("%s", (_label, roomRequests, requestMessageId) => {
+    const { rescue, rows } = harness({ speaker: { botId: "bot-1", name: "Maus", color: "green" }, roomRequests });
+    rescue.onEvent(started());
+    vi.advanceTimersByTime(20_000);
+    expect(rows()[0]!.tool!.rescue!.requestMessageId).toBe(requestMessageId);
   });
 });
