@@ -1721,6 +1721,20 @@ credit, the Admin also sets:
   still runs) are only failed turns. A background call (a title, a summary)
   the relay refuses for good ends the credit the same way. Chat words each
   refusal again in the reader's language (`shared/trial-credit.ts`).
+- **A plan's monthly credit.** It runs through the same relay and engine. `402`
+  `plan_credit_used_up` reads as used up, `402` `plan_credit_unavailable` as no
+  longer on this Cloud and `400` `plan_credit_too_low` as too little left. The
+  person reads the relay's own sentence, its renewal date included. The same
+  token pays again next period, so the first two are never kept: the engine
+  stops offering itself for one minute, then the next turn tries the credit
+  again, so a routine that runs one bot runs at its first slot after the
+  credit returns. Known limit: a routine that posts in a room or starts a room
+  goal does not. After its third failed run its scheduled runs are skipped for
+  an hour, then for four hours after each further failure.
+  Meanwhile My Cloud keeps its chats on screen instead of its
+  engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
+  key held while the credit lasts is released the first time it runs out and is
+  not held again when the credit comes back.
 
 ## Pairing: the Admin's signed request
 
@@ -2142,7 +2156,8 @@ judge a pending timer by a wall-clock time stored when it was set.
   now or running (one waiting on a person doesn't count: their answer wakes
   the home), no work one bot handed another still moving on by itself (an
   assignment queued, running or due to resume its requester, or a report to
-  send; one parked on a person's answer doesn't count), no Live call, no cloud
+  send; one parked on a person's answer doesn't count), no look or writing for
+  Suggestions from your bots under way, no Live call, no cloud
   computer on or starting (its idle timer
   lives in this process), no maintenance (backup or restore, Move to Cloud, an
   engine or browser install, a provider sign-in until it finishes, fails, is
@@ -2172,7 +2187,8 @@ its own nonces. `200`:
 the Admin ever asks.
 `nextDueAt` is the earliest enabled routine's next run or queued run's retry,
 or, while a bot waits for something (`wait_until`), 30 minutes on, so its
-checks go on that often: the Admin starts a sleeping home a minute before it
+checks go on that often, or, with Suggestions from your bots on, the next look or
+urgent alert, at most once a day: the Admin starts a sleeping home a minute before it
 (3 minutes for one stopped to sleep, which boots). `wokeAt` is the boot, or
 the last resume (noticed as a jump of the clock, by the tick or by a request).
 `wokeBy` (additive) is the first request after that, if one came within 30 s:
@@ -2933,17 +2949,42 @@ that stops before that leaves the line as it was. It holds the line of a stopped
 move the same way. A line an older app's move left is made live at a newer app's
 first start: what changed on My Cloud since that move stays, the rest goes there
 from the frozen copy, and what doesn't arrive after three tries is named on the
-done line. Once this computer's bots are home again, such a bot is shown here,
-looked at once per app version. The bot's project code isn't carried by **Move
-everything**, so a bot that had a checkout of its own on My Cloud works in that
-one again, as it was left.
+done line. A try whose sending or check breaks counts too; one in which My Cloud
+can't be reached doesn't, nor one a slow My Cloud cut short after it got further,
+up to ten of those. The wait after each that failed grows from an hour to
+twelve; a longer one (this computer's clock was set back) is over. Once this
+computer's bots are home again, such a bot is shown here, looked at once per app
+version. The bot's project code isn't carried by **Move everything**, so a bot
+that had a checkout of its own on My Cloud works in that one again, as it was
+left, and the done line names the project here. A setting My Cloud refused is
+named there too. **Copy my bots** lifts such a bot's line first
+(`electron/cloud-send-halfway.mjs`), so its copy shows on My Cloud.
+When all of this computer's bots come home, My Cloud's checkouts come with them.
+A checkout here with a commit (one that only a tag or a linked worktree names
+counts too), a stash or an edit My Cloud's never had is kept beside it under a
+free name (`server/move-code/home.ts`), and so is one that can't be read in full.
+The line that says the bots are home names both. Files Git ignores and `.env`
+files aren't compared: they stay in the restore's safety copy. A move never
+carries a `.env`, so each is also copied into My Cloud's checkout of the same
+project at the same path, if nothing is there and Git ignores it there
+(`server/move-code/env-back.ts`).
 The files of a bot that comes back, to this computer or to My Cloud, take the
-place of what it kept there only when that is known to be older: each server
-writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,
-`server/move-files-came.ts`), and a file's date is never asked. The older one is
-set aside in `move-back-kept/`. A file changed in the place the bot was away
-from, or one from before this was written down, keeps its name, and the one that
-arrives lies beside it as "notes (My Cloud).md".
+place of what it kept there only when that is known to be older: it is still the
+file a move put there, or the one the bot left with, by the hashes each server
+writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). What it
+left with is written down once the check has passed, and only for files that
+stand under their own name in the other place: one kept beside another there is
+not among them. No time or
+date is ever asked. The older one is set aside in `move-back-kept/`, one a second
+pass finds there under the next number. A file changed in the place the bot was
+away from, or one from before this was written down, keeps its name, and the one
+that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
+takes "Notes.md" and "notes.md" for one name, or the two ways to write an
+accent, a file renamed in only that is the same file and keeps the name it has
+there. On a disk that tells the two apart, a bot coming back first gives its files
+there the new spelling, so a folder renamed on a Mac from "button" to "Button" is
+not split in two; that needs the record to know the file by its old name. The
+record goes when its bot is deleted.
 
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup

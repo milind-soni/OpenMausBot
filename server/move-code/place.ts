@@ -36,7 +36,7 @@ export const arrivingDir = (dataDir: string, botId: string, id: string) => {
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
 
 /** Each folder from the data folder down is a real one, made when missing: a link there could lead anywhere. */
-async function ownFolders(dataDir: string, ...names: string[]): Promise<string> {
+export async function ownFolders(dataDir: string, ...names: string[]): Promise<string> {
   let at = dataDir;
   for (const name of names) {
     at = join(at, name);

@@ -12,7 +12,9 @@ export function settleParkedFiles(
   parked: readonly ParkedTurnAttachment[],
   redact: (text: string) => string,
   coordinator = false,
+  authorized = true,
 ): { land: ParkedTurnAttachment[]; discard: ParkedTurnAttachment[] } {
+  if (!authorized) return { land: [], discard: [...parked] };
   const land: ParkedTurnAttachment[] = [];
   const discard: ParkedTurnAttachment[] = [];
   for (const file of parked) {

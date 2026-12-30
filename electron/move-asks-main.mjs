@@ -12,6 +12,7 @@
 //
 // Security: the page names a card, its bot and a place's key. Where the bot lives is this computer's own word; where it
 // goes is a place main lists; and the card's own place refuses a card that no longer asks.
+import { codeFresh, folderOf } from "./move-code.mjs";
 import nativeText from "./native-text.cjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -41,8 +42,11 @@ export function parseMoveAsks(value) {
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string, code: { folder: string, said: string[] } | null): Promise<unknown>,
  *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
+ *   sold?(): boolean,
+ *   copies?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
+ *   refuses?(from: string, key: string): string | null,
  *   changed?(): void,
  *   lookMs?: number,
  *   now?(): number,
@@ -54,9 +58,10 @@ export function parseMoveAsks(value) {
  * throws the sentence that refuses it; `code`: the folder whose project goes along, and the lines agreed to. `code`: what would be said of the bot's
  * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
- * `letGo`: a refused move is closed. `changed`: the page asks again.
+ * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
+ * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, moving, letGo, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, refuses = () => null, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -101,7 +106,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
     const now = await codeOf(botId, to.key).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
     if (now === undefined) throw new Error(t("native.placeMove.notAPlace"));
     if (!now?.goes) throw stays(bot, now);
-    const fresh = now.lines.filter((_line, at) => !list(code.said).includes(now.said[at].slice(0, LINE)));
+    const fresh = codeFresh(now, list(code.said), LINE);
     if (fresh.length) throw new Error(fresh.join(" "));
     return { folder: now.folder, said: now.said };
   }
@@ -135,6 +140,8 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
       try {
+        const no = refuses(entry.at, entry.to.key);
+        if (no) throw new Error(no);
         await begin(entry.botId, entry.to.key, entry.code ? await promised(entry) : null);
       } catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
@@ -201,7 +208,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
   async function readFor(here, card, ask) {
     if (!record(ask?.place) || !KEY.test(ask.place.key ?? "") || ask.place.key === "computer" || ask.code !== undefined) return;
     const said = await codeOf(card.botId, ask.place.key, nativeText.englishText.t);
-    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines.map((line) => line.slice(0, LINE)) } });
+    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines.map((line) => line.slice(0, LINE)), ...(folderOf(said.said) ? { folder: folderOf(said.said) } : {}) } });
   }
   /** This computer's own cards: a phone learns where one would go, and what the phone paired with it confirmed is taken up.
    * Any other card on its way with no entry here is another computer's to finish, or a copy its move left: never touched. */
@@ -213,18 +220,23 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
     // A bot's tool waits to hear where it could go at all.
     if (answer.body?.wanted === true) {
       targets = (await places()).filter((target) => target.key !== "computer");
-      await here.session.call("POST", "/api/move-asks", { places: targets });
+      await here.session.call("POST", "/api/move-asks", { places: targets, ...(copies() ? { copies: true } : {}) });
     }
     for (const card of list(answer.body?.asks)) {
       if (!record(card) || !ID.test(card.id ?? "") || !ID.test(card.botId ?? "") || !record(card.ask) || entryOf(card.id) || closed) continue;
       const { state, place } = card.ask;
-      if (state === "asking" && !place) {
+      const offers = state === "asking" && (card.ask.stays === true || (card.ask.offer === true && !place));
+      if (offers) targets ??= (await places()).filter((target) => target.key !== "computer");
+      // It only offers a My Cloud: over once there is one. A bot that can move is asked where to then, if it can go anywhere.
+      if (offers && (card.ask.stays === true ? sold() || targets.some((target) => target.state !== "setup") : sold() && !targets.some((target) => target.state === "ready"))) {
+        await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "cancel" });
+      } else if (state === "asking" && !place) {
         targets ??= (await places()).filter((target) => target.key !== "computer");
         const named = await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "suggest", places: targets });
         await readFor(here, card, named.ok ? named.body?.ask : null);
       } else if (state === "asking") await readFor(here, card, card.ask);
       else if ((state === "waiting" || state === "moving") && card.ask.phone === true && card.ask.by === here.environmentId && record(place) && KEY.test(place.key ?? "") && place.key !== "computer") {
-        put({ id: card.id, botId: card.botId, bot: String(card.bot ?? ""), at: "computer", to: { key: place.key, kind: place.kind, name: place.name }, ...wasOf(card.ask), ...(card.ask.code?.goes === true ? { code: { said: list(card.ask.code.lines) } } : {}), phase: state === "waiting" ? "wait" : "move", at0: now() });
+        put({ id: card.id, botId: card.botId, bot: String(card.bot ?? ""), at: "computer", to: { key: place.key, kind: place.kind, name: place.name }, ...wasOf(card.ask), ...(card.ask.code?.goes === true ? { code: { said: [...list(card.ask.code.lines), ...(typeof card.ask.code.folder === "string" ? [card.ask.code.folder] : [])] } } : {}), phase: state === "waiting" ? "wait" : "move", at0: now() });
       }
     }
   }
@@ -249,6 +261,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       const [at, listed] = await Promise.all([livesOn(botId), places()]).catch((error) => { throw new Error(said(error)); });
       const to = listed.find((place) => place.key === key && place.state !== "setup");
       if (at === null) throw new Error(t("native.placeMove.refused.gone"));
+      if (refuses(at, key)) throw new Error(refuses(at, key));
       if (!to || at === key) throw new Error(t("native.placeMove.notAPlace"));
       if (!entryOf(id)) put({ id, botId, ...(card.code ? { code: { said: list(card.code).map((line) => String(line).slice(0, LINE)).slice(0, 10) } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
       return advance(id);

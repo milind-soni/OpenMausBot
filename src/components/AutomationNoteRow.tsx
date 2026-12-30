@@ -1,3 +1,4 @@
+import { ResultEvidence } from "@/components/workflows/ResultEvidence";
 import { useId, useState } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { automationNote, automationNoteTitle, knownWaits, resumedText, type AutomationNote } from "@/lib/automation-note";
@@ -41,6 +42,7 @@ export function AutomationNoteRow({ message, note }: { message: Message; note: A
             {(note.wait !== undefined || note.unnamed) && resumed && <p className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{resumed}</p>}
           </div>
         </div>
+      {message.automation && <ResultEvidence routineId={message.automation.routineId} runId={message.automation.runId}/>}
         {note.instructions && (
           <div id={instructionsId} hidden={!open} dir="auto" className="mt-2 border-t border-hairline/40 pt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
             {note.instructions}

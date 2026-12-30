@@ -13,12 +13,13 @@ import type { Notification } from "../../shared/notification.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { cloudPowerNow } from "../cloud-power.ts";
+import { createBotSuggestions, type BotSuggestionsDeps } from "../bot-suggestions/engine.ts";
 import type { AppConfig } from "../config.ts";
 import { createConnectedReads, OUTLOOK_LIST_TOOL, READ_APPS, type ReadApp } from "../connected-reads.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
 import type { DecisionRow } from "../decision-log.ts";
 import type { ProviderAdapter } from "../contracts.ts";
-import { createReadAndDraft, readAppOf, wrongAccountCall, type ReadAndDraftDeps } from "../read-and-draft.ts";
+import { createReadAndDraft, isReadAndDraftEngine, readAppOf, wrongAccountCall, type ReadAndDraftDeps } from "../read-and-draft.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
 import { heldRoutineOf, routineWhereOf } from "../routine-list.ts";
 import type { Routine, RoutineChecks, RoutineManager, RoutineRun } from "../routines.ts";
@@ -36,8 +37,6 @@ import type { ValueKind } from "./value-ledger.ts";
 
 export { WATCH_NAME } from "./default-watch.ts";
 export const WATCH_FILE = "watch.json";
-/** The engines whose every tool use outside a run's allowlist reaches OpenMausBot's answerer and is refused there. */
-const FENCED_ENGINES = new Set(["claudeAgent"]);
 const READ_SLUG: Record<ReadApp, string> = { gmail: "GMAIL_FETCH_EMAILS", outlook: OUTLOOK_LIST_TOOL, googlecalendar: "GOOGLECALENDAR_EVENTS_LIST" };
 const ACTIVE = new Set(["queued", "running", "waiting"]);
 const MAX_HANDED = 50;
@@ -81,6 +80,7 @@ export interface ProactiveDeps {
   notify(notification: Notification | null): void;
   engineName(instanceId: string): string;
   needsYou(): NeedsYouItem[];
+  decisions?: BriefDeps["decisions"];
   hostTimeZone(): string | undefined;
   decide(row: Omit<DecisionRow, "at">): void;
   stale(event: RequestOpened): boolean;
@@ -89,13 +89,15 @@ export interface ProactiveDeps {
   owned(routine: Routine): void;
   /** The decision and extraction models: with them on, they sort the inbox on any engine. */
   helpers?: { decider: Pick<Decider, "choose">; extractor: Pick<Extractor, "extract"> };
-  /** The owner's last nightly dream, for the brief's Ideas. */
-  ideas?: BriefDeps["ideas"];
   /** What the proactive bot did, counted as it happens: emails sorted, replies drafted, meetings prepared. */
   counted?(kind: ValueKind, count: number): void;
   /** A new Cloud's first look, confined like a read-and-draft run. */
   look?: ReadAndDraftDeps["look"];
   morning?: MorningDeps;
+  /** The workspace is being backed up or restored. */
+  maintenance?(): boolean;
+  /** What the bots bring up themselves, from the person's own chats. */
+  suggestions?: Omit<BotSuggestionsDeps, "store" | "dataDir" | "owner" | "mainThread" | "threadBusy" | "timeZone" | "language">;
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -153,7 +155,7 @@ export function createProactive(deps: ProactiveDeps) {
   const fenced = (routine: Routine): boolean => {
     const bot = store.bot(routine.botId);
     const selection = bot && (deps.routineModel?.(routine) ?? bot.modelSelection);
-    return Boolean(selection && FENCED_ENGINES.has(deps.registry.get(selection.instanceId)?.driverKind ?? ""));
+    return Boolean(selection && isReadAndDraftEngine(deps.registry.get(selection.instanceId)?.driverKind));
   };
   const runs = (): RoutineRun[] => [...(deps.routines()?.listRuns() ?? [])].reverse();
   const owner = () => proactiveOwner(store);
@@ -166,7 +168,7 @@ export function createProactive(deps: ProactiveDeps) {
 
   const brief = createBrief({
     store, dataDir: deps.dataDir, hosted: deps.team, watching, mainThread: deps.mainThread, threadBusy: deps.threadBusy, runs,
-    needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
+    decisions: deps.decisions, needsYou: deps.needsYou, engineName: deps.engineName, hostTimeZone: deps.hostTimeZone, language: () => cfg.language,
     notify: (bot, threadId, detail) => deps.notify(briefNotification(bot, threadId, detail)),
     // The brief reads back what its routine's checks found, from the same accounts.
     session: () => {
@@ -179,7 +181,6 @@ export function createProactive(deps: ProactiveDeps) {
     failRun: (runId, why) => deps.routines()?.rejectResult(runId, why),
     keep: (key) => checks.commit(key),
     items: (key) => checks.items(key),
-    ...(deps.ideas ? { ideas: deps.ideas } : {}),
     prepped: () => deps.counted?.("prepped", 1),
     ...(deps.morning ? { morning: deps.morning } : {}),
   });
@@ -221,6 +222,19 @@ export function createProactive(deps: ProactiveDeps) {
     mayDraft: checks.mayDraft, drafted: checks.drafted, accountsOf: checks.accountsOf, aliasesOf: checks.aliasesOf,
     ...(deps.look ? { look: deps.look } : {}),
     wroteDrafts: (botId, count) => { if (botId === owner()?.id) deps.counted?.("drafted", count); },
+  });
+
+  /** Security invariant: never on a team's place, where one person's chats would reach another. */
+  const suggestions = deps.suggestions && !deps.team ? createBotSuggestions({
+    ...deps.suggestions, store, dataDir: deps.dataDir, owner: () => owner() ?? undefined, mainThread: (bot) => deps.mainThread(bot.id), threadBusy: deps.threadBusy,
+    timeZone: brief.timeZone, language: brief.language,
+    // A call already out when the bots move answers into nothing.
+    level: () => (deps.frozen?.() ? "off" : deps.suggestions!.level()),
+    mayRead: (botId, threadId) => !fence.confines(threadId) && deps.suggestions!.mayRead(botId, threadId),
+  }) : null;
+  store.onChange((change) => {
+    if (change.type === "bot.deleted") suggestions?.forgetBot(change.botId);
+    if (change.type === "thread.deleted") suggestions?.forgetThread(change.threadId);
   });
 
   const watchFile = join(deps.dataDir, WATCH_FILE);
@@ -297,7 +311,9 @@ export function createProactive(deps: ProactiveDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
-    checks: routineChecks, fence, brief,
+    checks: routineChecks, fence, brief, suggestions,
+    /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
+    suggestionStatus: () => (suggestions ? { suggestions: deps.suggestions!.level() } : {}),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
      * run is told instead. Null when the call may go. */
     accountRefusal(threadId: string, calls: readonly ConnectorCall[]): string | null {
@@ -312,8 +328,6 @@ export function createProactive(deps: ProactiveDeps) {
     },
     /** The brief is on: the proactive bot's briefing routine is. */
     briefOn: watching,
-    /** Only the owner dreams, and only while its brief is on: at most one model call a night, with no switch of its own. */
-    dreamer: (): string | undefined => (watching() ? owner()?.id : undefined),
     /** Not now on the add-a-key suggestion; the inbox connected now is remembered with it. */
     suggestionNotNow: (threadId: string, messageId: string, auth: RequestAuth) => {
       const address = checks.address();
@@ -326,6 +340,7 @@ export function createProactive(deps: ProactiveDeps) {
       if (timer || deps.team) return;
       timer = setInterval(() => {
         brief.tick();
+        if (!deps.maintenance?.()) void suggestions?.tick();
         try { ensureWatch(); } catch (error) { console.warn("watch: not made yet", error); }
       }, 60_000);
       timer.unref?.();

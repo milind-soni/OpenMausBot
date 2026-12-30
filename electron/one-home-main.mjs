@@ -313,7 +313,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     const client = account(), mine = oneHomeCloud(client?.state());
     return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
   };
-  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
+  const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, cloudTakes: cloudTakesBots, installation, openPlace, log, t,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
     toCloud: { has: (botId) => botMove.moving().includes(botId), leave: (botId) => botMove.letGo(botId),
       // What a stopped move left there of the bot, once it was seen to: "silent", My Cloud didn't say that it is this
@@ -352,7 +352,11 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       const view = cardMove(botId);
       return view ? { key: view.to.key, name: view.to.name, ...(view.state === "refused" ? { refused: view.error ?? t("native.placeMove.failed", { bot: view.bot.name, place: view.to.name }) } : {}) } : null;
     },
+    // A sign-in that can't be checked now says nothing; only one that was read does.
+    sold: () => { const state = account()?.state(); return state?.status === "connected" && !noCloudYet(state); },
+    copies: () => !cloudTakesBots() && copy.state().available,
     letGo: (botId) => { botMove.letGo(botId); placeMove.cancel(botId); },
+    refuses: (from, key) => (from === "computer" ? null : placeMove.shut(key)),
   });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({
@@ -443,7 +447,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return !(chooses && choice.read()?.answered !== true && (await botsHere()).length > 1);
     },
     frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
-    bots: async () => (await botsHere()).length,
+    // What a copy would carry: MausBot too, once the person wrote to it.
+    bots: async () => (await local.json("/api/cloud-send?move=1"))?.items?.filter((item) => item?.kind === "bot" && !item.unspoken).length ?? 0,
     counts: async () => {
       const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
       return countCopy(items?.items, chats?.conversations, send.forCopy());
@@ -508,7 +513,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const agreedCode = new Map();
   async function codeOf(ids, words = t) {
     const all = (await local.json("/api/bots?messages=0"))?.bots ?? [];
-    const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()) }] : []; });
+    const bots = ids.flatMap((id) => { const bot = all.find((entry) => entry?.id === id); return bot ? [{ id, folder: shownFolder(bot.cwd ?? null, homedir()), cwd: bot.cwd ?? null }] : []; });
     const mine = oneHomeCloud(account()?.state());
     const described = mine?.origin && bots.some((bot) => bot.folder) ? await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
       signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } }).then((said) => (said.ok && !asleepAnswer(said) ? said.json() : null)).catch(() => null) : null;
