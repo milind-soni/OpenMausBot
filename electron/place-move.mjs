@@ -340,7 +340,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     };
     const code = typeof move.project?.id === "string" ? createCodeCarrier({ botId, id: move.project.id, source: here.get, target: there.get, sleep: gate.sleep, log, t, called: (folder) => (fromKey === COMPUTER ? shownFolder(folder, homedir()) : folderName(folder)),
       kept: { read: () => moveOf(botId)?.project, write: (change) => { note(botId, (now) => ({ ...now, project: { ...now.project, ...change } })); } },
-      refuse: (look) => (look.now ? refuse("codeChanged", { bot: move.bot.name, reason: look.now.join(" ") }) : refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) })) }) : null;
+      refuse: (look) => (look.now ? refuse("codeChanged", { bot: move.bot.name, reason: look.now.join(" ") }) : refuse("code", { bot: move.bot.name, reason: codeLine({ goes: false, ...look }, { folder: look.folder ?? move.project.folder, from: fromKey === COMPUTER ? null : origin.name, place: arrivesHere ? null : move.team.name }, t) })) }) : null;
     const pairStore = () => sendState(pairFile(carried ? origin.environmentId : mine().environmentId, move.to.environmentId));
     const send = lazy(() => createSend({
       local: botOnlyRead(source),

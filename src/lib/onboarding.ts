@@ -278,12 +278,13 @@ export function noEnginesDue(state: { connected: boolean; instances: ReadonlyArr
   return state.connected && state.instances.length > 0 && !state.instances.some(engineMaybeThere) && earlier.length === 0;
 }
 
-export function cloudSignInDue<Instance>(
+/** Credit that comes back by itself keeps the chats on screen: each failed turn there offers the sign-in. */
+export function cloudSignInDue<Instance extends { creditReturns?: boolean }>(
   viewer: WelcomeViewer | null,
   state: { connected: boolean; instances: readonly Instance[] },
   ready: (instance: Instance) => boolean,
 ): boolean {
-  return Boolean(viewer?.cloudHome && viewer.canSave) && state.connected && state.instances.length > 0 && !state.instances.some(ready);
+  return Boolean(viewer?.cloudHome && viewer.canSave) && state.connected && state.instances.length > 0 && !state.instances.some((instance) => instance.creditReturns || ready(instance));
 }
 
 

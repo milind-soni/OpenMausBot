@@ -4,6 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { basename, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { git } from "./git.ts";
 import { arrivingDir, place, staged, thereFacts } from "./place.ts";
 import { CODE_LIMITS, readProject, secretInHistory } from "./project.ts";
 import { envPath } from "./rules.ts";
@@ -340,6 +341,24 @@ describe("what stays behind", () => {
     put(src, `packages/service-99/.env`, "KEY=4"); commit(src, "one more"); rmSync(join(src, "packages/service-99/.env")); commit(src, "out");
     expect(await secretInHistory(await read("more"))).not.toBe(many);
     expect(await secretInHistory(await read("late"), 0)).toBeUndefined();
+  });
+
+  it.skipIf(WINDOWS)("gives up on a stopped command whose output something it started still holds", async () => {
+    const bin = at.folder("bin"), held = join(at.root, "held"), { PATH } = process.env;
+    // In a group of its own, as the one that is stopped does not reach it.
+    writeFileSync(join(bin, "git"), `#!${process.execPath}\nconst child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "inherit" });\nrequire("node:fs").writeFileSync(${JSON.stringify(held)}, String(child.pid));\nsetInterval(() => {}, 1000);\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    process.env.PATH = `${bin}:${PATH}`;
+    try {
+      const began = Date.now();
+      await expect(git({ cwd: src, until: began + 10_000 }, ["log"])).rejects.toThrow("git log did not answer in time");
+      expect(Date.now() - began).toBeLessThan(40_000);
+      const pid = Number(readFileSync(held, "utf8"));
+      expect(() => process.kill(pid, 0), "it still held it").not.toThrow();
+    } finally {
+      process.env.PATH = PATH;
+      if (existsSync(held)) process.kill(Number(readFileSync(held, "utf8")), "SIGKILL");
+    }
   });
 
   it.skipIf(WINDOWS)("refuses links that leave the project, and Git data that is really elsewhere", async () => {

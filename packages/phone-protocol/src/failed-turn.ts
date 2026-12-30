@@ -6,6 +6,7 @@ import type { PlaceRow } from "./place-view.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 
 const MARKER = "error:";
+type CreditRefusal = "used_up" | "ended" | "paused" | "too_low";
 
 /** The longest cause a row keeps. Clients wrap the row and show it whole, so
  * this only bounds a pathological message (a provider's HTML body, a stack
@@ -24,6 +25,8 @@ export interface FailedTurnTool {
   place?: PlaceRow;
   /** epoch ms when the usage limit that stopped this turn resets, when the engine said */
   limitResetsAt?: number;
+  /** the Cloud's Claude credit refused this turn; `name` keeps why */
+  trialCredit?: CreditRefusal;
   /** Catalog key for the cause, when it is one of the server's fixed notices; `name` keeps the English. */
   nameCode?: string;
   /** Values for the placeholders of `nameCode`. */
@@ -37,7 +40,7 @@ export interface FailedTurnTool {
 /** The activity row a failed turn is stored as. */
 export function failedTurnTool(
   cause: string,
-  flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; unsent?: true; text?: ServerText } = {},
+  flags: { setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; unsent?: true; trialCredit?: CreditRefusal; text?: ServerText } = {},
 ): FailedTurnTool {
   const words = cause.length > FAILED_TURN_MAX_CHARS ? `${cause.slice(0, FAILED_TURN_MAX_CHARS - 1)}…` : cause;
   return {
@@ -48,6 +51,7 @@ export function failedTurnTool(
     ...(flags.claudeUpdate ? { claudeUpdate: true } : {}),
     ...(flags.place ? { place: flags.place } : {}),
     ...(flags.limitResetsAt ? { limitResetsAt: flags.limitResetsAt } : {}),
+    ...(flags.trialCredit ? { trialCredit: flags.trialCredit } : {}),
     ...(flags.text ? { nameCode: flags.text.key, ...(flags.text.params ? { nameParams: flags.text.params } : {}) } : {}),
     ...(flags.partial ? { partial: true } : {}),
     ...(flags.unsent ? { unsent: true } : {}),
