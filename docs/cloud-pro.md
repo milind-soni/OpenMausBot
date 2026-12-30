@@ -1721,6 +1721,20 @@ credit, the Admin also sets:
   still runs) are only failed turns. A background call (a title, a summary)
   the relay refuses for good ends the credit the same way. Chat words each
   refusal again in the reader's language (`shared/trial-credit.ts`).
+- **A plan's monthly credit.** It runs through the same relay and engine. `402`
+  `plan_credit_used_up` reads as used up, `402` `plan_credit_unavailable` as no
+  longer on this Cloud and `400` `plan_credit_too_low` as too little left. The
+  person reads the relay's own sentence, its renewal date included. The same
+  token pays again next period, so the first two are never kept: the engine
+  stops offering itself for one minute, then the next turn tries the credit
+  again, so a routine that runs one bot runs at its first slot after the
+  credit returns. Known limit: a routine that posts in a room or starts a room
+  goal does not. After its third failed run its scheduled runs are skipped for
+  an hour, then for four hours after each further failure.
+  Meanwhile My Cloud keeps its chats on screen instead of its
+  engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
+  key held while the credit lasts is released the first time it runs out and is
+  not held again when the credit comes back.
 
 ## Pairing: the Admin's signed request
 
@@ -2933,10 +2947,25 @@ that stops before that leaves the line as it was. It holds the line of a stopped
 move the same way. A line an older app's move left is made live at a newer app's
 first start: what changed on My Cloud since that move stays, the rest goes there
 from the frozen copy, and what doesn't arrive after three tries is named on the
-done line. Once this computer's bots are home again, such a bot is shown here,
-looked at once per app version. The bot's project code isn't carried by **Move
-everything**, so a bot that had a checkout of its own on My Cloud works in that
-one again, as it was left.
+done line. A try whose sending or check breaks counts too; one in which My Cloud
+can't be reached doesn't, nor one a slow My Cloud cut short after it got further,
+up to ten of those. The wait after each that failed grows from an hour to
+twelve; a longer one (this computer's clock was set back) is over. Once this
+computer's bots are home again, such a bot is shown here, looked at once per app
+version. The bot's project code isn't carried by **Move everything**, so a bot
+that had a checkout of its own on My Cloud works in that one again, as it was
+left, and the done line names the project here. A setting My Cloud refused is
+named there too. **Copy my bots** lifts such a bot's line first
+(`electron/cloud-send-halfway.mjs`), so its copy shows on My Cloud.
+When all of this computer's bots come home, My Cloud's checkouts come with them.
+A checkout here with a commit (one that only a tag or a linked worktree names
+counts too), a stash or an edit My Cloud's never had is kept beside it under a
+free name (`server/move-code/home.ts`), and so is one that can't be read in full.
+The line that says the bots are home names both. Files Git ignores and `.env`
+files aren't compared: they stay in the restore's safety copy. A move never
+carries a `.env`, so each is also copied into My Cloud's checkout of the same
+project at the same path, if nothing is there and Git ignores it there
+(`server/move-code/env-back.ts`).
 The files of a bot that comes back, to this computer or to My Cloud, take the
 place of what it kept there only when that is known to be older: each server
 writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,

@@ -1,6 +1,6 @@
 import type { LocaleKey } from "@/locales";
 import type { Message } from "@/state/store";
-import type { LiveStatus } from "@/state/turn-status";
+import { SILENCE_SHOWN_MS, type LiveStatus } from "@/state/turn-status";
 import type { StepQuiet } from "../../shared/turn-progress";
 import { t } from "./i18n";
 import { toolActivityPhrases, turnNowPhrases } from "./live-activity";
@@ -79,8 +79,6 @@ export function quietText(quiet: StepQuiet | undefined, now: number): string | u
   if (minutes < 60) return t("chat.liveness.outputMinutes", { count: minutes });
   return t("chat.liveness.outputHours", { count: Math.floor(minutes / 60) });
 }
-
-export const SILENCE_SHOWN_MS = 2 * 60_000;
 
 /** "nothing new for 5 min" once the whole turn has sent no frame for a while; nothing before that. */
 export function silenceText(lastFrame: number, now: number): string | undefined {

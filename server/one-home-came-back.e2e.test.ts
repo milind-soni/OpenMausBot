@@ -95,6 +95,34 @@ it("a move that stops before its switch leaves the bot live here and its line on
   expect(await texts(fx.onCloud, vic)).toEqual(["Said on My Cloud.", "Said here since.", "Still here?"]);
 }, hostTimeout(600_000));
 
+it("after a move of everything stopped, Copy my bots shows the bot on My Cloud as a copy of any bot, with its automations off there, and leaves the line of one that doesn't live here", async () => {
+  const vic = await cameBack("Vic"), ada = await cameBack("Ada");
+  await routine(vic, "Vic's morning");
+  let held = 0;
+  fx.intercept = (url) => { held = Math.max(held, journal()?.lines?.length ?? 0); return held && new URL(url).pathname.startsWith("/api/cloud-send") ? new Response("{}", { status: 503 }) : null; };
+  await fx.call("cloud-send:move-everything", "local");
+  await expect.poll(async () => { await fx.oneHome.kick(); return held; }, { timeout: 200_000, interval: 300 }).toBe(2);
+  await fx.call("one-home:keep-set", "local", true);
+  fx.intercept = null;
+  await expect.poll(async () => { await fx.oneHome.kick(); return journal(); }, { timeout: 60_000, interval: 300 }).toBeNull();
+  for (const bot of [vic, ada]) expect(await botOn(fx.onCloud, bot.id), "a line again").toMatchObject({ hidden: true, movedTo: { state: "moved" } });
+  // Ada went on to a server of the person's own since, and My Cloud's line has not heard of it.
+  const garage = { id: "place-s0123abcd", name: "Garage server" };
+  for (const state of ["place-moving", "place-moved"]) expect((await fx.local("POST", `/api/bot-moves/${ada.id}`, { v: 1, team: garage, state })).status).toBe(200);
+  const line = (await botOn(fx.onCloud, ada.id))!.movedTo;
+
+  await fx.call("cloud-copy:start", "local");
+  await expect.poll(() => fx.copy.state().running, { timeout: 240_000, interval: 250 }).toBe(false);
+  expect(fx.copy.view(), said()).toMatchObject({ phase: "done" });
+  expect(await livesAt(vic), "here, and its copy there").toEqual(["here", "My Cloud"]);
+  expect((await botOn(fx.onCloud, vic.id))!.hidden === true).toBe(false);
+  expect(await texts(fx.onCloud, vic)).toEqual(["Said on My Cloud.", "Said here since."]);
+  expect([await switches(fx.local), await switches(fx.onCloud)]).toEqual([[["Vic's morning", true]], [["Vic's morning", false]]]);
+  await says(fx.onCloud, vic, "Are you a copy?");
+  expect(await livesAt(ada), "Ada lives on that server alone").toEqual([]);
+  expect((await botOn(fx.onCloud, ada.id))!.movedTo).toEqual(line);
+}, hostTimeout(600_000));
+
 it("a bot that came back by way of a server of the person's own is live on My Cloud too, and one kept here as it switches comes home live", async () => {
   const vic = await cameBack("Vic"), garage = { id: "place-s0123abcd", name: "Garage server" };
   const from = (await botOn(fx.onCloud, vic.id))!.movedTo!.team.id;

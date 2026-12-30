@@ -19,7 +19,7 @@ import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { createCredentialSends } from "./cloud-send-credentials.mjs";
-import { createHalfway } from "./cloud-send-halfway.mjs";
+import { createHalfway, lineTeam } from "./cloud-send-halfway.mjs";
 import { createMadeProof } from "./cloud-send-made.mjs";
 import { BYTES_AT_ONCE, together } from "./cloud-send-together.mjs";
 import { moveCheck, patientSession, rowIdChunks, unanswered } from "./cloud-send-check.mjs";
@@ -371,6 +371,17 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return described.body.capabilities;
   }
 
+  /** What a copy lifts lines by: this computer as a line on My Cloud names it, and the bots that live here and have a line
+   * of some computer there. Null when none has. */
+  async function linesHere(session) {
+    const listed = await session.call("GET", "/api/bots?messages=0");
+    if (!listed.ok) throw refusedError("unreachable", listed, "My Cloud did not answer. Try again.");
+    const lines = new Set((listed.body?.bots ?? []).filter((bot) => bot.movedTo?.state === "moved" && /^computer-./u.test(bot.movedTo.team?.id ?? "")).map((bot) => bot.id));
+    if (!lines.size) return null;
+    const here = (await localJson("/api/bots?messages=0"))?.bots ?? [];
+    return { team: lineTeam((await localJson("/api/cloud-connections"))?.computer), live: new Set(here.filter((bot) => lines.has(bot.id) && !bot.movedTo).map((bot) => bot.id)) };
+  }
+
   /** Every item that waits, and then the chats, over one owner session, always signed out; what My Cloud holds after. A
    * move's apps and keys go first, so the bots that follow find their engines; then the skills only a move carries, the
    * bots, their memory and files, the chats with each conversation's settings, and last the automations, switched off. An
@@ -385,7 +396,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       let takes = job.copy ? await assertTakesMove(session, OUTDATED, true) : null;
       // What a stopped move of chosen bots left there of a bot that goes now is that bot again, before anything is read.
       const going = team || job.chosen ? [] : mine.items.filter((item) => item.kind === "bot" && (!keys || keys.includes(item.key)) && !(move && !job.copy ? removedOnly(entry(origin).off) : entry(origin).off)[item.key]).map((item) => item.id);
-      const unlifted = await halfway.lift(origin, going, session);
+      const unlifted = await halfway.lift(origin, going, session, job.copy ? await linesHere(session) : null);
       if (unlifted) throw refusedError("unreachable", unlifted, "My Cloud did not answer. Try again.");
       const before = await session.call("GET", summaryRoute);
       if (before.status === 404) throw new CloudSendError("outdated", outdated);
