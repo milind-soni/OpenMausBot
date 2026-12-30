@@ -478,7 +478,8 @@ export function createOneHome(deps) {
       }
       const computer = sentence((await deps.local.json("/api/cloud-connections").catch(() => null))?.computer?.label) ?? "this computer";
       const webhooks = Object.keys(switches).flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
-      const arrived = await session.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, ...(journal.cloud.name ? { place: journal.cloud.name } : {}) });
+      const bots = ((await deps.local.json("/api/bots?messages=0").catch(() => null))?.bots ?? []).flatMap((bot) => (typeof bot?.id === "string" ? [bot.id] : [])).slice(0, 1_000);
+      const arrived = await session.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, ...(bots.length ? { bots } : {}), ...(journal.cloud.name ? { place: journal.cloud.name } : {}) });
       if (!arrived.ok) throw tagged(sentence(arrived.body?.error) ?? "My Cloud did not finish the move.", "switch_refused", { status: arrived.status });
     } catch (error) {
       log(`one home: switching over goes on later (${error?.message ?? error})`);

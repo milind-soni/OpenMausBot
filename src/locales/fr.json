@@ -5853,6 +5853,7 @@
   "native.placeMove.relay.unchecked": "{place} indique que {bot} vit sur {other}, ce qui ne peut pas être vérifié pour l'instant. Rien n'a été déplacé ; réessayez quand {other} sera joignable.",
   "native.moveCode.goes": "Le code de {folder} le suit, avec ses modifications non validées. Les fichiers ignorés par Git et les fichiers .env restent sur place.",
   "native.moveCode.refused": "{bot} n'a pas été déplacé, car son code ne peut plus le suivre. {reason} Pour déplacer {bot} sans lui, relancez le déplacement.",
+  "native.moveCode.changed": "{bot} n'a pas été déplacé, car ce qui devait le suivre a changé. {reason} Pour déplacer {bot} avec, relancez le déplacement.",
   "native.moveCode.stays.none": "{folder} reste où il est : ce n'est pas un projet Git avec un commit.",
   "native.moveCode.stays.home": "{folder} reste où il est : un dossier personnel ne se déplace pas.",
   "native.moveCode.stays.shared": "{folder} reste où il est : {other} y travaille aussi.",
