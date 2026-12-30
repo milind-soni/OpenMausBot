@@ -12223,6 +12223,7 @@
   "browser.panel.maximize": "Maximize",
   "brief.card.ideas": "Ideas",
   "routines.server.part.failed": "a failure",
+  "native.menu.openMedia": "Open Media Links as Copies in Default Apps",
   "native.menu.openAtLogin": "Open at Login",
   "native.menu.chatBubble": "Chat Bubble",
   "native.bubble.hide": "Hide bubble",

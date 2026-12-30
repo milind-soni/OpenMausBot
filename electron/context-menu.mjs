@@ -1,8 +1,15 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 
 import nativeText from "./native-text.cjs";
 import { pasteMenuItem } from "./paste-menu-item.mjs";
+
+async function inspectCopy(file) {
+  const { stdout } = await promisify(execFile)("/usr/bin/file", ["-b", "--mime-type", "--", file], { timeout: 5000 });
+  return stdout.trim();
+}
 
 /** The only types "Open in Default App" hands to the operating system, each with the extension the copy is given. */
 const OPENABLE = Object.freeze({
@@ -71,7 +78,7 @@ export function savedName(item) {
  * own request would (the Cloud's session cookie, the desktop's owner header) and streams to disk, never into memory.
  * `claim(item)` runs first in the session's will-download handler and takes only the downloads this menu started.
  */
-export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t = nativeText.englishText.t, now = Date.now, fsSync = fs, log = () => {} }) {
+export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t = nativeText.englishText.t, now = Date.now, fsSync = fs, inspectMedia = inspectCopy, log = () => {} }) {
   const pending = new Map();
   const forget = (url) => pending.delete(url);
   const sweepOpened = () => {
@@ -88,7 +95,7 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
   };
   const tell = (message, detail) => void Promise.resolve(dialog.showMessageBox({ type: "warning", message, ...(detail ? { detail } : {}) })).catch(() => {});
 
-  const openCopy = (item) => {
+  const openCopy = (item, allowed) => {
     const extension = OPENABLE[mimeOf(item)];
     if (!extension) {
       item.cancel();
@@ -99,8 +106,17 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
     fsSync.mkdirSync(openDir(), { recursive: true, mode: 0o700 });
     const file = path.join(fsSync.mkdtempSync(path.join(openDir(), "m-")), mediaCopyName(item.getFilename(), extension));
     item.setSavePath(file);
-    item.once("done", (_event, state) => {
+    item.once("done", async (_event, state) => {
       if (state !== "completed") return;
+      if (allowed) {
+        try {
+          const type = await inspectMedia(file);
+          if (!allowed()) return;
+          if (OPENABLE[type] !== extension) return tell(t("native.context.cannotOpen"));
+        } catch {
+          return tell(t("native.context.cannotOpen"));
+        }
+      }
       void Promise.resolve(shell.openPath(file)).then((error) => {
         if (error) tell(t("native.context.openFailed"), String(error).slice(0, 300));
       }, (error) => tell(t("native.context.openFailed"), String(error?.message ?? error).slice(0, 300)));
@@ -108,10 +124,20 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
   };
 
   return {
-    /** `mode` is "save" (the system's Save dialog) or "open" (a private copy opened in its default app). */
-    start(webContents, url, mode) {
+    /** Only the opaque route issued by the local message file handler. */
+    openMessage(webContents, origin, route, allowed) {
+      if (typeof allowed !== "function" || !allowed()) return false;
+      if (typeof route !== "string" || !/^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/file\?media=[\w-]{43}$/.test(route)) return false;
+      return this.start(webContents, new URL(route, origin).href, "message", allowed);
+    },
+    start(webContents, url, mode, allowed) {
       if (!downloadableUrl(url)) return false;
-      pending.set(url, { mode, at: now() });
+      const at = now();
+      for (const [key, request] of pending) {
+        if (at - request.at > PENDING_MS) forget(key);
+      }
+      if (pending.has(url) && (mode === "message" || pending.get(url).mode === "message")) return false;
+      pending.set(url, { mode, at, allowed, sender: mode === "message" ? webContents : null });
       try {
         webContents.downloadURL(url);
         return true;
@@ -121,14 +147,15 @@ export function createMediaDownloads({ dialog, shell, openDir, downloadsDir, t =
         return false;
       }
     },
-    claim(item) {
+    claim(item, sender) {
       const url = item.getURLChain?.()[0] ?? item.getURL();
       const intent = pending.get(url);
-      if (!intent) return false;
+      if (!intent || (intent.sender && intent.sender !== sender)) return false;
       forget(url);
       if (now() - intent.at > PENDING_MS) return false;
       try {
-        if (intent.mode === "open") openCopy(item);
+        if (intent.mode === "message" && (!intent.allowed?.() || item.getURLChain()?.length !== 1 || item.getURL() !== url)) item.cancel();
+        else if (intent.mode === "open" || intent.mode === "message") openCopy(item, intent.allowed);
         else item.setSaveDialogOptions({ defaultPath: path.join(downloadsDir(), savedName(item)) });
       } catch (error) {
         item.cancel();
@@ -221,4 +248,16 @@ export function contextMenuTemplate(params, { webContents, clipboard, downloads,
     }]);
   }
   return sections.filter((section) => section.length > 0).flatMap((section, index) => index === 0 ? section : [{ type: "separator" }, ...section]);
+}
+
+export function installMediaClicks({ ipcMain, guard, downloads, origin, current, local, platform = process.platform }) {
+  const channel = "desktop:open-message-media";
+  ipcMain.handle(channel, guard(channel, (event, route) => {
+    const server = current();
+    const frame = event.senderFrame;
+    const allowed = () => platform === "darwin" && !!server && current() === server && local(event)
+      && frame === event.sender.mainFrame && event.sender.isFocused() && new URL(frame.url).origin === origin();
+    if (!allowed()) return false;
+    return route === undefined || downloads.openMessage(event.sender, origin(), route, allowed);
+  }));
 }

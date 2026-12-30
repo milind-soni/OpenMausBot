@@ -531,6 +531,7 @@ const bridge = {
   pickSkillFolder: () => ipcRenderer.invoke("desktop:pick-skill-folder"),
   exportDiagnostics: () => ipcRenderer.invoke("desktop:export-diagnostics"),
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
+  openMessageMedia: (route) => ipcRenderer.invoke("desktop:open-message-media", route),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),

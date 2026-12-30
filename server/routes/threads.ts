@@ -326,7 +326,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const messageText = message.text ?? "";
       // Only this viewer's link for this message; every check below runs again on what it stands for.
       const mediaGrant = mediaId ? mediaLinks.use(mediaId, threadId, message.id, auth) : null;
-      if (mediaId && !mediaGrant) return json(res, 404, { error: "that video link has expired", code: "media_link_expired" });
+      if (mediaId && !mediaGrant) return json(res, 404, { error: "that media link has expired", code: "media_link_expired" });
       const body = method === "POST" ? await readBody(req) : null;
       // Access may have been revoked while the body was in flight; ask again before any file is opened.
       if (body && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
@@ -428,10 +428,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return json(res, 415, { error: "only images can be previewed here" });
         }
         if ((asksMediaLink || mediaGrant) && !STREAMABLE_MEDIA_MIMES.has(file.mime)) {
-          return json(res, 415, { error: "only videos and audio can be played here" });
+          return json(res, 415, { error: "unsupported media type" });
+        }
+        if (mediaGrant && (mediaGrant.canonicalPath !== file.path || mediaGrant.mime !== file.mime)) {
+          return json(res, 415, { error: "the linked media file changed" });
         }
         if (asksMediaLink) {
-          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
+          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, canonicalPath: file.path, mime: file.mime, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
           res.setHeader("x-openmausbot-media", "1");
           res.setHeader("cache-control", "private, no-store");
           return json(res, 200, { url: `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(message.id)}/file?media=${id}`, mime: file.mime, bytes: file.bytes });

@@ -14,7 +14,7 @@ import { finishSpeech, speechBusy, speechMicStatus, speechTurn, startSpeech, sto
 import { createMacEnrollment } from "./speech-enrollment.mjs"; import { promptMacApproval } from "./speech-enrollment-prompt.mjs"; import { installTalk, isTalkPanel, pointAtMenu } from "./talk-main.mjs"; import { createChatBubble, isChatBubble } from "./chat-bubble.mjs";
 import { openBlankTerminal } from "./terminal-launch.mjs";
 import { configureLinuxGraphics, linuxDisablesGpu, SOFTWARE_RENDERING_ARG } from "./linux-gpu.mjs";
-import { contextMenuTemplate, createMediaDownloads } from "./context-menu.mjs";
+import { contextMenuTemplate, createMediaDownloads, installMediaClicks } from "./context-menu.mjs";
 import { attachUpdaterWindow, startUpdater, registerUpdaterIpc, sendUpdaterState, reopenedOutOfSight, quietSignals, unattendedUpdates } from "./updater.mjs"; import { installAlwaysOnHome } from "./always-on-home.mjs";
 import {
   appendDesktopCrashRecord,
@@ -1495,6 +1495,7 @@ function refreshApplicationMenu() {
       onForget: (id) => void workspaceMenuAction(() => forgetEnvironment(id)), settingsFile: { enabled: settingsFile.available(), onOpen: () => void settingsFile.open(), onReload: () => void settingsFile.reload() },
       onOpenSettings: () => { placePage()?.send("app:open-settings"); }, pointAt: pointAtMenu(),
       openAtLogin: loginItem.available() ? { checked: loginItem.chosen(), onToggle: on => { loginItem.choose(on); refreshApplicationMenu(); } } : null, chatBubble: { checked: chatBubble.shown(), onToggle: on => chatBubble.set(on) },
+      openMedia: desktopPrefs && !desktopRemoteAccess && !activeRemote(environmentsState) ? { checked: desktopPrefs.openMedia(), onToggle: on => { desktopPrefs.setOpenMedia(on); refreshApplicationMenu(); } } : null,
       ...cloudMenuOptions(),
       home: homeWindow.cloudOrigin() ? { origin: homeWindow.cloudOrigin(), onBack: () => void showHome({ place: "cloud" }) } : null, localPlace: !(ownHome?.origin()), zoom: appZoom, t: nativeT,
     }),
@@ -1893,11 +1894,8 @@ async function forgetEnvironment(id, purge = false, confirmed = false) {
   return { ok: true };
 }
 
-function showContextMenu(win, params) {
-  Menu.buildFromTemplate(contextMenuTemplate(params, { webContents: pageOf(win), clipboard, downloads: mediaDownloads, t: nativeT })).popup({ window: win, frame: params.frame });
-}
-const mediaDownloads = createMediaDownloads({ dialog, shell, t: (...args) => nativeT(...args), log: slog,
-  openDir: () => path.join(app.getPath("temp"), "openmausbot-open-media"), downloadsDir: () => app.getPath("downloads") });
+function showContextMenu(win, params) { Menu.buildFromTemplate(contextMenuTemplate(params, { webContents: pageOf(win), clipboard, downloads: mediaDownloads, t: nativeT })).popup({ window: win, frame: params.frame }); }
+const mediaDownloads = createMediaDownloads({ dialog, shell, t: (...args) => nativeT(...args), log: slog, openDir: () => path.join(app.getPath("temp"), "openmausbot-open-media"), downloadsDir: () => app.getPath("downloads") });
 
 function createWindow({ deferNavigation = false } = {}) {
   const waitsForSkinSync = process.platform === "win32";
@@ -2323,6 +2321,8 @@ const workspaceOnly = (handler) => (event, ...args) => {
   return handler(event, ...args);
 };
 const localWorkspaceOnly = (channel, handler) => localOnly(channel, workspaceOnly(handler));
+installMediaClicks({ ipcMain, guard: localWorkspaceOnly, downloads: mediaDownloads, origin: rendererOrigin, current: () => serverReady && !desktopRemoteAccess && !activeRemote(environmentsState) && desktopPrefs?.openMedia() && serverProc,
+  local: event => workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) });
 // No renderer-supplied address, token, paid flag or callback can choose an account or activate Pro.
 for (const method of ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer", "resetSaved"]) {
   ipcMain.handle(`cloud-account:${method}`, localWorkspaceOnly(`cloud-account:${method}`, () => (method === "signOut" ? accounts.signOutActive() : ensureCloudAccount()[method]())));
@@ -2691,8 +2691,8 @@ app.whenReady().then(async () => { launchRecord.mark("ready"); quietCloudFetch.i
   });
   bootHeadStart.start(); await startupScreen?.ready;
   if (desktopShutdownStarted) return;
-  session.defaultSession.on("will-download", (_event, item) => {
-    if (mediaDownloads.claim(item)) return;
+  session.defaultSession.on("will-download", (_event, item, sender) => {
+    if (mediaDownloads.claim(item, sender)) return;
     item.setSavePath(collisionFreeDownloadPath(app.getPath("downloads"), item.getFilename()));
     revealDownloadWhenDone(item, (filePath) => shell.showItemInFolder(filePath), { progress: (part) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(part); } });
   });
