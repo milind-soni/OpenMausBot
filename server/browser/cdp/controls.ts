@@ -76,13 +76,13 @@ export const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbut
 
 export const FIELD_SELECTOR = 'input:not([type=hidden],[type=radio],[type=checkbox],[type=button],[type=image],[type=submit],[type=reset],[type=file],[type=color],[type=range]),textarea,[contenteditable]:not([contenteditable=false i])';
 
-export const FIELD_BINDING = `(element, hint) => {
+const FIELD_DETAILS = `(element, record, hint) => {
   const text = (${LABELLED_BY})(element) || element.getAttribute("aria-label") ||
     Array.from(element.labels || [], label => label.innerText).join(" ") || element.title || element.placeholder || hint || "";
   const name = text.replace(/\\s+/g, " ").trim().slice(0, 512);
   const form = element.form;
   return JSON.stringify([element.localName, element.type, element.name, element.getAttribute("role"), name,
-    (${RECORD_LABEL})(element), form && (${FORM_TARGET})(element, form, location.href.split("#", 1)[0])]);
+    record, form && (${FORM_TARGET})(element, form, location.href.split("#", 1)[0])]);
 }`;
 
 const BINDING = `(element, record, opening) => {
@@ -98,7 +98,17 @@ const BINDING = `(element, record, opening) => {
   return JSON.stringify([element.name, value, form && (${FORM_TARGET})(element, form), context]);
 }`;
 
-export const ACTION_BINDING = `element => (${BINDING})(element, (${RECORD_LABEL})(element))`;
+export const FIELD_BINDING = `(element, hint) => (${FIELD_DETAILS})(element, (${RECORD_LABEL})(element), hint)`;
+
+export const SNAPSHOT_BINDINGS = `(() => {
+  const record = ${RECORD_LABEL};
+  const action = ${BINDING};
+  const input = ${FIELD_DETAILS};
+  return {
+    binding: element => action(element, record(element)),
+    field: element => input(element, record(element)),
+  };
+})()`;
 
 export interface AXName {
   value?: unknown;

@@ -1,5 +1,5 @@
 import type { CdpSession } from "./connection.ts";
-import { actionCaption, ACTION_BINDING, ACTION_ROLES, ACTION_SELECTOR, FIELD_BINDING, FIELD_ROLES, FIELD_SELECTOR, INTERACTIVE, type AXName } from "./controls.ts";
+import { actionCaption, ACTION_ROLES, ACTION_SELECTOR, FIELD_ROLES, FIELD_SELECTOR, INTERACTIVE, SNAPSHOT_BINDINGS, type AXName } from "./controls.ts";
 import { messageOf } from "./errors.ts";
 import { valueInWorld } from "./evaluate.ts";
 import type { FrameRecord, FrameTree } from "./frames.ts";
@@ -158,10 +158,10 @@ const STYLE_READ = `function (...nodes) {
 }`;
 
 const SNAPSHOT_CONTROLS = `(() => {
-  const binding = ${ACTION_BINDING};
-  const field = ${FIELD_BINDING};
+  const { binding, field } = ${SNAPSHOT_BINDINGS};
   const hints = ${INPUT_HINTS};
   const targets = [];
+  const ordinary = [];
   let remaining = ${MAX_LINES * 2};
   let actions = ${MAX_LINES};
   let styles = ${2 * MAX_STYLE_CHECKS_PER_FRAME + 20};
@@ -206,11 +206,12 @@ const SNAPSHOT_CONTROLS = `(() => {
       }
       if (!el.checkVisibility({ visibilityProperty: true })) continue;
       styles--;
-      targets.push([el, pointer, custom]);
+      if (pointer || custom) targets.push([el, pointer, custom]);
+      else ordinary.push(el);
     }
   };
   visit(document);
-  if (targets.length) return targets;
+  if (targets.length || ordinary.length) return [ordinary, ...targets];
 })()`;
 
 async function readNodes<T>(session: CdpSession, contextId: number, group: string, items: Item[], fn: string, accept: (item: Item, value: T) => void): Promise<void> {
@@ -240,13 +241,19 @@ async function readFrameControls(frames: FrameTree, frameId: string): Promise<Fr
   type Node = { value?: { backendNodeId?: number } };
   type Entry = { value?: Node["value"] | [Node] | [Node, { value: string }] | [Node, { value: boolean }, { value: boolean }] | [Node, { value: string }, { value: string }] };
   return frames.inWorld(frameId, async (session, contextId) => {
-    const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Entry[] } } }>("Runtime.evaluate", {
+    const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: [{ value: Node[] }, ...Entry[]] } } }>("Runtime.evaluate", {
       expression: SNAPSHOT_CONTROLS, contextId,
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
     }, { readOnly: true });
     if (result.objectId) void session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
     const controls: FrameControls = { selects: new Set(), bindings: new Map(), inputs: new Map(), styles: new Map() };
-    for (const { value } of result.deepSerializedValue?.value ?? []) {
+    const data = result.deepSerializedValue?.value;
+    if (!data) return controls;
+    const [ordinary, ...entries] = data;
+    for (const { value } of ordinary.value) {
+      if (value?.backendNodeId !== undefined) controls.styles.set(value.backendNodeId, { pointer: false, customControl: false });
+    }
+    for (const { value } of entries) {
       if (!Array.isArray(value)) {
         if (value?.backendNodeId !== undefined) controls.bindings.set(value.backendNodeId, null);
         continue;
@@ -267,8 +274,7 @@ async function readFrameControls(frames: FrameTree, frameId: string): Promise<Fr
 // Chrome's accessibility tree includes controls in closed shadow roots that a document query cannot enter.
 async function readMissingBindings(frames: FrameTree, frameId: string, missing: Item[]): Promise<void> {
   const read = `function (...nodes) {
-    const field = ${FIELD_BINDING};
-    const binding = ${ACTION_BINDING};
+    const { binding, field } = ${SNAPSHOT_BINDINGS};
     const hints = ${INPUT_HINTS};
     return nodes.map(node => node.matches('${FIELD_SELECTOR}')
       ? [field(node), node.matches("input,textarea") ? hints(node) : null]
