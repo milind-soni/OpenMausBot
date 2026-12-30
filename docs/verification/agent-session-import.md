@@ -1,7 +1,7 @@
 # Import a terminal agent session
 
 A conversation started in Claude Code, Codex, Pi, Antigravity, Muse Code,
-DeepSeek Harness, or Grok on this
+DeepSeek Harness, Grok, or Hermes on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -14,7 +14,7 @@ session with that history replayed.
 Entry: a bot's sidebar menu → **Import a session…**, in Simple and Advanced
 modes. It appears for any bot running on a registered agent driver (`claudeAgent`,
 `codex`, `piAgent`, `antigravityAgent`, `museCode`, `deepseekAgent`, `grokAgent`,
-`grokBuild`). The dialog lists the CLI's own sessions for each
+`grokBuild`, `hermesAgent`). The dialog lists the CLI's own sessions for each
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all
@@ -92,6 +92,14 @@ a conversation already holds is not offered again.
   URL-decoded parent folder, coalesces `updates.jsonl` message chunks and tool
   updates (falling back to `chat_history.jsonl`), and resumes natively on
   `grokAgent` while importing as transcript replay on `grokBuild`.
+- The Hermes list scans `<HERMES_HOME>/state.db` and sibling named profiles
+  under `<HERMES_HOME>/profiles/<name>/state.db` using schema-probed, indexed
+  activity queries (zero message-body reads during discovery), follows
+  compression-continuation chains and `state_meta` local reset lineages,
+  excludes hidden, archived, tool, and delegated subagent rows, strips inline
+  base64 images inside SQLite and composite compaction-carrier headers when
+  reading previews/transcripts, and resumes natively on `hermesAgent` bots when
+  the session lives in the bot's own profile store.
 - The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
@@ -292,7 +300,7 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok). A bot
+- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity, Muse Code, DeepSeek Harness, Grok, Hermes). A bot
   whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the

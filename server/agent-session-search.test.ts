@@ -561,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, and Grok sessions together", async () => {
+  it("indexes and searches Pi, Antigravity, Muse, DeepSeek, Grok, and Hermes sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -615,12 +615,24 @@ describe("AgentSessionSearch", () => {
       params: { _meta: { agentTimestampMs: 1793534400000 }, update: { sessionUpdate: "user_message", content: "Grok shared token ALBATROSS" } },
     })}\n`);
 
+    const hermesHome = join(root, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    const hermesDb = new DatabaseSync(join(hermesHome, "state.db"));
+    hermesDb.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, started_at REAL NOT NULL, source TEXT NOT NULL DEFAULT 'cli', cwd TEXT, title TEXT, model TEXT, last_activity_at REAL, hidden INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, timestamp REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, compacted INTEGER NOT NULL DEFAULT 0);
+    `);
+    hermesDb.prepare("INSERT INTO sessions VALUES ('hermes-s1', NULL, 1793535000, 'cli', ?, 'Hermes Session', 'openrouter:qwen', 1793535010, 0, 0)").run(sharedDir);
+    hermesDb.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('hermes-s1', 'user', 'Hermes shared token ALBATROSS', 1793535001)").run();
+    hermesDb.close();
+
     const targets = [
       { agent: "pi", home: piHome },
       { agent: "antigravity", home: geminiHome },
       { agent: "muse", home: museHome },
       { agent: "deepseek", home: dshHome },
       { agent: "grok", home: grokHome },
+      { agent: "hermes", home: hermesHome },
     ] as const;
 
     for (const target of targets) {
@@ -628,9 +640,9 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(5);
-    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "deepseek", "grok", "muse", "pi"]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 5)).toBe(true);
+    expect(combined?.total).toBe(6);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "deepseek", "grok", "hermes", "muse", "pi"]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 6)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");

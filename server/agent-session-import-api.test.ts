@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { expect, it } from "vitest";
 
@@ -305,7 +306,7 @@ it("imports a Codex session into a Claude bot and replays it on the next turn", 
   }
 }, 90_000);
 
-it("lists, searches, and imports Pi and DeepSeek Harness sessions in an isolated fixture", async () => {
+it("lists, searches, and imports Pi, DeepSeek Harness, and Hermes sessions in an isolated fixture", async () => {
   const fixture = await launchVerificationServer({ ...process.env });
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(`${fixture.info.url}${path}`, {
@@ -337,13 +338,26 @@ it("lists, searches, and imports Pi and DeepSeek Harness sessions in an isolated
       zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "assistant/message", time: "2026-11-30T09:01:02.000Z", data: { message: { content: "DeepSeek remembered PELICAN." } } })}\n`)),
     ]));
 
+    // Seed Hermes SQLite session under fixture HOME/.hermes/state.db.
+    const hermesDir = join(home, ".hermes");
+    mkdirSync(hermesDir, { recursive: true });
+    const hermesDb = new DatabaseSync(join(hermesDir, "state.db"));
+    hermesDb.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, started_at REAL NOT NULL, source TEXT NOT NULL DEFAULT 'cli', cwd TEXT, title TEXT, model TEXT, last_activity_at REAL, hidden INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, timestamp REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, compacted INTEGER NOT NULL DEFAULT 0);
+    `);
+    hermesDb.prepare("INSERT INTO sessions VALUES ('hermes-fixture-1', NULL, 1796029250, 'cli', ?, 'Hermes PELICAN session', 'openrouter:qwen', 1796029260, 0, 0)").run(project);
+    hermesDb.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('hermes-fixture-1', 'user', 'Hermes prompt for PELICAN.', 1796029251)").run();
+    hermesDb.prepare("INSERT INTO messages (session_id, role, content, timestamp) VALUES ('hermes-fixture-1', 'assistant', 'Hermes remembered PELICAN.', 1796029252)").run();
+    hermesDb.close();
+
     const { bot } = (await api("POST", "/api/bots", { name: "Multi-agent importer" })).body;
 
-    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek&q=PELICAN`);
+    const combined = await api("GET", `/api/bots/${bot.id}/agent-sessions?agent=pi,deepseek,hermes&q=PELICAN`);
     expect(combined.status).toBe(200);
-    expect(combined.body.total).toBe(2);
+    expect(combined.body.total).toBe(3);
     expect(combined.body.agents.map((a: any) => a.id)).toEqual([
-      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok",
+      "claude", "codex", "pi", "antigravity", "muse", "deepseek", "grok", "hermes",
     ]);
 
     const importedDsh = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" });
@@ -354,6 +368,14 @@ it("lists, searches, and imports Pi and DeepSeek Harness sessions in an isolated
       ["bot", "text", "DeepSeek remembered PELICAN."],
     ]);
     expect((await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "deepseek", sessionId: "dsh-fixture-1" })).status).toBe(409);
+
+    const importedHermes = await api("POST", `/api/bots/${bot.id}/agent-sessions/import`, { agent: "hermes", sessionId: "hermes-fixture-1" });
+    expect(importedHermes.status).toBe(201);
+    const hermesMessages = (await api("GET", `/api/threads/${importedHermes.body.task.threadId}/messages?limit=20`)).body.messages;
+    expect(hermesMessages.map((m: any) => [m.role, m.kind, m.text])).toEqual([
+      ["user", "text", "Hermes prompt for PELICAN."],
+      ["bot", "text", "Hermes remembered PELICAN."],
+    ]);
   } finally {
     await fixture.close();
   }
