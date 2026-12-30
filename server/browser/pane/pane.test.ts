@@ -54,6 +54,8 @@ describe("the bots' browser as desktop panes", () => {
     const opened = text(await call("agent_browser_open", { url: "https://example.com/form" }));
     expect(opened).toContain("Opened https://example.com/form in t1.");
     expect(opened).toContain(`textbox "Name" [ref=e1]`);
+    expect(text(await call("agent_browser_fill", { ref: "e1", text: "Grace" }))).toContain("Filled the field.");
+    expect(FORM.elements[1]!.value).toBe("Grace");
     expect(text(await call("agent_browser_fill", { ref: "e1", text: "Ada" }))).toContain("Filled the field.");
     const clicked = text(await call("agent_browser_click", { ref: "e2" }));
     expect(clicked).toContain(`Text that appeared on the page: "Hello".`);

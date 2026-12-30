@@ -36,6 +36,7 @@ export interface FakePage {
   index: number;
   openerId?: string;
   focused: number | null;
+  allSelected?: boolean;
   /** Emulation.setDeviceMetricsOverride's size, which the page then reports instead of its window's. */
   emulated?: { width: number; height: number } | null;
   /** A window resize landed after the emulation: the page is drawn at its window's size, and still reports the emulated one. */
@@ -166,6 +167,7 @@ export class FakeChrome implements CdpTransport {
     page.elements = document.elements;
     page.loaderId = `L${this.#next++}`;
     page.focused = null;
+    page.allSelected = false;
     if (push) {
       page.history = [...page.history.slice(0, page.index + 1), url];
       page.index = page.history.length - 1;
@@ -388,6 +390,7 @@ export class FakeChrome implements CdpTransport {
       }
       case "DOM.focus":
         page.focused = Number(params.backendNodeId) - 1;
+        page.allSelected = false;
         return {};
       case "Accessibility.getFullAXTree":
         return {
@@ -405,12 +408,16 @@ export class FakeChrome implements CdpTransport {
       }
       case "Input.insertText": {
         const element = page.focused === null ? undefined : page.elements[page.focused];
-        if (element?.editable) element.value = `${element.value ?? ""}${String(params.text)}`;
+        if (element?.editable) element.value = `${page.allSelected ? "" : element.value ?? ""}${String(params.text)}`;
+        page.allSelected = false;
         return {};
       }
       case "Input.dispatchKeyEvent": {
         const element = page.focused === null ? undefined : page.elements[page.focused];
-        if (element?.editable && params.type === "keyDown" && params.key === "Backspace") element.value = "";
+        if (element?.editable && params.type === "keyDown" && params.key === "Backspace") {
+          element.value = "";
+          page.allSelected = false;
+        }
         if (element?.editable && params.type === "keyDown" && typeof params.text === "string" && params.text.length === 1 && params.text !== "\r") element.value = `${element.value ?? ""}${params.text}`;
         return {};
       }
@@ -432,6 +439,12 @@ export class FakeChrome implements CdpTransport {
       return { points: [point], name: element.name, role: element.role, armed, ...this.viewport };
     }
     if (fn.includes("nonText") && fn.includes("contenteditable")) return element?.editable ? { kind: "text" } : null;
+    if (fn.includes("this.select()") && fn.includes("selectNodeContents(this)")) {
+      if (!element?.editable) return false;
+      page.focused = index;
+      page.allSelected = true;
+      return "ready";
+    }
     if (fn.includes("root.activeElement")) return page.focused === index;
     if (fn.includes("innerText ?? this.textContent")) return element ? element.value ?? element.name : "";
     if (fn.includes("getComputedStyle")) return args.map(() => [false, null]);
