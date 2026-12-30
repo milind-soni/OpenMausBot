@@ -36,6 +36,24 @@ describe("browser tool shaping", () => {
     }
   });
 
+  it("only follows a stalled renderer when the engine kept the original tab", () => {
+    const args = { url: "https://example.org" };
+    const error = "page_wedged: the active tab stopped responding";
+    const evidence = { replaced: false, targetId: "original" };
+    const message = (data: unknown, code = "page_wedged", reason = error) => ({
+      isError: true, structuredContent: { response: { success: false, code, error: reason, data } },
+    });
+    expect(timedOutNavigation(args, message(evidence), 10)).toEqual({
+      url: "https://example.org/", timeoutMs: 0, stalled: { tab: "original", startedAt: 10 },
+    });
+    expect(timedOutNavigation(args, message(evidence))).toBeNull();
+    expect(timedOutNavigation(args, message(evidence, "error"), 10)).toBeNull();
+    expect(timedOutNavigation(args, message(evidence, "page_wedged", "Navigation failed"), 10)).toBeNull();
+    for (const data of [null, { targetId: "original" }, { replaced: false }, { ...evidence, replaced: true }, { ...evidence, newTargetId: "other" }]) {
+      expect(timedOutNavigation(args, message(data), 10)).toBeNull();
+    }
+  });
+
   it("requires a fresh snapshot of the exact document to accept incomplete navigation", () => {
     const url = "https://example.org/ready";
     const snapshot = (origin: string, text: string) => ({

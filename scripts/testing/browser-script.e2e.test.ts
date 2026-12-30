@@ -232,6 +232,34 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/delayed.css"))).toHaveLength(1);
   }, 30_000);
 
+  run("only follows a stalled renderer into the requested new document in its original tab", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    const tabs = (await command({ action: "tab_list" })).data?.tabs;
+    const tab: unknown = Array.isArray(tabs) && tabs.find(t => t.active)?.targetId;
+    if (typeof tab !== "string") throw new Error("Missing fixture tab");
+    fx.route("/head-delay.js", { type: "text/javascript", body: 'document.title = "Arrived"', delayMs: 1_200 });
+    const url = fx.page("/eventual", '<!doctype html><title>Waiting</title><script src="/head-delay.js"></script><button>Check</button>');
+    const startedAt = Date.now();
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const pending = { url, timeoutMs: 0, stalled: { tab, startedAt } };
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    expect(await read("document.body === null")).toBe(true);
+    expect(await recoverDocument(command, pending, () => true)).toBe(true);
+    expect(await read("document.body.innerText")).toBe("Check");
+    expect(await read("document.title")).toBe("Arrived");
+    expect(fx.requests.filter(request => request.endsWith("/eventual"))).toHaveLength(1);
+    const stale = { ...pending, stalled: { tab, startedAt: Date.now() } };
+    expect(await recoverDocument(command, stale, () => true)).toBe(false);
+    expect(await recoverDocument(command, { ...pending, stalled: { tab: "other", startedAt } }, () => true)).toBe(false);
+    expect(await recoverDocument(command, pending, () => true, () => 1_100)).toBe(false);
+    let active = true;
+    const interrupted: AgentCommand = async body => {
+      active = false;
+      return command(body);
+    };
+    expect(await recoverDocument(interrupted, pending, () => active)).toBe(false);
+  }, 30_000);
+
   run("waits for a script blocking a painted page before trusting controls", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/late.js", { type: "text/javascript", body: 'document.title="Ready"', delayMs: 1_500 });

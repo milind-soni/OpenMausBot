@@ -621,10 +621,10 @@ export class BrowserRuntime {
         }
         let incompleteUrl: string | undefined;
         if (call?.tool === "agent_browser_open" && relay && !remote && ownsBrowserViewport(spec.env)) {
-          const timeout = timedOutNavigation(args, result);
+          const timeout = timedOutNavigation(args, result, performance.timeOrigin + engineStarted);
           const current = () => !call.stopped() && gate.restarts === restarts && followUpMs() > 0 && call.alive();
           if (timeout && current()) {
-            const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(2_000, followUpMs())));
+            const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(timeout.stalled ? 5_000 : 2_000, followUpMs())));
             try {
               if (await recoverDocument(command, timeout, current, followUpMs)) incompleteUrl = timeout.url;
             } catch (error) {

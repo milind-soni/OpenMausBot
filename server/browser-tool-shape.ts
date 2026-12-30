@@ -24,15 +24,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function timedOutNavigation(args: unknown, result: unknown) {
+export function timedOutNavigation(args: unknown, result: unknown, startedAt?: number) {
   if (!isRecord(result) || result.isError !== true || !isRecord(result.structuredContent)) return null;
   const response = result.structuredContent.response;
   if (!isRecord(response) || response.success !== false || typeof response.error !== "string") return null;
   const match = /^Timed out after ([1-9]\d*)ms waiting for load state 'load'$/u.exec(response.error);
-  if (!match || !isRecord(args) || typeof args.url !== "string") return null;
+  if (!isRecord(args) || typeof args.url !== "string") return null;
   const url = URL.parse(args.url);
   if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-  return { url: url.href, timeoutMs: Number(match[1]) };
+  if (match) return { url: url.href, timeoutMs: Number(match[1]) };
+  const details = response.data;
+  if (response.code !== "page_wedged" || !response.error.startsWith("page_wedged:") || startedAt === undefined || !Number.isFinite(startedAt) ||
+      !isRecord(details) || details.replaced !== false || details.newTargetId !== undefined ||
+      typeof details.targetId !== "string" || !details.targetId) return null;
+  return { url: url.href, timeoutMs: 0, stalled: { tab: details.targetId, startedAt } };
 }
 
 export function verifiedBrowserNavigation(args: unknown, observation: unknown, incompleteUrl?: string): boolean {

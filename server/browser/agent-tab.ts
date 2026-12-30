@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import { CdpConnection, type CdpSession } from "./cdp/connection.ts";
 import { FrameTree, type FrameTreeNode } from "./cdp/frames.ts";
 import { webSocketTransport } from "./cdp/transport.ts";
@@ -12,11 +13,18 @@ export async function attach(connection: CdpConnection, targetId: string): Promi
   return { session, tree: frameTree };
 }
 
+async function currentTab(command: AgentCommand): Promise<{ tab: string; url: string } | null> {
+  const { success, data } = await command({ action: "tab_list" });
+  if (!success || !Array.isArray(data?.tabs)) return null;
+  const active = data.tabs.filter(tab => tab?.active === true);
+  const tab = active[0];
+  return active.length === 1 && typeof tab?.targetId === "string" && typeof tab.url === "string"
+    ? { tab: tab.targetId, url: tab.url } : null;
+}
+
 export async function activeTab(command: AgentCommand, url?: string): Promise<string | null> {
-  const { data } = await command({ action: "tab_list" });
-  if (!Array.isArray(data?.tabs)) return null;
-  const active = data.tabs.filter((tab) => tab?.active === true);
-  return active.length === 1 && (url === undefined || active[0].url === url) && /^https?:\/\//iu.test(active[0].url) && typeof active[0].targetId === "string" ? active[0].targetId : null;
+  const active = await currentTab(command);
+  return active && (url === undefined || active.url === url) && /^https?:\/\//iu.test(active.url) ? active.tab : null;
 }
 
 export async function connect(command: AgentCommand, url?: string) {
@@ -30,12 +38,37 @@ export async function connect(command: AgentCommand, url?: string) {
   return { tab, connection };
 }
 
-export async function recoverDocument(command: AgentCommand, { url, timeoutMs }: { url: string; timeoutMs: number }, current: () => boolean, remainingMs?: () => number) {
+interface NavigationTimeout {
+  url: string;
+  timeoutMs: number;
+  stalled?: { tab: string; startedAt: number };
+}
+
+// agent-browser 0.45 checks renderer liveness for up to three seconds after a stall.
+// A second command timing out in the renderer can replace the original tab.
+async function waitForCommit(command: AgentCommand, tab: string, url: string, current: () => boolean, remainingMs?: () => number) {
+  const deadline = Date.now() + 15_000;
+  let previous: string | undefined;
+  while (current() && Date.now() < deadline && (remainingMs?.() ?? Infinity) > 6_000) {
+    const started = Date.now();
+    const active = await currentTab(command);
+    if (active?.tab !== tab) return false;
+    if (active.url === url) return true;
+    if (previous !== undefined && previous !== active.url) return false;
+    previous = active.url;
+    if (Date.now() - started < 200) await wait(200);
+  }
+  return false;
+}
+
+export async function recoverDocument(command: AgentCommand, { url, timeoutMs, stalled }: NavigationTimeout, current: () => boolean, remainingMs?: () => number) {
+  if (stalled && !await waitForCommit(command, stalled.tab, url, current, remainingMs)) return false;
   if (!current()) return false;
   const page = await connect(command, url);
   if (!page) return false;
   const { connection, tab } = page;
   try {
+    if (stalled && stalled.tab !== tab) return false;
     const { session, tree } = await attach(connection, tab);
     const frames = new FrameTree(session, tree.frame.id);
     frames.adopt(tree);
@@ -48,13 +81,15 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs }:
     const expression = (remaining: number) => `(async () => {
       const here = () => location.href === ${JSON.stringify(url)} && document.visibilityState === "visible";
       const parsed = () => !!performance.getEntriesByType("navigation")[0]?.domContentLoadedEventEnd;
-      if (!here() || performance.now() < ${timeoutMs} || !document.body) return false;
+      if (!here() || performance.now() < ${timeoutMs} || performance.timeOrigin < ${stalled?.startedAt ?? 0}) return false;
+      const stalled = ${!!stalled};
+      if (!stalled && !document.body) return false;
       const painted = performance.getEntriesByType("paint").length > 0;
-      const blocked = document.readyState === "complete" || painted ? [] :
+      const blocked = stalled || document.readyState === "complete" || painted ? [] :
         Array.from(document.querySelectorAll('link[rel~="stylesheet" i][href]:not([rel~="alternate" i])'))
           .filter(link => !link.sheet && !link.disabled && matchMedia(link.media || "all").matches);
-      if (!blocked.length && !painted && !parsed()) return false;
-      const waitingForScripts = painted && document.readyState === "interactive" && !parsed();
+      if (!stalled && !blocked.length && !painted && !parsed()) return false;
+      const waitingForScripts = (stalled || (painted && document.readyState === "interactive")) && !parsed();
       const waitMs = Math.min(${remaining}, waitingForScripts ? 1_000 : painted && !parsed() ? 5_000 : 750);
       try {
         for (const link of blocked) link.disabled = true;
