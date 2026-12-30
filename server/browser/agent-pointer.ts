@@ -14,6 +14,7 @@ import { Keyboard } from "./cdp/keyboard.ts";
 import type { NodeHandle } from "./cdp/refs.ts";
 import { resolveSelector } from "./cdp/selectors.ts";
 import { checkPress, hoverDelivered, targetPoint, type PointerGuard } from "./cdp/target-point.ts";
+import type { OpeningCheck } from "./agent-page.ts";
 import { activeTab, attach, connect, type AgentCommand } from "./agent-tab.ts";
 
 export interface NativeRef {
@@ -194,7 +195,7 @@ export async function shadowFieldRef(command: AgentCommand, url: string, selecto
 }
 
 // agent-browser 0.45 can recover a detached ref by role and name. A replacement must not inherit permission to click.
-export async function indexTargets(command: AgentCommand, check?: (session: CdpSession, contextId: number) => Promise<boolean>) {
+export async function indexTargets(command: AgentCommand, check?: OpeningCheck) {
   const page = await connect(command);
   if (!page) return;
   const { connection, tab } = page;
@@ -205,8 +206,7 @@ export async function indexTargets(command: AgentCommand, check?: (session: CdpS
     const frames = new FrameTree(session, tree.frame.id);
     frames.adopt(tree);
     const token = randomUUID();
-    const contextId = await frames.world(tree.frame.id);
-    await valueInWorld(frames, tree.frame.id, `(() => {
+    const loadingUrl = await valueInWorld<string | null>(frames, tree.frame.id, `(() => {
       const nodes = new WeakSet();
       const records = new WeakMap();
       const collect = root => {
@@ -221,14 +221,15 @@ export async function indexTargets(command: AgentCommand, check?: (session: CdpS
       };
       collect(document);
       globalThis[${INDEX}] = { token: ${JSON.stringify(token)}, nodes, records };
+      return document.readyState === "complete" ? null : location.href;
     })()`, { readOnly: false });
-    const refresh = check && await check(session, contextId).catch(() => false);
+    const review = await check?.(session, await frames.world(tree.frame.id), loadingUrl).catch(() => undefined);
     const bind = (refs: Iterable<NativeRef>) => {
       for (const ref of refs) if (!ref.inFrame && (ACTION_ROLES.has(ref.role.toLowerCase()) || /^(disclosuretriangle|summary)$/iu.test(ref.role))) {
         ref.anchor = { tab, loader, token };
       }
     };
-    return { bind, refresh };
+    return { bind, review };
   } finally {
     connection.close();
   }

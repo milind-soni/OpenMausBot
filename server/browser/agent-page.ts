@@ -46,7 +46,7 @@ interface DialogInventory {
   controls: Array<{ role: string; name: string; count: number }>;
 }
 
-const DIALOG_CONTROLS = `(() => {
+const OPENING_CONTROLS = `(() => {
   const dialog = 'dialog[open],[role="dialog" i],[role="alertdialog" i],[aria-modal="true" i]';
   const hidden = '[inert],[aria-hidden="true" i]';
   const roots = [];
@@ -89,13 +89,38 @@ export function missingDialogControls(snapshot: Snapshot, current: DialogInvento
   return current.controls.some(({ role, name, count }) => count > (counts.get(key(role, name)) ?? 0));
 }
 
-export function checkDialogs(first: Promise<Snapshot>, current: () => boolean) {
-  return async (session: CdpSession, contextId: number) => {
+export type OpeningCheck = (session: CdpSession, contextId: number, loadingUrl: string | null) => Promise<"refresh" | "loading" | undefined>;
+
+const WAIT_FOR_LOAD = `new Promise(resolve => {
+  const finish = value => {
+    clearTimeout(timer);
+    removeEventListener("load", loaded);
+    resolve(value);
+  };
+  const loaded = () => {
+    if (document.readyState === "complete") finish(location.href);
+  };
+  const timer = setTimeout(() => finish(null), 4_000);
+  addEventListener("load", loaded);
+  loaded();
+})`;
+
+export function checkOpening(first: Promise<Snapshot>, remaining: () => number): OpeningCheck {
+  return async (session, contextId, loadingUrl) => {
     const snapshot = await first;
-    if (snapshot.isError || !snapshot.structuredContent.response.data?.refs || !current()) return false;
+    const data = snapshot.structuredContent.response.data;
+    if (snapshot.isError || typeof data?.origin !== "string") return;
+    if (loadingUrl === data.origin) {
+      if (remaining() < 5_000) return "loading";
+      const loaded = await session.send<{ result: { value?: string } }>("Runtime.evaluate", {
+        expression: WAIT_FOR_LOAD, contextId, awaitPromise: true, returnByValue: true,
+      }, { timeoutMs: 4_500, readOnly: true }).catch(() => null);
+      return loaded?.result.value === loadingUrl ? "refresh" : "loading";
+    }
+    if (remaining() <= 500) return;
     const { result } = await session.send<{ result: { value?: DialogInventory } }>("Runtime.evaluate", {
-      expression: DIALOG_CONTROLS, contextId, returnByValue: true,
+      expression: OPENING_CONTROLS, contextId, returnByValue: true,
     }, { timeoutMs: 500, readOnly: true });
-    return missingDialogControls(snapshot, result.value);
+    return missingDialogControls(snapshot, result.value) ? "refresh" : undefined;
   };
 }

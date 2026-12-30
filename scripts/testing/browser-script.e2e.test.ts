@@ -67,6 +67,70 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(fx.requests.filter(request => request.endsWith("/catalog"))).toHaveLength(1);
   }, 30_000);
 
+  run("waits for the current document when navigation answers before parsing and load handlers", async () => {
+    let navigations = 0;
+    let snapshots = 0;
+    let firstState: unknown;
+    let delayReply = false;
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      if (command.action === "snapshot" && ++snapshots === 1 && delayReply) {
+        const early = await relayCommand(spec, session, command, ms);
+        const loaded = await relayCommand(spec, session, { action: "waitforloadstate", state: "load", timeout: 5_000 }, ms);
+        expect(loaded.success).toBe(true);
+        return early;
+      }
+      if (command.action !== "navigate") return relayCommand(spec, session, command, ms);
+      navigations++;
+      const result = await relayCommand(spec, session, { ...command, waitUntil: "none" }, ms);
+      await expect.poll(async () => {
+        const page = await relayCommand(spec, session, { action: "evaluate", script: "[location.href, document.readyState]" }, ms);
+        const value = page.data?.result;
+        if (!Array.isArray(value)) return;
+        firstState = value[1];
+        return value[0];
+      }).toBe(command.url);
+      return result;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/warm", "<title>Ready</title>") });
+      for (const kind of ["parser", "deferred", "image", "reply"]) {
+        delayReply = kind === "reply";
+        const path = "/opening-" + kind;
+        const image = kind === "image";
+        const asset = path + (image ? ".svg" : ".js");
+        host.fx.route(asset, { delayMs: 600, type: image ? "image/svg+xml" : "text/javascript", body: image ? '<svg xmlns="http://www.w3.org/2000/svg"/>' : "document.title = 'Parsed'" });
+        const resource = image ? `<img src="${asset}">` : `<script src="${asset}" ${kind === "deferred" ? "defer" : ""}></script>`;
+        const url = host.fx.page(path, `<!doctype html><title>Report</title>${resource}
+          <button id="next" onpointerdown="if (event.isTrusted) document.title='Selected'">Pending</button>
+          <script>addEventListener("load", () => next.textContent = "Use report")</script>`);
+        firstState = undefined;
+        navigations = snapshots = 0;
+        const opened = await host.call("agent_browser_open", { url });
+        expect(["loading", "interactive"]).toContain(firstState);
+        expect(opened.isError, textOf(opened)).not.toBe(true);
+        const ref = /button "Use report".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+        expect(ref, textOf(opened)).toBeTruthy();
+        expect(navigations).toBe(1);
+        expect(snapshots).toBe(2);
+        expect(host.fx.requests.filter(r => r.endsWith(path))).toHaveLength(1);
+        const clicked = await host.call("agent_browser_click", { selector: "@" + ref });
+        expect(clicked.isError, textOf(clicked)).not.toBe(true);
+        expect(textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"Selected"');
+      }
+      delayReply = false;
+      navigations = snapshots = 0;
+      host.fx.route("/long.js", { delayMs: 12_000, type: "text/javascript", body: "document.title='Late'" });
+      const url = host.fx.page("/unready", '<title>Pending</title><script src="/long.js"></script><button>Late</button>');
+      const unready = await host.call("agent_browser_open", { url });
+      expect(unready.isError, textOf(unready)).toBe(true);
+      expect(textOf(unready)).toContain("still loading");
+      expect(navigations).toBe(1);
+      expect(snapshots).toBe(1);
+    } finally {
+      await host.close();
+    }
+  }, 60_000);
+
   run("refreshes late dialog controls once in the isolated page, even when a label repeats", async () => {
     let inject = "";
     let snapshots = 0;

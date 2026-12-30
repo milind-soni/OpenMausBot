@@ -2,7 +2,7 @@ import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
-import { checkDialogs, pageCommand, runPageCommand } from "./browser/agent-page.ts";
+import { checkOpening, type OpeningCheck, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
@@ -547,7 +547,7 @@ export class BrowserRuntime {
           canObserveEarly ? observePage() : null,
         ]);
         phases.stepsMs = performance.now() - stepsStarted;
-        const pointerIndex = (check?: ReturnType<typeof checkDialogs>) => {
+        const pointerIndex = (check?: OpeningCheck) => {
           const relay = this.relayCommand;
           if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
           return indexTargets(body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs()))), check).catch(() => undefined);
@@ -640,10 +640,13 @@ export class BrowserRuntime {
             else if (page && pageRelay) {
               const snapshot = () => runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
               const first = Promise.resolve().then(snapshot);
-              const current = () => !!call?.alive() && !call.stopped() && followUpMs() > 1_000;
-              anchors = pointerIndex(incompleteUrl ? undefined : checkDialogs(first, current));
+              const remaining = () => call?.alive() && !call.stopped() ? followUpMs() : 0;
+              anchors = pointerIndex(incompleteUrl ? undefined : checkOpening(first, remaining));
               observation = await first;
-              if (!incompleteUrl && (await anchors)?.refresh) {
+              const review = !incompleteUrl && (await anchors)?.review;
+              if (review === "loading") {
+                observation = { isError: true, content: [{ type: "text", text: "The page is still loading. Wait for it to finish and take a new snapshot." }] };
+              } else if (review === "refresh") {
                 beforeDispatch?.();
                 if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
                 if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
