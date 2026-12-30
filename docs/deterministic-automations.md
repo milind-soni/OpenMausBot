@@ -159,7 +159,7 @@ if (event?.type === "submitted" && !state) {
   return { state: { key }, result: "pending",
     resume: { types: ["export.ready"], key, at: now + 60000 } }
 }
-if (event?.type === "export.ready" && event.data.key === state?.key) {
+if (event?.type === "export.ready" && state?.key && event.data?.key === state.key) {
   const response = await fetch("https://example.org/exports/" + encodeURIComponent(state.key))
   const report = await response.json()
   if (response.status === 200 && report.id === state.key && report.validated === true)
@@ -168,8 +168,9 @@ if (event?.type === "export.ready" && event.data.key === state?.key) {
 }
 ```
 
-Expiry records `unknown` without running the pending script again. A
-failed receipt check also leaves the effect unknown. Each distinct event
+Expiry records `unknown` without running the pending script again. When a
+matching event consumes the checkpoint, the result stays `unknown` until
+the script reports its finding, even if the host stops. Each distinct event
 after the checkpoint ends is a new input. Keep handlers idempotent.
 
 ## Pause a workflow and resume it

@@ -1,4 +1,4 @@
-import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, expireCheckpoint, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
+import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, consumeCheckpoint, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -992,9 +992,9 @@ export class RoutineManager {
       }
       const timers = dueTimeouts(this.routines, this.runs, now);
       if (timers.due.length || timers.ended.length) this.commitMutation(() => {
-        for (const routine of timers.ended) expireCheckpoint(routine);
-        this.runs.push(...timers.due);
+        timers.ended.forEach(consumeCheckpoint); this.runs.push(...timers.due);
       });
+      for (const routine of timers.ended) this.emitRoutine(routine);
       const isDue = (routine: Routine) => routine.schedule.type !== "event" && !this.closing && routine.enabled && !this.options.waits?.(routine.id) && !this.targetMissing(routine) && !this.resetWarning(routine.schedule) && !waitsForResume(routine, this.options) && (!codeFirst(routine)
         ? routine.nextRunAt != null && routine.nextRunAt <= now
         : now >= this.bootedAt + CHECK_BOOT_HOLD_MS && [routine.nextRunAt, routine.wakeAt].some((at) => at != null && at <= now));
@@ -1176,12 +1176,12 @@ export class RoutineManager {
     const paused = routine.script ? this.options.pausedText?.(routine.botId, eventRun) : null;
     if (paused) return this.settleUnrunScript(manual, { failed: paused }, routine);
     if (eventRun?.eventStarted) return; const spent = argsRun ? spentScriptArgs(argsRun, routine) : null; if (spent && argsRun) return this.failRun(argsRun, spent);
+    const snapshot = cloneRoutine(routine), revision = routine.updatedAt, ran = scriptRanFor(routine);
     if (eventRun) startEvent(eventRun, routine, () => this.save()); if (argsRun) startScriptArgs(argsRun, () => this.save());
-    const revision = routine.updatedAt, ran = scriptRanFor(routine);
     this.checking.add(key);
     let result: RoutineCheckResult;
     try {
-      result = await hook.check(cloneRoutine(routine), { manual: manual !== undefined, ...(eventRun?.event ? { event: eventRun.event } : {}), ...(hold ? { hold } : {}), ...(argsRun ? { argsOverride: { value: argsRun.scriptArgs! } } : {}) });
+      result = await hook.check(snapshot, { manual: manual !== undefined, ...(eventRun?.event ? { event: eventRun.event } : {}), ...(hold ? { hold } : {}), ...(argsRun ? { argsOverride: { value: argsRun.scriptArgs! } } : {}) });
     } catch (error) {
       console.error(`routines: the checks of ${routineId} failed`, error);
       result = { trouble: routineLine("routines.server.checksFailed"), troubleCode: "routines.server.checksFailed" };

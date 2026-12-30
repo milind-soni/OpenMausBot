@@ -264,6 +264,7 @@ describe("a routine's script on the scheduler", () => {
       fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
       await fixture.tick();
       expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("unknown");
+      expect(fixture.emitted.findLast(item => item.kind === "routine")?.routine).toMatchObject({ scriptRun: { result: "unknown" } });
       expect(fixture.manager.routineById(routine.id)?.scriptRun?.runs).toBe(1);
       expect(fixture.closed()).toBe(1);
     } else {
@@ -292,18 +293,22 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.listRuns()).toEqual([]);
   });
 
-  it("consumes the checkpoint before a tool call, even if shutdown loses the result", async () => {
+  it.each([false, true])("consumes the checkpoint before a tool call, even if shutdown loses the result (receipt=%s)", async receipt => {
     const h = harness();
-    const routine = h.create("if (!state) return {state:'waiting',resume:{types:['go'],at:now+10000}}; await tools.app('github','GITHUB_X',{}); return {state:'finished'};", { schedule: { type: "event" } });
+    const routine = h.create(`if (!state) return {state:'waiting',${receipt ? "result:'pending'," : ""}resume:{types:['go'],key:'42',at:now+10000}};
+      await tools.app('github','GITHUB_X',{}); return {state:'finished'};`, { schedule: { type: "event" } });
     h.manager.enqueueEvent(routine.id, { id: "start", type: "start" });
     await h.tick(); await h.drain();
     let release!: () => void;
     h.hold.wait = new Promise(resolve => { release = resolve; });
-    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go" });
+    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go", data: { key: "42" } });
     await h.tick();
     await expect.poll(() => h.calls.length).toBe(1);
+    const consumed = h.manager.routineById(routine.id)?.scriptRun?.result;
     h.manager.close(); release(); await h.drain();
     h.advance(MINUTE); h.restart(); await h.tick(); await h.drain();
+    expect(consumed).toBe(receipt ? "unknown" : undefined);
+    expect(h.manager.routineById(routine.id)?.scriptRun?.result).toBe(consumed);
     expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeUndefined();
     expect(h.manager.listRuns().find(run => run.id === wake.id)?.status).toBe("failed");
     expect(h.calls).toHaveLength(1);
