@@ -167,8 +167,12 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     handoff: (what) => handoff.request(server(), what),
     /** The one-time move to My Cloud (cloud-send.mjs): a pass that carries everything, `final` the one after this computer
      * stops, and the check of what arrived. `files: false` leaves the bots' files. */
-    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope } : {}), ...(options?.files === false ? { files: false } : {}) }),
+    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope, chosen: true } : {}), ...(options?.files === false ? { files: false } : {}) }),
     check: (options) => send.check(options),
+    /** What a move of chosen bots made on My Cloud before it arrived there (cloud-send-halfway.mjs). */
+    halfway: () => send.halfway(),
+    settled: (ids) => send.settled(ids),
+    leaveLines: (ids, mine) => send.leaveLines(ids, mine),
     /** A copy of everything to My Cloud, which changes nothing on this computer (cloud-send.mjs), and its check. */
     copyPass: () => send.send({ reason: "copy" }),
     copyCheck: (options) => send.check({ ...options, copy: true }),

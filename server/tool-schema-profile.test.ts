@@ -222,16 +222,17 @@ describe("fitting a tool list to Gemini's list budget", () => {
   it("shortens only a media tool's own description, and only when every schema at its smallest is still over", () => {
     const video = VIDEO_TOOL_DEFINITIONS[0]!;
     const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
+    const words = SHORT_DESCRIPTIONS.get(video.description)!;
     const smallest = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: 1 });
-    expect(smallest.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    expect(smallest.map((tool) => tool.description)).toEqual([other.description, words]);
     // Room for every full description once the schemas are at their smallest (each still with its top-level
     // additionalProperties, which the smallest list also left out): nothing is shortened.
-    const roomy = bytes(smallest) - SHORT_DESCRIPTIONS.get("generate_video")!.short.length + video.description.length + 2 * Buffer.byteLength(',"additionalProperties":true');
+    const roomy = bytes(smallest) - words.length + video.description.length + 2 * Buffer.byteLength(',"additionalProperties":true');
     expect(fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy }).map((tool) => tool.description)).toEqual([other.description, video.description]);
     // Just short of that, the video tool takes its short form and the list fits; the other tool keeps its words.
     const fitted = fitToolListForBudget([other, video], { ...GEMINI, maxListBytes: roomy - 1 });
     expect(bytes(fitted)).toBeLessThanOrEqual(roomy - 1);
-    expect(fitted.map((tool) => tool.description)).toEqual([other.description, SHORT_DESCRIPTIONS.get("generate_video")!.short]);
+    expect(fitted.map((tool) => tool.description)).toEqual([other.description, words]);
     // Another server's tool by the same name, or a list with no media tool, keeps its words even over the budget.
     const lookalike = { ...video, description: "Another server's own generate_video." };
     expect(fitToolListForBudget([other, lookalike], { ...GEMINI, maxListBytes: 1 }).map((tool) => tool.description)).toEqual([other.description, lookalike.description]);

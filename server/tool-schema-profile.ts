@@ -447,9 +447,9 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
     }
   }
   for (const tool of total > budget ? list : []) {
-    const short = SHORT_DESCRIPTIONS.get(tool.name);
-    if (!short || (tool as { description?: unknown }).description !== short.full) continue;
-    words.set(tool, short.short);
+    const short = SHORT_DESCRIPTIONS.get(String((tool as { description?: unknown }).description));
+    if (short === undefined) continue;
+    words.set(tool, short);
     const bytes = bytesOf(tool);
     total += bytes - sizes.get(tool)!;
     sizes.set(tool, bytes);

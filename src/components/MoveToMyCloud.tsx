@@ -92,7 +92,7 @@ export function MoveChooser({ onClose }: { onClose: () => void }) {
       <p className="mt-2 text-[12px] text-ink-tertiary">{t("cloudSend.choose.rooms")}</p>
       {changes.view && <div data-move-chooser-changes="" className="mt-2 flex-none text-[13px] leading-5 text-ink-secondary">{changes.view}</div>}
       {error && <p role="alert" className="mt-2 text-[13px] text-danger">{error}</p>}
-      <button type="button" disabled={busy || !chosen.size} data-move-chosen="" className="ui-button mt-3 w-full justify-center py-1.5 text-[14px]" onClick={() => go(page?.moveBots && (() => page.moveBots!([...chosen], changes.choice ?? undefined)))}>
+      <button type="button" disabled={busy || !chosen.size || changes.reading} data-move-chosen="" className="ui-button mt-3 w-full justify-center py-1.5 text-[14px]" onClick={() => go(page?.moveBots && (() => page.moveBots!([...chosen], changes.choice ?? undefined)))}>
         {busy && <Loader2 size={14} aria-hidden="true" className="me-1.5 animate-spin" />}
         {chosen.size === 1 ? t("cloudSend.choose.moveOne") : t("cloudSend.choose.moveSome", { count: chosen.size })}
       </button>
@@ -112,7 +112,9 @@ function useBotMoveState(enabled: boolean): BotMoveState | null {
     const read = () => void page.botMoveState!().then((next) => { if (alive) setKnown(next); }, () => { if (alive) setKnown(null); });
     read();
     window.addEventListener("focus", read);
-    return () => { alive = false; window.removeEventListener("focus", read); };
+    // A move that began, stopped or ended changes which bots can be moved.
+    const off = page.onNotice?.(read);
+    return () => { alive = false; window.removeEventListener("focus", read); off?.(); };
   }, [enabled]);
   return known;
 }
@@ -135,7 +137,7 @@ function BotMoveConfirm({ asked, onClose }: { asked: Bot; onClose: () => void })
         {changes.view}
         {error && <span role="alert" className="text-danger">{error}</span>}
       </span>}
-      confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={onClose} onConfirm={confirm} />;
+      confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} confirmDisabled={changes.reading} onCancel={onClose} onConfirm={confirm} />;
 }
 
 /** A bot's own "Move to My Cloud", and the one confirm it opens. */

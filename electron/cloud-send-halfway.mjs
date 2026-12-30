@@ -1,0 +1,72 @@
+// The copies a move of chosen bots (bot-move-main.mjs) made on My Cloud while it has not arrived there. Each is written
+// down as the move makes it (`made`), so a bot My Cloud had before, or one a person copied there, is never one of these.
+// When the move stops, such a copy becomes the line that says the bot lives on this computer (`line`): hidden, no turns,
+// and what the bot's next move there holds as coming back and brings up to date (server/bot-moves.ts). Once the bot
+// arrived the mark goes (`forget`); a copy or a move of everything takes the bot there on purpose, so a line of its own
+// making is a bot again first (`lift`).
+//
+// Per Cloud and by bot: `{}` made, `{ team }` being made this computer's line (`team`: this computer, as My Cloud names
+// it), `{ team, line: true }` that line.
+const ID = /^[\w-]{1,128}$/u;
+const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const route = (id) => `/api/bot-moves/${id}`;
+
+export function parseHalfway(value) {
+  return Object.fromEntries(Object.entries(record(value) ? value : {}).filter(([id, mark]) => ID.test(id) && record(mark)).slice(0, 1000)
+    .map(([id, mark]) => [id, typeof mark.team === "string" && ID.test(mark.team) ? { team: mark.team, ...(mark.line === true ? { line: true } : {}) } : {}]));
+}
+
+/**
+ * @param {{ entry(origin: string): any, persist(): void, open(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ status: number, ok: boolean, body: any }>, close(): Promise<void> }> }} deps
+ */
+export function createHalfway({ entry, persist, open }) {
+  const marks = (origin) => (entry(origin).halfway ??= {});
+  const set = (origin, id, mark) => { if (mark) marks(origin)[id] = mark; else delete marks(origin)[id]; persist(); };
+
+  return {
+    marks: (origin) => structuredClone(marks(origin)),
+    made: (origin, id) => set(origin, id, {}),
+    forget: (origin, ids) => { for (const id of ids) if (marks(origin)[id]) set(origin, id, null); },
+    /** Makes each of these copies the line of this computer (`team`); the ids My Cloud has not taken that for yet. All
+     * are held before the first is a line: a room all of whose bots go stays as it is. The hold lapses, so a copy left
+     * held half-way is a bot again rather than on its way for good. */
+    async line(origin, ids, team) {
+      const left = ids.filter((id) => marks(origin)[id] && !marks(origin)[id].line);
+      if (!left.length) return [];
+      const session = await open(), held = [], waiting = [];
+      const ask = (method, id, body) => session.call(method, route(id), body).catch(() => ({ ok: false, status: 0, body: null }));
+      try {
+        for (const id of left) {
+          const seen = await ask("GET", id), there = seen.body?.movedTo;
+          // Gone from My Cloud, or a line or hold of another place: nothing of this move's is left there.
+          if (seen.status === 404 || (seen.ok && there && (there.team?.id !== team.id || there.back))) { set(origin, id, null); continue; }
+          if (!seen.ok) { waiting.push(id); continue; }
+          if (there?.state === "moved") { set(origin, id, { team: team.id, line: true }); continue; }
+          set(origin, id, { team: team.id });
+          const answer = await ask("POST", id, { v: 1, state: "moving", team, lapse: true });
+          (answer.ok ? held : waiting).push(id);
+        }
+        for (const id of held) {
+          const kept = await ask("POST", id, { v: 1, state: "moved", team });
+          if (kept.ok) set(origin, id, { team: team.id, line: true }); else waiting.push(id);
+        }
+      } finally { await session.close().catch(() => {}); }
+      return waiting;
+    },
+    /** These bots go there on purpose now: what a stopped move left of each is a bot again. The first answer that does
+     * not say so, or null. */
+    async lift(origin, ids, session) {
+      for (const id of ids) {
+        const mark = marks(origin)[id];
+        if (!mark) continue;
+        if (mark.team) {
+          const answer = await session.call("POST", route(id), { v: 1, state: "back", team: { id: mark.team, name: "this computer" } });
+          // Refused (409): the line names another place by now, and is that place's.
+          if (!answer.ok && answer.status !== 404 && answer.status !== 409) return answer;
+        }
+        set(origin, id, null);
+      }
+      return null;
+    },
+  };
+}

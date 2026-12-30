@@ -25,6 +25,12 @@ test("isPrivateHost draws the line at the private ranges", () => {
   assert.equal(isPrivateHost("example"), true);
   assert.equal(isPrivateHost("example.com"), false);
   assert.equal(isPrivateHost(""), false);
+  assert.equal(isPrivateHost("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateHost("::ffff:7f00:1"), true);
+  assert.equal(isPrivateHost("::ffff:192.168.1.20"), true);
+  assert.equal(isPrivateHost("::ffff:c0a8:114"), true);
+  assert.equal(isPrivateHost("::ffff:8.8.8.8"), false);
+  assert.equal(isPrivateHost("::ffff:808:808"), false);
   assert.equal(allowedServerOrigin("http://192.168.1.20:8799"), true);
   assert.equal(allowedServerOrigin("http://maus.example.com"), false);
   assert.equal(allowedServerOrigin("https://maus.example.com"), true);

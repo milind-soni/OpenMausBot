@@ -114,7 +114,8 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
 } {
   const attached = splitMessageAttachments(attachments);
   const links = collectMessageFiles(text);
-  const linkedNames = new Set(links.map((link) => link.name));
+  const linkedName = (link: GalleryFile) => attachmentBasename(localFilePath(link.path) ?? link.path);
+  const linkedNames = new Set(links.map(linkedName));
   const delivered: Record<string, string> = {};
   const files: GalleryFile[] = [];
   const deliveredNames = new Map<string, number>();
@@ -125,7 +126,7 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
   }
   const taken = new Set([...attached.images, ...attached.files.map((file) => file.path)].map(fileIdentity));
   for (const link of links) {
-    if (Object.hasOwn(delivered, link.name) || taken.has(fileIdentity(link.path))) continue;
+    if (Object.hasOwn(delivered, linkedName(link)) || taken.has(fileIdentity(link.path))) continue;
     if (isVideoAttachment(link.path) || isAudioAttachment(link.path)) files.push(link);
   }
   return { images: attached.images, files, delivered, originals: attached.originals };

@@ -1278,8 +1278,8 @@ export interface MigratableSkillCopy {
   intact: boolean;
 }
 
-export function listMigratableSkills(botId: string): MigratableSkillCopy[] {
-  return Object.entries(readManifest(botId))
+export function listMigratableSkills(botId: string, options?: { excludeAllBots?: boolean }): MigratableSkillCopy[] {
+  return Object.entries(readManifest(botId)).filter(([, entry]) => !options?.excludeAllBots || !entry.allBots)
     .map(([name, entry]) => ({
       name,
       directory: skillDirectory(botId, name, entry),

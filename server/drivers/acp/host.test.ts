@@ -126,4 +126,17 @@ describe("frames from an ACP process", () => {
     expect(heard).toHaveLength(1);
     expect(heard[0].params.text).toBe(text);
   });
+
+  it("drops a frame the process never finished with a newline", async () => {
+    const { child } = fakeChild();
+    const host = new AcpHost(child, null, { source: "test.acp", logMessage: (msg) => msg, unrouted: () => {} });
+    const heard: any[] = [];
+    const link = host.link("t", "/work/t");
+    link.sessionId = "s";
+    link.inbound = { request: () => {}, notification: (msg) => heard.push(msg), exit: () => {}, error: () => {}, busy: () => false } satisfies AcpInbound;
+    child.stdout.push(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s" } }));
+    child.stdout.push(null);
+    await flush();
+    expect(heard).toHaveLength(0);
+  });
 });

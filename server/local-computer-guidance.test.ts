@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { localComputerCallQuery, localComputerRelay, localComputerResultLine, OWN_PROFILE_UNAVAILABLE, WEB_PAGES_USE_BROWSER } from "./local-computer-guidance.ts";
+import { localComputerCallQuery, localComputerRelay, localComputerResultLine, NO_TYPING_WHILE_LOCKED, OWN_PROFILE_UNAVAILABLE, WEB_PAGES_USE_BROWSER } from "./local-computer-guidance.ts";
 import type { ChildCalls } from "./mcp-bridge.ts";
 import { CLICK_SENT_UNCONFIRMED } from "./unconfirmed-click.ts";
 
@@ -90,6 +90,16 @@ describe("localComputerRelay", () => {
   const after = "foreground_unavailable: exact target HWND 0x7 or a verified same-process post-action window was not foreground after the click (actual foreground HWND 0x9)";
   const front = { content: [{ type: "text", text: "front" }], structuredContent: { previous_fg_hwnd: "0x7", target_hwnd: "0x7" } };
   const typed = { content: [{ type: "text", text: "typed" }], structuredContent: { effect: "unverifiable", route: "global_input" } };
+
+  it.each(["darwin", "win32", "linux"])("never lets a bot type under the lock screen on %s", async (platform) => {
+    const { calls, relayed } = child(() => ({ content: [] }));
+    for (const name of ["type_text", "press_key"]) {
+      const answer = await localComputerRelay(platform)({ name, arguments: { pid: 4242, window_id: 7, text: "hi", key: "a", locked_input: true } }, relayed);
+      expect(answer).toEqual({ content: [{ type: "text", text: NO_TYPING_WHILE_LOCKED }], isError: true });
+    }
+    expect(calls).toEqual([]);
+    expect(localComputerRelay("darwin")({ name: "press_key", arguments: { pid: 4242, key: "a", locked_input: false } }, relayed)).toBeNull();
+  });
 
   it("leaves macOS and Linux calls to the driver as they came", () => {
     for (const platform of ["darwin", "linux"]) {

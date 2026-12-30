@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import { AlertCircle, Bot as BotIcon, CalendarClock, Check, Inbox, Loader2, Send, TriangleAlert, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 import { appWhen } from "@/lib/app-automations";
-import { capital, doesPhrase, isDue, lastWhen, nextWhen, plainWhen, runLine, scriptRunText, sourcePhrase, type Automation } from "@/lib/automations";
+import { capital, doesPhrase, isDue, lastWhen, nextWhen, plainWhen, quietText, runLine, scriptRunText, sourcePhrase, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { modelLabel } from "@/lib/model-label";
@@ -212,8 +212,7 @@ export function resultPlace(automation: Pick<Automation, "appTrigger">, sources:
 function resultLine({ run, states }: Pick<CanvasView, "run" | "states">): string | undefined {
   if (!run || !states.result) return undefined;
   const failed = !partlyDone(run) && (run.status === "failed" || run.status === "cancelled");
-  return run.report?.state === "quiet" ? t("automations.run.nothingNew")
-    : run.report?.state === "posted" ? t(failed ? "automations.canvas.result.postedFailure" : "automations.canvas.result.posted") : undefined;
+  return quietText(run) ?? (run.report?.state === "posted" ? t(failed ? "automations.canvas.result.postedFailure" : "automations.canvas.result.posted") : undefined);
 }
 
 /** What each step shows, as one line of words, so finding a step searches the same text a person reads on it. */
