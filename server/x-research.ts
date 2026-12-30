@@ -264,6 +264,57 @@ function escapeLinkUrl(url: string): string {
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
+/** Accumulates text up to `budget + 1` UTF-16 units while deferring trailing whitespace until non-whitespace follows. */
+function createBoundedText(budget: number, trimLeading: boolean) {
+  const cap = Math.max(0, budget) + 1;
+  const parts: string[] = [];
+  let committed = 0;
+  let pendingSpace = "";
+  let hasContent = false;
+
+  const takeCapped = (text: string, room: number): string => {
+    if (text.length <= room) return text;
+    const cut = room > 0 && isHighSurrogate(text.charCodeAt(room - 1)) ? room + 1 : room;
+    return text.slice(0, cut);
+  };
+
+  const commit = (text: string) => {
+    if (!text || committed >= cap) return;
+    const piece = takeCapped(text, cap - committed);
+    parts.push(piece);
+    committed += piece.length;
+  };
+
+  const bufferSpace = (space: string) => {
+    if (!space || committed >= cap) return;
+    const room = cap - committed - pendingSpace.length;
+    if (room > 0) pendingSpace += takeCapped(space, room);
+  };
+
+  return {
+    full: () => committed >= cap,
+    push(chunk: string) {
+      if (!chunk || committed >= cap) return;
+      const firstNonSpace = chunk.search(/\S/);
+      if (firstNonSpace === -1) {
+        if (!trimLeading || hasContent) bufferSpace(chunk);
+        return;
+      }
+      const trimmedEnd = chunk.trimEnd();
+      const tailSpace = chunk.slice(trimmedEnd.length);
+      const core = trimLeading && !hasContent ? trimmedEnd.slice(firstNonSpace) : trimmedEnd;
+      if (pendingSpace) {
+        commit(pendingSpace);
+        pendingSpace = "";
+      }
+      commit(core);
+      hasContent = true;
+      if (tailSpace) bufferSpace(tailSpace);
+    },
+    finish: () => (hasContent ? parts.join("") : ""),
+  };
+}
+
 function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string, Row>, remainingUnits: number): string {
   if (!Array.isArray(rawRanges) || !rawRanges.length || !entities.size) return text.trim();
   const ranges: Array<{ offset: number; end: number; url: string }> = [];
@@ -293,63 +344,27 @@ function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string
     cursor = range.end;
   }
 
-  const budget = Math.max(0, remainingUnits);
-  const parts: string[] = [];
-  let seenNonSpace = false;
-  let emitted = 0;
-  let truncated = false;
-  const appendChunk = (chunk: string) => {
-    if (!chunk) return;
-    if (emitted > budget) {
-      truncated = true;
-      return;
-    }
-    let slice = chunk;
-    if (!seenNonSpace) {
-      const firstNonSpace = slice.search(/\S/);
-      if (firstNonSpace === -1) return;
-      seenNonSpace = true;
-      if (firstNonSpace > 0) slice = slice.slice(firstNonSpace);
-    }
-    const room = budget - emitted + 1;
-    if (slice.length > room) {
-      const cut = room > 0 && isHighSurrogate(slice.charCodeAt(room - 1)) ? room + 1 : room;
-      parts.push(slice.slice(0, cut));
-      emitted += cut;
-      truncated = true;
-    } else {
-      parts.push(slice);
-      emitted += slice.length;
-    }
-  };
-
+  const buf = createBoundedText(remainingUnits, true);
   let pos = 0;
   for (const { offset, end, url } of kept) {
-    if (emitted > budget) {
-      truncated = true;
-      break;
-    }
-    if (offset > pos) appendChunk(text.slice(pos, offset));
-    if (emitted > budget) {
-      truncated = true;
-      break;
-    }
+    if (buf.full()) break;
+    if (offset > pos) buf.push(text.slice(pos, offset));
+    if (buf.full()) break;
     const span = text.slice(offset, end);
     const lead = span.match(/^\s*/)?.[0] ?? "";
     const trail = span.match(/\s*$/)?.[0] ?? "";
     const inner = span.slice(lead.length, span.length - trail.length);
     if (!inner || inner === url) {
-      appendChunk(span);
+      buf.push(span);
     } else {
-      appendChunk(lead);
-      appendChunk(`[${escapeLinkLabel(inner)}](${escapeLinkUrl(url)})`);
-      appendChunk(trail);
+      buf.push(lead);
+      buf.push(`[${escapeLinkLabel(inner)}](${escapeLinkUrl(url)})`);
+      buf.push(trail);
     }
     pos = end;
   }
-  if (pos < text.length) appendChunk(text.slice(pos));
-  const joined = parts.join("");
-  return truncated ? joined : joined.trimEnd();
+  if (!buf.full() && pos < text.length) buf.push(text.slice(pos));
+  return buf.finish();
 }
 
 function entityMarkdown(entity: Row): string | undefined {
@@ -381,10 +396,8 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
   const maxUnits = Math.max(0, limit) * 2 + 2;
   let out = "";
   let prevKind: "ul" | "ol" | "block" | null = null;
-  let codeLines: string[] = [];
-  let codeChars = 0;
-  let codeHasNonSpace = false;
-  let codeTruncated = false;
+  let codeBuf: ReturnType<typeof createBoundedText> | null = null;
+  let codeLineCount = 0;
   let orderedIndex = 0;
 
   const push = (kind: "ul" | "ol" | "block", chunk: string) => {
@@ -402,16 +415,11 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
   };
 
   const flushCode = () => {
-    if (!codeLines.length) return;
-    const raw = codeLines.join("\n");
-    const hasContent = codeHasNonSpace;
-    const wasTruncated = codeTruncated;
-    codeLines = [];
-    codeChars = 0;
-    codeHasNonSpace = false;
-    codeTruncated = false;
-    if (!hasContent) return;
-    const code = wasTruncated ? raw : raw.trimEnd();
+    if (!codeBuf) return;
+    const code = codeBuf.finish();
+    codeBuf = null;
+    codeLineCount = 0;
+    if (!code) return;
     const fence = codeFenceFor(code);
     push("block", `${fence}\n${code}\n${fence}`);
   };
@@ -423,22 +431,10 @@ function renderDraftJsMarkdown(content: unknown, limit: number): string | undefi
     const text = typeof rawBlock.text === "string" ? rawBlock.text : "";
     if (type === "code-block") {
       orderedIndex = 0;
-      if (!codeHasNonSpace && /\S/.test(text)) codeHasNonSpace = true;
-      if (codeChars <= maxUnits) {
-        const line = text.replace(/\r\n/g, "\n");
-        const room = maxUnits - codeChars + 1;
-        if (line.length > room) {
-          const cut = room > 0 && isHighSurrogate(line.charCodeAt(room - 1)) ? room + 1 : room;
-          codeLines.push(line.slice(0, cut));
-          codeChars += cut + 1;
-          codeTruncated = true;
-        } else {
-          codeLines.push(line);
-          codeChars += line.length + 1;
-        }
-      } else {
-        codeTruncated = true;
-      }
+      if (!codeBuf) codeBuf = createBoundedText(Math.max(0, maxUnits - out.length + 2), false);
+      if (codeLineCount > 0) codeBuf.push("\n");
+      codeBuf.push(text.replace(/\r\n/g, "\n"));
+      codeLineCount += 1;
       continue;
     }
     flushCode();

@@ -42,6 +42,32 @@ const ARTICLE_TWEET = {
     },
   },
 };
+const LINK_HEAVY_URL = `https://example.com/${"p".repeat(1_980)}`;
+const LINK_HEAVY_TWEET = {
+  output: {
+    found: true,
+    data: {
+      rest_id: "2107987482155561200",
+      core: { user_results: { result: { legacy: { screen_name: "maus", name: "Maus" } } } },
+      legacy: { full_text: "https://t.co/article-links", created_at: "Thu Oct 08 00:12:34 +0000 2026" },
+      article: {
+        article_results: {
+          result: {
+            title: "Link Heavy",
+            content_state: {
+              blocks: [{
+                type: "unstyled",
+                text: `   ${"a".repeat(5_000)}`,
+                entityRanges: Array.from({ length: 5_000 }, (_, i) => ({ key: 0, offset: i + 3, length: 1 })),
+              }],
+              entityMap: [{ key: "0", value: { type: "LINK", data: { url: LINK_HEAVY_URL } } }],
+            },
+          },
+        },
+      },
+    },
+  },
+};
 const USAGE = { calls: 312, max: 5_000, resetsAt: "2026-11-01T00:00:00.000Z" };
 const USED_UP = "Your Pro plan's 5,000 X research calls for October are used up. They reset on 1 November.";
 const PEOPLE_ROW = { id: "apollo.people.search", name: "Find people", method: "GET", platform: "people", cost: { usd: 0.002, type: "per_call" }, input: { type: "object" } };
@@ -68,7 +94,7 @@ async function serveStub(seen: Seen[], options: { researchOff?: boolean } = {}):
       if (own && path === "/auth/me") return send(200, { org_id: "org-e2e" });
       if (own && path === "/orgs/org-e2e/balance?limit=1") return send(200, { balance_micro: 4_250_000 });
       if (own && path === "/call/anyapi.x.search.posts") return send(200, POSTS, { "x-treg-cost-micro": "750" });
-      if (own && path === "/call/anyapi.twitter.tweet") return send(200, ARTICLE_TWEET, { "x-treg-cost-micro": "750" });
+      if (own && path === "/call/anyapi.twitter.tweet") return send(200, raw.includes("2107987482155561200") ? LINK_HEAVY_TWEET : ARTICLE_TWEET, { "x-treg-cost-micro": "750" });
       if (own && path === "/catalog/endpoints/apollo.people.search") return send(200, { endpoint: PEOPLE_ROW });
       if (own && path === "/call/apollo.people.search?q_organization_domains=openmausbot.com") return send(200, { people: [{ name: "Maus" }] }, { "x-treg-cost-micro": "2000", "x-treg-call-id": "call-e2e" });
       if (plan && req.method === "GET" && path === PROBE) {
@@ -171,13 +197,24 @@ it("with the person's own treg key, every bot has the tools by default and calls
   expect(calls[2].idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
   expect(f.seen.some((seen: Seen) => seen.path.startsWith(RELAY_PATH))).toBe(false);
 
-  const articleTurn = await f.turn(bot, [{ tool: "x_search", arguments: { action: "post", post: "https://x.com/maus/status/2107987482155561199" } }]);
+  const articleTurn = await f.turn(bot, [
+    { tool: "x_search", arguments: { action: "post", post: "https://x.com/maus/status/2107987482155561199" } },
+    { tool: "x_search", arguments: { action: "post", post: "https://x.com/maus/status/2107987482155561200" } },
+  ]);
   expect(articleTurn.results[0].post).toMatchObject({
     id: "2107987482155561199",
     author: "@maus",
     articleTitle: "Shipping Reliable Agents",
     articleMarkdown: "# Key Lessons\n\nKeep outputs structured and bounded.\n\n```ts\nexport const ready = true;\n```",
   });
+  expect(articleTurn.results[1].post).toMatchObject({
+    id: "2107987482155561200",
+    author: "@maus",
+    articleTitle: "Link Heavy",
+  });
+  expect(articleTurn.results[1].post.articleMarkdown.startsWith(`[a](${LINK_HEAVY_URL})`)).toBe(true);
+  expect(articleTurn.results[1].post.articleMarkdown.endsWith("…")).toBe(true);
+  expect(JSON.stringify(articleTurn.results[1]).length).toBeLessThanOrEqual(22_000);
 }, { plan: false, ownKey: true }), 90_000);
 
 it("with only a Cloud plan, calls go through the relay with the plan's token, and a bot switched off has no tools", async () => withFixture(async (f) => {

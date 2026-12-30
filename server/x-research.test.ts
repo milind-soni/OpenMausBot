@@ -385,6 +385,41 @@ describe("toPost", () => {
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(linkHeavy?.articleMarkdown).toBe(`${`[a](${longUrl})`.slice(0, 1_500)}…`);
 
+    // Trailing whitespace on a linked paragraph must be discarded before counting against the output budget.
+    const trailingLinked = toPost({
+      id: "97",
+      authorUsername: "maus",
+      text: "https://t.co/article97",
+      article: {
+        title: "Trailing Spaces",
+        content_state: {
+          blocks: [
+            { type: "unstyled", text: `a${" ".repeat(3_003)}`, entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+            { type: "unstyled", text: "NEXT" },
+          ],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: "https://example.com" } } }],
+        },
+      },
+    });
+    expect(trailingLinked?.articleMarkdown).toBe("[a](https://example.com)\n\nNEXT");
+
+    // Trailing whitespace on a code-block must be discarded without closing off subsequent blocks.
+    const trailingCode = toPost({
+      id: "98",
+      authorUsername: "maus",
+      text: "https://t.co/article98",
+      article: {
+        title: "Trailing Code Spaces",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: `hello${" ".repeat(3_003)}` },
+            { type: "unstyled", text: "NEXT" },
+          ],
+        },
+      },
+    });
+    expect(trailingCode?.articleMarkdown).toBe("```\nhello\n```\n\nNEXT");
+
     // A code-block run whose leading whitespace crosses the bound still emits a fenced prefix when later code is non-empty,
     // while genuinely whitespace-only runs emit nothing.
     const paddedCode = toPost({
