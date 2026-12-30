@@ -13,7 +13,7 @@ A software company can run the SDK, OMB and its workflow workers in its own envi
 
 ## Recommended buying journey
 
-The two SDK plans, MausBot SDK Starter and MausBot SDK, are bought online: you accept the partner agreement, pay and download the licence from your MausBot account. Other partner terms are agreed with the team. The SDK itself does not bill your customers and has no customer portal.
+The two SDK plans, MausBot SDK Starter and MausBot SDK, are bought online: you accept the [partner agreement](https://mausbot.com/enterprise/self-hosted/terms/v2), pay and download the licence from your MausBot account. Other partner terms are agreed with the team. The SDK itself does not bill your customers and has no customer portal.
 
 | Visitor | Next step | What they receive |
 | --- | --- | --- |
