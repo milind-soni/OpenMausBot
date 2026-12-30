@@ -13,7 +13,8 @@ export const hearingConfigShape = {
     .refine((value) => !value || /^https?:\/\//i.test(value), "the speech-to-text server address must start with http:// or https://").optional(),
   sttModel: z.string().trim().max(200).optional(),
   sttKey: z.string().trim().optional(),
-  sttKeyFor: z.string().max(256).optional(),
+  // Derived from the bounded URL. IDNA serialization can expand the hostname.
+  sttKeyFor: z.string().max(65536).optional(),
 };
 
 export interface SttKeyFields {

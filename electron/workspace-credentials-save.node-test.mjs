@@ -32,3 +32,8 @@ test("a first Anthropic key leaves bots signed in to Claude on their sign-in, an
   assert.deepEqual(CREDENTIAL_PATCH.anthropicApiKey("secret", { everyClaudeBot: false }), { anthropic: { key: "secret", everyClaudeBot: false } });
   assert.deepEqual(CREDENTIAL_PATCH.anthropicApiKey("secret", { everyClaudeBot: true, url: "https://elsewhere.example.test" }), { anthropic: { key: "secret" } });
 });
+
+test("desktop STT key carries its intended URL even if config changed during save", () => {
+  const sttBaseUrl = "https://a.example/v1";
+  assert.deepEqual(CREDENTIAL_PATCH.sttApiKey("secret", { sttBaseUrl }), { tts: { sttKey: "secret", sttBaseUrl } });
+});

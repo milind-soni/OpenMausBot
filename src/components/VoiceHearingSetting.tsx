@@ -100,7 +100,7 @@ export function SpeechToTextServerPanel() {
       if (nextKey && !store) patch.sttKey = nextKey;
       let status: ConfigStatus = await api("/api/config", { method: "PUT", body: JSON.stringify({ tts: patch }) });
       if (store) {
-        if (nextKey) status = await store(nextKey);
+        if (nextKey) status = await store(nextKey, { sttBaseUrl: nextUrl });
         else if (originChanged && keyConfigured) status = await store("");
       }
       dispatch({ type: "configStatus", config: status });

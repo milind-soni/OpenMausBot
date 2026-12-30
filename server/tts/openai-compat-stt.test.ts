@@ -9,6 +9,15 @@ import { apiRoot, DEFAULT_STT_MODEL, transcribe } from "./openai-compat-stt.ts";
 
 describe("openai-compat-stt", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("round-trips long serialized key origins", () => {
+    for (const host of [["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(60)].join("."), "é.".repeat(400) + "example"]) {
+      const sttBaseUrl = "https://" + host + "/v1";
+      const origin = new URL(sttBaseUrl).origin;
+      expect(origin.length).toBeGreaterThan(256);
+      expect(ttsConfigSchema.parse(sttSavePatch(undefined, { sttBaseUrl, sttKey: "secret" })).sttKeyFor).toBe(origin);
+    }
+  });
+
 
   it("normalizes baseUrl with or without trailing slash and /v1", () => {
     expect(apiRoot("http://127.0.0.1:8000")).toBe("http://127.0.0.1:8000/v1");
