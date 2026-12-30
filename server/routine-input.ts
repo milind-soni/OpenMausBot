@@ -10,7 +10,7 @@ import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineSc
 import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import { parseMentionPicks } from "../shared/room-mentions.ts";
-import type { RoutineScript } from "../shared/routines.ts";
+import { canPauseAfterFiring, type RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -134,6 +134,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.modelSelection != null && (!modelSelection || modelSelection.effort === "persistent")) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
+  const pauseAfterFiring = input.pauseAfterFiring === true && canPauseAfterFiring({ target, schedule, deliver: input.deliver });
   if (input.misfire != null && input.misfire !== "skip" && input.misfire !== "catch_up") throw new Error("Choose skip or catch up for runs missed while offline");
   if (input.catchUpMaxMinutes != null && (!Number.isSafeInteger(input.catchUpMaxMinutes) || input.catchUpMaxMinutes < 5 || input.catchUpMaxMinutes > 10_080)) {
     throw new Error("Choose how late a missed run may still run: between 5 minutes and 7 days");
@@ -187,6 +188,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     ...(misfire ? { misfire } : {}),
     ...(catchUpMaxMinutes ? { catchUpMaxMinutes } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
+    ...(pauseAfterFiring ? { pauseAfterFiring: true as const } : {}),
     pushLine: routinePushLine(input.pushLine),
     ...(checks ? { checks } : {}),
     ...(accounts ? { accounts } : {}),

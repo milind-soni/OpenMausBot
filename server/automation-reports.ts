@@ -8,7 +8,7 @@
 // piece there: its closing words post no second copy here.
 import { liveCardKind } from "../shared/live-approval.ts";
 import type { AutomationLine } from "../shared/routine-run.ts";
-import { ROUTINE_HANDOFF_WAIT } from "../shared/routines.ts";
+import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import { intlLocale } from "./language.ts";
 import { cardLineSearch, optionCopyRows, type FoundMessage } from "./message-db-card-copies.ts";
@@ -18,6 +18,18 @@ import { serverLine } from "./server-lines.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 import { hostTimeZone } from "./turn-clock.ts";
 import { AUTHORITY, fromNote, routineWho } from "./provenance-label.ts";
+
+type PostedNotice = Extract<RoutineRunReport, { state: "posted" }>["notice"];
+
+/** The notice a posted report carries when the line itself was not the run's alert. */
+function reportNotice(report: { failure?: boolean; postedElsewhere?: boolean; question?: boolean; recovered?: boolean; noteOnly?: boolean }): PostedNotice {
+  if (report.failure) return "failure";
+  if (report.postedElsewhere) return undefined;
+  if (report.question) return "question";
+  if (report.recovered) return "recovery";
+  if (report.noteOnly) return "note";
+  return undefined;
+}
 
 const QUIET = /^[\s*_`"'.!-]*nothing new[\s*_`"'.!-]*$/i;
 /** The answer the app's own checks give when nothing matters, which bots also put into automation instructions: alone
@@ -370,14 +382,18 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const written = store.messagesFor(target.threadId).find((message) =>
       (message.automation?.runId === run.id && (message.kind === "text" ? !message.automation.copyOf : message.kind === "widget" && message.automation.copyOf))
       || message.routineRun?.runId === run.id);
+    const postedElsewhere = marks.get(run.id) === "posted";
     if (written) {
-      deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id });
+      const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question: written.automation?.question !== undefined, recovered: written.automation?.recovered === true });
+      deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id, ...(notice ? { notice } : {}) });
       return true;
     }
     const source = line.kind === "reply" ? replyOf(run, line.messageId) : undefined;
     const language = deps.threadLanguage?.(target.threadId);
-    const said: RunReply = line.kind === "reply" ? withNote(read(run, source), deps.notes?.take(run.id, language) ?? null)
-      : withNote({ quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") }, deps.notes?.take(run.id, language) ?? null);
+    const own: RunReply = line.kind === "reply" ? read(run, source)
+      : { quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") };
+    const said: RunReply = withNote(own, deps.notes?.take(run.id, language) ?? null);
+    const noteOnly = own.quiet && !said.quiet;
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
     if (said.quiet && !recovered) {
       noteQuiet(run);
@@ -397,7 +413,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const copies = widgets.map((widget) => store.appendMessage(target.threadId, {
       role: "bot", kind: "widget", text: widget.text, widget: { ...widget.widget! }, automation: lineOf(run, { copyOf: widget.id }),
     }));
-    deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id });
+    const notice = reportNotice({ failure: line.kind === "failure", postedElsewhere, question: reply.question !== undefined, recovered, noteOnly });
+    deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id, ...(notice ? { notice } : {}) });
     deps.wrote(target.bot, target.threadId);
     if (line.kind === "failure" || asks || (!settled.has(run.id) && routineRunNeedsReview(run))) store.patchTask(target.bot.id, target.threadId, { unread: true });
     if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, reply.question === undefined ? run : { ...run, pushLine: undefined });

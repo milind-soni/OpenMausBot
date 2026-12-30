@@ -457,6 +457,7 @@ describe("automation reports", () => {
       text: "This run didn't finish: This bot's engine is signed out. Sign in again in Settings → Model providers.",
       automation: expect.objectContaining({ failed: true }),
     })]);
+    expect(f.runs.get(failed.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id, notice: "failure" });
     expect(f.notified).toEqual([]);
     f.reports.runFailed(f.runs.get(failed.id)!, "again");
     const joined = f.finished("Picked up where I stopped.", "Continue", { threadId: f.main });
@@ -467,6 +468,48 @@ describe("automation reports", () => {
     f.reports.runSettled(quietly, `turn-${quietly.id}`);
     expect(f.lines()).toHaveLength(1);
     expect(f.notified.map((entry) => entry.threadId)).toEqual([f.main, nowhere.threadId]);
+  });
+
+  it("marks a posted question report as a question, including after settlement and on a rewritten pending report", () => {
+    const f = fixture();
+    const asked = f.finished("I need you to sign in.\nNEEDS INPUT: Sign in again?");
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    expect(f.runs.get(asked.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id, notice: "question" });
+    f.runs.get(asked.id)!.report = { state: "pending" };
+    f.create().flush();
+    expect(f.runs.get(asked.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[0]!.id, notice: "question" });
+    const settled = f.finished("I need you to sign in.\nNEEDS INPUT: Sign in?");
+    f.reports.settleHeld(settled.id);
+    f.reports.runSettled(settled, `turn-${settled.id}`);
+    const settledLine = f.lines().at(-1)!;
+    expect(settledLine.automation?.question).toBeUndefined();
+    expect(f.runs.get(settled.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: settledLine.id, notice: "question" });
+  });
+
+  it("marks note-only reports as notes while a real reply with a note and an external note delivery remain alerts", () => {
+    const notes = new Map<string, string>();
+    const f = fixture({ notes });
+    const SAID = "This note is the app's own, not the bot's reply.";
+    const quietOnly = f.finished("NOTHING NEW");
+    notes.set(quietOnly.id, SAID);
+    f.reports.runSettled(quietOnly, `turn-${quietOnly.id}`);
+    const quietLine = f.lines().at(-1)!;
+    expect(quietLine.text).toBe(SAID);
+    expect(f.runs.get(quietOnly.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: quietLine.id, notice: "note" });
+    const replied = f.finished("Acme replied about the order.");
+    notes.set(replied.id, SAID);
+    f.reports.runSettled(replied, `turn-${replied.id}`);
+    const repliedLine = f.lines().at(-1)!;
+    expect(repliedLine.text).toBe(`Acme replied about the order.\n\n${SAID}`);
+    expect(f.runs.get(replied.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: repliedLine.id });
+    const external = f.finished("NOTHING NEW", "Inbox brief", { status: "running" });
+    notes.set(external.id, SAID);
+    f.reports.postedElsewhere({ ...external });
+    f.runs.get(external.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(external.id)! }, `turn-${external.id}`);
+    const externalLine = f.lines().at(-1)!;
+    expect(externalLine.text).toBe(SAID);
+    expect(f.runs.get(external.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: externalLine.id });
   });
 
   it("puts the app's own line under a completed run's reply, apart from the bot's words, and says it even when the reply is quiet", () => {
@@ -525,9 +568,37 @@ describe("automation reports", () => {
     ]);
     expect(f.lines()[1]!.textCode).toBeUndefined();
     expect(f.lines()[1]!.textParams).toBeUndefined();
-    expect(f.runs.get(ok.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[1]!.id });
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines()[1]!.id, notice: "recovery" });
     expect(f.wrote).toEqual([f.main, f.main]);
     expect(f.notified).toEqual([]);
+  });
+
+  it("keeps a run's alert posted elsewhere when a recovery line follows a prior failure", () => {
+    const f = fixture();
+    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+    f.reports.runFailed(failed, "it ran past its 25-minute limit.");
+    const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
+    const ok = f.finished("Checked 14 emails.\nNOTHING NEW", "Inbox brief", { status: "running", finishedAt });
+    f.reports.postedElsewhere({ ...ok });
+    f.runs.get(ok.id)!.status = "completed";
+    f.reports.runSettled({ ...f.runs.get(ok.id)! }, `turn-${ok.id}`);
+    expect(f.lines().at(-1)).toMatchObject({ text: recoveredText("Inbox brief", finishedAt), automation: expect.objectContaining({ recovered: true }) });
+    expect(f.runs.get(ok.id)!.report).toEqual({ state: "posted", threadId: f.main, messageId: f.lines().at(-1)!.id });
+  });
+
+  it("does not mark undelivered output as a report when its destination is missing or archived", () => {
+    const f = fixture();
+    const missing = f.finished("Acme replied.", "Orphan", { resultsThreadId: undefined });
+    f.reports.runSettled(missing, `turn-${missing.id}`);
+    expect(f.runs.get(missing.id)!.report).toBeUndefined();
+    const archived = f.store.createTask(f.bot.id, "Archived reports", false)!.threadId;
+    f.store.patchTask(f.bot.id, archived, { archivedAt: Date.now() });
+    const archivedRun = f.finished("Acme replied again.", "Inbox brief", { resultsThreadId: archived });
+    f.reports.runSettled(archivedRun, `turn-${archivedRun.id}`);
+    expect(f.runs.get(archivedRun.id)!.report).toBeUndefined();
+    expect(f.lines()).toEqual([]);
+    expect(f.added()).toEqual([]);
+    expect(f.notified).toHaveLength(2);
   });
 
   it("says a failed run and its recovery in the language of the chat's person", () => {

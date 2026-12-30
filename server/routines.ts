@@ -11,8 +11,8 @@ import { activeRunsOf, schedulableRuns, dueHoldOf, nextDueOf, schedulerDueOf, wa
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
-import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
-import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
+import { intervalAllowsOccurrence, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
+import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, rescheduledLocalTimes, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts"; import { noteAlertOnce } from "./routine-alert-once.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineScript, type RoutineScriptRun, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
@@ -71,7 +71,7 @@ export interface Routine extends RoutineTroubleCode {
   continuity?: boolean; sameConversation?: boolean;
   modelSelection?: ModelSelection;
   overlap?: "skip" | "queue";
-  runOnStartup?: boolean; pushLine?: string; misfire?: "skip" | "catch_up"; catchUpMaxMinutes?: number;
+  runOnStartup?: boolean; pushLine?: string; misfire?: "skip" | "catch_up"; catchUpMaxMinutes?: number; pauseAfterFiring?: true; pausedAfterFiringAt?: number;
   checks?: RoutineCheck[]; accounts?: RoutineCheckAccounts; access?: RoutineAccess; deliver?: RoutineDelivery;
   /** Runs on each tick in place of checks (routine-script.ts). */
   script?: RoutineScript;
@@ -159,6 +159,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   checkKey?: string;
   createdAt: number;
   seenAt?: number;
+  pauseAfterFiringHandled?: true;
 }
 
 export type { RoutineRequestCommit, RoutineRequestOwner, RoutineRequestReceipt } from "./routine-request-receipt.ts";
@@ -177,7 +178,7 @@ export interface RoutineInput {
   attachments?: RoutineContextAttachment[];
   continuity?: boolean; sameConversation?: boolean;
   modelSelection?: ModelSelection | null;
-  overlap?: "skip" | "queue";
+  overlap?: "skip" | "queue"; pauseAfterFiring?: boolean;
   runOnStartup?: boolean; pushLine?: string | null; misfire?: "skip" | "catch_up" | null; catchUpMaxMinutes?: number | null;
   checks?: RoutineCheck[] | null; accounts?: RoutineCheckAccounts | null; access?: RoutineAccess | null; deliver?: RoutineDelivery | null;
   script?: RoutineScriptInput | null;
@@ -485,6 +486,7 @@ export class RoutineManager {
     const run = this.runs.find((candidate) => candidate.id === id);
     if (!run) return null;
     const newPost = report?.state === "posted" && !(run.report?.state === "posted" && run.report.messageId === report.messageId);
+    const newDelivery = newPost || (report?.state === "quiet" && report.postedElsewhere === true && !(run.report?.state === "quiet" && run.report.postedElsewhere === true));
     if (newPost && run.webhookId && run.eventSource !== "wait") this.options.rememberEventReport?.(run, report.threadId);
     if (newPost && this.options.rememberReportedThread && !run.webhookId) {
       const routine = this.routines.find((candidate) => candidate.id === run.routineId && candidate.botId === run.botId && candidate.target === "bot");
@@ -493,10 +495,12 @@ export class RoutineManager {
         this.emitRoutine(routine);
       }
     }
+    const fired = newDelivery ? noteAlertOnce(this.routines.find((candidate) => candidate.id === run.routineId), run, report, this.runs, this.now()) : null;
     if (report) run.report = report;
     else delete run.report;
     this.saveLater();
     this.emitRun(run);
+    if (fired) { for (const cancelled of fired.cancelled) this.emitRun(cancelled); interruptRunTurns(fired.waited, this.options); this.emitRoutine(fired.routine); }
     return cloneRun(run);
   }
 
@@ -566,7 +570,7 @@ export class RoutineManager {
       maxAiRunsPerDay: Object.hasOwn(patch, "maxAiRunsPerDay") ? patch.maxAiRunsPerDay : routine.maxAiRunsPerDay,
       timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
       attachments: patch.attachments ?? routine.attachments,
-      continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
+      continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation, pauseAfterFiring: Object.hasOwn(patch, "pauseAfterFiring") ? patch.pauseAfterFiring : routine.pauseAfterFiring,
       modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
       overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
       runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
@@ -601,8 +605,8 @@ export class RoutineManager {
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
       });
-      if (patch.enabled !== undefined) delete routine.heldFor;
-      for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
+      if (patch.enabled !== undefined) { delete routine.heldFor; delete routine.pausedAfterFiringAt; }
+      for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "pauseAfterFiring", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
       if (!clean.script) delete routine.script;
@@ -844,15 +848,7 @@ export class RoutineManager {
    * kept to some days or hours, now falls at another instant. A cron rule names its own zone, a one-time run is an
    * instant and a plain interval counts elapsed time, so those keep theirs. Returns how many moved. */
   rescheduleLocalTimes(): number {
-    const now = this.now();
-    const moved = this.routines.filter((routine) => {
-      const local = routine.schedule.type === "daily" || (routine.schedule.type === "interval" && intervalHasRestrictions(routine.schedule));
-      if (!routine.enabled || routine.nextRunAt == null || !local) return false;
-      const next = nextOccurrence(routine.schedule, now);
-      if (next === routine.nextRunAt) return false;
-      routine.nextRunAt = next;
-      return true;
-    });
+    const moved = rescheduledLocalTimes(this.routines, this.now());
     if (moved.length) this.saveLater();
     for (const routine of moved) this.emitRoutine(routine);
     return moved.length;

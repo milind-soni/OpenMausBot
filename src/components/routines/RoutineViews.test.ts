@@ -135,6 +135,14 @@ describe("routine list", () => {
     expect(markup.match(/Finished schedule/g)).toHaveLength(1);
   });
 
+  it("says a routine paused itself after firing, with the date", () => {
+    const at = Date.UTC(2026, 11, 29, 9, 5);
+    const markup = list({ routines: [{ ...routine, enabled: false, nextRunAt: null, pauseAfterFiring: true, pausedAfterFiringAt: at }] });
+    expect(markup).toContain("Paused after firing on");
+    expect(markup).toContain("data-routine-paused-note");
+    expect(list()).not.toContain("Paused after firing");
+  });
+
   it("never advertises a stale next timestamp for a paused routine", () => {
     expect(routineNextLabel({ ...routine, enabled: false })).toBe("Paused");
     expect(list({ routines: [{ ...routine, enabled: false }] })).not.toContain("Next Jan");

@@ -16210,5 +16210,8 @@
   "resultTemplate.tie": "Tied for lowest",
   "resultTemplate.title": "Compare stays",
   "resultTemplate.total": "Total",
-  "resultTemplate.try": "Try sample"
+  "resultTemplate.try": "Try sample",
+  "routines.pauseAfterFiringLabel": "Pause after firing once",
+  "routines.pauseAfterFiringHelp": "When a scheduled run posts its report, this automation pauses until you turn it back on. Runs with nothing new do not pause it.",
+  "routines.pausedAfterFiring": "Paused after firing on {date}"
 }
