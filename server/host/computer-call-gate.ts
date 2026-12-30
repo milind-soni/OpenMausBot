@@ -1,7 +1,8 @@
 import { lazyClaimFailedText, lazyClaimRetryText, settledWithin, startAutoVmClaim, startupOverlap, type AutoVmClaimSlot, type AutoVmClaimTable } from "../auto-vm-claims.ts";
-import { CONTROL_HANDED_BACK, CONTROL_NOT_READY, type ControlState } from "../control-client.ts";
+import { CONTROL_HANDED_BACK, CONTROL_NOT_READY, TURN_ENDED, type ControlState } from "../control-client.ts";
 import { computerPersonAwayText } from "../computer-wait.ts";
-import { yourComputerCallWaits, yourComputerWaiting, type yourComputerCallFrom } from "../your-computer-consent.ts";
+import { RUNNING_CALL_PARAM, type CallStanding } from "../mcp-call-watch.ts";
+import { yourComputerCallWaits, yourComputerWaiting, yourComputerCallFrom } from "../your-computer-consent.ts";
 import type { TurnOwner } from "../turn-resources.ts";
 import type { createSharedVmControl } from "./shared-vm-control.ts";
 import type { createComputerGateAnswers } from "./computer-gate-answers.ts";
@@ -18,6 +19,43 @@ export function takesAsked(query: URLSearchParams): [since: number | undefined, 
  * turn, so a call that waited in the bridge must not act on the next turn's leave, nor be journalled as the next turn's. */
 export function fromEarlierTurn(arrived: string | null, turn: { turnStartedAt?: number }): boolean {
   return arrived !== null && turn.turnStartedAt !== undefined && Number(arrived) <= turn.turnStartedAt;
+}
+
+/** What the once-a-second question about a call under way carries, or null when a check asks something else. */
+export function runningCallAsked(query: URLSearchParams): { arrived: string; since: number | undefined } | null {
+  const arrived = query.get(RUNNING_CALL_PARAM);
+  return arrived === null ? null : { arrived, since: takesAsked(query)[0] };
+}
+
+/** How a call under way stands. It only looks: it waits for nothing, claims nothing and counts nowhere as a call. */
+export function createCallStanding<T extends { threadId: string; generation: string; botId: string; turnStartedAt?: number }>(deps: {
+  sharedVm: Pick<ReturnType<typeof createSharedVmControl>, "snapshot" | "lastTake">;
+  computerGateAnswers: Pick<ReturnType<typeof createComputerGateAnswers>, "personCame">;
+  internalCapabilityIsActive: (capability: T) => boolean;
+}) {
+  return (turn: T, call: { arrived: string | null; since: number | undefined }): CallStanding => {
+    if (fromEarlierTurn(call.arrived, turn) || !deps.internalCapabilityIsActive(turn)) return "ended";
+    const { botId, threadId, generation } = turn;
+    const person = { held: () => deps.sharedVm.snapshot(botId, threadId).held, lastTake: () => deps.sharedVm.lastTake(botId, threadId) };
+    return deps.computerGateAnswers.personCame({ threadId, generation }, person, call.since ?? Infinity) ? "person" : "on";
+  };
+}
+
+/** What a bridge's request to the control address gets: how a call under way stands, or a check of a call that wants to act,
+ * which is counted once however often it is asked `again`. */
+export function createControlAnswer<T extends { turnStartedAt?: number }>(deps: {
+  gate: (turn: T, signal: AbortSignal | undefined, call: ReturnType<typeof yourComputerCallFrom>, since: number | undefined, countTakes: boolean) => Promise<ControlState>;
+  standing: (turn: T, call: { arrived: string | null; since: number | undefined }) => CallStanding;
+  counted: (turn: T, again: boolean) => void;
+}) {
+  return async (turn: T, query: URLSearchParams, signal?: AbortSignal): Promise<ControlState | { standing: CallStanding }> => {
+    const running = runningCallAsked(query);
+    if (running) return { standing: deps.standing(turn, running) };
+    if (fromEarlierTurn(query.get("arrived"), turn)) return TURN_ENDED;
+    const [since, countTakes] = takesAsked(query);
+    deps.counted(turn, since !== undefined);
+    return deps.gate(turn, signal, yourComputerCallFrom(query), since, countTakes);
+  };
 }
 
 export function createComputerCallGate<T extends { threadId: string; generation: string; botId: string; turnStartedAt?: number }>(deps: {

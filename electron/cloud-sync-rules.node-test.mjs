@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clashPath, cloudReserveBytes, foldKey, neverFromCloud, safeFolderName, skipped, validWirePath, windowsProblem } from "./cloud-sync-rules.mjs";
+import { clashPath, cloudReserveBytes, foldKey, listHash, neverFromCloud, safeFolderName, skipped, validWirePath, windowsProblem } from "./cloud-sync-rules.mjs";
 
 test("skips build folders, system litter, lock and temporary files, and sync's own downloads", () => {
   for (const dir of ["node_modules", ".git", ".venv", "venv", "__pycache__", ".next", ".cache"]) assert.equal(skipped(dir, true), true, dir);
@@ -22,6 +22,25 @@ test("wire paths reject unpaired surrogates and accept Unicode scalar values", (
   for (const bad of ["\ud800.txt", "\ud801.txt", "\udbff.txt", "\udc00.txt", "\udfff.txt", "docs/\ud800.txt", "a\ud800", "\udc00\ud800.txt"]) {
     assert.equal(validWirePath(bad), false, JSON.stringify(bad));
   }
+});
+
+test("one hash for a list of files: the same in any order, another for any other path or content", () => {
+  const a = "a".repeat(64), b = "b".repeat(64);
+  const list = [["B.txt", a], ["a.txt", b], ["Caf\u00e9/x.md", a], ["z/\ud83d\udcc4.txt", b], ["\ufffd.txt", a]].map(([path, sha256]) => ({ path, sha256 }));
+  const hash = listHash(list);
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.equal(listHash([...list].reverse()), hash);
+  const others = [
+    [], list.slice(1), [...list, { path: "new.txt", sha256: a }],
+    list.map((file) => (file.path === "B.txt" ? { ...file, sha256: b } : file)),
+    list.map((file) => (file.path === "B.txt" ? { ...file, path: "b.txt" } : file)),
+    list.map((file) => ({ ...file, path: file.path.normalize("NFD") })),
+    list.map((file, index) => ({ ...file, sha256: list[(index + 1) % list.length].sha256 })),
+  ];
+  assert.equal(new Set([hash, ...others.map(listHash)]).size, others.length + 1);
+  // A path may hold a line break: it never passes for the end of one file and the start of the next.
+  assert.notEqual(listHash([{ path: `a\n${a}`, sha256: b }]), listHash([{ path: "a", sha256: a }, { path: a, sha256: b }]));
+  assert.notEqual(listHash([{ path: `x\nx`, sha256: a }]), listHash([{ path: "x", sha256: a }, { path: "x", sha256: a }]));
 });
 
 test("names a Windows PC cannot hold", () => {

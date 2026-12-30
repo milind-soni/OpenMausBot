@@ -7,6 +7,7 @@ import { createConnection } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Duplex } from "node:stream";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   DESKTOP_COMPANION_FIELD,
   pointTransport,
@@ -434,6 +435,44 @@ describe("desktop companion loopback relay", () => {
     const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
     expect(response.status).toBe(502);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("leaves an answer as compressed as the other computer sent it (session %s)", async (paired) => {
+    const list = JSON.stringify(Array.from({ length: 500 }, (_, id) => ({ id, name: "A bot" })));
+    const companion = createServer((req, res) => {
+      const zipped = req.headers["accept-encoding"] === "gzip";
+      res.writeHead(200, { "content-type": "application/json", vary: "Accept-Encoding", ...(zipped && { "content-encoding": "gzip" }) });
+      res.end(zipped ? gzipSync(list) : list);
+    });
+    servers.push(companion);
+    const companionPort = await new Promise((resolve) =>
+      companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
+    const relay = createServer((req, res) => proxyDesktopCompanionApi(
+      req,
+      res,
+      { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
+      session,
+    ));
+    servers.push(relay);
+    const relayPort = await new Promise((resolve) =>
+      relay.listen(0, "127.0.0.1", () => resolve(relay.address().port)));
+    const get = (headers) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: relayPort, path: "/api/bots", headers }, async (response) => {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({ headers: response.headers, body: Buffer.concat(chunks) });
+      }).on("error", reject);
+    });
+
+    const zipped = await get({ "accept-encoding": "gzip" });
+    expect(zipped.headers).toMatchObject({ "content-encoding": "gzip", vary: "Accept-Encoding" });
+    expect(gunzipSync(zipped.body).toString()).toBe(list);
+    const plain = await get({});
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.body.toString()).toBe(list);
   });
 
   describe("an upload over the encrypted connection", () => {

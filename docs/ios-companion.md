@@ -234,7 +234,8 @@ local port cannot inherit the public route.
 
 The hop from this computer to Cloudflare runs on the home upload,
 uncompressed, so the sidecar gzips JSON replies of 1 KB or more on that
-private socket when the phone accepts gzip. The event stream, file downloads
+private socket when the phone, or a desktop app connected to this computer,
+accepts gzip. The event stream, file downloads
 and the LAN port are sent as they always were.
 
 ## Pairing and device security

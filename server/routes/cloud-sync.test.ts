@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createLentClones } from "../lent-clone.ts";
+import { listHash } from "../cloud-sync.ts";
 import { createCloudSyncRoutes, readsSyncFolders } from "./cloud-sync.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -72,6 +73,44 @@ it("registers, uploads in parts, lists, serves a range, deletes and restores", a
   expect((await call("POST", "/api/sync/trash/restore", { entryId: entry.id })).body).toEqual({ folderId: id, path: "a.txt" });
   expect((await call("DELETE", `/api/sync/folders/${id}?keepCloudCopy=1`)).status).toBe(204);
   expect((await call("GET", "/api/sync")).body.folders).toEqual([]);
+});
+
+it("says only that a folder holds the files the desktop recorded, and lists it whenever it does not", async () => {
+  const { id, cloudPath } = (await call("POST", "/api/sync/folders", { computerId: PC, computerName: "PC", pcPath: "/p", name: "P" })).body.folder as { id: string; cloudPath: string };
+  const recorded = [["B.txt", "b"], ["a.txt", "a"], ["Caf\u00e9/x.md", "x"]].map(([path, text]) => ({ path: path!, sha256: sha(text!) }));
+  mkdirSync(join(cloudPath, "Caf\u00e9"));
+  const fill = () => { for (const [path, text] of [["Caf\u00e9/x.md", "x"], ["a.txt", "a"], ["B.txt", "b"]]) writeFileSync(join(cloudPath, path!), text!); };
+  const ask = async (files = recorded) => {
+    const { status, body } = await call("GET", `/api/sync/folders/${id}/files?same=${listHash(files)}`);
+    return status === 200 && body.files ? body.files.map((file: { path: string }) => file.path).sort() : { status, ...body };
+  };
+  const all = ["B.txt", "Caf\u00e9/x.md", "a.txt"];
+  fill();
+  expect(await ask()).toEqual({ status: 200, same: true });
+  expect((await call("GET", `/api/sync/folders/${id}/files`)).body).toEqual({ files: expect.any(Array) });
+  for (const other of [[], recorded.slice(1), [...recorded, { path: "sent.txt", sha256: sha("sent") }]]) expect(await ask(other)).toEqual(all);
+  writeFileSync(join(cloudPath, "a.txt"), "a bot's edit");
+  expect(await ask()).toEqual(all);
+  for (const { path } of recorded) rmSync(join(cloudPath, path));
+  expect(await ask()).toEqual([]);
+  fill();
+  expect(await ask()).toEqual({ status: 200, same: true });
+  routes.showFolders(() => () => false);
+  expect(await ask()).toEqual({ status: 404, error: "no such synced folder" });
+  routes.showFolders(() => () => true);
+  rmSync(cloudPath, { recursive: true });
+  expect(await ask()).toMatchObject({ status: 410 });
+});
+
+// Windows has no permission bits to take away, and root reads whatever they say.
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that can't be read whole is never the recorded one", async () => {
+  const { id, cloudPath } = (await call("POST", "/api/sync/folders", { computerId: PC, computerName: "PC", pcPath: "/p", name: "P" })).body.folder as { id: string; cloudPath: string };
+  mkdirSync(join(cloudPath, "sub"));
+  writeFileSync(join(cloudPath, "a.txt"), "a");
+  writeFileSync(join(cloudPath, "sub", "b.txt"), "b");
+  const readable = listHash([{ path: "a.txt", sha256: sha("a") }]);
+  chmodSync(join(cloudPath, "sub"), 0);
+  try { expect((await call("GET", `/api/sync/folders/${id}/files?same=${readable}`)).status).toBe(503); } finally { chmodSync(join(cloudPath, "sub"), 0o700); }
 });
 
 it("restores a deleted file only from a folder the session may see", async () => {
