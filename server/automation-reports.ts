@@ -371,7 +371,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const { run } = line;
     const target = destination(run);
     if (!target) {
-      if (line.kind !== "card") deps.routines()?.noteReport(run.id, undefined);
+      // No chat to write to any more; a report the run sent elsewhere still counts.
+      if (line.kind === "reply" && marks.get(run.id) === "posted") noteQuiet(run);
+      else if (line.kind !== "card") deps.routines()?.noteReport(run.id, undefined);
       return true;
     }
     if (deps.busy(target.bot.id, target.threadId)) return false;
@@ -385,8 +387,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const source = line.kind === "reply" ? replyOf(run, line.messageId) : undefined;
     const postedElsewhere = marks.get(run.id) === "posted";
     if (written) {
-      const noteOnly = line.kind === "reply" && read(run, source).quiet;
-      const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question: written.automation?.question !== undefined, recovered: written.automation?.recovered === true, noteOnly });
+      // A question already settled carries none on its line, so the run's own reply says what it was.
+      const reply = line.kind === "reply" ? read(run, source) : undefined;
+      const noteOnly = reply?.quiet === true, question = written.automation?.question !== undefined || (reply?.quiet === false && reply.question !== undefined);
+      const notice = reportNotice({ failure: written.automation?.failed === true, postedElsewhere, question, recovered: written.automation?.recovered === true, noteOnly });
       deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: written.id, ...(notice ? { notice } : {}) });
       return true;
     }

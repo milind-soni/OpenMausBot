@@ -579,6 +579,46 @@ describe("automation reports", () => {
     expect(manager.routineById(routine.id)?.pausedAfterFiringAt).toBeDefined();
   });
 
+  it("still counts a report sent elsewhere when the busy chat its note waits for is archived", () => {
+    const notes = new Map<string, string>();
+    const f = fixture({ notes });
+    const results = f.store.createTask(f.bot.id, "Results", false)!.threadId;
+    f.busy.add(results);
+    const waits = (elsewhere: boolean) => {
+      const run = f.finished("NOTHING NEW", "Inbox brief", { resultsThreadId: results });
+      if (elsewhere) f.reports.postedElsewhere({ ...run, status: "running" });
+      notes.set(run.id, "A note from the app.");
+      f.reports.runSettled({ ...run }, `turn-${run.id}`);
+      expect(f.runs.get(run.id)!.report).toMatchObject({ state: "pending" });
+      return run;
+    };
+    const sent = waits(true), plain = waits(false);
+    f.store.patchTask(f.bot.id, results, { archivedAt: Date.now() });
+    f.reports.flush();
+    expect(f.runs.get(sent.id)!.report).toEqual({ state: "quiet", postedElsewhere: true });
+    expect(f.runs.get(plain.id)!.report).toBeUndefined();
+  });
+
+  it("keeps a settled question a question when its write was interrupted before the report was recorded", () => {
+    const f = fixture();
+    const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
+    const reports = f.create();
+    f.busy.add(f.main);
+    reports.runSettled({ ...run }, `turn-${run.id}`);
+    reports.settleHeld(run.id);
+    const append = f.store.appendMessage.bind(f.store);
+    f.store.appendMessage = ((threadId: string, message: Parameters<Store["appendMessage"]>[1]) => {
+      append(threadId, message);
+      throw new Error("interrupted after append");
+    }) as Store["appendMessage"];
+    f.busy.delete(f.main);
+    expect(() => reports.flush()).toThrow("interrupted after append");
+    f.store.appendMessage = append;
+    expect(f.lines().at(-1)!.automation?.question).toBeUndefined();
+    f.create().flush();
+    expect(f.runs.get(run.id)!.report).toMatchObject({ state: "posted", notice: "question" });
+  });
+
   it("counts a report sent elsewhere when the results chat is archived and the app adds a note", () => {
     const notes = new Map<string, string>();
     const f = fixture({ notes });
