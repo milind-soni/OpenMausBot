@@ -14,6 +14,7 @@ import { useTeamPeople, type TeamPerson } from "@/state/team-people";
 import { PersonFace } from "./TeamOwner";
 import { HereDot } from "./TeamPresence";
 import { TeamDirect } from "./lazy-views";
+import { DirectFile } from "./team/DirectFile";
 import { useDirectThread, type DirectDraft } from "./team/use-direct-thread";
 
 const path = DIRECT_PATH;
@@ -46,7 +47,7 @@ function DirectThread({ person, draft, update, share }: {
             {message.mine ? t("direct.you") : person.name} · {time(message.at)}
           </div>}
           <div className={cn("group flex w-full items-center gap-1", message.mine && "flex-row-reverse")}>
-          <p dir="auto" title={time(message.at)} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-[15px] leading-[22px] [overflow-wrap:anywhere]", message.mine ? "bg-accent/15" : "bg-raised")}>{message.text}</p>
+          <div dir="auto" title={time(message.at)} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-[15px] leading-[22px] [overflow-wrap:anywhere]", message.mine ? "bg-accent/15" : "bg-raised")}>{(!message.attachment || message.text !== "📎 " + message.attachment.name) && message.text}<DirectFile peer={peer} message={message} /></div>
           <button type="button" title={t("home.share")} aria-label={t("home.share")} className={cn(icon, "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100 max-md:opacity-100")} onClick={() => share(message.text)}><Share size={15} /></button>
           </div>
         </div>;

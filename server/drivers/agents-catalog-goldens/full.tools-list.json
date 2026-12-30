@@ -113,7 +113,7 @@
     },
     {
       "name": "list_room_targets",
-      "description": "Discover actual OpenMausBot teammates you can reach, in every department, and rooms. Works in a normal bot conversation too; no room is required. Returns bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
+      "description": "OpenMausBot teammates you can reach, in every department, and rooms, from any conversation: bot and room IDs, roles and working folders, never other conversations' history. Use these bots, not native coding helpers with similar names, when the user asks their team to work together.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -122,7 +122,7 @@
     },
     {
       "name": "coordinate_bots",
-      "description": "Use for work a teammate owns. The one way to hand work on: ask existing OpenMausBot teammates a question or assign them concrete work. Give 1-4 bot_ids from list_bots; they see only what you send, so include constraints and done_when, and pass files they need in files. In a room it goes to this room; elsewhere to your standing work thread with each teammate. Results return here and resume you, so end your turn after sending; on return, verify the outcome and send fixes with rework true. Never target whoever assigned you this work or anyone above it: end your turn and your reply reaches them. Never thank a finished teammate or repeat a refused call unchanged.",
+      "description": "Use for work a teammate owns. Ask or assign 1-4 teammates from list_bots. They see only what you send: include constraints, done_when and needed files. Default: this room, or your standing thread with each teammate. Results return here; end your turn after sending. Check the result against done_when and request fixes with rework true. Never assign back to your requester or ancestors: end your turn to report to them; don't send thanks as work or repeat a refused call unchanged. To amend a job, use its exact thread ID; do not create a new job. Outside a room, handoff stops or continues one.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -183,6 +183,10 @@
             "type": "string",
             "description": "Only to answer a teammate's question: the assignment id its note names; message is the answer."
           },
+          "amend": {
+            "type": "boolean",
+            "description": "Amend the named assignment; Chief only."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -200,14 +204,14 @@
     },
     {
       "name": "assignment_status",
-      "description": "Read-only. Check how a hand-off is going. Give an id from coordinate_bots or list_threads for status and results. Omit it for pending and recent work here. Results resume the bot automatically. A bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
+      "description": "Read-only. How a hand-off is going: give an id from coordinate_bots or list_threads, or omit it for pending and recent work here. Results resume the bot automatically, so a bot never needs this to wait. Only external runtimes should long-poll with wait_ms.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string",
-            "description": "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation."
+            "description": "A coordinate_bots receipt's requestId, or a delegation id from list_threads. Omit for this conversation's open and recently settled work."
           },
           "wait_ms": {
             "type": "integer",
@@ -223,8 +227,37 @@
       }
     },
     {
+      "name": "handoff",
+      "description": "Stop or continue a hand-off when asked. Only a stopped or finished one continues, with follow_up.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "requestId from the coordinate_bots receipt."
+          },
+          "follow_up": {
+            "type": "string",
+            "description": "For continue: what the teammate does next."
+          }
+        },
+        "required": [
+          "action",
+          "id"
+        ]
+      }
+    },
+    {
       "name": "list_bots",
-      "description": "List every other bot (agent) you can contact, in every department, with its department, model and current status. Call this to discover exact teammate IDs before assigning work or asking advice with coordinate_bots.",
+      "description": "List every other bot you can contact, in every department, with its id, department, model and current status. Call this before assigning work or asking advice with coordinate_bots.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -277,7 +310,7 @@
     },
     {
       "name": "list_rooms",
-      "description": "List the shared rooms (team channels) you belong to, with the other members of each. Call this before post_to_room. One-to-one bot channels are never listed; discover individual teammates with list_bots. A room you are in but cannot post into is named without an id, together with the reason, so you can tell the user why.",
+      "description": "The shared rooms (team channels) you belong to, with their other members. Call this before post_to_room. One-to-one channels are never listed; find teammates with list_bots. A room you are in but cannot post into comes without an id, with the reason to tell the user.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -535,13 +568,16 @@
               },
               "effort": {
                 "type": "string"
+              },
+              "variant": {
+                "type": "string"
               }
             },
             "required": [
               "instanceId",
               "model"
             ],
-            "description": "Optional: ids (and effort) exactly as list_models gives them. Default: this conversation's model."
+            "description": "Optional: ids (and effort or variant) exactly as list_models gives them. Default: this conversation's model."
           },
           "report_back": {
             "type": "boolean",
@@ -591,7 +627,7 @@
     },
     {
       "name": "list_models",
-      "description": "The ids start_thread's model_selection takes, a short list per engine; current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+      "description": "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -699,7 +735,7 @@
     },
     {
       "name": "show_html",
-      "description": "Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for. Shows a small self-contained web page in this chat, where the person can point at a part to change: a diagram, a mini app, a game, a calculator, a report. Charts, forms and choices go in show_widget. Send `html` (a document or a fragment, with inline style and script), `jsx`, one React component file with a default export (it can import react, lucide-react icons, echarts, and Chart and useTheme from \"mausbot\", and style with Tailwind classes), or `path`, a folder in your working folder with index.html and its files (up to 5 MB). It runs in a locked sandbox: no network requests, storage, popups or form posts; scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com and Google Fonts, images only as data: URLs or from those; embed the data. Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans. In the page, mausbot.send(text) puts text in their message box after they click in it, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data, as localStorage throws here; a room's page gets no uses. html or jsx at most 256 KB, a folder's index.html 2 MB. Call again with its app_id to replace it; it reloads. Never put secrets in it. In rooms everyone sees it, view-only. For a data dashboard, follow the data-dashboards skill. Asked for a claude.ai Artifact? Those need Claude's own claude.ai sign-in and are not available to bots here: say so in one line, then make it with this tool, or publish_page for a public link.",
+      "description": "Use for a comparison card, dashboard, diagram or custom visual, or a small tool, game or tracker to make: it runs here (no zip unless a file is asked for). In your reply; the person can point at a part to change. A plain chart or a choice is show_widget; rows to look up are a table in your text. Send `html` (inline style and script), `jsx`, one React component (default export; imports react, lucide-react, echarts, and Chart and useTheme from \"mausbot\"; Tailwind classes), or `path`, a folder in your working folder with index.html (up to 5 MB). Sandboxed: no network, storage, popups or forms; scripts, styles and fonts only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, Google Fonts; images data: or from those; embed the data. It sits at the reply's width (about 360px on phones) on the chat's ground, as tall as its content: no background, card, border, title or side padding; boxes --color-background-secondary, --border-radius-md; charts fixed px heights; no vh or height:100% on html or body. Colours: --color-text-primary, -secondary, --color-border-primary, series --color-text-info, -success, -warning, -danger; --font-sans. check: true returns its picture, height and console errors, unshown (width 390: a phone); then show it by check_id. mausbot.send(text) fills their message box after a click in the page, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data (no localStorage); none in rooms. html or jsx at most 256 KB, a folder's index.html 2 MB. app_id replaces it. No secrets. Rooms see it view-only. Data dashboards: the data-dashboards skill. No claude.ai Artifacts here: say so in a line, then use this, or publish_page for a public link. After it, one sentence at most; never repeat its content.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -718,18 +754,6 @@
             "type": "string",
             "description": "One line, at most 80 characters; a new page needs one."
           },
-          "height": {
-            "type": "number",
-            "description": "Starting pixels, 80 to 720; give it for maps, canvases, games or a full window."
-          },
-          "fallback_text": {
-            "type": "string",
-            "description": "Optional plain text for clients without pages."
-          },
-          "frameless": {
-            "type": "boolean",
-            "description": "true drops the card frame; a replacement keeps its frame unless given."
-          },
           "live": {
             "type": "boolean",
             "description": "With path: true reloads it when its folder changes; keep its data in files beside index.html."
@@ -743,6 +767,18 @@
           "app_id": {
             "type": "string",
             "description": "Only to replace a page you showed."
+          },
+          "height": {
+            "type": "number"
+          },
+          "check": {
+            "type": "boolean"
+          },
+          "width": {
+            "type": "number"
+          },
+          "check_id": {
+            "type": "string"
           }
         }
       }
@@ -1030,7 +1066,7 @@
     },
     {
       "name": "propose_team_setup",
-      "description": "Chief of Staff only: create specialists and change bots' profiles, models, Chiefs and teams as the person asked, all in ONE plan, with exact ids from list_team_setup. One operation per bot, at most 40 (8 new). A new team goes in newTeams with a specialist in this plan; teams you are not authorized for cannot be included. Models change defaults for new threads; fallback sets an existing bot's ordered backup AIs (at most five, no duplicates) without changing its model or effort; mcpServers sets an existing bot's MCP servers; no other execution permission changes. It applies at once, with an Undo where possible: read the result before saying it did.",
+      "description": "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes. It applies at once, with an Undo where possible: read the result before saying it did.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1040,6 +1076,45 @@
           },
           "newTeams": {
             "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "renameTeams": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Rename authorized teams ({from,to}).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "deleteEmptyTeams": {
+            "type": "array",
+            "description": "Delete authorized teams empty after operations.",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "sectionOrder": {
+            "type": "array",
+            "description": "Sidebar order for authorized teams.",
             "items": {
               "type": "string",
               "maxLength": 60
@@ -1060,11 +1135,11 @@
                 },
                 "key": {
                   "type": "string",
-                  "description": "create: your short name for the new bot."
+                  "description": "create: short name."
                 },
                 "botId": {
                   "type": "string",
-                  "description": "update: the bot's id from list_team_setup."
+                  "description": "update: bot id from list_team_setup."
                 },
                 "fields": {
                   "type": "object",
@@ -1079,27 +1154,27 @@
                     },
                     "chiefOfStaff": {
                       "type": "boolean",
-                      "description": "Appoint or remove the team's Chief; one per team, so demote the current one in this plan. Grants no other access."
+                      "description": "Set/remove team Chief (one per team; demote current in this plan)."
                     },
                     "description": {
                       "type": "string"
                     },
                     "soul": {
                       "type": "string",
-                      "description": "Standing instructions; a new bot needs name, title, soul and modelSelection."
+                      "description": "Instructions; create needs name, title, soul, modelSelection."
                     },
                     "soulAppend": {
                       "type": "string",
-                      "description": "update, instead of soul: text to append."
+                      "description": "update: text to append to soul."
                     },
                     "cwd": {
                       "type": "string",
-                      "description": "create: an existing absolute folder; omit for a private workspace."
+                      "description": "create: existing absolute folder; omit for private workspace."
                     },
                     "section": {
                       "type": "string",
                       "maxLength": 60,
-                      "description": "An authorized team or one in newTeams; \"\" = General."
+                      "description": "Authorized team or newTeams; \"\" = General."
                     },
                     "modelSelection": {
                       "type": "object",
@@ -1125,8 +1200,7 @@
                     },
                     "fallback": {
                       "type": "array",
-                      "maxItems": 5,
-                      "description": "update: this bot's backup AIs, first tried first. Exact instanceId and model from list_team_setup. Does not change its model or effort. [] clears the list.",
+                      "description": "update: backup AIs (ids from list_team_setup); [] clears.",
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -1149,7 +1223,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "update: the bot's full MCP server list by name."
+                      "description": "update: bot's MCP server names."
                     }
                   }
                 }
@@ -1162,8 +1236,7 @@
           }
         },
         "required": [
-          "reason",
-          "operations"
+          "reason"
         ]
       }
     },
@@ -1898,6 +1971,23 @@
         },
         "required": [
           "content"
+        ]
+      }
+    },
+    {
+      "name": "call_phone",
+      "description": "Ring the owner's phone to start a Live call with you, for when you need them by voice now: a long task finished, a decision you can't make, a reminder they asked for. Waits up to 35 seconds and says whether they answered, declined or missed it; if not answered, send a message instead.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why you are calling, in a few words. It stays in this chat; the phone shows only your name."
+          }
+        },
+        "required": [
+          "reason"
         ]
       }
     },

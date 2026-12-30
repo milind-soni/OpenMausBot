@@ -1325,14 +1325,14 @@ provider outage. So on a Cloud home (`server/engine-memory.ts`):
   server is -800 and Caddy -900, so the health check is the last to go, and
   the root supervisor that restarts them is -1000, never picked. When memory
   runs out the kernel takes a bot's process, never the workspace.
-- **OpenCode, omp and Grok Build reach OpenMausBot's own tools over HTTP.**
+- **OpenCode, omp, Grok Build and GitHub Copilot reach OpenMausBot's own tools over HTTP.**
   The agents, browser, computer, Data, Email and phone servers are endpoints of
   this server (`/api/internal/mcp-http/<name>`, `server/routes/own-mcp-http.ts`)
   with the turn's capability in the Authorization header, instead of a Node
   proxy process each (about 20–30 MB PSS and 7 threads apiece, all counted
-  against the pids limit) in every session. Grok Build gets this in each session
-  whose `initialize` answer says `mcpCapabilities.http` (its engine process
-  always says so); otherwise it keeps the stdio proxies. In the bot box the engine reaches the endpoint the way its proxies
+  against the pids limit) in every session. Grok Build and GitHub Copilot get this in
+  each session whose `initialize` answer says `mcpCapabilities.http` (their engine
+  processes always say so); otherwise they keep the stdio proxies. In the bot box the engine reaches the endpoint the way its proxies
   did, through the box's bridge to the harness gate. A server behind a tool
   selection keeps its stdio gate; the person's own servers and the connected
   apps' connector are unchanged. `OMB_OWN_MCP_HTTP=0` puts every engine back on
@@ -2701,6 +2701,16 @@ the person to every device that opens that Cloud, and beside it in the page's ow
 still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
 only the Admin), so they have no card.
 
+**Desktop suggestions** use the same Cloud eligibility rules as the missed runs line. A personal chat can show
+**Compare plans** under its newest result when a scheduled, recurring automation finished successfully in the
+last 24 hours and its bot can run away from this computer. A separate suggestion can appear after pairing a
+phone with this computer. Each appears once per local app profile, with at least 14 days between them.
+Turning off **Promotional messages** hides both. Neither sends a message, calls a model or starts a checkout.
+
+If you open plans from chat and keep the dialog open until your Cloud is ready, you can review moving that
+bot and its routines to My Cloud. Nothing moves until you confirm. If you close the dialog, use the bot’s
+**Move to My Cloud** menu item when ready.
+
 **Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
 counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
 (`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,
@@ -2927,6 +2937,32 @@ A working folder not yet lent with editing (one outside the home folder, say) ge
 a switch, on by default as moves always lent it; turned off, the move doesn't lend
 it. Only when the person turns it on and confirms in main's own dialog may their
 Clouds run commands here; a grant that fails is said on the move's line.
+
+The Git project in a bot's working folder goes along (`server/move-code/`,
+`server/routes/bot-move-code.ts`, `electron/move-code.mjs`), to My Cloud, to a
+server of the person's own and back: the commit and branch it stands on, commits
+no remote has, staged and other edits, and new files. Files Git ignores, `.env`
+files (with their copies and variants, `.envrc`, `.flaskenv` and `.dev.vars`; a
+template such as `.env.example` goes), sign-ins in a remote's address, hooks and
+the rest of the Git config stay behind. Older commits go as they are: when one
+holds a `.env` file, the confirm says so in a line of its own. The bot works in a checkout of its own there
+(`workspaces/<bot>/moved-projects/<name>`), and the folder it leaves is not
+changed. Back on this computer, its old folder is brought up to date only when it
+is clean, on the same branch, only behind and used by no other bot; otherwise the
+code comes in a checkout of its own and the move's line says where. A bringing up
+to date that fails half-way, or that the app stopped in, is undone; if it can't
+be, the line says some files may have changed. The confirm says whether the
+code goes, or why it stays: no Git project with a commit, a folder other bots
+use, submodules, files that go through a Git filter, a commit with a `.env` file,
+names one kind of computer can't hold, or more than a move carries (500 MB, 20,000
+files). Where the code goes, lending the folder is off unless turned on. Code that
+fails twice to be carried stops the move, and the next confirm says it stays, so
+the bot can go without it. A copy the stopped move had already made on My Cloud
+becomes the line that says the bot lives on this computer
+(`electron/cloud-send-halfway.mjs`), as soon as My Cloud answers; a bot that was
+there before, or that the person copied there, stays as it is. The routes answer only the owner's session, and on a
+computer only its own app: no paired phone can read a project there.
+**Move everything** leaves the code where it is.
 
 The move's journal names the Cloud by its address and, once the session lists
 it, by its id (the person's own Cloud in `clouds[]` at My Cloud's address).

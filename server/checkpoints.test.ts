@@ -495,6 +495,16 @@ describe("prime", () => {
     await release(bot, cwd, "dispatch-Q");
   });
 
+  it("neither waits for another bot at work in the same folder nor holds that bot's turn up", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    let finish!: () => void;
+    const other = serializeWorktree(cwd, undefined, () => new Promise<void>((resolve) => { finish = resolve; }));
+    expect(await prime(bot, cwd)).toBe(true);
+    finish();
+    await other;
+  });
+
   it("stopped before it ends, or refused, changes nothing for the turns after it", async () => {
     const { bot, cwd } = workspace();
     const shadow = shadowOf(bot, cwd);
@@ -690,7 +700,7 @@ describe("a restart in the middle of a snapshot", () => {
     const blob = userGit(shadow, "rev-parse", `${next}:a.txt`).trim();
     const written = statSync(join(shadow, ".git", "objects", blob.slice(0, 2), blob.slice(2))).mtimeMs;
     expect(Math.floor(written / 1000)).toBeGreaterThan(pruning);
-    expect(existsSync(join(shadow, ".git", "omb-collecting"))).toBe(false);
+    expect(readFileSync(join(shadow, ".git", "omb-collecting"), "utf8"), "owed, and none running").toBe("0");
     // That collection, ending now, takes nothing written since: not even what no snapshot names yet.
     writeFileSync(join(cwd, "staged.txt"), "read ahead, in no snapshot yet");
     const unnamed = userGit(shadow, "hash-object", "-w", join(cwd, "staged.txt")).trim();

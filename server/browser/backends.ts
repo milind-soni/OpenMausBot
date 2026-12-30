@@ -79,7 +79,8 @@ export interface LocalBackendOptions {
   dataDir: string;
   host: HostKind;
   platform?: NodeJS.Platform;
-  binary(profileVersion?: string | null): Promise<ResolvedBinary>;
+  /** `key`: the profile it is for, as Brave and Chrome never open each other's. */
+  binary(profileVersion: string | null | undefined, key: string): Promise<ResolvedBinary>;
   screen(): Promise<ScreenSpec>;
   /** The person's language, for --lang and the Accept-Language a page sees. */
   locale?: () => string | null;
@@ -146,7 +147,7 @@ export class LocalBackend implements Backend {
   async #open(request: OpenRequest, platform: NodeJS.Platform, onDisplay: boolean): Promise<OpenedBrowser> {
     const options = this.#options;
     const profileVersion = platform === "darwin" ? readProfileRecord(profileDir(options.dataDir, request.key))?.chromeVersion : undefined;
-    const binary = await options.binary(profileVersion);
+    const binary = await options.binary(profileVersion, request.key);
     const { dir, record, created } = ensureProfile(options.dataDir, request.key, { acceptLanguages: options.acceptLanguages?.() ?? "en-US,en" });
     const binaryVersion = versionOf(binary.identity.product);
     const refusal = downgradeRefusal(record, binaryVersion);

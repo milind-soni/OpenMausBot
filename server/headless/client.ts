@@ -1,6 +1,7 @@
 // Server: --url, --port, OPENMAUSBOT_URL or OMB_PORT, else the desktop ports. A credential never travels while a server
 // is being looked for; it comes from OPENMAUSBOT_TOKEN or --token-file only (a command line leaks).
 import { tokenInEnv, tokenInFile } from "../given-token.ts";
+import { DISCOVERY_PORTS } from "../listen-url.ts";
 import { EXIT, flag, HeadlessError, usageError, type Flags } from "./args.ts";
 import { BOT_SHELL_HINT } from "./bot-shell.ts";
 import type { SavedServers } from "./saved-servers.ts";
@@ -19,8 +20,6 @@ export interface ClientDeps {
   /** What `openmausbot login` saved; absent in a bot's shell, which never uses the person's sign-in. */
   saved?: SavedServers;
 }
-
-const DISCOVERY_PORTS = [8799, 18799, 28799];
 
 let mcpModule: Promise<McpModule> | undefined;
 

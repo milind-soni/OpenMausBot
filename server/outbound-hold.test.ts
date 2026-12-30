@@ -424,6 +424,36 @@ describe("Full access with no sending rule of its own", () => {
     expect(held.appended, "no card for it").toHaveLength(1);
   });
 
+  it("separates Fish Audio from other tools before asking or charging for a mixed batch", () => {
+    const fish = "fish_audio_synthesize_speech";
+    const read = "GMAIL_FETCH_EMAILS";
+    const batch = (...slugs: string[]) => outboundFrame({
+      method: "tools/call",
+      params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: slugs.map((tool_slug) => ({ tool_slug })) } },
+    });
+    expect(batch(fish, read).batchRefusal).toContain("separately");
+    expect(batch(read, fish).batchRefusal).toContain("separately");
+    expect(batch(fish).batchRefusal).toBeUndefined();
+    expect(batch(fish, "GMAIL_GET_ATTACHMENT").batchRefusal).toContain("separately");
+    expect(batch("GMAIL_GET_ATTACHMENT", fish).batchRefusal).toContain("separately");
+    expect(batch(fish, fish).batchRefusal).toBeUndefined();
+    expect(batch("GOOGLEDRIVE_DOWNLOAD_FILE", "GMAIL_GET_ATTACHMENT").batchRefusal).toBeUndefined();
+    expect(batch(read, "GOOGLEDOCS_GET_DOCUMENT").batchRefusal).toBeUndefined();
+  });
+
+  it("routes Fish Audio speech through file approval before generation", async () => {
+    const held = setup(bot(undefined));
+    const tool = "COMPOSIO_MULTI_EXECUTE_TOOL";
+    const calls = heldCallsIn(tool, { tools: [{ tool_slug: "fish_audio_synthesize_speech", arguments: { text: "Hello" } }] });
+    expect(calls.map((call) => call.slug)).toEqual(["FISH_AUDIO_SYNTHESIZE_SPEECH"]);
+    expect(heldCallsIn("OTHER_SYNTHESIZE_SPEECH", {})).toEqual([]);
+    const pending = held.hold.hold({ ...held.input, tool, calls, opaque: false, fullAccess: true, active: () => true });
+    const card = held.appended[0].message.card!;
+    expect(card.heldCode).toBe("approval.held.fileLink");
+    held.outboundRequests.resolve({ threadId: "t1", requestId: card.requestId as string, behavior: "deny" });
+    expect(await pending).toMatchObject({ ok: false });
+  });
+
   it("says on the card that a file-fetching tool hands the bot an open link", async () => {
     const held = setup(bot(undefined));
     const pending = held.hold.hold({ ...held.input, tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }], opaque: false, fullAccess: false, active: () => true });

@@ -22,8 +22,7 @@
       "name": "list_room_targets",
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "properties": {}
       }
     },
     {
@@ -76,6 +75,9 @@
           "answers": {
             "type": "string"
           },
+          "amend": {
+            "type": "boolean"
+          },
           "files": {
             "type": "array",
             "items": {
@@ -103,6 +105,32 @@
             "type": "integer"
           }
         }
+      }
+    },
+    {
+      "name": "handoff",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "follow_up": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "id"
+        ]
       }
     },
     {
@@ -146,7 +174,6 @@
       "name": "list_rooms",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -357,6 +384,9 @@
               },
               "effort": {
                 "type": "string"
+              },
+              "variant": {
+                "type": "string"
               }
             },
             "required": [
@@ -509,15 +539,6 @@
           "title": {
             "type": "string"
           },
-          "height": {
-            "type": "number"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "frameless": {
-            "type": "boolean"
-          },
           "live": {
             "type": "boolean"
           },
@@ -528,6 +549,18 @@
             }
           },
           "app_id": {
+            "type": "string"
+          },
+          "height": {
+            "type": "number"
+          },
+          "check": {
+            "type": "boolean"
+          },
+          "width": {
+            "type": "number"
+          },
+          "check_id": {
             "type": "string"
           }
         }
@@ -761,7 +794,6 @@
       "name": "list_team_setup",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -769,7 +801,6 @@
       "name": "list_team_library",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -783,6 +814,42 @@
             "type": "string"
           },
           "newTeams": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "renameTeams": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "to": {
+                  "type": "string",
+                  "maxLength": 60
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "deleteEmptyTeams": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          "sectionOrder": {
             "type": "array",
             "items": {
               "type": "string",
@@ -862,7 +929,6 @@
                     },
                     "fallback": {
                       "type": "array",
-                      "maxItems": 5,
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
@@ -897,8 +963,7 @@
           }
         },
         "required": [
-          "reason",
-          "operations"
+          "reason"
         ]
       }
     },
@@ -1702,7 +1767,6 @@
       "name": "list_waits",
       "inputSchema": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {}
       }
     },
@@ -2752,8 +2816,7 @@
       "name": "restart_browser",
       "inputSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": false
+        "properties": {}
       }
     }
   ],

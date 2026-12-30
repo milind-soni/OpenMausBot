@@ -906,7 +906,8 @@ child.stdout.on("data", (chunk) => {
   buffer = buffer.slice(buffer.lastIndexOf("\\n") + 1);
 });
 child.on("exit", () => process.exit(1));
-child.stdin.write(JSON.stringify(request) + "\\n");
+const initialize = { id: "fake-init", method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "1" } } };
+for (const frame of [initialize, { method: "notifications/initialized" }, request]) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
 `;
 
 // A URL server, as Claude Code reaches one: initialize, list its tools, and call the one asked for, with the headers
@@ -1744,6 +1745,7 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
 
 if (process.env.FAKE_CLAUDE_LAUNCHES) appendFileSync(process.env.FAKE_CLAUDE_LAUNCHES, `${JSON.stringify({ pid: process.pid, argv })}\n`);
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => {
   buf += c;
   let nl;

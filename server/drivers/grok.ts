@@ -1,5 +1,6 @@
 // xAI API driver over the OpenAI chat-completions contract, with the shared retry policy.
 import type { ProviderDriver } from "../contracts.ts";
+import { announcedToolStep } from "../research-batches.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 
 const DRIVER_KIND = "grok";
@@ -46,6 +47,7 @@ export const GrokDriver: ProviderDriver<GrokConfig> = {
       apiKey,
       apiUrl: config.url,
       tools: config.tools,
+      nudgeAnnouncedAction: announcedToolStep,
       computerUse: true,
       imageInput: (model) => model.startsWith("grok-4"),
       models: () => MODELS,

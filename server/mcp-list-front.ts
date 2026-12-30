@@ -135,7 +135,8 @@ export interface ListFrontOptions {
   /** Plain words for the server in an error a call gets ("Connected apps", "This tool server"). */
   label: string;
   toClient(line: string): void;
-  toServer(line: string): void;
+  /** `sentAt`: when the client sent a line that was held back until now. */
+  toServer(line: string, sentAt?: number): void;
   /** Credentials that must never be written. */
   secrets?: readonly string[];
   /** The client got its tool list. */
@@ -176,7 +177,7 @@ export function createListFront(options: ListFrontOptions): ListFront {
   let mode: "pass" | "early" | "live" = saved ? "early" : "pass";
   let discarded = false;
   let serverUp = false;
-  const held: Array<{ line: string; id?: unknown; method?: string; name?: string; timer?: ReturnType<typeof setTimeout> }> = [];
+  const held: Array<{ line: string; sentAt: number; id?: unknown; method?: string; name?: string; timer?: ReturnType<typeof setTimeout> }> = [];
   /** Tools only the saved list had, once the real list is known. */
   let stale = new Set<string>();
 
@@ -210,7 +211,7 @@ export function createListFront(options: ListFrontOptions): ListFront {
       if (one.timer) clearTimeout(one.timer);
       if (one.method === "tools/call" && one.name !== undefined && stale.has(one.name)) {
         fail(one.id, one.method, `${one.name} is not offered by this tool server now. Use the tools it lists.`);
-      } else toServer(one.line);
+      } else toServer(one.line, one.sentAt);
     }
   };
   const gone = (text: string) => {
@@ -239,7 +240,7 @@ export function createListFront(options: ListFrontOptions): ListFront {
     const id = message?.id;
     const method = typeof message?.method === "string" ? message.method : undefined;
     const params = isRecord(message?.params) ? message.params : undefined;
-    const entry: (typeof held)[number] = { line, id, method, ...(typeof params?.name === "string" ? { name: params.name } : {}) };
+    const entry: (typeof held)[number] = { line, sentAt: now(), id, method, ...(typeof params?.name === "string" ? { name: params.name } : {}) };
     if (key(id) !== undefined && method) {
       entry.timer = setTimeout(() => {
         const at = held.indexOf(entry);

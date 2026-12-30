@@ -303,6 +303,45 @@ describe("bot-first sidebar", () => {
     expect(markup).toContain('<span class="sr-only">Unread</span>');
   });
 
+  it.each([false, true])("says a collapsed bot row's state in its tooltip as in its accessible name (advanced: %s)", (advanced) => {
+    fixture.advanced = advanced;
+    fixture.showThreads = false;
+    const said = (candidate: Partial<Bot>) => {
+      const markup = renderToStaticMarkup(createElement(BotListItem, rowProps("icons", { ...bot, tasks: [], projects: [], unread: false, ...candidate })));
+      return [markup.match(/^<div class="group relative[^>]*? title="([^"]*)"/)?.[1], markup.match(/aria-label="(Atlas[^"]*)"/)?.[1]];
+    };
+    expect(said({})).toEqual(["Atlas", "Atlas"]);
+    expect(said({ busy: true, unread: true })).toEqual(["Atlas · Working · Unread", "Atlas · Working · Unread"]);
+    expect(said({ tasks: [{ threadId: "queued", title: "Next job", createdAt: 5 }] })).toEqual(["Atlas · Queued", "Atlas · Queued"]);
+  });
+
+  it.each([false, true])("says a collapsed group chat is working and unread, with a dot for each in its own corner (advanced: %s)", (advanced) => {
+    fixture.advanced = advanced;
+    const group: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], messages: [], defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1 };
+    const render = (density: SidebarDensity, state: Partial<Group>) => renderToStaticMarkup(createElement(GroupListItem, { group: { ...group, ...state }, density, onMenu: vi.fn() }));
+    for (const busy of [{ working: true }, { busyBotId: bot.id }]) {
+      for (const dm of [false, true]) {
+        const icons = render("icons", { ...busy, dm, unread: true });
+        expect(icons).toContain('title="Launch · Working · Unread"');
+        expect(icons).toContain('aria-label="Launch · Working · Unread"');
+        expect(icons).toMatch(/data-testid="working-dot" class="absolute -right-0\.5 -bottom-0\.5 rounded-full border-2 border-panel bg-success /);
+        expect(icons).toContain('class="pointer-events-none absolute size-2 rounded-full border border-panel bg-accent right-1 top-1"');
+      }
+    }
+    const idle = render("icons", {});
+    expect(idle).toContain('title="Launch"');
+    expect(idle).toContain('aria-label="Launch"');
+    expect(idle).not.toContain('data-testid="working-dot"');
+    expect(render("comfortable", { working: true })).not.toContain('data-testid="working-dot"');
+  });
+
+  it.each([false, true])("says once that a full group chat row is unread (advanced: %s)", (advanced) => {
+    fixture.advanced = advanced;
+    const group: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], messages: [], defaultResponder: { kind: "mentions" }, bulletin: "", unread: true, createdAt: 1 };
+    const markup = renderToStaticMarkup(createElement(GroupListItem, { group, density: "comfortable", onMenu: vi.fn() }));
+    expect(markup.match(/<span class="sr-only">Unread<\/span>/g)).toHaveLength(1);
+  });
+
   it("draws no engine mark for a bot with no AI yet or in a group chat, and a faded one in Advanced mode", () => {
     fixture.showThreads = false;
     fixture.state = { ...fixture.state, instances: [{ instanceId: "fake", driverKind: "claudeAgent", displayName: "Claude" }] as unknown as AppState["instances"] };

@@ -6,7 +6,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { NotificationLogEntry } from "../../shared/notification.ts";
 import { clearNotificationLog, forgetNotificationReader, insertNotificationLog, markNotificationLogRead, recentNotificationLog } from "../message-db.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { createNotificationRoutes, notificationListedFor, readThreadNotifications } from "./notifications.ts";
+import { createNotificationRoutes, notificationListedFor, readThreadNotifications, readThreadsNotifications } from "./notifications.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
@@ -102,6 +102,22 @@ describe("notification routes", () => {
     expect(recentNotificationLog().filter((entry) => !entry.read).map((entry) => entry.id)).toEqual(["n3"]);
   });
 
+  it("reads several conversations' notifications together, and tells apps about each that had any", () => {
+    for (const [id, threadId] of [["s1", "list-a"], ["s2", "list-b"], ["s3", "list-a"], ["s4", "left-out"]] as const) insertNotificationLog({ ...sample, id, threadId });
+    const broadcast = vi.fn();
+    const all = notificationListedFor()({ kind: "loopback", scopes: ["admin", "client"] });
+    readThreadsNotifications(["list-a", "nothing-here", "list-b"], broadcast, all);
+    expect(broadcast.mock.calls).toEqual([
+      [{ kind: "notifications.read", threadId: "list-a", ids: ["s3", "s1"] }],
+      [{ kind: "notifications.read", threadId: "list-b", ids: ["s2"] }],
+    ]);
+    const unread = recentNotificationLog().filter((entry) => !entry.read).map((entry) => entry.id);
+    expect(unread).toContain("s4");
+    for (const id of ["s1", "s2", "s3"]) expect(unread).not.toContain(id);
+    readThreadsNotifications(["list-a", "list-b"], broadcast, all);
+    expect(broadcast, "nothing left to say").toHaveBeenCalledTimes(2);
+  });
+
   it("on a team, reads each entry as one person read it, marks it for them alone and tells only their streams", () => {
     const team = { ...sample, threadId: "team-t" };
     for (const id of ["a0", "a1", "a2"]) insertNotificationLog({ ...team, id });
@@ -150,4 +166,17 @@ describe("notification routes", () => {
     expect((await fetch(`${base}/api/notifications/n1/other`, { method: "POST" })).status).toBe(404);
     expect(deps.markRead).not.toHaveBeenCalled();
   });
+});
+
+it("returns only a fresh unread reply visible to this reader, without marking it read", async () => {
+  const reply = { ...sample, at: Date.now(), body: "The result" };
+  const { base, deps } = await serve([reply, { ...reply, id: "n2", threadId: "private" },
+    { ...reply, id: "n3", read: true }, { ...reply, id: "n4", kind: "approval" }, { ...reply, id: "n5", at: 1 }],
+    () => thread => thread !== "private");
+  const read = (id: string) => fetch(`${base}/api/notifications?preview=${id}`);
+  const answer = await read("n1");
+  expect(answer.headers.get("cache-control")).toContain("no-store");
+  expect(await answer.json()).toEqual({ id: "n1", botId: "b1", threadId: "t1", preview: "The result" });
+  for (const id of ["n2", "n3", "n4", "n5", "missing", ""]) expect((await read(id)).status).toBe(404);
+  expect(deps.markRead).not.toHaveBeenCalled();
 });

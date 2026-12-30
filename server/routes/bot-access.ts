@@ -1,7 +1,8 @@
-// PUT /api/bots/<id>/access { everyone, people }: a Team Cloud bot's sharing, set whole (the app's Undo puts the previous
-// one back). PATCH changes only what it names, so two people sharing at once both succeed. Security: client-scoped, so this handler is the gate: only someone who can edit the bot changes it, a new
-// person must be a member of the team, and the bot's visibility follows in the same write so the rest of the server's
-// "who sees it" checks stay true.
+// PATCH /api/bots/<id>/access { everyone?, people? }: one change to a Team Cloud bot's sharing. It sets only what it
+// names, so two people sharing at once both succeed; the app's dialogs and their Undo send this. PUT { everyone, people }
+// sets the sharing whole, as phones, older apps, the command line and the SDK send it. Security: client-scoped, so this
+// handler is the gate: only someone who can edit the bot changes it, a new person must be a member of the team, and the
+// bot's visibility follows in the same write so the rest of the server's "who sees it" checks stay true.
 import type { BotAccess } from "../../shared/bot-access.ts";
 import { changedAccess, levelRank, sameAccess, visibilityFromAccess } from "../../shared/bot-access.ts";
 import { botOwner } from "../../shared/bot-owner.ts";
@@ -27,7 +28,8 @@ export interface BotAccessRouteDeps {
   wireBot(bot: BotRecord): WireBot;
   publicGroupState(group: GroupRecord): unknown;
   broadcast(payload: Record<string, unknown>): void;
-  audienceChanged(): void;
+  /** Read right before a bot's sharing is written; what it returns ends the streams of whoever that changed. */
+  sharingChange(botId: string): () => void;
   /** Settings → Activity: the request is client-scoped, so the admin audit never sees it. */
   record?(auth: RequestAuth, row: Omit<AdminActionRow, "at" | "actor">): void;
   /** Why the team's rules let this person open no bot to everyone, or null. */
@@ -53,16 +55,16 @@ export function settledAccess(bot: BotRecord, next: BotAccess, member: (email: s
 }
 
 /** Stores a bot's sharing with its visibility in the same write, and tells everyone whose view of it changed. */
-export function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "audienceChanged">, bot: BotRecord, access: BotAccess): BotRecord | null {
+export function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "sharingChange">, bot: BotRecord, access: BotAccess): BotRecord | null {
   const visibility = visibilityFromAccess(access, botOwner(bot));
-  const audienceMoved = !sameAudience(bot.visibility, visibility);
+  const audienceMoved = sameAudience(bot.visibility, visibility) ? null : deps.sharingChange(bot.id);
   const updated = deps.store.patchBot(bot.id, { access, visibility });
   if (updated && audienceMoved) {
     for (const group of deps.store.groups.filter((candidate) => candidate.memberIds.includes(updated.id))) {
       deps.broadcast({ kind: "group", group: deps.publicGroupState(group) });
     }
     deps.broadcast({ kind: "sections", sections: deps.store.sections });
-    deps.audienceChanged();
+    audienceMoved();
   }
   return updated;
 }

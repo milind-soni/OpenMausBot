@@ -296,6 +296,34 @@ describe("skills library boot sweep", () => {
     expect(patched.length).toBe(1);
   });
 
+  it("checks only the candidate's own library entry instead of rescanning the library", () => {
+    const name = "boot-sweep-single-entry";
+    library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" });
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    const listLibrarySkills = vi.spyOn(library, "listLibrarySkills");
+    try {
+      const report = migration.migrateBotSkillsToLibrary(botA);
+      expect(report.outcomes).toEqual([expect.objectContaining({ botId: botA, name, outcome: "deduplicated" })]);
+      expect(listLibrarySkills).not.toHaveBeenCalled();
+    } finally {
+      listLibrarySkills.mockRestore();
+    }
+  });
+
+  it("skips a candidate when its approved library copy changed after review", () => {
+    const name = "boot-sweep-changed-after-review";
+    library.installLibrarySkill({ name, instructions: SKILL(name), source: "lib", reviewState: "approved" });
+    writeFileSync(join(library.librarySkillDirectory(library.skillsLibraryRoot(), name), "SKILL.md"), SKILL(name, "Edited after review."));
+    skills.installSkill(botA, "private:test", [{ path: "SKILL.md", content: SKILL(name) }]);
+    skills.setSkillEnabled(botA, name, true);
+    const report = migration.migrateBotSkillsToLibrary(botA);
+    expect(report.outcomes).toEqual([
+      expect.objectContaining({ botId: botA, name, outcome: "skipped", detail: expect.stringContaining("changed after review") }),
+    ]);
+    expect(report.assignments[botA]).toBeUndefined();
+  });
+
   it("without a patch callback it reports only and leaves pending assignments alone", () => {
     migration.writePendingAssignments({ [botB]: ["held-skill"] });
     migration.runSkillsLibraryBootSweep({ bots: [{ id: botB }] });

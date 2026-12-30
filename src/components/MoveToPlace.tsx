@@ -3,13 +3,13 @@
 // and the row a bot that moved leaves in the sidebar. How the move goes is on the bot's own row (MoveTo.tsx). Main runs
 // the move (electron/place-move-main.mjs).
 import { useState, type ReactNode } from "react";
-import { Server } from "lucide-react";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { movedToPlace, moveOfRow, movesAlone, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
+import { movedToPlace, moveOfRow, movesAlone, refreshPlaceMoves, targetKind, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { PlaceIcon } from "./LivesOn";
 import { useOtherPlaceBots } from "@/lib/place-rows";
 import { MovedRow, useMoveBack } from "./MoveBack";
 
@@ -17,15 +17,18 @@ type MenuItem = (icon: ReactNode, label: string, onClick?: () => void, opts?: { 
 
 const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove : undefined);
 
-/** What the confirm says won't travel, most missed first. Simple shows the two that matter most. */
-export function confirmLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string }, advanced: boolean): string[] {
+/** What the confirm says won't travel, most missed first. Simple shows the two that matter most, the code's own lines as one. */
+export function confirmLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string }, advanced: boolean, kind?: PlaceMoveTarget["kind"]): string[] {
   const lines = [
-    facts?.ai ? t("placeMove.confirm.ai", { ...names, ai: facts.ai.name }) : null,
-    facts?.folder ? t("placeMove.confirm.folder", { folder: facts.folder }) : null,
-    t("placeMove.confirm.stays"),
-  ].filter((line): line is string => line !== null);
-  return advanced ? lines : lines.slice(0, 2);
+    facts?.ai ? [t("placeMove.confirm.ai", { ...names, ai: facts.ai.name })] : [],
+    facts?.code?.lines ?? (facts?.folder ? [t("placeMove.confirm.folder", { folder: facts.folder })] : []),
+    [t("placeMove.confirm.stays")],
+  ].filter((said) => said.length);
+  return [...(advanced ? lines : lines.slice(0, 2)).flat(), ...homeLine(kind, names.bot)];
 }
+
+/** Another computer can sleep or be shut down: the bot works there only while it is on. */
+export const homeLine = (kind: PlaceMoveTarget["kind"], bot: string): string[] => (kind === "home-computer" ? [t("placeMove.confirm.homeComputer", { bot })] : []);
 
 /** A bot's own "Move to {server}", for each server of the person's own that takes one bot, and the one confirm. */
 export function useMoveToPlace() {
@@ -65,12 +68,12 @@ export function useMoveToPlace() {
     move: (bot: Bot): PlaceMoveView | null => (known.on ? moveOfRow(known.moves, bot) : null),
     items(bot: Bot, item: MenuItem): ReactNode[] {
       if (!movesAlone(bot)) return [];
-      return places(bot).filter((place) => place.state === "ready").map((place) => item(<Server size={16} className="text-ink-secondary" />, t("placeMove.menu", { place: place.name }), () => { void ask(bot, place); }));
+      return places(bot).filter((place) => place.state === "ready").map((place) => item(<PlaceIcon place={{ kind: targetKind(place) }} className="text-ink-secondary" />, t("placeMove.menu", { place: place.name }), () => { void ask(bot, place); }));
     },
-    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={<Server size={18} />} title={t("placeMove.confirm.title", names)}
+    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={<PlaceIcon place={{ kind: asked ? targetKind(asked.place) : "own-server" }} size={18} />} title={t("placeMove.confirm.title", names)}
       body={<span className="flex flex-col gap-2" data-place-move-confirm={asked?.place.key ?? ""}>
         <span dir="auto">{t("placeMove.confirm.goes", names)}</span>
-        {confirmLines(asked?.facts ?? null, names, advanced).map((line) => <span key={line} dir="auto" data-place-move-stays="">{line}</span>)}
+        {confirmLines(asked?.facts ?? null, names, advanced, asked?.place.kind).map((line) => <span key={line} dir="auto" data-place-move-stays="">{line}</span>)}
         {error && <span role="alert" className="text-danger">{error}</span>}
       </span>}
       confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={() => setAsked(null)} onConfirm={confirm} />,

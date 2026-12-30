@@ -176,15 +176,25 @@ export interface Assignment {
   /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
    * with no successful tool call; `errors` holds the last three tool error texts. */
   guard?: { stale: number; errors: string[] };
+  /** The question this work last asked, unclipped, when its requester or its default was to settle it, and how many times in a row it
+   * was asked with only the default for an answer. */
+  asks?: { question: string; count: number };
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];
+  /** Results carried by a direct review that is running or parked in a continuation. */
+  reviewingReports?: string[];
+  reviewDeferred?: true;
   /** A peer-review card allowed this before it was sent. */
   approved?: boolean;
   /** A room brief shown once per call: every recipient of that call shares it. */
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  independent?: true;
+  amendments?: string[];
+  pendingAmendments?: string[];
+  unshareableAmendment?: true;
   version: 1;
 }
 
@@ -252,6 +262,7 @@ export interface EnqueueRequest {
   batchKey?: string;
   /** One call that hands the same work to several teammates: it counts once against the request budget. */
   fanOut?: string;
+  independent?: true;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
 }
@@ -273,6 +284,7 @@ export interface RunInput {
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */
   settled?: Assignment[];
+  independentReview?: { morePending: boolean };
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];
@@ -403,7 +415,7 @@ export const DEFAULT_LIMITS: Limits = {
   wakes: 48,
   totalExecutions: 300,
   failedInARow: 5,
-  queueMs: 24 * 60 * 60_000,
+  queueMs: 2 * 60 * 60_000,
   stallMs: 4 * 60 * 60_000,
   turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,

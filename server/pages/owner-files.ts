@@ -3,7 +3,7 @@
 // are owner-only, and only paths a page may carry are read back.
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { renameWithRetry } from "../atomic.ts";
 import { pageFilePath } from "../page-files.ts";
@@ -55,7 +55,7 @@ export class PublishedPageFiles {
     const file = pageFilePath(path);
     if (file === null) return null;
     const target = join(this.dir, pageId), full = resolve(target, file), inside = relative(target, full);
-    if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || inside.includes(`${sep}..`)) return null;
+    if (!inside || isAbsolute(inside) || inside === ".." || inside.startsWith(`..${sep}`) || inside.includes(`${sep}..`)) return null;
     try {
       this.restore(pageId);
       return lstatSync(full).isFile() ? readFileSync(full) : null;

@@ -56,6 +56,13 @@ export function summarizeRuntime(e: RuntimeEvent): { summary: string; tone: Insp
   switch (e.type) {
     case "session.started":
       return { summary: `session ${e.sessionId ?? "(none)"}${e.model ? ` · ${e.model}` : ""}`, tone: "plain" };
+    case "session.commands":
+      return {
+        summary: e.commands.length === 0
+          ? "session commands cleared"
+          : `session commands (${e.commands.length}): ${clip(e.commands.slice(0, 4).map((c) => `/${c.name}`).join(", "))}${e.commands.length > 4 ? ", …" : ""}`,
+        tone: "plain",
+      };
     case "session.exited":
       return { summary: `session exited${e.reason ? ` · ${e.reason}` : ""}`, tone: "plain" };
     case "turn.started":

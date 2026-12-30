@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useRef } from "react";
 
+import { cn } from "@/lib/cn";
 import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "./elevated";
@@ -31,6 +32,15 @@ export const SIMPLE_CORNER_BUTTON = `flex size-8 shrink-0 items-center justify-c
 
 /** The round control at either end of the phone bot list's top row. */
 export const PHONE_TOP_BUTTON = "flex size-10 shrink-0 items-center justify-center rounded-full border border-hairline bg-card text-ink hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+
+export function sidebarTopButton({ phone, simpleDesk, simple, icons }: { phone: boolean; simpleDesk: boolean; simple: boolean; icons: boolean }): string {
+  if (phone) return PHONE_TOP_BUTTON;
+  if (simpleDesk) return SIMPLE_DESK_BUTTON;
+  return simple ? SIMPLE_TOP_BUTTON : cn(
+    "flex items-center justify-center text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+    icons ? "size-[46px] shrink-0 rounded-xl" : "size-9 shrink-0 rounded-full bg-ink/[0.06] text-ink aria-expanded:bg-menu-active touch:size-10",
+  );
+}
 
 export const SIMPLE_RAIL_BUTTON = "flex size-9 shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:bg-raised/60 hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 

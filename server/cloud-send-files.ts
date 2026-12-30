@@ -25,8 +25,9 @@ const PARTIAL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SHA = /^[a-f0-9]{64}$/u;
 /** A bot's own folder or one of its conversations' folders, and a path below it. */
 const PLACE = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/./u;
-/** Carried otherwise: memory (merged), skills (by their own route), and the skill links engines read. */
-const CARRIED_OTHERWISE = /^workspaces\/[\w-]{1,128}\/(?:MEMORY\.md$|memory(?:\/|$)|skills(?:\/|$))|^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/\.(?:claude|agents|grok)(?:\/|$)/u;
+/** Carried otherwise: memory (merged), skills (by their own route), projects a move brought (move-code), and the skill
+ * links engines read. */
+const CARRIED_OTHERWISE = /^workspaces\/[\w-]{1,128}\/(?:MEMORY\.md$|memory(?:\/|$)|skills(?:\/|$)|moved-projects(?:\/|$))|^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/\.(?:claude|agents|grok)(?:\/|$)/u;
 
 export interface BotFile { path: string; size: number; sha256: string }
 
@@ -115,7 +116,7 @@ async function tidyPartials(dataDir: string, now = Date.now()): Promise<void> {
 }
 
 /** The request's bytes, or null past `limit` (read to the end either way, so the answer still reaches the sender). */
-function rawBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+export function rawBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;

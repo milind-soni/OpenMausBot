@@ -2,12 +2,12 @@
 // bot on… makes it in another place; a bot's panel says where it lives, with the moves that exist today under Change.
 // With one place, none of it shows.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot as BotIcon, Check, ChevronLeft, ChevronRight, Cloud, Laptop, Loader2, Server } from "lucide-react";
+import { Bot as BotIcon, Check, ChevronLeft, ChevronRight, Cloud, Laptop, Loader2, Monitor, Server } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { ipcErrorText, MY_CLOUD_TEAM } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { botMoves, homeOf, livingPlaces, unreachable, type LivingPlace, type LivingPlaceKind, type PageOf } from "@/lib/lives-on";
-import { targetLine } from "@/lib/place-move";
+import { targetDetail, targetKind, targetLine } from "@/lib/place-move";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type NewBotChoice } from "@/lib/places-together";
 import { madeHere, makePlaceBot } from "@/lib/place-chat";
 import { isPlacedBot } from "@/lib/place-rows";
@@ -70,7 +70,7 @@ export function useLivingPlaces({ live = false }: { live?: boolean } = {}): Livi
   return livingPlaces({ page: here, saved, status, together });
 }
 
-const KIND_ICON: Record<LivingPlaceKind, typeof Laptop> = { "this-computer": Laptop, "my-cloud": Cloud, "own-server": Server };
+const KIND_ICON: Record<LivingPlaceKind, typeof Laptop> = { "this-computer": Laptop, "my-cloud": Cloud, "own-server": Server, "home-computer": Monitor };
 
 export function PlaceIcon({ place, size = 16, className }: { place: Pick<LivingPlace, "kind">; size?: number; className?: string }) {
   const Icon = KIND_ICON[place.kind];
@@ -279,9 +279,9 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
           : <PlaceRow key={entry.place.key} place={entry.place} title={t("rail.makeHome", { name: placeTitle(entry.place) })} disabled={unreachable(entry.place)}
             detail={blockLine(entry.place) && unreachable(entry.place) ? blockLine(entry.place) : `${t("livesOn.homeLine", { name: bot.name })} ${t("rail.makeHomeDataStays", { name: placeTitle(entry.place) })}`}
             data={{ "data-lives-on-row": `home:${entry.place.key}` }} onClick={() => { setOpen(false); setHomeAsk(entry.place); }} />)}
-        {servers.map((target) => <PlaceRow key={`move:${target.key}`} place={{ key: target.key, kind: "own-server", name: target.name, here: false, make: null }}
+        {servers.map((target) => <PlaceRow key={`move:${target.key}`} place={{ key: target.key, kind: targetKind(target), name: target.name, here: false, make: null }}
           title={t("placeMove.menu", { place: target.name })} disabled={bot.chiefOfStaff === true || target.state !== "ready"} busy={toPlace.reading === target.key}
-          detail={bot.chiefOfStaff ? t("placeMove.chiefStays") : targetLine(target) ?? t("placeMove.moveLine", { name: bot.name })}
+          detail={bot.chiefOfStaff ? t("placeMove.chiefStays") : targetLine(target) ?? (target.kind === "home-computer" ? targetDetail(target) : t("placeMove.moveLine", { name: bot.name }))}
           data={{ "data-lives-on-row": `move:${target.key}`, "data-place-move-state": target.state }} onClick={() => { void toPlace.ask(bot, target).then(() => setOpen(false)); }} />)}
       </div>}
       {move.dialog}{toPlace.dialog}

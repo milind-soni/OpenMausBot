@@ -687,7 +687,7 @@ export function ModelPicker({
         </div>
       )}
       {follows !== undefined && (
-        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} onPick={pickBotModel} />
+        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} resetsNewThreads={ownerOrAdmin === true} onPick={pickBotModel} />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
         {(pickerInstances.length > 0 || canSetUpGlm) && <ModelEngineRail instances={pickerInstances} used={new Set([...warnedInstances, selection.instanceId])} selectedInstance={railInstance} claudeInstance={claudeRailInstance} openaiInstance={openaiRailInstance} onSelect={selectRail}
@@ -939,7 +939,7 @@ export function ModelPicker({
           page={page} onPage={goPage}
           query={query}
           bot={profile}
-          botModel={{ label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
+          botModel={{ resetsNewThreads: ownerOrAdmin === true, label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
           thinking={thinking}
           idPrefix={menuId}
           onQuery={setQuery}

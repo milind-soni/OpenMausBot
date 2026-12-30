@@ -1,12 +1,18 @@
-import { mkdirSync, mkdtempSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type { WireGroup } from "../../shared/wire.ts";
+import { writeFileAtomic } from "../atomic.ts";
 import { BranchEnd, loadedRows, type PathMessage } from "../branch-end.ts";
 import { personKey } from "../person-key.ts";
 import { createPersonRooms, createRoomReads, newestSaid, roomUnreadFor, stillHeldUnread } from "./room-reads.ts";
+
+vi.mock("../atomic.ts", async (original) => {
+  const real = await original<typeof import("../atomic.ts")>();
+  return { ...real, writeFileAtomic: vi.fn(real.writeFileAtomic) };
+});
 
 /** A conversation whose visible branch is `path`, oldest first, and whose messages were written in the order of `written`. */
 const branch = (path: readonly PathMessage[], written: readonly PathMessage[] = path) => new BranchEnd(loadedRows({
@@ -66,17 +72,15 @@ it("keeps each person's line apart and across a restart", () => {
   expect(createRoomReads(dir).readUpTo("room", "p_ada", "fork")).toBeUndefined();
 });
 
-it("forgets a person's lines in every room, and one person's line in one room", () => {
+it("forgets a person's lines in every room, and nobody else's", () => {
   const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
   const reads = createRoomReads(dir);
   reads.read("a", "p_ada", "m1");
   reads.read("b", "p_ada", "m2");
   reads.read("b", "p_ben", "m3");
-  reads.forget("b", "p_ben");
-  expect(reads.readUpTo("b", "p_ben")).toBeUndefined();
   reads.forgetPerson("p_ada");
   const reloaded = createRoomReads(dir);
-  expect([reloaded.readUpTo("a", "p_ada"), reloaded.readUpTo("b", "p_ada")]).toEqual([undefined, undefined]);
+  expect([reloaded.readUpTo("a", "p_ada"), reloaded.readUpTo("b", "p_ada"), reloaded.readUpTo("b", "p_ben")]).toEqual([undefined, undefined, "m3"]);
 });
 
 it("keeps a person's background fork unread after they read the room's main conversation", () => {
@@ -165,6 +169,46 @@ it("reads a bot's shared chat per person, leaves a private chat's one mark alone
   const own = { threadId: "mine", unread: true, lastReadMessageId: "m2" };
   expect(rooms.personMarkThread!(ada, "mine", false), "a private chat keeps its one mark").toBe(false);
   expect(rooms.taskForPerson(own, adaKey)).toBe(own);
+});
+
+it("reads a list of a bot's conversations for one person with one save and one frame, and leaves the private chats to the caller", () => {
+  const dir = mkdtempSync(join(tmpdir(), "room-reads-"));
+  const file = join(dir, "room-reads.json");
+  const thread = [{ id: "m1", role: "user" }, { id: "m2", role: "bot" }];
+  const frames: Array<{ person: string }> = [];
+  const rooms = createPersonRooms({
+    reads: createRoomReads(dir),
+    store: () => ({ activePath: () => thread, messagesFor: () => thread, branchEnd: () => branch(thread), botByThread: () => ({ id: "scout" }), ...noRoom }),
+    shared: (threadId) => threadId !== "mine",
+    wireBot: (id) => ({ id }),
+    newestMessageId: () => thread.at(-1)!.id,
+    publicGroupState: (room) => room as never,
+    broadcast: (_payload, options) => frames.push(options),
+  });
+  const session = (email: string) => ({ kind: "session", session: { id: "s1", email } }) as never;
+  const ada = session("ada@acme.test"), adaKey = personKey({ id: "", email: "ada@acme.test" }), cleoKey = personKey({ id: "", email: "cleo@acme.test" });
+  const unread = (person: string) => ["a", "b", "c"].map((threadId) => rooms.taskForPerson({ threadId, unread: true }, person).unread);
+  rooms.personMarkThread!(ada, "b", true);
+  rooms.personMarkThread!(session("cleo@acme.test"), "c", true);
+  const saves = vi.mocked(writeFileAtomic);
+  saves.mockClear();
+  frames.length = 0;
+  expect(rooms.personReadThreads(ada, ["a", "mine", "b", "c"])).toEqual(["mine"]);
+  expect(saves, "one save").toHaveBeenCalledTimes(1);
+  expect(frames, "one frame, to Ada alone").toEqual([{ person: adaKey }]);
+  expect(unread(adaKey)).toEqual([false, false, false]);
+  expect(rooms.personHeldUnread!(ada, "b")).toBe(false);
+  expect(unread(cleoKey)).toEqual([true, true, true]);
+  expect(createRoomReads(dir).readUpTo("thread:c", adaKey), "saved").toBe("m2");
+  expect(rooms.personReadThreads(ada, ["mine"])).toEqual(["mine"]);
+  expect(frames).toHaveLength(1);
+
+  renameSync(file, join(dir, "saved"));
+  mkdirSync(file);
+  thread.push({ id: "m3", role: "bot" });
+  saves.mockClear();
+  expect(rooms.personReadThreads(ada, ["a", "mine"]), "a save that fails never leaves a shared one to the mark everyone reads").toEqual(["mine"]);
+  expect(saves.mock.results.map((result) => result.type), "it was tried, and failed").toEqual(["throw"]);
 });
 
 it("forgets a person's other marks of their own with their read lines", () => {
@@ -284,4 +328,80 @@ it("finds the newest thing said in any of a room's conversations, past what the 
       { id: "e", role: "bot", kind: "text", text: "thinking", turnId: "t1", at: 6, from }],
   ].map((path) => branch(path)))).toEqual({ text: "Here it is", at: 3, botId: "scout", name: "Scout" });
   expect(newestSaid([branch([])])).toBeNull();
+});
+
+it.each(["room", "bot"])("keeps the previous %s read state when an archive read cannot save", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  const frames: unknown[] = [];
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: (frame) => frames.push(frame),
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const person = personKey(session);
+  const room = { id: "g", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "room" ? rooms.personMarkRoom!(auth, room, false, "t", "archive")
+    : rooms.personMarkThread!(auth, "t", false, "archive");
+  const cursor = (source: typeof reads) => kind === "room" ? source.readUpTo("g", person, "t") : source.readUpTo("thread:t", person);
+  if (kind === "bot") {
+    reads.read("held:t", person, "m2");
+    renameSync(file, join(dir, "saved"));
+  }
+  mkdirSync(file);
+  expect(mark).toThrow();
+  expect(cursor(reads)).toBeUndefined();
+  if (kind === "bot") expect(reads.readUpTo("held:t", person)).toBe("m2");
+  expect(frames).toHaveLength(0);
+  rmdirSync(file);
+  mark();
+  const restarted = createRoomReads(dir);
+  expect(cursor(restarted)).toBe("m3");
+  expect(restarted.readUpTo("held:t", person)).toBeUndefined();
+});
+
+it.each(["room", "bot", "dm"])("distinguishes repeated manual unread on the same %s message after restart", (kind) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const reads = createRoomReads(dir);
+  const rooms = createPersonRooms({
+    reads, store: () => ({ activePath: () => path, messagesFor: () => path, branchEnd: () => branch(path), botByThread: () => null, ...noRoom }),
+    shared: () => true, wireBot: () => null, newestMessageId: () => "m3",
+    publicGroupState: (room) => room as never, broadcast: () => {},
+  });
+  const session = { id: "s1", email: "reader@example.test" } as never;
+  const auth = { kind: "session", session, via: "bearer", scopes: [] } as const;
+  const room = { id: "g", dm: kind === "dm", threadId: "t", tasks: [{ threadId: "t" }], unread: true } as never;
+  const mark = () => kind === "bot" ? rooms.personMarkThread!(auth, "t", true) : rooms.personMarkRoom!(auth, room, true);
+  const revision = () => createRoomReads(dir).unreadRevision(kind === "bot" ? undefined : "g", personKey(session), "t");
+  mark();
+  const first = revision();
+  expect(first).toBeTruthy();
+  mark();
+  expect(revision()).not.toBe(first);
+});
+
+it.each(["{", '{"version":2,"reads":{}}'])("preserves an unreadable cursor file during archive replay: %s", (contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  writeFileSync(file, contents);
+  const reads = createRoomReads(dir);
+  expect(() => reads.markRead("g", "ada", "t", "m3")).toThrow();
+  expect(readFileSync(file, "utf8")).toBe(contents);
+});
+
+it("invalidates pending reads when an older writer updates a hold without advancing its revision", () => {
+  const dir = mkdtempSync(join(tmpdir(), "archive-reads-"));
+  const file = join(dir, "room-reads.json");
+  const reads = createRoomReads(dir);
+  reads.markUnread("g", "ada", "t", "m1");
+  const revision = reads.unreadRevision("g", "ada", "t");
+  reads.read("g", "bob", "m2", "t");
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).toBe(revision);
+  const legacy = JSON.parse(readFileSync(file, "utf8"));
+  legacy.reads["g/held:t"].ada = "m3";
+  writeFileSync(file, JSON.stringify({ version: 1, reads: legacy.reads }));
+  expect(createRoomReads(dir).unreadRevision("g", "ada", "t")).not.toBe(revision);
 });

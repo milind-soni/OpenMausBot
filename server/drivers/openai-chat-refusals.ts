@@ -2,6 +2,7 @@
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import { TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE } from "./openai-chat-prompts.ts";
 import { ChatProtocolError, object } from "./openai-chat-protocol.ts";
+import { classifyError, computeBackoff } from "./retry.ts";
 import { sseFrameData } from "./sse-frames.ts";
 
 export interface ProviderBody {
@@ -50,9 +51,12 @@ function classifyImageError(error: Error, detail: unknown): void {
 
 export class ChatHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string, body?: string) {
+  /** The capped wait the provider asked for before another try. */
+  readonly retryAfterMs: number | undefined;
+  constructor(status: number, message: string, body?: string, retryAfterMs?: number) {
     super(message);
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
     if (body && IMAGE_REFUSAL_STATUSES.has(status)) {
       try {
         const value = JSON.parse(body);
@@ -63,6 +67,10 @@ export class ChatHttpError extends Error {
     }
   }
 }
+
+/** The provider's own wait when its refusal named one, else the usual backoff. */
+export const chatRetryDelay = (error: unknown, attempt: number): number =>
+  (error instanceof ChatHttpError ? error.retryAfterMs : undefined) ?? computeBackoff(attempt);
 
 export class ChatCompletionError extends ChatProtocolError {
   readonly status: number;
@@ -166,7 +174,7 @@ export function refusedToolCallFailure(error: RejectedToolCallError, earlierStep
   return `The model ${what}. ${next} Provider: ${words.slice(0, 200)}`;
 }
 
-export function completionError(json: ProviderBody, label: string): ChatProtocolError | null {
+export function completionError(json: ProviderBody, label: string): ChatProtocolError | ChatHttpError | null {
   const message = providerError(json);
   if (!message) return null;
   const text = `provider returned a ${label}: ${message.slice(0, 200)}`;
@@ -174,6 +182,9 @@ export function completionError(json: ProviderBody, label: string): ChatProtocol
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;
   const status = code === "rate_limit_exceeded" ? 429 : code;
+  if (status === 429 && classifyError({ text: `HTTP 429: ${message}` }).transient) {
+    return new ChatHttpError(status, `HTTP 429: ${text}`);
+  }
   const error = typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
   classifyImageError(error, json.error);
   return error;

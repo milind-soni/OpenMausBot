@@ -3,7 +3,7 @@ import { setLocale, t } from "@/lib/i18n";
 import { en } from "@/locales";
 import type { AppSettingsSection } from "@/state/store";
 import {
-  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, resolveSettingsTarget, searchSettings, teamLayoutPages, visiblePages,
+  ADVANCED_PAGES, LEGACY_SETTINGS, SETTINGS_INDEX, SETTINGS_PAGES, fullContext, needsAdvanced, remoteMacShortcuts, resolveSettingsTarget, searchSettings, teamLayoutPages, visiblePages,
   type SettingsContext,
 } from "./settings-index";
 import { SETTINGS_PAGE_IDS } from "./settings-pages";
@@ -232,6 +232,13 @@ describe("search", () => {
     }
   });
 
+  it("finds the automation canvas switch only where the server has it", () => {
+    expect(find("canvas").map((hit) => hit.entry.id)).toContain("automation-canvas");
+    for (const automationCanvas of [false, undefined]) {
+      expect(find("canvas", fullContext({ automationCanvas })).map((hit) => hit.entry.id)).not.toContain("automation-canvas");
+    }
+  });
+
   it("finds Activity in Data where it exists: a browser, for an admin", () => {
     expect(first("activity", PEOPLE["a team admin"])?.anchor).toBe("activity");
     expect(find("activity", fullContext()).some((hit) => hit.entry.anchor === "activity")).toBe(false);
@@ -358,4 +365,15 @@ describe("the simple team layout", () => {
     for (const query of ["people", "spending", "domain", "sidebar picture", "roles"]) for (const hit of find(query, admin)) if (!hit.entry.jump) expect(left, query).not.toContain(hit.entry.page);
     for (const query of ["skill burger", "thread tabs", "mausbot mcp", "add a device"]) expect(find(query, admin).map((hit) => hit.entry.id).filter((id) => !id.startsWith("page:")), query).toEqual([]);
   });
+});
+
+it("limits remote shortcut hints to a paired Mac or a connected server in the Mac app", () => {
+  const server = fullContext({ here: false, home: false });
+  expect(remoteMacShortcuts(server, "darwin")).toBe(true);
+  expect(remoteMacShortcuts(fullContext({ client: true }), "darwin")).toBe(true);
+  expect(remoteMacShortcuts(server, "linux")).toBe(false);
+  expect(remoteMacShortcuts(fullContext(), "darwin")).toBe(false);
+  for (const other of [{ cloud: true }, { team: true }, { desktop: false }, { home: true }]) {
+    expect(remoteMacShortcuts({ ...server, ...other }, "darwin")).toBe(false);
+  }
 });

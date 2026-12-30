@@ -7,7 +7,7 @@ type Stage = CloudAddView["kind"] | "email" | "code" | "done";
 type Step = "compared" | "entered" | "screen" | "plan_selected" | "signin_requested" | "code_requested" | "code_resent" | "code_sent" | "code_submitted"
   | "signed_in" | "browser_requested" | "checkout_requested" | "checkout_opened" | "checkout_reopened" | "change_plan"
   | "retry" | "back" | "blocked" | "closed" | "activated" | "ready" | "open_requested" | "open_failed" | "opened" | "web_handoff";
-type Context = { source: CloudAddRequest["source"]; via: "desktop" | CloudWebHop["via"]; intent: "signin" | "buy"; plan?: string; trial?: boolean };
+type Context = { placement?: NonNullable<CloudAddRequest["cue"]>["kind"]; source: CloudAddRequest["source"]; via: "desktop" | CloudWebHop["via"]; intent: "signin" | "buy"; plan?: string; trial?: boolean };
 const PLANS = ["starter", "personal", "pro", "max", "team"] as const;
 const REASONS = ["invalid-email", "rate-limited", "failed", "wrong-code", "expired", "signup-closed", "device-limit", "sso", "two-factor", "browser",
   "saved", "saved-wait", "connecting", "busy", "signed-in", "code-expired", "signin-ended", "preparing", "terms", "unreachable", "conflict", "web_failed", "reopen_failed"] as const;
@@ -16,13 +16,14 @@ type Details = { stage?: Stage; reason?: string; signed_in?: boolean; late?: boo
 function report(context: Context, step: Step, details: Details = {}) {
   track("cloud_funnel", {
     source: allow(context.source, CLOUD_SOURCES), via: context.via, intent: context.intent, step,
+    ...(context.placement && { placement: allow(context.placement, ["chat_result", "phone_paired"]) }),
     ...(context.plan && { plan: allow(context.plan, PLANS) }), ...(context.trial !== undefined && { trial: context.trial }),
     ...details, ...(details.reason && { reason: allow(details.reason, REASONS) }),
   });
 }
 
 export function webFunnel(request: CloudAddRequest, hop: CloudWebHop) {
-  const context: Context = { source: request.source, via: hop.via, intent: request.signIn ? "signin" : "buy", ...(hop.plan && { plan: hop.plan }) };
+  const context: Context = { source: request.source, placement: request.cue?.kind, via: hop.via, intent: request.signIn ? "signin" : "buy", ...(hop.plan && { plan: hop.plan }) };
   report(context, "entered");
   return (success: boolean) => success ? report(context, "web_handoff") : report(context, "blocked", { reason: "web_failed" });
 }
@@ -71,7 +72,7 @@ export function createCloudFunnel() {
     enter(request: CloudAddRequest | null) {
       if (!request) { entry = undefined; dialog = undefined; return; }
       if (dialog) return;
-      entry = { source: request.source, via: "desktop", intent: request.signIn ? "signin" : "buy" };
+      entry = { source: request.source, placement: request.cue?.kind, via: "desktop", intent: request.signIn ? "signin" : "buy" };
       dialog = entry;
       stage = undefined;
       lastScreen = undefined;
@@ -111,7 +112,7 @@ export function createCloudFunnel() {
     },
     signin() {
       if (!dialog) return;
-      dialog = { source: dialog.source, via: "desktop", intent: "signin" };
+      dialog = { source: dialog.source, placement: dialog.placement, via: "desktop", intent: "signin" };
       event("signin_requested");
     },
     checkout(plan: string, trial: boolean) {

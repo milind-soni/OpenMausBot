@@ -22,8 +22,15 @@ const deps = (overrides: { originIsUser?: boolean; written?: string[] } = {}) =>
 const owners = (turn: DesktopTurn, d = deps()) => cloudHomeLendingRefusal(desktopLendingTurn(turn, d)) === null;
 
 describe("whose turn may use the desktop owner's phones", () => {
-  it("a line typed at this machine, with no person on it, is the owner's", () => {
+  it("a line typed at this machine, with no person on it, is the owner's only when unnamed loopback is trusted", () => {
     expect(owners(base())).toBe(true);
+    const serviceDeps = { ...deps(), unnamedIsOwner: false };
+    expect(owners(base(), serviceDeps)).toBe(false);
+    expect(owners(base({ thread: [said("m1", { sender: { id: ADMIN } })] }), serviceDeps)).toBe(true);
+    expect(owners(base({ thread: [said("m0"), reply("r0"), said("m1", { sender: { id: ADMIN } })], request: { messageId: "m1", generations: new Set(["g1"]) } }), serviceDeps)).toBe(false);
+    expect(owners(base({ thread: [said("m1", { sender: { id: ADMIN } }), card({ kind: "loopback" })] }), serviceDeps)).toBe(false);
+    expect(owners(base({ thread: [said("m1", { sender: { id: ADMIN } }), card({ kind: "session", name: "Me", person: ADMIN })] }), serviceDeps)).toBe(true);
+    expect(owners(base({ thread: [said("m1", { sender: { id: ADMIN } }), card()], cardAnswerer: () => undefined }), serviceDeps)).toBe(false);
   });
 
   it("a conversation a bot opened from the owner's own work is theirs here: off a Cloud its origin vouches for it", () => {

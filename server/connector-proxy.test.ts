@@ -413,6 +413,7 @@ describe("connector MCP bridge", () => {
 
   it("opens a fresh transport and asks once more when the service no longer knows the transport id", async () => {
     const seen: string[] = [];
+    const deadlines: number[] = [];
     let live = "transport-1";
     const upstream = await listen((request, response) => {
       let body = "";
@@ -420,6 +421,7 @@ describe("connector MCP bridge", () => {
       request.on("end", () => {
         const message = JSON.parse(body);
         const sent = String(request.headers["mcp-session-id"] ?? "");
+        if (message.id === 3 && message.method === "tools/call") deadlines.push(Number(request.headers["x-omb-relay-deadline"]));
         seen.push(`${message.method}:${sent}`);
         if (message.method !== "initialize" && sent !== live) {
           response.writeHead(404, { "content-type": "application/json" });
@@ -446,6 +448,9 @@ describe("connector MCP bridge", () => {
     child!.stdin.write(call(3));
     const recovered = await nextJson(lines);
     expect(recovered.id).toBe(3);
+    expect(deadlines).toHaveLength(2);
+    expect(deadlines[0]).toBeGreaterThan(Date.now());
+    expect(deadlines[1]).toBe(deadlines[0]);
     expect(recovered.result.content[0].text).toBe("schemas");
     expect(seen).toEqual([
       "initialize:",

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { changedPeople, type DepartmentPeopleChange } from "../../shared/department-people";
 import type { DepartmentPerson } from "../../shared/departments";
 import { setLocale } from "@/lib/i18n";
 
@@ -30,7 +31,7 @@ const ORGANIZATION = [
 ];
 vi.mock("@/state/store", () => ({ api: vi.fn(async () => ({ people: ORGANIZATION })) }));
 const save = vi.fn();
-vi.mock("@/lib/department-api", () => ({ saveDepartmentMembers: (...args: unknown[]) => save(...args) }));
+vi.mock("@/lib/department-api", () => ({ changeDepartmentMembers: (...args: unknown[]) => save(...args) }));
 const { DepartmentPeopleDialog } = await import("./DepartmentPeopleDialog");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,7 +47,7 @@ const onClose = vi.fn();
 beforeEach(async () => {
   setLocale("en");
   state = { departmentMeta: { members: { Sales: SALES } }, config: { team: true } };
-  save.mockReset().mockImplementation(async (section: string, people: DepartmentPerson[]) => ({ section, people, departmentMeta: { members: { [section]: people } } }));
+  save.mockReset().mockImplementation(async (section: string, change: DepartmentPeopleChange) => ({ departmentMeta: { members: { [section]: changedPeople(state.departmentMeta.members[section]!, change) } } }));
   dispatch.mockClear();
   onClose.mockClear();
   const host = document.createElement("div");
@@ -96,7 +97,7 @@ it("suggests an Organization member who is not in it yet and adds them with a cl
   await act(async () => { document.querySelector<HTMLElement>('[data-people-choice="leo@northwind.test"]')!.click(); });
   expect(rows()).toEqual([...SALES.map((person) => person.id), "leo@northwind.test"]);
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save.mock.calls[0]).toEqual(["Sales", [...SALES, { id: "leo@northwind.test", name: "Leo Martins", email: "leo@northwind.test" }]]);
+  expect(save.mock.calls[0]).toEqual(["Sales", { add: { id: "leo@northwind.test", name: "Leo Martins", email: "leo@northwind.test" } }]);
   expect(field().value).toBe("");
   expect(state.departmentMeta.members.Sales).toHaveLength(4);
 });
@@ -105,7 +106,7 @@ it("adds a full address that matches nobody as invited, with Enter", async () =>
   await type("sam.rivera@partner.test");
   expect(document.querySelector("[data-people-choices]")?.textContent).toContain("Invite sam.rivera@partner.test");
   await press("Enter");
-  expect(save.mock.calls[0]![1]).toContainEqual({ id: "sam.rivera@partner.test", name: "Sam Rivera", email: "sam.rivera@partner.test" });
+  expect(save.mock.calls[0]![1]).toEqual({ add: { id: "sam.rivera@partner.test", name: "Sam Rivera", email: "sam.rivera@partner.test" } });
   expect(row("sam.rivera@partner.test").querySelector("[data-person-invited-label]")?.textContent).toBe("Invited");
 });
 
@@ -118,14 +119,33 @@ it("says what to do when a name matches nobody", async () => {
 
 it("makes someone lead from their row's menu, keeping everyone's titles", async () => {
   await pick("grace@northwind.test", "Make lead");
-  expect(save.mock.calls[0]![1]).toEqual([SALES[0], { ...SALES[1], lead: true }, SALES[2]]);
+  expect(save.mock.calls[0]![1]).toEqual({ change: "grace@northwind.test", lead: true });
+  expect(state.departmentMeta.members.Sales).toEqual([SALES[0], { ...SALES[1], lead: true }, SALES[2]]);
   expect(row("grace@northwind.test").querySelector("[data-person-lead-label]")).not.toBeNull();
 });
 
 it("removes someone from the department", async () => {
   await pick("grace@northwind.test", "Remove from Sales");
   expect(rows()).toEqual(["priya@northwind.test", "nina.patel@northwind.test"]);
-  expect(save.mock.calls[0]![1]).toEqual([SALES[0], SALES[2]]);
+  expect(save.mock.calls[0]![1]).toEqual({ remove: "grace@northwind.test" });
+});
+
+it("shows each change at once, saves them one after another, and takes back only the one that failed", async () => {
+  const waiting: Array<{ change: DepartmentPeopleChange; answer: (ok: boolean) => void }> = [];
+  save.mockReset().mockImplementation((section: string, change: DepartmentPeopleChange) => new Promise((resolve, reject) => {
+    waiting.push({ change, answer: (ok) => ok ? resolve({ departmentMeta: { members: { [section]: changedPeople(state.departmentMeta.members[section]!, change) } } }) : reject(new Error("offline")) });
+  }));
+  await pick("grace@northwind.test", "Remove from Sales");
+  await pick("nina.patel@northwind.test", "Make lead");
+  expect(rows()).toEqual(["priya@northwind.test", "nina.patel@northwind.test"]);
+  expect(row("nina.patel@northwind.test").dataset.personLead).toBe("true");
+  expect(waiting.map(({ change }) => change)).toEqual([{ remove: "grace@northwind.test" }]);
+  await act(async () => waiting[0]!.answer(false));
+  expect(rows()).toEqual(SALES.map((person) => person.id));
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save that change. Check your connection and try again.");
+  await act(async () => waiting[1]!.answer(true));
+  expect(state.departmentMeta.members.Sales).toEqual([SALES[0], SALES[1], { ...SALES[2], lead: true }]);
+  expect(row("nina.patel@northwind.test").dataset.personLead).toBe("true");
 });
 
 it("puts the list back and says so when a change cannot be saved", async () => {
@@ -144,7 +164,7 @@ it("sets a title from the row menu with Enter, keeping everything else as saved"
     title.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await keyOn(title, "Enter");
-  expect(save.mock.calls[0]![1]).toEqual([SALES[0], { ...SALES[1], role: "Account exec" }, SALES[2]]);
+  expect(save.mock.calls[0]![1]).toEqual({ change: "grace@northwind.test", role: "Account exec" });
   expect(row("grace@northwind.test").querySelector("[data-person-title]")?.textContent).toBe("· Account exec");
 });
 

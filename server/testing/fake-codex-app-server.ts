@@ -74,6 +74,7 @@
 //   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra" and "persistent", gpt-page-two stops at "max")
 //   FAKE_CODEX_UPDATED_FILE  while this file exists, the CLI was updated in place: --version answers codex-cli 0.162.1
 //     and model/list also offers gpt-6.1-sol
+//   FAKE_CODEX_MCP_ENV  JSON config/read reports as every overridden mount's `env` (with FAKE_CODEX_MCP_OVERRIDES)
 //   FAKE_CODEX_MCP_START  "1": on thread/start, start each `-c mcp_servers.*` mount as codex-cli 0.160.1 does
 //     (its initialize, or FAKE_CODEX_MCP_HANDSHAKE) and dump mcpStartup[name]
 //   FAKE_CODEX_MCP_READY_MS  each `-c mcp_servers.*` mount is reported starting after the thread/start or
@@ -277,9 +278,10 @@ for (let index = 0; process.env.FAKE_CODEX_MCP_OVERRIDES === "1" && index < proc
     for (const [, key] of process.argv[index]!.matchAll(/("(?:[^"\\]|\\.)*") = \{ enabled = false \}/g)) mcpOverrides[JSON.parse(key!) as string] = { enabled: false };
     continue;
   }
-  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.]+)=(.*)$/.exec(process.argv[index]!) : null;
+  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.=]+)=(.*)$/.exec(process.argv[index]!) : null;
   if (match) (mcpOverrides[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
 }
+if (process.env.FAKE_CODEX_MCP_ENV) for (const mount of Object.values(mcpOverrides)) mount.env = JSON.parse(process.env.FAKE_CODEX_MCP_ENV);
 // codex-cli 0.160 config/read reports every shell_environment_policy field, null when unset. A `-c
 // shell_environment_policy.exclude=[…]` override replaces the list and drops the lower `filters` (0.160.1).
 const shellExcludeOverride = process.argv.reduce<unknown>((found, arg, index) => {
@@ -350,11 +352,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
-  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  // codex-cli 0.172.0 merges a thread's `mcp_servers` config, dotted or whole, over the command line's, key by key.
   const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
   for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
     const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
     if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+    if (key === "mcp_servers") for (const [name, fields] of Object.entries(value as Record<string, Record<string, unknown>>)) Object.assign(mounts[name] ??= {}, fields);
   }
   return mounts;
 };
@@ -368,6 +371,8 @@ const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Prom
   const done = (result: McpStartup) => { clearTimeout(timer); child.kill(); resolve(result); };
   const timer = setTimeout(() => done({ status: "failed", error: "startup timed out" }), 20_000);
   child.on("error", (error) => done({ status: "failed", error: mcpError(error) }));
+  child.on("close", () => done({ status: "failed", error: "connection closed: initialize response" }));
+  child.stdin.on("error", () => {});
   const write = (frame: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   let pending = "";
   child.stdout.on("data", (chunk) => {
@@ -623,6 +628,7 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
 };
 
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   buf += chunk;
   let nl;

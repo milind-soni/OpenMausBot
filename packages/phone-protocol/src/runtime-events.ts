@@ -21,6 +21,13 @@ export interface ModelVariantState {
   currentValue?: string;
 }
 
+/** A slash command an active session advertises for the current conversation. */
+export interface SessionSlashCommand {
+  name: string;
+  description: string;
+  input?: { hint: string };
+}
+
 // A subset of upstream's ProviderRuntimeEvent union, sharing one base. `raw`
 // carries the native protocol message behind the normalization.
 export interface RuntimeEventBase {
@@ -54,6 +61,7 @@ export type RuntimeEvent = RuntimeEventBase &
         startup?: { initMs: number; mcp?: Array<{ server: string; ms: number }> };
       }
     | { type: "session.model-variants"; model: string; variants: ModelVariantState }
+    | { type: "session.commands"; commands: SessionSlashCommand[] }
     | { type: "session.exited"; reason?: string }
     | {
         type: "turn.started";
@@ -79,6 +87,8 @@ export type RuntimeEvent = RuntimeEventBase &
         invalidatedSessionId?: string;
         cost?: number | null;
         denials?: string[];
+        /** the turn's `custom` MCP servers the engine could not start, from an engine that learns it after `session.started` */
+        mcpFailed?: string[];
         /** THIS turn's token total, as the provider reports it at the end: the
          * one figure the harness accumulates. thread.token-usage.updated means
          * something different per driver and must never be summed. */

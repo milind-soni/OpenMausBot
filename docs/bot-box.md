@@ -276,7 +276,7 @@ Connected apps (Composio) were already behind the harness
 
 A key whose CLI takes no base URL from the environment (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, MiniMax, Kimi, Grok Build's `CURSOR_API_KEY`, Factory,
 Cline, OpenCode, OpenRouter's own variable) stays raw in that box, and the report names it under `broker.unbrokered`,
-so the gap is visible. The Grok Build engine process itself gets no key in its environment: the driver removes
+so the gap is visible. So does a key saved for one of a person's command tool servers: that server gets it as saved. The Grok Build engine process itself gets no key in its environment: the driver removes
 `CURSOR_API_KEY`, `GROK_BUILD_API_KEY` and `CURSOR_AUTH_TOKEN` and hands the key over only in ACP `authenticate`, and a
 signed-in key's file is in the data folder, outside the box. The self-check adds six broker checks (29 in all): the key is nowhere in the box's environment
 or files, the base URL is the broker, a call with the token reaches the upstream with the real key, a wrong token is

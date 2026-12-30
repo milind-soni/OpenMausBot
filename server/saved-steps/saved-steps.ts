@@ -58,7 +58,8 @@ export interface SavedSteps {
   journal: ComputerJournal;
   recipes: RecipeStore;
   dispatch: SavedStepsDispatch;
-  gateChecked(capability: JournalCapability): void;
+  /** `again`: the second question about one call, which the first already counted. */
+  gateChecked(capability: JournalCapability, again?: boolean): void;
   journals(owner: RequestOwner | undefined): boolean;
   /** How a turn's computer bridge journals: for saved steps (which the Skill Burger also reads), for the Skill Burger only, or not. */
   journalMode(owner: RequestOwner | undefined): boolean | "desk";
@@ -125,9 +126,9 @@ export function createSavedSteps(deps: SavedStepsDeps): SavedSteps {
     recipes,
     dispatch,
     routes: createSavedStepsRoutes({ bot: deps.bot, forget: (botId, id) => recipes.forget(botId, id) }),
-    gateChecked(capability) {
+    gateChecked(capability, again) {
       // A replay's calls are the server's own, never the bot's: neither journal counts them.
-      if (capability.replay) return;
+      if (capability.replay || again) return;
       deps.desk?.gateChecked(capability);
       const scope = hostScope(capability);
       if (scope) journal.gateChecked(scope);

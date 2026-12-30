@@ -304,7 +304,7 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
       if (event.turnId && live.get(event.threadId)?.turnId !== event.turnId && !finished.has(`${event.threadId}:${event.turnId}`)) begin(event, event.turnId);
       return;
     }
-    if (event.type === "session.started" || event.type === "session.exited" || event.type === "session.model-variants") return;
+    if (event.type === "session.started" || event.type === "session.exited" || event.type === "session.model-variants" || event.type === "session.commands") return;
     const turn = turnFor(event);
     if (!turn) return;
     turn.lastEventAt = at(event);

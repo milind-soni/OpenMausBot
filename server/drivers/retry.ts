@@ -52,7 +52,7 @@ const TRANSIENT_PATTERNS: Array<{ pattern: RegExp; reason: TransientReason }> = 
  * says "You've hit your weekly limit · resets …", "…your session limit", "…your Opus limit", "…your
  * team's shared budget", "You're out of usage credits", "You're out of extra usage". An Anthropic API key at the
  * spend limit its owner set answers HTTP 400 "You have reached your specified API usage limits". */
-export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API )?usage limits\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|usage|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
+export const USAGE_LIMIT = /(?<!\bnot\s+(?:your\s+|a\s+)?)\busage limit\b|\breached your (?:specified )?(?:API )?usage limits\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
 
 /** An engine that cannot run the model it was given, whatever the turn: OpenCode 2.2.5 answers session/prompt for a model
  * it has no route to with `{code: -32603, message: "Internal error: Unsupported package for <provider>/<model>: …",
@@ -272,6 +272,22 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
   const base = BACKOFF_BASE_MS[Math.min(Math.max(attempt, 0), BACKOFF_BASE_MS.length - 1)];
   const jitter = base * 0.25;
   return Math.round(base - jitter + random() * jitter * 2);
+}
+
+/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds a turn's waiting to two minutes. */
+export const RETRY_AFTER_MAX_MS = 60_000;
+
+/** The wait a 429 or 503 asks for: `retry-after-ms` (OpenAI and Azure OpenAI send it) before RFC 9110 `Retry-After`,
+ * which is delay-seconds or an HTTP date. Every HTTP-date format starts with the day's name; Date.parse alone also reads
+ * "-2030" as a year. */
+export function providerRetryDelay(status: number, headers: Headers, now = Date.now()): number | undefined {
+  if (status !== 429 && status !== 503) return undefined;
+  const millis = headers.get("retry-after-ms")?.trim();
+  const seconds = headers.get("retry-after")?.trim();
+  const asked = millis && /^\d+(?:\.\d+)?$/.test(millis) ? Number(millis)
+    : seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1_000
+      : seconds && /^[A-Za-z]/.test(seconds) ? Date.parse(seconds) - now : NaN;
+  return Number.isFinite(asked) && asked >= 0 ? Math.min(Math.ceil(asked), RETRY_AFTER_MAX_MS) : undefined;
 }
 
 /** An interrupt during the wait resolves "cancelled" at once, so no relaunch outlives the user's stop. */

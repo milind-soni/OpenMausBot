@@ -47,12 +47,12 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   wherever a server names itself. Owners and Admins get everything an admin session can do (Super admin and Admin in the
   app); a Member (User) uses each bot as far as it is shared with them (below, "Who can use a bot"), uses rooms and
   makes routines, bots and group chats of their own (below, "A User's own bot"), connects apps for themselves only, and
-  makes no webhook. Owners and Admins also get **Invite people**: in the list's ＋ menu and on the Team page, or, with
-  the team layout off, under People in the sidebar, in its ＋ menu, under the team's name at the top of the account menu,
-  and in Settings → People while nobody but admins is on the team. Each opens the team's People page on the Cloud in
-  their browser, where they sign in if that browser hasn't yet. With Azure OpenAI chosen for Live calls, only an Owner
-  or Admin can start one: a Member is told so in plain words and never gets a call through another provider
-  (`docs/verification/live-calls.md`).
+  gets a webhook by asking for one in chat, from a bot they can edit. Owners and Admins also get **Invite people**: in
+  the list's ＋ menu and on the Team page, or, with the team layout off, under People in the sidebar, in its ＋ menu,
+  under the team's name at the top of the account menu, and in Settings → People while nobody but admins is on the team.
+  Each opens the team's People page on the Cloud in their browser, where they sign in if that browser hasn't yet. With
+  Azure OpenAI chosen for Live calls, only an Owner or Admin can start one: a Member is told so in plain words and never
+  gets a call through another provider (`docs/verification/live-calls.md`).
 - **Conversations.** A bot's main chat is the team's: everyone the bot is shared with reads it, people who can
   only view the bot included, and whoever can use the bot writes in it. Teammates are in the @ list too, and whatever is
   addressed to one of them reaches their inbox (below, "One inbox per person"). "New conversation" is yours alone: no
@@ -85,9 +85,13 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   bot of the department, one added later included, and the department's own group; a Lead can also edit those bots, and
   change the department's people and brief, and move bots they can edit into and out of it
   (`PUT /api/sidebar-sections/bots`), without being an Admin, and nothing wider. Unticking someone takes it away
-  at once. A person's own MausBot is never covered, a bot open to everyone stays as open as it was, and a bot's own
-  sharing still counts: a person gets the higher of the two. People are matched by address, as sharing is, and a saved
-  person who is not a member of the Organization gets nothing. Bots still reach each other only with the same audience,
+  at once. The dialog saves each change alone (`PATCH /api/sidebar-sections/members?section=<name>` with one of
+  `{ add }`, `{ change, role?, lead? }` and `{ remove }`), so two people changing the list at once both keep what they
+  did; `PUT` sets it whole, as older apps send it. After either, only the open apps of members it changes something for
+  load again. A person's own MausBot is never covered, a bot open to everyone stays
+  as open as it was, and a bot's own sharing still counts: a person gets the higher of the two. People are matched by
+  address, as sharing is, and a saved person who is not a member of the Organization gets nothing. Bots still reach each
+  other only with the same audience,
   and that audience counts the department's people, so nobody reads through a bot they see the words of one they cannot.
   Such a bot's copy says `departmentShared`, which lists it under *Team*. Its chat header names the department (*Shared · Sales and admins can see*). A department's Lead or an Admin can also set per-department new-bot defaults (`PUT /api/sidebar-sections/defaults`) that new bots in that department inherit automatically, and linked departments show connector lines on the Team map. In rooms and shared bot chats, `@person` mentions (without tagging a bot) and `@department` mentions notify teammates without waking bots, and room threads support an assigned thread owner (`PATCH /api/groups/:id/tasks/:threadId`). What is the team's (the people row, group
   chats, an empty department, a department's bots to manage) is listed under *Team* alone, and the Team map leaves out
@@ -538,16 +542,96 @@ profile. Nothing of it is handed to an admin. Each conversation keeps its starte
 record that still names it (a usage trace, an activity row) stays theirs and no admin reads it there. An export of their
 own chats before they go is not built.
 
+A conversation shared between them and one other person is handed to the other first, and the request can be sent again
+after any failure: a share ends only once its conversation is saved as the other person's. When
+`conversation-shares.json` can't be read, every such request answers 500 and deletes no conversation, bot or file of
+theirs. Their sessions and the Bot API keys they made have ended by then, the webhooks they made are off, they are off
+every bot's sharing and ownership, what they wrote for a shared place is handed over (below), and the routines in their
+private chats are paused. So are those in a chat they shared with one teammate, and they have to be turned on again
+afterwards. The file is kept, as `conversation-shares.json.unreadable` once something new is shared, and one that breaks
+after it as `conversation-shares.json.unreadable-<id>`. Stop the server, repair or restore each of these files under the
+name it then has, and start it again: what was shared since is kept, and the next request finishes once none is left. Do
+this before anyone goes back to an older version: up to 0.1.220 the kept copies are ignored, and a leave can delete a
+conversation that is still shared.
+
+When the disk can't be written either, three of these are not final until a further request saves them: a key and a
+webhook are refused at once but work again after a restart, and a routine stays on (the log names it). Once the disk can
+be written again, check that a request has answered `ok`: only then have the keys and the webhooks ended for good. While
+`webhooks.json` or `routines.json` can't be read, which webhooks or routines are theirs isn't known, so every request
+answers 500 until that file is repaired or restored and the server started again. A routine they wrote for a shared place,
+on a bot that was shared with them by name, is then off and has to be turned on again.
+
 What they did for the team stays, without them. A routine they wrote for a shared place (a bot, a group chat) keeps
 running as nobody's (`routinesHandedOver`): its asks go to the Admins, and it changes no bot's setup, until somebody who
 may edit it saves it as theirs. It never becomes another person's by itself, as its words would then run with what that
 person may do. One that reported into a chat of theirs gets a chat of its own. Each is one admin
-activity row, *Handed a routine over*, naming the routine. They come off every bot's sharing
+activity row, *Handed a routine over*, naming the routine. One they wrote in a conversation
+shared with one person is switched off before that conversation becomes the other's, and stays off until somebody who
+may change it turns it on. A webhook they made is nobody's too, but switched off, as they still know its address:
+whoever may edit it turns it on again. Each that was on is one row, *Changed a webhook*. They come off every bot's sharing
 (`access.people` and `visibility`, an `@domain` entry kept) and ownership: a bot they owned, by
 `reportsTo` or as its creator, is nobody's and falls to the Admins (`botsHandedBack`); a Chief that would then be its
 department's second gives up its crown. So joining again restores nothing: they start as a new member. One more row,
 *Left the team*, names who left and when, with `botsHandedBack` and `routinesHandedOver` and nothing of what was
 theirs alone.
+
+**When the record of who opened a conversation is lost.** `thread-starters.json` says who opened each conversation, and
+one without an entry is the team's. When the file cannot be read, holds the 50,000 entries at which an older version began
+to drop them, or is missing where members already had their own MausBots and somebody had opened a conversation, the next
+start decides each bot conversation without an entry (`server/host/conversation-owners.ts`)
+from what else is saved: its share, whose inbox or own MausBot it is, a webhook's or the Bot API's run, or the one person
+who began it and wrote every person's line in it. What nothing proves is closed: nobody reads it, Admins included, and
+it is not deleted. Routines living in a closed conversation are switched off; one that only reported into it gets a new
+results chat. Webhooks and app events stay on and get new chats for their results and posts. A run that would have gone on
+in a closed conversation (`sameConversation`) starts a new one. The file's first entry, `owners-complete`, says this was
+done.
+Admin activity counts it, never naming a conversation:
+
+- `owners.close` (some were closed) or `owners.recover` (none was): how many were closed, given to the team or to a
+  single person (`givenToOnePerson`: the others no longer see these, a bot's first conversation included when only one
+  person had written in it), and the routines paused or given a new results chat.
+- `owners.waiting`: a file this needs (`unreadable`) cannot be read. What has no entry is closed for now if the record was
+  lost, its routines start nothing but stay on, and a leave answers 500, since the person's own
+  conversations can't be told from others', until a start has decided. Their sessions and Bot API keys end at the
+  first request (a key that could not be ended then is tried again only once the leave succeeds), but their direct
+  messages and their place on the team list stay until that leave finishes.
+  Webhooks go on, in new chats as above.
+  The Admin server keeps sending that leave by itself. To end the wait, repair or restore the file the row names, under
+  its own name (`bots` is `bots.json`; for the shares, the `.unreadable` copy once there is one), and restart the server: that start decides, and the next leave request finishes.
+  Who opens a conversation during the wait, and which chats webhooks then got for the whole team, is kept in
+  `thread-starters.json.waiting`, readable by the server only. The start that decides takes it in and then removes it.
+  Leave it in place, whatever file you put back: without it the conversations people opened are open to the whole team.
+  If it can't be read, that start decides as if the record itself were lost.
+  Never put an older copy of `thread-starters.json` back under its own name: what was opened after the copy was made
+  would be open to the whole team. Put it beside the file as `thread-starters.restore.json` (below).
+- `owners.restore`: how many a restore gave back, and how many are still closed; `owners.restore-unreadable`: its file
+  could not be read.
+
+A file that can be read and holds fewer entries is taken as it is: a conversation can lack an entry because nobody opened
+it, like the fresh one a bot gets when its last is deleted, so none is closed on suspicion. Not noticed, therefore:
+
+- a file that was damaged and written over by an older version. Every version before the one that
+  added `owners.waiting` does that at a start without a word in the log.
+  So do not go back to an older version while `owners.waiting` stands: it writes over the file and opens what was closed.
+- a removed file, when no private conversation on the whole Cloud has an older conversation of the same bot beside it, for
+  example because the bot's first conversation was deleted, and none is shared. Nothing tells the server then that the
+  file is gone.
+
+What lost its entry that way is open to the whole team, private conversations included, and a restore file does not help:
+it changes closed conversations only. To make them private again, stop the server, add the entries of a
+`thread-starters.json` from an older copy of the disk to the current one, leaving every entry it has as it is, and start
+the server again.
+
+To give closed conversations back, put a `thread-starters.json` from an older copy of the disk beside the current one as
+`thread-starters.restore.json` and restart. It changes closed conversations only: an owner recorded since then stays, and
+one of someone who has left stays closed. A copy with `owners-complete` also gives the team back what was open to all when
+the copy was made: a conversation it doesn't list that is older than the newest one it lists (of those that still exist).
+A newer one it doesn't list stays closed, and so does, whatever its age, one restored from a backup or any of a bot that
+was moved in; those don't count as the newest one either. A copy without `owners-complete` gives back only what it
+lists. A used file is renamed
+(`thread-starters.restored-<time>.json`; `fileKept` in the activity says it could not be), and one that cannot be read
+changes nothing. A routine that was switched off has to be turned on again. When someone leaves, *Left the team*
+counts what is still closed (`closedConversations`), as some of it may be theirs.
 
 **A member's own code (their phone).** `POST /api/team/phone-pairing` (any team session, Member included) makes a pairing
 code carrying the caller's `member` claim (address, role, the role's scopes) and the time the Admin last vouched for
@@ -1019,18 +1103,19 @@ listed.
 The team layout's Share sheet calls Can chat *Can use*.
 
 Can edit never reaches what only an admin sets on any bot: what it may do on its computer (approval level, always
-allow, folders), where it runs, its department, whom it answers to or directs, connecting an app or making a webhook.
+allow, folders), where it runs, its department, whom it answers to or directs, connecting an app, or making a webhook on
+the Automations page (the bot makes one for them in chat).
 
 - **Sharing.** `bot.access` is `{ everyone: "none" | "view" | "chat" | "edit", people: { <address>: "view" | "chat" |
   "edit" } }` (`shared/bot-access.ts`); "none" for everyone is "Only people added". It is sent only on the copy of
-  someone who can edit the bot; everyone's copy carries `yourAccess`, their own level. `PUT /api/bots/<id>/access` with
-  the whole value sets it (Undo puts the previous one back); `PATCH` takes only what changed (`{ everyone?, people?: {
-  <address>: <level> | null } }`), which the app sends so that two people sharing at once both keep what they did.
-  Either is for someone who can edit it only, a new person must be a
-  current member of the team (an older list's address or `@domain` may stay), and the owner is never stored. The bot's
-  `visibility` follows in the same write (everyone when everyone may at least view it, else the owner and the people
-  added), so every rule of the audience rule above that reads who sees a bot holds unchanged. A member's own
-  MausBot stays theirs alone, as before.
+  someone who can edit the bot; everyone's copy carries `yourAccess`, their own level. `PATCH /api/bots/<id>/access`
+  takes only what changed (`{ everyone?, people?: { <address>: <level> | null } }`). Every screen of the app sends that,
+  a department's settings and Undo too, so that two people sharing at once both keep what they did; Undo leaves whoever
+  a teammate has changed again since. `PUT` with the whole value sets it whole, as phones, older apps, the command line
+  and the SDK send it. Either is for someone who can edit it only, a new person must be a current member of the team (an
+  older list's address or `@domain` may stay), and the owner is never stored. The bot's `visibility` follows in the same
+  write (everyone when everyone may at least view it, else the owner and the people added), so every rule of the audience
+  rule above that reads who sees a bot holds unchanged. A member's own MausBot stays theirs alone, as before.
 - **A new bot is its maker's until they share it** (`server/new-bot-sharing.ts`, the one place that decides, set on the
   store before anything is made). A bot made on a team starts as Only people added with nobody added: whoever looks
   after it and the admins reach it, and to every other member it does not exist. That holds for New bot, a preset, a
@@ -1059,7 +1144,7 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   or for any bot they do not look after, deleting stays with the admins, as it always was: the app shows Delete with
   the reason, *"Only an admin can delete a shared bot. Stop sharing it first."*, and the route answers 403 in the same
   words. Duplicate is offered for a bot they can edit and copies who it is and how it looks.
-- **Being told.** Sharing a bot with a person (`PUT /api/bots/<id>/access` newly naming a User who could not use it)
+- **Being told.** Sharing a bot with a person (`/api/bots/<id>/access` newly naming a User who could not use it)
   puts one line in that person's inbox, "Ada shared Quotes with you.", linked to the bot (`server/host/share-notice.ts`).
   Sharing with everyone tells nobody, and neither does adding an admin or someone who could already use it.
 - **A person's own MausBot exists for nobody else.** To every other member and every Admin, the Owner included, it is
@@ -1084,7 +1169,8 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   theirs to view; its instructions still need Can chat on every bot in it. A message another app relays for a person
   (the guarded route's `onBehalfOf`) needs that person to be able to chat; one that names nobody needs everyone to be
   able to. The live stream sends each person their own `yourAccess` with every bot frame, withdraws a bot that stops
-  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole.
+  being shown (`bot.deleted`, and their stream ends to start fresh) and sends one that becomes shown whole. The streams
+  of members a sharing change alters nothing for stay open.
 - **Asking a bot changes no more than doing it yourself** (`server/profile-edit-right.ts`). A bot's own tools that
   change a bot's setup (instructions, model, skills, webhooks and app events, its main thread, folders, a Chief's team
   setup and rooms, taking a page down) need the same level of everyone whose words the turn works on
@@ -1092,6 +1178,13 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
 - **Access taken away stops what they automated** (`server/routine-barred.ts`). A routine whose writer can no longer
   chat with a bot it runs is switched off, never deleted, as the sharing changes and before every run; someone who can
   edit the bot may take it over by saving its instructions. A follow-up waiting in that person's private chat goes too.
+  A webhook follows the same rule for whoever made it (`maker` in `webhooks.json`, sent to nobody): its address answers
+  as a paused one's, the runs it has end, and it stays off when the access returns. Whoever may edit it turns it on
+  again, nobody's from then on, or takes it over by writing its instructions. A save that moves it to a bot its maker
+  can't use and does one of the two counts the same, and one that was on stays on. Its address stays as it was: whoever
+  made it can still call it, which starts work confined as any outside event's and shows them nothing of the bot.
+  *Replace address*, under *Show secret / settings* of the automation, ends that. One nobody is recorded for keeps
+  running.
 - **The app.** In the team layout, *Share* beside the bot's name opens the Share sheet ([The team
   layout](#the-team-layout)), with *Can use* and *Can edit* for each person. The header and dialog described next, and
   Bot access below, are what Advanced mode and a team with the layout off show. The bot's Share button (the top right
@@ -1387,8 +1480,8 @@ chat) for at least 5 minutes; work they asked for in a shared chat or group chat
 finished or failed. The first thing opens a 10-minute window and everything in it goes in one email; finished work is
 left out when a question or mention from the same conversation is in it, and is told once per conversation per stretch
 away. At least 30 minutes between two emails, at most 6 a day, and never the same thing twice. Coming back before it
-goes, answering, or opening the line drops it. `server/host/team-away.ts` decides; `team-away-events.ts` says what is
-worth one; "away" is one function (`here`) so presence can replace it.
+goes, answering, opening the line, or reading the conversation the work finished in drops it. `server/host/team-away.ts`
+decides; `team-away-events.ts` says what is worth one; "away" is one function (`here`) so presence can replace it.
 
 What leaves the machine is `POST /api/cloud/machines/team-away`, signed with the bootstrap secret (`omb-team-away-v1`):
 `{ v: 1, notices: [{ id, to, language?, items: [{ kind: "mention" | "waiting" | "finished" | "failed", key, who?, place?,

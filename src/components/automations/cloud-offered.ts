@@ -17,7 +17,7 @@ function useOrganization(): boolean | null {
     let active = true;
     const read = (next: { status: string; organization?: unknown }) => { if (active) setOrganization(next.status !== "signed-out" && Boolean(next.organization)); };
     const unsubscribe = bridge.onState(read);
-    void bridge.state().then(read, () => { if (active) setOrganization(false); });
+    void bridge.state().then(read, () => { if (active) setOrganization(null); });
     return () => { active = false; unsubscribe(); };
   }, [bridge]);
   return organization;

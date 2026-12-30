@@ -1,0 +1,116 @@
+// The Git project a bot works in, when its person says yes on the card in the chat: it goes along only as the card said,
+// also when the app is killed while the bot still answers; promised and no longer able to, nothing moves and the card says
+// why. This computer, My Cloud, a server of the person's own and a computer at home, each a server with main's own wiring
+// (scripts/testing/cloud-send-fixture.ts), and real repositories. Disposable homes; no network.
+import { randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { shownFolder } from "../electron/move-lending.mjs";
+import { ownPlaceKey } from "../electron/own-places.mjs";
+import { launchCloudSendFixture, type AddedServer, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import type { MoveAskCard } from "../shared/move-ask.ts";
+import { digest, PLAIN_GIT, put, repository, run, state } from "./move-code/testing.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+
+type Side = CloudSendFixture["local"];
+type Bot = { id: string; threadId: string; name: string; cwd?: string; hidden?: boolean; busy?: boolean; activity?: string; movedTo?: { state: string } };
+type Row = { role: string; kind?: string; text?: string; card?: { requestId?: string; options: string[]; subtitle?: string; moveAsk?: MoveAskCard } };
+type Code = { goes: boolean; lines: string[] } | null;
+
+const ON = "Carrying on over here.";
+let fx: CloudSendFixture, server: AddedServer, home: AddedServer, serverKey = "", homeKey = "", release = "";
+const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Bot[]).find((bot) => bot.id === id);
+const live = (bot: Bot | undefined) => Boolean(bot && !bot.movedTo && !bot.hidden);
+const rows = async (side: Side, bot: Bot) => ((await side("GET", `/api/threads/${bot.threadId}/messages?limit=500`)).body?.messages ?? []) as Row[];
+const card = async (side: Side, bot: Bot) => (await rows(side, bot)).findLast((row) => row.card?.moveAsk)?.card;
+const wentOn = async (side: Side, bot: Bot) => (await rows(side, bot)).filter((row) => row.role === "bot" && row.kind === "text" && row.text?.includes(ON)).length;
+const named = (folder: string) => shownFolder(folder, homedir());
+/** A bot of this computer with a project that has uncommitted edits, asked in chat to move while it still works. */
+async function asked(name: string) {
+  const src = repository(join(fx.root, "projects", name.toLowerCase()));
+  put(src, "a.txt", "edited\n"); put(src, "new.txt", "new\n");
+  const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { cwd: src })).status).toBe(200);
+  rmSync(release, { force: true });
+  expect((await fx.local("POST", `/api/bots/${bot.id}/messages`, { text: "SLOWLY: carry on over there.", threadId: bot.threadId, sendId: randomUUID() })).status).toBe(202);
+  await expect.poll(async () => (await card(fx.local, bot))?.moveAsk?.state, { timeout: 60_000, interval: 50 }).toBe("asking");
+  return { bot, src };
+}
+/** What the card shows of the project, read the way its page reads it. */
+const shown = async (bot: Bot, key: string): Promise<Code> => {
+  if (key !== "cloud") return (await fx.call<{ code: Code }>("place-move:facts", "local", bot.id, key)).code;
+  const { goes, lines } = await fx.call<{ goes: number; lines: string[] }>("cloud-send:move-code", "local", [bot.id]);
+  return { goes: goes > 0, lines };
+};
+const yes = async (bot: Bot, key: string, code: boolean) => fx.call("place-move:ask", "local", { id: (await card(fx.local, bot))!.requestId!, botId: bot.id, bot: bot.name, code }, key);
+const goes = (folder: string) => `The code in ${named(folder)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`;
+
+beforeAll(async () => {
+  release = join(process.env.TMPDIR ?? "/tmp", `omb-ask-code-${process.pid}`);
+  writeFileSync(`${release}-calls.json`, JSON.stringify({ "you now run on": [], "SLOWLY": [{ name: "ask_to_move", server: "agents", input: { note: "Finish chapter four." } }, { name: "Bash", input: { command: "sleep" }, hold: true, release }] }));
+  writeFileSync(`${release}-replies.json`, JSON.stringify({ "you now run on": ON }));
+  const engine = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = ${JSON.stringify(`${release}-calls.json`)}; process.env.FAKE_CLAUDE_MARKER_REPLIES = ${JSON.stringify(`${release}-replies.json`)}; process.env.FAKE_CLAUDE_MARKERS_LATEST = "1";`;
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-ask-code-${Date.now()}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "Work laptop" }, desktopEngine: engine, cloudEngine: engine, ownPlaces: true });
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  await fx.call("one-home:keep-set", "local", true);
+  server = await fx.addServer("Studio server", { engine });
+  home = await fx.addServer("Mac mini", { computer: true, engine });
+  const keyOf = async (base: string) => ownPlaceKey(((await (await fetch(`${base}/.well-known/openmausbot/environment`)).json()) as { environmentId: string }).environmentId);
+  [serverKey, homeKey] = [await keyOf(server.base), await keyOf(home.base)];
+  await fx.placesKnown();
+}, hostTimeout(240_000));
+afterEach((context) => { writeFileSync(release, ""); if (context.task.result?.state === "fail") console.log(fx.logs().slice(-6000)); });
+afterAll(async () => { await fx?.close(); for (const end of ["", "-calls.json", "-replies.json"]) rmSync(`${release}${end}`, { force: true }); });
+
+it("said yes to, the project goes to a server and to My Cloud, though the app is killed while the bot still answers", async () => {
+  for (const [name, key, side] of [["Ada", serverKey, server.as], ["Bo", "cloud", fx.onCloud]] as const) {
+    const { bot, src } = await asked(name), was = state(src), before = digest(src);
+    expect(await shown(bot, key), name).toEqual({ goes: true, lines: [goes(src)] });
+    expect(await yes(bot, key, true)).toEqual({ accepted: true });
+    expect((await card(fx.local, bot))!.moveAsk!.state).toBe("waiting");
+    // Killed: the reply under way ends with the server, and what the page last showed is only in the journal now.
+    await fx.relaunch({ kill: true });
+    writeFileSync(release, "");
+    await fx.oneHome.kick();
+    await expect.poll(async () => (await card(fx.local, bot))?.moveAsk?.state, { timeout: 180_000, interval: 100 }).toBe("moved");
+    const there = (await botOn(side, bot.id))!;
+    expect(live(there), name).toBe(true);
+    expect(there.cwd, name).toMatch(new RegExp(`${bot.id}[\\\\/]moved-projects[\\\\/]${name.toLowerCase()}$`, "u"));
+    expect(state(there.cwd!), name).toEqual(was);
+    expect(digest(src), "the folder here is as it was, to the byte").toBe(before);
+    await expect.poll(() => wentOn(side, bot), { timeout: 60_000, interval: 100 }).toBe(1);
+    await fx.placesKnown();
+  }
+}, hostTimeout(600_000));
+
+it("promised, and unable to go by the time the bot is done: nothing moves, and the card says why; asked again, it goes without", async () => {
+  for (const [name, key, side] of [["Cy", serverKey, server.as], ["Di", "cloud", fx.onCloud]] as const) {
+    const { bot, src } = await asked(name), stays = `${named(src)} stays where it is: a merge or rebase in it isn't finished.`;
+    expect((await shown(bot, key))!.goes).toBe(true);
+    await yes(bot, key, true);
+    writeFileSync(join(src, ".git", "MERGE_HEAD"), `${run(src, "rev-parse", "HEAD").trim()}\n`);
+    writeFileSync(release, "");
+    await expect.poll(async () => (await card(fx.local, bot))?.moveAsk?.error, { timeout: 120_000, interval: 100 })
+      .toBe(`${name} didn't move, because its code can't go along any more. ${stays} To move ${name} without it, start the move again.`);
+    expect([(await card(fx.local, bot))!.moveAsk!.state, live(await botOn(fx.local, bot.id)), await botOn(side, bot.id)]).toEqual(["asking", true, undefined]);
+    expect(await shown(bot, key)).toEqual({ goes: false, lines: [stays] });
+    await yes(bot, key, false);
+    await expect.poll(async () => (await card(fx.local, bot))?.moveAsk?.state, { timeout: 180_000, interval: 100 }).toBe("moved");
+    expect((await botOn(side, bot.id))?.cwd ?? "").not.toMatch(/moved-projects/u);
+  }
+}, hostTimeout(600_000));
+
+it("to a computer at home no code goes, for the reason there is, and the phone's words say what the card says", async () => {
+  const { bot, src } = await asked("Eve");
+  // The app reads the project before a phone may agree; the best place for no named one is My Cloud.
+  await expect.poll(async () => (await card(fx.local, bot))?.options, { timeout: 60_000, interval: 100 }).toEqual(["Move", "Cancel"]);
+  expect((await card(fx.local, bot))!.subtitle).toBe(`${goes(src)} It starts once Eve is done answering. Keep your computer awake until the move is done.`);
+  expect(await shown(bot, homeKey)).toEqual({ goes: false, lines: [`${named(src)} stays where it is: code doesn't go along to or from another computer of yours.`] });
+  await yes(bot, homeKey, false);
+  writeFileSync(release, "");
+  await expect.poll(async () => (await card(fx.local, bot))?.moveAsk?.state, { timeout: 180_000, interval: 100 }).toBe("moved");
+  expect(live(await botOn(home.own!, bot.id))).toBe(true);
+  expect((await botOn(home.own!, bot.id))?.cwd ?? "").not.toMatch(/moved-projects/u);
+}, hostTimeout(300_000));

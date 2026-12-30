@@ -30,7 +30,8 @@ export function createAutomationFolders(deps: Dependencies) {
   function person(auth: RequestAuth) {
     const own = deps.ownServer();
     const owner = () => own?.admin ? personKey({ id: "", email: own.admin }) : "local-owner";
-    if (auth.kind === "loopback") return auth.desktopViewer && !auth.trust && own ? owner() : null;
+    // The desktop's own window, or the owner's phone paired to it (the companion marks what it forwards): the owner's folders.
+    if (auth.kind === "loopback") return (auth.desktopViewer || auth.companionDevice !== undefined) && !auth.trust && own ? owner() : null;
     if (!deps.isLive(auth.session.id) || auth.session.token || auth.via === "ticket") return null;
     if (own && auth.scopes.includes("admin") && !auth.session.email && !auth.session.teamRole && !auth.session.owner) return owner();
     return deps.actorKey(auth);

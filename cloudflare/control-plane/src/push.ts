@@ -17,8 +17,9 @@ import {
 } from "./push-fcm";
 
 export type PushPlatform = "apns" | "fcm";
-/** What an APNs token is for: alerts, one Live Activity's updates, or starting a Live Activity (push-to-start). */
-export type PushPurpose = "alert" | "activity" | "activity-start";
+/** What an APNs token is for: alerts, one Live Activity's updates, starting a Live Activity (push-to-start), or a ring
+ * (a PushKit VoIP token, push-ring.ts). */
+export type PushPurpose = "alert" | "activity" | "activity-start" | "call";
 
 export type ApnsEnvironment = "production" | "sandbox";
 
@@ -82,7 +83,7 @@ export const registerSchema = z.union([
   z.strictObject({
     v: z.literal(1),
     platform: z.literal("apns").optional(),
-    purpose: z.enum(["alert", "activity", "activity-start"]).optional(),
+    purpose: z.enum(["alert", "activity", "activity-start", "call"]).optional(),
     token: z.string().regex(TOKEN),
     environment: z.enum(["production", "sandbox"]),
   }),
@@ -259,9 +260,12 @@ export function pushChannel(kind: string, botId?: string): string {
 }
 
 /** `body` repeats `omb` because expo-notifications (SDK 58) hands an app only a remote notification's `body` as its data. */
-export function apnsPayload(request: PushSendRequest) {
+export function apnsPayload(request: PushSendRequest, replyId?: string, directReply = false) {
   const notification = request.notification;
   const omb = ombPayload(request);
+  const preview = notification.kind === "done" && request.pairing
+    ? z.uuidv4().safeParse(replyId).data
+    : undefined;
   return {
     aps: {
       alert: { title: notification.title },
@@ -269,7 +273,11 @@ export function apnsPayload(request: PushSendRequest) {
       "thread-id": notification.threadId,
       category: pushCategory(notification.kind),
       "interruption-level": NEEDS_YOU.has(notification.kind) ? "time-sensitive" : "active",
+      // The phone's notification service extension draws the sending bot's picture; iOS runs it only with this set.
+      "mutable-content": 1,
     },
+    ...(preview ? { preview } : {}),
+    ...(preview && directReply && !notification.roomId && !notification.roomName ? { directReply: true } : {}),
     omb,
     body: omb,
   };
@@ -453,22 +461,24 @@ export interface DeviceRow {
 
 /** What one provider request is: APNs headers and body for a token, or an FCM message. */
 export type PlannedDelivery =
-  | { kind: "apns"; config: ApnsConfig; pushType: "alert" | "liveactivity"; priority: 5 | 10; expiresInSeconds: number; collapseId?: string; payload: unknown }
+  | { kind: "apns"; config: ApnsConfig; pushType: "alert" | "liveactivity" | "voip"; priority: 5 | 10; expiresInSeconds: number; collapseId?: string; payload: unknown }
   | { kind: "fcm"; config: FcmConfig; payload: unknown };
 
 /** An alert to an `alert` token: APNs `alert` or an FCM data message. */
-export async function planAlert(body: PushSendRequest, row: DeviceRow, config: PushConfig): Promise<PlannedDelivery | Response> {
+export async function planAlert(body: PushSendRequest, row: DeviceRow, config: PushConfig, _now: number, replyId?: string, directReply = false): Promise<PlannedDelivery | Response> {
   if (row.purpose !== "alert") return errorResponse(404, "push_device_unknown");
   const collapseId = await pushCollapseId(body);
   if (row.platform === "apns" && config.apns) {
-    return { kind: "apns", config: config.apns, pushType: "alert", priority: 10, expiresInSeconds: APNS_EXPIRATION_SECONDS, collapseId, payload: apnsPayload(body) };
+    return { kind: "apns", config: config.apns, pushType: "alert", priority: 10, expiresInSeconds: APNS_EXPIRATION_SECONDS, collapseId, payload: apnsPayload(body, replyId, directReply) };
   }
   if (row.platform === "fcm" && config.fcm) return { kind: "fcm", config: config.fcm, payload: fcmPayload(body, body.token, collapseId) };
   return errorResponse(503, "push_unavailable");
 }
 
 export async function sendPush(request: Request, env: Env, pushFetch: typeof fetch, requestId: string): Promise<Response> {
-  return sendToRegistered(request, env, pushFetch, requestId, sendSchema, planAlert);
+  const replyId = request.headers.get("x-omb-reply-preview") ?? undefined;
+  return sendToRegistered(request, env, pushFetch, requestId, sendSchema,
+    (body, row, config, now) => planAlert(body, row, config, now, replyId, request.headers.get("x-omb-direct-reply") === "1"));
 }
 
 type Plan<T> = (body: T, row: DeviceRow, config: PushConfig, now: number) => Promise<PlannedDelivery | Response>;
@@ -603,8 +613,8 @@ async function deliverApns(
         method: "POST",
         headers: {
           authorization: `bearer ${providerToken}`,
-          // A Live Activity push goes to the app's topic with Apple's fixed suffix.
-          "apns-topic": planned.pushType === "liveactivity" ? `${config.bundleId}.push-type.liveactivity` : config.bundleId,
+          // A Live Activity or a VoIP push goes to the app's topic with Apple's fixed suffix.
+          "apns-topic": planned.pushType === "liveactivity" ? `${config.bundleId}.push-type.liveactivity` : planned.pushType === "voip" ? `${config.bundleId}.voip` : config.bundleId,
           "apns-push-type": planned.pushType,
           "apns-priority": String(planned.priority),
           "apns-expiration": String(Math.floor(now / 1_000) + planned.expiresInSeconds),

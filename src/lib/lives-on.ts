@@ -5,7 +5,7 @@
 import type { PlacesTogetherState } from "./places-together";
 import { byHand, type SavedServer, type SavedServerStatus as ServerStatus } from "./saved-servers";
 
-export type LivingPlaceKind = "this-computer" | "my-cloud" | "own-server";
+export type LivingPlaceKind = "this-computer" | "my-cloud" | "own-server" | "home-computer";
 
 /** Why a place can't take a new bot from here right now: a server's state as main checks it, one on a release from before
  * a page could be asked to make a bot (`old`), or the other of the two places together out of reach or asking for its

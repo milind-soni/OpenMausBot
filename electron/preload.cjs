@@ -88,29 +88,36 @@ const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(roo
 let railTabs = null;
 if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
-// The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
-// beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
-// page reads how far in `--rail-beside`, which changes with the move itself. The room it leaves shows the page's own
-// frame colour (its sidebar's while it draws no frame), so the rail, which paints nothing of its own, is one surface
-// with that page: an inset shadow, which leaves the page's own background as it was.
-let railBeside = 0, railFramed = true, railRoom = null;
-function leaveRailRoom() {
-  if (typeof document === "undefined" || !document.documentElement) return;
-  const zoom = Number(webFrame?.getZoomFactor?.()) || 1;
-  if (!railBeside) { railRoom?.remove(); railRoom = null; return; }
-  railRoom ??= document.createElement("style");
-  const room = `${Math.round((railBeside / zoom) * 100) / 100}px`;
-  const ground = railFramed ? "var(--color-frame, var(--color-panel))" : "var(--color-panel)";
-  railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; box-shadow: inset ${room} 0 0 0 ${ground} !important; }`;
-  if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
-}
-const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
-const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
-ipcRenderer.on("rail:beside", (_event, width, framed) => {
-  railBeside = Math.max(0, Math.min(200, Number(width) || 0));
-  railFramed = framed !== false;
-  leaveRailRoom();
+// Electron's did-stop-loading can precede the first React commit while the new place reads its session.
+let cancelPaint;
+ipcRenderer.on("rail:check-paint", (_event, ticket) => {
+  cancelPaint?.();
+  const root = document.getElementById("root");
+  let observer, frame;
+  const stop = () => {
+    observer?.disconnect();
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    cancelPaint = undefined;
+  };
+  const timer = setTimeout(stop, 30_000);
+  cancelPaint = stop;
+  const ready = () => {
+    if (root && !root.firstElementChild) return;
+    observer?.disconnect();
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        stop();
+        ipcRenderer.send("rail:painted", ticket);
+      });
+    });
+  };
+  if (root && !root.firstElementChild) {
+    observer = new MutationObserver(ready);
+    observer.observe(root, { childList: true });
+  } else ready();
 });
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about", "usage"]);
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
 // zoom, the rail's included, so the rail takes it back out and stays as wide as its strip.
 function railKeepsItsSize() {
@@ -119,7 +126,7 @@ function railKeepsItsSize() {
   document.documentElement.style.zoom = zoom === 1 ? "" : String(Math.round((1 / zoom) * 10000) / 10000);
 }
 if (typeof window !== "undefined") {
-  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, () => { leaveRailRoom(); railKeepsItsSize(); });
+  for (const type of ["resize", "DOMContentLoaded"]) window.addEventListener(type, railKeepsItsSize);
 }
 /** A page's typed array can arrive from another realm, where `instanceof Uint8Array` is false. */
 const iconBytes = (value) => (ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined);
@@ -219,6 +226,11 @@ const bridge = {
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
+    warm: (action, key, value) => {
+      if (typeof action !== "string" || action.length > 16 || (key != null && (typeof key !== "string" || key.length > 64)) ||
+          (value != null && (typeof value !== "string" || value.length > 1048576))) return Promise.resolve(null);
+      return ipcRenderer.invoke("workspaces:warm", action, key, value);
+    },
     state: () => ipcRenderer.invoke("workspaces:state"),
     menu: (options) => ipcRenderer.invoke("workspaces:menu", ...(options?.from === "howto" ? ["howto"] : [])),
     line: () => ipcRenderer.invoke("workspaces:line"),
@@ -274,15 +286,13 @@ const bridge = {
   },
   // The window's own rail (this app's page at /rail, beside every place's page): while a sheet of its own is open it
   // covers the window; the look of the page beside it comes from main, and whether that page draws the window's frame.
-  // The page beside it, from whichever server, offers the button that hides and shows it, and learns only whether there
-  // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
-    state: () => ipcRenderer.invoke("rail:offer").then(railState),
+    // Older Cloud pages still query the desktop for the visibility control.
+    state: async () => ({ available: false, hidden: false }),
+    setHidden: async () => ({ available: false, hidden: false }),
+    onState: () => () => {},
     drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
     tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
-    setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
-    onState: hear("rail:state", railState),
     // "Switch to This computer" on a Cloud's settings: only from the person's click, and only a settings page's name.
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
@@ -708,12 +718,13 @@ const bridge = {
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),
     // `options`: what the move step chose to lend (main asks its own dialog before commands are lent).
     moveBots: (ids, options) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true })
+      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true, code: options?.code === true })
       : Promise.reject(new Error("Choose which bots move.")),
     moveChanges: ids => ipcRenderer.invoke("cloud-send:move-changes", Array.isArray(ids) ? ids.map(String) : []),
+    moveCode: ids => ipcRenderer.invoke("cloud-send:move-code", Array.isArray(ids) ? ids.map(String) : []),
     moveEverything: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
-    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    botMoveRetry: botId => ipcRenderer.invoke("cloud-send:bot-move-retry", ...(typeof botId === "string" ? [botId] : [])), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
     // This computer's page only (main refuses any other): Copy my bots to My Cloud, its offer and its outcome.
     ...Object.fromEntries(["state", "start", "preview", "decline", "seen"].map(name => [`copy${name[0].toUpperCase()}${name.slice(1)}`, () => ipcRenderer.invoke(`cloud-copy:${name}`)])),
     // Settings → MausBot Cloud, Advanced: "Keep this computer's bots on this computer".
@@ -728,9 +739,10 @@ const bridge = {
     facts: (botId, key) => ipcRenderer.invoke("place-move:facts", String(botId), String(key)),
     start: (botId, key) => ipcRenderer.invoke("place-move:start", String(botId), String(key)),
     cancel: botId => ipcRenderer.invoke("place-move:cancel", String(botId)),
-    retry: () => ipcRenderer.invoke("place-move:retry"),
+    retry: botId => ipcRenderer.invoke("place-move:retry", ...(typeof botId === "string" ? [botId] : [])),
     seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
     open: key => ipcRenderer.invoke("place-move:open", String(key)),
+    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: card?.code === true }, String(key)),
     onChanged: hear("place-move:changed", null),
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.

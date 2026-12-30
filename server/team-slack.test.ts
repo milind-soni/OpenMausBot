@@ -190,7 +190,10 @@ describe("createTeamSlackReporter", () => {
     expect(await reporter(() => json(200, { ok: true, stop: true }))(report)).toBe("told");
     expect(await reporter(() => json(404, { code: "unknown_message" }))(report)).toBe("over");
     for (const status of [429, 500, 503]) expect(await reporter(() => json(status, {}))(report)).toBe("later");
-    expect(await reporter(() => { throw new TypeError("fetch failed"); })(report)).toBe("later");
+    expect(await reporter(() => { throw new TypeError("fetch failed"); })(report)).toBe("unreached");
+    expect(await reporter(() => { throw new DOMException("too slow", "TimeoutError"); })(report)).toBe("later");
+    const asked = (wait: string) => reporter(() => new Response("{}", { status: 429, headers: { "retry-after": wait } }))(report);
+    expect([await asked("90"), await asked("99999999"), await asked("soon")]).toEqual([{ retryAfterMs: 90_000 }, { retryAfterMs: 3_600_000 }, "later"]);
     expect(await reporter(() => new Response("<html>", { status: 200 }))(report)).toBe("later");
     for (const status of [400, 401, 409]) expect(await reporter(() => json(status, {}))(report)).toBe("refused");
   });
