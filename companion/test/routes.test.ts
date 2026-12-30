@@ -56,6 +56,7 @@ describe("what the app may do", () => {
     ["POST", "/api/instances/antigravity/install"],
     ["POST", "/api/instances/claude.work/install"],
     ["GET", "/api/team-map"],
+    ["GET", "/api/sidebar-links"],
     ["GET", "/api/companion/endpoints"],
     ["GET", "/api/bots"],
     ["POST", "/api/bots"],

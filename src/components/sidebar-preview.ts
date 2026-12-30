@@ -33,6 +33,14 @@ export function botPreview(bot: Bot, visible: Message[], instances: InstanceInfo
   return lastLine(bot, visible, instances, advanced);
 }
 
+/** A few words of a line, for the one-line summary under a Simple-row bot. */
+export function shortPreview(text: string, maxWords = 10): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  const words = clean.split(" ");
+  return words.length <= maxWords ? clean : `${words.slice(0, maxWords).join(" ")}…`;
+}
+
 /** "Waiting for you: Sign in to GitHub on the open page", while a step the bot handed over waits. */
 export function waitingHandoffPreview(visible: readonly Message[]): string | null {
   const id = newestWaitingHandoff(visible);

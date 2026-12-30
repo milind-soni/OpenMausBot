@@ -7,10 +7,8 @@ import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from 
 import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-import { SidebarWorkingStep, workingThreadId } from "./SidebarWorkingStep";
-import { openBotRow, openTaskRow } from "@/state/thread-navigation";
+import { SidebarWorkingStep, workingThreadId } from "./SidebarWorkingStep"; import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { openRoomRow } from "@/lib/last-room-thread";
-
 import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
 import { BotEngineMark, BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
 import { stateForBot } from "@/lib/mascot";
@@ -18,7 +16,7 @@ import { cn } from "@/lib/cn";
 import { searchMatchesThreads, useSearchDisclosure } from "@/lib/search-disclosure";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
 import { lastNonReceipt } from "@/lib/receipts";
-import { botPreview, groupPreview, lastLine, waitingPreview } from "./sidebar-preview";
+import { botPreview, groupPreview, lastLine, shortPreview, waitingPreview } from "./sidebar-preview";
 import { activeLocale, t } from "@/lib/i18n"; import { isBotHeld } from "@/lib/bot-pause";
 import { copyText } from "@/lib/copy-text";
 import type { LocaleKey } from "@/locales";
@@ -95,7 +93,7 @@ import { attentionHasRunningWork, attentionJump, crossBotAttentionThreads, hasCr
 import { DROP_ZONE, SidebarTileGrid, useTileUnpinDrop } from "./SidebarTiles"; import { TeamMenuActions } from "./InvitePeople";
 import { BotContextMenu } from "./SidebarBotMenu";
 export { BotContextMenu };
-import { AvatarActivityDot, AvatarCornerDot, AvatarWorkingDot, IconsUnreadDot, RowDot, RowRole, RowStatusText, rowSecondLine, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
+import { AvatarActivityDot, AvatarCornerDot, AvatarWorkingDot, IconsUnreadDot, RowDot, RowInlineRole, RowStatusText, rowSelectedSurface, rowSurface } from "./SidebarRowMarkers";
 import { SidebarRecentConversations } from "./SidebarRecentConversations";
 import { SidebarAttentionPanel } from "./SidebarAttentionPanel";
 import { useLiveMedia } from "@/lib/live-call-media";
@@ -184,7 +182,7 @@ export const GroupListItem = memo(function GroupListItem({ group, viewerEmail, d
       className={cn(
         "relative flex w-full items-center rounded-md text-start", SIMPLE_ROW_FOCUS,
         density === "icons" ? (railTile ? "h-[54px] justify-center" : "justify-center px-1 py-1.5") : simpleRow
-          ? cn("gap-2.5 rounded-xl py-2 pr-2 group-hover:pr-9 group-focus-within:pr-9 max-md:pr-9 touch:pr-9 md:h-[54px] md:py-0", !group.dm && hasThreadList ? "pl-6" : "pl-2") : "gap-2 rounded-xl py-1.5 ps-6 pe-9 touch:pe-11",
+          ? cn("ms-3 w-[calc(100%-0.75rem)] gap-2.5 rounded-xl py-2 pr-2 group-hover:pr-9 group-focus-within:pr-9 max-md:pr-9 touch:pr-9 md:h-[54px] md:py-0", !group.dm && hasThreadList ? "pl-6" : "pl-2") : "ms-3 w-[calc(100%-0.75rem)] gap-2 rounded-xl py-1.5 ps-6 pe-9 touch:pe-11",
         selected && !expanded ? rowSelectedSurface : "hover:bg-ink/[0.06]", compact && "gap-2 rounded-lg py-1 md:h-[34px] max-md:py-1.5",
       )}
       title={railName ?? (advanced ? groupDisplayName(group) : undefined)}
@@ -705,8 +703,8 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
     "flex w-full items-center rounded-xl text-start transition-colors duration-150", SIMPLE_ROW_FOCUS,
     iconOnly
       ? railTile ? "h-[54px] justify-center" : "justify-center px-1 py-1.5"
-      : simpleRow ? "gap-2.5 rounded-xl p-2 md:h-[54px] md:py-0"
-        : cn(showThreads ? "gap-2 py-2 ps-6 pe-9 md:min-h-[54px] md:group-hover:pe-[5.75rem] md:group-has-[:focus-visible]:pe-[5.75rem] md:touch:pe-[7.75rem] max-md:pe-11" : "gap-3 py-2 ps-2.5 pe-9"),
+      : simpleRow ? "ms-3 w-[calc(100%-0.75rem)] gap-2 rounded-xl p-2 md:h-[54px] md:py-0"
+        : cn("ms-3 w-[calc(100%-0.75rem)]", showThreads ? "gap-2 py-2 ps-6 pe-9 md:min-h-[54px] md:group-hover:pe-[5.75rem] md:group-has-[:focus-visible]:pe-[5.75rem] md:touch:pe-[7.75rem] max-md:pe-11" : "gap-3 py-2 ps-2.5 pe-9"),
     !iconOnly && "max-md:rounded-2xl max-md:py-2.5",
     rowSelected ? rowSelectedSurface : "hover:bg-ink/[0.06]",
     simpleRow && rowSurface(rowSelected), compact && "gap-2 rounded-lg py-1 md:h-[34px] md:min-h-0 max-md:py-1.5",
@@ -714,9 +712,9 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const { waiting, working, failed, teammateWait, queued } = sidebarBotStatus(bot, pendingQueued, visible);
   const { unread, noticing } = useBotUnread(bot); const beat = useMotionBeat(mascotMotion?.kind, mascotMotion?.nonce ?? 0);
   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall), placeMark = rowPlaceMark(bot, working, props.placeHere);
-  const doing = working || waiting || teammateWait || (queued && !failed), dot = waiting ? "waiting" : working ? "working" : failed ? "failed" : unread ? "unread" : null;
-  const said = [waiting ? waitingPreview(visible) : working ? t("chat.activity.working") : failed ? t("sidebar.preview.failed") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "", unread ? t("task.unread") : ""];
-  const showRole = simpleRow && !doing && !deleting && Boolean(title);
+  const dot = waiting ? "waiting" : failed ? "failed" : unread ? "unread" : null;
+  const said = [waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : failed ? t("sidebar.preview.failed") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "", unread ? t("task.unread") : ""];
+  const summary = placed ? placedLine(bot, advanced) : simpleRow ? shortPreview(lastLine(bot, visible, instances, advanced)) : lastLine(bot, visible, instances, advanced);
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} title={iconOnly || simpleList ? undefined : [bot.name, ...details].join(" · ")}>
@@ -733,7 +731,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
         {simpleRow && <AvatarActivityDot activity={working ? "working" : failed ? "failed" : teammateWait ? "teammate" : queued && !waiting ? "queued" : null} />}
         {!simpleRow && working && <AvatarWorkingDot large={iconOnly} />}
         {!simpleRow && waiting && <span data-testid="waiting-dot" role="status" aria-label={t("sidebar.preview.waiting")} title={t("sidebar.preview.waiting")}
-          className={cn("absolute -right-0.5 -bottom-0.5 flex items-center justify-center overflow-hidden rounded-full border-2 border-panel bg-warning font-black text-panel", iconOnly ? "size-5 text-[14px]" : "size-4 text-[12px]")}><span aria-hidden="true">!</span></span>}
+          className={cn("absolute -right-0.5 -bottom-0.5 flex origin-center items-center justify-center text-warning font-semibold leading-none animate-waiting-pulse motion-reduce:animate-none", iconOnly ? "size-5 text-[15px]" : "size-4 text-[13px]")}><span aria-hidden="true">!</span></span>}
         {!simpleRow && <AvatarCornerDot activity={failed ? "failed" : teammateWait ? "teammate" : queued && !waiting && !working ? "queued" : null} large={iconOnly} />}
         {bot.chiefOfStaff && (iconOnly || simpleRow) && (
           <span className="absolute -left-1 -top-1 flex rounded-full bg-raised p-[3px]">
@@ -783,7 +781,8 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
                 <title>{t("call.live.badge")}</title>
               </Phone>
             )}
-            {!renaming && <BotPlaceMark mark={placeMark} />}{!simpleList && title && !renaming && <SidebarBotRole role={title} />}
+            {simpleRow && working && !renaming && <Loader2 size={13} aria-hidden="true" data-sidebar-working-spinner className="shrink-0 animate-spin text-success motion-reduce:animate-none" />}
+            {!renaming && <BotPlaceMark mark={placeMark} />}{simpleRow && !renaming && title && <RowInlineRole role={title} />}{!simpleList && title && !renaming && <SidebarBotRole role={title} />}
           </span>
           {last && !renaming && !expanded && (
             <span className={cn(
@@ -797,14 +796,16 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           {(expanded || (compact && !simpleRow)) && unread && <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
           {simpleRow && dot && <RowDot state={dot} />}
         </div>
-        {((!expanded && !compact) || deleting) && <div className={cn("flex items-center justify-between gap-2", simpleList && !deleting && rowSecondLine(simpleRow))}>
+        {((!expanded && !compact) || deleting) && <div className={cn("flex items-center justify-between gap-2", simpleList && !deleting && "md:pe-7 md:group-hover:pe-[3.25rem] md:group-has-[:focus-visible]:pe-[3.25rem] md:touch:pe-[3.25rem]")}>
           {deleting ? (
             <span role="status" className="flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px] text-ink-secondary">
               <Loader2 size={12} className="shrink-0 animate-spin" />
               {t("sidebar.bot.deletingRow")}
             </span>
+          ) : simpleRow ? (
+            <RowMoveLine bot={bot}><span dir="auto" className="min-w-0 truncate text-[13px] leading-[18px] text-ink-secondary">{summary}</span></RowMoveLine>
           ) : (
-            <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", showRole && "md:sr-only", waiting ? simpleRow ? "text-ink-secondary max-md:text-warning" : "font-semibold text-warning" : "text-ink-secondary")}>
+            <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", waiting ? "font-semibold text-warning" : "text-ink-secondary")}>
               <RowMoveLine bot={bot}>{working ? (
                 <SidebarWorkingStep bot={bot} last={last} subagentMessages={workingThreadId(bot) === bot.threadId ? visible : []} />
               ) : (
@@ -812,11 +813,10 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
               )}</RowMoveLine>
             </span>
           )}
-          {showRole && <RowRole role={title} />}
           {simpleRow && <BotEngineMark bot={bot} instances={instances} className="ms-auto md:hidden md:group-hover:flex md:group-has-[:focus-visible]:flex md:touch:flex" />}
           {!simpleRow && unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
         </div>}
-        {simpleRow && <RowStatusText working={working} failed={failed} unread={unread} />}
+        {simpleRow && <RowStatusText waiting={waiting} working={working} failed={failed} unread={unread} />}
       </div>
     </>
   );

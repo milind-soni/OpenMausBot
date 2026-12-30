@@ -53,42 +53,42 @@ export type RowDotState = "waiting" | "working" | "failed" | "unread";
 
 /** `phone`: the states a phone's row says here too; it keeps working and failed on the avatar, and waiting amber. */
 const ROW_DOT = {
-  waiting: { tone: "bg-warning", label: () => t("sidebar.preview.waiting"), testId: "waiting-dot", phone: true },
+  waiting: { tone: "text-warning", label: () => t("sidebar.preview.waiting"), testId: "waiting-dot", phone: true },
   working: { tone: "bg-success", label: () => t("chat.activity.working"), testId: "row-working-dot", phone: false },
   failed: { tone: "bg-danger", label: () => t("sidebar.preview.failed"), testId: "row-failed-dot", phone: false },
   unread: { tone: "bg-accent", label: () => t("task.unread"), testId: "unread-dot", phone: true },
 } as const satisfies Record<RowDotState, { tone: string; label: () => string; testId: string; phone: boolean }>;
 
-/** The row's one state: one dot at its end, in the spot its ⋯ takes on hover or focus. A touch screen always shows the
- * ⋯, so there the dot sits just before it, at the end of the name line. */
+/** A waiting mark is the "!" itself, pulsing a touch so it reads at a glance; the rest are dots. */
+export function rowMarkClass(state: RowDotState): string {
+  return state === "waiting"
+    ? "inline-flex size-4 shrink-0 origin-center items-center justify-center text-[13px] font-semibold leading-none text-warning animate-waiting-pulse motion-reduce:animate-none"
+    : cn("size-2 shrink-0 rounded-full", ROW_DOT[state].tone);
+}
+
+/** The row's one state: one mark at its end, in the spot its ⋯ takes on hover or focus. A touch screen always shows the
+ * ⋯, so there the mark sits just before it, at the end of the name line. */
 export function RowDot({ state = "unread" }: { state?: RowDotState }) {
   const { label, testId, phone } = ROW_DOT[state];
-  const tone = cn("size-2 shrink-0 rounded-full", ROW_DOT[state].tone);
+  const mark = rowMarkClass(state);
   return (
     <>
       <span aria-hidden="true" data-row-dot="" className="pointer-events-none absolute right-[3px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center transition-opacity group-hover:opacity-0 group-has-[:focus-visible]:opacity-0 touch:opacity-0 max-md:hidden">
-        <span data-testid={testId} title={label()} className={tone} />
+        <span data-testid={testId} title={label()} className={mark}>{state === "waiting" ? "!" : null}</span>
       </span>
-      <span aria-hidden="true" title={label()} className={cn(tone, "hidden self-center", phone ? "max-md:block touch:block" : "md:touch:block")} />
+      <span aria-hidden="true" title={label()} className={cn(mark, "self-center", phone ? "max-md:flex touch:flex" : "md:touch:flex", "hidden")}>{state === "waiting" ? "!" : null}</span>
     </>
   );
 }
 
-/** Room at a Simple row's end on a computer for its dot, and for the actions that take its place on hover. */
-const ROW_END_ROOM = "md:pe-7 md:group-hover:pe-[3.25rem] md:group-has-[:focus-visible]:pe-[3.25rem] md:touch:pe-[3.25rem]";
-
-/** A Simple row shows its activity or message preview when the second line is free. */
-export function rowSecondLine(doing: boolean): string {
-  return doing ? ROW_END_ROOM : "md:sr-only";
+/** A Simple row's role, smaller and right after its name. */
+export function RowInlineRole({ role }: { role: string }) {
+  return <span data-bot-role="" title={role} className="min-w-0 truncate text-[12px] leading-4 text-ink-secondary">{role}</span>;
 }
 
-export function RowRole({ role }: { role: string }) {
-  return <div data-bot-role="" title={role} className="truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden">{role}</div>;
-}
-
-/** What the row's markers show, said once for a screen reader; a waiting row's preview already says it. */
-export function RowStatusText({ working = false, failed = false, unread }: { working?: boolean; failed?: boolean; unread: boolean }) {
-  const text = [working ? t("chat.activity.working") : "", failed ? t("sidebar.preview.failed") : "", unread ? t("task.unread") : ""].filter(Boolean).join(", ");
+/** What the row's markers show, said once for a screen reader. */
+export function RowStatusText({ waiting = false, working = false, failed = false, unread }: { waiting?: boolean; working?: boolean; failed?: boolean; unread: boolean }) {
+  const text = [waiting ? t("sidebar.preview.waiting") : "", working ? t("chat.activity.working") : "", failed ? t("sidebar.preview.failed") : "", unread ? t("task.unread") : ""].filter(Boolean).join(", ");
   return text ? <span className="sr-only">{text}</span> : null;
 }
 

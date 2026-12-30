@@ -168,6 +168,15 @@ export interface LiveHandoffEdge {
   groupId?: string;
 }
 
+/** One open hand-off as the sidebar lines read it: who asked whom, and the brief the sidebar turns into a masked summary. */
+export interface SidebarHandoffLink {
+  sourceBotId: string;
+  targetBotId: string;
+  threadId: string;
+  groupId?: string;
+  brief: string;
+}
+
 /** Every method may throw; the runtime logs a throw and reads it as "not now". */
 export interface CoordinatorHost {
   /** Recheck addresses and route permission immediately before every dispatch. */
@@ -286,6 +295,7 @@ export interface Coordinator {
   /** Direct conversations whose turn waits on teammates: an open handoff it made that owes a reply, or a root parked to resume with no question for the person. */
   awaitingTeammateThreads(): Set<string>;
   liveEdges(): LiveHandoffEdge[];
+  sidebarLinks(): SidebarHandoffLink[];
   /** The conversation stopped: its work and everything that work handed out end, and nothing resumes it. */
   stopAwaitingDirect(threadId: string, reason?: string): void;
   /** The person stopped one hand-off, not the conversation that made it: that work and everything it handed on end as the

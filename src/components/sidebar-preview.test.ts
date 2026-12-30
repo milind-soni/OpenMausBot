@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Group, Message } from "@/state/store";
-import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
+import { botPreview, groupPreview, lastLine, lastPreviewable, serverCardText, shortPreview, waitingHandoffPreview, waitingPreview } from "./sidebar-preview";
 import { FOLLOWUP_ENGLISH } from "../../shared/helper-followup";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today";
 import { setLocale } from "@/lib/i18n";
@@ -35,6 +35,12 @@ describe("sidebar previews", () => {
     const proposal = (age: number) => message({ kind: "options", at: now - age, card: { title: "Save skill \"Weekly report\"?", options: ["Save"], requestId: "r", skillRequest: {} } } as Partial<Message>);
     expect(waitingPreview([proposal(60_000)], now)).toBe("Waiting for you: Save skill \"Weekly report\"?");
     expect(waitingPreview([proposal(NEEDS_YOU_WINDOW_MS)], now)).toBe("Waiting for you…");
+  });
+
+  it("keeps a few words of a long last message for a Simple row's summary", () => {
+    expect(shortPreview("  One\n two   three  ")).toBe("One two three");
+    expect(shortPreview("one two three four five", 3)).toBe("one two three…");
+    expect(shortPreview("")).toBe("");
   });
 
   it("shows a bot's reply, not the screen frame its computer turn ended with", () => {

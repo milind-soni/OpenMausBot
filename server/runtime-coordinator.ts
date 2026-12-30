@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { ENGINE_RECOVERY, cleanExit } from "./host/engine-recovery.ts";
 
-import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
+import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress, SidebarHandoffLink } from "./coordinator.ts";
 import { eventOrigin, OUTSIDE_EVENT, type WorkOrigin } from "./peer-provenance.ts";
 import { composeEnvelope, composeQuestion, composeReports, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { handoffLimits } from "./runtime/handoff-limits.ts";
@@ -683,6 +683,20 @@ export class RuntimeCoordinator implements Coordinator {
       sourceBotId: edge.sourceBotId, targetBotId: edge.targetBotId, state: edge.state === "queued" ? "queued" : "running",
       threadId: edge.threadId, ...(edge.groupId !== undefined ? { groupId: edge.groupId } : {}),
     }));
+  }
+
+  sidebarLinks(): SidebarHandoffLink[] {
+    this.ready();
+    const links: SidebarHandoffLink[] = [];
+    for (const n of this.live()) {
+      if (!n.parentId) continue;
+      const parent = this.store.get(n.parentId);
+      if (!parent || parent.assignee.botId === n.assignee.botId) continue;
+      const groupId = n.assignee.destination.groupId;
+      links.push({ sourceBotId: parent.assignee.botId, targetBotId: n.assignee.botId, threadId: n.assignee.destination.threadId,
+        ...(groupId !== undefined ? { groupId } : {}), brief: n.brief });
+    }
+    return links;
   }
 
   continuesAfterRestart(threadId: string): boolean {

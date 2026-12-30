@@ -603,7 +603,7 @@ import { createAppSuggestions } from "./host/app-suggestions.ts"; import { creat
 import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.ts"; import { createSeatsRoutes } from "./routes/seats.ts"; import { createTimeZoneRoutes } from "./routes/time-zone.ts";
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
-import { createTeamMapRoutes } from "./routes/team-map.ts";
+import { createTeamMapRoutes } from "./routes/team-map.ts"; import { createSidebarLinksRoutes } from "./routes/sidebar-links.ts";
 import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createSharedComputerControlRoutes } from "./routes/shared-computer-control.ts";
 import { createInternalToolResultRoutes } from "./routes/internal-tool-results.ts";
@@ -12230,11 +12230,8 @@ ROUTES.push(
     hostedModels: Boolean(hostedModels),
     cloudTeam: Boolean(CLOUD_TEAM),
   }),
-  createTeamMapRoutes({
-    store,
-    visibleFor: (auth) => visibleTo(viewerFor(auth)),
-    liveEdges: () => coordinator.liveEdges(),
-  }),
+  createTeamMapRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), liveEdges: () => coordinator.liveEdges() }),
+  createSidebarLinksRoutes({ store, visibleFor: (auth) => visibleTo(viewerFor(auth)), liveLinks: () => coordinator.sidebarLinks() }),
   createAuthSessionRoutes({
     sessions,
     cookieName: SESSION_COOKIE,

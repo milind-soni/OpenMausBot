@@ -103,7 +103,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
             <Phone size={9} strokeWidth={2.5} aria-hidden="true" />
           </span>
         ) : waiting ? (
-          <span data-testid="waiting-dot" aria-hidden="true" className={cn("absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-warning text-[11px] font-black leading-none text-panel", RING)}>!</span>
+          <span data-testid="waiting-dot" aria-hidden="true" className="absolute -right-1 -top-1 flex size-4 origin-center items-center justify-center text-[15px] font-semibold leading-none text-warning animate-waiting-pulse motion-reduce:animate-none">!</span>
         ) : working ? dot("working-dot", "bg-success")
           : failed ? dot("failed-dot", "bg-danger")
           : teammateWait ? dot("teammate-wait-dot", "bg-accent")

@@ -1,5 +1,5 @@
 import { useRef, type MouseEvent, type ReactNode } from "react";
-import { Users } from "lucide-react";
+import { Loader2, Users } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { groupDisplayName } from "@/lib/group-name";
@@ -10,7 +10,7 @@ import type { Bot, Group, InstanceInfo } from "@/state/store";
 import type { TeamPerson } from "@/state/team-people";
 import type { DirectChat } from "../../../shared/direct-messages";
 import { withoutWorkNews } from "../inbox/waiting";
-import { groupWaits, lastLine, lastPreviewable, waitingPreview } from "../sidebar-preview";
+import { groupWaits, lastLine, lastPreviewable } from "../sidebar-preview";
 import { useVisibleMessages } from "../Sidebar";
 import { HereDot } from "../TeamPresence";
 import { PersonFace } from "../TeamOwner";
@@ -33,9 +33,12 @@ export const GroupFace = () => (
   <span aria-hidden="true" className="flex shrink-0 items-center justify-center rounded-full bg-ink/[0.08] text-ink-secondary" style={{ width: FACE, height: FACE }}><Users size={16} /></span>
 );
 
-export function Row({ face, name, line, status = false, here = false, unread = false, attention = false, selected = false, compact, onOpen, onMenu, ...data }: {
+export function Row({ face, name, role, working = false, waiting = false, line, status = false, here = false, unread = false, attention = false, selected = false, compact, onOpen, onMenu, ...data }: {
   face: ReactNode;
   name: string;
+  role?: string;
+  working?: boolean;
+  waiting?: boolean;
   line?: string;
   /** The line is the app's own news, not words somebody wrote, so it reads as a sentence. */
   status?: boolean;
@@ -57,13 +60,18 @@ export function Row({ face, name, line, status = false, here = false, unread = f
   };
   return (
     <button type="button" data-team-row="" {...data} aria-current={selected ? "page" : undefined}
-      onClick={onOpen} onContextMenu={menu} className={cn(LIST_ROW, compact && "justify-center px-0", selected ? "bg-raised" : "hover:bg-ink/[0.045]")}>
+      onClick={onOpen} onContextMenu={menu} className={cn(LIST_ROW, compact && "justify-center px-0", !compact && "ms-3 w-[calc(100%-0.75rem)]", selected ? "bg-raised" : "hover:bg-ink/[0.045]")}>
       <span aria-hidden="true" title={compact ? name : undefined} className="relative flex shrink-0">
         {face}
+        {waiting && !compact && <span title={t("sidebar.preview.waiting")} className="absolute -end-1 -bottom-1 flex size-4 origin-center items-center justify-center text-[15px] font-semibold leading-none text-warning animate-waiting-pulse motion-reduce:animate-none">!</span>}
         {compact && unread && <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-panel bg-accent" />}
       </span>
       <span className={cn("flex min-w-0 flex-1 flex-col", compact && "sr-only")}>
-        <span className={ROW_NAME}>{name}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={cn(ROW_NAME, "min-w-0 shrink")}>{name}</span>
+          {working && <Loader2 size={13} aria-hidden="true" data-sidebar-working-spinner className="shrink-0 animate-spin text-success motion-reduce:animate-none" />}
+          {role && <span data-bot-role="" title={role} className="min-w-0 truncate text-[12px] leading-4 text-ink-secondary">{role}</span>}
+        </span>
         {line && <span dir="auto" className={cn(ROW_LINE, attention && "text-ink", status && "first-letter:uppercase")}>{line}</span>}
       </span>
       {!compact && unread && <span className="flex size-4 shrink-0 items-center justify-center"><span aria-hidden="true" className="size-2 rounded-full bg-accent" /></span>}
@@ -73,7 +81,7 @@ export function Row({ face, name, line, status = false, here = false, unread = f
   );
 }
 
-const botIntro = (bot: Bot) => bot.title.trim() || bot.description.trim();
+const botIntro = (bot: Bot) => bot.description.trim();
 
 export const BotRow = memoInLocale(function BotRow({ bot, needsYou, paused, instances, selected, compact, actions, ...chat }: RowChat & {
   bot: Bot;
@@ -96,12 +104,11 @@ export const BotRow = memoInLocale(function BotRow({ bot, needsYou, paused, inst
   const elsewhere = chat.unread && !chat.shared && !onHand ? named(chat.threadId) : undefined;
   const last = !elsewhere && (said || named(kept.current?.threadId)) ? kept.current : null;
   const waits = chat.waiting && !paused;
+  const role = bot.title.trim() || undefined;
   const line = needsYou ? needsYou
     : paused ? t("pause.badge")
-      : waits ? (onHand ? waitingPreview(visible) : t("sidebar.preview.waiting"))
-      : chat.working ? t("sidebar.preview.working")
-        : chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : last?.line ?? botIntro(bot);
-  return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} line={line} status={last?.status}
+      : chat.shared ? t("teamList.sharedNews") : elsewhere ? conversationName(elsewhere) : last?.line ?? botIntro(bot);
+  return <Row data-sidebar-bot-row={bot.id} data-look="sidebar-bot" compact={compact} selected={selected} name={bot.name} role={role} working={chat.working} waiting={waits} line={line} status={last?.status}
     unread={!selected && (Boolean(needsYou) || chat.unread || waits)} attention={Boolean(needsYou) || waits}
     face={<BotFace bot={bot} animated={chat.working || noticing} state={stateForBot({ ...bot, busy: chat.working, messages: onHand ? visible : [] })} />}
     onOpen={() => actions.bot(bot, chat)} onMenu={(x, y) => actions.menu({ kind: "bot", id: bot.id }, x, y)} />;
