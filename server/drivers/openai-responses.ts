@@ -141,7 +141,7 @@ export function responsesRequest(input: {
   };
 }
 
-const FAILURE_STATUS: Record<string, number> = { rate_limit_exceeded: 429, server_error: 500 };
+const FAILURE_STATUS: Record<string, number> = { rate_limit_exceeded: 429, server_error: 500, server_is_overloaded: 503, overloaded: 503 };
 /** `response.created` and `response.completed` echo the request's instructions and tools. */
 const MAX_FRAME_CHARS = 16_000_000;
 
@@ -250,7 +250,7 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
       case "response.failed":
         throw failure(object(object(event.response)?.error));
       case "error":
-        throw failure(event);
+        throw failure(object(event.error) ?? event);
       default:
         return false;
     }

@@ -253,6 +253,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/cloud-move": CLOUD_LINK,
   "/api/cloud-send/*": CLOUD_LINK,
   "/api/cloud/*": CLOUD_LINK,
+  "/api/move-asks": CLOUD_LINK,
+  "/api/move-asks/*": CLOUD_LINK,
   "/api/move/*": CLOUD_LINK,
   "/api/places/*": CLOUD_LINK,
   "/api/shared-computers/*": CLOUD_LINK,

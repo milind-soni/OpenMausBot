@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPUTER_HELPER_STOPPED } from "../shared/your-computer.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
+import { CONTROL_CALL_WITHDRAWN, CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_UNCONFIRMED, CONTROL_WAIT_MS } from "./control-client.ts";
 import { createChildCalls } from "./mcp-bridge.ts";
 import { writeListRecord } from "./mcp-list-front.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -190,7 +190,7 @@ globalThis.setTimeout = (run, ms, ...rest) => {
     const { result } = await reply(3);
     expect(result.content[0].text).toBe(refusal ?? "ok");
     expect(readFileSync(log, "utf8").match(/^call .*$/gm)).toEqual(refusal ? ["call crash"] : ["call crash", "call press"]);
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=4"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=4"]);
     expect(bridge.exitCode).toBeNull();
   }, 30_000);
 
@@ -257,7 +257,7 @@ ${readFileSync(helper, "utf8").replace('if (frame.method === "initialize") {', `
     const helperLog = readFileSync(log, "utf8");
     expect(helperLog.match(/^start$/gm)).toHaveLength(2);
     expect(helperLog.match(/^call .*$/gm)).toEqual(["call crash", "call look"]);
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=", "/control?takes=0"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=", "/control?takes=0"]);
   }, 30_000);
 
   it("asks the gate again when the new helper came up before the gate's first answer", async () => {
@@ -426,6 +426,57 @@ globalThis.setTimeout = (run, ms, ...rest) => later(run, 0, ...rest);
   }, 30_000);
 });
 
+/** Like Cua Driver 0.79: one call at a time, and another one meanwhile is refused. */
+const ONE_AT_A_TIME = `
+  if (frame.method !== "tools/call") return;
+  const { name } = frame.params;
+  if (globalThis.busy) { send({ jsonrpc: "2.0", id: frame.id, error: { code: -32000, message: "A call is in progress. No actions queued." } }); return; }
+  globalThis.busy = true;
+  appendFileSync(logFile, "begin " + name + "\\n");
+  if (name === "crash") process.exit(1);
+  setTimeout(() => { globalThis.busy = false; appendFileSync(logFile, "end " + name + "\\n"); send({ jsonrpc: "2.0", id: frame.id, result: { content: [{ type: "text", text: name }] } }); }, 50);
+`;
+
+describe("a helper that takes one call at a time", () => {
+  const acted = (log: string) => readFileSync(log, "utf8").split("\n").filter((line) => /^(?:begin|end) /.test(line));
+
+  it.each([["with", true], ["without", false]])("answers calls sent together, each after the one before (%s respawn)", async (_, respawn) => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
+    if (!respawn) writeFileSync(entry, readFileSync(entry, "utf8").replace(/ respawn: \{[^}]*\} /, " "));
+    const { call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    for (const [id, name] of [[2, "a"], [3, "b"], [4, "c"]] as const) call(id, name);
+    for (const [id, name] of [[2, "a"], [3, "b"], [4, "c"]] as const) expect((await reply(id)).result.content[0].text).toBe(name);
+    expect(acted(log)).toEqual(["begin a", "end a", "begin b", "end b", "begin c", "end c"]);
+  }, 30_000);
+
+  it("ends with the agent when a call hangs and another waits behind it, which is then never sent", async () => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME.replace("setTimeout(", 'if (name !== "hang") setTimeout('));
+    const { bridge, call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "hang");
+    await vi.waitFor(() => expect(acted(log)).toEqual(["begin hang"]), 10_000);
+    call(3, "b");
+    bridge.stdin.end();
+    expect((await reply(3)).result.content[0].text).toBe(CONTROL_CALL_WITHDRAWN);
+    await waitForExit(bridge);
+    expect(bridge.signalCode).toBeNull();
+    expect(acted(log)).toEqual(["begin hang"]);
+  }, 30_000);
+
+  it("never sends a waiting call to the helper that comes after a dead one", async () => {
+    const { log, entry } = bridgeHome(ONE_AT_A_TIME);
+    const { call, reply, initialize } = startBridge(entry);
+    await initialize(1);
+    call(2, "crash");
+    call(3, "b");
+    for (const id of [2, 3]) expect((await reply(id)).result.content[0].text).toBe(STOPPED);
+    call(4, "c");
+    expect((await reply(4)).result.content[0].text).toBe("c");
+    expect(acted(log)).toEqual(["begin crash", "begin c", "end c"]);
+  }, 30_000);
+});
+
 describe("when the agent sent a call", () => {
   /** A bridge whose clock stands still until the test lets `ms` pass. */
   async function clockedBridge(home: string, entry: string, options: string, ms: number, answers: Parameters<typeof startGate>[0]) {
@@ -440,9 +491,9 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
 
   it("reaches the gate however long the call waited behind another or for a new helper", async () => {
     const { home, entry } = bridgeHome(CRASHES);
-    let answer!: (answer: GateAnswer) => void;
+    let answerLook!: (answer: GateAnswer) => void, answerPress!: (answer: GateAnswer) => void;
     const { write, call, reply, initialize, gate, start, passTime } = await clockedBridge(home, entry, "", 1_000,
-      [{}, new Promise<GateAnswer>((settle) => { answer = settle; }), { takeSequence: 0 }]);
+      [{}, new Promise<GateAnswer>((settle) => { answerLook = settle; }), { takeSequence: 0 }, new Promise<GateAnswer>((settle) => { answerPress = settle; })]);
     await initialize(1);
     call(2, "crash");
     await reply(2);
@@ -451,9 +502,11 @@ ${readFileSync(entry, "utf8").replace("respawn: {", `gate: { url: ${JSON.stringi
     write({ jsonrpc: "2.0", id: 5, method: "ping" });
     await reply(5);
     passTime();
-    answer({ takeSequence: 0 });
+    answerLook({ takeSequence: 0 });
+    expect((await reply(3)).result.content[0].text).toBe("ok");
+    answerPress({ takeSequence: 0 });
     expect((await reply(4)).result.content[0].text).toBe("ok");
-    expect(gate.asked).toEqual(["/control", "/control?takes=", "/control?takes=0", "/control"]);
+    expect(gate.asked).toEqual(["/control?takes=", "/control?takes=", "/control?takes=0", "/control?takes="]);
     expect(gate.arrived).toEqual([start, start, start, start]);
   }, 30_000);
 

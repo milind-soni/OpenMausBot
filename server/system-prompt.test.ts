@@ -25,6 +25,7 @@ import {
   CREDENTIAL_PROMPT,
   LEARN_PROMPT,
   PROFILE_PROMPT,
+  THREADS_PROMPT,
   TRIGGER_PROMPT,
   WIDGET_PROMPT,
   JUST_DO_IT_PROMPT,
@@ -352,6 +353,12 @@ describe("computerPrompt", () => {
 });
 
 describe("shared sentences", () => {
+  it("shows how to link another bot's chat and what to do without both IDs", () => {
+    expect(THREADS_PROMPT).toContain("[Bot name · Chat title](openmausbot://thread/THREAD_ID?bot=BOT_ID)");
+    expect(THREADS_PROMPT).toContain("If either ID is unknown, give the bot name and chat title in plain text");
+    expect(THREADS_PROMPT).toContain("#Title");
+  });
+
   it("each begins with one space so they concatenate onto the persona line", () => {
     for (const sentence of [COMPOSIO_PROMPT, CREDENTIAL_PROMPT, TRIGGER_PROMPT, ROUTINE_EXECUTION_PROMPT, AUTOMATION_REPLY_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT]) {
       expect(sentence.startsWith(" ")).toBe(true);

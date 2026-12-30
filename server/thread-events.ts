@@ -145,6 +145,15 @@ const askQuestionsOrMissing = (value: unknown) =>
         Array.isArray(question.options) &&
         question.options.every((option) => isRecord(option) && typeof option.label === "string"),
     ));
+const sessionCommandsValid = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every(
+    (command) =>
+      isRecord(command) &&
+      typeof command.name === "string" &&
+      typeof command.description === "string" &&
+      (command.input === undefined || (isRecord(command.input) && typeof command.input.hint === "string")),
+  );
 
 /** Validate persisted records, including legacy relative handoff paths normalized during replay. */
 export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
@@ -163,6 +172,8 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
   switch (value.type) {
     case "session.started":
       return (value.sessionId === null || typeof value.sessionId === "string") && stringOrNullOrMissing(value.model);
+    case "session.commands":
+      return sessionCommandsValid(value.commands);
     case "session.exited":
       return stringOrMissing(value.reason);
     case "turn.started":

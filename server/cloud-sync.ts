@@ -8,10 +8,11 @@ import { dirname, join, posix, sep, win32 } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { Readable } from "node:stream";
 import { writeFileAtomic } from "./atomic.ts";
-import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES, clashPath, cloudReserveBytes, validWirePath } from "../electron/cloud-sync-rules.mjs";
+import { TOGETHER_BYTES, TOGETHER_FILES, TOGETHER_FILE_BYTES, clashPath, cloudReserveBytes, listHash, validWirePath } from "../electron/cloud-sync-rules.mjs";
 
 /** What My Cloud keeps free for itself, for other servers' writes that must leave it free too (app-file-space.ts). */
 export { cloudReserveBytes };
+export { listHash };
 import { SyncPathError, insideFolder } from "./cloud-sync-paths.ts";
 import { CloudSyncStore, sha256File, type LeavingFolder, type SyncFile, type SyncFolder } from "./cloud-sync-store.ts";
 

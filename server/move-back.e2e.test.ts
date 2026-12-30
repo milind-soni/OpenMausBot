@@ -251,7 +251,7 @@ it("the app's engine moves a bot back from My Cloud: what it did there comes, we
   expect((await fx.onCloud("POST", "/api/logins", { site: "https://cloud-only.example.test", username: "person", password: "stays-on-my-cloud", bots: [ivy.id] })).status).toBeLessThan(300);
 
   const state = await fx.call<any>("place-move:state", "local");
-  expect(state.sources).toContainEqual({ key: "cloud", name: "My Cloud", state: "ready" });
+  expect(state.sources).toContainEqual({ key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" });
   expect(await fx.call("place-move:facts", "local", ivy.id, "computer")).toMatchObject({ bot: { id: ivy.id }, to: { key: "computer" }, from: { key: "cloud", name: "My Cloud" }, webhooks: 1 });
   const seen = await watching(ivy.id, async () => {
     expect(await fx.call("place-move:start", "local", ivy.id, "computer")).toEqual({ started: true });
