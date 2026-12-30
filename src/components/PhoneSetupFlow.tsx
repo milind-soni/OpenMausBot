@@ -67,7 +67,7 @@ import {
 import { ConnectionDetail } from "./ConnectionDetail";
 import { FirewallNotes } from "./HostFirewallNote";
 import { PhonePairingQr } from "./PhonePairingQr";
-import { PhoneSetupCodeActions, RESEND_CODE_AFTER_MS } from "./PhoneSetupCodeActions";
+import { PhoneSetupCodeActions, PhoneSetupCodeField, PhoneSetupHaveCode, RESEND_CODE_AFTER_MS } from "./PhoneSetupCodeActions";
 import { PhoneSetupSignInRoutes } from "./PhoneSetupSignInRoutes";
 import { productName } from "../lib/brand";
 
@@ -124,6 +124,12 @@ export const companionAccountActionError = (
   return account?.status === "signed-out" ? account.message ?? null : null;
 };
 
+/** The account state, when it words the refusal itself and counts its wait down. */
+const timedRefusal = async (remote: AccountBridge): Promise<CompanionAccountState | null> => {
+  const latest = await remote.state().catch(() => null);
+  return latest?.retryAt ? latest : null;
+};
+
 export interface PhoneSetupController {
   state: CompanionState | null;
   account: CompanionAccountState | null;
@@ -150,6 +156,7 @@ export interface PhoneSetupController {
   setEmail: (email: string) => void;
   setCode: (code: string) => void;
   changeEmail: () => void;
+  haveCode: () => void;
   start: () => void;
   useLocal: () => void;
   useTailscale: () => void;
@@ -530,11 +537,11 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
         setCodeSent(true);
         setResendAt(Date.now() + RESEND_CODE_AFTER_MS);
       })
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
+        const refused = await timedRefusal(remote);
         if (!mounted.current || setupGeneration.current !== generation) return;
-        setAccountError(
-          normalizePhoneSetupActionError(cause, t("phone.error.sendCode")),
-        );
+        if (refused) setAccount(refused);
+        else setAccountError(normalizePhoneSetupActionError(cause, t("phone.error.sendCode")));
       })
       .finally(() => {
         if (mounted.current && setupGeneration.current === generation) setAccountBusy(false);
@@ -561,12 +568,12 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
         setCodeSent(false);
         await openPairing("automatic", next, generation);
       })
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
+        const refused = await timedRefusal(remote);
         if (!mounted.current || setupGeneration.current !== generation) return;
         setProvisioning(false);
-        setAccountError(
-          normalizePhoneSetupActionError(cause, t("phone.error.verifyCode")),
-        );
+        if (refused) setAccount(refused);
+        else setAccountError(normalizePhoneSetupActionError(cause, t("phone.error.verifyCode")));
       })
       .finally(() => {
         if (mounted.current && setupGeneration.current === generation) setAccountBusy(false);
@@ -813,6 +820,12 @@ export function usePhoneSetupController(profileEmail = ""): PhoneSetupController
       setCodeSent(false);
       setAccountError(null);
     },
+    haveCode: () => {
+      setCodeState("");
+      setAccountError(null);
+      setResendAt(account?.retryAt ?? 0);
+      setCodeSent(true);
+    },
     start,
     useLocal,
     useTailscale,
@@ -861,7 +874,8 @@ function ValuePoints() {
 
 export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupController }) {
   const c = controller;
-  const actionError = companionAccountActionError(c.account, c.accountError);
+  const waitOnResend = c.codeSent && c.account?.retryAt === c.resendAt;
+  const actionError = companionAccountActionError(waitOnResend ? null : c.account, c.accountError);
   const canSubmitEmail = /^\S+@\S+\.\S+$/.test(c.email.trim());
   const manualCodeMode = phonePairingManualCodeMode(Boolean(c.state?.pairing), c.pairingLink);
   if (c.phase === "qr" && c.state?.e2e?.enabled && c.pairingLink) return <PhonePairingQr c={c} signedIn={Boolean(c.account?.email)} />;
@@ -933,24 +947,7 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
                 className="rounded-lg border border-hairline/50 bg-inset px-3 py-2.5 text-[14px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent disabled:opacity-50"
               />
             </label>
-            {c.codeSent && (
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-ink-secondary">{t("phone.signIn.emailCode")}</span>
-                <input
-                  autoFocus
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  value={c.code}
-                  disabled={c.accountBusy}
-                  onChange={(event) => c.setCode(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && c.code.length === 8 && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) c.verifyCode();
-                  }}
-                  placeholder="12345678"
-                  className="rounded-lg border border-hairline/50 bg-inset px-3 py-2.5 font-mono text-[16px] tracking-[0.18em] text-ink outline-none placeholder:tracking-normal placeholder:text-ink-tertiary focus:border-accent disabled:opacity-50"
-                />
-              </label>
-            )}
+            {c.codeSent && <PhoneSetupCodeField c={c} />}
             <button
               disabled={c.accountBusy || (!c.codeSent && !canSubmitEmail) || (c.codeSent && c.code.length !== 8)}
               onClick={c.codeSent ? c.verifyCode : c.requestCode}
@@ -972,6 +969,7 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
           </button>
         )}
         {actionError && <p role="alert" className="mt-3 text-[13px] text-danger">{actionError}</p>}
+        {!unavailable && !failed && !c.codeSent && c.account?.retryAt && <PhoneSetupHaveCode c={c} disabled={!canSubmitEmail} />}
         <PhoneSetupSignInRoutes c={c} />
       </div>
     );

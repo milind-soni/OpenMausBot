@@ -34,12 +34,31 @@ function retryWait(retryAfterMs) {
   return `${Math.ceil(seconds / 60)} minutes`;
 }
 
-export function friendlyCompanionAccountError(error) {
+export function friendlyCompanionAccountError(error, retryAfterMs = error?.retryAfterMs) {
   const code = error instanceof ControlPlaneError ? error.code : "";
   const message = (FRIENDLY_MESSAGES[code] ?? FRIENDLY_MESSAGES.request_failed)
-    .replace("{wait}", () => retryWait(error.retryAfterMs));
+    .replace("{wait}", () => retryWait(retryAfterMs));
   const reference = error instanceof ControlPlaneError && error.requestId
     ? ` Reference: ${error.requestId}.`
     : "";
   return `${message}${reference}`;
+}
+
+// Screen readers read an alert again each time its words change, so a wait counts down in steps, not every second.
+const WAIT_STEP_MS = 10_000;
+
+/** What a refusal that names a wait adds to the account's phase: itself, and when the wait ends. */
+export function refusalWait(error, status, now) {
+  if (!(error instanceof ControlPlaneError) || !FRIENDLY_MESSAGES[error.code]?.includes("{wait}")) return {};
+  // A sign-in refused for an unstated time is worded once, in the thrown message: nothing says when it would end.
+  if (!error.retryAfterMs && status !== "signed-out") return {};
+  return { refusal: error, retryAt: now + error.retryAfterMs };
+}
+
+/** The phase as it reads now: a refusal's words count down to `retryAt` and end with it. */
+export function phaseAt({ refusal, retryAt, ...phase }, now) {
+  if (!refusal) return phase;
+  const left = retryAt - now;
+  if (left <= 0) return { ...phase, message: undefined };
+  return { ...phase, retryAt, message: friendlyCompanionAccountError(refusal, Math.ceil(left / WAIT_STEP_MS) * WAIT_STEP_MS) };
 }
