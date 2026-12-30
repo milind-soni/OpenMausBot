@@ -2021,7 +2021,7 @@ function createWindow({ deferNavigation = false } = {}) {
     showContextMenu(win, params);
   });
 
-  watchRendererSmoke(win, page, { app, serverPort: () => SERVER_PORT, cuaReady: () => cuaReady, displayMediaRequests: () => displayMediaRequestCount }); recoverWindowPage(win, page, { dialog, t: nativeT, quit: () => app.quit(), stopping: () => desktopShutdownStarted, record: recordDesktopEvent });
+  watchRendererSmoke(win, page, { app, serverPort: () => SERVER_PORT, cuaReady: () => cuaReady, displayMediaRequests: () => displayMediaRequestCount }); recoverWindowPage(win, page, { allowed: url => workspaceNavigationAllowed(url, environmentsState, rendererOrigin()), home: activeOrigin, dialog, t: nativeT, quit: () => app.quit(), stopping: () => desktopShutdownStarted, record: recordDesktopEvent });
 
   const remote = activeRemote(environmentsState);
   if (!serverReady && (desktopRemoteAccess || (app.isPackaged && !remote))) serverUnavailableWindows.add(win);

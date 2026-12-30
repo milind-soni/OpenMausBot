@@ -46,23 +46,27 @@ export function recoverPage(contents, { reload, gaveUp = null, stopping = () => 
   contents.once("destroyed", () => clearTimeout(timer));
 }
 
-const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
-/** What the window's page can be: the app's own pages, never an error page or a blank one. */
-const isPage = (url) => /^(?:https?|data):/.test(url);
+/** The app's own notes (this computer's server is down, a restore runs) are data: pages. Only the app can bring one here:
+ * Chromium and the navigation guard refuse a data: address a page asks for. */
+const isNote = (url) => url.startsWith("data:");
 /** A window came back on screen. In Electron 43 a full screen one that was minimised on Windows has no `restore`. */
 const BACK_EVENTS = ["show", "restore", "focus"];
 
 /** The app window's page: loaded again where the person was, and when that doesn't last, a native question, since the
- * page has no way to say anything itself. `record(event)`: main's crash record. */
-export function recoverWindowPage(win, page, { dialog, t, quit, stopping, record }) {
+ * page has no way to say anything itself. `allowed(url)`: the navigation guard's rule, asked here because loadURL() does
+ * not pass the guard; `home()`: the start of the place that is open. `record(event)`: main's crash record. */
+export function recoverWindowPage(win, page, { allowed, home, dialog, t, quit, stopping, record }) {
   let going = "", asking = false, askWhenBack = null;
-  const goes = (url) => { if (isPage(url)) going = url; };
-  page.on("did-start-navigation", (_event, url, inPlace, main) => { if (main && !inPlace) goes(url); });
-  page.on("did-navigate", (_event, url) => { goes(url); askWhenBack = null; });
+  // A blob: address has its page's origin and is gone with that page.
+  const mayLoad = (url) => /^https?:/.test(url) && allowed(url);
+  // Electron 43 emits this before will-navigate, so also for an address the guard then refuses.
+  page.on("did-start-navigation", (_event, url, inPlace, main) => { if (main && !inPlace && mayLoad(url)) going = url; });
+  page.on("did-navigate", (_event, url) => { if (mayLoad(url) || isNote(url)) going = url; askWhenBack = null; });
   // A crash that cut off a switch to another place leaves the old address here, while the app has the new place as open.
   const address = () => {
     const url = page.getURL();
-    return isPage(url) && originOf(url) === originOf(going) ? url : going;
+    if (mayLoad(url)) return url;
+    return mayLoad(going) || isNote(going) ? going : home();
   };
   const ask = async (again) => {
     asking = true;

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
+import environments from "./environments.cjs";
 import nativeText from "./native-text.cjs";
 import { HEALTHY_MS, LOAD_RETRY_MS, LOAD_WAIT_MS, PAGE_RELOADS, recoverPage, recoverWindowPage } from "./page-recovery.mjs";
 
-const CHAT = "http://127.0.0.1:8799/#chat";
+const LOCAL = "http://127.0.0.1:8799", CHAT = `${LOCAL}/#chat`, OFFICE = "https://office.example", ELSEWHERE = "https://elsewhere.example/report";
 const gone = (page, reason = "crashed") => page.emit("render-process-gone", {}, { reason, exitCode: 5 });
 
 /** Node's mock timers run a timer set by another timer only on a later tick. */
@@ -119,16 +120,20 @@ test("a page with nobody to ask gets one reload every HEALTHY_MS, and stays once
 });
 
 function appWindow(t, { visible = true, url = CHAT } = {}) {
+  const places = { environments: [{ id: "office", kind: "remote", name: "Office", origin: OFFICE }], activeId: "local" };
+  const allowed = (to) => environments.workspaceNavigationAllowed(to, places, LOCAL);
   const contents = fakePage(t, { loaded: [], url, getURL() { return this.url; },
     navigate(to) { this.emit("did-start-navigation", {}, to, false, true); if (this.up) { this.url = to; this.emit("did-navigate", {}, to); } },
+    // A page's own navigation: Electron tells of its start, then the guard may refuse it.
+    follow(to) { if (allowed(to)) this.navigate(to); else this.emit("did-start-navigation", {}, to, false, true); },
     async loadURL(to) { this.loaded.push(to); this.navigate(to); if (!this.up) throw new Error("ERR_FAILED"); } });
   const win = Object.assign(new EventEmitter(), { visible, destroyed: false, isDestroyed() { return this.destroyed; }, isVisible() { return this.visible; } });
   const asked = [], records = [], state = { quits: 0 };
-  recoverWindowPage(win, contents, { t: nativeText.englishText.t, quit: () => { state.quits++; }, stopping: () => false, record: (event) => records.push(event),
+  recoverWindowPage(win, contents, { allowed, home: () => environments.activeEnvironment(places)?.origin ?? LOCAL, t: nativeText.englishText.t, quit: () => { state.quits++; }, stopping: () => false, record: (event) => records.push(event),
     dialog: { showMessageBox: (parent, options) => new Promise((resolve) => asked.push({ parent, options, answer: async (response) => { resolve({ response }); await new Promise(setImmediate); } })) } });
   if (url) contents.navigate(url);
   const crashLoop = () => { for (let i = 0; i <= PAGE_RELOADS; i++) gone(contents); };
-  return { win, contents, asked, records, state, crashLoop, pass: passer(t) };
+  return { win, contents, places, asked, records, state, crashLoop, pass: passer(t) };
 }
 
 test("the window's page crashing on every load ends in a native question on the window: Reload, or Quit", async (t) => {
@@ -201,14 +206,45 @@ test("an error page or a blank one is never what loads again: the page the windo
 
 test("a crash during a switch to another place goes on to that place; otherwise the page returns where the person was", (t) => {
   const w = appWindow(t);
+  w.places.activeId = "office";
   w.contents.up = false;
-  w.contents.navigate("https://office.example/");
+  w.contents.navigate(`${OFFICE}/chat/7`);
   w.contents.up = true;
   gone(w.contents);
-  assert.equal(w.contents.loaded.at(-1), "https://office.example/");
-  w.contents.url = "https://office.example/chat/7";
+  assert.equal(w.contents.loaded.at(-1), `${OFFICE}/chat/7`);
+  w.contents.url = `${OFFICE}/chat/8`;
   gone(w.contents);
-  assert.equal(w.contents.loaded.at(-1), "https://office.example/chat/7");
+  assert.equal(w.contents.loaded.at(-1), `${OFFICE}/chat/8`);
+  w.places.activeId = "local";
+  gone(w.contents);
+  assert.equal(w.contents.loaded.at(-1), LOCAL, "this computer is open, and its page had not started to load");
+});
+
+test("an address the navigation guard refused is never what loads after a crash", (t) => {
+  for (const link of [ELSEWHERE, `${OFFICE}/`, "data:text/html,report", "openmausbot://pair"]) {
+    const w = appWindow(t);
+    w.contents.follow(link);
+    gone(w.contents);
+    w.contents.follow(link);
+    w.contents.url = "";
+    gone(w.contents);
+    w.contents.follow(link);
+    w.contents.follow(`${LOCAL}/?desktop-settings=workspaces`);
+    gone(w.contents);
+    assert.deepEqual(w.contents.loaded, [CHAT, CHAT, `${LOCAL}/?desktop-settings=workspaces`], link);
+    t.mock.timers.reset();
+  }
+  const first = appWindow(t, { url: "" });
+  first.contents.follow(ELSEWHERE);
+  gone(first.contents);
+  assert.deepEqual(first.contents.loaded, [LOCAL], "with no page before it, the open place's start loads");
+});
+
+test("the app's own note that its server is down comes back, and a link on it that was refused does not", (t) => {
+  const note = "data:text/html,down", w = appWindow(t, { url: note });
+  w.contents.follow(ELSEWHERE);
+  gone(w.contents);
+  assert.deepEqual(w.contents.loaded, [note]);
 });
 
 test("a window that is hidden or minimised asks once it is back, however it comes back", (t) => {
