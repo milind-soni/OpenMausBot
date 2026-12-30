@@ -50,6 +50,11 @@ requests for the document and the first trusted press. A delayed page can
 need one more snapshot. A repeat navigation would risk running the page's
 startup actions twice.
 
+Also insert a dialog with a field after the first snapshot. Give it the same
+accessible name as a field in the background. Fill the dialog field by its
+new reference, then check both values. Repeat with the dialog already visible
+and with it hidden. Neither case should require another snapshot.
+
 Test the deadline with a script that runs after parsing, a parser-blocking
 script, an image, and a navigation away. When a visible document has finished
 parsing and is waiting for DOMContentLoaded, recovery can wait up to 15
@@ -58,6 +63,13 @@ whether the person took over between waits. A deferred script that never
 returns can therefore delay an error by ten more seconds. Verify that a script
 finishing just before a recheck can still complete the paint check. A recovered
 open must retain its timeout warning.
+
+Delay a parser-blocking script and a deferred script on the same page. Start
+recovery while the document is painted but still parsing. Check that the
+deferred script's final control is available when parsing progresses. Compare
+with a page that keeps the parser blocked past five seconds. When holding an
+asset on a public page, measure its release from the document commit. Record
+the commit time, the arrival of the response and the actual time held.
 
 For a navigation that stalls before the response arrives, delay the response
 headers separately from a slow stylesheet, script or image. Test a second
@@ -87,7 +99,9 @@ pointer-up. The initial press has already reached the page in these tests.
 Check that the page receives no click, that the tool reports a partial press
 and that the action does not run twice. A disclosure that attaches its first
 panel as it expands should still get its click. Keep these cases separate from
-refusals before any input was sent.
+refusals before any input was sent. Hold the release for 400 ms and separately
+delay reading the result for 400 ms. Both should report the change. Also
+include slow handlers that leave the destination unchanged.
 
 For controls that move on pointer entry, record the control's bounds at
 pointer-down and click. Verify both the target and its final position.
