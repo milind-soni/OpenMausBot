@@ -113,6 +113,17 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
     return { folder: now.folder, said: now.said };
   }
 
+  /** Nobody can say yet whether this move may begin, and it hasn't been a week. */
+  const tooEarly = (entry) => unknown(entry.at, entry.to.key) && now() - (entry.at0 ?? 0) <= GIVE_UP_MS;
+  /** What is left to do when the card's move, which has not begun, must not any more: the person wrote since, or cancelled.
+   * Null while the card still says that it moves. */
+  async function ended(entry) {
+    const answer = await say(entry.at, entry, { act: "go" });
+    if (!answer) return { done: () => again(entry) };
+    if (gone(answer)) return { done: () => tell(entry, { act: "cancel" }) };
+    return answer.ok && answer.body?.ask?.state === "moving" ? null : { done: () => drop(entry.id) };
+  }
+
   /** Each returns how long to wait before it is looked at again, or nothing once it wrote the next step down. */
   const steps = {
     /** The person's Move. `error`: why the card didn't take it, for the page that asked. */
@@ -126,27 +137,41 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       if (!answer.ok) throw Object.assign(new Error(typeof answer.body?.error === "string" ? answer.body.error : t("native.placeMove.refused.gone")), { said: true });
       return undefined;
     },
-    /** Until the bot is done answering; a message the person wrote meanwhile, or Cancel, ends it here. */
+    /** Until the bot is done answering, and until it is known whether the move may begin; a message the person wrote
+     * meanwhile, or Cancel, ends it here. */
     async wait(entry) {
-      const answer = await say(entry.at, entry, { act: "go" });
+      const early = tooEarly(entry), answer = await say(entry.at, entry, { act: "go", ...(early ? { wait: true } : {}) });
       if (!answer) return again(entry);
       if (gone(answer)) return tell(entry, { act: "cancel" });
       const state = answer.ok ? answer.body?.ask?.state : null;
+      if (state === "waiting" && early) return again(entry);
       if (state === "waiting") { tries.delete(entry.id); return lookMs; }
-      return state === "moving" ? next(entry, "start") : drop(entry.id);
+      // The week a place may stay unknown is one, whichever step waits for it.
+      return state === "moving" ? (unknown(entry.at, entry.to.key) ? put({ ...entry, phase: "start" }) : next(entry, "start")) : drop(entry.id);
     },
+    /** The card says the bot moves, and nothing of it has begun. This app may have been closed since: the card is asked
+     * again before it does. */
     async start(entry) {
-      if (await livesOn(entry.botId) === entry.to.key) return next(entry, "arrive");
+      const lives = await livesOn(entry.botId);
+      if (lives === entry.to.key) return next(entry, "arrive");
       const going = moving(entry.botId);
       if (going && !going.refused) {
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
+      // Moved by hand meanwhile, to some other place: the yes was to a move from where it was.
+      if (lives !== null && lives !== entry.at) return tell(entry, { act: "cancel" });
+      const over = await ended(entry);
+      if (over) return over.done();
       // A place that is still not known after a week is refused below, so the card asks again.
-      if (unknown(entry.at, entry.to.key) && now() - (entry.at0 ?? 0) <= GIVE_UP_MS) return again(entry);
+      if (tooEarly(entry)) return again(entry);
       try {
         const no = refuses(entry.at, entry.to.key);
         if (no) throw new Error(no);
-        await begin(entry.botId, entry.to.key, entry.code ? await promised(entry) : null);
+        const code = entry.code ? await promised(entry) : null;
+        // Reading a project takes a while, in which the person may have said no.
+        const late = code && await ended(entry);
+        if (late) return late.done();
+        await begin(entry.botId, entry.to.key, code);
       } catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
     },

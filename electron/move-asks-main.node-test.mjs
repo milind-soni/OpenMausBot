@@ -38,7 +38,8 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
       if (w.wrote) { card.state = "overtaken"; return shown(); }
       Object.assign(card, { state: "waiting", place: body.place, by: body.by });
     }
-    if (body.act === "go" && card.state === "waiting") card.state = w.wrote ? "overtaken" : w.busy ? "waiting" : "moving";
+    if (body.act === "go" && card.state === "waiting") card.state = w.lives !== key ? "ended" : w.wrote ? "overtaken" : w.busy || body.wait ? "waiting" : "moving";
+    else if (body.act === "go" && card.state === "moving" && w.lives === key && w.wrote) card.state = "overtaken";
     if (body.act === "cancel" && card.state !== "moved") card.state = "cancelled";
     if (body.act === "refused") Object.assign(card, { state: "asking", error: body.error });
     if (body.act === "code") card.code = body.code;
@@ -75,7 +76,7 @@ function world({ at = "computer", engine = "goes", ask = { state: "asking", note
         w.cards[key] ??= { ...w.cards[w.lives] };
         w.going = { key, name: key };
       },
-      code: async (_botId, key, words) => { w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said.filter((line) => !line.startsWith("folder:")) } : w.code; },
+      code: async (_botId, key, words) => { w.reading?.(); w.read = [...(w.read ?? []), key]; return words && w.code?.said ? { ...w.code, lines: w.code.said.filter((line) => !line.startsWith("folder:")) } : w.code; },
       refuses: (from, key) => w.shut?.(from, key) ?? null,
       unknown: () => w.unknown === true,
       moving: () => w.going, letGo: () => { w.closed.push("let go"); w.going = null; },
@@ -316,7 +317,7 @@ test("a yes waits while nobody can say yet whether the move may begin, over a re
   await w.asks.kick();
   await w.settle();
   await w.wake();
-  assert.deepEqual([state(w, "computer"), w.begun, parseMoveAsks(w.journal)[0].phase], ["moving", 0, "start"]);
+  assert.deepEqual([state(w, "computer"), w.begun, parseMoveAsks(w.journal)[0].phase], ["waiting", 0, "wait"], "it still says that it waits");
   Object.assign(w, { unknown: false, engine: "goes" });
   await w.asks.kick();
   await w.settle();
@@ -324,6 +325,57 @@ test("a yes waits while nobody can say yet whether the move may begin, over a re
   w.arrive();
   await w.wake();
   assert.deepEqual([state(w, "cloud"), w.went], ["moved", 1]);
+});
+
+/** What the person does on a card whose move has not begun, and how the card ends. */
+const SAYS_NO = [["writes a message", (w) => { w.wrote = true; }, "overtaken"], ["cancels", (w) => { w.cards.computer.state = "cancelled"; }, "cancelled"]];
+for (const [what, does, end] of SAYS_NO) {
+  test(`the person ${what} while nobody can say yet whether the move may begin: it doesn't, though the app was closed on a card that said it moves`, async () => {
+    for (const killed of [false, true]) {
+      const w = world();
+      if (!killed) w.unknown = true;
+      // The card took the last word before the move, and the app is gone before it writes that down.
+      else w.killWhen((value) => value.asks.some((ask) => ask.phase === "start"));
+      await w.asks.accept(CARD, "cloud").catch(() => {});
+      await w.settle();
+      assert.equal(state(w, "computer"), killed ? "moving" : "waiting");
+      w.unknown = true;
+      w.open();
+      await w.asks.kick();
+      await w.settle();
+      assert.deepEqual([w.begun, parseMoveAsks(w.journal)[0].phase], [0, killed ? "start" : "wait"]);
+      does(w);
+      await w.wake();
+      assert.deepEqual([state(w, "computer"), parseMoveAsks(w.journal)], [end, []], "it is over before the account is known");
+      w.unknown = false;
+      await w.asks.kick();
+      await w.settle();
+      assert.deepEqual([w.begun, w.asks.moving()], [0, false]);
+    }
+  });
+  test(`the person ${what} while the project is read just before the move begins: it doesn't`, async () => {
+    const w = world();
+    w.code = GOES;
+    w.reading = () => does(w);
+    await w.asks.accept({ ...CARD, code: GOES.said }, "cloud");
+    assert.deepEqual([w.begun, state(w, "computer"), parseMoveAsks(w.journal)], [0, end, []]);
+  });
+}
+
+test("a bot moved by hand while its card waits, or said to move before the app was closed, stays where it was moved", async () => {
+  for (const killed of [false, true]) {
+    const w = world();
+    if (killed) w.killWhen((value) => value.asks.some((ask) => ask.phase === "start")); else w.unknown = true;
+    await w.asks.accept(CARD, "cloud").catch(() => {});
+    w.unknown = true;
+    w.open();
+    await w.asks.kick();
+    await w.settle();
+    w.lives = SERVER;
+    await w.wake();
+    await w.wake();
+    assert.deepEqual([w.begun, w.lives, state(w, "computer"), parseMoveAsks(w.journal)], [0, SERVER, killed ? "cancelled" : "ended", []]);
+  }
 });
 
 test("a place still not known after a week: the card asks again, and never stays on its way", async () => {
