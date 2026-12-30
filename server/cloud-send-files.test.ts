@@ -118,6 +118,32 @@ describe("My Cloud takes a file", () => {
     expect(readFileSync(join(data, "workspaces", "b1", "plan (Mac).md"), "utf8")).toBe("this computer's, edited");
   });
 
+  it("says in its listing what a move last put at each path, also once the file is another one, and nothing of a file no move brought", async () => {
+    const listed = async () => {
+      let files: Array<{ path: string; came?: string }> = [];
+      await moveFilesRoute(deps(), { path: "/api/cloud-send/files", method: "GET", url: new URL("http://127.0.0.1/api/cloud-send/files"), auth: {} as never, req: {} as never,
+        res: { setHeader() {} } as never, json: ((_res: unknown, _status: number, body: { files: typeof files }) => { files = body.files; }) as never, readBody: (async () => null) as never });
+      return (name: string) => files.find((entry) => entry.path === `workspaces/b1/${name}`);
+    };
+    mkdirSync(join(data, "workspaces", "b1"), { recursive: true });
+    writeFileSync(join(data, "workspaces", "b1", "own.md"), "made here");
+    const brought = file("workspaces/b1/brought.md", "brought");
+    expect((await send({ ...brought, offset: 0 }, "brought")).status).toBe(201);
+    expect((await listed())("brought.md")).toMatchObject({ came: sha("brought") });
+    expect((await listed())("own.md")).not.toHaveProperty("came");
+    // Edited with its old date kept: what came is still said, and it is no longer that.
+    writeFileSync(join(data, "workspaces", "b1", "brought.md"), "changed here");
+    utimesSync(join(data, "workspaces", "b1", "brought.md"), new Date(2020, 1, 1), new Date(2020, 1, 1));
+    expect((await listed())("brought.md")).toMatchObject({ sha256: sha("changed here"), came: sha("brought") });
+    expect((await send({ ...file("workspaces/b1/brought.md", "next", "replace", { expect: sha("changed here") }), offset: 0 }, "next")).status).toBe(201);
+    expect((await listed())("brought.md")).toMatchObject({ sha256: sha("next"), came: sha("next") });
+    // A line cut short by a crash, and many that no longer count: the last whole one for each path does.
+    const record = join(data, "move-files", "b1.ndjson");
+    writeFileSync(record, `${`${JSON.stringify(["workspaces/b1/brought.md", sha("older")])}\n`.repeat(3_000)}${JSON.stringify(["workspaces/b1/brought.md", sha("last")])}\n["workspaces/b1/bro`);
+    expect((await listed())("brought.md")).toMatchObject({ came: sha("last") });
+    expect(readFileSync(record, "utf8")).toBe(`${JSON.stringify(["workspaces/b1/brought.md", sha("last")])}\n`);
+  });
+
   it("hands main a part of a bot file, never through a link", async () => {
     mkdirSync(join(data, "workspaces", "b1"), { recursive: true });
     writeFileSync(join(data, "workspaces", "b1", "part.md"), "0123456789");

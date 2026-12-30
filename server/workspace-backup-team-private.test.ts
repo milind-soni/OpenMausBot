@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+// @ts-expect-error Electron's dependency-free JavaScript is tested here too.
+import { planFiles } from "../electron/cloud-send-kinds.mjs";
+import { listBotFiles } from "./cloud-send-files.ts";
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { cameTo, recordCame } from "./move-files-came.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
@@ -114,6 +118,8 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     for (const path of ["bots/bobs-own/data.duckdb", "bots/bot/data.duckdb", "bots/bot/data.duckdb.wal"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(true);
     expect(omittedAsTeamPrivate("bots/bot/SOUL.md", privacy)).toBe(false);
     expect(omittedAsTeamPrivate("peoplesoft/x", privacy)).toBe(false);
+    for (const path of ["move-files", "move-files/bot.ndjson"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(true);
+    for (const path of ["move-files-2/x", "workspaces/bot/move-files/plan.md"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(false);
     for (const kept of ["events/bob-chat.ndjson", "native/bob-chat.ndjson", `memory-journal/bot--member-${BOB}.ndjson`]) expect(omittedAsTeamPrivate(kept, privacy), kept).toBe(true);
     for (const shared of ["events/main.ndjson", "native/main.ndjson", "memory-journal/bot.ndjson", "memory-journal/bot--room-room.ndjson"]) expect(omittedAsTeamPrivate(shared, privacy), shared).toBe(false);
     expect(withoutTeamPrivate([{ id: "bot", tasks: [{ threadId: "main" }, { threadId: "bob-chat" }] }, { id: "bobs-own", tasks: [] }], privacy)).toEqual([{ id: "bot", tasks: [{ threadId: "main" }] }]);
@@ -207,5 +213,30 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(textOf(join(home.data, "bots", "bot", "data.duckdb"))).toBe("team tables");
     expect(textOf(join(home.data, "bots", "bobs-own", "data.duckdb"))).toBe("Bob's own tables");
     expect(table(join(home.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["bob-chat", "bobs-inbox", "main", "outside-thread", "room-thread"]);
+  }, 60_000);
+
+  it("leaves out the record of moved files, which names those of private chats: a restored team keeps both of a file that differs", async () => {
+    /** What a bot coming back does with its newer plan where `data` was restored. */
+    const comesBack = async (data: string) => {
+      const path = "task-workspaces/bot/main/plan.md", came = cameTo(data, "bot");
+      const there = (await listBotFiles(data, ["bot"])).map((held) => (came.has(held.path) ? { ...held, came: came.get(held.path)! } : held));
+      expect(there.map((held) => held.path)).toContain(path);
+      return planFiles([{ path, size: 5, sha256: "f".repeat(64) }], new Map(there.map((held) => [held.path, held])), {}, "Studio", new Set(["bot"])).map(({ to, mode }: { to: string; mode: string }) => ({ to, mode }));
+    };
+    const moved = async () => {
+      const root = directory();
+      teamData(root);
+      for (const held of await listBotFiles(root, ["bot"])) recordCame(root, "bot", held.path, held.sha256);
+      expect(textOf(join(root, "move-files", "bot.ndjson"))).toContain("bob-chat/draft.md");
+      return root;
+    };
+    process.env.OMB_CLOUD_ROLE = "team";
+    const team = (await exported(await moved())).data;
+    expect(existsSync(join(team, "move-files"))).toBe(false);
+    expect(await comesBack(team)).toEqual([{ to: "task-workspaces/bot/main/plan (Studio).md", mode: "new" }]);
+
+    // A person's own backup carries it, so there the older one is still known to be untouched.
+    process.env.OMB_CLOUD_ROLE = "home";
+    expect(await comesBack((await exported(await moved())).data)).toEqual([{ to: "task-workspaces/bot/main/plan.md", mode: "replace" }]);
   }, 60_000);
 });
