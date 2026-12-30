@@ -395,9 +395,9 @@ async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
         await response.body?.cancel().catch(() => undefined);
         continue;
       }
-      // An answer that is not the server's JSON came from something in front of it, and over HTTP/2 it has no status text.
+      // An answer without the server's reason came from something in front of it, and over HTTP/2 it has no status text.
       const detail = await response.json().catch(() => null) as { error?: string; errorKey?: unknown; errorParams?: unknown } | null;
-      throw Object.assign(new Error(detail?.error || response.statusText || "upload failed"), { status: response.status, tooBig: response.status === 413 && !detail, errorKey: detail?.errorKey, errorParams: detail?.errorParams });
+      throw Object.assign(new Error(detail?.error || response.statusText || "upload failed"), { status: response.status, tooBig: response.status === 413 && !detail?.error, errorKey: detail?.errorKey, errorParams: detail?.errorParams });
     }
     try {
       return await response.json() as T;

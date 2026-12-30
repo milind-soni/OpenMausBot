@@ -625,6 +625,7 @@ describe("private document intake", () => {
 
   it.each([
     ["a host's own page", "<html><title>413</title></html>", { reason: "upload failed", tooBig: true }],
+    ["a host's own JSON", JSON.stringify({ status: 413 }), { reason: "upload failed", tooBig: true }],
     ["this server", JSON.stringify({ error: "file exceeds 104857600 bytes" }), { reason: "file exceeds 104857600 bytes" }],
   ])("asks once and names the size when %s answers 413", async (_, body, problem) => {
     // HTTP/2 has no status text.
