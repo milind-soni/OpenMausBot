@@ -2,8 +2,10 @@
 // CLI 2.1.332). Conversation rows carry `uuid` and `parentUuid` (or `logicalParentUuid`); the active branch ends at
 // the last `last-prompt` checkpoint (`leafUuid`, or `cutUuid` when rewound).
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { redactSecretsInText } from "../../../shared/redact.ts";
 import { transcriptPath } from "../../drivers/claude-transcript-images.ts";
@@ -11,15 +13,15 @@ import { claudeAccountEnv } from "../../engine-homes/own-claude.ts";
 import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
 import {
   fileStamp,
+  forEachNonEmptyLineBuffer,
   isUsableFolder,
   LruCache,
   oneLine,
-  parseJsonObject,
   parseTimestampMs,
-  readJsonObjectMembers,
-  readPlainEdgeLines,
+  readAdaptivePlainEdgeLines,
   type JsonRow,
 } from "../io.ts";
+import { parseClaudeSummaryRow, parseClaudeTranscriptLineBuffer } from "./claude-fast-parse.ts";
 import type {
   AgentSessionProvider,
   AgentSessionSource,
@@ -47,17 +49,6 @@ const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 const CLAUDE_SYNTHETIC_NO_RESPONSE = "No response requested.";
 const USAGE_TOKEN_KEYS = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"] as const;
 const MAX_TITLE_HELPER_MESSAGES = 6;
-
-const SUMMARY_FIELDS: ReadonlySet<string> = new Set([
-  "type", "subtype", "cwd", "relocatedCwd", "timestamp", "isSidechain", "parent_tool_use_id", "isMeta",
-  "isCompactSummary", "isApiErrorMessage", "is_api_error_message", "error", "apiError", "api_error",
-  "apiErrorStatus", "api_error_status", "closesQuietTurn", "local_command_source", "local_command_run", "commandRun",
-  "customTitle", "aiTitle", "agentName", "summary", "message", "attachment",
-]);
-
-const SYNTHETIC_PRESENCE_FIELDS: ReadonlySet<string> = new Set([
-  "local_command_source", "local_command_run", "commandRun",
-]);
 
 const HARNESS_TAG = /^<([a-z][a-z0-9_-]*)(?:[\s>]|$)/;
 const HARNESS_TAG_NAMES = new Set([
@@ -212,38 +203,11 @@ function isDisplayable(raw: JsonRow): boolean {
   return true;
 }
 
-function parseSummaryRow(line: string): JsonRow | undefined {
-  const members = readJsonObjectMembers(line, SUMMARY_FIELDS);
-  if (!members) return parseJsonObject(line);
-  const row: JsonRow = {};
-  try {
-    for (const [key, raw] of members) {
-      if (key === "message" || key === "attachment") continue;
-      if (SYNTHETIC_PRESENCE_FIELDS.has(key)) {
-        row[key] = raw !== "null" ? true : null;
-      } else if (raw.length > 512 && (key === "error" || key === "apiError" || key === "api_error")) {
-        row[key] = true;
-      } else {
-        row[key] = JSON.parse(raw);
-      }
-    }
-    const type = row.type;
-    if ((type === "user" || type === "assistant") && members.has("message")) {
-      row.message = JSON.parse(members.get("message")!);
-    } else if (type === "attachment" && members.has("attachment")) {
-      row.attachment = JSON.parse(members.get("attachment")!);
-    }
-    return row;
-  } catch {
-    return parseJsonObject(line);
-  }
-}
-
 function parseSummaryRows(lines: readonly string[]): JsonRow[] {
   const rows: JsonRow[] = [];
   for (const line of lines) {
     if (!line) continue;
-    const row = parseSummaryRow(line);
+    const row = parseClaudeSummaryRow(line);
     if (row) rows.push(row);
   }
   return rows;
@@ -307,8 +271,9 @@ function resolveClaudeTitle(
   id: string,
   cwd: string | null,
   wholeFile: boolean,
+  hasSidecar = true,
 ): string {
-  const sidecar = sidecarCustomTitle(file, id);
+  const sidecar = hasSidecar ? sidecarCustomTitle(file, id) : { title: "", mtimeMs: 0 };
   const inlineTitle = wholeFile ? head.customTitle : tail.customTitle || head.customTitle;
   const inlineAt = wholeFile ? head.customTitleAt : tail.customTitle ? tail.customTitleAt : head.customTitleAt;
   const customTitle = sidecar.title && (!inlineTitle || sidecar.mtimeMs >= inlineAt)
@@ -344,50 +309,82 @@ function claudeProjectBuckets(cwd: string): Set<string> {
   return buckets;
 }
 
+interface ClaudeDirCacheEntry {
+  mtimeMs: number;
+  files: Array<{ id: string; file: string; sidecarFile: string | null }>;
+}
+
+const claudeRootCache = new LruCache<string, { mtimeMs: number; dirs: string[] }>(32);
+const claudeDirCache = new LruCache<string, ClaudeDirCacheEntry>(512);
+
 function projectFolders(configDir: string): string[] {
   const root = join(resolve(configDir), "projects");
-  let names: string[];
+  let rootStats;
   try {
-    const rootStats = lstatSync(root);
+    rootStats = lstatSync(root);
     if (!rootStats.isDirectory() || rootStats.isSymbolicLink()) return [];
-    names = readdirSync(root);
   } catch {
     return [];
   }
+  const cached = claudeRootCache.get(root);
+  if (cached && cached.mtimeMs === rootStats.mtimeMs) return cached.dirs;
+  let dirents;
+  try { dirents = readdirSync(root, { withFileTypes: true }); } catch { return []; }
   const folders: string[] = [];
-  for (const name of names) {
-    const dir = join(root, name);
-    try {
-      const stats = lstatSync(dir);
-      if (stats.isDirectory() && !stats.isSymbolicLink()) folders.push(dir);
-    } catch { /* removed meanwhile */ }
+  for (const dirent of dirents) {
+    if (dirent.isDirectory() && !dirent.isSymbolicLink()) folders.push(join(root, dirent.name));
   }
+  claudeRootCache.set(root, { mtimeMs: rootStats.mtimeMs, dirs: folders });
   return folders;
 }
 
-export function discoverClaudeSessionEntries(configDir: string): DiscoveredSession<ClaudeSessionLocator>[] {
-  const all: Array<{ id: string; file: string; updatedAt: number; size: number }> = [];
-  for (const dir of projectFolders(configDir)) {
-    let names: string[];
-    try {
-      names = readdirSync(dir);
-    } catch {
+function claudeDirFiles(dir: string): Array<{ id: string; file: string; sidecarFile: string | null }> {
+  let dirStats;
+  try {
+    dirStats = lstatSync(dir);
+    if (!dirStats.isDirectory() || dirStats.isSymbolicLink()) return [];
+  } catch {
+    return [];
+  }
+  const cached = claudeDirCache.get(dir);
+  if (cached && cached.mtimeMs === dirStats.mtimeMs) return cached.files;
+  let dirents;
+  try { dirents = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  const subdirs = new Set<string>();
+  const jsonlFiles: Array<{ id: string; name: string }> = [];
+  for (const dirent of dirents) {
+    if (dirent.isSymbolicLink()) continue;
+    if (dirent.isDirectory()) {
+      if (dirent.name.length === 36 && AGENT_SESSION_UUID.test(dirent.name)) subdirs.add(dirent.name.toLowerCase());
       continue;
     }
-    for (const name of names) {
-      if (!name.endsWith(".jsonl")) continue;
-      const id = name.slice(0, -".jsonl".length);
-      if (!AGENT_SESSION_UUID.test(id)) continue;
-      const file = join(dir, name);
+    if (!dirent.isFile() || dirent.name.length !== 42 || !dirent.name.endsWith(".jsonl")) continue;
+    const id = dirent.name.slice(0, 36);
+    if (!AGENT_SESSION_UUID.test(id)) continue;
+    jsonlFiles.push({ id: id.toLowerCase(), name: dirent.name });
+  }
+  const files = jsonlFiles.map(({ id, name }) => ({
+    id,
+    file: join(dir, name),
+    sidecarFile: subdirs.has(id) ? join(dir, id, "custom-title.json") : null,
+  }));
+  claudeDirCache.set(dir, { mtimeMs: dirStats.mtimeMs, files });
+  return files;
+}
+
+export function discoverClaudeSessionEntries(configDir: string): DiscoveredSession<ClaudeSessionLocator>[] {
+  const all: Array<{ id: string; file: string; updatedAt: number; size: number; sidecarFile: string | null }> = [];
+  for (const dir of projectFolders(configDir)) {
+    for (const item of claudeDirFiles(dir)) {
       try {
-        const stats = lstatSync(file);
+        const stats = lstatSync(item.file);
         if (stats.isFile() && !stats.isSymbolicLink() && stats.size > 0) {
-          all.push({ id: id.toLowerCase(), file, updatedAt: stats.mtimeMs, size: stats.size });
+          all.push({ id: item.id, file: item.file, updatedAt: stats.mtimeMs, size: stats.size, sidecarFile: item.sidecarFile });
         }
       } catch { /* removed meanwhile */ }
     }
   }
-  all.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id) || a.file.localeCompare(b.file));
+  all.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   const seen = new Set<string>();
   const unique: DiscoveredSession<ClaudeSessionLocator>[] = [];
   for (const item of all) {
@@ -397,7 +394,7 @@ export function discoverClaudeSessionEntries(configDir: string): DiscoveredSessi
       id: item.id,
       updatedAt: item.updatedAt,
       size: item.size,
-      sidecarStamp: fileStamp(join(dirname(item.file), item.id, "custom-title.json")),
+      sidecarStamp: item.sidecarFile ? fileStamp(item.sidecarFile) : "",
       locator: { file: item.file },
     });
   }
@@ -477,35 +474,49 @@ function edgeInfoOf(entry: DiscoveredSession<ClaudeSessionLocator>): ClaudeEdgeI
   if (cached && cached.mtimeMs === entry.updatedAt && cached.size === entry.size && cached.sidecarStamp === entry.sidecarStamp) {
     return cached.info;
   }
-  const { headLines, tailLines, wholeFile } = readPlainEdgeLines(file, entry.size);
-  const headRows = parseSummaryRows(headLines);
-  const tailRows = tailLines.length ? parseSummaryRows(tailLines) : [];
-  const headTitles = collectTitles(headRows);
-  const tailTitles = tailRows.length ? collectTitles(tailRows) : emptyTitles();
   const bucket = basename(dirname(file));
-  const cwd = lastRelocated(tailRows) ?? lastRelocated(headRows) ?? bucketCwd(headRows, bucket) ?? bucketCwd(tailRows, bucket) ?? firstCwd(headRows) ?? firstCwd(tailRows);
-  const headPreview = previewOf(headRows);
-  const tailPreview = tailRows.length ? previewOf(tailRows) : null;
-  const sampledRows = tailRows.length ? [...headRows, ...tailRows] : headRows;
-  let userPromptCount = 0;
-  let displayableCount = 0;
-  for (const raw of sampledRows) {
-    if (!isDisplayable(raw)) continue;
-    displayableCount += 1;
-    const normalized = effectiveRow(raw);
-    if (normalized?.type === "user") userPromptCount += 1;
-  }
+  const parseSlice = (edges: { headLines: string[]; tailLines: string[]; wholeFile: boolean }) => {
+    const headRows = parseSummaryRows(edges.headLines);
+    const tailRows = edges.tailLines.length ? parseSummaryRows(edges.tailLines) : [];
+    const headTitles = collectTitles(headRows);
+    const tailTitles = tailRows.length ? collectTitles(tailRows) : emptyTitles();
+    const cwd = lastRelocated(tailRows) ?? lastRelocated(headRows) ?? bucketCwd(headRows, bucket) ?? bucketCwd(tailRows, bucket) ?? firstCwd(headRows) ?? firstCwd(tailRows);
+    const headPreview = previewOf(headRows);
+    const tailPreview = tailRows.length ? previewOf(tailRows) : null;
+    const sampledRows = tailRows.length ? [...headRows, ...tailRows] : headRows;
+    let userPromptCount = 0;
+    let displayableCount = 0;
+    for (const raw of sampledRows) {
+      if (!isDisplayable(raw)) continue;
+      displayableCount += 1;
+      const normalized = effectiveRow(raw);
+      if (normalized?.type === "user") userPromptCount += 1;
+    }
+    return { headRows, tailRows, headTitles, tailTitles, cwd, headPreview, tailPreview, userPromptCount, displayableCount, wholeFile: edges.wholeFile };
+  };
+  let fastParsed: ReturnType<typeof parseSlice> | null = null;
+  let fastSatisfied = false;
+  const edges = readAdaptivePlainEdgeLines(file, entry.size, (fast) => {
+    fastParsed = parseSlice(fast);
+    fastSatisfied = Boolean(
+      fastParsed.cwd && fastParsed.displayableCount > 0
+      && (fastParsed.headTitles.firstPrompt || fastParsed.headTitles.customTitle || fastParsed.tailTitles.customTitle || fastParsed.headTitles.aiTitle || fastParsed.tailTitles.aiTitle)
+      && (fastParsed.tailPreview?.preview || fastParsed.headPreview.preview),
+    );
+    return fastSatisfied;
+  });
+  const parsed = fastSatisfied && fastParsed ? fastParsed : parseSlice(edges);
   const info: ClaudeEdgeInfo = {
-    cwd,
-    title: resolveClaudeTitle(headTitles, tailTitles, file, entry.id, cwd, wholeFile),
-    firstPrompt: headTitles.firstPrompt || tailTitles.firstPrompt,
-    hasMessages: displayableCount > 0,
-    userPromptCount: wholeFile ? userPromptCount : userPromptCount + 2,
-    displayableCount: wholeFile ? displayableCount : displayableCount + MAX_TITLE_HELPER_MESSAGES,
-    createdAt: firstTimestamp(headRows) ?? entry.updatedAt,
-    preview: tailPreview?.preview || headPreview.preview,
-    previewRole: tailPreview?.preview ? tailPreview.previewRole : headPreview.previewRole,
-    model: tailPreview?.model ?? headPreview.model,
+    cwd: parsed.cwd,
+    title: resolveClaudeTitle(parsed.headTitles, parsed.tailTitles, file, entry.id, parsed.cwd, parsed.wholeFile, entry.sidecarStamp !== ""),
+    firstPrompt: parsed.headTitles.firstPrompt || parsed.tailTitles.firstPrompt,
+    hasMessages: parsed.displayableCount > 0,
+    userPromptCount: parsed.wholeFile ? parsed.userPromptCount : parsed.userPromptCount + 2,
+    displayableCount: parsed.wholeFile ? parsed.displayableCount : parsed.displayableCount + MAX_TITLE_HELPER_MESSAGES,
+    createdAt: firstTimestamp(parsed.headRows) ?? entry.updatedAt,
+    preview: parsed.tailPreview?.preview || parsed.headPreview.preview,
+    previewRole: parsed.tailPreview?.preview ? parsed.tailPreview.previewRole : parsed.headPreview.previewRole,
+    model: parsed.tailPreview?.model ?? parsed.headPreview.model,
   };
   edgeCache.set(file, { mtimeMs: entry.updatedAt, size: entry.size, sidecarStamp: entry.sidecarStamp, info });
   return info;
@@ -557,6 +568,7 @@ function linesForRow(
   cwd: string | null,
   results: ReadonlyMap<string, { output?: string; ok?: boolean }>,
   onToolUse?: (toolUseId: string, line: PickedMessage) => void,
+  textOnly = false,
 ): PickedMessage[] {
   const row = effectiveRow(raw);
   if (!row || !isMainChainRow(row) || isClaudeErrorRow(row)) return [];
@@ -583,7 +595,7 @@ function linesForRow(
   for (const block of blocks) {
     if (block.type === "text" && typeof block.text === "string") {
       textBuffer.push(block.text);
-    } else if (block.type === "tool_use" && row.type === "assistant" && row.isMeta !== true) {
+    } else if (!textOnly && block.type === "tool_use" && row.type === "assistant" && row.isMeta !== true) {
       flushText();
       const toolUseId = typeof block.id === "string" ? block.id : "";
       const line: PickedMessage = { role: "bot", kind: "activity", tool: toolOf(block, results.get(toolUseId)), at, cwd };
@@ -598,32 +610,59 @@ function linesForRow(
 export function readClaudeTranscriptSync(
   configDir: string,
   sessionId: string,
-  options: { taken?: ReadonlySet<string>; entry?: DiscoveredSession<ClaudeSessionLocator> } = {},
+  options: { taken?: ReadonlySet<string>; entry?: DiscoveredSession<ClaudeSessionLocator>; textOnly?: boolean } = {},
 ): AgentSessionRead {
   if (!AGENT_SESSION_UUID.test(sessionId)) return { ok: false, reason: "invalid", error: "That is not a Claude Code session ID." };
   const id = sessionId.toLowerCase();
   if (options.taken?.has(id)) return { ok: false, reason: "taken", error: "This Claude Code session is already open in another conversation." };
   const found = options.entry ?? discoverClaudeSessionEntries(configDir).find((entry) => entry.id === id);
   if (!found) return { ok: false, reason: "not-found", error: "No Claude Code session with that ID was found on this computer." };
-  let text: string;
+  let buffer: Buffer;
   try {
     if (lstatSync(found.locator.file).size > AGENT_SESSION_MAX_BYTES) {
       return { ok: false, reason: "oversized", error: "This Claude Code session's transcript is too large to import." };
     }
-    text = readFileSync(found.locator.file, "utf8");
+    buffer = readFileSync(found.locator.file);
   } catch {
     return { ok: false, reason: "unreadable", error: "This Claude Code session's transcript could not be read." };
   }
+  return parseClaudeTranscriptBuffer(configDir, id, found, buffer, options.textOnly === true);
+}
 
-  const rows: JsonRow[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (!line) continue;
-    if (line.includes('"file-history-snapshot"') || line.includes('"queue-operation"')) {
-      if (!line.includes('"parentUuid"')) continue;
+async function readClaudeTranscriptAsync(
+  configDir: string,
+  sessionId: string,
+  options: { taken?: ReadonlySet<string>; entry?: DiscoveredSession<ClaudeSessionLocator>; textOnly?: boolean } = {},
+): Promise<AgentSessionRead> {
+  if (!AGENT_SESSION_UUID.test(sessionId)) return { ok: false, reason: "invalid", error: "That is not a Claude Code session ID." };
+  const id = sessionId.toLowerCase();
+  if (options.taken?.has(id)) return { ok: false, reason: "taken", error: "This Claude Code session is already open in another conversation." };
+  const found = options.entry ?? discoverClaudeSessionEntries(configDir).find((entry) => entry.id === id);
+  if (!found) return { ok: false, reason: "not-found", error: "No Claude Code session with that ID was found on this computer." };
+  let buffer: Buffer;
+  try {
+    if ((await lstat(found.locator.file)).size > AGENT_SESSION_MAX_BYTES) {
+      return { ok: false, reason: "oversized", error: "This Claude Code session's transcript is too large to import." };
     }
-    const parsed = parseJsonObject(line);
-    if (parsed) rows.push(parsed);
+    buffer = await readFile(found.locator.file);
+  } catch {
+    return { ok: false, reason: "unreadable", error: "This Claude Code session's transcript could not be read." };
   }
+  return parseClaudeTranscriptBuffer(configDir, id, found, buffer, options.textOnly === true);
+}
+
+function parseClaudeTranscriptBuffer(
+  configDir: string,
+  id: string,
+  found: DiscoveredSession<ClaudeSessionLocator>,
+  buffer: Buffer,
+  textOnly: boolean,
+): AgentSessionRead {
+  const rows: JsonRow[] = [];
+  forEachNonEmptyLineBuffer(buffer, (start, end) => {
+    const parsed = parseClaudeTranscriptLineBuffer(buffer.subarray(start, end), textOnly);
+    if (parsed) rows.push(parsed);
+  });
   const nodes = new Map<string, { parent: string | null; logicalParent: string | null; row: JsonRow }>();
   const displayable: Array<{ uuid: string; row: JsonRow; index: number }> = [];
   const parents = new Set<string>();
@@ -679,11 +718,13 @@ export function readClaudeTranscriptSync(
     }
     chain.reverse();
     const results = new Map<string, { output?: string; ok?: boolean }>();
-    for (const row of chain) {
-      if (row.type === "user" && isMainChainRow(row)) {
-        for (const block of blocksOf(row)) {
-          if (block.type === "tool_result" && typeof block.tool_use_id === "string" && block.tool_use_id) {
-            results.set(block.tool_use_id, resultOf(block));
+    if (!textOnly) {
+      for (const row of chain) {
+        if (row.type === "user" && isMainChainRow(row)) {
+          for (const block of blocksOf(row)) {
+            if (block.type === "tool_result" && typeof block.tool_use_id === "string" && block.tool_use_id) {
+              results.set(block.tool_use_id, resultOf(block));
+            }
           }
         }
       }
@@ -694,7 +735,7 @@ export function readClaudeTranscriptSync(
         messages.push({ role: "bot", kind: "compaction", importedCompaction: true, at: atOf(row), cwd: cwdOf(row) });
         continue;
       }
-      messages.push(...linesForRow(row, atOf(row), cwdOf(row), results));
+      messages.push(...linesForRow(row, atOf(row), cwdOf(row), results, undefined, textOnly));
     }
     return messages;
   };
@@ -708,7 +749,7 @@ export function readClaudeTranscriptSync(
         messages.push({ role: "bot", kind: "compaction", importedCompaction: true, at: atOf(row), cwd: cwdOf(row) });
         continue;
       }
-      if (row.type === "user" && isMainChainRow(row)) {
+      if (!textOnly && row.type === "user" && isMainChainRow(row)) {
         for (const block of blocksOf(row)) {
           if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
             const target = tools.get(block.tool_use_id);
@@ -720,7 +761,7 @@ export function readClaudeTranscriptSync(
           }
         }
       }
-      messages.push(...linesForRow(row, atOf(row), cwdOf(row), emptyResults, (idKey, line) => tools.set(idKey, line)));
+      messages.push(...linesForRow(row, atOf(row), cwdOf(row), emptyResults, (idKey, line) => tools.set(idKey, line), textOnly));
     }
     return messages;
   };
@@ -755,7 +796,7 @@ export function readClaudeTranscriptSync(
     ?? null;
   if (!cwd) return { ok: false, reason: "no-cwd", error: "This Claude Code session records no working folder, so it can't be continued here." };
 
-  const title = resolveClaudeTitle(titles, emptyTitles(), found.locator.file, id, cwd, true);
+  const title = resolveClaudeTitle(titles, emptyTitles(), found.locator.file, id, cwd, true, found.sidecarStamp !== "");
   return {
     ok: true,
     session: {
@@ -830,7 +871,7 @@ export const ClaudeSessionProvider: AgentSessionProvider<ClaudeSessionLocator> =
   },
 
   async readTranscript(home, id, options) {
-    return readClaudeTranscriptSync(home, id, options);
+    return isMainThread ? readClaudeTranscriptAsync(home, id, options) : readClaudeTranscriptSync(home, id, options);
   },
 
   isIndexable(_entry, transcript: AgentSessionTranscript): boolean {

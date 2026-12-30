@@ -46,6 +46,7 @@ const MINIFY_OPTIONS = {
 const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
+  "agent-session-parse.worker.ts",
   "text-changes.worker.ts",
   "lending-memory.worker.ts",
   // the `openmausbot` command

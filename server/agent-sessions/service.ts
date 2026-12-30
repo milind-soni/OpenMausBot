@@ -2,7 +2,8 @@ import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { newId, type ModelSelection } from "../contracts.ts";
 import type { BotRecord, Store, TaskRecord } from "../store.ts";
-import { isUsableFolder, LruCache, yieldToEventLoop } from "./io.ts";
+import { isUsableFolder, LruCache, normalizeNfcFast, yieldToEventLoop } from "./io.ts";
+import { agentSessionWorkerPool, canUseWorkerPool, canUseWorkerPoolForSummaries } from "./worker-pool.ts";
 import type { AgentSessionProvider, AgentSessionSource, DiscoveredSession } from "./provider.ts";
 import type { AgentSessionRegistry } from "./registry.ts";
 import type {
@@ -27,8 +28,109 @@ import {
   type AgentSessionSummaryDraft,
 } from "./types.ts";
 
-const SUMMARY_YIELD_EVERY = 32;
+const SUMMARY_YIELD_INTERVAL_MS = 6;
+const SUMMARY_CONCURRENCY = 16;
 const COUNT_CACHE_ENTRIES = 4096;
+const SUMMARY_CACHE_ENTRIES = 8192;
+
+const summaryCache = new LruCache<string, {
+  updatedAt: number;
+  size: number;
+  sidecarStamp: string;
+  summary: AgentSessionSummaryDraft | null;
+}>(SUMMARY_CACHE_ENTRIES);
+
+function matchesSummaryQuery(summary: AgentSessionSummaryDraft, query: string): boolean {
+  const searchable = normalizeNfcFast([
+    summary.id, summary.title, summary.preview, summary.model ?? "", summary.cwd ?? "",
+    ...(summary.searchableExtras ?? []),
+  ].join("\n")).toLowerCase();
+  return searchable.includes(query);
+}
+
+async function resolveProviderSummaries(
+  provider: AgentSessionProvider<any>,
+  home: string,
+  taken: ReadonlySet<string>,
+  query: string,
+  cachedSummaries?: (entries: readonly DiscoveredSession[]) => CachedSummaryLookup,
+): Promise<AgentSessionSummaryDraft[]> {
+  const entries = await provider.discover(home);
+  if (!entries.length) return [];
+  const cached = cachedSummaries?.(entries);
+  const matched: AgentSessionSummaryDraft[] = [];
+  const uncached: DiscoveredSession[] = [];
+  const useSummaryCache = canUseWorkerPool(provider, 24);
+  const keyPrefix = useSummaryCache ? `${provider.id}\0${home}\0` : "";
+
+  for (const entry of entries) {
+    if (taken.has(entry.id) || cached?.excluded.has(entry.id)) continue;
+    const hit = cached?.summaries.get(entry.id);
+    if (hit) {
+      if (!query || matchesSummaryQuery(hit, query)) matched.push(hit);
+      continue;
+    }
+    if (useSummaryCache) {
+      const mem = summaryCache.get(`${keyPrefix}${entry.id}`);
+      if (mem && mem.updatedAt === entry.updatedAt && mem.size === entry.size && mem.sidecarStamp === entry.sidecarStamp) {
+        if (mem.summary && (!query || matchesSummaryQuery(mem.summary, query))) matched.push(mem.summary);
+        continue;
+      }
+    }
+    uncached.push(entry);
+  }
+
+  if (uncached.length > 0) {
+    let workerSummaries: Array<AgentSessionSummaryDraft | null> | null = null;
+    if (canUseWorkerPoolForSummaries(provider, uncached.length)) {
+      workerSummaries = await agentSessionWorkerPool.readSummaries(provider.id, home, uncached);
+    }
+    if (workerSummaries) {
+      for (let i = 0; i < uncached.length; i += 1) {
+        const entry = uncached[i]!;
+        const summary = workerSummaries[i] ?? null;
+        if (useSummaryCache) {
+          summaryCache.set(`${keyPrefix}${entry.id}`, {
+            updatedAt: entry.updatedAt,
+            size: entry.size,
+            sidecarStamp: entry.sidecarStamp,
+            summary,
+          });
+        }
+        if (summary && (!query || matchesSummaryQuery(summary, query))) matched.push(summary);
+      }
+    } else {
+      let cursor = 0;
+      let lastYieldAt = performance.now();
+      const workers = Math.min(SUMMARY_CONCURRENCY, uncached.length);
+      await Promise.all(Array.from({ length: workers }, async () => {
+        for (;;) {
+          const index = cursor;
+          cursor += 1;
+          if (index >= uncached.length) break;
+          if (performance.now() - lastYieldAt >= SUMMARY_YIELD_INTERVAL_MS) {
+            await yieldToEventLoop();
+            lastYieldAt = performance.now();
+          }
+          const entry = uncached[index]!;
+          const summary = await provider.readSummary(home, entry);
+          if (useSummaryCache) {
+            summaryCache.set(`${keyPrefix}${entry.id}`, {
+              updatedAt: entry.updatedAt,
+              size: entry.size,
+              sidecarStamp: entry.sidecarStamp,
+              summary,
+            });
+          }
+          if (summary && (!query || matchesSummaryQuery(summary, query))) {
+            matched.push(summary);
+          }
+        }
+      }));
+    }
+  }
+  return matched;
+}
 
 export interface AgentSessionListPage extends AgentSessionList {
   native: boolean;
@@ -69,35 +171,16 @@ export async function listProviderSessions(
   const limit = Math.min(AGENT_SESSION_LIST_LIMIT, Math.max(1, Math.floor(options.limit ?? AGENT_SESSION_LIST_LIMIT)));
   const taken = options.taken ?? new Set<string>();
   const cursor = options.cursor;
-  const query = options.query?.trim().normalize("NFC").toLowerCase().slice(0, 200) ?? "";
+  const query = normalizeNfcFast(options.query?.trim() ?? "").toLowerCase().slice(0, 200);
   const sort: AgentSessionSort = options.sort === "created" ? "created" : "updated";
-  const entries = await provider.discover(home);
-  const cached = options.cachedSummaries?.(entries);
-  const matched: AgentSessionSummaryDraft[] = [];
-
-  for (let index = 0; index < entries.length; index += 1) {
-    if (index > 0 && index % SUMMARY_YIELD_EVERY === 0) await yieldToEventLoop();
-    const entry = entries[index]!;
-    if (taken.has(entry.id)) continue;
-    if (cached?.excluded.has(entry.id)) continue;
-    const summary = cached?.summaries.get(entry.id) ?? await provider.readSummary(home, entry);
-    if (!summary) continue;
-    if (query) {
-      const searchable = [
-        summary.id, summary.title, summary.preview, summary.model ?? "", summary.cwd ?? "",
-        ...(summary.searchableExtras ?? []),
-      ].join("\n").normalize("NFC").toLowerCase();
-      if (!searchable.includes(query)) continue;
-    }
-    matched.push(summary);
-  }
+  const matched = await resolveProviderSummaries(provider, home, taken, query, options.cachedSummaries);
 
   const projectTotals = new Map<string, number>();
   for (const item of matched) {
     projectTotals.set(item.projectKey, (projectTotals.get(item.projectKey) ?? 0) + 1);
   }
   const keyOf = (item: AgentSessionSummaryDraft) => (sort === "created" ? item.createdAt : item.updatedAt);
-  matched.sort((a, b) => keyOf(b) - keyOf(a) || a.id.localeCompare(b.id));
+  matched.sort((a, b) => keyOf(b) - keyOf(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   const start = cursor
     ? matched.findIndex((item) => {
@@ -154,30 +237,26 @@ async function listMultipleProviderSessions(
 ): Promise<AgentSessionList> {
   const limit = Math.min(AGENT_SESSION_LIST_LIMIT, Math.max(1, Math.floor(options.limit ?? AGENT_SESSION_LIST_LIMIT)));
   const cursor = options.cursor;
-  const query = options.query?.trim().normalize("NFC").toLowerCase().slice(0, 200) ?? "";
+  const query = normalizeNfcFast(options.query?.trim() ?? "").toLowerCase().slice(0, 200);
   const sort: AgentSessionSort = options.sort === "created" ? "created" : "updated";
+  const perTarget = await Promise.all(
+    targets.map(async (target) => ({
+      agent: target.provider.id,
+      summaries: await resolveProviderSummaries(
+        target.provider,
+        target.source.home,
+        target.taken,
+        query,
+        target.cachedSummaries,
+      ),
+    })),
+  );
   const matched: Array<{ agent: AgentSessionAgent; groupKey: string; summary: AgentSessionSummaryDraft }> = [];
-
-  for (const target of targets) {
-    const entries = await target.provider.discover(target.source.home);
-    const cached = target.cachedSummaries?.(entries);
-    for (let index = 0; index < entries.length; index += 1) {
-      if (index > 0 && index % SUMMARY_YIELD_EVERY === 0) await yieldToEventLoop();
-      const entry = entries[index]!;
-      if (target.taken.has(entry.id)) continue;
-      if (cached?.excluded.has(entry.id)) continue;
-      const summary = cached?.summaries.get(entry.id) ?? await target.provider.readSummary(target.source.home, entry);
-      if (!summary) continue;
-      if (query) {
-        const searchable = [
-          summary.id, summary.title, summary.preview, summary.model ?? "", summary.cwd ?? "",
-          ...(summary.searchableExtras ?? []),
-        ].join("\n").normalize("NFC").toLowerCase();
-        if (!searchable.includes(query)) continue;
-      }
+  for (const { agent, summaries } of perTarget) {
+    for (const summary of summaries) {
       matched.push({
-        agent: target.provider.id,
-        groupKey: summary.cwd ?? `${target.provider.id}:${summary.projectKey}`,
+        agent,
+        groupKey: summary.cwd ?? `${agent}:${summary.projectKey}`,
         summary,
       });
     }
@@ -188,7 +267,12 @@ async function listMultipleProviderSessions(
     projectTotals.set(item.groupKey, (projectTotals.get(item.groupKey) ?? 0) + 1);
   }
   const keyOf = (item: { summary: AgentSessionSummaryDraft }) => (sort === "created" ? item.summary.createdAt : item.summary.updatedAt);
-  matched.sort((a, b) => keyOf(b) - keyOf(a) || a.summary.id.localeCompare(b.summary.id) || a.agent.localeCompare(b.agent));
+  matched.sort((a, b) => {
+    const diff = keyOf(b) - keyOf(a);
+    if (diff) return diff;
+    if (a.summary.id !== b.summary.id) return a.summary.id < b.summary.id ? -1 : 1;
+    return a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0;
+  });
 
   const start = cursor
     ? matched.findIndex((item) => {
@@ -285,7 +369,7 @@ export async function countProviderSessionMessages(
       continue;
     }
     await yieldToEventLoop();
-    const read = await provider.readTranscript(home, id, { entry });
+    const read = await provider.readTranscript(home, id, { entry, textOnly: true });
     const count = read.ok ? read.session.messages.filter((message) => message.kind === "text").length : read.reason === "empty" ? 0 : null;
     if (read.ok || read.reason !== "unreadable") {
       sharedCountCache.set(cacheKey, { updatedAt: entry.updatedAt, size: entry.size, sidecarStamp: entry.sidecarStamp, count });
@@ -565,20 +649,19 @@ export class AgentSessionService {
       if (!folder.cwd) return { ok: false, status: 400, error: "This session records no working folder, so it can't be continued here." };
 
       const instanceId = source.native ? source.instanceId : undefined;
-      let resumeCursor: unknown;
-      if (instanceId !== undefined) {
-        if (provider.prepareNativeResume) {
-          const prepared = await provider.prepareNativeResume(source, read.session);
-          if (prepared.ok) resumeCursor = prepared.resumeCursor;
-          else console.error(prepared.warning);
-        } else {
-          resumeCursor = read.session.id;
-        }
-      }
-
       const task = this.deps.store.createTask(bot.id, read.session.title, true, undefined, undefined, undefined, undefined, folder.cwd);
       if (!task) return { ok: false, status: 500, error: "couldn't create that task" };
       try {
+        let resumeCursor: unknown;
+        if (instanceId !== undefined) {
+          if (provider.prepareNativeResume) {
+            const prepared = await provider.prepareNativeResume(source, read.session, { botId: bot.id, threadId: task.threadId });
+            if (prepared.ok) resumeCursor = prepared.resumeCursor;
+            else console.error(prepared.warning);
+          } else {
+            resumeCursor = read.session.id;
+          }
+        }
         let parentId: string | null = null;
         const messages = read.session.messages.map((message: AgentSessionMessage) => {
           const id = newId();

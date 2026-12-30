@@ -14,45 +14,15 @@ import { useStoreDispatch } from "@/state/store-select";
 import { useMenuMotion } from "./MenuMotion";
 import { Select } from "./Select";
 import { nextMenuIndex } from "./SidebarPopoverMenu";
-import { ClaudeMark, CodexMark } from "./ProviderIcons";
+import {
+  getAgentIcon,
+  getAgentLabel,
+  getDefaultSelectedAgents,
+  normalizeAgentOptions,
+  type AgentOption,
+} from "./agent-session-catalog";
 
 type NonNativeReason = "cross-agent" | "managed" | "custom-endpoint";
-
-interface AgentOption {
-  id: ImportAgent;
-  label: string;
-}
-
-const AGENT_LABEL_KEYS: Record<string, Parameters<typeof t>[0]> = {
-  claude: "agentSessions.claudeCode",
-  codex: "agentSessions.codex",
-};
-
-const AGENT_ICONS: Record<string, () => ReactNode> = {
-  claude: () => <ClaudeMark size={16} />,
-  codex: () => <CodexMark size={16} />,
-};
-
-const fallbackAgentLabel = (id: ImportAgent): string => {
-  const key = AGENT_LABEL_KEYS[id];
-  return key ? t(key) : id;
-};
-
-const normalizeAgentOptions = (
-  raw: ReadonlyArray<ImportAgent | AgentOption> | undefined,
-  fallbackId: ImportAgent,
-): AgentOption[] => {
-  const parsed = (raw ?? [])
-    .map((entry): AgentOption | null => {
-      if (typeof entry === "string" && entry.trim()) return { id: entry, label: fallbackAgentLabel(entry) };
-      if (entry && typeof entry === "object" && typeof entry.id === "string" && entry.id.trim()) {
-        return { id: entry.id, label: typeof entry.label === "string" && entry.label.trim() ? entry.label : fallbackAgentLabel(entry.id) };
-      }
-      return null;
-    })
-    .filter((entry): entry is AgentOption => entry !== null);
-  return parsed.length ? parsed : [{ id: fallbackId, label: fallbackAgentLabel(fallbackId) }];
-};
 
 interface AgentSession {
   agent: ImportAgent;
@@ -314,10 +284,11 @@ function AgentFilterPopover({
 /** Closes itself once the imported conversation is selected. */
 export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onReturnFocus }: { bot: Bot; agent: ImportAgent; onClose: () => void; onReturnFocus?: () => void }) {
   const dispatch = useStoreDispatch();
-  const [selectedAgents, setSelectedAgents] = useState<ImportAgent[]>([nativeAgent]);
-  const [availableAgents, setAvailableAgents] = useState<readonly AgentOption[]>(() => [
-    { id: nativeAgent, label: fallbackAgentLabel(nativeAgent) },
-  ]);
+  const defaultAgents = useMemo(() => getDefaultSelectedAgents(nativeAgent), [nativeAgent]);
+  const [selectedAgents, setSelectedAgents] = useState<ImportAgent[]>(() => getDefaultSelectedAgents(nativeAgent));
+  const [availableAgents, setAvailableAgents] = useState<readonly AgentOption[]>(() =>
+    getDefaultSelectedAgents(nativeAgent).map((id) => ({ id, label: getAgentLabel(id) })),
+  );
   const [sessions, setSessions] = useState<AgentSession[] | null>(null);
   const [nativeResume, setNativeResume] = useState(true);
   const [agentMeta, setAgentMeta] = useState<Record<string, { native: boolean; nonNativeReason?: NonNativeReason }>>({});
@@ -649,14 +620,8 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
   }, [sessions]);
   const countLabel = (count: number) => count === 1 ? t("agentSessions.messagesOne") : t("agentSessions.messagesMany", { count });
   const labelByAgent = useMemo(() => new Map(availableAgents.map((option) => [option.id, option.label])), [availableAgents]);
-  const agentLabel = (value: ImportAgent) => {
-    const key = AGENT_LABEL_KEYS[value];
-    return key ? t(key) : labelByAgent.get(value) ?? value;
-  };
-  const agentIcon = (value: ImportAgent) => {
-    const renderIcon = AGENT_ICONS[value];
-    return renderIcon ? renderIcon() : <History size={16} aria-hidden="true" />;
-  };
+  const agentLabel = (value: ImportAgent) => getAgentLabel(value, labelByAgent);
+  const agentIcon = (value: ImportAgent) => getAgentIcon(value);
   const toggleAgent = (id: ImportAgent) => {
     setSelectedAgents((current) => {
       if (current.includes(id)) return current.filter((item) => item !== id);
@@ -672,12 +637,13 @@ export function AgentSessionImportDialog({ bot, agent: nativeAgent, onClose, onR
   });
   const clearAgents = () => setSelectedAgents((current) => (current.length === 0 ? current : []));
   const noAgentsSelected = selectedAgents.length === 0;
-  const filterModified = selectedAgents.length !== 1 || selectedAgents[0] !== nativeAgent;
-  const otherSelectedAgents = selectedAgents.filter((id) => id !== nativeAgent);
-  const nativeSelectedMeta = selectedAgents.includes(nativeAgent) ? agentMeta[nativeAgent] : undefined;
+  const filterModified = selectedAgents.length !== defaultAgents.length
+    || defaultAgents.some((id, index) => selectedAgents[index] !== id);
+  const otherSelectedAgents = selectedAgents.filter((id) => !defaultAgents.includes(id));
+  const anyNativeDegraded = defaultAgents.some((id) => selectedAgents.includes(id) && agentMeta[id] && !agentMeta[id]!.native);
   const nonNativeHint = noAgentsSelected
     ? null
-    : nativeSelectedMeta && !nativeSelectedMeta.native
+    : anyNativeDegraded
       ? t("agentSessions.newConversationHint")
       : otherSelectedAgents.length > 0
         ? t("agentSessions.crossAgentHint", {

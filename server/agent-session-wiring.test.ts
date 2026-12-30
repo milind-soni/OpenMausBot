@@ -8,7 +8,7 @@ import { ownCodexAccountHome } from "./drivers/codex-shared-home.ts";
 import type { BotRecord, TaskRecord } from "./store.ts";
 import type { AgentSessionProvider } from "./agent-sessions/provider.ts";
 import { createDefaultAgentSessionRegistry } from "./agent-sessions/providers/built-in.ts";
-import type { AgentSessionRegistry } from "./agent-sessions/registry.ts";
+import { AgentSessionRegistry } from "./agent-sessions/registry.ts";
 import { createAgentSessionRoutesFor, type ManagedAgentSessionRoutes } from "./agent-sessions/wiring.ts";
 
 const CLAUDE_SESSION = "11111111-1111-4111-8111-111111111111";
@@ -280,8 +280,7 @@ describe("createAgentSessionRoutesFor", () => {
     mkdirSync(localBgDir, { recursive: true });
     mkdirSync(cloudBgDir, { recursive: true });
 
-    const localRegistry = createDefaultAgentSessionRegistry();
-    localRegistry.register(makeBgProvider(() => { localDiscoveries += 1; }));
+    const localRegistry = new AgentSessionRegistry([makeBgProvider(() => { localDiscoveries += 1; })]);
     const localHandler = createAgentSessionRoutesFor({
       store: { bot: () => null, bots: [], createTask: () => ({} as never), importTranscript: () => {}, patchTask: () => {} } as never,
       cfg: {} as AppConfig,
@@ -295,8 +294,7 @@ describe("createAgentSessionRoutesFor", () => {
     });
     openHandlers.push(localHandler);
 
-    const cloudRegistry = createDefaultAgentSessionRegistry();
-    cloudRegistry.register(makeBgProvider(() => { cloudDiscoveries += 1; }));
+    const cloudRegistry = new AgentSessionRegistry([makeBgProvider(() => { cloudDiscoveries += 1; })]);
     const cloudHandler = createAgentSessionRoutesFor({
       store: { bot: () => null, bots: [], createTask: () => ({} as never), importTranscript: () => {}, patchTask: () => {} } as never,
       cfg: {} as AppConfig,

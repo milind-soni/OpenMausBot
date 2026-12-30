@@ -58,7 +58,7 @@ export function createAgentSessionRoutesFor(options: {
       instanceId,
       dataDir,
       env: process.env,
-      isNative: nativeProvider?.id === targetProvider.id,
+      isNative: targetProvider.nativeDriverKinds.includes(entry.driver),
     });
   };
 
@@ -69,8 +69,9 @@ export function createAgentSessionRoutesFor(options: {
     const matchesInstance = (instanceId: string): boolean => {
       if (!agent) return true;
       const driver = configs[instanceId]?.driver;
-      const owner = driver ? registry.forDriver(driver)?.id : undefined;
-      return owner === undefined || owner === agent;
+      if (!driver) return true;
+      if (provider?.nativeDriverKinds.includes(driver)) return true;
+      return registry.forDriver(driver) === undefined;
     };
     const takenIds = new Set<string>();
     const addCursor = (instanceId: string, value: unknown) => {
@@ -105,10 +106,10 @@ export function createAgentSessionRoutesFor(options: {
       add(provider.id, provider.defaultHome?.(process.env));
     }
     for (const [instanceId, entry] of Object.entries(instanceConfigs(cfg))) {
-      const provider = registry.forDriver(entry.driver);
-      if (!provider) continue;
-      const resolved = provider.resolveSource({ entry, instanceId, dataDir, env: process.env, isNative: true });
-      if (!("refusal" in resolved)) add(resolved.agent, resolved.home);
+      for (const provider of registry.allForDriver(entry.driver)) {
+        const resolved = provider.resolveSource({ entry, instanceId, dataDir, env: process.env, isNative: true });
+        if (!("refusal" in resolved)) add(resolved.agent, resolved.home);
+      }
     }
     return [...targets.values()];
   };

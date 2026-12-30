@@ -27,6 +27,8 @@ export interface AgentSessionSource {
   targetHome?: string;
   /** Shared login home to link into `targetHome` before copying native sessions (e.g. own-login Codex). */
   linkFromHome?: string;
+  /** OpenMausBot data directory, set when native resume stages files inside per-app provider storage (e.g. Pi, Antigravity). */
+  dataDir?: string;
   /** Native resume for this bot; false imports the transcript and starts a new engine session on the next turn. */
   native: boolean;
   /** Explains why `native` is false so the UI shows accurate guidance. */
@@ -39,6 +41,11 @@ export interface SourceResolveContext {
   dataDir: string;
   env: NodeJS.ProcessEnv;
   isNative: boolean;
+}
+
+export interface NativeResumeContext {
+  botId: string;
+  threadId: string;
 }
 
 export type NativeResumePreparation =
@@ -55,6 +62,8 @@ export interface AgentSessionProvider<TLocator = unknown> {
   readonly nativeDriverKinds: readonly string[];
   /** Upper bound on raw on-disk bytes indexed by full-text search; larger sessions stay listed and importable. */
   readonly maxSearchIndexBytes?: number;
+  /** True when cold summary reads benefit from spawning worker threads immediately (e.g. zstd archives). */
+  readonly preferWorkerSummaries?: boolean;
   isValidSessionId(id: string): boolean;
   normalizeSessionId(id: string): string;
   /** Default local session root for background indexing when no bot instance overrides it. */
@@ -65,15 +74,21 @@ export interface AgentSessionProvider<TLocator = unknown> {
   readTranscript(
     home: string,
     id: string,
-    options?: { taken?: ReadonlySet<string>; entry?: DiscoveredSession<TLocator> },
+    options?: {
+      taken?: ReadonlySet<string>;
+      entry?: DiscoveredSession<TLocator>;
+      /** Skips tool-activity formatting when the caller only needs text messages (e.g. search indexing, counts). */
+      textOnly?: boolean;
+    },
   ): Promise<AgentSessionRead>;
   /** Filters sessions (such as one-shot helper runs) out of full-text search. */
   isIndexable?(entry: DiscoveredSession<TLocator>, transcript: AgentSessionTranscript): boolean;
   /** Computes the stable project grouping key so cached search rows and listed rows group identically. */
   projectKey?(home: string, entry: DiscoveredSession<TLocator>, cwd: string | null): string;
-  /** Hook run before persisting a native import (e.g. copying Codex rollouts into an isolated home). */
+  /** Hook run before recording a native import cursor (e.g. copying Codex rollouts or Pi/Antigravity files into isolated storage). */
   prepareNativeResume?(
     source: AgentSessionSource,
     transcript: AgentSessionTranscript,
+    context?: NativeResumeContext,
   ): Promise<NativeResumePreparation>;
 }

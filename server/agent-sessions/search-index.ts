@@ -1,12 +1,20 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
-import { basename, dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { dirname } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 
-import { cjkSearchText, ensureSearchIndex, ftsPhrase } from "../cjk-search.ts";
-import { isUsableFolder, oneLine, sliceSurrogateSafe, yieldToEventLoop } from "./io.ts";
+import { ensureSearchIndex, ftsPhrase } from "../cjk-search.ts";
+import {
+  indexSessionForSearch,
+  type SearchIndexSkip,
+  type SearchIndexUpsert,
+  type SessionIndexItemResult,
+} from "./index-entry.ts";
+import { isUsableFolder, oneLine, yieldToEventLoop } from "./io.ts";
 import { createDefaultAgentSessionRegistry } from "./providers/built-in.ts";
 import type { DiscoveredSession } from "./provider.ts";
 import type { AgentSessionRegistry } from "./registry.ts";
+import { ScopeMirrorCache, type HotFile } from "./search-mirror.ts";
+import { agentSessionWorkerPool, canUseWorkerPool } from "./worker-pool.ts";
 import {
   AGENT_SESSION_LIST_LIMIT,
   type AgentSessionAgent,
@@ -56,18 +64,16 @@ export interface CachedSummaryLookup {
 }
 
 const MAX_RESULTS = AGENT_SESSION_LIST_LIMIT;
-const PREVIEW_CHARS = 160;
 const SNIPPET_CHARS = 180;
 const SNIPPET_LEAD_CHARS = 60;
-const MAX_INDEX_TEXT_CHARS = 512 * 1024;
 const SYNC_FIRST_BATCH = 10;
-const SYNC_BATCH_SIZE = 25;
+const SYNC_BATCH_SIZE = 100;
+const SYNC_YIELD_INTERVAL_MS = 8;
+const SYNC_CONCURRENCY = 4;
 const SYNC_COOLDOWN_MS = 10_000;
 const COLD_SEARCH_WAIT_MS = 1_500;
 /** Bump when schema or extraction rules change; rebuilds derived search cache cleanly on next open. */
-const INDEX_VERSION = 5;
-
-type SkipReason = "oversized" | "no-cwd" | "empty" | "unindexable";
+const INDEX_VERSION = 6;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS agent_session_files (
@@ -162,24 +168,24 @@ function matchExpression(tokens: readonly string[]): string | null {
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const NON_ASCII = /[\u0080-\uffff]/;
+
 function compileHighlightRegex(tokens: readonly string[]): RegExp | null {
   const unique = [...new Set(tokens.map((token) => token.toLowerCase()))]
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
   if (!unique.length) return null;
-  return new RegExp(unique.map(escapeRegex).join("|"), "giu");
+  const ascii = unique.every((token) => !NON_ASCII.test(token));
+  return new RegExp(unique.map(escapeRegex).join("|"), ascii ? "gi" : "giu");
 }
 
-function extractSnippet(text: string, lowerTokens: readonly string[], regex: RegExp | null): string {
+function extractSnippet(text: string, regex: RegExp | null): string {
   if (!text) return "";
-  if (!regex || !lowerTokens.length) return oneLine(text, SNIPPET_CHARS);
-  const lower = text.toLowerCase();
-  let hitIndex = -1;
-  for (const token of lowerTokens) {
-    const at = lower.indexOf(token);
-    if (at !== -1 && (hitIndex === -1 || at < hitIndex)) hitIndex = at;
-  }
-  if (hitIndex === -1) return oneLine(text, SNIPPET_CHARS);
+  if (!regex) return oneLine(text, SNIPPET_CHARS);
+  regex.lastIndex = 0;
+  const firstHit = regex.exec(text);
+  if (!firstHit) return oneLine(text, SNIPPET_CHARS);
+  const hitIndex = firstHit.index;
   let rawStart = Math.max(0, hitIndex - SNIPPET_LEAD_CHARS);
   if (rawStart > 0 && (text.charCodeAt(rawStart) & 0xfc00) === 0xdc00) rawStart -= 1;
   let rawEnd = Math.min(text.length, rawStart + SNIPPET_CHARS);
@@ -191,36 +197,24 @@ function extractSnippet(text: string, lowerTokens: readonly string[], regex: Reg
   return slice.replace(regex, (matched) => `[${matched}]`);
 }
 
-interface PendingUpsert {
-  id: string;
-  title: string;
-  preview: string;
-  previewRole: "user" | "bot" | null;
-  cwd: string | null;
-  folderName: string;
-  projectKey: string;
-  model: string | null;
-  text: string;
-  searchText: string | null;
-  mtimeMs: number;
-  bytes: number;
-  sidecarStamp: string;
-  messageCount: number;
-  updatedAt: number;
-  createdAt: number;
+interface PreparedSearchStatements {
+  upsertFile: StatementSync;
+  upsertBody: StatementSync;
+  upsertSkipped: StatementSync;
+  removeFile: StatementSync;
+  removeSkipped: StatementSync;
+  ftsRowids: StatementSync;
+  bodyTextByRowid: StatementSync;
 }
 
-interface PendingSkip {
-  id: string;
-  mtimeMs: number;
-  bytes: number;
-  sidecarStamp: string;
-  reason: SkipReason;
-}
+type PendingUpsert = SearchIndexUpsert;
+type PendingSkip = SearchIndexSkip;
 
 /** Provider-agnostic local FTS5 index with split hot metadata, cold text bodies, and negative tombstones. */
 export class AgentSessionSearch {
   private database: DatabaseSync | null = null;
+  private statements: PreparedSearchStatements | null = null;
+  private readonly mirror = new ScopeMirrorCache();
   private unavailable = false;
   private closed = false;
   private readonly syncing = new Map<string, Promise<AgentSessionSearchSync>>();
@@ -242,8 +236,9 @@ export class AgentSessionSearch {
     return this.ensure(agent, home, options);
   }
 
-  /** Releases idle SQLite page-cache memory after a background indexing pass settles. */
+  /** Releases idle SQLite page-cache memory and cached body text after a background indexing pass settles. */
   shrinkMemory(): void {
+    this.mirror.bodies.clear();
     try {
       this.database?.exec("PRAGMA shrink_memory");
     } catch {}
@@ -251,114 +246,24 @@ export class AgentSessionSearch {
 
   /** Returns cached summaries and confirmed-excluded IDs so cold dialog opens skip re-reading unchanged files. */
   cachedSummaries(agent: AgentSessionAgent, home: string, entries: readonly DiscoveredSession[]): CachedSummaryLookup {
-    const summaries = new Map<string, AgentSessionSummaryDraft>();
-    const excluded = new Set<string>();
-    if (this.unavailable || !entries.length) return { summaries, excluded };
-    try {
-      const database = this.open();
-      const byId = new Map(entries.map((entry) => [entry.id, entry]));
-      const rows = database.prepare(
-        "SELECT id, title, preview, preview_role, cwd, folder_name, project_key, model, mtime_ms, bytes, sidecar_stamp, message_count, updated_at, created_at " +
-        "FROM agent_session_files WHERE agent = ? AND source_dir = ?",
-      ).all(agent, home) as Array<{
-        id: string;
-        title: string;
-        preview: string;
-        preview_role: string | null;
-        cwd: string | null;
-        folder_name: string;
-        project_key: string;
-        model: string | null;
-        mtime_ms: number;
-        bytes: number;
-        sidecar_stamp: string;
-        message_count: number;
-        updated_at: number;
-        created_at: number;
-      }>;
-      for (const row of rows) {
-        const entry = byId.get(row.id);
-        if (
-          !entry
-          || row.mtime_ms !== Math.trunc(entry.updatedAt)
-          || row.bytes !== entry.size
-          || row.sidecar_stamp !== entry.sidecarStamp
-        ) continue;
-        summaries.set(row.id, {
-          id: row.id,
-          title: row.title,
-          preview: row.preview,
-          previewRole: row.preview_role === "user" || row.preview_role === "bot" ? row.preview_role : null,
-          model: row.model,
-          cwd: row.cwd,
-          folderName: row.folder_name,
-          projectKey: row.project_key,
-          updatedAt: entry.updatedAt,
-          createdAt: row.created_at,
-          ...(row.message_count >= 0 ? { messageCount: row.message_count } : {}),
-        });
-      }
-      const skippedRows = database.prepare(
-        "SELECT id, mtime_ms, bytes, sidecar_stamp, reason FROM agent_session_skipped WHERE agent = ? AND source_dir = ?",
-      ).all(agent, home) as Array<{
-        id: string;
-        mtime_ms: number;
-        bytes: number;
-        sidecar_stamp: string;
-        reason: string;
-      }>;
-      for (const row of skippedRows) {
-        if (row.reason !== "empty" && row.reason !== "unindexable") continue;
-        const entry = byId.get(row.id);
-        if (
-          entry
-          && row.mtime_ms === Math.trunc(entry.updatedAt)
-          && row.bytes === entry.size
-          && row.sidecar_stamp === entry.sidecarStamp
-        ) {
-          excluded.add(row.id);
-        }
-      }
-    } catch {
-      return { summaries, excluded };
+    if (this.unavailable || this.closed || !entries.length) {
+      return { summaries: new Map(), excluded: new Set() };
     }
-    return { summaries, excluded };
+    try {
+      return this.mirror.cachedSummaries(this.open(), agent, home, entries);
+    } catch {
+      return { summaries: new Map(), excluded: new Set() };
+    }
   }
 
   /** Returns cached displayable text message counts for entries whose mtime, size and sidecar stamp still match. */
   cachedCounts(agent: AgentSessionAgent, home: string, entries: readonly DiscoveredSession[]): Map<string, number> {
-    const hits = new Map<string, number>();
-    if (this.unavailable || !entries.length) return hits;
+    if (this.unavailable || this.closed || !entries.length) return new Map();
     try {
-      const database = this.open();
-      const ids = JSON.stringify(entries.map((entry) => entry.id));
-      const rows = database.prepare(
-        "SELECT id, mtime_ms, bytes, sidecar_stamp, message_count FROM agent_session_files " +
-        "WHERE agent = ? AND source_dir = ? AND id IN (SELECT value FROM json_each(?))",
-      ).all(agent, home, ids) as Array<{
-        id: string;
-        mtime_ms: number;
-        bytes: number;
-        sidecar_stamp: string;
-        message_count: number;
-      }>;
-      const byId = new Map(entries.map((entry) => [entry.id, entry]));
-      for (const row of rows) {
-        const entry = byId.get(row.id);
-        if (
-          entry
-          && row.mtime_ms === Math.trunc(entry.updatedAt)
-          && row.bytes === entry.size
-          && row.sidecar_stamp === entry.sidecarStamp
-          && row.message_count >= 0
-        ) {
-          hits.set(row.id, row.message_count);
-        }
-      }
+      return this.mirror.cachedCounts(this.open(), agent, home, entries);
     } catch {
-      return hits;
+      return new Map();
     }
-    return hits;
   }
 
   async search(
@@ -429,69 +334,39 @@ export class AgentSessionSearch {
       );
     }
 
-    const scopeClause = targets.map(() => "(f.agent = ? AND f.source_dir = ?)").join(" OR ");
-    const scopeParams = targets.flatMap((target) => [target.agent, target.home]);
+    const targetScopes = targets.map((target) => this.mirror.get(database, target.agent, target.home));
+    const singleScopeKey = targetScopes.length === 1 ? targetScopes[0]!.scopeKey : null;
+    const scopeKeySet = singleScopeKey ? null : new Set(targetScopes.map((scope) => scope.scopeKey));
     const lowerTokens = [...new Set(tokens.map((token) => token.toLowerCase()))];
-    const groupKeyOf = (row: { agent: string; cwd: string | null; project_key: string }) =>
-      multiAgent ? (row.cwd ?? `${row.agent}:${row.project_key}`) : row.project_key;
+    const groupKeyOf = (row: HotFile) => (multiAgent ? (row.cwd ?? `${row.agent}:${row.projectKey}`) : row.projectKey);
 
     try {
-      const ftsMatched = database.prepare(
-        "SELECT f.rowid AS rowid, f.agent, f.source_dir, f.id, f.cwd, f.project_key, f.updated_at, f.created_at " +
-        "FROM agent_session_fts JOIN agent_session_files f ON f.rowid = agent_session_fts.rowid " +
-        `WHERE agent_session_fts MATCH ? AND (${scopeClause})`,
-      ).all(match, ...scopeParams) as Array<{
-        rowid: number;
-        agent: AgentSessionAgent;
-        source_dir: string;
-        id: string;
-        cwd: string | null;
-        project_key: string;
-        updated_at: number;
-        created_at: number;
-      }>;
+      const stmts = this.stmts(database);
+      const ftsRowids = stmts.ftsRowids.all(match) as Array<{ rowid: number }>;
+      const byRowidMatch = new Map<number, HotFile>();
+      for (const hit of ftsRowids) {
+        const file = this.mirror.byRowid.get(Number(hit.rowid));
+        if (!file) continue;
+        if (singleScopeKey ? file.scopeKey !== singleScopeKey : !scopeKeySet!.has(file.scopeKey)) continue;
+        byRowidMatch.set(file.rowid, file);
+      }
 
-      const byRowidMatch = new Map(ftsMatched.map((row) => [row.rowid, row]));
-      const metaRows = database.prepare(
-        "SELECT f.rowid AS rowid, f.agent, f.source_dir, f.id, f.title, f.preview, f.cwd, f.folder_name, f.project_key, f.model, f.updated_at, f.created_at " +
-        `FROM agent_session_files f WHERE ${scopeClause}`,
-      ).all(...scopeParams) as Array<{
-        rowid: number;
-        agent: AgentSessionAgent;
-        source_dir: string;
-        id: string;
-        title: string;
-        preview: string;
-        cwd: string | null;
-        folder_name: string;
-        project_key: string;
-        model: string | null;
-        updated_at: number;
-        created_at: number;
-      }>;
-      for (const row of metaRows) {
-        if (byRowidMatch.has(row.rowid)) continue;
-        const haystack = `${row.title}\n${row.preview}\n${row.cwd ?? ""}\n${row.folder_name}\n${row.model ?? ""}\n${row.id}`
-          .normalize("NFC")
-          .toLowerCase();
-        if (lowerTokens.every((token) => haystack.includes(token))) {
-          byRowidMatch.set(row.rowid, {
-            rowid: row.rowid,
-            agent: row.agent,
-            source_dir: row.source_dir,
-            id: row.id,
-            cwd: row.cwd,
-            project_key: row.project_key,
-            updated_at: row.updated_at,
-            created_at: row.created_at,
-          });
+      for (const scope of targetScopes) {
+        for (const file of scope.files.values()) {
+          if (byRowidMatch.has(file.rowid)) continue;
+          let allMatch = true;
+          for (const token of lowerTokens) {
+            if (!file.metaHaystackLower.includes(token)) { allMatch = false; break; }
+          }
+          if (allMatch) byRowidMatch.set(file.rowid, file);
         }
       }
 
-      const matched = [...byRowidMatch.values()];
-      const visible = takenByScope.size
-        ? matched.filter((row) => !takenByScope.get(`${row.agent}\0${row.source_dir}`)?.has(row.id))
-        : matched;
+      const visible: HotFile[] = [];
+      for (const file of byRowidMatch.values()) {
+        if (takenByScope.size && takenByScope.get(file.scopeKey)?.has(file.id)) continue;
+        visible.push(file);
+      }
       const total = visible.length;
       if (total === 0) return { sessions: [], total: 0 };
 
@@ -502,38 +377,30 @@ export class AgentSessionSearch {
       }
 
       visible.sort((a, b) => {
-        const diff = sortByCreated ? b.created_at - a.created_at : b.updated_at - a.updated_at;
-        return diff || a.id.localeCompare(b.id) || a.agent.localeCompare(b.agent);
+        const diff = sortByCreated ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt;
+        if (diff) return diff;
+        if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+        return a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : 0;
       });
 
       const page = visible.slice(offset, offset + limit);
       if (!page.length) return { sessions: [], total };
 
-      const rowids = page.map((row) => row.rowid);
-      const placeholders = rowids.map(() => "?").join(",");
-      const details = database.prepare(
-        "SELECT f.rowid AS rowid, f.agent, f.id, f.title, f.preview, f.preview_role, f.cwd, f.folder_name, f.project_key, " +
-        "f.model, f.updated_at, f.created_at, f.message_count, b.text " +
-        "FROM agent_session_files f JOIN agent_session_bodies b ON b.rowid = f.rowid " +
-        `WHERE f.rowid IN (${placeholders})`,
-      ).all(...rowids) as Array<{
-        rowid: number;
-        agent: AgentSessionAgent;
-        id: string;
-        title: string;
-        preview: string;
-        preview_role: string | null;
-        cwd: string | null;
-        folder_name: string;
-        project_key: string;
-        model: string | null;
-        updated_at: number;
-        created_at: number;
-        message_count: number;
-        text: string;
-      }>;
+      const missingRowids: number[] = [];
+      for (const row of page) {
+        if (this.mirror.bodies.get(row.rowid) === undefined) missingRowids.push(row.rowid);
+      }
+      if (missingRowids.length === 1) {
+        const single = stmts.bodyTextByRowid.get(missingRowids[0]!) as { text?: string } | undefined;
+        this.mirror.bodies.set(missingRowids[0]!, single?.text ?? "");
+      } else if (missingRowids.length > 1) {
+        const placeholders = missingRowids.map(() => "?").join(",");
+        const fetched = database.prepare(
+          `SELECT rowid, text FROM agent_session_bodies WHERE rowid IN (${placeholders})`,
+        ).all(...missingRowids) as Array<{ rowid: number; text: string }>;
+        for (const item of fetched) this.mirror.bodies.set(Number(item.rowid), item.text);
+      }
 
-      const byRowid = new Map(details.map((row) => [row.rowid, row]));
       const highlightRegex = compileHighlightRegex(tokens);
       const folderCache = new Map<string, boolean>();
       const folderMissing = (cwd: string | null): boolean => {
@@ -547,26 +414,25 @@ export class AgentSessionSearch {
       };
 
       const sessions: AgentSessionSummary[] = [];
-      for (const entry of page) {
-        const row = byRowid.get(entry.rowid);
-        if (!row) continue;
+      for (const row of page) {
+        const bodyText = this.mirror.bodies.get(row.rowid) ?? "";
         const projectKey = groupKeyOf(row);
         sessions.push({
           agent: row.agent,
           id: row.id,
           title: row.title,
           preview: row.preview,
-          previewRole: row.preview_role === "user" || row.preview_role === "bot" ? row.preview_role : null,
+          previewRole: row.previewRole,
           model: row.model,
           cwd: row.cwd,
-          folderName: row.folder_name,
+          folderName: row.folderName,
           folderMissing: folderMissing(row.cwd),
           projectKey,
           projectSessions: groupCounts.get(projectKey) ?? 1,
-          updatedAt: row.updated_at,
-          createdAt: row.created_at,
-          ...(row.message_count >= 0 ? { messageCount: row.message_count } : {}),
-          snippet: extractSnippet(row.text, lowerTokens, highlightRegex),
+          updatedAt: row.updatedAt,
+          createdAt: row.createdAt,
+          ...(row.messageCount >= 0 ? { messageCount: row.messageCount } : {}),
+          snippet: extractSnippet(bodyText, highlightRegex),
         });
       }
       return { total, sessions };
@@ -577,6 +443,8 @@ export class AgentSessionSearch {
 
   close(): void {
     this.closed = true;
+    this.statements = null;
+    this.mirror.clear();
     try {
       this.database?.close();
     } catch {}
@@ -584,14 +452,21 @@ export class AgentSessionSearch {
   }
 
   private hasScopeRows(database: DatabaseSync, agent: AgentSessionAgent, home: string): boolean {
-    const fileHit = database.prepare(
-      "SELECT 1 FROM agent_session_files WHERE agent = ? AND source_dir = ? LIMIT 1",
-    ).get(agent, home);
-    if (fileHit) return true;
-    const skipHit = database.prepare(
-      "SELECT 1 FROM agent_session_skipped WHERE agent = ? AND source_dir = ? LIMIT 1",
-    ).get(agent, home);
-    return Boolean(skipHit);
+    return this.mirror.hasRows(database, agent, home);
+  }
+
+  private stmts(database: DatabaseSync): PreparedSearchStatements {
+    if (this.statements && this.database === database) return this.statements;
+    this.statements = {
+      upsertFile: database.prepare(UPSERT_FILE),
+      upsertBody: database.prepare(UPSERT_BODY),
+      upsertSkipped: database.prepare(UPSERT_SKIPPED),
+      removeFile: database.prepare("DELETE FROM agent_session_files WHERE agent = ? AND source_dir = ? AND id = ?"),
+      removeSkipped: database.prepare("DELETE FROM agent_session_skipped WHERE agent = ? AND source_dir = ? AND id = ?"),
+      ftsRowids: database.prepare("SELECT rowid FROM agent_session_fts WHERE agent_session_fts MATCH ?"),
+      bodyTextByRowid: database.prepare("SELECT text FROM agent_session_bodies WHERE rowid = ?"),
+    };
+    return this.statements;
   }
 
   private async waitForColdSync(agent: AgentSessionAgent, home: string): Promise<void> {
@@ -640,32 +515,27 @@ export class AgentSessionSearch {
     if (this.database !== database || options.signal?.aborted) {
       return { indexed: 0, unchanged: 0, removed: 0, ...(options.signal?.aborted ? { incomplete: true } : {}) };
     }
-    const sorted = [...discovered].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    let alreadySorted = true;
+    for (let i = 1; i < discovered.length; i += 1) {
+      const prev = discovered[i - 1]!;
+      const curr = discovered[i]!;
+      if (prev.updatedAt < curr.updatedAt || (prev.updatedAt === curr.updatedAt && prev.id > curr.id)) {
+        alreadySorted = false;
+        break;
+      }
+    }
+    const sorted = alreadySorted
+      ? discovered
+      : [...discovered].sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const isRecentOnly = typeof options.recentLimit === "number" && options.recentLimit > 0;
     const entries = isRecentOnly ? sorted.slice(0, Math.floor(options.recentLimit!)) : sorted;
     const startedAt = Date.now();
     const hasDeadline = typeof options.deadlineMs === "number" && options.deadlineMs > 0;
     const overdue = () => hasDeadline && Date.now() - startedAt >= options.deadlineMs!;
 
-    const known = new Map<string, { mtime: number; bytes: number; sidecarStamp: string; createdAt: number }>();
-    for (const row of database.prepare(
-      "SELECT id, mtime_ms, bytes, sidecar_stamp, created_at FROM agent_session_files WHERE agent = ? AND source_dir = ?",
-    ).all(agent, home) as Array<{ id: string; mtime_ms: number; bytes: number; sidecar_stamp: string; created_at: number }>) {
-      known.set(row.id, { mtime: row.mtime_ms, bytes: row.bytes, sidecarStamp: row.sidecar_stamp, createdAt: row.created_at });
-    }
-
-    const skipped = new Map<string, { mtime: number; bytes: number; sidecarStamp: string }>();
-    for (const row of database.prepare(
-      "SELECT id, mtime_ms, bytes, sidecar_stamp FROM agent_session_skipped WHERE agent = ? AND source_dir = ?",
-    ).all(agent, home) as Array<{ id: string; mtime_ms: number; bytes: number; sidecar_stamp: string }>) {
-      skipped.set(row.id, { mtime: row.mtime_ms, bytes: row.bytes, sidecarStamp: row.sidecar_stamp });
-    }
-
-    const upsertFile = database.prepare(UPSERT_FILE);
-    const upsertBody = database.prepare(UPSERT_BODY);
-    const upsertSkipped = database.prepare(UPSERT_SKIPPED);
-    const removeFile = database.prepare("DELETE FROM agent_session_files WHERE agent = ? AND source_dir = ? AND id = ?");
-    const removeSkipped = database.prepare("DELETE FROM agent_session_skipped WHERE agent = ? AND source_dir = ? AND id = ?");
+    const scope = this.mirror.get(database, agent, home);
+    const seen = isRecentOnly ? null : new Set<string>();
+    const { upsertFile, upsertBody, upsertSkipped, removeFile, removeSkipped } = this.stmts(database);
 
     const pendingUpserts: PendingUpsert[] = [];
     const pendingSkips: PendingSkip[] = [];
@@ -676,6 +546,7 @@ export class AgentSessionSearch {
     const flush = (): boolean => {
       if (this.database !== database) return false;
       if (!pendingUpserts.length && !pendingSkips.length && !pendingDeleteFiles.length && !pendingDeleteSkips.length) return true;
+      const insertedRows: Array<{ rowid: number; row: PendingUpsert }> = [];
       database.exec("BEGIN");
       try {
         for (const row of pendingUpserts) {
@@ -684,8 +555,10 @@ export class AgentSessionSearch {
             row.projectKey, row.model, row.mtimeMs, row.bytes, row.sidecarStamp, row.messageCount,
             row.updatedAt, row.createdAt,
           ) as { rowid: number };
-          upsertBody.run(inserted.rowid, row.text, row.searchText);
+          const rowid = Number(inserted.rowid);
+          upsertBody.run(rowid, row.text, row.searchText);
           removeSkipped.run(agent, home, row.id);
+          insertedRows.push({ rowid, row });
         }
         for (const skip of pendingSkips) {
           upsertSkipped.run(agent, home, skip.id, skip.mtimeMs, skip.bytes, skip.sidecarStamp, skip.reason);
@@ -694,6 +567,30 @@ export class AgentSessionSearch {
         for (const id of pendingDeleteSkips) removeSkipped.run(agent, home, id);
         database.exec("COMMIT");
         flushedFirst = true;
+        for (const { rowid, row } of insertedRows) {
+          this.mirror.upsertFile(scope, {
+            rowid,
+            agent,
+            sourceDir: home,
+            id: row.id,
+            title: row.title,
+            preview: row.preview,
+            previewRole: row.previewRole,
+            cwd: row.cwd,
+            folderName: row.folderName,
+            projectKey: row.projectKey,
+            model: row.model,
+            mtimeMs: row.mtimeMs,
+            bytes: row.bytes,
+            sidecarStamp: row.sidecarStamp,
+            messageCount: row.messageCount,
+            updatedAt: row.updatedAt,
+            createdAt: row.createdAt,
+          });
+        }
+        for (const skip of pendingSkips) this.mirror.upsertSkip(scope, skip);
+        for (const id of pendingDeleteFiles) this.mirror.deleteFile(scope, id);
+        for (const id of pendingDeleteSkips) this.mirror.deleteSkip(scope, id);
       } catch (error) {
         try { database.exec("ROLLBACK"); } catch {}
         throw error;
@@ -711,22 +608,29 @@ export class AgentSessionSearch {
     let removed = 0;
     let readsPerformed = 0;
     let incomplete = false;
+    let lastYieldAt = performance.now();
+    const maybeYield = async () => {
+      if (performance.now() - lastYieldAt >= SYNC_YIELD_INTERVAL_MS) {
+        await yieldToEventLoop();
+        lastYieldAt = performance.now();
+      }
+    };
 
+    const toProcess: Array<{ entry: DiscoveredSession; mtimeMs: number; old: HotFile | undefined }> = [];
     for (const entry of entries) {
       if (options.signal?.aborted) {
         incomplete = true;
         break;
       }
+      seen?.add(entry.id);
       const mtimeMs = Math.trunc(entry.updatedAt);
-      const old = known.get(entry.id);
-      known.delete(entry.id);
-      const oldSkip = skipped.get(entry.id);
-      skipped.delete(entry.id);
+      const old = scope.files.get(entry.id);
+      const oldSkip = scope.skipped.get(entry.id);
 
       if (
         old
         && old.createdAt > 0
-        && old.mtime === mtimeMs
+        && old.mtimeMs === mtimeMs
         && old.bytes === entry.size
         && old.sidecarStamp === entry.sidecarStamp
       ) {
@@ -736,115 +640,99 @@ export class AgentSessionSearch {
       if (
         !old
         && oldSkip
-        && oldSkip.mtime === mtimeMs
+        && oldSkip.mtimeMs === mtimeMs
         && oldSkip.bytes === entry.size
         && oldSkip.sidecarStamp === entry.sidecarStamp
       ) {
         unchanged += 1;
         continue;
       }
+      toProcess.push({ entry, mtimeMs, old });
+    }
 
+    const applyIndexResult = (res: SessionIndexItemResult, hadOld: boolean) => {
+      if (res.kind === "unreadable") return;
+      if (res.kind === "skip") {
+        if (hadOld) { pendingDeleteFiles.push(res.id); removed += 1; }
+        pendingSkips.push({
+          id: res.id,
+          mtimeMs: res.mtimeMs,
+          bytes: res.bytes,
+          sidecarStamp: res.sidecarStamp,
+          reason: res.reason,
+        });
+      } else {
+        pendingUpserts.push(res);
+        indexed += 1;
+      }
+    };
+
+    let usedWorkers = false;
+    if (!hasDeadline && !options.signal && canUseWorkerPool(provider, toProcess.length)) {
+      const oldById = new Map<string, HotFile>();
+      for (const item of toProcess) {
+        if (item.old) oldById.set(item.entry.id, item.old);
+      }
+      const processedIds = new Set<string>();
+      const workerOk = await agentSessionWorkerPool.mapSyncBatches(
+        agent,
+        home,
+        toProcess.map((item) => item.entry),
+        (_batch, results) => {
+          if (this.database !== database) return false;
+          for (const res of results) {
+            processedIds.add(res.id);
+            applyIndexResult(res, oldById.has(res.id));
+          }
+          const batchCap = flushedFirst ? SYNC_BATCH_SIZE : SYNC_FIRST_BATCH;
+          if (pendingUpserts.length + pendingSkips.length + pendingDeleteFiles.length >= batchCap) {
+            if (!flush()) return false;
+          }
+          return true;
+        },
+      );
+      if (this.database !== database) return { indexed, unchanged, removed: 0 };
+      if (workerOk) {
+        usedWorkers = true;
+      } else if (processedIds.size > 0) {
+        // Fallback processes only entries not already completed by workers.
+        for (let idx = toProcess.length - 1; idx >= 0; idx -= 1) {
+          if (processedIds.has(toProcess[idx]!.entry.id)) toProcess.splice(idx, 1);
+        }
+      }
+    }
+
+    const canPipeline = !hasDeadline && !options.signal && toProcess.length > SYNC_CONCURRENCY;
+    const stepSize = canPipeline ? SYNC_CONCURRENCY : 1;
+
+    for (let i = 0; !usedWorkers && i < toProcess.length; i += stepSize) {
+      if (options.signal?.aborted) {
+        incomplete = true;
+        break;
+      }
       // Always process at least one file per pass so a large transcript never starves the backlog.
       if (readsPerformed > 0 && overdue()) {
         incomplete = true;
         break;
       }
-      readsPerformed += 1;
+      await maybeYield();
+      if (this.database !== database || options.signal?.aborted) {
+        flush();
+        return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
+      }
 
-      if (provider.maxSearchIndexBytes !== undefined && entry.size > provider.maxSearchIndexBytes) {
-        await yieldToEventLoop();
-        if (this.database !== database || options.signal?.aborted) {
-          flush();
-          return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
-        }
-        const summary = await provider.readSummary(home, entry);
-        if (this.database !== database || options.signal?.aborted) {
-          flush();
-          return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
-        }
-        if (!summary) {
-          if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
-          pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason: "empty" });
-        } else {
-          const metadataLine = [entry.id, summary.cwd, summary.folderName, summary.model].filter(Boolean).join(" ");
-          const text = [summary.title, summary.preview, metadataLine].filter(Boolean).join("\n").normalize("NFC");
-          pendingUpserts.push({
-            id: entry.id,
-            title: summary.title,
-            preview: summary.preview,
-            previewRole: summary.previewRole,
-            cwd: summary.cwd,
-            folderName: summary.folderName,
-            projectKey: summary.projectKey,
-            model: summary.model,
-            text,
-            searchText: cjkSearchText(text),
-            mtimeMs,
-            bytes: entry.size,
-            sidecarStamp: entry.sidecarStamp,
-            messageCount: -1,
-            updatedAt: mtimeMs,
-            createdAt: Math.trunc(summary.createdAt || entry.updatedAt),
-          });
-          indexed += 1;
-        }
-      } else {
-        await yieldToEventLoop();
-        if (this.database !== database || options.signal?.aborted) {
-          flush();
-          return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
-        }
-        const read = await provider.readTranscript(home, entry.id, { entry });
-        if (this.database !== database || options.signal?.aborted) {
-          flush();
-          return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
-        }
-        if (!read.ok) {
-          if (read.reason !== "unreadable") {
-            if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
-            const reason: SkipReason = read.reason === "oversized"
-              ? "oversized"
-              : read.reason === "no-cwd"
-                ? "no-cwd"
-                : "empty";
-            pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason });
-          }
-        } else if (provider.isIndexable && !provider.isIndexable(entry, read.session)) {
-          if (old) { pendingDeleteFiles.push(entry.id); removed += 1; }
-          pendingSkips.push({ id: entry.id, mtimeMs, bytes: entry.size, sidecarStamp: entry.sidecarStamp, reason: "unindexable" });
-        } else {
-          const textMessages = read.session.messages.filter((message) => message.kind === "text" && message.text);
-          const messageTexts = textMessages.map((message) => message.text!);
-          const lastText = textMessages.at(-1);
-          const preview = lastText ? oneLine(lastText.text!, PREVIEW_CHARS) : "";
-          const previewRole = lastText ? lastText.role : null;
-          const folderName = read.session.cwd ? basename(read.session.cwd) : `${agent} session`;
-          const projectKey = provider.projectKey?.(home, entry, read.session.cwd) ?? read.session.cwd ?? `agent:${agent}`;
-          const metadataLine = [entry.id, read.session.cwd, folderName, read.session.model].filter(Boolean).join(" ");
-          const rawText = [read.session.title, ...messageTexts, metadataLine].filter(Boolean).join("\n").normalize("NFC");
-          const text = rawText.length > MAX_INDEX_TEXT_CHARS
-            ? `${sliceSurrogateSafe(rawText, MAX_INDEX_TEXT_CHARS - metadataLine.length - 1)}\n${metadataLine}`
-            : rawText;
-          pendingUpserts.push({
-            id: entry.id,
-            title: read.session.title,
-            preview,
-            previewRole,
-            cwd: read.session.cwd,
-            folderName,
-            projectKey,
-            model: read.session.model,
-            text,
-            searchText: cjkSearchText(text),
-            mtimeMs,
-            bytes: entry.size,
-            sidecarStamp: entry.sidecarStamp,
-            messageCount: textMessages.length,
-            updatedAt: mtimeMs,
-            createdAt: Math.trunc(read.session.createdAt),
-          });
-          indexed += 1;
-        }
+      const chunk = toProcess.slice(i, i + stepSize);
+      readsPerformed += chunk.length;
+      const results = await Promise.all(
+        chunk.map(async (item) => ({ item, res: await indexSessionForSearch(provider, home, item.entry) })),
+      );
+      if (this.database !== database || options.signal?.aborted) {
+        flush();
+        return { indexed, unchanged, removed, ...(options.signal?.aborted ? { incomplete: true } : {}) };
+      }
+
+      for (const { item, res } of results) {
+        applyIndexResult(res, Boolean(item.old));
       }
 
       const batchCap = flushedFirst ? SYNC_BATCH_SIZE : SYNC_FIRST_BATCH;
@@ -854,13 +742,15 @@ export class AgentSessionSearch {
     }
 
     if (this.database !== database) return { indexed, unchanged, removed: 0 };
-    if (!isRecentOnly && !incomplete) {
-      for (const id of known.keys()) {
-        pendingDeleteFiles.push(id);
-        removed += 1;
+    if (seen && !incomplete) {
+      for (const id of scope.files.keys()) {
+        if (!seen.has(id)) {
+          pendingDeleteFiles.push(id);
+          removed += 1;
+        }
       }
-      for (const id of skipped.keys()) {
-        pendingDeleteSkips.push(id);
+      for (const id of scope.skipped.keys()) {
+        if (!seen.has(id)) pendingDeleteSkips.push(id);
       }
     }
     flush();

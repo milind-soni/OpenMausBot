@@ -1,10 +1,15 @@
 /** The terminal agents whose sessions the app can import. */
-export const AGENT_SESSION_AGENTS = ["claude", "codex"] as const;
+export const AGENT_SESSION_AGENTS = [
+  "claude",
+  "codex",
+] as const;
 export type BuiltInAgentSessionAgent = (typeof AGENT_SESSION_AGENTS)[number];
 export type AgentSessionAgent = BuiltInAgentSessionAgent | (string & {});
 
-/** UUID pattern shared by Claude Code and Codex session IDs. */
+/** UUID pattern shared by Claude Code, Codex, Antigravity, and other UUID-keyed session stores. */
 export const AGENT_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Safe path-segment session ID for non-UUID agents (e.g. OpenCode `ses_...`, DeepSeek `session-...`, Muse, Grok). */
+export const AGENT_SESSION_SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const AGENT_SESSION_LIST_LIMIT = 250;
 /** Larger transcripts are refused rather than read into memory beside the app's own work. */
 export const AGENT_SESSION_MAX_BYTES = 64 * 1024 * 1024;

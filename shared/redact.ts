@@ -43,6 +43,8 @@ const KEY_PREFIXES: RegExp[] = [
   /\b(?:omp|oms|omw|ommon)_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, // embedded platform keys, sessions, worker and monitor keys
 ];
 const KEY_PREFIX_TESTS = KEY_PREFIXES.map((re) => new RegExp(re.source));
+const KEY_PREFIX_HINT =
+  /(?:om(?:[dgpsw]|mon)_|[sr]k[_-]|xai-|gsk_|csk-|LLM\||hf_|pypi-AgE|gh[pousr]_|github_pat_|gl(?:pat|dt|rtr?)-|xox[abposr]-|xapp-|A(?:KIA|SIA)|AIza|ya29\.|npm_|ntn_|pplx-|whsec_|SG\.|bak_|hsk_)/;
 const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 // A JWT: `eyJ` at a word boundary, then three runs of base64url of 8 or more, joined by dots, ending at a word boundary
@@ -183,17 +185,43 @@ function applyEdits(text: string, edits: Edit[]): string {
 }
 
 function redact(text: string, openEnd: boolean): string {
-  const edits: Edit[] = pemEdits(text, openEnd);
-  const keyEnds = new Set<number>();
-  for (const re of KEY_PREFIXES) for (const e of maskEdits(text, re, 0)) { edits.push(e); keyEnds.add(e.end); }
-  for (const [start, end] of jwtSpans(text)) { edits.push({ start, end }); keyEnds.add(end); }
-  for (const e of maskEdits(text, BEARER, 2, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, BASIC_AUTH, 2, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, KEY_VALUE, 4, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, SECRET_FLAG, 3, keyEnds)) edits.push(e);
-  for (const e of maskEdits(text, URL_USERINFO, 2, keyEnds)) edits.push(e);
-  return applyEdits(text, edits);
+  const edits: Edit[] = text.includes("-----BEGIN ") ? pemEdits(text, openEnd) : [];
+  let keyEnds: Set<number> | undefined;
+  if (KEY_PREFIX_HINT.test(text)) {
+    for (const re of KEY_PREFIXES) {
+      for (const e of maskEdits(text, re, 0)) {
+        edits.push(e);
+        (keyEnds ??= new Set<number>()).add(e.end);
+      }
+    }
+  }
+  if (text.includes("eyJ")) {
+    for (const [start, end] of jwtSpans(text)) {
+      edits.push({ start, end });
+      (keyEnds ??= new Set<number>()).add(end);
+    }
+  }
+  if (text.includes("Bearer")) {
+    for (const e of maskEdits(text, BEARER, 2, keyEnds)) edits.push(e);
+  }
+  const hasEq = text.includes("=");
+  const hasColon = text.includes(":");
+  if (hasEq || hasColon) {
+    if (text.length >= 20) {
+      for (const e of maskEdits(text, BASIC_AUTH, 2, keyEnds)) edits.push(e);
+    }
+    for (const e of maskEdits(text, KEY_VALUE, 4, keyEnds)) edits.push(e);
+  }
+  if (hasEq) {
+    for (const e of maskEdits(text, KEY_SUFFIX_ASSIGNMENT, 4, keyEnds)) edits.push(e);
+  }
+  if (text.includes("--")) {
+    for (const e of maskEdits(text, SECRET_FLAG, 3, keyEnds)) edits.push(e);
+  }
+  if (hasColon && text.includes("://") && text.includes("@")) {
+    for (const e of maskEdits(text, URL_USERINFO, 2, keyEnds)) edits.push(e);
+  }
+  return edits.length === 0 ? text : applyEdits(text, edits);
 }
 
 // A private key block: its BEGIN line, the body up to the first END line after it, and that END line. Found by a scan for
@@ -216,7 +244,9 @@ const SECRET_FLAG_TAIL = /--(?:token|password|passwd|api-key|apikey|secret|acces
 /** Only shapes that are unmistakably a credential (a provider's key prefix, a private key block), never a name or a
  * placeholder: text holding one is a credential store, not instructions. */
 export function holdsCredential(text: string): boolean {
-  return PRIVATE_KEY_BLOCK.test(text) || KEY_PREFIX_TESTS.some((re) => re.test(text)) || !jwtSpans(text).next().done;
+  return (text.includes("-----BEGIN ") && PRIVATE_KEY_BLOCK.test(text))
+    || (KEY_PREFIX_HINT.test(text) && KEY_PREFIX_TESTS.some((re) => re.test(text)))
+    || (text.includes("eyJ") && !jwtSpans(text).next().done);
 }
 const BEARER = /(\bBearer\s+)([A-Za-z0-9._~+/=-]{12,})/g;
 /** `Authorization: Basic dXNlcjpwYXNz`: the base64 is `user:password` in the clear. Only after an

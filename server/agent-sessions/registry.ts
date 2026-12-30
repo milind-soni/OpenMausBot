@@ -4,7 +4,7 @@ import type { AgentSessionAgent, AgentSessionDescriptor } from "./types.ts";
 /** Registry of all local terminal agents whose sessions can be listed, searched, and imported. */
 export class AgentSessionRegistry {
   private readonly byId = new Map<string, AgentSessionProvider<any>>();
-  private readonly byDriver = new Map<string, AgentSessionProvider<any>>();
+  private readonly byDriver = new Map<string, AgentSessionProvider<any>[]>();
 
   constructor(providers: readonly AgentSessionProvider<any>[] = []) {
     for (const provider of providers) this.register(provider);
@@ -12,7 +12,14 @@ export class AgentSessionRegistry {
 
   register(provider: AgentSessionProvider<any>): void {
     this.byId.set(provider.id, provider);
-    for (const driver of provider.nativeDriverKinds) this.byDriver.set(driver, provider);
+    for (const driver of provider.nativeDriverKinds) {
+      const list = this.byDriver.get(driver);
+      if (!list) {
+        this.byDriver.set(driver, [provider]);
+      } else if (!list.some((existing) => existing.id === provider.id)) {
+        list.push(provider);
+      }
+    }
   }
 
   get(agent: string): AgentSessionProvider<any> | undefined {
@@ -24,7 +31,11 @@ export class AgentSessionRegistry {
   }
 
   forDriver(driverKind: string): AgentSessionProvider<any> | undefined {
-    return this.byDriver.get(driverKind);
+    return this.byDriver.get(driverKind)?.[0];
+  }
+
+  allForDriver(driverKind: string): readonly AgentSessionProvider<any>[] {
+    return this.byDriver.get(driverKind) ?? [];
   }
 
   ids(): AgentSessionAgent[] {
