@@ -212,10 +212,8 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
     setBusy(false);
     if (!result.ok) {
       setError(result.error);
-      if (!codeStep && (result.limited || asked)) {
-        setAsked(asked ?? "refused");
-        setCodeStep(true);
-      }
+      if (!codeStep) setAsked(result.limited ? asked ?? "refused" : null);
+      if (result.limited) setCodeStep(true);
       return;
     }
     if (codeStep) {

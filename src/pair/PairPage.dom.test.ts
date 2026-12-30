@@ -163,14 +163,27 @@ it("over the send limit, a person signs in with a code they already have, and no
   replace.mockRestore();
 });
 
-it.each([["the send limit", LIMITED, "no new code was sent"], ["a mail failure", NOT_SENT, "the sign-in email could not be sent"]])("a new code refused by %s leaves the code box for the one sent before", async (_case, refusal, words) => {
-  const page = await emailPage(SENT, refusal);
+it("a new code refused by the send limit leaves the code box for the one sent before", async () => {
+  const page = await emailPage(SENT, LIMITED);
   await page.press("Send code");
   await page.press("Send a new code");
   await page.press("Send code");
   expect(page.codeBox()).not.toBeNull();
-  expect(page.text()).toContain(words);
+  expect(page.text()).toContain("no new code was sent");
   expect(page.text()).toContain("We emailed an 8-digit code to ada@example.com");
+});
+
+it("a new code refused by a mail failure offers no box for the cancelled one, nor says later that it was emailed", async () => {
+  const page = await emailPage(SENT, NOT_SENT, LIMITED);
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
+  expect(page.text()).toContain("the sign-in email could not be sent");
+  expect(page.text()).not.toContain("We emailed");
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  expect(page.text()).not.toContain("We emailed");
 });
 
 it("shows no code box when the first email did not go out, nor for another address", async () => {
