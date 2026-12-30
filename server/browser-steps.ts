@@ -15,7 +15,7 @@ import type { RemoteEngine, RemoteOf } from "./browser-remote.ts";
 import { planAction, PLANNED_TOOLS, type PlannedRead, type TapeEntry } from "./browser-plan.ts";
 import { OBSERVE_PAGE_SCRIPT, parsePageText, sanitizeUrl, scrubBrowserResult, type PageState } from "./browser-tool-shape.ts";
 import { browserEgress } from "./browser/egress/registry.ts";
-import type { NativeRef } from "./browser/agent-pointer.ts";
+import type { indexTargets, NativeRef } from "./browser/agent-pointer.ts";
 import { browserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
 import { chromeLauncher } from "./browser/chrome/launcher.ts";
 
@@ -565,13 +565,14 @@ export class BrowserSteps {
   }
 
   /** Never throws; a person who takes the browser meanwhile ends it at the next check. */
-  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
+  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0, anchors?: ReturnType<typeof indexTargets>): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
     const out: { parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true } = { parts: [], launched: false };
     const tape = this.tapes.get(call.session);
     if (tape) tape.phase = "after";
     const steps = this.session(call.session);
     const ok = record(result)?.isError !== true;
     const tool = call.tool;
+    let binding: Promise<void> | undefined;
     const halted = (facts: { settleMs?: number } = {}) => state.recorded
       ? this.write(call, state, { ok, imageSkipped: call.alive() ? "person-took-control" : "turn-ended", engineMs, ...facts }) : null;
     try {
@@ -594,7 +595,10 @@ export class BrowserSteps {
       if ((aliveAfter === true && state.aliveBefore === false) || engineStarted || startedElsewhere) {
         await this.started(call, steps, state.wasRunning || startedElsewhere, out);
       }
-      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) steps.refs.replace(textsOf(result), engineData(result)?.refs);
+      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) {
+        steps.refs.replace(textsOf(result), engineData(result)?.refs);
+        binding = anchors?.then(index => call.stopped() ? undefined : index?.bind(steps.refs.values())).catch(() => {});
+      }
       if (aliveAfter !== null) steps.running = aliveAfter;
       if (!probe?.connected) {
         if (state.recorded) await this.write(call, state, { ok, imageSkipped: aliveAfter === false ? "no-browser" : "page-not-responding", engineMs });
@@ -651,7 +655,9 @@ export class BrowserSteps {
         const step = await this.write(call, state, { ok, engineMs, settleMs, geometry, failure, delta, pending, captureFrom: probe });
         if (step) out.parts.push({ type: "text", text: `Recorded as step ${step}.` });
       }
-    } catch {}
+    } catch {} finally {
+      if (binding) await binding;
+    }
     return out;
   }
 

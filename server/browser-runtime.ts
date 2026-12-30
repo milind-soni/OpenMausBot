@@ -507,6 +507,7 @@ export class BrowserRuntime {
       phases.launchMs = performance.now() - launchStarted;
       let remote = method === "tools/call" ? this.remote?.(session) ?? null : null; // where the session's browser opened (browser-remote.ts)
       const callTool = (name: string, toolArgs: unknown, timeoutMs: number) => remote ? remote.tool(name, (toolArgs && typeof toolArgs === "object" ? toolArgs : {}) as Record<string, unknown>, timeoutMs) : entry.client.rpc("tools/call", { name, arguments: toolArgs }, timeoutMs);
+      let indexLifetime: AbortController | undefined;
       try {
         const pageUrl = () => callTool("agent_browser_get_url", {}, Math.max(1, Math.min(followUpMs(), 5_000)))
           .then(pageAddress, (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
@@ -550,7 +551,10 @@ export class BrowserRuntime {
         const pointerIndex = (check?: OpeningCheck) => {
           const relay = this.relayCommand;
           if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
-          return indexTargets(body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs()))), check).catch(() => undefined);
+          indexLifetime?.abort();
+          indexLifetime = new AbortController();
+          const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())));
+          return indexTargets(command, indexLifetime.signal, check).catch(() => undefined);
         };
         let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
         let before: PageState | null = null;
@@ -667,11 +671,7 @@ export class BrowserRuntime {
           result = navigationResult(args, result, observation, incompleteUrl);
         }
         const afterStarted = performance.now();
-        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;
-        if (anchors && !call?.stopped() && !(result as { isError?: boolean } | null)?.isError) {
-          const index = await anchors;
-          if (index && !call?.stopped()) index.bind(this.steps?.refs?.(session).values() ?? []);
-        }
+        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs, anchors) : null;
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();
         const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[] };
@@ -687,7 +687,11 @@ export class BrowserRuntime {
         }
         throw error;
       }
-      finally { if (dispatched) gate.dispatched--; this.steps?.endPlan?.(session); }
+      finally {
+        indexLifetime?.abort();
+        if (dispatched) gate.dispatched--;
+        this.steps?.endPlan?.(session);
+      }
     };
     if (method !== "tools/call") return this.listings.get(spec, invoke, () => this.sameLaunch(session, spec));
     try {

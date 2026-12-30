@@ -54,6 +54,14 @@ checkbox or radio, and the panel controlled by a tab. A reference captured
 before one of these changes should fail without a press. The pane tests check
 that each selector lookup uses the isolated context created for its own tab.
 
+Also check open and closed shadow roots. Repeat the same action after a
+fresh snapshot to confirm that a valid control still works. The fixtures
+include a changed destination, a new form or panel, a replacement button,
+hidden controls with the same role, and nested components that expose their
+outer host to the page's event listener. Verify the event inside the component
+as well as the tool result. A click reported as blocked after reaching the
+intended control could prompt an unsafe retry.
+
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.

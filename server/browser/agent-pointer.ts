@@ -3,7 +3,7 @@ import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
 import type { CdpSession } from "./cdp/connection.ts";
 import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR } from "./cdp/controls.ts";
-import { callInWorld, callOnNode, valueInWorld } from "./cdp/evaluate.ts";
+import { callInWorld, callOnNode, resolveInWorld, valueInWorld } from "./cdp/evaluate.ts";
 import { DriverError } from "./cdp/errors.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
 import { FrameTree } from "./cdp/frames.ts";
@@ -83,20 +83,17 @@ async function frameTargets(frames: FrameTree, ownerBox?: Record<string, unknown
 
 const INDEX = "Symbol.for('omb.snapshot.nodes')";
 
-const RECORD = `element => {
-  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert],[aria-hidden="true"]')) return null;
-  return (${ACTION_DETAILS})(element).identity;
+const HIDDEN = '[inert],[aria-hidden="true" i]';
+const VISIBLE_ACTION = `element => {
+  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) return null;
+  return (${ACTION_DETAILS})(element);
 }`;
 const SAME_TARGET = `function (id, box, token) {
   if (this.getAttribute("id") !== id || !(${SAME_RECT}).call(this, box)) return false;
   if (token) {
     const index = globalThis[${INDEX}];
-    if (!index || index.token !== token) return false;
-    const root = this.getRootNode();
-    if (!index.nodes.has(this) && !(root.mode === "closed" && index.nodes.has(root.host))) return false;
-    if (this.matches('${ACTION_SELECTOR}') && (!index.records.has(this) || index.records.get(this) !== (${RECORD})(this))) {
-      if (root.mode !== "closed" || index.nodes.has(this)) return false;
-    }
+    if (!index || index.token !== token || !index.nodes.has(this)) return false;
+    if (this.matches('${ACTION_SELECTOR}') && (!index.records.has(this) || index.records.get(this) !== (${VISIBLE_ACTION})(this)?.identity)) return false;
   }
   return true;
 }`;
@@ -194,45 +191,112 @@ export async function shadowFieldRef(command: AgentCommand, url: string, selecto
   }
 }
 
+const SHADOW_HOSTS = `function (token, ...roots) {
+  const index = globalThis[${INDEX}];
+  if (index?.token !== token) return;
+  const hosts = [];
+  const visit = root => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!index.nodes.has(node)) continue;
+      if (node.shadowRoot) visit(node.shadowRoot);
+      else if (node.localName.includes("-") || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(node.localName)) hosts.push(node);
+    }
+  };
+  if (!roots.length) visit(document);
+  for (const root of roots) {
+    if (root.mode !== "closed" || !root.isConnected || !index.nodes.has(root.host)) continue;
+    index.collect(root);
+    visit(root);
+  }
+  return hosts;
+}`;
+
+// Chrome 151 exposes a host's shadow root ID in the shallow serialization, even for a closed root.
+async function indexClosedRoots(frames: FrameTree, token: string, signal: AbortSignal) {
+  type Host = { value?: { shadowRoot?: { value?: { mode?: string; backendNodeId?: number } } } };
+  const objectGroup = "omb-roots-" + token;
+  await frames.inWorld(frames.mainFrameId, async (session, contextId) => {
+    const pending: number[] = [];
+    try {
+      do {
+        const ids = pending.splice(0, 32);
+        const resolved = await Promise.all(ids.map(id => resolveInWorld(session, id, contextId, objectGroup).catch(() => null)));
+        const roots = resolved.flatMap(objectId => objectId ? [{ objectId }] : []);
+        if (ids.length && !roots.length) continue;
+        const { result } = await session.send<{ result: { deepSerializedValue?: { value?: Host[] } } }>("Runtime.callFunctionOn", {
+          executionContextId: contextId, objectGroup, functionDeclaration: SHADOW_HOSTS,
+          arguments: [{ value: token }, ...roots],
+          serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
+        });
+        for (const host of result.deepSerializedValue?.value ?? []) {
+          const root = host.value?.shadowRoot?.value;
+          if (root?.mode === "closed" && root.backendNodeId) pending.push(root.backendNodeId);
+        }
+      } while (pending.length && !signal.aborted);
+    } finally {
+      void session.send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+    }
+  });
+}
+
 // agent-browser 0.45 can recover a detached ref by role and name. A replacement must not inherit permission to click.
-export async function indexTargets(command: AgentCommand, check?: OpeningCheck) {
+export async function indexTargets(command: AgentCommand, signal: AbortSignal, check?: OpeningCheck) {
   const page = await connect(command);
   if (!page) return;
   const { connection, tab } = page;
-  try {
-    const { session, tree } = await attach(connection, tab);
-    const loader = tree.frame.loaderId;
-    if (!loader) return;
-    const frames = new FrameTree(session, tree.frame.id);
-    frames.adopt(tree);
-    const token = randomUUID();
-    const loadingUrl = await valueInWorld<string | null>(frames, tree.frame.id, `(() => {
-      const nodes = new WeakSet();
-      const records = new WeakMap();
-      const collect = root => {
-        for (const element of root.querySelectorAll("*")) {
-          nodes.add(element);
-          if (element.matches('${ACTION_SELECTOR}')) {
-            const record = (${RECORD})(element);
-            if (record) records.set(element, record);
-          }
-          if (element.shadowRoot) collect(element.shadowRoot);
+  if (signal.aborted) { connection.close(); return; }
+  signal.addEventListener("abort", () => connection.close(), { once: true });
+  const { session, tree } = await attach(connection, tab);
+  const loader = tree.frame.loaderId;
+  if (!loader) return;
+  const frames = new FrameTree(session, tree.frame.id);
+  frames.adopt(tree);
+  const token = randomUUID();
+  const { loadingUrl, counts } = await valueInWorld<{ loadingUrl: string | null; counts: Record<string, number> }>(frames, tree.frame.id, `(() => {
+    const nodes = new WeakSet();
+    const records = new WeakMap();
+    const describe = ${VISIBLE_ACTION};
+    const counts = Object.create(null);
+    const collect = root => {
+      for (const select of root.querySelectorAll("select")) {
+        if (select.checkVisibility({ visibilityProperty: true }) && !select.closest('${HIDDEN}')) {
+          counts.option = (counts.option || 0) + select.options.length;
         }
-      };
-      collect(document);
-      globalThis[${INDEX}] = { token: ${JSON.stringify(token)}, nodes, records };
-      return document.readyState === "complete" ? null : location.href;
-    })()`, { readOnly: false });
-    const review = await check?.(session, await frames.world(tree.frame.id), loadingUrl).catch(() => undefined);
-    const bind = (refs: Iterable<NativeRef>) => {
-      for (const ref of refs) if (!ref.inFrame && (ACTION_ROLES.has(ref.role.toLowerCase()) || /^(disclosuretriangle|summary)$/iu.test(ref.role))) {
-        ref.anchor = { tab, loader, token };
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        nodes.add(node);
+        if (node.shadowRoot && !node.closest('${HIDDEN}')) collect(node.shadowRoot);
+      }
+      for (const element of root.querySelectorAll('${ACTION_SELECTOR}')) {
+        const details = describe(element);
+        if (!details) continue;
+        records.set(element, details.identity);
+        const role = details.role.toLowerCase();
+        counts[role] = (counts[role] || 0) + 1;
       }
     };
-    return { bind, review };
-  } finally {
-    connection.close();
-  }
+    collect(document);
+    globalThis[${INDEX}] = { token: ${JSON.stringify(token)}, nodes, records, collect };
+    return { loadingUrl: document.readyState === "complete" ? null : location.href, counts };
+  })()`, { readOnly: false });
+  const review = await check?.(session, await frames.world(tree.frame.id), loadingUrl).catch(() => undefined);
+  const bind = async (refs: Iterable<NativeRef>) => {
+    const anchor = { tab, loader, token };
+    let missing = false;
+    for (const ref of refs) {
+      if (ref.inFrame) continue;
+      const role = ref.role.toLowerCase();
+      if (!ACTION_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
+      ref.anchor = anchor;
+      const type = role === "summary" ? "disclosuretriangle" : role;
+      if (counts[type]) counts[type]--;
+      else missing = true;
+    }
+    if (missing && !signal.aborted) await indexClosedRoots(frames, token, signal).catch(() => {});
+  };
+  return { bind, review };
 }
 
 async function whenReady<T>(check: () => Promise<T>, deadline: number, retry: (error: DriverError) => boolean, beforeInput: () => void): Promise<T> {

@@ -10,7 +10,7 @@ export const CONTROL_SELECTOR = [
 ].join(",");
 
 export const BUTTON_TEXT = `element => {
-  if (!element.querySelector('[role="tooltip"], [aria-hidden="true" i]')) return element.innerText || element.textContent || "";
+  if (!element.firstElementChild || !element.querySelector('[role="tooltip"], [aria-hidden="true" i]')) return element.innerText || element.textContent || "";
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let caption = "";
   for (let node = walker.nextNode(); node && caption.length < 512; node = walker.nextNode()) {
@@ -39,8 +39,8 @@ export const ACTION_SELECTOR = [
 ].join(",");
 
 export const ACTION_BINDING = `element => {
-  const panel = element.matches('[role~="tab" i]') ? element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim() : undefined;
-  if (element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value, panel]);
+  const panel = element.hasAttribute('aria-controls') && element.matches('[role~="tab" i]') ? element.getAttribute("aria-controls")?.replace(/\\s+/g, " ").trim() : undefined;
+  if (element.localName === "input" && element.matches("${CHOICE_SELECTOR}")) return JSON.stringify([element.name, element.value, panel]);
   const form = element.form;
   if (!form || !["submit", "image"].includes(element.type)) return panel && JSON.stringify([panel]);
   const read = (key, fallback) => element.getAttribute("form" + key) ?? Element.prototype.getAttribute.call(form, key) ?? fallback;
@@ -68,7 +68,7 @@ export function actionCaption(name: AXName | undefined): string | undefined {
 }
 
 export const ACTION_ROLE = `node => node.getAttribute("role")?.trim().toLowerCase() ||
-  (node.matches("a[href]") ? "link" : node.matches("summary") ? "DisclosureTriangle" :
+  (node.localName === "button" ? "button" : node.localName === "a" && node.hasAttribute("href") ? "link" : node.localName === "summary" ? "DisclosureTriangle" :
     node.matches("${CHOICE_SELECTOR}") ? node.type : node.matches("${BUTTON_SELECTOR}") ? "button" : "")`;
 
 export const ACTION_LABEL = `action => {
@@ -78,10 +78,11 @@ export const ACTION_LABEL = `action => {
     return (node?.getAttribute("aria-label") || node?.textContent || "").trim().slice(0, 512);
   }).join(" ");
   const label = references || action.getAttribute("aria-label");
-  const choice = action.matches("${CHOICE_SELECTOR}");
+  const input = action.localName === "input";
+  const choice = input && action.matches("${CHOICE_SELECTOR}");
   const textOf = ${BUTTON_TEXT};
   const caption = choice ? Array.from(action.labels || [], textOf).join(" ") :
-    action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : textOf(action);
+    input && action.matches("input[type=button], input[type=submit], input[type=reset]") ? action.value : textOf(action);
   const name = ((label || caption).trim() || action.getAttribute("alt") || action.title || "").replace(/\\s+/g, " ").trim().slice(0, 512);
   const text = caption.replace(/\\s+/g, " ").trim().slice(0, 512);
   const visible = text && text.replace(${COUNT}, "") === name ? name : text;
@@ -91,7 +92,7 @@ export const ACTION_LABEL = `action => {
 export const ACTION_DETAILS = `action => {
   const details = (${ACTION_LABEL})(action);
   details.row = (${ROW_LABEL})(action);
-  if (action.matches("a[href]")) details.url = action.href;
+  if (action.localName === "a" && action.hasAttribute("href")) details.url = action.href;
   details.actionBinding = (${ACTION_BINDING})(action);
   details.role = (${ACTION_ROLE})(action);
   details.identity = JSON.stringify([details.name, details.caption, details.role, action.type, details.row, details.url, details.actionBinding, action.getAttribute("formaction")]);

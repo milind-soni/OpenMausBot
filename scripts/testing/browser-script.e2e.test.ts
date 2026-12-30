@@ -319,6 +319,76 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Menu"');
   }, 60_000);
 
+  for (const change of ["destination", "replacement"]) {
+    run(`checks the original control after a ${change} change inside a closed shadow root`, async () => {
+      const url = fx.page("/closed-" + change, `<!doctype html><title>Log</title>
+        <button onpointerdown="document.title+=':outside'">Continue</button><div id="host"></div>
+        <script>
+          const root = host.attachShadow({ mode: "closed" });
+          root.innerHTML = '<form action="/save"><button>Continue</button></form>';
+          root.addEventListener("submit", event => event.preventDefault());
+          root.addEventListener("pointerdown", event => { if (event.isTrusted) document.title += ":inside"; });
+          document.addEventListener("changeAction", () => {
+            const button = root.querySelector("button");
+            if ("${change}" === "destination") button.form.action = "/remove";
+            else button.replaceWith(button.cloneNode(true));
+          });
+        </script>`);
+      const inside = (text: string) => {
+        const matches = Array.from(text.matchAll(/button "Continue".*?ref=(e\d+)/gu), match => match[1]);
+        expect(matches, text).toHaveLength(2);
+        return "@" + matches[1];
+      };
+      const selector = inside(textOf(await call("agent_browser_open", { url })));
+      const setup = await call("agent_browser_eval", { script: 'document.dispatchEvent(new Event("changeAction"))' });
+      expect(setup.isError, textOf(setup)).not.toBe(true);
+      const stale = await call("agent_browser_click", { selector });
+      expect(stale.isError, textOf(stale)).toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log"');
+      const current = inside(textOf(await call("agent_browser_snapshot", { compact: true })));
+      const fresh = await call("agent_browser_click", { selector: current });
+      expect(fresh.isError, textOf(fresh)).not.toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Log:inside"');
+    }, 60_000);
+  }
+
+  run("finds a closed component when a hidden component contains a different button", async () => {
+    const url = fx.page("/hidden-host", `<!doctype html><title>Waiting</title>
+      <section aria-hidden="true" id="other"></section>
+      <button aria-hidden="TRUE">Hidden button</button>
+      <div id="host"></div>
+      <script>
+        other.attachShadow({ mode: "open" }).innerHTML = "<button>Other</button>";
+        const root = host.attachShadow({ mode: "closed" });
+        root.innerHTML = "<button>Continue</button>";
+        root.addEventListener("click", event => { if (event.isTrusted) document.title = "Done"; });
+      </script>`);
+    const opened = await call("agent_browser_open", { url });
+    const ref = /button "Continue".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+    expect(ref, textOf(opened)).toBeTruthy();
+    const clicked = await call("agent_browser_click", { selector: "@" + ref });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Done"');
+  }, 30_000);
+
+  run("keeps a closed listbox option distinct from hidden and suggested choices", async () => {
+    const url = fx.page("/hidden-options", `<!doctype html><title>Waiting</title>
+      <select hidden><option>One</option></select>
+      <datalist id="suggestions"><option>Two</option></datalist>
+      <div id="host"></div>
+      <script>
+        const root = host.attachShadow({ mode: "closed" });
+        root.innerHTML = '<div role="listbox"><div role="option" tabindex="0">Three</div></div>';
+        root.addEventListener("click", event => { if (event.isTrusted) document.title = event.target.textContent; });
+      </script>`);
+    const opened = await call("agent_browser_open", { url });
+    const ref = /option "Three".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+    expect(ref, textOf(opened)).toBeTruthy();
+    const clicked = await call("agent_browser_click", { selector: "@" + ref });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Three"');
+  }, 30_000);
+
   run("distinguishes repeated tab labels and refuses a replacement with the same label", async () => {
     const tabs = Array.from({ length: 16 }, (_, n) =>
       `<button role="tab" onpointerdown="if(event.isTrusted)document.title+=':${n}'">Details</button>`);
