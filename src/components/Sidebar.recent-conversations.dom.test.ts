@@ -143,9 +143,9 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
 
   scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
   await render([scout]);
-  expect(order()).toEqual(["done-6", "done-5", "done-4"]);
+  expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2"]);
   const more = host.querySelector<HTMLButtonElement>("[data-sidebar-recent] div button[aria-expanded]")!;
-  expect(more.textContent).toContain("Show 3 more");
+  expect(more.textContent).toContain("Show 1 more");
   await act(async () => more.click());
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
 });

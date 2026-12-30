@@ -65,7 +65,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
     const rest = rows.filter(({ status }) => status !== "working");
     return { entries: [...working, ...rest].slice(0, Math.max(RECENT_ROWS, working.length)), runs };
   }, [bots, groups, routineRuns, viewerEmail, welcoming, queued]);
-  const fold = entries.length > PREVIEW_ROWS + 1 && entries.slice(PREVIEW_ROWS).every(({ owner, task, status }) =>
+  const fold = entries.length > PREVIEW_ROWS && entries.slice(PREVIEW_ROWS).every(({ owner, task, status }) =>
     status === "finished" &&
     !(selectedId === owner.id && task.threadId === (openRoomThread ?? owner.threadId)));
   const visible = fold && !showAll ? entries.slice(0, PREVIEW_ROWS) : entries;
