@@ -2967,12 +2967,22 @@ carries a `.env`, so each is also copied into My Cloud's checkout of the same
 project at the same path, if nothing is there and Git ignores it there
 (`server/move-code/env-back.ts`).
 The files of a bot that comes back, to this computer or to My Cloud, take the
-place of what it kept there only when that is known to be older: each server
-writes down the hash of every file a move puts there (`move-files/<bot>.ndjson`,
-`server/move-files-came.ts`), and a file's date is never asked. The older one is
-set aside in `move-back-kept/`. A file changed in the place the bot was away
-from, or one from before this was written down, keeps its name, and the one that
-arrives lies beside it as "notes (My Cloud).md".
+place of what it kept there only when that is known to be older: it is still the
+file a move put there, or the one the bot left with, by the hashes each server
+writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). What it
+left with is written down once the check has passed, and only for files that
+stand under their own name in the other place: one kept beside another there is
+not among them. No time or
+date is ever asked. The older one is set aside in `move-back-kept/`, one a second
+pass finds there under the next number. A file changed in the place the bot was
+away from, or one from before this was written down, keeps its name, and the one
+that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
+takes "Notes.md" and "notes.md" for one name, or the two ways to write an
+accent, a file renamed in only that is the same file and keeps the name it has
+there. On a disk that tells the two apart, a bot coming back first gives its files
+there the new spelling, so a folder renamed on a Mac from "button" to "Button" is
+not split in two; that needs the record to know the file by its old name. The
+record goes when its bot is deleted.
 
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
