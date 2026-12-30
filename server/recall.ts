@@ -48,6 +48,7 @@ export interface RecallPassage {
   label: string;
   at?: number;
   snippet: string;
+  literal?: boolean;
 }
 
 export interface RecallResult {
@@ -93,12 +94,14 @@ function day(at?: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function clean(snippet: string): string {
-  return withoutCitationMarkers(snippet)
+function clean(snippet: string, literal = false): string {
+  const safe = withoutCitationMarkers(snippet)
     .split(RECALL_CLOSE).join("")
     .split("[end of recalled passages").join("")
     .split("Recalled for this message").join("Recalled")
-    .replace(/```/g, "'''")
+    .replace(/```/g, "'''");
+  if (literal) return safe;
+  return safe
     .replace(/\s*\n+\s*/g, " … ")
     .replace(/[ \t]+/g, " ")
     .trim();
@@ -111,7 +114,7 @@ export function renderRecall(passages: readonly RecallPassage[], maxChars = RECA
   let notes = 0;
   let conversations = 0;
   for (const passage of passages) {
-    const line = `[${notes + conversations + 1}] ${passage.label} (${day(passage.at)}): ${clean(passage.snippet)}`;
+    const line = `[${notes + conversations + 1}] ${passage.label} (${day(passage.at)}): ${clean(passage.snippet, passage.literal)}`;
     if (length + line.length + 1 > maxChars) continue;
     lines.push(line);
     length += line.length + 1;
