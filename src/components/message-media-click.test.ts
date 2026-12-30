@@ -4,7 +4,7 @@ import { openMediaCopy } from "./message-media-click";
 const request = vi.hoisted(() => vi.fn());
 vi.mock("./AttachmentPreview", () => ({ requestMessageFile: request }));
 const message = { threadId: "t", messageId: "m" };
-const click = { isTrusted: true, button: 0, detail: 1, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+const click = { currentTarget: { isConnected: true }, isTrusted: true, button: 0, detail: 1, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
 const route = "/api/threads/t/messages/m/file?media=" + "a".repeat(43);
 const link = (url: string) => Response.json({ url }, { headers: { "x-openmausbot-media": "1" } });
 afterEach(() => { vi.unstubAllGlobals(); request.mockReset(); });
@@ -32,4 +32,16 @@ it("asks only after opt-in and forwards only the exact message grant", async () 
   expect(await openMediaCopy(click, "x.png", message)).toBe(false);
   expect(await openMediaCopy(click, "x.png", message)).toBe(true);
   expect(openMessageMedia.mock.calls).toEqual([[], [], [], [route]]);
+});
+
+it("drops a grant arriving after the link leaves the chat", async () => {
+  const openMessageMedia = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal("window", { ogb: { platform: "darwin", openMessageMedia } });
+  const target = { isConnected: true };
+  request.mockImplementationOnce(async () => {
+    target.isConnected = false;
+    return link(route);
+  });
+  expect(await openMediaCopy({ ...click, currentTarget: target }, "x.png", message)).toBe(false);
+  expect(openMessageMedia.mock.calls).toEqual([[]]);
 });
