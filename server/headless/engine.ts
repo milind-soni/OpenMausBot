@@ -57,9 +57,9 @@ export interface EngineRequest {
   progress?(event: Rec, words?: string): void;
 }
 
-// The server stops a standalone download after 20 minutes; the extra minute covers unpacking and its checks, so the
+// The server stops a standalone download after 6 hours; the extra minute covers unpacking and its checks, so the
 // server's own plain message arrives before this client gives up.
-export const INSTALL_TIMEOUT_MS = 21 * 60_000;
+export const INSTALL_TIMEOUT_MS = (6 * 60 + 1) * 60_000;
 
 async function installEngine(client: HeadlessClient, instanceId: string): Promise<string | undefined> {
   const response = await client.raw(`/api/instances/${encodeURIComponent(instanceId)}/install`, {

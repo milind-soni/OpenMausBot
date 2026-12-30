@@ -28,6 +28,7 @@ import {
 } from "./engine-standalone.ts";
 import { augmentedPath, findCliCandidates, resetPathCache, resetPathCacheForTests } from "./env-path.ts";
 import { INSTALL_TIMEOUT_MS } from "./headless/engine.ts";
+import { STANDALONE_RELEASES } from "./standalone-releases.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { buildZip } from "./testing/zip-fixture.ts";
 
@@ -47,8 +48,13 @@ const refusal = (run: Promise<unknown>): Promise<Error> => run.then(() => {
 }, (error: Error) => error);
 
 it("lets the headless client wait out the server's whole download, so the server's own message arrives first", () => {
-  expect(STANDALONE_DOWNLOAD_TIMEOUT_MS).toBe(20 * 60_000);
   expect(INSTALL_TIMEOUT_MS).toBeGreaterThan(STANDALONE_DOWNLOAD_TIMEOUT_MS);
+});
+
+it("gives the largest build time to arrive on a very slow connection", () => {
+  const largest = Math.max(...STANDALONE_RELEASES.flatMap((release) => Object.values(release.assets).map((asset) => asset!.approxBytes)));
+  const bytesPerSecond = 100_000 / 8;
+  expect(largest / bytesPerSecond * 1_000).toBeLessThan(STANDALONE_DOWNLOAD_TIMEOUT_MS);
 });
 
 describe("explaining a file-system failure", () => {
@@ -112,11 +118,14 @@ interface Route {
   dropAfter?: number;
   /** Send the body a few bytes at a time. */
   trickle?: { bytes: number; everyMs: number };
+  /** Answer a Range request with the rest of the body, or refuse it with this status. */
+  ranges?: boolean | number;
 }
 
 function useAssetServer() {
   const routes = new Map<string, Route>();
   const hits = new Map<string, number>();
+  const ranges = new Map<string, Array<string | undefined>>();
   let server: Server;
   let port = 0;
   beforeAll(async () => {
@@ -128,9 +137,21 @@ function useAssetServer() {
         res.writeHead(404).end();
         return;
       }
-      const body = route.body ?? Buffer.alloc(0);
+      const { range } = req.headers;
+      ranges.set(key, [...(ranges.get(key) ?? []), range]);
+      if (range && typeof route.ranges === "number") {
+        res.writeHead(route.ranges).end();
+        return;
+      }
+      const whole = route.body ?? Buffer.alloc(0);
+      const from = route.ranges ? Number(/^bytes=(\d+)-$/u.exec(range ?? "")?.[1] ?? 0) : 0;
+      const body = whole.subarray(from);
       const partial = route.stallAfter ?? route.dropAfter;
-      res.writeHead(route.status ?? 200, { ...(route.chunked || partial !== undefined ? {} : { "content-length": String(body.length) }), ...route.headers });
+      res.writeHead(route.status ?? (from ? 206 : 200), {
+        ...(route.chunked || (partial !== undefined && !route.ranges) ? {} : { "content-length": String(body.length) }),
+        ...(from ? { "content-range": `bytes ${from}-${whole.length - 1}/${whole.length}` } : {}),
+        ...route.headers,
+      });
       if (route.trickle) {
         const { bytes, everyMs } = route.trickle;
         let sent = 0;
@@ -160,12 +181,13 @@ function useAssetServer() {
   beforeEach(() => {
     routes.clear();
     hits.clear();
+    ranges.clear();
   });
   const fetchImpl = ((input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     return fetch(`http://127.0.0.1:${port}/${url.host}${url.pathname}`, init);
   }) as typeof fetch;
-  return { routes, hits: (key: string) => hits.get(key) ?? 0, fetchImpl };
+  return { routes, hits: (key: string) => hits.get(key) ?? 0, ranges: (key: string) => ranges.get(key) ?? [], fetchImpl };
 }
 
 const DEVELOPER_ID = [
@@ -352,7 +374,87 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
     const release = await served("raw");
     server.routes.set("assets.example.test/blob/fake", { body: Buffer.from(script()), stallAfter: 10 });
     await expect(install(release, { stallMs: 300 })).rejects.toThrow(/stopped partway/);
-    expect(leftovers()).toEqual([]);
+    expect(existsSync(binPath())).toBe(false);
+    expect(pathDirs()).not.toContain(binDir());
+  });
+
+  describe("after a cut connection", () => {
+    const BLOB = "assets.example.test/blob/fake";
+    const body = () => Buffer.from(script());
+    const blob = (route: Partial<Route> = {}) => server.routes.set(BLOB, { body: body(), ranges: true, headers: { etag: '"one"' }, ...route });
+    const askedAfterCut = () => server.ranges(BLOB).slice(1);
+
+    async function cutAt(bytes: number, route: Partial<Route> = {}): Promise<StandaloneRelease> {
+      const release = await served("raw");
+      blob({ dropAfter: bytes, ...route });
+      await expect(install(release)).rejects.toThrow(/couldn't be downloaded/);
+      return release;
+    }
+    async function installs(release: StandaloneRelease): Promise<void> {
+      await expect(install(release)).resolves.toMatchObject({ version: VERSION });
+      expect(readFileSync(binPath(), "utf8")).toBe(script());
+      expect(leftovers()).toEqual([VERSION, "bin", "current.json"]);
+    }
+
+    it("continues from the bytes that arrived, cut after cut", async () => {
+      const release = await cutAt(40);
+      blob({ dropAfter: 30 });
+      await expect(install(release)).rejects.toThrow(/couldn't be downloaded/);
+      blob();
+      await installs(release);
+      expect(askedAfterCut()).toEqual(["bytes=40-", "bytes=70-"]);
+    });
+
+    it("keeps what arrived while the download site is down", async () => {
+      const release = await cutAt(40);
+      blob({ status: 503 });
+      await expect(install(release)).rejects.toThrow(/isn't answering/);
+      blob();
+      await installs(release);
+      expect(askedAfterCut()).toEqual(["bytes=40-", "bytes=40-"]);
+    });
+
+    it.each<[string, Partial<Route>]>([
+      ["the host ignores ranges", { ranges: false }],
+      ["the host refuses the range", { ranges: 416 }],
+      ["the host's file changed", { headers: { etag: '"two"' } }],
+    ])("starts over when %s", async (_why, route) => {
+      const release = await cutAt(40);
+      blob(route);
+      await installs(release);
+      expect(askedAfterCut()).toEqual(["bytes=40-", undefined]);
+    });
+
+    it("starts over when the host's file changed size", async () => {
+      const release = await cutAt(40, { body: Buffer.concat([body(), Buffer.from("more")]) });
+      blob();
+      await installs(release);
+      expect(askedAfterCut()).toEqual(["bytes=40-", undefined]);
+    });
+
+    it("throws away bytes that fail the safety check and downloads the build again", async () => {
+      const release = await cutAt(40);
+      const [part] = leftovers();
+      writeFileSync(join(engineDir(), part!), "x".repeat(40));
+      blob();
+      await installs(release);
+      expect(askedAfterCut()).toEqual(["bytes=40-", undefined]);
+    });
+
+    it("installs nothing when the build fails the safety check after starting over too", async () => {
+      const release = await cutAt(40);
+      blob({ body: Buffer.from(script().replace("fake", "evil")) });
+      await expect(install(release)).rejects.toThrow(/safety check/);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it("clears the bytes at the next start", async () => {
+      const release = await cutAt(40);
+      expect(leftovers()).toEqual([expect.stringMatching(/^\.download-.+\.part$/u)]);
+      resetStandaloneStateForTests();
+      registerStandaloneBinDirs(base, [release]);
+      expect(leftovers()).toEqual([]);
+    });
   });
 
   it("lets a slow download finish while bytes keep arriving", async () => {
@@ -402,7 +504,7 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
     server.routes.set("assets.example.test/blob/fake", { body: Buffer.from(script()), dropAfter: 10 });
     const error = await refusal(install(release));
     expect(error.message).toBe("Fake Engine couldn't be downloaded. Check the internet connection and try again.");
-    expect(leftovers()).toEqual([]);
+    expect(existsSync(binPath())).toBe(false);
   });
 
   it.skipIf(process.getuid?.() === 0)("explains a folder it cannot write to in plain words", async () => {
