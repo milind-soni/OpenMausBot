@@ -19,6 +19,7 @@ const TEXT_LIMIT = 1_500;
 const QUOTE_LIMIT = 300;
 const ARTICLE_TITLE_LIMIT = 300;
 const ARTICLE_LIMIT = 18_000;
+const REPLIES_RESERVE = 6_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Longer than the relay's own 30 s with treg (openmaus-cloud X_TIMEOUT_MS): the relay's answer, counted or given
  * back, arrives before this side gives up and falls back to a second, also counted, call. */
@@ -216,12 +217,20 @@ function codeFenceFor(code: string): string {
   return "`".repeat(Math.max(3, longest + 1));
 }
 
+function entityKey(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
 function readEntityMap(raw: unknown): Map<string, Row> {
   const map = new Map<string, Row>();
   if (Array.isArray(raw)) {
     for (const entry of raw) {
-      if (!isRow(entry) || entry.key === undefined || entry.key === null) continue;
-      map.set(String(entry.key), isRow(entry.value) ? entry.value : entry);
+      if (!isRow(entry)) continue;
+      const key = entityKey(entry.key);
+      if (key === undefined) continue;
+      map.set(key, isRow(entry.value) ? entry.value : entry);
     }
   } else if (isRow(raw)) {
     for (const [key, entry] of Object.entries(raw)) {
@@ -230,6 +239,70 @@ function readEntityMap(raw: unknown): Map<string, Row> {
     }
   }
   return map;
+}
+
+function entityLinkUrl(entity: Row): string | undefined {
+  const type = typeof entity.type === "string" ? entity.type.toUpperCase() : "";
+  if (type !== "LINK") return undefined;
+  const data = isRow(entity.data) ? entity.data : entity;
+  return firstText(data.url)?.trim();
+}
+
+function escapeLinkLabel(label: string): string {
+  return label.replace(/\r?\n/g, " ").replace(/[\\[\]]/g, "\\$&");
+}
+
+function escapeLinkUrl(url: string): string {
+  return url
+    .replace(/\s/g, "%20")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29")
+    .replace(/</g, "%3C")
+    .replace(/>/g, "%3E");
+}
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string, Row>): string {
+  if (!Array.isArray(rawRanges) || !rawRanges.length || !entities.size) return text;
+  const ranges: Array<{ offset: number; end: number; url: string }> = [];
+  for (const range of rawRanges) {
+    if (!isRow(range)) continue;
+    const key = entityKey(range.key);
+    if (key === undefined) continue;
+    const entity = entities.get(key);
+    const url = entity ? entityLinkUrl(entity) : undefined;
+    if (!url) continue;
+    const offset = range.offset;
+    const length = range.length;
+    if (typeof offset !== "number" || typeof length !== "number" || !Number.isInteger(offset) || !Number.isInteger(length)) continue;
+    if (offset < 0 || length <= 0 || offset + length > text.length) continue;
+    const end = offset + length;
+    if (offset > 0 && isLowSurrogate(text.charCodeAt(offset)) && isHighSurrogate(text.charCodeAt(offset - 1))) continue;
+    if (end < text.length && isLowSurrogate(text.charCodeAt(end)) && isHighSurrogate(text.charCodeAt(end - 1))) continue;
+    ranges.push({ offset, end, url });
+  }
+  if (!ranges.length) return text;
+  ranges.sort((a, b) => a.offset - b.offset || b.end - a.end);
+  const kept: typeof ranges = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    if (range.offset < cursor) continue;
+    kept.push(range);
+    cursor = range.end;
+  }
+  let out = text;
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const { offset, end, url } = kept[i]!;
+    const span = out.slice(offset, end);
+    const lead = span.match(/^\s*/)?.[0] ?? "";
+    const trail = span.match(/\s*$/)?.[0] ?? "";
+    const inner = span.slice(lead.length, span.length - trail.length);
+    if (!inner || inner === url) continue;
+    out = `${out.slice(0, offset)}${lead}[${escapeLinkLabel(inner)}](${escapeLinkUrl(url)})${trail}${out.slice(end)}`;
+  }
+  return out;
 }
 
 function entityMarkdown(entity: Row): string | undefined {
@@ -252,80 +325,104 @@ function entityMarkdown(entity: Row): string | undefined {
   return undefined;
 }
 
-/** Render an X Article's Draft.js content_state (blocks + entityMap) into plain Markdown. */
-function renderDraftJsMarkdown(content: unknown): string | undefined {
+/** Render an X Article's Draft.js content_state (blocks + entityMap) into plain Markdown, stopping once past `limit`. */
+function renderDraftJsMarkdown(content: unknown, limit: number): string | undefined {
   if (!isRow(content) || !Array.isArray(content.blocks)) return undefined;
   const entities = readEntityMap(content.entityMap ?? content.entity_map);
-  const segments: Array<{ kind: "ul" | "ol" | "block"; text: string }> = [];
+  // Each Unicode code point uses at most 2 UTF-16 code units, so stopping past `2 * limit + 2`
+  // guarantees `clip(..., limit)` sees the exact prefix while bounding memory on repeated entities.
+  const maxUnits = Math.max(0, limit) * 2 + 2;
+  let out = "";
+  let prevKind: "ul" | "ol" | "block" | null = null;
   let codeLines: string[] = [];
+  let codeChars = 0;
   let orderedIndex = 0;
+
+  const push = (kind: "ul" | "ol" | "block", chunk: string) => {
+    if (!chunk || out.length > maxUnits) return;
+    const joiner = prevKind === null ? "" : prevKind !== "block" && prevKind === kind ? "\n" : "\n\n";
+    const next = joiner + chunk;
+    const room = maxUnits - out.length + 1;
+    if (next.length > room) {
+      const cut = room > 0 && isHighSurrogate(next.charCodeAt(room - 1)) ? room + 1 : room;
+      out += next.slice(0, cut);
+    } else {
+      out += next;
+    }
+    prevKind = kind;
+  };
 
   const flushCode = () => {
     if (!codeLines.length) return;
     const code = codeLines.join("\n").trimEnd();
     codeLines = [];
+    codeChars = 0;
     if (!code) return;
     const fence = codeFenceFor(code);
-    segments.push({ kind: "block", text: `${fence}\n${code}\n${fence}` });
+    push("block", `${fence}\n${code}\n${fence}`);
   };
 
   for (const rawBlock of content.blocks) {
+    if (out.length > maxUnits) break;
     if (!isRow(rawBlock)) continue;
     const type = typeof rawBlock.type === "string" ? rawBlock.type : "unstyled";
     const text = typeof rawBlock.text === "string" ? rawBlock.text : "";
     if (type === "code-block") {
       orderedIndex = 0;
-      codeLines.push(text.replace(/\r\n/g, "\n"));
+      if (codeChars <= maxUnits) {
+        const line = text.replace(/\r\n/g, "\n");
+        codeLines.push(line);
+        codeChars += line.length + 1;
+      }
       continue;
     }
     flushCode();
+    if (out.length > maxUnits) break;
     if (type !== "ordered-list-item") orderedIndex = 0;
 
     if (type === "atomic") {
       const ranges = Array.isArray(rawBlock.entityRanges) ? rawBlock.entityRanges : [];
       const seen = new Set<string>();
-      const parts: string[] = [];
+      let emitted = false;
       for (const range of ranges) {
-        if (!isRow(range) || range.key === undefined || range.key === null) continue;
-        const key = String(range.key);
-        if (seen.has(key)) continue;
+        if (out.length > maxUnits) break;
+        if (!isRow(range)) continue;
+        const key = entityKey(range.key);
+        if (key === undefined || seen.has(key)) continue;
         seen.add(key);
         const entity = entities.get(key);
         const rendered = entity ? entityMarkdown(entity) : undefined;
-        if (rendered) parts.push(rendered);
+        if (rendered) {
+          push("block", rendered);
+          emitted = true;
+        }
       }
-      const fallback = text.trim();
-      const rendered = parts.length ? parts.join("\n\n") : fallback;
-      if (rendered) segments.push({ kind: "block", text: rendered });
+      if (!emitted) {
+        const fallback = text.trim();
+        if (fallback) push("block", fallback);
+      }
       continue;
     }
 
-    const trimmed = text.trim();
+    const linked = applyInlineLinks(text, rawBlock.entityRanges, entities);
+    const trimmed = linked.trim();
     if (!trimmed) continue;
-    if (type === "header-one") segments.push({ kind: "block", text: `# ${trimmed}` });
-    else if (type === "header-two") segments.push({ kind: "block", text: `## ${trimmed}` });
-    else if (type === "header-three") segments.push({ kind: "block", text: `### ${trimmed}` });
-    else if (type === "header-four") segments.push({ kind: "block", text: `#### ${trimmed}` });
-    else if (type === "blockquote") segments.push({ kind: "block", text: trimmed.replace(/\r?\n/g, "\n").split("\n").map((line) => `> ${line}`).join("\n") });
-    else if (type === "unordered-list-item") segments.push({ kind: "ul", text: `- ${trimmed}` });
+    if (type === "header-one") push("block", `# ${trimmed}`);
+    else if (type === "header-two") push("block", `## ${trimmed}`);
+    else if (type === "header-three") push("block", `### ${trimmed}`);
+    else if (type === "header-four") push("block", `#### ${trimmed}`);
+    else if (type === "blockquote") push("block", trimmed.replace(/\r?\n/g, "\n").split("\n").map((line) => `> ${line}`).join("\n"));
+    else if (type === "unordered-list-item") push("ul", `- ${trimmed}`);
     else if (type === "ordered-list-item") {
       orderedIndex += 1;
-      segments.push({ kind: "ol", text: `${orderedIndex}. ${trimmed}` });
+      push("ol", `${orderedIndex}. ${trimmed}`);
     } else {
-      segments.push({ kind: "block", text: trimmed });
+      push("block", trimmed);
     }
   }
   flushCode();
 
-  if (!segments.length) return undefined;
-  let out = segments[0]!.text;
-  for (let i = 1; i < segments.length; i++) {
-    const prev = segments[i - 1]!;
-    const curr = segments[i]!;
-    const joiner = prev.kind !== "block" && prev.kind === curr.kind ? "\n" : "\n\n";
-    out += joiner + curr.text;
-  }
-  return out;
+  return out || undefined;
 }
 
 function extractArticle(row: Row, limit: number): { title?: string; markdown?: string } | undefined {
@@ -336,7 +433,7 @@ function extractArticle(row: Row, limit: number): { title?: string; markdown?: s
   ].find(isRow);
   if (!articleRaw) return undefined;
   const title = firstText(articleRaw.title)?.trim();
-  const body = renderDraftJsMarkdown(articleRaw.content_state ?? articleRaw.contentState ?? articleRaw.content)
+  const body = renderDraftJsMarkdown(articleRaw.content_state ?? articleRaw.contentState ?? articleRaw.content, limit)
     ?? firstText(articleRaw.markdown, articleRaw.plain_text, articleRaw.plainText, articleRaw.preview_text, articleRaw.previewText)?.trim();
   if (!title && !body) return undefined;
   return {
@@ -678,14 +775,22 @@ export function createXRelayClient(options: { url: string; token: string; own?: 
       const answer = await call(TREG_X_ENDPOINTS.post, { url });
       const rawPost = at(answer, "output", "found") === false ? null : toPost(at(answer, "output", "data"), handle, { articleLimit: ARTICLE_LIMIT });
       if (!rawPost) throw new XResearchError("not_found", X_MESSAGES.postNotFound);
-      const post = fitArticleBudget(rawPost, RESULT_BUDGET - 100);
-      if (!replies) return { post };
+      const envelope = 64;
+      const totalBudget = RESULT_BUDGET - envelope;
+      if (!replies) return { post: fitArticleBudget(rawPost, totalBudget) };
       const page = await withFallback(
         () => list(TREG_X_ENDPOINTS.replies, { url }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: true, pages: 1 }),
         () => list(TREG_X_ENDPOINTS.repliesRouted, { tweet_id: id }, { limit: REPLIES_PAGE, newestFirst: false, keepReplies: true, paged: false, pages: 1 }),
       );
-      const fit = fitting(page.posts, Math.max(0, RESULT_BUDGET - JSON.stringify(post).length - 64));
-      return { post, replies: page.posts.slice(0, fit), moreReplies: page.more || fit < page.posts.length };
+      const { articleMarkdown: _article, ...basePost } = rawPost;
+      const baseLen = JSON.stringify(basePost).length;
+      const naturalReplyBudget = totalBudget - JSON.stringify(rawPost).length;
+      const reservedReplyBudget = Math.min(REPLIES_RESERVE, Math.max(0, totalBudget - baseLen));
+      const replyBudget = Math.max(naturalReplyBudget, reservedReplyBudget);
+      const fit = fitting(page.posts, Math.max(0, replyBudget - 2));
+      const keptReplies = page.posts.slice(0, fit);
+      const post = fitArticleBudget(rawPost, Math.max(0, totalBudget - JSON.stringify(keptReplies).length));
+      return { post, replies: keptReplies, moreReplies: page.more || fit < page.posts.length };
     },
     async profile(handle) {
       // Routed already: treg tries each scraper and answers one normalized

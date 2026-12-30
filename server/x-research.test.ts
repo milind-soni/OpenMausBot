@@ -301,6 +301,68 @@ describe("toPost", () => {
       articleMarkdown: `${"p".repeat(300)}…`,
     });
   });
+
+  it("renders inline LINK ranges in text blocks, skips invalid entity keys, and bounds repeated entity expansion", () => {
+    const linked = toPost({
+      id: "92",
+      authorUsername: "maus",
+      text: "https://t.co/article92",
+      article: {
+        title: "Links",
+        content_state: {
+          blocks: [
+            {
+              type: "unstyled",
+              text: "  Read [the docs] and visit guide (v2) today.  ",
+              entityRanges: [
+                { key: 0, offset: 7, length: 10 },
+                { key: 1, offset: 28, length: 10 },
+                { key: { toString: null }, offset: 0, length: 2 },
+              ],
+            },
+            {
+              type: "header-two",
+              text: "See spec",
+              entityRanges: [{ key: "0", offset: 4, length: 4 }],
+            },
+            {
+              type: "atomic",
+              text: " ",
+              entityRanges: [{ key: { toString: null }, offset: 0, length: 1 }],
+            },
+          ],
+          entityMap: [
+            { key: { toString: null }, value: { type: "MARKDOWN", data: { markdown: "ignored" } } },
+            { key: "0", value: { type: "LINK", data: { url: "https://example.com/docs" } } },
+            { key: "1", value: { type: "LINK", data: { url: "https://example.com/a (b)" } } },
+          ],
+        },
+      },
+    });
+    expect(linked?.articleMarkdown).toBe(
+      "Read [\\[the docs\\]](https://example.com/docs) and visit [guide (v2)](https://example.com/a%20%28b%29) today.\n\n## See [spec](https://example.com/docs)",
+    );
+
+    const repeated = toPost({
+      id: "93",
+      authorUsername: "maus",
+      text: "https://t.co/article93",
+      article: {
+        title: "Repeated",
+        content_state: {
+          blocks: Array.from({ length: 5_000 }, () => ({
+            type: "atomic",
+            text: " ",
+            entityRanges: [{ key: 0, offset: 0, length: 1 }],
+          })),
+          entityMap: [
+            { key: "0", value: { type: "MARKDOWN", data: { markdown: "x".repeat(200_000) } } },
+          ],
+        },
+      },
+    });
+    expect(repeated?.articleMarkdown).toBe(`${"x".repeat(1_500)}…`);
+  });
 });
 
 describe("search", () => {
@@ -500,9 +562,10 @@ describe("post", () => {
     expect(single.post.articleTitle).toBe("Deep Dive");
     expect(single.post.articleMarkdown).toBe(longBody);
 
-    // Pathological JSON escaping (every char doubles in JSON) plus replies must still fit inside 22,000 chars.
+    // Pathological JSON escaping (every char doubles in JSON) plus replies must still fit inside 22,000 chars
+    // while reserving space so requested replies are returned instead of dropped.
     const denseQuotes = '"'.repeat(18_000);
-    const replies = Array.from({ length: 5 }, (_, i) => ({ authorHandle: "r", id: String(600 + i), text: "reply" }));
+    const replies = Array.from({ length: 5 }, (_, i) => ({ authorHandle: "r", id: String(600 + i), text: `reply ${i}` }));
     const denseFetch = fakeFetch(
       { body: { output: { found: true, data: { ...tweet, text: "https://t.co/art42", article: { title: "Quoted", plain_text: denseQuotes } } } } },
       { body: anyapi({ items: replies, nextCursor: "" }) },
@@ -510,7 +573,23 @@ describe("post", () => {
     const dense = await clientWith(denseFetch.fetcher).post({ id: "42", handle: "maus", replies: true });
     expect(JSON.stringify(dense).length).toBeLessThanOrEqual(22_000);
     expect(dense.post.articleMarkdown?.endsWith("…")).toBe(true);
-    expect(dense.moreReplies).toBe(true);
+    expect(dense.replies?.map((reply) => reply.id)).toEqual(["600", "601", "602", "603", "604"]);
+    expect(dense.moreReplies).toBe(false);
+    // Unused reply reserve is returned to the article (well above 22,000 - 6,000 in JSON bytes).
+    expect(JSON.stringify(dense.post).length).toBeGreaterThan(19_000);
+
+    // When replies exceed the reserve, replies fill up to the reserve and unused budget stays with the article.
+    const bigReplies = Array.from({ length: 12 }, (_, i) => ({ authorHandle: "r", id: String(700 + i), text: "r".repeat(1_000) }));
+    const crowdedFetch = fakeFetch(
+      { body: { output: { found: true, data: { ...tweet, text: "https://t.co/art42", article: { title: "Quoted", plain_text: denseQuotes } } } } },
+      { body: anyapi({ items: bigReplies, nextCursor: "" }) },
+    );
+    const crowded = await clientWith(crowdedFetch.fetcher).post({ id: "42", handle: "maus", replies: true });
+    expect(JSON.stringify(crowded).length).toBeLessThanOrEqual(22_000);
+    expect(crowded.replies!.length).toBeGreaterThan(0);
+    expect(crowded.replies!.length).toBeLessThan(12);
+    expect(crowded.moreReplies).toBe(true);
+    expect(crowded.post.articleMarkdown?.endsWith("…")).toBe(true);
   });
 });
 
