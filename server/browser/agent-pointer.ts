@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
-import { CdpConnection, type CdpSession } from "./cdp/connection.ts";
+import type { CdpSession } from "./cdp/connection.ts";
 import { ACTION_DETAILS, ACTION_ROLES, ACTION_SELECTOR, CONTROL_SELECTOR } from "./cdp/controls.ts";
 import { callInWorld, callOnNode, valueInWorld } from "./cdp/evaluate.ts";
 import { DriverError } from "./cdp/errors.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
-import { FrameTree, type FrameTreeNode } from "./cdp/frames.ts";
+import { FrameTree } from "./cdp/frames.ts";
 import { Mouse } from "./cdp/input.ts";
 import { Navigations } from "./cdp/navigations.ts";
 import { Lifecycle } from "./cdp/wait.ts";
@@ -14,7 +14,7 @@ import { Keyboard } from "./cdp/keyboard.ts";
 import type { NodeHandle } from "./cdp/refs.ts";
 import { resolveSelector } from "./cdp/selectors.ts";
 import { checkPress, hoverDelivered, targetPoint, type PointerGuard } from "./cdp/target-point.ts";
-import { webSocketTransport } from "./cdp/transport.ts";
+import { activeTab, attach, connect, type AgentCommand } from "./agent-tab.ts";
 
 export interface NativeRef {
   role: string;
@@ -23,7 +23,6 @@ export interface NativeRef {
   frameRef?: string;
   anchor?: { tab: string; loader: string; token: string };
 }
-export type AgentCommand = (body: Record<string, unknown>) => Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string }>;
 
 interface AxNode {
   role?: { value?: string };
@@ -46,14 +45,6 @@ const HOVER_CONFLICT = `(() => {
 export async function nestedHover(command: AgentCommand): Promise<boolean> {
   const answer = await command({ action: "evaluate", script: HOVER_CONFLICT });
   return answer.success && answer.data?.result === true;
-}
-
-async function attach(connection: CdpConnection, targetId: string): Promise<{ session: CdpSession; tree: FrameTreeNode }> {
-  const { sessionId } = await connection.root.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-  const session = connection.session(sessionId);
-  if (!session) throw new Error("The tab closed.");
-  const { frameTree } = await session.send<{ frameTree: FrameTreeNode }>("Page.getFrameTree");
-  return { session, tree: frameTree };
 }
 
 const axNodes = async (session: CdpSession, frameId: string) =>
@@ -162,23 +153,6 @@ async function handleOf(session: CdpSession, frameId: string, objectId: string):
   } finally {
     void session.send("Runtime.releaseObject", { objectId }).catch(() => {});
   }
-}
-
-async function activeTab(command: AgentCommand, url?: string): Promise<string | null> {
-  const { data } = await command({ action: "tab_list" });
-  if (!Array.isArray(data?.tabs)) return null;
-  const active = data.tabs.filter((tab) => tab?.active === true);
-  return active.length === 1 && (url === undefined || active[0].url === url) && /^https?:\/\//iu.test(active[0].url) && typeof active[0].targetId === "string" ? active[0].targetId : null;
-}
-
-async function connect(command: AgentCommand, url?: string) {
-  const { localDevToolsUrl } = await import("../browser-dialogs.ts");
-  const [tab, endpoint] = await Promise.all([activeTab(command, url), command({ action: "cdp_url" })]);
-  if (!tab) return null;
-  const address = localDevToolsUrl(endpoint.data?.cdpUrl);
-  if (!address) return null;
-  const connection = new CdpConnection(await webSocketTransport(address, { timeoutMs: 1_500 }), { defaultTimeoutMs: 2_000 });
-  return { tab, connection };
 }
 
 const key = (role: string, name: string) => JSON.stringify([role.toLowerCase(), name.trim().replace(/\s+/gu, " ")]);

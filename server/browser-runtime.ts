@@ -1,8 +1,9 @@
 import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
-import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
-import { indexTargets, type AgentCommand } from "./browser/agent-pointer.ts";
+import { indexTargets } from "./browser/agent-pointer.ts";
+import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
@@ -602,8 +603,23 @@ export class BrowserRuntime {
             result = { ...action, content: [...(Array.isArray(action.content) ? action.content : []), change] };
           }
         }
+        let incompleteUrl: string | undefined;
+        const relay = this.relayCommand;
+        if (call?.tool === "agent_browser_open" && relay && !remote && ownsBrowserViewport(spec.env)) {
+          const timeout = timedOutNavigation(args, result);
+          const current = () => !call.stopped() && gate.restarts === restarts && followUpMs() > 0 && call.alive();
+          if (timeout && current()) {
+            const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(2_000, followUpMs())));
+            try {
+              if (await recoverDocument(command, timeout, current)) incompleteUrl = timeout.url;
+            } catch (error) {
+              if (error instanceof TransportError) throw error;
+            }
+            phases.engineMs = performance.now() - engineStarted;
+          }
+        }
         if (toolName === "agent_browser_open" && result && typeof result === "object" &&
-            (result as { isError?: boolean }).isError !== true) {
+            (incompleteUrl || (result as { isError?: boolean }).isError !== true)) {
           beforeDispatch?.();
           if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
           let observation: unknown;
@@ -618,20 +634,7 @@ export class BrowserRuntime {
             phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
           }
           beforeDispatch?.();
-          const navigation = result as { content?: unknown[]; structuredContent?: unknown };
-          const page = observation as { content?: unknown[]; isError?: boolean } | null;
-          const observed = verifiedBrowserNavigation(args, observation);
-          result = {
-            content: [
-              ...(Array.isArray(navigation.content) ? navigation.content : []),
-              { type: "text", text: !observed
-                ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
-                : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
-              ...(Array.isArray(page?.content) ? page.content : []),
-            ],
-            ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
-            ...(!observed ? { isError: true } : {}),
-          };
+          result = navigationResult(args, result, observation, incompleteUrl);
         }
         const afterStarted = performance.now();
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;

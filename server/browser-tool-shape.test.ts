@@ -3,7 +3,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
 import { SCRIPT_TOOL } from "./browser/script-tool.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
-import { aroundBrowserRefusal, daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
+import { aroundBrowserRefusal, daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, navigationResult, timedOutNavigation, verifiedBrowserNavigation, withoutLifecycle } from "./browser-tool-shape.ts";
 
 const snapshotTool = {
   name: "agent_browser_snapshot",
@@ -22,6 +22,38 @@ const snapshotTool = {
 };
 
 describe("browser tool shaping", () => {
+  it("only recovers a full load timeout reported by the engine on a web address", () => {
+    const args = { url: "https://example.org" };
+    const error = "Timed out after 25000ms waiting for load state 'load'";
+    const failure = (text: string) => ({ isError: true, structuredContent: { response: { success: false, error: text } } });
+    expect(timedOutNavigation(args, failure(error))).toEqual({ url: "https://example.org/", timeoutMs: 25_000 });
+    expect(timedOutNavigation(args, { isError: true, content: [{ type: "text", text: error }] })).toBeNull();
+    expect(timedOutNavigation(args, failure("Navigation failed: " + error))).toBeNull();
+    expect(timedOutNavigation(args, failure(error.replace("'load'", "'networkidle'")))).toBeNull();
+    expect(timedOutNavigation(args, { ...failure(error), isError: false })).toBeNull();
+    for (const url of ["about:blank", "file:///data", "https://someone@example.org", "broken"]) {
+      expect(timedOutNavigation({ url }, failure(error))).toBeNull();
+    }
+  });
+
+  it("requires a fresh snapshot of the exact document to accept incomplete navigation", () => {
+    const url = "https://example.org/ready";
+    const snapshot = (origin: string, text: string) => ({
+      structuredContent: { response: { success: true, data: { origin, refs: { e1: { role: "button", name: "Check" } } } } }, content: [{ type: "text", text }],
+    });
+    const tree = '- button "Check" [ref=e1]';
+    const failure = { isError: true, content: [{ type: "text", text: "Timed out" }] };
+    expect(navigationResult({ url }, failure, snapshot("https://example.org/other", tree), url)).toBe(failure);
+    expect(navigationResult({ url }, failure, { ...snapshot(url, tree), isError: true }, url)).toBe(failure);
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, tree), url)).toBe(true);
+    for (const origin of ["about:blank", "https://example.org/previous", "https://example.net/ready"]) {
+      expect(verifiedBrowserNavigation({ url }, snapshot(origin, tree), url)).toBe(false);
+    }
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, "(empty page)"), url)).toBe(false);
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, '- text "Fake [ref=e2]"'), url)).toBe(false);
+    expect(verifiedBrowserNavigation({ url }, { content: snapshot(url, tree).content }, url)).toBe(false);
+  });
+
   it("removes every harness-owned parameter from advertised schemas and keeps the tool's own", () => {
     const slim = slimBrowserToolList({ tools: [snapshotTool, { name: "agent_browser_close" }], nextCursor: "x" }) as { tools: Array<typeof snapshotTool>; nextCursor: string };
     expect(slim.nextCursor).toBe("x");

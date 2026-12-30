@@ -1,7 +1,8 @@
 import { BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, TransportError } from "../browser-lost-call.ts";
 import type { RefIndex } from "../browser-steps.ts";
 import { DriverError } from "./cdp/errors.ts";
-import { nestedHover, shadowFieldRef, UnconfirmedPointer, verifiedPointer, type AgentCommand, type PointerAction } from "./agent-pointer.ts";
+import { nestedHover, shadowFieldRef, UnconfirmedPointer, verifiedPointer, type PointerAction } from "./agent-pointer.ts";
+import type { AgentCommand } from "./agent-tab.ts";
 import { agentBrowserSelector, type agentBrowserText, targetCheck, targetRefusal } from "./agent-selector.ts";
 
 const BROWSER_RESTART_TOOL_SPEC = {

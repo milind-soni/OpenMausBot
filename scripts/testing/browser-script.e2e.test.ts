@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { relayCommand } from "../../server/browser-relay.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../../server/browser-runtime.ts";
+import { recoverDocument, type AgentCommand } from "../../server/browser/agent-tab.ts";
 import { SCRIPT_TOOL } from "../../server/browser/script-tool.ts";
 import { formScript, pagingScript, scriptFixtures, SINGLE_CALLS } from "../../server/browser/testing/script-pages.ts";
 import { startAgentBrowserFixture, textOf } from "./agent-browser-fixture.ts";
@@ -46,6 +47,56 @@ describe("a browser script on agent-browser and its Chrome", () => {
     const again = await router.agentRpc(session, spec, "tools/list", {}) as { tools: Array<{ name: string }> };
     expect(again.tools.map((tool) => tool.name)).toEqual(names);
   }, 120_000);
+
+  run("can press the observed button and open the next page after a stylesheet blocks the first paint", async () => {
+    fx.route("/held.css", { body: "button { color: green }", type: "text/css", delayMs: 45_000 });
+    const url = fx.page("/slow-style", `<!doctype html><title>Pending</title><link rel="stylesheet" href="/held.css">
+      <button onclick="if (event.isTrusted) document.title += ' pressed'">Check status</button>`);
+    const opened = await call("agent_browser_open", { url });
+    expect(opened.isError, textOf(opened)).not.toBe(true);
+    expect(textOf(opened)).toMatch(/incomplete/i);
+    const ref = /button "Check status" \[ref=(e\d+)\]/u.exec(textOf(opened))?.[1];
+    expect(ref).toBeTruthy();
+    await fixture.resetMouse();
+    const clicked = await call("agent_browser_click", { selector: `@${ref}` });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Pending pressed"');
+    const next = await call("agent_browser_open", { url: fx.page("/after-style", "<title>Next</title><button>Confirm</button>") });
+    expect(next.isError, textOf(next)).not.toBe(true);
+    expect(textOf(next)).toContain('button "Confirm"');
+    expect(fx.requests.filter(request => request.endsWith("/slow-style"))).toHaveLength(1);
+    expect(fx.requests.filter(request => request.endsWith("/held.css"))).toHaveLength(1);
+  }, 60_000);
+
+  run("leaves a slow image loading and refuses another address, a fresh document and a takeover", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/held.svg", { type: "image/svg+xml", body: "<svg/>", delayMs: 15_000 });
+    const url = fx.page("/slow-image", '<!doctype html><button>Check</button><img src="/held.svg">');
+    expect((await command({ action: "navigate", url, waitUntil: "domcontentloaded" })).success).toBe(true);
+    const timedOut = { url, timeoutMs: 1 };
+    expect(await recoverDocument(command, { ...timedOut, url: url + "?other" }, () => true)).toBe(false);
+    expect(await recoverDocument(command, { url, timeoutMs: 25_000 }, () => true)).toBe(false);
+    expect(await recoverDocument(command, timedOut, () => false)).toBe(false);
+    expect(await recoverDocument(command, timedOut, () => true)).toBe(true);
+    expect((await command({ action: "evaluate", script: "document.readyState" })).data?.result).toBe("interactive");
+  }, 30_000);
+
+  run("leaves an unfinished document alone and lets the next page receive input", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/before-body.css", { type: "text/css", body: "button { color: red }", delayMs: 15_000 });
+    const url = fx.page("/before-body", `<!doctype html><title>Waiting</title>
+      <link rel="stylesheet" href="/before-body.css"><script>document.title = "Parsed"</script><button>Send</button>`);
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    expect((await command({ action: "evaluate", script: "document.readyState" })).data?.result).toBe("loading");
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(false);
+    expect((await command({ action: "evaluate", script: "document.readyState" })).data?.result).toBe("loading");
+    const next = await call("agent_browser_open", { url: fx.page("/after-head", `<button onclick="if (event.isTrusted) document.title='Fresh click'">Fresh</button>`) });
+    expect(textOf(next)).toContain('button "Fresh"');
+    await fixture.resetMouse();
+    const clicked = await call("agent_browser_click", { selector: "button" });
+    expect(clicked.isError, textOf(clicked)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Fresh click"');
+  }, 30_000);
 
   run("uses a small opening in a clipping path without pressing its neighbour", async () => {
     const url = fx.page("/aperture", `<!doctype html><title>Ready</title>
