@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Message } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
-type Line = Pick<Message, "id" | "sendId" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
+type Line = Pick<Message, "id" | "sendId" | "setupOffer" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
 type Exchange = { role: "user" | "bot"; text: string };
 const schema = z.object({
   kind: z.enum(["feedback", "temporary", "ordinary", "save", "uncertain"]),
@@ -39,7 +39,7 @@ export function feedbackContext(messages: readonly Line[], line: Line, botId: st
     if (line.replyToId ? prior.id === line.replyToId : prior.kind !== "activity" && prior.kind !== "digest") break;
   }
   const answer = messages[index];
-  if (!answer || answer.role !== "bot" || answer.kind !== "text" || !answer.text?.trim() ||
+  if (!answer || answer.setupOffer || answer.role !== "bot" || answer.kind !== "text" || !answer.text?.trim() ||
       answer.automated || answer.fromApp || answer.relay || (answer.from && answer.from.botId !== botId)) return;
   const earlier: Exchange[] = [];
   for (let i = index - 1; i >= 0 && earlier.length < 4; i--) {
