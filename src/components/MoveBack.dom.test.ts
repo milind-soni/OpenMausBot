@@ -198,6 +198,18 @@ it.each([false, true])("advanced %s: a bot on a server can be carried to My Clou
   expect(q("[data-move-carried-confirm]")).toBeNull();
 });
 
+it("while no move to My Cloud begins, a bot on a server isn't offered it, and one on My Cloud can leave as ever", async () => {
+  state.now = { ...state.now, sources: [{ ...MINI, state: "ready" }, { ...CLOUD, state: "ready", onward: false }] };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.getAttribute("data-move-to"))).toEqual(["computer"]);
+  await show(createElement(MovedToMyCloudRow, { bots: [onCloud("ada", "Ada")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.getAttribute("data-move-to"))).toEqual(["computer", MINI.key]);
+});
+
 it.each([false, true])("advanced %s: a bot on My Cloud can go to a server of the person's own, never to My Cloud again; a refusal stays in the confirm", async (on) => {
   advanced(on);
   state.facts = { bot: { id: "ada", name: "Ada" }, to: MINI, from: CLOUD, ai: null, folder: null, webhooks: 0 };
