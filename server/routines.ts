@@ -93,8 +93,8 @@ export interface Routine extends RoutineTroubleCode {
   lastReportedThreadId?: string;
   installedPackage?: RoutinePackageStamp;
   nextRunAt: number | null;
-  createdAt: number;
-  updatedAt: number;
+  createdAt: number; /** When a person or a bot last changed it: the scheduler moves only `updatedAt`. */ editedAt?: number;
+  updatedAt: number; /** A chat changed its script, and nobody saved the routine in the calendar since. */ scriptFromChat?: true;
 }
 
 export interface RoutinePackageStamp {
@@ -527,7 +527,7 @@ export class RoutineManager {
       // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
       sourceThreadId: request?.threadId,
       nextRunAt,
-      createdAt: at,
+      createdAt: at, editedAt: at,
       updatedAt: at,
     };
     const discardResults = applyResultsInput(this.options, routine, input.resultsThreadId);
@@ -542,7 +542,7 @@ export class RoutineManager {
   /** Routines and runs another server holds, under their own ids: `apply` edits the lists, which are saved whole or not at all. */
   adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]): void { this.assertWritable(); let changed: Routine[] = []; this.commitMutation(() => { changed = apply({ routines: this.routines, runs: this.runs }); }); for (const routine of changed) this.emitRoutine(routine); }
 
-  update(id: string, patch: Partial<RoutineInput>, request?: RoutineRequestCommitFor<"update" | "pause" | "resume">): Routine | null {
+  update(id: string, patch: Partial<RoutineInput>, request?: RoutineRequestCommitFor<"update" | "pause" | "resume">, undo = false): Routine | null {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -601,7 +601,7 @@ export class RoutineManager {
         nextRunAt,
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
-      });
+      }); routine.editedAt = routine.updatedAt; if (request && patch.script) routine.scriptFromChat = true; else if (!request && !undo && patch.prompt !== undefined) delete routine.scriptFromChat;
       if (patch.enabled !== undefined) delete routine.heldFor;
       for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];

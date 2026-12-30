@@ -130,6 +130,10 @@ describe("phone screens on a desktop pairing", () => {
     expect((await owner("GET", "/api/config")).body.features).toMatchObject({ skillAuthoring: true, skillReview: true, shareLearnedSkills: "ask", roomMemoryCapture: true });
     expect((await phone("PUT", "/api/config", { features: { shareLearnedSkills: "always" } })).status).toBe(403);
     expect((await phone("PUT", "/api/config", { features: { autoRecall: false } })).status).toBe(403);
+    // The phone shows its suggestions row only where the status lists the level.
+    expect((await owner("GET", "/api/config")).body.features.suggestions).toBe("off");
+    expect((await phone("PUT", "/api/config", { features: { suggestions: "more" } })).status).toBe(200);
+    expect((await phone("GET", "/api/config")).body.features.suggestions).toBe("more");
     expect((await phone("POST", `/api/bots/${bot.id}/skills/not-a-skill/all-bots`)).status).toBe(404);
   });
 

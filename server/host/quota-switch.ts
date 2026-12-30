@@ -40,6 +40,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
     const receipt = await directDelivery({
       botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
       ...spoken, ...(attemptedRecoveryModels ? { userMessage: message, attemptedRecoveryModels, recoveryLimits } : {}), dataContext: message.dataContext, onDispatch,
+      ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
     });
     if (receipt.queued) onDispatch(true);
     return { dispatched };

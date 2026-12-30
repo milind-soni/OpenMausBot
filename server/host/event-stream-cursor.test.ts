@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { rememberCommandRefusal } from "../command-allowlist.ts";
 import { subscribeHeartbeat } from "../sse-fanout.ts";
-import { parseStreamCursor, streamCursorText, streamHeartbeatMs } from "./event-stream-cursor.ts";
+import { firstStreamSeq, parseStreamCursor, streamCursorText, streamHeartbeatMs } from "./event-stream-cursor.ts";
 
 describe("the event stream's cursor", () => {
   it("reads the sequence number of this run's cursor, from a header or a list of them", () => {
@@ -53,5 +53,17 @@ describe("saving a command from a card", () => {
     expect(rememberCommandRefusal(true, false, "allow")).toBe("This live request does not contain a command that can be saved. Allow it once instead.");
     expect(rememberCommandRefusal(true, true, "deny")).toBe("This live request does not contain a command that can be saved. Allow it once instead.");
     expect(rememberCommandRefusal(true, true, "allow")).toBeNull();
+  });
+});
+
+// A phone names an alert by its conversation and frame number, and drops one it has seen. Numbers that started again at
+// 1 with the server made a new alert look like one from before the restart.
+describe("firstStreamSeq", () => {
+  it("starts each run of the server somewhere else, below what a 32-bit phone can read", () => {
+    const starts = Array.from({ length: 50 }, firstStreamSeq);
+    expect(new Set(starts).size).toBe(50);
+    for (const start of starts) {
+      expect(Number.isSafeInteger(start) && start >= 0 && start < 2 ** 30).toBe(true);
+    }
   });
 });

@@ -476,10 +476,10 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** widget rows (kind "widget"): a bot-authored UI tree. `text` is its
    * readable fallback for clients that do not know the kind. */
   widget?: WidgetPayload;
-  /** widget rows the server built from records (mail, calendar, other
-   * bots' work) rather than the bot: replayed to the bot only as labelled
-   * data, never as its own words, and never edited by a bot. */
+  /** widget rows the server built from records (mail, calendar, other bots' work) rather than the bot: replayed to
+   * the bot only as labelled data, never as its own words, and never edited by a bot. */
   serverCard?: true;
+  botSuggestion?: true; // with `serverCard`: the bot's own suggestion, replayed to it whole and as its own
   /** A setup suggestion the device renders in its own words (server/host/helper-suggestion.ts); `text` is the English. */
   setupSuggestion?: { kind: "helperKey"; answer?: "notNow" };
   /** A setting's own control, drawn in chat by a device that has it (app_settings show_card); `text` is the English for

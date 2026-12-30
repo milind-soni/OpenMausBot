@@ -195,7 +195,7 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBeUndefined();
     // The backup gate, asked as the server asks it: refused, and told as background work.
     const quiet: WorkspaceBusyProbe = { providerFleetReloading: false, providerSignIn: false, browserEngineInstall: false, routinesTicking: false, routinesChecking: false,
-      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, localVmImageBusy: false, localVmProvisionBusy: false,
+      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, suggestionsWorking: false, localVmImageBusy: false, localVmProvisionBusy: false,
       localVmModeChangeBusy: false, localVmLifecycleBusy: 0, boatLifecycleBusy: 0, computerPreviews: 0, orphanBoatLifecycleBusy: 0, computerProviderConfigTransitions: 0,
       teamComputerInUse: false, bots: [{ id: "bot", activeTurn: false, waitingOnPerson: false, automation: Boolean(h.manager.activeRunForBot("bot")), computerHeld: false }], groups: [] };
     const reasons = () => workspaceBusyReasons({ ...quiet, routinesTicking: h.manager.isTicking, routinesChecking: h.manager.isChecking });
