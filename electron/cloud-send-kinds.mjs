@@ -56,8 +56,8 @@ export function keptBoth(path, label, nth = 1) {
 export function foldFor(...sides) {
   const folds = (what) => sides.some((side) => side?.folds?.[what] === true);
   const letters = folds("case"), accents = folds("accents");
-  // As the disks do: "ß" is "ss", but "ı" is a letter of its own and not "i".
-  const cased = (name) => name.split("ı").map((part) => part.toLowerCase().toUpperCase().toLowerCase()).join("ı");
+  // Letter by letter: "ı" is not "i", and "ß" is not taken for "ss", as only some disks do (both files are kept then).
+  const cased = (name) => name.replace(/[^ıß]/gu, (letter) => { const upper = letter.toUpperCase(); return upper.length === letter.length ? upper.toLowerCase() : letter; });
   return letters || accents ? (path) => { const one = accents ? path.normalize("NFC") : path; return letters ? cased(one) : one; } : null;
 }
 
@@ -325,15 +325,33 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       : [...bytes].map(([bot, size]) => [`/api/cloud-send/files?bot=${bot}`, size]);
     if (!asks.length) asks.push([carried.size && !scopedRoute.includes("bot=") ? `/api/cloud-send/files?bot=${[...carried][0]}` : scopedRoute, 0]);
     const files = [], folds = {};
-    let space = null;
+    let space = null, respells = true;
     for (const [route, size] of asks) {
       const listed = await ctx.session.call("GET", route, undefined, { timeoutMs: Math.min(LISTING_MAX_MS, LISTING_MS + Math.round(size / 20_000)) });
       if (!listed.ok) throw new Error(refusal(listed, "My Cloud did not list its files."));
       files.push(...parseFiles(listed.body));
       if (record(listed.body?.space)) space = listed.body.space;
       Object.assign(folds, listed.body?.folds);
+      respells &&= listed.body?.respells === true;
     }
-    return { there: new Map(files.map((file) => [file.path, file])), space, folds };
+    return { there: new Map(files.map((file) => [file.path, file])), space, folds, respells };
+  }
+
+  /** The files of bots coming back (`returning`) that were renamed here only in case or accents since the bot was last there
+   * (`was`), given that name there too: on a disk that tells the two apart a folder would be split between them. One that
+   * can't be keeps its name; what the file holds is planned like any other's. */
+  async function respell(ctx, here, there, sent, returning) {
+    const renamed = here.filter((file) => typeof file.was === "string" && returning.has(ownerOf(file.path)) && !there.has(file.path) && there.has(file.was));
+    await together(renamed, () => 0, async ({ path, was }) => {
+      const held = there.get(was);
+      const answer = await ctx.session.upload(`/api/cloud-send/files?${new URLSearchParams({ path, was, sha256: held.sha256 })}`, new Uint8Array(), "application/octet-stream");
+      if (answer.status === 409 && answer.body?.respelled === false) return;
+      // Not known to be done or not: planned by either name it could be stored under the wrong one.
+      if (!answer.ok) throw new Error(refusal(answer, "My Cloud could not take this file."));
+      there.delete(was);
+      there.set(path, { ...held, path });
+      if (sent[was]) { sent[path] = sent[was]; delete sent[was]; persist(); }
+    });
   }
 
   /** The bots' files My Cloud lacks, once it has room for them and for the attachments still to go. */
@@ -341,9 +359,10 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const carried = new Set(bots.map((bot) => bot.id));
     const own = await localJson(scoped("/api/cloud-send/files"), { timeoutMs: LOCAL_LISTING_MS });
     const here = parseFiles(own).filter((file) => carried.has(ownerOf(file.path)));
-    const { there, space: measured, folds } = await cloudFiles(ctx, here, carried);
+    const { there, space: measured, folds, respells } = await cloudFiles(ctx, here, carried);
     const kept = entry(ctx.origin);
     const returning = new Set(bots.filter((bot) => ctx.cloudItems?.get(`bot:${bot.id}`)?.returning).map((bot) => bot.id));
+    if (respells) await respell(ctx, here, there, kept.files, returning);
     const plan = planFiles(here, there, kept.files, label, returning, foldFor(own, { folds }));
     ctx.result.files = { sent: 0, kept: 0 };
     const bytes = plan.reduce((sum, file) => sum + file.size, 0) + await missingAttachmentBytes(ctx);

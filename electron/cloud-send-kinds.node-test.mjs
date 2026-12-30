@@ -77,7 +77,7 @@ test("a file one of the two disks knows under another spelling of its name is th
   assert.deepEqual(goes(pair, held(file(at("C.md"), "one"))).filter(([to]) => to === at("c.md")), []);
   assert.deepEqual(goes([{ ...file(at("c.md"), "three"), came: sha("two") }, file(at("C.md"), "four")], held(file(at("c.MD"), "two"))), [[at("c.md"), "new"], [at("C.md"), "new"]]);
   const letters = foldFor({ folds: { case: true } });
-  assert.deepEqual([["\u0131", "i"], ["\u0131", "I"], ["\u00df", "SS"], ["\u1e9e", "\u00df"], ["\u03a3", "\u03c2"], ["K", "k"]].map(([a, b]) => letters(`${a}.md`) === letters(`${b}.md`)), [false, false, true, true, true, true]);
+  assert.deepEqual([["\u0131", "i"], ["\u0131", "I"], ["\u00df", "ss"], ["\u1e9e", "\u00df"], ["\u03a3", "\u03c2"], ["K", "k"]].map(([a, b]) => letters(`${a}.md`) === letters(`${b}.md`)), [false, false, false, true, true, true]);
   assert.equal(foldFor({ folds: { case: true } })("\u00c9.md") === foldFor({ folds: { case: true } })("e\u0301.md"), false, "a disk that ignores case alone");
 });
 
@@ -115,8 +115,28 @@ test("room on My Cloud: a move's files need their size once, a whole-workspace c
   assert.equal(await growToFit(fit, { grow: async () => ({ supported: true }), free: async () => 10, sleep: async (ms) => { clock += ms; }, now: () => clock, timeoutMs: 10_000 }), "unavailable");
 });
 
+test("files renamed here only in case get that name there first, on a disk that tells the two apart, and only for a bot coming back", async () => {
+  const at = (name) => `workspaces/b1/${name}`, one = (name, text, was) => ({ ...file(at(name), text), text, ...(was ? { was: at(was) } : {}) });
+  const here = [one("Button/index.tsx", "two", "button/index.tsx"), one("Button/new.tsx", "new"), one("Button/style.css", "css", "button/style.css"), one("Button/theme.css", "mine", "button/theme.css")];
+  const held = [{ ...file(at("button/index.tsx"), "one"), came: sha("one") }, file(at("button/style.css"), "css"), file(at("button/theme.css"), "theirs")];
+  const goes = async (more, returning = true) => {
+    const sides = filesSides({ here, there: held, folds: { case: true }, ...more });
+    sides.state.files[at("button/index.tsx")] = sha("one");
+    sides.ctx.cloudItems = new Map([["bot:b1", { returning }]]);
+    await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+    return { sides, failed: sides.failed, there: Object.fromEntries([...sides.stored.values()].map((entry) => [entry.path.slice(at("").length), entry.sha256]).sort()) };
+  };
+  const { sides, failed, there } = await goes({ respells: true });
+  assert.deepEqual([failed, there], [[], { "Button/index.tsx": sha("two"), "Button/new.tsx": sha("new"), "Button/style.css": sha("css"), "Button/theme (Mac).css": sha("mine"), "Button/theme.css": sha("theirs") }]);
+  assert.equal(sides.state.files[at("Button/index.tsx")], sha("two"));
+  assert.equal(sides.state.files[at("button/index.tsx")], undefined);
+  for (const [more, returning] of [[{}, true], [{ respells: true }, false]]) assert.ok("button/index.tsx" in (await goes(more, returning)).there, "as it was before: a server that can't, a bot that is not coming back");
+  assert.deepEqual((await goes({ respells: true, refuses: [at("Button/style.css")] })).there["button/style.css"], sha("css"), "one that can't be renamed keeps its name");
+  await assert.rejects(goes({ respells: true, breaksAt: at("Button/style.css") }), "with no answer nothing is planned by a name that may be gone");
+});
+
 /** This computer's files and My Cloud, which keeps what it takes; `free`: its free bytes. */
-function filesSides({ here, there = [], free = 1e12, volume = 1e12, disk = null, grow = null, conflictAt = [] }) {
+function filesSides({ here, there = [], free = 1e12, volume = 1e12, disk = null, grow = null, conflictAt = [], folds = null, respells = false, refuses = [], breaksAt = null }) {
   const stored = new Map(there.map((entry) => [entry.path, { ...entry }]));
   const uploads = [], failed = [];
   const parts = new Map();
@@ -127,7 +147,7 @@ function filesSides({ here, there = [], free = 1e12, volume = 1e12, disk = null,
       if (method === "GET" && listing) {
         listings.push(route);
         const files = [...stored.values()].filter((entry) => !listing[1] || entry.path.split("/")[1] === listing[1]);
-        return { ok: true, status: 200, body: { files, space: { freeBytes: typeof free === "function" ? free() : free, volumeBytes: volume } } };
+        return { ok: true, status: 200, body: { files, space: { freeBytes: typeof free === "function" ? free() : free, volumeBytes: volume }, ...(respells ? { respells } : {}) } };
       }
       if (method === "POST" && route === "/api/cloud-send/chats/attachments") return { ok: true, status: 200, body: { missing: body.names } };
       throw new Error(`unexpected ${method} ${route}`);
@@ -135,6 +155,14 @@ function filesSides({ here, there = [], free = 1e12, volume = 1e12, disk = null,
     upload: async (route, bytes) => {
       const query = new URL(`http://x${route}`).searchParams;
       const path = query.get("path"), offset = Number(query.get("offset")), size = Number(query.get("size"));
+      if (query.has("was")) {
+        if (path === breaksAt) return { ok: false, status: 502, body: null };
+        const old = stored.get(query.get("was"));
+        if (refuses.includes(path) || old?.sha256 !== query.get("sha256") || stored.has(path)) return { ok: false, status: 409, body: { respelled: false } };
+        stored.delete(old.path);
+        stored.set(path, { ...old, path });
+        return { ok: true, status: 200, body: { respelled: true } };
+      }
       uploads.push([path, offset, bytes.length]);
       const key = `${query.get("sha256")}`;
       const held = parts.get(key) ?? 0;
@@ -151,7 +179,7 @@ function filesSides({ here, there = [], free = 1e12, volume = 1e12, disk = null,
   const state = { files: {} };
   const kinds = createMoveKinds({
     localJson: async (route) => {
-      if (route === "/api/cloud-send/files") return { files: here.map(({ text: _text, ...entry }) => entry) };
+      if (route === "/api/cloud-send/files") return { files: here.map(({ text: _text, ...entry }) => entry), ...(folds ? { folds } : {}) };
       if (route === "/api/cloud-send/chats?attachments=1") return { attachments: [{ name: "a.png", size: 1000 }] };
       throw new Error(`unexpected ${route}`);
     },

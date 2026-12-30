@@ -2,7 +2,7 @@
 // meanwhile keeps its name, with My Cloud's beside it, and only one nobody touched here gives way. No network.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { cameBackHelpers, type Bot } from "../scripts/testing/came-back.ts";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
@@ -132,4 +132,50 @@ it("a file My Cloud renamed only in case arrives where the disk takes both for o
   expect(aside("desktop", bot)).toEqual(["plan 1\n"]);
   await goes(bot);
   expect(Object.keys(files("cloud", bot))).toHaveLength(2);
+}, hostTimeout(600_000));
+
+it("a file kept beside My Cloud's own on the way out keeps its name here on the way back, whatever became of it there", async () => {
+  const before = { "edited.md": "1\n", "removed.md": "1\n", "stands.md": "1\n", "untouched.md": "1\n" }, bot = await made("Bes", before);
+  await goes(bot); await comesHome(bot);
+  const beside = ["edited", "removed", "untouched"], all = (text: string, name = (stem: string) => `${stem}.md`) => Object.fromEntries(beside.map((stem) => [name(stem), text]));
+  // My Cloud's own changed there while the bot lived here: nobody can say which of the two is older.
+  write("cloud", bot, all("My Cloud's\n")); write("desktop", bot, all("weeks of work here\n"));
+  await goes(bot);
+  expect(files("cloud", bot)).toEqual({ ...all("My Cloud's\n"), ...all("weeks of work here\n", (stem) => `${stem} (Studio).md`), "stands.md": "1\n" });
+  write("cloud", bot, { "edited (Studio).md": "gone on with there\n", "stands.md": "2\n" });
+  rmSync(file("cloud", bot, "removed (Studio).md"));
+  await comesHome(bot);
+  expect(files("desktop", bot)).toEqual({
+    "edited (Studio 2).md": "My Cloud's\n", "edited (Studio).md": "gone on with there\n", "edited.md": "weeks of work here\n",
+    "removed (Studio).md": "My Cloud's\n", "removed.md": "weeks of work here\n",
+    "stands.md": "2\n",
+    "untouched (Studio).md": "weeks of work here\n", "untouched.md": "My Cloud's\n",
+  });
+  expect(aside("desktop", bot), "what the bot left with at its own path, and what it brought along beside").toEqual(["1\n", "weeks of work here\n"]);
+}, hostTimeout(600_000));
+
+it("a folder renamed only in case here is one folder on My Cloud too, with every file under the name the bot's code gives it", async () => {
+  const bot = await made("Cas", { "x.md": "x\n" });
+  const tree = (side: Place) => Object.fromEntries((readdirSync(file(side, bot, "src"), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name)).sort().map((path) => [relative(file(side, bot, ""), path).split(sep).join("/"), readFileSync(path, "utf8")]));
+  mkdirSync(file("desktop", bot, "src/button"), { recursive: true });
+  write("desktop", bot, { "src/app.tsx": "import './button/index'", "src/button/index.tsx": "button 1", "src/button/style.css": "css 1", "src/logo.png": "png" });
+  await goes(bot); await comesHome(bot);
+  renameSync(file("desktop", bot, "src/button"), file("desktop", bot, "src/Button")); renameSync(file("desktop", bot, "src/logo.png"), file("desktop", bot, "src/Logo.png"));
+  write("desktop", bot, { "src/app.tsx": "import './Button/index'", "src/Button/index.tsx": "button 2", "src/Button/new.tsx": "new" });
+  const now = { "src/Button/index.tsx": "button 2", "src/Button/new.tsx": "new", "src/Button/style.css": "css 1", "src/Logo.png": "png", "src/app.tsx": "import './Button/index'" };
+  await goes(bot);
+  // A disk that takes both for one name keeps the one it has: the import finds it all the same.
+  const oneName = existsSync(file("cloud", bot, "SRC")), said = (files: Record<string, string>) => (oneName ? Object.fromEntries(Object.entries(files).map(([name, text]) => [name.toLowerCase(), text])) : files);
+  expect(said(tree("cloud"))).toEqual(said(now));
+  expect(readdirSync(file("cloud", bot, "src"))).toHaveLength(3);
+  // Worked on there under the new name, and home again: nothing comes back under the old one.
+  writeFileSync(file("cloud", bot, "src/Button/style.css"), "css 2");
+  await comesHome(bot);
+  expect(tree("desktop")).toEqual({ ...now, "src/Button/style.css": "css 2" });
+  expect(aside("desktop", bot)).toEqual(["css 1"]);
+  renameSync(file("desktop", bot, "src/Button"), file("desktop", bot, "src/button"));
+  await goes(bot);
+  expect(readdirSync(file("cloud", bot, "src")), "and back").toHaveLength(3);
+  if (!oneName) expect(Object.keys(tree("cloud"))).toContain("src/button/style.css");
 }, hostTimeout(600_000));

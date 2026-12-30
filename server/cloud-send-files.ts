@@ -5,7 +5,7 @@
 // a file it has: a file there that is not the one the move put there is a conflict, and the sender keeps both.
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
-import { link, lstat, mkdir, open, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import { z } from "zod";
 
 import type { BotMovedTo } from "../shared/wire.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
-import { movedOf, recordCame, recordLeft } from "./move-files-came.ts";
+import { forgetLeft, movedOf, recordCame, recordLeft, recordRenamed } from "./move-files-came.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { omittedFromWorkspaceBackup } from "./workspace-backup.ts";
@@ -32,8 +32,9 @@ const PLACE = /^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]
 const CARRIED_OTHERWISE = /^workspaces\/[\w-]{1,128}\/(?:MEMORY\.md$|memory(?:\/|$)|skills(?:\/|$)|moved-projects(?:\/|$))|^(?:workspaces\/[\w-]{1,128}|task-workspaces\/[\w-]{1,128}\/[\w-]{1,200})\/\.(?:claude|agents|grok)(?:\/|$)/u;
 
 /** `came`: what a move last put at this path here, or the file itself where it is still the one the bot left here with
- * (move-files-came.ts), in a listing the sender plans from. */
-export interface BotFile { path: string; size: number; sha256: string; came?: string }
+ * (move-files-came.ts), in a listing the sender plans from. `was`: the same name in another spelling (`src/button`, now
+ * `src/Button`), which this file had here when a move last knew it. */
+export interface BotFile { path: string; size: number; sha256: string; came?: string; was?: string }
 
 export interface MoveFilesDeps {
   dataDir: string;
@@ -41,6 +42,8 @@ export interface MoveFilesDeps {
   bots(): ReadonlyArray<{ id: string; movedTo?: { at: number } }>;
   owner(auth: RequestAuth): CloudOwner | null;
 }
+
+const ownerOf = (path: string) => /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u.exec(path)?.[1];
 
 /** Whether a move carries the file at this data-folder path as a bot file. */
 export function movedFilePath(path: string): boolean {
@@ -173,17 +176,27 @@ async function sha256Of(full: string): Promise<string | null> {
 const putSchema = z.object({ path: z.string().max(4096), size: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER), sha256: z.string().regex(SHA),
   offset: z.coerce.number().int().min(0), mode: z.enum(["new", "replace"]), expect: z.string().regex(SHA).optional() });
 
+const renameSchema = z.object({ path: z.string().max(4096), was: z.string().max(4096), sha256: z.string().regex(SHA) });
+/** One spelling for names that differ only in case, or in how an accent is written. */
+const oneSpelling = (path: string) => path.normalize("NFC").toLowerCase();
+
 const partSchema = z.object({ path: z.string().max(4096), offset: z.coerce.number().int().min(0), length: z.coerce.number().int().min(1).max(FILE_PART_BYTES) });
 
-/** Up to `length` bytes of a bot file from `offset`, never through a link. */
-async function readPart(dataDir: string, { path, offset, length }: z.infer<typeof partSchema>): Promise<Buffer | null> {
+/** The file at this path as the disk has it, or null where a link leads to it or nothing is there. */
+async function unlinked(dataDir: string, path: string): Promise<string | null> {
   let at = dataDir;
   for (const part of path.split("/")) {
     at = join(at, part);
     const info = await lstat(at).catch(() => null);
     if (!info || info.isSymbolicLink()) return null;
   }
-  const handle = await open(at, "r").catch(() => null);
+  return at;
+}
+
+/** Up to `length` bytes of a bot file from `offset`, never through a link. */
+async function readPart(dataDir: string, { path, offset, length }: z.infer<typeof partSchema>): Promise<Buffer | null> {
+  const at = await unlinked(dataDir, path);
+  const handle = at && await open(at, "r").catch(() => null);
   if (!handle) return null;
   try {
     const buffer = Buffer.alloc(length);
@@ -209,6 +222,36 @@ async function setAside(dataDir: string, path: string, hold: string): Promise<{ 
   return null;
 }
 
+/** Gives the file at `was` the spelling its name has where the bot comes from, so a folder renamed there only in case stays
+ * one folder on a disk that tells the two apart. Only the very file the sender knows (`sha256`), and never over another:
+ * false, and both names stay as they are. A folder it leaves empty goes. */
+async function respell(dataDir: string, botId: string, { path, was, sha256 }: z.infer<typeof renameSchema>): Promise<boolean> {
+  const from = await unlinked(dataDir, was), to = join(dataDir, path);
+  if (!from || await lstat(to).catch(() => null)) return false;
+  if (!(await lstat(from)).isFile() || await sha256Of(from) !== sha256 || !(await realFolders(dataDir, path))) return false;
+  // A link, unlike a rename, never takes the place of a file that came there in this moment.
+  try { await link(from, to); } catch { return false; }
+  await unlink(from);
+  recordRenamed(dataDir, botId, was, path);
+  const own = was.startsWith("workspaces/") ? 2 : 3;
+  for (let folder = dirname(was); folder.split("/").length > own; folder = dirname(folder)) {
+    try { await rmdir(join(dataDir, folder)); } catch { break; }
+  }
+  return true;
+}
+
+/** Whether what the sender's check read of these files (`digest`) is what is here, so each it does not name (`but`, by the
+ * start of its path's hash) stands at its own path where the bot goes: written down as what the bot leaves with. */
+async function leaves(dataDir: string, bot: { id: string; movedTo?: { at: number } } | undefined, digest: string, but: ReadonlySet<string>): Promise<boolean> {
+  const held = bot?.movedTo as (BotMovedTo & { back?: true }) | undefined;
+  if (!bot || held?.state !== "moving" || held.back) return false;
+  const listed = await listBotFiles(dataDir, [bot.id]);
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  if (listed.length >= MAX_BOT_FILES || sha(listed.map((file) => `${file.path}\0${file.sha256}\n`).join("")) !== digest) return false;
+  recordLeft(dataDir, bot.id, listed.filter((file) => !but.has(sha(file.path).slice(0, 16))), new Set(listed.map((file) => file.path)));
+  return true;
+}
+
 /** The last part of a file, stored: said to the sender, and kept for when the bot goes back (move-files-came.ts). */
 function stored(dataDir: string, botId: string, { path, sha256 }: { path: string; sha256: string }, more: { setAside?: true } = {}) {
   recordCame(dataDir, botId, path, sha256);
@@ -219,7 +262,7 @@ function stored(dataDir: string, botId: string, { path, sha256 }: { path: string
  * file the move may not replace; 409 `{ received }` when the part does not start where My Cloud's copy ends. */
 async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infer<typeof putSchema>): Promise<{ status: number; body: Record<string, unknown> }> {
   const { path, size, sha256, offset, mode, expect } = query;
-  const botId = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u.exec(path)?.[1];
+  const botId = ownerOf(path);
   if (!movedFilePath(path) || !botId) return { status: 400, body: { error: "not a bot file a move carries" } };
   const bot = deps.bots().find((candidate) => candidate.id === botId);
   if (!bot) return { status: 409, body: { error: "This file's bot is not on My Cloud yet." } };
@@ -297,6 +340,11 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
     res.end(bytes);
     return true;
   }
+  if (method === "GET" && url.searchParams.has("left")) {
+    const bots = deps.bots();
+    json(res, 200, { v: 1, left: await leaves(deps.dataDir, bots.length === 1 ? bots[0] : undefined, url.searchParams.get("left")!, new Set(url.searchParams.get("but")?.split("."))) });
+    return true;
+  }
   if (method === "GET") {
     await tidyPartials(deps.dataDir);
     const files: BotFile[] = [];
@@ -304,21 +352,40 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
       if (files.length >= MAX_BOT_FILES || !/^[\w-]{1,128}$/u.test(id)) continue;
       const listed = await listBotFiles(deps.dataDir, [id]);
       const all = listed.length < MAX_BOT_FILES, held = movedTo as (BotMovedTo & { back?: true }) | undefined;
-      const { came, left } = movedOf(deps.dataDir, id, all ? new Set(listed.map((file) => file.path)) : undefined);
+      const present = new Set(listed.map((file) => file.path));
+      const { came, left, gone } = movedOf(deps.dataDir, id, all ? present : undefined);
+      // Null for two that were one name but for its spelling: which of them it was nobody knows.
+      const before = new Map<string, string | null>();
+      for (const path of gone) before.set(oneSpelling(path), before.has(oneSpelling(path)) ? null : path);
       // On its way back, or living elsewhere: a file that is still what the bot left with is older than what it brings.
       const away = held !== undefined && (held.state === "moved" || held.back === true);
       for (const file of listed) {
-        const was = away && left.get(file.path) === file.sha256 ? file.sha256 : came.get(file.path);
-        files.push(was ? { ...file, came: was } : file);
+        const brought = away && left.get(file.path) === file.sha256 ? file.sha256 : came.get(file.path);
+        // Renamed here only in case: no move knows it by this name, and the one it knew is gone.
+        const was = came.has(file.path) || left.has(file.path) ? null : before.get(oneSpelling(file.path));
+        files.push({ ...file, ...(brought ? { came: brought } : {}), ...(was ? { was } : {}) });
       }
-      // Held to leave: the move lists the files once more now, and carries what this listing says.
-      if (held?.state === "moving" && !held.back) recordLeft(deps.dataDir, id, listed, all);
+      // Held to leave: what it leaves with now is said once the check has passed (`left`, above).
+      if (held?.state === "moving" && !held.back) forgetLeft(deps.dataDir, id, present);
     }
-    json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir), ...await foldsNames(deps.dataDir) });
+    const { folds } = await foldsNames(deps.dataDir);
+    json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir), ...(folds ? { folds } : {}),
+      // A disk that takes every spelling for one name has none to give (respell).
+      ...(folds?.case && folds.accents ? {} : { respells: true }) });
     return true;
   }
   if (method !== "POST") { json(res, 405, { error: "method not allowed" }); return true; }
   if (!deps.owner(auth)) { await rawBody(req, 0); json(res, 403, { error: "Only My Cloud's owner can move files into it." }); return true; }
+  if (url.searchParams.has("was")) {
+    await rawBody(req, 0);
+    const asked = renameSchema.safeParse(Object.fromEntries(url.searchParams));
+    const [botId, wasOf] = asked.success ? [ownerOf(asked.data.path), ownerOf(asked.data.was)] : [];
+    if (!asked.success || !botId || botId !== wasOf || !movedFilePath(asked.data.path) || !movedFilePath(asked.data.was) || asked.data.path === asked.data.was
+      || oneSpelling(asked.data.path) !== oneSpelling(asked.data.was) || !deps.bots().some((bot) => bot.id === botId)) { json(res, 400, { error: "not another spelling of one of this bot's files" }); return true; }
+    const respelled = await respell(deps.dataDir, botId, asked.data);
+    json(res, respelled ? 200 : 409, { respelled });
+    return true;
+  }
   const query = putSchema.safeParse(Object.fromEntries(url.searchParams));
   if (!query.success) { await rawBody(req, 0); json(res, 400, { error: "send ?path, size, sha256, offset and mode" }); return true; }
   const answer = await takePart(deps, req, query.data);
