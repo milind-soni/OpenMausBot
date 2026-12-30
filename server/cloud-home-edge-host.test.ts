@@ -30,6 +30,8 @@ it("writes the rule only when it is asked for, and refuses settings it does not 
     expect(edgeEnvironment(off)).not.toHaveProperty("OMB_CLOUD_EDGE_HOST_RULE");
   }
   expect(edgeEnvironment({ FLY_APP_NAME: "omb-u-1a2b3c4d5e6f" })).not.toHaveProperty("OMB_CLOUD_EDGE_HOST_RULE");
+  // The rule is the launcher's own to write, never taken from outside.
+  expect(edgeEnvironment({ OMB_CLOUD_EDGE_HOST_RULE: "respond 200" })).not.toHaveProperty("OMB_CLOUD_EDGE_HOST_RULE");
   expect(edgeEnvironment(behindProxy).OMB_CLOUD_EDGE_HOST_RULE).toBe(edgeHostRule(behindProxy, NAME));
   expect(edgeHostRule(behindProxy, NAME, ["10.1.2.3", "fd00::5", "') || true"])).toBe([
     "@fromHere expression `remote_ip('127.0.0.0/8', '::1', '10.1.2.3', 'fd00::5') || {http.request.remote.host} == {http.request.local.host}`",

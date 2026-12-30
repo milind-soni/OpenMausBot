@@ -206,14 +206,14 @@ const ownAddresses = () => Object.values(networkInterfaces()).flatMap((entries) 
  * resumed elsewhere may have a new one). Such a peer keeps the Host it sent and is counted as itself, whatever client it
  * names. The name opens no session: a local process could always send it itself (server/request-auth.ts decides who it is).
  */
-export function edgeHostRule(env: NodeJS.ProcessEnv, host: string, own: readonly string[] = ownAddresses()): string {
+export function edgeHostRule(env: NodeJS.ProcessEnv, host: string, own?: readonly string[]): string {
   const raw = env.OMB_CLOUD_EDGE_HOST_REWRITTEN?.trim() ?? "";
   if (raw !== "" && raw !== "0" && raw !== "1") invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN must be 1 (the hosting proxy rewrites Host) or 0");
   if (raw !== "1") return "";
   if (edgeTerminatesTls(env) || edgeTunnelToken(env)) invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN is for a home behind a hosting proxy, not with OMB_CLOUD_EDGE_TLS or OMB_CLOUD_TUNNEL_TOKEN");
   const { OMB_CLOUD_EDGE_TRUSTED_PROXIES: proxies, OMB_CLOUD_EDGE_CLIENT_IP_HEADER: header } = edgeClientAddress(env);
   if (!proxies) invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN needs OMB_CLOUD_TRUSTED_PROXIES: the proxy that rewrites Host");
-  const here = ["127.0.0.0/8", "::1", ...own.filter((address) => isIP(address))].map((address) => `'${address}'`).join(", ");
+  const here = ["127.0.0.0/8", "::1", ...(own ?? ownAddresses()).filter((address) => isIP(address))].map((address) => `'${address}'`).join(", ");
   return [
     `@fromHere expression \`remote_ip(${here}) || {http.request.remote.host} == {http.request.local.host}\``,
     "vars @fromHere client_ip {remote_host}",
