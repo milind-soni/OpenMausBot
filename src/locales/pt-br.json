@@ -11639,6 +11639,7 @@
   "browser.panel.maximize": "Maximizar",
   "brief.card.ideas": "Ideias",
   "routines.server.part.failed": "um problema",
+  "native.menu.openMedia": "Abrir cópias dos arquivos de mídia dos links nos apps padrão",
   "native.menu.openAtLogin": "Abrir ao iniciar sessão",
   "native.menu.chatBubble": "Bolha de chat",
   "native.bubble.hide": "Ocultar bolha",

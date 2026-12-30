@@ -1,5 +1,5 @@
 // Part 16 of the server's HTTP API suite; the fixture (one server per file) is server/testing/index-fixture.ts.
-import { closeSync, openSync, readFileSync, rmSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -298,6 +298,36 @@ describe("message pages", () => {
     expect((await fetch(`${BASE}/api/threads/${threadId}/messages/linked-image-message/file`, { headers: asChatOnly })).status).toBe(404);
   });
 
+  it("issues a message-bound image copy and denies outside files even with an owner override", async () => {
+    const route = "/api/threads/test-linked-file-room-thread/messages/linked-image-message/file";
+    const path = join(home, ".openmausbot", "workspaces", "test-bot-a", "preview.png");
+    const denied = await api("POST", route.replace("linked-image", "outside-image"), {
+      path: pathToFileURL(join(home, "Downloads", "sideboard.png")).href, media: true, allowOutsideWorkspace: true,
+    });
+    expect(denied.status).toBe(403);
+    const issued = await api("POST", route, { path, media: true });
+    expect(issued.status).toBe(200);
+    expect(issued.body.mime).toBe("image/png");
+    const url = BASE + issued.body.url;
+    expect(await (await fetch(url)).text()).toBe("png preview bytes");
+    expect((await fetch(url.replace("linked-image", "linked-file"))).status).toBe(404);
+    const original = readFileSync(path);
+    rmSync(path);
+    try {
+      expect((await fetch(url)).status).toBe(404);
+      if (process.platform !== "win32") {
+        symlinkSync(join(home, "Downloads", "sideboard.png"), path);
+        expect((await fetch(url)).status).toBe(403);
+        rmSync(path);
+        symlinkSync(join(path, "..", "clip.mp4"), path);
+        expect((await fetch(url)).status).toBe(415);
+      }
+    } finally {
+      rmSync(path, { force: true });
+      writeFileSync(path, original);
+    }
+  });
+
   it("streams a linked video through a viewer-bound media link with byte ranges", async () => {
     const threadId = "test-linked-file-room-thread";
     const route = `/api/threads/${threadId}/messages/linked-video-message/file`;
@@ -349,7 +379,7 @@ describe("message pages", () => {
     const otherViewer = { authorization: `Bearer ${((await paired.json()) as any).token as string}` };
     expect((await fetch(`${BASE}${link.url}`, { headers: otherViewer })).status).toBe(404);
 
-    // Only videos get a link, and only for files this message shares.
+    // Only supported media get a link, and only for files this message shares.
     expect((await api("POST", route, { path: pathToFileURL(join(home, ".openmausbot", "workspaces", "test-bot-a", "phone report.md")).href, media: true })).status).toBe(415);
     expect((await api("POST", route, { path: pathToFileURL(join(home, ".openmausbot", "workspaces", "test-bot-a", "preview.png")).href, media: true })).status).toBe(403);
 
