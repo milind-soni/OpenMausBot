@@ -113,7 +113,7 @@ const bodySchema = z.discriminatedUnion("act", [
   // `by`: the computer whose app asks, which runs the move and names the place in its own words.
   z.object({ act: z.literal("accept"), place, by: z.string().regex(/^[\w-]{1,128}$/u) }),
   // What the app read of the bot's project for a move to that place; null when it works in no folder.
-  z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10) }).nullable() }),
+  z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10), folder: z.string().regex(/^folder:[0-9a-f]{64}$/u).optional() }).nullable() }),
   z.object({ act: z.literal("go") }),
   z.object({ act: z.literal("cancel") }),
   z.object({ act: z.literal("refused"), error: z.string().max(500) }),

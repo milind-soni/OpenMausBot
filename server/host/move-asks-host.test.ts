@@ -364,7 +364,8 @@ describe("who may say yes", () => {
     expect(f.refusal(PHONE, "allow")).toContain("on your computer");
     f.answer("allow");
     expect(f.ask().state).toBe("asking");
-    const code = { goes: true, lines: ["The code in ~/book goes along."] };
+    const code = { goes: true, lines: ["The code in ~/book goes along."], folder: `folder:${"a".repeat(64)}` };
+    expect((await f.act({ act: "code", place: "cloud", code: { ...code, folder: "~/book" } })).status, "which folder it is, never by its name").toBe(400);
     expect((await f.act({ act: "code", place: "s11111111", code })).body.ask, "of another place").not.toHaveProperty("code");
     await f.act({ act: "code", place: "cloud", code });
     expect(f.card()[0]!.card).toMatchObject({ title: "Move Scout to My Cloud?", options: ["Move", "Cancel"], subtitle: "The code in ~/book goes along. It starts once Scout is done answering. Keep your computer awake until the move is done." });
