@@ -13,7 +13,8 @@ import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
 import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
 import { deciderConfigSchema } from "../decider/config.ts";
-import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
+import type { BotRecord } from "../store.ts";
+import { display, withoutKeys, type BatchWriteResult, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
 /** Security: what a bot or card reads of a section never carries a key, token, secret or password field.
  * connectorTools is keyed by app names and holds only tool names. */
@@ -49,6 +50,66 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
   /** The bots a Starter Cloud's limit counts that are awake now, as POST /api/starter/awake takes them. */
   const awakeNow = () => { const paused = deps.paused(); return deps.bots().filter((bot) => botsTowardLimit([bot]) === 1 && !bot.chiefOfStaff && !paused.includes(bot.id)).map((bot) => bot.id); };
   const botName = (id: string) => deps.bots().find((bot) => bot.id === id)?.name;
+  const skillBotId = z.string().regex(/^[\w-]{1,120}$/);
+  const skillList = z.array(z.string().min(1).max(64)).max(200);
+  const botSkillsSingleSchema = withoutKeys(z.object({ botId: skillBotId, skills: skillList }).strict());
+  const botSkillsBulkSchema = z.object({
+    botIds: z.union([z.literal("all"), z.array(skillBotId).min(1).max(200)]),
+    skills: skillList,
+  }).strict();
+  const botSkillsAssignmentsSchema = z.object({
+    assignments: z.array(botSkillsSingleSchema).min(1).max(200)
+      .refine((items) => new Set(items.map((item) => item.botId)).size === items.length, "assignments lists a botId more than once"),
+  }).strict();
+  const botSkillsSchema = withoutKeys(z.union([botSkillsSingleSchema, botSkillsBulkSchema, botSkillsAssignmentsSchema]));
+  type BotSkillsSingle = z.infer<typeof botSkillsSingleSchema>;
+  type BotSkillsChange = z.infer<typeof botSkillsSchema>;
+  type BotSkillsRestore = { restore: BotSkillsSingle[] };
+  const isSkillsRestore = (value: unknown): value is BotSkillsRestore =>
+    Boolean(value && typeof value === "object" && "restore" in value && Array.isArray((value as { restore?: unknown }).restore));
+  const formatBots = (bots: readonly { name: string }[]) => (
+    bots.length <= 3 ? `${bots.length} bots (${bots.map((one) => one.name).join(", ")})` : `${bots.length} bots`
+  );
+  const dedupRefusals = (reasons: readonly string[]) => [...new Set(reasons)].join(" ");
+  const singleSkillsChange = (name: string, skills: readonly string[]) =>
+    skills.length ? `Give ${name} the library skills ${skills.join(", ")}` : `Take every library skill from ${name}`;
+  const writeBotSkills = (botId: string, skills: readonly string[]) =>
+    deps.call("skills", "PUT", `/api/bots/${encodeURIComponent(botId)}/skills-library`, { skills });
+  const resolveSkillTargets = (change: BotSkillsChange): { items: Array<{ bot: BotRecord; skills: string[] }>; uniform?: string[] } | { refusal: string } => {
+    if ("botId" in change) {
+      const one = deps.bots().find((candidate) => candidate.id === change.botId);
+      return one ? { items: [{ bot: one, skills: change.skills }], uniform: change.skills } : { refusal: `No bot has the id ${change.botId}. Use list_bots for the ids.` };
+    }
+    if ("botIds" in change) {
+      if (change.botIds === "all") {
+        const all = deps.bots();
+        return all.length ? { items: all.map((one) => ({ bot: one, skills: change.skills })), uniform: change.skills } : { refusal: "There are no bots to change." };
+      }
+      const items: Array<{ bot: BotRecord; skills: string[] }> = [];
+      for (const id of new Set(change.botIds)) {
+        const one = deps.bots().find((candidate) => candidate.id === id);
+        if (!one) return { refusal: `No bot has the id ${id}. Use list_bots for the ids.` };
+        items.push({ bot: one, skills: change.skills });
+      }
+      return { items, uniform: change.skills };
+    }
+    const items: Array<{ bot: BotRecord; skills: string[] }> = [];
+    for (const entry of change.assignments) {
+      const one = deps.bots().find((candidate) => candidate.id === entry.botId);
+      if (!one) return { refusal: `No bot has the id ${entry.botId}. Use list_bots for the ids.` };
+      items.push({ bot: one, skills: entry.skills });
+    }
+    return { items };
+  };
+  const summarizeSkillsBatch = (applied: ReadonlyArray<{ bot: BotRecord; skills: string[] }>, uniform?: string[]) => {
+    if (applied.length === 1) return singleSkillsChange(applied[0]!.bot.name, applied[0]!.skills);
+    if (uniform !== undefined) {
+      return uniform.length
+        ? `Give ${formatBots(applied.map((one) => one.bot))} the library skills ${uniform.join(", ")}`
+        : `Take every library skill from ${formatBots(applied.map((one) => one.bot))}`;
+    }
+    return `Update library skills for ${formatBots(applied.map((one) => one.bot))}`;
+  };
 
   return [
     section({
@@ -244,11 +305,74 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       write: ({ name, ...change }: LibraryChange) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
     }),
     writable({
-      id: "bots.skills", label: "A bot's library skills", help: "Which library skills one bot uses. Send the full list.", where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],
-      value: z.object({ botId: z.string().regex(/^[\w-]{1,120}$/), skills: z.array(z.string().min(1).max(64)).max(200) }).strict(), allowed: '{"botId","skills":[names]}', read: () => "",
-      current: ({ botId }: { botId: string }) => { const bot = deps.bots().find((one) => one.id === botId); return bot ? { botId, skills: bot.assignedSkills ?? [] } : undefined; },
-      describe: ({ botId, skills }: { botId: string; skills: string[] }) => { const name = botName(botId); return name ? { change: skills.length ? `Give ${name} the library skills ${skills.join(", ")}` : `Take every library skill from ${name}` } : { refusal: `No bot has the id ${botId}. Use list_bots for the ids.` }; },
-      write: ({ botId, skills }: { botId: string; skills: string[] }) => deps.call("skills", "PUT", `/api/bots/${encodeURIComponent(botId)}/skills-library`, { skills }),
+      id: "bots.skills", label: "A bot's library skills",
+      help: "Which library skills one or more bots use. Send the full list for one bot, one list for several bots, or per-bot assignments.",
+      where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],
+      value: botSkillsSchema,
+      allowed: '{"botId","skills":[names]}, {"botIds":[...]|"all","skills":[names]} or {"assignments":[{"botId","skills":[names]}]}',
+      read: () => "",
+      current: (change: BotSkillsChange) => {
+        if (!("botId" in change)) return undefined;
+        const one = deps.bots().find((candidate) => candidate.id === change.botId);
+        return one ? { botId: one.id, skills: [...(one.assignedSkills ?? [])] } : undefined;
+      },
+      describe: (change: BotSkillsChange) => {
+        const resolved = resolveSkillTargets(change);
+        if ("refusal" in resolved) return resolved;
+        return { change: summarizeSkillsBatch(resolved.items, resolved.uniform) };
+      },
+      write: async (change: BotSkillsChange | BotSkillsRestore) => {
+        if (isSkillsRestore(change)) {
+          const errors: string[] = [];
+          const remaining: BotSkillsSingle[] = [];
+          for (const item of change.restore) {
+            const one = deps.bots().find((candidate) => candidate.id === item.botId);
+            const refusal = one ? await writeBotSkills(one.id, item.skills) : `No bot has the id ${item.botId}. Use list_bots for the ids.`;
+            if (refusal) {
+              errors.push(refusal);
+              remaining.push(item);
+            }
+          }
+          change.restore.splice(0, change.restore.length, ...remaining);
+          return errors.length ? dedupRefusals(errors) : null;
+        }
+        if (!("botId" in change)) return "Name a botId, botIds or assignments.";
+        return writeBotSkills(change.botId, change.skills);
+      },
+      writeBatch: async (change: BotSkillsChange): Promise<BatchWriteResult> => {
+        const resolved = resolveSkillTargets(change);
+        if ("refusal" in resolved) return { refusal: resolved.refusal, change: "", before: undefined };
+        const applied: Array<{ bot: BotRecord; skills: string[] }> = [];
+        const restores: BotSkillsSingle[] = [];
+        const skipped: Array<{ botId: string; name: string; reason: string }> = [];
+        for (const { bot: one, skills } of resolved.items) {
+          const prior: BotSkillsSingle = { botId: one.id, skills: [...(one.assignedSkills ?? [])] };
+          const refusal = await writeBotSkills(one.id, skills);
+          if (refusal) {
+            skipped.push({ botId: one.id, name: one.name, reason: refusal });
+            continue;
+          }
+          applied.push({ bot: one, skills });
+          restores.push(prior);
+        }
+        if (!applied.length) return { refusal: dedupRefusals(skipped.map((item) => item.reason)), change: "", before: undefined };
+        return {
+          change: summarizeSkillsBatch(applied, resolved.uniform),
+          before: { restore: restores },
+          ...(skipped.length ? { skipped } : {}),
+        };
+      },
+      undoTag: (before) => {
+        const items = isSkillsRestore(before)
+          ? before.restore
+          : before && typeof before === "object" && "botId" in before
+            ? [before as BotSkillsSingle]
+            : [];
+        return JSON.stringify(items.map((item) => {
+          const one = deps.bots().find((candidate) => candidate.id === item.botId);
+          return [item.botId, one ? [...(one.assignedSkills ?? [])] : null];
+        }));
+      },
     }),
   ];
 }
