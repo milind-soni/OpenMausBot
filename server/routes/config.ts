@@ -121,6 +121,8 @@ export interface ConfigRouteDeps {
   configStatus(): ConfigStatus;
   /** A save named `features.suggestions`, from the desktop, a phone or a bot. */
   suggestionsSaved(): void;
+  /** The same for `features.appWatch`: off stops every read, trigger and alert at once. */
+  appWatchSaved(): void;
   /** A page read the server's settings: it is open, for the daily check-in. */
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
@@ -749,6 +751,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();
+      if (patch.features?.appWatch !== undefined) deps.appWatchSaved();
       if (patch.composio) composio.connectionsChanged(cfg);
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();

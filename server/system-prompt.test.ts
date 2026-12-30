@@ -27,6 +27,7 @@ import {
   PROFILE_PROMPT,
   THREADS_PROMPT,
   TRIGGER_PROMPT,
+  triggerPrompt,
   WIDGET_PROMPT,
   JUST_DO_IT_PROMPT,
   ROUTINE_EXECUTION_PROMPT,
@@ -349,6 +350,19 @@ describe("computerPrompt", () => {
     expect(savedSecretsPrompt([{ name: "Stripe key" }], ["1password", "bitwarden"]))
       .toMatch(/ A 1Password reference \(op:\/\/vault\/item\/field\) or a Bitwarden reference \(bw:\/\/item\/field\) the person gives you works as the label too\.$/u);
     expect(savedSecretsPrompt([{ name: "Stripe key" }])).not.toContain("op://");
+  });
+});
+
+describe("triggerPrompt", () => {
+  it("says once that being told about new email is watch_app's work, and what is not, and only in the person's own turn with that tool", () => {
+    expect(triggerPrompt(false)).toBe(TRIGGER_PROMPT);
+    expect(triggerPrompt(true).startsWith(TRIGGER_PROMPT)).toBe(true);
+    const cue = triggerPrompt(true).slice(TRIGGER_PROMPT.length);
+    expect(cue).toMatch(/^ Exception: .*"track my email".*watch_app action=start\./);
+    // A watch leaves out every automated sender, so these stay an automation's.
+    expect(cue).toMatch(/use trigger .*every single email.*receipt.*approval/);
+    expect(cue.match(/\. /g) ?? []).toHaveLength(1);
+    expect(Buffer.byteLength(cue)).toBeLessThan(400);
   });
 });
 

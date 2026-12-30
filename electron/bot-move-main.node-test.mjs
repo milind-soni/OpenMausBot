@@ -53,6 +53,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
       async move(options) { w.passes.push({ ...options }); },
       async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
       ...halfway,
+      switches: () => w.switches ?? {},
     },
     session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
     ready, lease, sleep, ...(installation ? { installation } : {}), ...(elsewhere ? { elsewhere } : {}),
@@ -997,4 +998,14 @@ test("a next move waits until the line is made before it holds it, and a line ma
   v.move.start(bots(1));
   await settle(v);
   assert.deepEqual(v.cloud.slice(0, 2).map(([method, route]) => `${method} ${route}`), ["DELETE /api/bot-moves/b0?team=computer-abc&state=moving", "POST /api/bot-moves/b0"]);
+});
+
+test("what the bots of the choice watch goes on there once it was brought; another bot's from an earlier move does not", async () => {
+  const w = world();
+  w.switches = { "app-watch:b0": true, "app-watch:b1": false, "app-watch:other": true, "routine:old": true };
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.deepEqual(w.cloud.filter(([, route]) => route.startsWith("/api/app-watch/")), [["PATCH", "/api/app-watch/b0", { enabled: true }]]);
+  assert.ok(!w.cloud.some(([, route]) => route.includes("old")));
 });

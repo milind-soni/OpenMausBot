@@ -202,6 +202,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ },
   // A check-back line's Cancel; the handler refuses a line whose turn already started.
   { method: "POST", path: /^\/api\/check-backs\/[\w-]+\/cancel$/ },
+  // The Don't of the line "I'll tell you when they answer.": closes that one follow and nothing else.
+  { method: "POST", path: /^\/api\/threads\/[\w-]+\/app-follows\/[\w-]+\/stop$/ },
+  // The apps bots watch: the list, start and stop. The handler takes only the owner or an admin.
+  { method: "GET", path: /^\/api\/app-watch$/ },
+  { method: "POST", path: /^\/api\/app-watch$/ },
+  { method: "POST", path: /^\/api\/app-watch\/[\w-]+\/stop$/ },
   // Forget the steps a reply saved; the handler takes one bot's one recipe id.
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/saved-steps\/[\w-]+$/ },
   // Save or send a Gmail draft card, and save a draft block. Send runs through the bot's own Gmail connection, behind the

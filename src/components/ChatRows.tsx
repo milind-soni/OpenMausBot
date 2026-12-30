@@ -7,6 +7,7 @@ import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import type { Action, AppState, Bot, ConfigStatus, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { openRoomThread } from "@/state/thread-navigation";
+import { AppFollowLine } from "./AppFollowLine";
 import { CheckBackLine } from "./CheckBackLine";
 import { HandoffChip } from "./HandoffReply";
 import { RefusedHandoffChip } from "./RefusedHandoffChip";
@@ -48,7 +49,7 @@ export const ActivityChip = memo(function ActivityChip({ message, place = "auto"
   const { bots, dispatch, threadId } = useChatRows(), liveTools = use(LiveToolsContext);
   const tool = message.tool;
   if (!tool) return null;
-  if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />; if (message.handoffRefused) return <RefusedHandoffChip message={message} />; if (message.checkBack) return <CheckBackLine line={message.checkBack} />;
+  if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />; if (message.handoffRefused) return <RefusedHandoffChip message={message} />; if (message.checkBack) return <CheckBackLine line={message.checkBack} />; if (message.appFollow) return <AppFollowLine threadId={threadId} follow={message.appFollow} />;
   const comm = message.comm;
   if (comm) return <RoomHandoffChip message={message} comm={comm} bots={bots} dispatch={dispatch} threadId={threadId} />;
   if (isPlanStep(message)) return <TaskPlanCard message={message} />;

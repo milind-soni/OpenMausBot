@@ -18,6 +18,12 @@ export function phoneKey(auth: RequestAuth): string | null {
   return auth.companionDevice ? `companion:${auth.companionDevice}` : null;
 }
 
+/** `phoneKey` for a live stream a phone app may be reading, null for a browser or a desktop window. A desktop paired through
+ * the companion has a phone's key: only `window=1`, which every MausBot page sends and no phone app does, tells them apart. */
+export function phoneAppKey(auth: RequestAuth, page: boolean): string | null {
+  return page || (auth.kind === "session" && auth.via === "cookie") ? null : phoneKey(auth);
+}
+
 /** Long polls are held open on purpose, so the idle-timeout check exempts them. */
 export function isLongPollPath(path: string): boolean {
   return path.startsWith("/api/shared-computers/") || path === "/api/phones/self/jobs";

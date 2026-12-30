@@ -208,7 +208,7 @@ export interface FollowupPayload {
   sender?: ResolvedSender;
   trigger?: UsageTrigger;
   origin?: WorkOrigin;
-  queuedAt?: number;
+  queuedAt?: number; typedAt?: number;
   rowId?: string; mentions?: string[]; widgetPress?: Message["widgetPress"]; tagAnswers?: true; meetingId?: string;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";

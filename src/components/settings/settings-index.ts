@@ -23,6 +23,8 @@ export interface SettingsContext {
   team: boolean;
   /** the server lists how often bots bring things up: a personal install or Cloud */
   suggestions: boolean;
+  /** the server says whether bots watch apps: a personal install or Cloud */
+  appWatch: boolean;
   /** this app drives another computer (paired-client mode) */
   client: boolean;
   admin: boolean;
@@ -199,7 +201,7 @@ export function resolveSettingsTarget(requested: AppSettingsSection, ctx: Settin
 
 /** A context with every page showing (Advanced mode), for tests and previews to narrow down. */
 export const fullContext = (over: Partial<SettingsContext> = {}): SettingsContext => ({
-  desktop: true, here: true, home: true, cloud: false, team: false, suggestions: false, client: false, admin: true, places: false, plan: true,
+  desktop: true, here: true, home: true, cloud: false, team: false, suggestions: false, appWatch: false, client: false, admin: true, places: false, plan: true,
   organization: false, environments: true, installations: false, skills: false, advanced: true, savedSteps: true, automationCanvas: true, ...over,
 });
 
@@ -330,6 +332,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "team-layout", page: "features", anchor: "features", labelKey: "settings.features.teamLayout", when: (ctx) => ctx.team, synonyms: ["team layout", "sidebar", "earlier layout"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
   { id: "bot-suggestions", page: "features", anchor: "features", labelKey: "settings.features.suggestions", when: (ctx) => ctx.suggestions, synonyms: ["suggestions", "proactive", "bot suggestions", "bots speak up"] },
+  { id: "app-watch", page: "features", anchor: "features", labelKey: "settings.features.appWatch", when: (ctx) => ctx.appWatch, synonyms: ["watch my inbox", "watch gmail", "email alerts", "stop watching"] },
   { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", when: (ctx) => !ctx.teamLayout, synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
   { id: "automation-canvas", page: "features", anchor: "features", labelKey: "settings.features.automationCanvas", when: (ctx) => !ctx.teamLayout && ctx.automationCanvas === true, synonyms: ["canvas", "workflow", "workflows", "automations", "nodes"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },

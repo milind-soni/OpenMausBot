@@ -35,7 +35,7 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
   store.setChiefOfStaff(chief.id);
   const notified: string[] = [];
   const failed: Array<[string, string]> = [];
-  const kept: string[] = [];
+  const kept: string[] = [], told: string[] = [];
   const items = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
   const runs: RoutineRun[] = [];
   const addresses = new Map<string, string>();
@@ -44,7 +44,7 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
     store, dataDir: dir, now: () => now, hosted: options.hosted ?? false, watching: () => watching, mainThread: () => store.bot(chief.id)!.threadId, threadBusy: () => busy,
     notify: (_bot, _thread, detail) => notified.push(detail), runs: () => runs, needsYou: () => options.needsYou ?? [], engineName: () => "Claude",
     hostTimeZone: () => "UTC", language: () => options.language, session: () => options.session ?? null, address: () => "me@x.test",
-    addressOf: (key) => addresses.get(key), failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
+    addressOf: (key) => addresses.get(key), failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), told: ({ id }) => told.push(`${id} after ${kept.length}`), items: (key) => items.get(key) ?? null,
   });
   let brief = make();
   const thread = () => store.bot(chief.id)!.threadId;
@@ -58,13 +58,22 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
       manual: false, threadId: runThread, checkKey: key, deliver: "brief", access: "read-and-draft", createdAt: now };
   };
   return {
-    get brief() { return brief; }, store, chief, notified, failed, kept, items, runs, addresses, rows, card, shown, watchRun, thread,
+    get brief() { return brief; }, store, chief, notified, failed, kept, told, items, runs, addresses, rows, card, shown, watchRun, thread,
     advance: (ms: number) => { now += ms; }, now: () => now, busy: (value: boolean) => { busy = value; }, restart: () => { brief = make(); },
     watch: (on: boolean) => { watching = on; },
   };
 }
 
 describe("the brief", () => {
+  it("says which emails it shows, of a run only once that is kept, and none it leaves out", async () => {
+    const s = setup(), at = s.now() - 5 * MINUTE;
+    const read = { ...ada, id: "m2", at, unread: false }, robot = { ...ada, id: "m3", at, from: "no-reply@x.test" };
+    await s.brief.report({ routine: {} as never, at: s.now(), picked: [{ ...ada, at }, read, robot].map((email) => ({ email, why: "Due.", needsReply: false })) });
+    s.items.set("k", { mail: [{ ...ada, id: "m4", at }, { ...ada, id: "m5", at }], prep: [] });
+    await s.brief.consume(s.watchRun("k", JSON.stringify({ important: [{ id: "m4", why: "Due.", needsReply: true }] })), "turn-1");
+    expect(s.told).toEqual(["m1 after 0", "m4 after 1"]);
+  });
+
   it.each(["completed", "failed"] as const)("includes a routine %s just after local midnight", async (status) => {
     const s = setup({ needsYou: [{ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] }] });
     s.advance(21_643);
