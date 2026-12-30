@@ -15,6 +15,11 @@ import type { RouteContext } from "./table.ts";
 
 const WAITING_CARD_KINDS: ReadonlySet<string> = new Set(["question", "approval", "password", "sign-in"]);
 
+export const CARD_WAITING_BODY = {
+  error: "a question, approval, sign-in or credential request is waiting in this conversation, so nothing was sent; answer it, then send again",
+  code: "card_waiting",
+};
+
 /** A question, approval, sign-in or credential request still open in this conversation, past any rows named in `skip`. */
 export const waitsOnCard = (messages: readonly Message[], skip?: ReadonlySet<string>): boolean =>
   messages.some((message) => {

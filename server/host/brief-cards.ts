@@ -94,10 +94,10 @@ const joinButton = (event: Pick<CalendarEvent, "joinUrl">, label = "Join"): Node
   return action ? [button(label, action, true, words("brief.card.join"))] : [];
 };
 const buttons = (items: Node[]): Node[] => (items.length ? [{ type: "Row", gap: 2, wrap: true, children: items }] : []);
-const text = (value: string, said?: WidgetText): Node => ({ type: "Text", value: clip(value, WIDGET_LIMITS.text), ...(said ? i18n({ value: said }) : {}) });
-const caption = (value: string, said?: WidgetText): Node => ({ type: "Caption", value: clip(value, 160), ...(said ? i18n({ value: said }) : {}) });
+export const text = (value: string, said?: WidgetText): Node => ({ type: "Text", value: clip(value, WIDGET_LIMITS.text), ...(said ? i18n({ value: said }) : {}) });
+export const caption = (value: string, said?: WidgetText): Node => ({ type: "Caption", value: clip(value, 160), ...(said ? i18n({ value: said }) : {}) });
 
-function root(title: string, subtitle: string | undefined, children: Node[], said: WidgetTextFields = {}): WidgetRoot {
+export function root(title: string, subtitle: string | undefined, children: Node[], said: WidgetTextFields = {}): WidgetRoot {
   return { type: "Card", id: "root", title: oneLine(title, WIDGET_LIMITS.title), ...(subtitle ? { caption: oneLine(subtitle, WIDGET_LIMITS.caption) } : {}), children,
     ...(Object.keys(said).length ? i18n(said) : {}) } as unknown as WidgetRoot;
 }
@@ -154,8 +154,6 @@ export interface BriefFacts {
   /** New emails that wait for the next sort, or true when there were more than one check reads. */
   waiting?: number | true;
   routines: BriefRow[];
-  /** From the nightly dream: suggestions, never news, so they are left out of what notifies. */
-  ideas?: BriefRow[];
   /** The morning brief's first line: what was done while the person was away, already in their words. */
   overnight?: string;
 }
@@ -231,7 +229,6 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const importantRows = important.map((email, index) => emailRow(email, w, place(replies.length + index)));
   const waitingNotice = waiting ? [caption(waiting, facts.waiting === true ? words("brief.card.waitingMany") : words(facts.waiting === 1 ? "brief.card.waitingOne" : "brief.card.waitingOther", { count: facts.waiting || 0 }))] : [];
   const routineRows = facts.routines.map((row) => rowBeside(row.text, row.note, [...pageButton(row.page, w), ...openButton(row.open, w)], row.said));
-  const ideaRows = (facts.ideas ?? []).map((row) => rowBeside(row.text, row.note, [], row.said));
   const children: Node[] = [
     ...(facts.overnight ? [{ type: "Text", value: clip(facts.overnight, BRIEF_TEXT.note * 2), weight: "medium" }] : []),
     ...(facts.intro ? [caption(w.intro, words("brief.card.intro"))] : []),
@@ -239,14 +236,12 @@ export function briefCard(facts: BriefFacts): BuiltCard {
     ...(facts.meetings === null ? [] : section([w.yourDay, "brief.card.yourDay"], meetingRows, w, [w.noMoreMeetings, "brief.card.noMeetings"])),
     ...(importantRows.length || waitingNotice.length ? section([w.importantEmails, "brief.card.importantEmails"], importantRows, w, undefined, waitingNotice) : []),
     ...(routineRows.length ? section([w.routines, "brief.card.routines"], routineRows, w) : []),
-    ...(ideaRows.length ? section([w.ideas, "brief.card.ideas"], ideaRows, w) : []),
   ];
   const parts = [
     needRows.length && w.summary.needs(needRows.length),
     facts.meetings && facts.meetings.length && w.summary.meetings(facts.meetings.length),
     important.length && w.summary.emails(important.length),
     facts.routines.length && w.summary.routines(facts.routines.length),
-    ideaRows.length && w.summary.ideas(ideaRows.length),
   ].filter(Boolean);
   return { card: root(w.title, longDate(facts.now, zone, language), children, { title: words("brief.card.title"), caption: words("brief.card.date", { date: { at: Date.parse(`${localDate(facts.now, zone)}T12:00:00Z`), style: "longDate", zone: "UTC" } }) }), summary: summary(`${w.title}: ${parts.length ? parts.join(", ") : w.summary.nothing}`) };
 }

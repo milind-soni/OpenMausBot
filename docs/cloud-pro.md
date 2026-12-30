@@ -2142,7 +2142,8 @@ judge a pending timer by a wall-clock time stored when it was set.
   now or running (one waiting on a person doesn't count: their answer wakes
   the home), no work one bot handed another still moving on by itself (an
   assignment queued, running or due to resume its requester, or a report to
-  send; one parked on a person's answer doesn't count), no Live call, no cloud
+  send; one parked on a person's answer doesn't count), no look or writing for
+  Suggestions from your bots under way, no Live call, no cloud
   computer on or starting (its idle timer
   lives in this process), no maintenance (backup or restore, Move to Cloud, an
   engine or browser install, a provider sign-in until it finishes, fails, is
@@ -2172,7 +2173,8 @@ its own nonces. `200`:
 the Admin ever asks.
 `nextDueAt` is the earliest enabled routine's next run or queued run's retry,
 or, while a bot waits for something (`wait_until`), 30 minutes on, so its
-checks go on that often: the Admin starts a sleeping home a minute before it
+checks go on that often, or, with Suggestions from your bots on, the next look or
+urgent alert, at most once a day: the Admin starts a sleeping home a minute before it
 (3 minutes for one stopped to sleep, which boots). `wokeAt` is the boot, or
 the last resume (noticed as a jump of the clock, by the tick or by a request).
 `wokeBy` (additive) is the first request after that, if one came within 30 s:
