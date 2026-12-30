@@ -23,7 +23,7 @@ function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": fals
   const w = {
     cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD, ready: true, moves: true, ended: false, paid: false, ...cloud },
     server: { frozen: false, freezes: 0, unfreezes: 0, forgot: 0 },
-    passes: [], moveAsks: [], checked: 0, cloudCalls: [], localCalls: [], lent: [], phone: { paired: true, stopped: 0, started: 0 }, opened: [], restarted: 0, brought: [],
+    passes: [], leaving: [], taken: null, moveAsks: [], checked: 0, cloudCalls: [], localCalls: [], lent: [], phone: { paired: true, stopped: 0, started: 0 }, opened: [], restarted: 0, brought: [],
     again: null, version: "0.1.121",
     get journal() { return journal; },
     set journal(value) { journal = value; },
@@ -62,6 +62,7 @@ function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": fals
           },
           async unfreeze() { if (w.server.frozen) w.server.unfreezes++; w.server.frozen = false; },
           frozen: async () => w.server.frozen,
+          async leave(on) { w.leaving.push([on, w.passes.length]); return on && w.taken ? { busy: w.taken } : null; },
           async json(route) {
             if (route === "/api/cloud-connections") return { computer: { label: "MacBook Air" } };
             if (route.startsWith("/api/bots")) return { bots: [{ id: "b1", cwd: "/Users/p/code/shop" }, { id: "b2" }] };
@@ -122,6 +123,31 @@ test("a new buyer's move runs every phase and ends with home on My Cloud, this c
   assert.equal(w.lent.length, 1, "a relaunch lends nothing again");
   assert.equal(w.phone.stopped, 0);
   assert.equal(w.server.unfreezes, 0);
+});
+
+test("a bot another computer's move holds is waited for before anything is copied; then none may take one from here until this computer is home again", async () => {
+  const w = world();
+  w.taken = "Rover";
+  await w.home.kick();
+  assert.deepEqual([w.journal.phase, w.passes, w.server.freezes], ["copy", [], 0]);
+  w.taken = null;
+  await w.tick();
+  assert.equal(w.journal.phase, "done");
+  assert.deepEqual(w.leaving, [[true, 0], [true, 0], [true, 1]], "asked again just before this computer stops, and never taken back while home is My Cloud");
+  w.cloud.ended = true;
+  w.again = () => ({ deleted: true });
+  await w.tick();
+  assert.deepEqual([w.journal.phase, w.leaving.at(-1)[0]], ["back", false]);
+  // One held when the last copy is done waits too: it was on its way here, and goes with the rest.
+  const late = world({ busy: ["Scout"] });
+  await late.home.kick();
+  assert.equal(late.journal.phase, "wait");
+  late.taken = "Rover";
+  await late.tick();
+  assert.deepEqual([late.journal.phase, late.server.freezes, late.home.view().waitingFor], ["wait", 0, "Rover"]);
+  late.taken = null;
+  await late.tick();
+  assert.equal(late.journal.phase, "done");
 });
 
 test("a Cloud too old to take a move says My Cloud is updating, never that the move fails, and the move starts once it has", async () => {

@@ -302,6 +302,31 @@ it("keeps an unreachable server for a bot whose AI connects by itself, and leave
   expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
 });
 
+it("leaves an unreachable server out for an AI that connects by itself only while that AI says the app's try counts for it", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  let counts = false;
+  const { cfg, host, told } = setup({ boxed: false, bots: [IRIS], down, connectsUrlMcp: () => counts });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  const nextTurn = async () => {
+    host.health.engineFailed(IRIS.id, ["wiki"]);
+    await host.health.settled();
+    await host.prepare(IRIS);
+    return Object.keys(host.mounted(IRIS));
+  };
+  expect(await nextTurn()).toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(host.off(IRIS)).toMatchObject([{ name: "wiki", unreachable: true }]);
+  counts = false;
+  expect(await nextTurn(), "offered to it again").toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(told, "one outage is told once").toHaveLength(1);
+  down.clear();
+  await host.prepare(IRIS);
+  expect(Object.keys(host.mounted(IRIS)), "back in the very next turn").toEqual(["wiki"]);
+});
+
 it("goes by the AI a turn runs on, not the one saved for the bot", async () => {
   const url = "https://wiki.example.test/mcp", onCodex = { ...PAUL, modelSelection: { instanceId: "codex" } };
   const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down: new Set([url]), startsServers: (bot) => bot.modelSelection?.instanceId === "codex" });

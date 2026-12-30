@@ -1244,6 +1244,33 @@ describe("createOpenAIChatRuntime transient retries", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   }, 20_000);
 
+  it("retries a rate limit inside a successful stream before the first token", async () => {
+    let requests = 0;
+    const limited = 'data: {"error":{"code":"rate_limit_exceeded","message":"Please slow down."}}\n\n';
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(limited) : answer());
+    expect(requests).toBe(2);
+    expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason: "rate_limited" });
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  });
+
+  it.each(["", "The upstream service rejected this request. ".repeat(5)])("keeps an exhausted quota terminal even with a 429 inside the reply (%#)", async (prefix) => {
+    let requests = 0;
+    const error = { code: 429, message: prefix + "You exceeded your current quota." };
+    const limited = `data: ${JSON.stringify({ error })}\n\n`;
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(limited) : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+  });
+
+  it("never replays a partial reply when a rate limit ends the stream", async () => {
+    let requests = 0;
+    const partial = 'data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}\n\n';
+    const limited = 'data: {"error":{"code":429,"message":"Rate limit reached."}}\n\n';
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(partial + limited) : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+  });
+
   it("gives up after three 429s and reports the last one", async () => {
     let requests = 0;
     const events = await runRetryTurn(() => (requests++, rateLimited()));

@@ -1,13 +1,15 @@
+import type { DepartmentPeopleChange } from "../../shared/department-people";
 import type { DepartmentBotDefaults, DepartmentCoordination, DepartmentMetaSnapshot, DepartmentPerson } from "../../shared/departments";
 import type { MausColor } from "../../shared/wire";
 import { api } from "../state/api";
 import type { Group } from "../state/store";
 
-export async function saveDepartmentMembers(
+/** Saves one change to a department's people and leaves everyone it does not name as they are. */
+export async function changeDepartmentMembers(
   section: string,
-  people: Array<Partial<DepartmentPerson> & { name: string }>,
+  change: DepartmentPeopleChange,
 ): Promise<{ section: string; people: DepartmentPerson[]; departmentMeta: DepartmentMetaSnapshot }> {
-  return api(`/api/sidebar-sections/members?section=${encodeURIComponent(section)}`, { method: "PUT", body: JSON.stringify({ people }) });
+  return api(`/api/sidebar-sections/members?section=${encodeURIComponent(section)}`, { method: "PATCH", body: JSON.stringify(change) });
 }
 
 export async function saveDepartmentDefaults(

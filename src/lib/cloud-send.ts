@@ -179,6 +179,7 @@ export function botMoveLine(move: BotMoveView): { kind: "sending" | "failed" | "
   const count = move.bots ?? 1, many = count > 1;
   const params: Record<string, string | number> = many ? { count } : { bot: move.bot.name };
   if (move.phase === "done") return { kind: "done", text: t(many ? "cloudSend.botMove.doneMany" : "cloudSend.botMove.done", params) };
+  if (move.phase === "failed" && move.codeError) return { kind: "failed", text: move.codeError };
   if (move.phase === "failed") return { kind: "failed", text: t(many ? "cloudSend.botMove.failedMany" : "cloudSend.botMove.failed", params) };
   return { kind: "sending", text: t(many ? "cloudSend.botMove.movingMany" : "cloudSend.botMove.moving", params) };
 }

@@ -718,12 +718,13 @@ const bridge = {
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),
     // `options`: what the move step chose to lend (main asks its own dialog before commands are lent).
     moveBots: (ids, options) => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true })
+      ? ipcRenderer.invoke("cloud-send:move-bots", Array.isArray(ids) ? ids.map(String) : [], { folder: options?.folder !== false, commands: options?.commands === true, code: options?.code === true })
       : Promise.reject(new Error("Choose which bots move.")),
     moveChanges: ids => ipcRenderer.invoke("cloud-send:move-changes", Array.isArray(ids) ? ids.map(String) : []),
+    moveCode: ids => ipcRenderer.invoke("cloud-send:move-code", Array.isArray(ids) ? ids.map(String) : []),
     moveEverything: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
-    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    botMoveRetry: botId => ipcRenderer.invoke("cloud-send:bot-move-retry", ...(typeof botId === "string" ? [botId] : [])), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
     // This computer's page only (main refuses any other): Copy my bots to My Cloud, its offer and its outcome.
     ...Object.fromEntries(["state", "start", "preview", "decline", "seen"].map(name => [`copy${name[0].toUpperCase()}${name.slice(1)}`, () => ipcRenderer.invoke(`cloud-copy:${name}`)])),
     // Settings → MausBot Cloud, Advanced: "Keep this computer's bots on this computer".
@@ -738,9 +739,10 @@ const bridge = {
     facts: (botId, key) => ipcRenderer.invoke("place-move:facts", String(botId), String(key)),
     start: (botId, key) => ipcRenderer.invoke("place-move:start", String(botId), String(key)),
     cancel: botId => ipcRenderer.invoke("place-move:cancel", String(botId)),
-    retry: () => ipcRenderer.invoke("place-move:retry"),
+    retry: botId => ipcRenderer.invoke("place-move:retry", ...(typeof botId === "string" ? [botId] : [])),
     seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
     open: key => ipcRenderer.invoke("place-move:open", String(key)),
+    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: card?.code === true }, String(key)),
     onChanged: hear("place-move:changed", null),
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.

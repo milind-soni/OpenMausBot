@@ -610,11 +610,11 @@ describe("private document intake", () => {
   /** A file that reports a size without holding the bytes in the test. */
   const sized = (name: string, type: string, size: number) => Object.defineProperty(new File([new Uint8Array(3)], name, { type }), "size", { value: size });
 
-  it("rejects oversized audio before uploading", async () => {
+  it.each([["large.opus", "audio/opus"], ["large.DWG", ""]])("rejects oversized %s before uploading", async (name, type) => {
     const fetch = vi.spyOn(globalThis, "fetch");
     try {
-      await expect(fileAttachmentFromFile(sized("large.opus", "audio/opus", FILE_MAX_BYTES + 1))).rejects.toMatchObject({
-        status: 413, problem: { kind: "too-large", name: "large.opus", limitMb: 100 },
+      await expect(fileAttachmentFromFile(sized(name, type, FILE_MAX_BYTES + 1))).rejects.toMatchObject({
+        status: 413, problem: { kind: "too-large", name, limitMb: 100 },
       });
       expect(fetch).not.toHaveBeenCalled();
     } finally {
@@ -639,6 +639,27 @@ describe("private document intake", () => {
     expect(documentMime({ name: "notes.bin", type: "text/markdown; charset=utf-8" })).toBe("text/markdown");
     expect(documentMime({ name: "REPORT.PDF", type: "" })).toBe("application/pdf");
     expect(documentMime({ name: "archive.zip", type: "application/zip" })).toBeNull();
+  });
+
+  it.each([
+    ["DWG", "image/vnd.dwg"],
+    ["skp", ""],
+    ["DXF", "text/plain"],
+    ["rvt", "application/octet-stream"],
+    ["3DM", ""],
+  ])("uploads .%s drawings as files before trying a local path", async (ext, type) => {
+    const name = `plan.${ext}`;
+    const path = `/private/attachments/1.${ext.toLowerCase()}`;
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ path, name, bytes: 3 }));
+    try {
+      const file = new File(["cad"], name, { type });
+      await expect(fileAttachmentFromFile(file)).resolves.toMatchObject({ kind: "file", path, name });
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/files\?/), expect.objectContaining({
+        headers: { "content-type": `application/x-${ext.toLowerCase()}` }, body: file,
+      }));
+    } finally {
+      fetch.mockRestore();
+    }
   });
 
   it("uploads archives as plain files, typed by their filename", async () => {

@@ -26,7 +26,7 @@ export interface ProfileEditRightDeps {
   level(person: TeamMember, botId: string): BotAccessLevel;
   /** Everyone whose words the turn works on; null: a line that names nobody. */
   behind(turn: Turn): ReadonlyArray<string | null>;
-  /** The person a schedule is the work of, and the bots it runs. */
+  /** The person a schedule or a webhook is the work of, and the bots it reaches. */
   routine(id: string): { author: string | null; botIds: readonly string[] } | undefined;
   /** The routine whose run this turn is. */
   running(threadId: string): string | undefined;
@@ -62,7 +62,7 @@ export function createProfileEditRight(deps: ProfileEditRightDeps) {
     lost,
     /** Whether everyone the turn works for may see the bot. */
     sees: (turn: Turn, botId: string): boolean => everyoneMay(turn, (person) => deps.level(person, botId) !== "none"),
-    /** Whether the person a routine is the work of may no longer use a bot it runs. */
+    /** Whether the person a routine or a webhook is the work of may no longer use a bot it reaches. */
     barred(routineId: string): boolean {
       const routine = deps.routine(routineId);
       return routine?.botIds.some((botId) => lost(routine.author, botId)) === true;

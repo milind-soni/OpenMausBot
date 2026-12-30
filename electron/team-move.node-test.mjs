@@ -90,7 +90,7 @@ test("a failure before the hold tries again later and never touches My Cloud's b
 
   const held = world({ passes: [null, "the team did not answer"] });
   await held.moves.start({ bot: SCOUT, team: ACME });
-  assert.deepEqual(held.calls, ["begin", "copy", "POST /api/bot-moves/scout-1 moving", "final", "DELETE /api/bot-moves/scout-1"]);
+  assert.deepEqual(held.calls, ["begin", "copy", "POST /api/bot-moves/scout-1 moving", "final", "DELETE /api/bot-moves/scout-1?team=team-acme&state=moving"]);
   assert.equal(held.held, false);
   assert.equal(phase(held), "copy");
 });
@@ -99,7 +99,7 @@ test("a check that keeps finding something missing passes three times at most, t
   const w = world({ checks: [false, false, false] });
   await w.moves.start({ bot: SCOUT, team: ACME });
   assert.equal(w.calls.filter((call) => call === "check").length, CHECK_PASSES);
-  assert.equal(w.calls.at(-1), "DELETE /api/bot-moves/scout-1");
+  assert.equal(w.calls.at(-1), "DELETE /api/bot-moves/scout-1?team=team-acme&state=moving");
   assert.equal(w.team.done, false);
   assert.equal(phase(w), "copy");
   assert.match(w.journal.moves[0].error, /did not reach Acme/u);
@@ -120,7 +120,7 @@ test("from the switch on it only goes forward: a failed switch waits and tries a
   const w = world({ done: ["the team is restarting"], moved: ["My Cloud is restarting"] });
   await w.moves.start({ bot: SCOUT, team: ACME });
   assert.equal(phase(w), "switch");
-  assert.ok(!w.calls.includes("DELETE /api/bot-moves/scout-1"));
+  assert.ok(!w.calls.includes("DELETE /api/bot-moves/scout-1?team=team-acme&state=moving"));
   w.advance(2 * 60_000);
   await w.tick();
   assert.equal(phase(w), "switch", "the team switched, My Cloud did not keep the line yet");
