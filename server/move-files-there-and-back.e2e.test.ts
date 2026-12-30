@@ -156,26 +156,26 @@ it("a file kept beside My Cloud's own on the way out keeps its name here on the 
 
 it("a folder renamed only in case here is one folder on My Cloud too, with every file under the name the bot's code gives it", async () => {
   const bot = await made("Cas", { "x.md": "x\n" });
-  const tree = (side: Place) => Object.fromEntries((readdirSync(file(side, bot, "src"), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+  const tree = (side: Place) => Object.fromEntries((readdirSync(file(side, bot, "web"), { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name)).sort().map((path) => [relative(file(side, bot, ""), path).split(sep).join("/"), readFileSync(path, "utf8")]));
-  mkdirSync(file("desktop", bot, "src/button"), { recursive: true });
-  write("desktop", bot, { "src/app.tsx": "import './button/index'", "src/button/index.tsx": "button 1", "src/button/style.css": "css 1", "src/logo.png": "png" });
+  mkdirSync(file("desktop", bot, "web/button"), { recursive: true });
+  write("desktop", bot, { "web/app.tsx": "import './button/index'", "web/button/index.tsx": "button 1", "web/button/style.css": "css 1", "web/logo.png": "png" });
   await goes(bot); await comesHome(bot);
-  renameSync(file("desktop", bot, "src/button"), file("desktop", bot, "src/Button")); renameSync(file("desktop", bot, "src/logo.png"), file("desktop", bot, "src/Logo.png"));
-  write("desktop", bot, { "src/app.tsx": "import './Button/index'", "src/Button/index.tsx": "button 2", "src/Button/new.tsx": "new" });
-  const now = { "src/Button/index.tsx": "button 2", "src/Button/new.tsx": "new", "src/Button/style.css": "css 1", "src/Logo.png": "png", "src/app.tsx": "import './Button/index'" };
+  renameSync(file("desktop", bot, "web/button"), file("desktop", bot, "web/Button")); renameSync(file("desktop", bot, "web/logo.png"), file("desktop", bot, "web/Logo.png"));
+  write("desktop", bot, { "web/app.tsx": "import './Button/index'", "web/Button/index.tsx": "button 2", "web/Button/new.tsx": "new" });
+  const now = { "web/Button/index.tsx": "button 2", "web/Button/new.tsx": "new", "web/Button/style.css": "css 1", "web/Logo.png": "png", "web/app.tsx": "import './Button/index'" };
   await goes(bot);
   // A disk that takes both for one name keeps the one it has: the import finds it all the same.
-  const oneName = existsSync(file("cloud", bot, "SRC")), said = (files: Record<string, string>) => (oneName ? Object.fromEntries(Object.entries(files).map(([name, text]) => [name.toLowerCase(), text])) : files);
+  const oneName = existsSync(file("cloud", bot, "WEB")), said = (files: Record<string, string>) => (oneName ? Object.fromEntries(Object.entries(files).map(([name, text]) => [name.toLowerCase(), text])) : files);
   expect(said(tree("cloud"))).toEqual(said(now));
-  expect(readdirSync(file("cloud", bot, "src"))).toHaveLength(3);
+  expect(readdirSync(file("cloud", bot, "web"))).toHaveLength(3);
   // Worked on there under the new name, and home again: nothing comes back under the old one.
-  writeFileSync(file("cloud", bot, "src/Button/style.css"), "css 2");
+  writeFileSync(file("cloud", bot, "web/Button/style.css"), "css 2");
   await comesHome(bot);
-  expect(tree("desktop")).toEqual({ ...now, "src/Button/style.css": "css 2" });
+  expect(tree("desktop")).toEqual({ ...now, "web/Button/style.css": "css 2" });
   expect(aside("desktop", bot)).toEqual(["css 1"]);
-  renameSync(file("desktop", bot, "src/Button"), file("desktop", bot, "src/button"));
+  renameSync(file("desktop", bot, "web/Button"), file("desktop", bot, "web/button"));
   await goes(bot);
-  expect(readdirSync(file("cloud", bot, "src")), "and back").toHaveLength(3);
-  if (!oneName) expect(Object.keys(tree("cloud"))).toContain("src/button/style.css");
+  expect(readdirSync(file("cloud", bot, "web")), "and back").toHaveLength(3);
+  if (!oneName) expect(Object.keys(tree("cloud"))).toContain("web/button/style.css");
 }, hostTimeout(600_000));
