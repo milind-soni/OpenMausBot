@@ -237,14 +237,15 @@ describe("quota switch", () => {
     it.each(["stopped", "replaced", "removed", "advanced", "unchanged"])("checks the original request before filing a delayed incident (%s)", async change => {
       const { event, request } = partial();
       const report = vi.fn();
-      const result = Promise.withResolvers<Message | null>();
-      const file = incidentAfterRecovery(event, result.promise, report, () => requests.get(event.threadId));
+      let finish!: () => void;
+      const result = new Promise<null>(resolve => { finish = () => resolve(null); });
+      const file = incidentAfterRecovery(event, result, report, () => requests.get(event.threadId));
       const filed = file();
       if (change === "stopped") request.stopped = true;
       if (change === "replaced") requests.set(event.threadId, { ...request });
       if (change === "removed") requests.delete(event.threadId);
       if (change === "advanced") request.turnId = "next";
-      result.resolve(null);
+      finish();
       await filed;
       expect(report).toHaveBeenCalledTimes(change === "unchanged" ? 1 : 0);
     });
