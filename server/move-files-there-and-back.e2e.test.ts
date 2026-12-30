@@ -1,7 +1,7 @@
 // A bot's files when it goes to My Cloud and comes back, twice, over the app's own move: a file changed on this computer
 // meanwhile keeps its name, with My Cloud's beside it, and only one nobody touched here gives way. No network.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { cameBackHelpers, type Bot } from "../scripts/testing/came-back.ts";
@@ -80,7 +80,7 @@ it("a file changed on this computer while its bot was away keeps its name; one o
   expect(files("desktop", bot)).toEqual({ ...home, "both.md": "both, here again\n", "both (Studio 2).md": "both, on My Cloud again\n", "there.md": "there, on My Cloud again\n" });
 }, hostTimeout(600_000));
 
-it("a bot that left with an older version, which wrote down nothing, keeps every file that differs, side by side, and stays so", async () => {
+it("a bot with nothing written down keeps each file this computer changed since it left, and its newest work takes the place of the rest", async () => {
   const bot = await made("Old", START);
   await goes(bot);
   rmSync(join(fx.root, "cloud", ".openmausbot", "move-files"), { recursive: true });
@@ -92,13 +92,27 @@ it("a bot that left with an older version, which wrote down nothing, keeps every
     "dated.md": "dated 1\n",
     "here (Studio).md": "here 1\n", "here.md": "here, here\n",
     "still.md": "still 1\n",
-    "there (Studio).md": "there, on My Cloud\n", "there.md": "there 1\n",
+    "there.md": "there, on My Cloud\n",
   };
   expect(files("desktop", bot)).toEqual(home);
-  expect(aside("desktop", bot), "nothing is set aside that nobody can say is older").toEqual([]);
+  expect(aside("desktop", bot), "nobody touched it since the bot left").toEqual(["there 1\n"]);
   await goes(bot);
   expect(files("cloud", bot)).toEqual(home);
   await comesHome(bot);
   expect(files("desktop", bot)).toEqual(home);
-  expect(aside("desktop", bot)).toEqual([]);
+  expect(aside("desktop", bot)).toEqual(["there 1\n"]);
+}, hostTimeout(600_000));
+
+it("a file My Cloud renamed only in case arrives where the disk takes both for one name, and the move ends", async (context) => {
+  const bot = await made("Ida", { "notes.md": "notes 1\n", "plan.md": "plan 1\n" });
+  if (!existsSync(file("desktop", bot, "NOTES.md"))) context.skip();
+  await goes(bot);
+  renameSync(file("cloud", bot, "notes.md"), file("cloud", bot, "Notes.md"));
+  renameSync(file("cloud", bot, "plan.md"), file("cloud", bot, "Plan.md"));
+  writeFileSync(file("cloud", bot, "Plan.md"), "plan, on My Cloud\n");
+  await comesHome(bot);
+  expect(Object.values(files("desktop", bot))).toEqual(["notes 1\n", "plan, on My Cloud\n"]);
+  expect(aside("desktop", bot)).toEqual(["plan 1\n"]);
+  await goes(bot);
+  expect(Object.keys(files("cloud", bot))).toHaveLength(2);
 }, hostTimeout(600_000));

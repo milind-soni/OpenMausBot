@@ -11,7 +11,7 @@ const FOLDER = "move-files";
 const SHA = /^[a-f0-9]{64}$/u;
 /** Written again without the lines that no longer count once there are this many more of them than files. */
 const SPARE_LINES = 1_000;
-const fileOf = (dataDir: string, botId: string) => join(dataDir, FOLDER, `${botId}.ndjson`);
+const fileOf = (dataDir: string, botId: string) => join(dataDir, cameFile(botId));
 const line = (path: string, sha256: string) => `${JSON.stringify([path, sha256])}\n`;
 
 /** Said only once the file is stored: a line for one that never was would take an older file for this one. */
@@ -23,7 +23,11 @@ export function recordCame(dataDir: string, botId: string, path: string, sha256:
   } catch {}
 }
 
-export function cameTo(dataDir: string, botId: string): Map<string, string> {
+/** Goes with the bot when it is deleted here (host/delete-leftovers.ts). */
+export const cameFile = (botId: string) => join(FOLDER, `${botId}.ndjson`);
+
+/** `present`: the bot's files here now; written again, the record keeps only theirs. */
+export function cameTo(dataDir: string, botId: string, present?: ReadonlySet<string>): Map<string, string> {
   const came = new Map<string, string>();
   let lines: string[];
   try { lines = readFileSync(fileOf(dataDir, botId), "utf8").split("\n"); } catch { return came; }
@@ -34,8 +38,9 @@ export function cameTo(dataDir: string, botId: string): Map<string, string> {
       if (typeof path === "string" && typeof sha256 === "string" && SHA.test(sha256)) came.set(path, sha256);
     } catch {}
   }
-  if (lines.length > 2 * came.size + SPARE_LINES) {
-    try { writeFileAtomic(fileOf(dataDir, botId), [...came].map(([path, sha256]) => line(path, sha256)).join("")); } catch {}
+  const counts = present ? [...came].filter(([path]) => present.has(path)) : [...came];
+  if (lines.length > 2 * counts.length + SPARE_LINES) {
+    try { writeFileAtomic(fileOf(dataDir, botId), counts.map(([path, sha256]) => line(path, sha256)).join("")); } catch {}
   }
   return came;
 }

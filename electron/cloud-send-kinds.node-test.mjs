@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { createMoveKinds, fileArrived, keptBoth, planFiles } from "./cloud-send-kinds.mjs";
+import { createMoveKinds, fileArrived, foldFor, keptBoth, planFiles } from "./cloud-send-kinds.mjs";
 import { AT_ONCE } from "./cloud-send-together.mjs";
 import { growToFit, moveFit } from "./cloud-space.mjs";
 
@@ -47,6 +47,32 @@ test("a file of a bot coming back takes its place there only where the one there
   assert.deepEqual(goes([{ ...newer, came: sha("first") }], [{ ...older, came: sha("first") }]), beside, "changed in both places");
   assert.deepEqual(goes([newer], [older]), beside, "from before a move wrote down what it put where");
   assert.deepEqual(goes([{ ...newer, came: sha("older") }], [older], new Set()), beside, "a bot that is not coming back");
+});
+
+test("a file one of the two disks knows under another spelling of its name is that file: it arrives there, and is not missing", () => {
+  const at = (name) => `workspaces/b1/${name}`, held = (...files) => new Map(files.map((entry) => [entry.path, entry]));
+  const mac = foldFor({}, { folds: { case: true, accents: true } });
+  const goes = (here, there, { sent = {}, fold = mac } = {}) => planFiles(here, there, sent, "Studio", new Set(["b1"]), fold).map(({ to, mode }) => [to, mode]);
+  assert.deepEqual([foldFor({}, {}), foldFor(undefined, null)], [null, null], "nor a server too old to say");
+  // Renamed only in case, in accents, or by its folder.
+  for (const [now, was] of [["Notes.md", "notes.md"], ["re\u0301sume\u0301.md", "r\u00e9sum\u00e9.md"], ["Docs/plan.md", "docs/plan.md"]]) {
+    const same = held(file(at(was), "one"));
+    assert.equal(fileArrived(file(at(now), "one"), same, mac), true);
+    assert.equal(fileArrived(file(at(now), "one"), same), false, "on a disk that tells them apart it is another file");
+    assert.deepEqual(goes([file(at(now), "one")], same), []);
+    assert.deepEqual(goes([{ ...file(at(now), "two"), came: sha("one") }], same), [[at(was), "replace"]], "a newer one takes its place there");
+    assert.deepEqual(goes([file(at(now), "two")], same, { sent: { [at(was)]: sha("one") } }), [[at(was), "replace"]]);
+    const beside = keptBoth(at(now), "Studio");
+    assert.deepEqual(goes([file(at(now), "two")], same), [[beside, "new"]], "both changed: both are kept");
+    assert.equal(fileArrived(file(at(now), "two"), held(...same.values(), file(keptBoth(at(was), "Studio"), "two")), mac), true);
+  }
+  // Two files here that only one of them can be there: the other goes beside, and is no gap from then on.
+  const two = [file(at("a.md"), "small"), file(at("A.md"), "big")], there = held(file(at("a.md"), "small"));
+  assert.deepEqual(goes(two, there), [[at("A.md"), "new"]]);
+  assert.equal(fileArrived(two[1], held(...there.values(), file(at("A (Studio).md"), "big")), mac), true);
+  // Two there that this side's disk would take for one: which of them it is nobody knows.
+  assert.deepEqual(goes([{ ...file(at("b.md"), "new"), came: sha("x") }], held(file(at("B.md"), "x"), file(at("b.MD"), "x"))), [[at("b.md"), "new"]]);
+  assert.equal(foldFor({ folds: { case: true } })("\u00c9.md") === foldFor({ folds: { case: true } })("e\u0301.md"), false, "a disk that ignores case alone");
 });
 
 test("no file takes the name another is kept beside under: the next name that is free there, on a conflict too", async () => {

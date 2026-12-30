@@ -5,12 +5,14 @@
 // a file it has: a file there that is not the one the move put there is a conflict, and the sender keeps both.
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, type Stats } from "node:fs";
-import { link, lstat, mkdir, open, readdir, rename, stat, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
+import type { BotMovedTo } from "../shared/wire.ts";
+import { lastLiveAt } from "./bot-moves.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import { cameTo, recordCame } from "./move-files-came.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -107,6 +109,26 @@ function space(dataDir: string): { freeBytes: number; volumeBytes: number } | nu
 const staging = (dataDir: string) => join(dataDir, "tmp", "move-files");
 const partialPath = (dataDir: string, sha256: string, size: number) => join(staging(dataDir), `${sha256}-${size}.partial`);
 
+/** What the data folder's disk takes for one name: `case`, `Notes` and `notes`; `accents`, an accent written as part of its
+ * letter and as a mark after it. A file renamed in only that is under its old name there. */
+export interface Folds { case?: true; accents?: true }
+const folding = new Map<string, Promise<Folds>>();
+/** `{ folds }`, or nothing on a disk that tells every name apart; asked of the disk once. */
+export async function foldsNames(dataDir: string): Promise<{ folds?: Folds }> {
+  const ask = async (): Promise<Folds> => {
+    const folder = staging(dataDir), name = `${randomUUID()}-A\u00e9`;
+    const there = async (other: string) => (await lstat(join(folder, other)).catch(() => null)) !== null;
+    try {
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      await writeFile(join(folder, name), "", { mode: 0o600, flag: "wx" });
+      return { ...(await there(name.replace("A", "a")) ? { case: true as const } : {}), ...(await there(name.normalize("NFD")) ? { accents: true as const } : {}) };
+    } catch { folding.delete(dataDir); return {}; } finally { await unlink(join(folder, name)).catch(() => {}); }
+  };
+  if (!folding.has(dataDir)) folding.set(dataDir, ask());
+  const folds = (await folding.get(dataDir))!;
+  return folds.case || folds.accents ? { folds } : {};
+}
+
 /** Partial files a move left more than a day ago. */
 async function tidyPartials(dataDir: string, now = Date.now()): Promise<void> {
   const folder = staging(dataDir);
@@ -172,13 +194,29 @@ async function readPart(dataDir: string, { path, offset, length }: z.infer<typeo
 
 /** Where a bot coming back keeps the files it had here that a newer one took the place of. */
 export const SET_ASIDE_DIR = "move-back-kept";
+const PLACES_ASIDE = 1_000;
 
-/** The file at `path` moved to `<dataDir>/move-back-kept/<hold>/<path>`; false when that could not be done. */
-async function setAside(dataDir: string, path: string, hold: string): Promise<boolean> {
-  const aside = `${SET_ASIDE_DIR}/${hold}/${path}`;
-  if (!(await realFolders(dataDir, aside))) return false;
-  if (await lstat(join(dataDir, aside)).catch(() => null)) return false;
-  try { await rename(join(dataDir, path), join(dataDir, aside)); return true; } catch { return false; }
+/** The file at `path` moved to `<dataDir>/move-back-kept/<hold>/<path>`, or beside that hold's folder under the next number
+ * when an earlier pass of the same move took the place; false when that could not be done. `came`: what a move put at the
+ * path. An earlier pass's own file is not kept once a newer one arrives, unless it was changed in that moment. */
+async function setAside(dataDir: string, path: string, hold: string, came: () => string | undefined): Promise<boolean> {
+  for (let nth = 1; nth <= PLACES_ASIDE; nth++) {
+    const place = `${SET_ASIDE_DIR}/${nth > 1 ? `${hold}-${nth}` : hold}/${path}`, aside = join(dataDir, place);
+    if (!(await realFolders(dataDir, place))) return false;
+    if (await lstat(aside).catch(() => null)) continue;
+    try { await rename(join(dataDir, path), aside); } catch { return false; }
+    if (nth > 1 && await sha256Of(aside) === came()) await unlink(aside).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+/** Whether a file with this ctime was last touched before `left`. A ctime, unlike a date, can't be set, and unpacking or
+ * restoring a file makes it new. A disk that keeps none (0) says nothing, and one that keeps whole seconds may be two behind;
+ * a ctime can also be a clock tick behind. */
+export function untouchedSince(ctimeMs: number | undefined, left: number): boolean {
+  if (!left || !ctimeMs || !Number.isFinite(ctimeMs) || ctimeMs < 0) return false;
+  return ctimeMs + (ctimeMs % 1_000 === 0 ? 2_000 : 20) <= left;
 }
 
 /** The last part of a file, stored: said to the sender, and kept for when the bot goes back (move-files-came.ts). */
@@ -225,7 +263,9 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
   // The bot is coming back, and the file it kept here is the one the sender knows is older than what arrives (planFiles):
   // that takes its place, and the kept one is set aside under the data folder, never deleted. Any other file here may be
   // the person's own work since, so it is a conflict like any.
-  if (named && returning !== null && await setAside(deps.dataDir, path, `${botId}-${returning}`)) {
+  if (named && returning !== null) {
+    // Never written over instead: it may have been changed since it was read.
+    if (!(await setAside(deps.dataDir, path, `${botId}-${returning}`, () => cameTo(deps.dataDir, botId).get(path)))) return { status: 409, body: { conflict: true } };
     await link(partial, target);
     await unlink(partial).catch(() => {});
     return stored(deps.dataDir, botId, query, { setAside: true });
@@ -262,12 +302,18 @@ export async function moveFilesRoute(deps: MoveFilesDeps, { req, res, path, meth
   if (method === "GET") {
     await tidyPartials(deps.dataDir);
     const files: BotFile[] = [];
-    for (const { id } of deps.bots()) {
+    for (const { id, movedTo } of deps.bots()) {
       if (files.length >= MAX_BOT_FILES || !/^[\w-]{1,128}$/u.test(id)) continue;
-      const came = cameTo(deps.dataDir, id);
-      for (const file of await listBotFiles(deps.dataDir, [id])) files.push(came.has(file.path) ? { ...file, came: came.get(file.path)! } : file);
+      const listed = await listBotFiles(deps.dataDir, [id]);
+      const came = cameTo(deps.dataDir, id, listed.length < MAX_BOT_FILES ? new Set(listed.map((file) => file.path)) : undefined);
+      const left = lastLiveAt(movedTo as BotMovedTo | undefined);
+      for (const file of listed) {
+        // Untouched since the bot left, it is the file the bot left with, written down or not.
+        const was = left && untouchedSince((await lstat(join(deps.dataDir, file.path)).catch(() => null))?.ctimeMs, left) ? file.sha256 : came.get(file.path);
+        files.push(was ? { ...file, came: was } : file);
+      }
     }
-    json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir) });
+    json(res, 200, { v: 1, files: files.slice(0, MAX_BOT_FILES), space: space(deps.dataDir), ...await foldsNames(deps.dataDir) });
     return true;
   }
   if (method !== "POST") { json(res, 405, { error: "method not allowed" }); return true; }
