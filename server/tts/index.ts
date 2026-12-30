@@ -133,8 +133,11 @@ export function describeVoice(cfg: AppConfig) {
     ...(cfg.tts?.everyReply ? { everyReply: true as const } : {}),
     ...(cfg.tts?.playbackRate !== undefined ? { playbackRate: cfg.tts.playbackRate } : {}),
     ...(cfg.tts?.callPauseMs !== undefined ? { callPauseMs: cfg.tts.callPauseMs } : {}),
-    ...(cfg.tts?.hearWith === "elevenlabs" ? { hearWith: "elevenlabs" as const } : {}),
+    ...(cfg.tts?.hearWith === "elevenlabs" || cfg.tts?.hearWith === "openaiCompat" ? { hearWith: cfg.tts.hearWith } : {}),
     ...(cfg.tts?.hearLanguage ? { hearLanguage: cfg.tts.hearLanguage } : {}),
+    ...(cfg.tts?.sttBaseUrl?.trim() ? { sttBaseUrl: cfg.tts.sttBaseUrl.trim() } : {}),
+    ...(cfg.tts?.sttModel?.trim() ? { sttModel: cfg.tts.sttModel.trim() } : {}),
+    ...(cfg.tts?.sttKey?.trim() ? { sttKeyConfigured: true as const } : {}),
   };
 }
 
