@@ -8323,6 +8323,7 @@
   "native.placeMove.relay.unchecked": "{place} dice que {bot} vive en {other}, y ahora no se puede comprobar. No se movió nada; inténtalo de nuevo cuando {other} esté disponible.",
   "native.moveCode.goes": "El código de {folder} va con él, con sus cambios sin confirmar. Los archivos que Git ignora y los archivos .env se quedan.",
   "native.moveCode.refused": "{bot} no se trasladó porque su código ya no puede ir con él. {reason} Para trasladar a {bot} sin el código, inicia el traslado de nuevo.",
+  "native.moveCode.changed": "{bot} no se trasladó porque ha cambiado lo que iría con él. {reason} Para trasladar a {bot} con ello, inicia el traslado de nuevo.",
   "native.moveCode.stays.none": "{folder} se queda donde está: no es un proyecto de Git con algún commit.",
   "native.moveCode.stays.home": "{folder} se queda donde está: una carpeta personal no se traslada.",
   "native.moveCode.stays.shared": "{folder} se queda donde está: {other} también trabaja en ella.",

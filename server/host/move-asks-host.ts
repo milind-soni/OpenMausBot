@@ -67,6 +67,8 @@ interface Known { places: MovePlace[]; copies?: boolean }
 export interface MoveAskView { id: string; botId: string; threadId: string; bot: string; ask: MoveAskCard }
 
 const NOTE_MAX = 500, TO_MAX = 80;
+/** How long a card on its way that came with its bot waits for its move's word. */
+const LANDED_MS = 60_000;
 /** How long the tool waits for the app to say which places there are; without its word the card asks as it is. */
 const PLACES_MS = 5_000;
 /** For every bot: whether My Cloud will take a move is known only once it is there, a copy always goes. */
@@ -312,7 +314,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
   /** The bot lives here now: settles its card, and has it go on once, unless the person wrote here first. The card is
    * marked in the same tick the turn is asked for, so a repeated ask never starts a second one. */
   function arrived(threadId: string, message: Message, at: MoveAskCard["place"]): MoveAskCard {
-    const { wentOn: _wentOn, error: _error, ...ask } = message.card!.moveAsk!, bot = store.botByThread(threadId)!;
+    const { wentOn: _wentOn, error: _error, landed: _landed, ...ask } = message.card!.moveAsk!, bot = store.botByThread(threadId)!;
     if (ask.state === "moved") return message.card!.moveAsk!;
     const requestMessageId = message.requestMessageId;
     const goesOn = Boolean(requestMessageId) && newestLine(threadId) === requestMessageId && !deps.queued(bot.id, threadId) && !deps.busy(bot.id);
@@ -359,8 +361,9 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       case "arrived": {
         const bot = store.botByThread(threadId);
         if (!bot || bot.movedTo) return "This bot doesn't live here yet.";
-        // Asked again, one that moved answers the same. One that still asks, or ended, never has the bot go on.
-        return ask.state === "waiting" || ask.state === "moving" || ask.state === "moved" ? arrived(threadId, message, body.place) : { over: true };
+        // Asked again, one that moved answers the same. One that still asks, or ended by anything but the arrival, never has
+        // the bot go on.
+        return ask.state === "waiting" || ask.state === "moving" || ask.state === "moved" || ask.landed ? arrived(threadId, message, body.place) : { over: true };
       }
     }
   }
@@ -412,6 +415,16 @@ export function createMoveAsks(deps: MoveAsksDeps) {
       const bot = store.bot(botId);
       if (bot && deps.desktop && stays(bot)) return bot.movedTo || bot.home ? false : "offer";
       return Boolean(bot && !bot.defaultBot && !bot.chiefOfStaff && !bot.movedTo && !bot.home) && deps.moves();
+    },
+    /** The bot arrived here, by whichever move: a card it brought that still asks speaks of the place it left, so it ends.
+     * One on its way may be this very move's: it waits for that move's word (`arrived`) first, which counts later too. */
+    landed(botId: string): void {
+      const brought = every().filter(({ threadId }) => store.botByThread(threadId)?.id === botId);
+      const end = (...states: MoveAskState[]) => {
+        for (const { threadId, message: { id } } of brought) { const card = row(threadId, id); if (card && states.includes(card.card!.moveAsk!.state)) settle(threadId, card, "ended", { landed: true }); }
+      };
+      end("asking");
+      setTimeout(() => end("waiting", "moving"), LANDED_MS).unref?.();
     },
     /** The conversation was stopped: a card not confirmed yet, or still waiting for the reply, moves nothing. */
     cancel(threadId: string): void {

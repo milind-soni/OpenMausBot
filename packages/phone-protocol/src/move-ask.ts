@@ -19,7 +19,7 @@ export interface MovePlace {
 
 /** "asking" until an answer; "waiting" once Move was pressed, while the bot finishes its reply; "moving" from when the
  * app starts the move; "moved" once the bot lives there. "overtaken": the person wrote before it started. "ended": the
- * conversation was stopped. */
+ * conversation was stopped, or its bot arrived by another move. */
 export type MoveAskState = "asking" | "waiting" | "moving" | "moved" | "declined" | "cancelled" | "overtaken" | "ended";
 
 export interface MoveAskCard {
@@ -51,6 +51,8 @@ export interface MoveAskCard {
   declinedAt?: number;
   /** Once moved: whether the bot went on by itself. False when the person wrote first, or it couldn't. */
   wentOn?: boolean;
+  /** Ended because its bot arrived: word that it was this card's move after all still counts. */
+  landed?: true;
 }
 
 export interface MoveAskField {

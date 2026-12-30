@@ -502,6 +502,41 @@ describe("before it moves", () => {
     expect((await f.act({ act: "accept", place: CLOUD, by: LAPTOP })).body.ask).not.toHaveProperty("error");
   });
 
+  it("a bot that arrives by another move has no card left that asks; one whose own move this is waits for its word", async () => {
+    const f = await accepted();
+    await f.act({ act: "go" });
+    f.asks.landed(f.bot.id);
+    expect(f.ask().state).toBe("moving");
+    await f.act({ act: "refused", error: "Remove the copy on My Cloud, then try again." });
+    f.asks.landed("another");
+    expect(f.ask()).toMatchObject({ state: "asking", error: expect.any(String) });
+    f.asks.landed(f.bot.id);
+    expect(f.ask().state).toBe("ended");
+    expect(f.ask()).not.toHaveProperty("error");
+    expect(f.card()[0]!.card).toMatchObject({ dismissed: true });
+    expect(f.started).toEqual([]);
+  });
+
+  it("one on its way that nobody speaks of within a minute ends too, a later one does not, and its move's word still counts after that", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const f = await accepted();
+      await f.act({ act: "go" });
+      f.asks.landed(f.bot.id);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(f.ask().state).toBe("moving");
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(f.ask().state).toBe("ended");
+      expect((await f.act({ act: "arrived", place: CLOUD })).body.ask).toMatchObject({ state: "moved", wentOn: true });
+      expect(f.ask()).not.toHaveProperty("landed");
+      expect(f.started).toHaveLength(1);
+      const late = await accepted();
+      late.asks.landed("another");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(late.ask().state).toBe("waiting");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("keeps an accepted card over a restart, and a new line still cancels it", async () => {
     const f = await accepted();
     f.restart();

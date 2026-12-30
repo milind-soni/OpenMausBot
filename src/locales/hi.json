@@ -5716,6 +5716,7 @@
   "native.placeMove.relay.unchecked": "{place} के अनुसार {bot} {other} पर है, जिसे अभी जाँचा नहीं जा सकता। कुछ भी नहीं ले जाया गया; {other} तक पहुँच होने पर फिर से कोशिश करें।",
   "native.moveCode.goes": "{folder} का कोड साथ जाता है, उसके बिना कमिट किए बदलावों के साथ। Git जिन फ़ाइलों को अनदेखा करता है वे और .env फ़ाइलें पीछे रहती हैं।",
   "native.moveCode.refused": "{bot} नहीं गया, क्योंकि उसका कोड अब साथ नहीं जा सकता। {reason} {bot} को इसके बिना ले जाने के लिए, फिर से शुरू करें।",
+  "native.moveCode.changed": "{bot} नहीं गया, क्योंकि साथ जाने वाली चीज़ें बदल गई हैं। {reason} {bot} को इनके साथ ले जाने के लिए, फिर से शुरू करें।",
   "native.moveCode.stays.none": "{folder} अपनी जगह पर रहता है: यह कमिट वाला Git प्रोजेक्ट नहीं है।",
   "native.moveCode.stays.home": "{folder} अपनी जगह पर रहता है: होम फ़ोल्डर साथ नहीं जाता।",
   "native.moveCode.stays.shared": "{folder} अपनी जगह पर रहता है: {other} भी इसमें काम करता है।",

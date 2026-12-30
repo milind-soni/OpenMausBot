@@ -20,6 +20,8 @@ const ID = /^[\w-]{1,128}$/u;
 const KEY = /^(?:computer|cloud|s[0-9a-f]{8})$/u;
 const PHASES = new Set(["accept", "wait", "start", "move", "arrive", "tell"]);
 const MINUTE = 60_000;
+/** The most a card keeps of one line, there (server/host/move-asks-host.ts) and here. */
+const LINE = 500;
 /** While the bot finishes its reply, and while a move runs, its state is read this often. */
 const LOOK_MS = 2_000;
 const RETRY_MS = [2_000, 5_000, 15_000, MINUTE, 5 * MINUTE];
@@ -37,7 +39,7 @@ export function parseMoveAsks(value) {
  *   livesOn(botId: string): Promise<string | null>,
  *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
- *   begin(botId: string, key: string, code: { folder: string } | null): Promise<unknown>,
+ *   begin(botId: string, key: string, code: { folder: string, said: string[] } | null): Promise<unknown>,
  *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
  *   sold?(): boolean,
  *   copies?(): boolean,
@@ -51,7 +53,7 @@ export function parseMoveAsks(value) {
  *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `livesOn`: the key of the place the bot lives on, null when nobody could say. `open`: a place with its owner's
  * session. `places`: this computer and every other place of the person's own, as the card lists them. `begin` starts the move and
- * throws the sentence that refuses it; `code`: the folder whose project goes along. `code`: what would be said of the bot's
+ * throws the sentence that refuses it; `code`: the folder whose project goes along, and the lines agreed to. `code`: what would be said of the bot's
  * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
  * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
@@ -102,9 +104,9 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
     const now = await codeOf(botId, to.key).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
     if (now === undefined) throw new Error(t("native.placeMove.notAPlace"));
     if (!now?.goes) throw stays(bot, now);
-    const fresh = now.lines.filter((_line, at) => !list(code.said).includes(now.said[at]));
+    const fresh = now.lines.filter((_line, at) => !list(code.said).includes(now.said[at].slice(0, LINE)));
     if (fresh.length) throw new Error(fresh.join(" "));
-    return { folder: now.folder };
+    return { folder: now.folder, said: now.said };
   }
 
   /** Each returns how long to wait before it is looked at again, or nothing once it wrote the next step down. */
@@ -202,7 +204,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
   async function readFor(here, card, ask) {
     if (!record(ask?.place) || !KEY.test(ask.place.key ?? "") || ask.place.key === "computer" || ask.code !== undefined) return;
     const said = await codeOf(card.botId, ask.place.key, nativeText.englishText.t);
-    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines } });
+    if (said !== undefined) await here.session.call("POST", `/api/move-asks/${card.id}`, { act: "code", place: ask.place.key, code: said && { goes: said.goes, lines: said.lines.map((line) => line.slice(0, LINE)) } });
   }
   /** This computer's own cards: a phone learns where one would go, and what the phone paired with it confirmed is taken up.
    * Any other card on its way with no entry here is another computer's to finish, or a copy its move left: never touched. */
@@ -256,7 +258,7 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       const to = listed.find((place) => place.key === key && place.state !== "setup");
       if (at === null) throw new Error(t("native.placeMove.refused.gone"));
       if (!to || at === key) throw new Error(t("native.placeMove.notAPlace"));
-      if (!entryOf(id)) put({ id, botId, ...(card.code ? { code: { said: list(card.code).map((line) => String(line).slice(0, 500)).slice(0, 10) } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
+      if (!entryOf(id)) put({ id, botId, ...(card.code ? { code: { said: list(card.code).map((line) => String(line).slice(0, LINE)).slice(0, 10) } } : {}), bot: String(card.bot ?? "").slice(0, 80), at, to: { key, kind: to.kind, name: to.name }, phase: "accept", at0: now() });
       return advance(id);
     },
     /** The cards on their way, for the page: which one, its bot, and how far. */
