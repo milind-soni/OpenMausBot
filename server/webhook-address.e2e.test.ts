@@ -83,6 +83,7 @@ it("gives the address to the owning bot and its Chief, never to a teammate, anot
     // 4. A teammate in the same section can see the automation but not its address.
     const peer = said(await turn(ledger, "Get Courier's watcher address.", [ask(webhookId, courier.id)]), "list_triggers");
     expect(peer).toContain("Only Courier, which owns this automation, or a Chief of Staff gets its address.");
+    expect(peer).toContain("GitHub, Stripe and other services on the internet cannot reach it");
     expect(peer).not.toContain(secret);
 
     // 5. The section's Chief gets it.

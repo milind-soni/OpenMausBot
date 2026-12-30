@@ -25,6 +25,12 @@ const NOTE_FOR_REACH: Record<WebhookReach, string> = {
   internet: "For GitHub, use githubUrl as Payload URL, application/json as Content type, and bearer as Secret. Do not append /github to url or Copy address; those may contain the secret. Obtain bearer separately from this private tool result. Select the requested GitHub events; put action and branch conditions in the automation's instructions.",
 };
 
+/** What a bot is told about addresses under `baseUrl` when no outside service can reach them, else null. */
+export function localAddressNote(baseUrl: string): string | null {
+  const reach = webhookReach(baseUrl);
+  return reach === "internet" ? null : NOTE_FOR_REACH[reach];
+}
+
 export function addressRefusal(ask: AddressAsk): string | null {
   if (ask.guestDriven) return "Only the Cloud's owner gets an automation's address. Tell the person to ask from their own conversation.";
   if (ask.outsideDriven) return "A run that an outside event started never gets an automation's address. If it is needed, the person can ask in their own chat.";
