@@ -59,13 +59,17 @@ export function createHalfway({ entry, persist, open }) {
       } finally { await session.close().catch(() => {}); }
       return waiting;
     },
-    /** These bots go there on purpose now: what a stopped move left of each is a bot again. The first answer that does
-     * not say so, or null. */
+    /** These bots go there on purpose now: what a stopped move left of each is a bot again, unless a move of everything
+     * already holds that line as coming back (one-home-lines.mjs), which it makes live, or lets go of, itself. The first
+     * answer that does not say so, or null. */
     async lift(origin, ids, session) {
       for (const id of ids) {
         const mark = marks(origin)[id];
         if (!mark) continue;
         if (mark.team) {
+          const seen = await session.call("GET", route(id));
+          if (!seen.ok && seen.status !== 404) return seen;
+          if (seen.body?.movedTo?.back === true) { set(origin, id, null); continue; }
           const answer = await session.call("POST", route(id), { v: 1, state: "back", team: { id: mark.team, name: "this computer" } });
           // Refused (409): the line names another place by now, and is that place's.
           if (!answer.ok && answer.status !== 404 && answer.status !== 409) return answer;

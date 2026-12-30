@@ -1,0 +1,104 @@
+// A bot's files when it goes to My Cloud and comes back, twice, over the app's own move: a file changed on this computer
+// meanwhile keeps its name, with My Cloud's beside it, and only one nobody touched here gives way. No network.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { cameBackHelpers, type Bot } from "../scripts/testing/came-back.ts";
+import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+
+/** Both servers of the fixture carry this one name, which a file kept beside another is given. */
+const NAMED = { OMB_ENVIRONMENT_LABEL: "Studio" };
+let fx: CloudSendFixture;
+beforeAll(async () => {
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-files-${randomBytes(8).toString("hex")}`, env: NAMED });
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+}, hostTimeout(90_000));
+afterAll(async () => { await fx?.close(); });
+
+const { botOn, file } = cameBackHelpers(() => fx);
+/** What the two moves wrote down and said, for a test that waits in vain. */
+const said = () => [join(dirname(fx.journalFile), "bot-moves.json"), join(dirname(fx.journalFile), "place-moves.json")].map((path) => (existsSync(path) ? JSON.stringify(JSON.parse(readFileSync(path, "utf8")), null, 1) : "none"))
+  .concat(fx.logs().split("\n").filter((line) => line.startsWith("[main")).slice(-15)).join("\n");
+type Place = "desktop" | "cloud";
+const write = (side: Place, bot: Bot, files: Record<string, string>) => { for (const [name, text] of Object.entries(files)) writeFileSync(file(side, bot, name), text); };
+const files = (side: Place, bot: Bot) => Object.fromEntries(readdirSync(file(side, bot, "")).filter((name) => name.endsWith(".md") && name !== "MEMORY.md").sort().map((name) => [name, readFileSync(file(side, bot, name), "utf8")]));
+/** Every text set aside for this bot on that side. */
+const aside = (side: Place, bot: Bot) => {
+  const root = join(fx.root, side, ".openmausbot", "move-back-kept");
+  try { return readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.parentPath.includes(bot.id)).map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8")).sort(); } catch { return []; }
+};
+async function goes(bot: Bot) {
+  await fx.call("cloud-send:move-bots", "local", [bot.id]);
+  await expect.poll(async () => (await botOn(fx.local, bot.id))?.movedTo?.state, { timeout: 60_000, interval: 100 }).toBe("moved").catch((error: Error) => { throw new Error(`${error.message}\n${said()}`); });
+  await expect.poll(async () => (await botOn(fx.onCloud, bot.id))?.movedTo ?? null, { timeout: 30_000, interval: 100 }).toBeNull();
+}
+async function comesHome(bot: Bot) {
+  await fx.call("place-move:start", "local", bot.id, "computer");
+  await expect.poll(async () => (await botOn(fx.local, bot.id))?.movedTo ?? null, { timeout: 60_000, interval: 100 }).toBeNull().catch((error: Error) => { throw new Error(`${error.message}\n${said()}`); });
+  await expect.poll(() => fx.placeMove.views().find((view) => view.bot.id === bot.id)?.state, { timeout: 30_000, interval: 100 }).toBe("done");
+}
+async function made(name: string, start: Record<string, string>) {
+  const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
+  // One nobody has used stays where it is.
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.` })).status).toBe(200);
+  mkdirSync(file("desktop", bot, ""), { recursive: true });
+  write("desktop", bot, start);
+  return bot;
+}
+const START = { "both.md": "both 1\n", "dated.md": "dated 1\n", "here.md": "here 1\n", "still.md": "still 1\n", "there.md": "there 1\n" };
+
+it("a file changed on this computer while its bot was away keeps its name; one only My Cloud changed takes its place; the next round trip changes nothing", async () => {
+  const bot = await made("Vic", START);
+  await goes(bot);
+  write("cloud", bot, { "both.md": "both, on My Cloud\n", "there.md": "there, on My Cloud\n" });
+  write("desktop", bot, { "both.md": "both, here\n", "here.md": "here, here\n", "dated.md": "dated, here\n" });
+  // Unpacked with the date it had long before the bot left: its date says it is untouched, and it is not.
+  utimesSync(file("desktop", bot, "dated.md"), new Date(2020, 1, 1), new Date(2020, 1, 1));
+  await comesHome(bot);
+  const home = {
+    "both (Studio).md": "both, on My Cloud\n", "both.md": "both, here\n",
+    "dated (Studio).md": "dated 1\n", "dated.md": "dated, here\n",
+    "here (Studio).md": "here 1\n", "here.md": "here, here\n",
+    "still.md": "still 1\n", "there.md": "there, on My Cloud\n",
+  };
+  expect(files("desktop", bot)).toEqual(home);
+  expect(aside("desktop", bot), "only the one nobody touched here").toEqual(["there 1\n"]);
+
+  await goes(bot);
+  expect(files("cloud", bot), "it works there with the files it worked with here").toEqual(home);
+  await comesHome(bot);
+  expect(files("desktop", bot)).toEqual(home);
+  expect(aside("desktop", bot)).toEqual(["there 1\n"]);
+
+  // Changed on both sides once more: the name beside is taken by then, so My Cloud's gets the next one.
+  await goes(bot);
+  write("cloud", bot, { "both.md": "both, on My Cloud again\n", "there.md": "there, on My Cloud again\n" });
+  write("desktop", bot, { "both.md": "both, here again\n" });
+  await comesHome(bot);
+  expect(files("desktop", bot)).toEqual({ ...home, "both.md": "both, here again\n", "both (Studio 2).md": "both, on My Cloud again\n", "there.md": "there, on My Cloud again\n" });
+}, hostTimeout(600_000));
+
+it("a bot that left with an older version, which wrote down nothing, keeps every file that differs, side by side, and stays so", async () => {
+  const bot = await made("Old", START);
+  await goes(bot);
+  rmSync(join(fx.root, "cloud", ".openmausbot", "move-files"), { recursive: true });
+  write("cloud", bot, { "both.md": "both, on My Cloud\n", "there.md": "there, on My Cloud\n" });
+  write("desktop", bot, { "both.md": "both, here\n", "here.md": "here, here\n" });
+  await comesHome(bot);
+  const home = {
+    "both (Studio).md": "both, on My Cloud\n", "both.md": "both, here\n",
+    "dated.md": "dated 1\n",
+    "here (Studio).md": "here 1\n", "here.md": "here, here\n",
+    "still.md": "still 1\n",
+    "there (Studio).md": "there, on My Cloud\n", "there.md": "there 1\n",
+  };
+  expect(files("desktop", bot)).toEqual(home);
+  expect(aside("desktop", bot), "nothing is set aside that nobody can say is older").toEqual([]);
+  await goes(bot);
+  expect(files("cloud", bot)).toEqual(home);
+  await comesHome(bot);
+  expect(files("desktop", bot)).toEqual(home);
+  expect(aside("desktop", bot)).toEqual([]);
+}, hostTimeout(600_000));
