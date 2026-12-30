@@ -156,7 +156,7 @@ export function openBotThread(
   focusWait = false,
   sidebar: "reveal" | "preserve" = "reveal",
 ) {
-  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
+  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id, ...(threadId !== bot.threadId ? { keepPanel: true } : {}) });
   dispatch({ type: "switchTask", botId: bot.id, threadId, ...(focusWait ? { focusWait: true } : {}), ...(sidebar === "preserve" ? { preserveSidebar: true } : {}) });
 }
 

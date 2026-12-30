@@ -225,7 +225,7 @@ export function NewThreadButton({ bot, className, iconSize }: { bot: Bot; classN
 }
 
 function useBotThreads(bot: Bot) {
-  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued, transcriptGeneration: s.transcriptGeneration }), sameFields), dispatch = useStoreDispatch();
+  const state = useStoreSelector((s) => ({ instances: s.instances, pendingQueued: s.pendingQueued, transcriptGeneration: s.transcriptGeneration, drafting: s.newChat?.botId === bot.id }), sameFields), dispatch = useStoreDispatch();
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const side = useConversationSide(bot);
   const tasks = bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }];
@@ -252,7 +252,7 @@ function useBotThreads(bot: Bot) {
     if (task.threadId !== current.threadId) openBotThread(dispatch, current, task.threadId, false);
     closeOnPhone();
   }, [dispatch, closeOnPhone]);
-  return { conversations, ended, archived, phone, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration };
+  return { conversations, ended, archived, phone, select, instances: state.instances, transcriptGeneration: state.transcriptGeneration, drafting: state.drafting };
 }
 type PanelThread = ReturnType<typeof useBotThreads>["conversations"][number];
 
@@ -274,7 +274,7 @@ function useThreadRows(bot: Bot, threads: ReturnType<typeof useBotThreads>, list
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
         main={task.threadId === bot.mainThreadId} place={placeName} inArchive={inArchive} folders={bot.projects} now={stampClock(threadRecency(task), now)} locale={activeLocale()} onSelect={threads.select} {...actions}
-        onOpenBeside={task.threadId === bot.threadId ? undefined : actions.onOpenBeside} />
+        onOpenBeside={!threads.drafting && task.threadId === bot.threadId ? undefined : actions.onOpenBeside} />
     </div>
   );
   return { preview, row, recent };
