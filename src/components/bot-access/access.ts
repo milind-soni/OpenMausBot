@@ -35,15 +35,26 @@ export async function saveOwner(botId: string, email: string): Promise<Bot> {
   return answer.bot;
 }
 
-export async function saveAccess(botId: string, access: BotAccess): Promise<Bot> {
-  const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PUT", body: JSON.stringify(access) });
-  return answer.bot;
-}
-
 /** Only what this change names, so a teammate's change at the same moment stays. */
 export async function changeAccess(botId: string, change: BotAccessChange): Promise<Bot> {
   const answer = await api<{ bot: Bot }>(`/api/bots/${botId}/access`, { method: "PATCH", body: JSON.stringify(change) });
   return answer.bot;
+}
+
+/** A change this person made to a bot's sharing, on the sharing as they saw it. */
+export interface AccessChange { change: BotAccessChange; before: BotAccess; text: string }
+
+/** Puts back what the change set, and nothing else. What a teammate has changed again since stays as they left it; with
+ * nothing of the change left to take back, this fails. */
+export async function undoAccess(bot: Pick<Bot, "id" | "access" | "visibility">, { change, before }: Pick<AccessChange, "change" | "before">): Promise<Bot> {
+  const now = accessOfBot(bot);
+  // This page's copy may not show the change yet: what it replaced counts as it still standing.
+  const stands = (current: BotAccessLevel | undefined, set: BotAccessLevel | null | undefined, was: BotAccessLevel | undefined) => current === (set ?? undefined) || current === was;
+  const people = Object.entries(change.people ?? {}).filter(([entry, level]) => stands(now.people[entry], level, before.people[entry]))
+    .map(([entry]) => [entry, before.people[entry] ?? null] as const);
+  const everyone = change.everyone !== undefined && stands(now.everyone, change.everyone, before.everyone);
+  if (!people.length && !everyone) throw new Error("changed again since");
+  return changeAccess(bot.id, { ...(everyone ? { everyone: before.everyone } : {}), ...(people.length ? { people: Object.fromEntries(people) } : {}) });
 }
 
 /** Files the bot in a department, whose people then use it, or takes it out. An admin may move any bot; a Lead moves the

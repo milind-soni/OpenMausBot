@@ -119,6 +119,23 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(withoutTeamPrivate([{ id: "bot", tasks: [{ threadId: "main" }, { threadId: "bob-chat" }] }, { id: "bobs-own", tasks: [] }], privacy)).toEqual([{ id: "bot", tasks: [{ threadId: "main" }] }]);
   });
 
+  it.each([["broken", "{ broken"], ["missing", null], ["filled by an older version", JSON.stringify(Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`t${n}`, BOB])))]])("leaves out every bot conversation without an owner on record while that record is %s", (_name, text) => {
+    const root = directory();
+    teamData(root);
+    if (text === null) rmSync(join(root, "thread-starters.json")); else writeFileSync(join(root, "thread-starters.json"), text);
+    const { threads } = teamPrivateThreads({ starters: join(root, "thread-starters.json"), registry: readRegistryFolder(root) }, { OMB_CLOUD_ROLE: "team" })!;
+    for (const threadId of ["main", "bob-chat", "bobs-own-main", "bobs-inbox"]) expect(threads.has(threadId), threadId).toBe(true);
+    expect(threads.has("room-thread")).toBe(false);
+  });
+
+  it("leaves out what was opened while a start waited, also when the record itself is good again", () => {
+    const root = directory();
+    teamData(root);
+    json(join(root, "thread-starters.json.waiting"), { main: BOB });
+    const { threads } = teamPrivateThreads({ starters: join(root, "thread-starters.json"), registry: readRegistryFolder(root) }, { OMB_CLOUD_ROLE: "team" })!;
+    expect([...threads].sort()).toEqual(["bob-chat", "bobs-inbox", "bobs-own-main", "main"]);
+  });
+
   it("leaves out the routines that live in a member's private chat and every run that names one", () => {
     const privacy = { threads: new Set(["bob-chat", "bob-results", "bob-run"]), bots: new Set(["bobs-own"]), attachments: new Set<string>() };
     const bots = [{ id: "bot", tasks: [{ threadId: "main", title: "Scout" }, { threadId: "bob-chat", title: "Bob's" }, { threadId: "bob-results", title: "Standup · Results" }] }];

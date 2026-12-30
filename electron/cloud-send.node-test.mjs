@@ -84,7 +84,7 @@ test("a bot's fields reach My Cloud without Custom approval", () => {
   assert.deepEqual(parseSendState({ auto: false, clouds: { "javascript:alert(1)": {}, [CLOUD]: { off: { a: "you", b: "nonsense" }, theirs: { "bot:x": ["soul"], "bot:y": ["soul", 3], "bot:z": "soul" }, brought: { "bot:x": true, "login:y": true, "bot:w": "yes" }, created: { "bot:x": true, "login:y": true }, creating: { "bot:z": true, "skill:q": true }, release: [{ id: "mcp:a", digest: "d" }, { id: 3 }],
     verified: { "t-1": { newest: "m9", rows: 9, there: 9 }, "t-2": { newest: 3 }, "bad id": { newest: "m", rows: 1, there: 1 } }, stamped: { "t-1": true, "t-2": "yes" }, moved: "soon" } } }),
     { v: 1, clouds: { [CLOUD]: { sent: {}, theirs: { "bot:x": ["soul"] }, off: { a: "you" }, dismissed: "", last: null, whole: null, arrived: { bots: 0, updatedBots: 0, skills: 0, logins: 0, settings: 0, onePassword: false, chats: { conversations: 0, messages: 0 } },
-      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, brought: { "bot:x": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, moved: 0, on: {}, proof: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true }, settings: {}, twins: {} } } },
+      chats: {}, created: { "bot:x": true }, creating: { "bot:z": true }, brought: { "bot:x": true }, release: [{ id: "mcp:a", digest: "d" }], files: {}, moved: 0, on: {}, proof: {}, verified: { "t-1": { newest: "m9", rows: 9, there: 9 } }, stamped: { "t-1": true }, settings: {}, twins: {}, halfway: {} } } },
     "nothing is kept of the switch that once sent by itself");
 });
 
@@ -268,8 +268,16 @@ function preload({ remote = false, activation = false } = {}) {
   return { bridge, invoked };
 }
 
+test("the bridge: a card's yes carries what the card said of the bot's project, no words where it only said yes, and nothing where the project stays", async () => {
+  const local = preload();
+  for (const [code, sent] of [[["a", "b"], ["a", "b"]], [null, null], [true, []]]) {
+    await local.bridge.placeMove.ask({ id: "ask-1", botId: "b1", bot: "Rover", code }, "cloud");
+    assert.deepEqual(JSON.parse(JSON.stringify(local.invoked.pop())), ["place-move:ask", { id: "ask-1", botId: "b1", bot: "Rover", code: sent }, "cloud"]);
+  }
+});
+
 test("the bridge: either page gets only the move's line and the switch that keeps this computer's bots here; its Try again, moving a bot into a team, and turning that switch go only from the person's click on My Cloud's page", async () => {
-  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];
+  const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveCode", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];
   const local = preload();
   assert.equal(local.bridge.cloudSend, undefined);
   assert.equal(local.bridge.cloudLogins, undefined);
@@ -290,6 +298,10 @@ test("the bridge: either page gets only the move's line and the switch that keep
   assert.deepEqual(page.invoked.filter(([channel]) => channel.startsWith("cloud-send") || channel === "one-home:keep-set"), []);
   assert.deepEqual(page.invoked, [["one-home:keep"]], "reading the switch needs no click");
   const clicked = preload({ remote: true, activation: true });
+  await clicked.bridge.cloudSendPage.moveBots(["scout"], { folder: false });
+  await clicked.bridge.cloudSendPage.moveBots(["scout"], { code: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(clicked.invoked.splice(0))), [["cloud-send:move-bots", ["scout"], { folder: false, commands: false, code: false }], ["cloud-send:move-bots", ["scout"], { folder: true, commands: false, code: true }]],
+    "code goes only when the page said so");
   await clicked.bridge.cloudSendPage.moveRetry();
   await clicked.bridge.cloudSendPage.dismiss({ toString: () => "one-home" });
   await clicked.bridge.cloudSendPage.moveToTeam({ toString: () => "scout" }, "team-acme", "Scout");

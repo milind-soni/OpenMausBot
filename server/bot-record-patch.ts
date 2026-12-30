@@ -25,6 +25,11 @@ export function prepareBotPatch(bot: BotRecord, input: Partial<BotRecord>): {
       patch.toolScope = parsed.scope;
     }
   }
+  for (const key of ["section", "hidden"] as const) {
+    if (!Object.hasOwn(patch, key) || patch[key] === bot[key]) continue;
+    Object.assign(durable, { [key]: patch[key] });
+    delete patch[key];
+  }
   for (const key of ["mcpServers", "mcpOptIns"] as const) {
     if (!Object.hasOwn(patch, key)) continue;
     durable[key] = patch[key];

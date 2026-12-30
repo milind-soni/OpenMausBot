@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPUTER_PROXY_TIMEOUT_MS } from "./harness-budget.ts";
-import { controlRefusal } from "./control-client.ts";
+import { CONTROL_CALL_STOPPED, CONTROL_CALL_STOPPED_BY_PERSON, controlRefusal } from "./control-client.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
@@ -20,7 +20,7 @@ const HELD = "the person is holding the desktop right now";
 const HANDED_BACK = "the person took the desktop while this call waited";
 
 /** A stand-in for the Cua MCP server: MCP over stdio, one answer per line. `tag` marks which child answered;
- * `mode slow` answers its first call 300 ms late; `marker`, when given, takes a line for every call it receives. */
+ * `mode slow` answers its first call 300 ms late, `mode held` not before it is cancelled; `marker`, when given, takes a line for every call it receives. */
 const FAKE_CHILD = [
   `import fs from "node:fs";`,
   `const tag = process.argv[2] ?? "";`,
@@ -36,13 +36,17 @@ const FAKE_CHILD = [
   `    let f; try { f = JSON.parse(line); } catch { continue; }`,
   `    if (f.method === "initialize") reply({ jsonrpc: "2.0", id: f.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-cua-" + tag, version: "1" } } });`,
   `    else if (f.method === "tools/list") reply({ jsonrpc: "2.0", id: f.id, result: { tools: [{ name: "screenshot-" + tag }] } });`,
+  `    else if (f.method === "notifications/cancelled") {`,
+  `      if (marker) fs.appendFileSync(marker, "cancelled\\n");`,
+  `      if (mode === "held") reply({ jsonrpc: "2.0", id: f.params.requestId, result: { content: [{ type: "text", text: ${JSON.stringify(CONTROL_CALL_STOPPED)} }], isError: true } });`,
+  `    }`,
   `    else if (f.method === "tools/call") {`,
   `      if (mode === "die") process.exit(1);`,
   `      answered += 1;`,
   `      if (marker) fs.appendFileSync(marker, "called\\n");`,
   `      const text = "did " + f.params.name + " #" + answered + " on " + tag;`,
   `      const wait = mode === "slow" && answered === 1 ? 300 : 0;`,
-  `      setTimeout(() => reply({ jsonrpc: "2.0", id: f.id, result: { content: [{ type: "text", text }] } }), wait);`,
+  `      if (mode !== "held" || answered > 1) setTimeout(() => reply({ jsonrpc: "2.0", id: f.id, result: { content: [{ type: "text", text }] } }), wait);`,
   `    }`,
   `  }`,
   `});`,
@@ -116,6 +120,7 @@ describe("the boxed VPS computer's host-side proxy", () => {
             const handedBack = takes.lastTake > since;
             return { held: handedBack || gate.held, helpOpen: false, ...(handedBack ? { blockedReason: HANDED_BACK } : gate.held ? { blockedReason: gate.blockedReason } : {}) };
           },
+          personCame: (since) => gate.held || takes.lastTake > since,
           signal: turn.signal,
         });
       });
@@ -230,6 +235,27 @@ describe("the boxed VPS computer's host-side proxy", () => {
     turns.at(-1)!.abort();
     expect((await first).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("the result was not confirmed") }] });
     await expect(call("tools/call", { name: "screenshot" }, 41)).resolves.toMatchObject({ result: { content: [{ text: "did screenshot #2 on slow" }] } });
+  });
+
+  it("cancels the call in the proxy when its turn ends, and the next one goes on in the same proxy", async () => {
+    const marker = join(home, "turn-over.txt");
+    serve("held", ["held", marker]);
+    const first = call("tools/call", { name: "type_text" }, 42);
+    await until(() => callsReceived(marker), count => count === 1);
+    turns.at(-1)!.abort();
+    expect((await first).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("the result was not confirmed") }] });
+    await expect(call("tools/call", { name: "screenshot" }, 43)).resolves.toMatchObject({ result: { content: [{ text: "did screenshot #2 on held" }] } });
+    expect(readFileSync(marker, "utf8")).toBe("called\ncancelled\ncalled\n");
+  });
+
+  it("cancels the call in the proxy when a person takes the desktop, and says so", async () => {
+    const marker = join(home, "person.txt");
+    serve("held", ["held", marker]);
+    const first = call("tools/call", { name: "type_text" }, 44);
+    await until(() => callsReceived(marker), count => count === 1);
+    takes.lastTake = ++takes.now;
+    expect((await first).result).toEqual({ content: [{ type: "text", text: CONTROL_CALL_STOPPED_BY_PERSON }], isError: true });
+    expect(readFileSync(marker, "utf8")).toBe("called\ncancelled\n");
   });
 
   it("retires only the proxy that missed its deadline and starts the next request on a fresh child", async () => {

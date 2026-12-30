@@ -6,7 +6,7 @@ import type { Routine } from "./routines.ts";
 
 function world(writer: string, cloud = true, earlier: ReturnType<AutomationDestinationDeps["runs"]> = [], choice?: string) {
   const tasks = new Map<string, { threadId: string; title: string; archivedAt?: number }>([["person-chat", { threadId: "person-chat", title: "Person" }], ["hook-chat", { threadId: "hook-chat", title: "Hook · Results" }], ["main", { threadId: "main", title: "Main" }], ["fallback", { threadId: "fallback", title: "Fallback" }]]);
-  const opened: Array<[string, string]> = [];
+  const opened: Array<[string, string | null]> = [], closed = new Set<string>();
   let made = 0;
   const store = {
     bot: () => ({ id: "bot", mainThreadChoice: choice }),
@@ -15,8 +15,8 @@ function world(writer: string, cloud = true, earlier: ReturnType<AutomationDesti
     taskByThread: (_botId: string, threadId: string) => tasks.get(threadId),
   } as unknown as AutomationDestinationDeps["store"];
   const destinations = createAutomationDestinations({ store, mainThread: () => (tasks.get("main")?.archivedAt === undefined ? "main" : "fallback"), runs: () => earlier,
-    cloud: cloud ? { owner: "owner", opener: () => writer, reportFromOthers: () => false, opened: (threadId, person) => { opened.push([threadId, person]); } } : null });
-  return { destinations, opened, tasks };
+    cloud: cloud ? { owner: "owner", opener: () => writer, reportFromOthers: () => false, closedToAll: (threadId) => closed.has(threadId), opened: (threadId, person) => { opened.push([threadId, person]); } } : null });
+  return { destinations, opened, tasks, closed };
 }
 const routine = { id: "r", name: "Daily", botId: "bot", resultsThreadId: "person-chat" } as Routine;
 
@@ -79,6 +79,16 @@ describe("where an automation reports on a Cloud", () => {
 
   it("gives an event a chat of its own", () => {
     expect(world("owner").destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot" })).toBe("made-1");
+  });
+
+  it("leaves a chat that is closed to everyone, and reports and posts into a new one", () => {
+    const w = world("owner", true, [{ routineId: "w", webhookId: "w", botId: "bot", resultsThreadId: "hook-chat" }]);
+    const event = () => w.destinations.event({ webhookId: "w", webhookName: "Hook", botId: "bot" }), post = () => w.destinations.postThread({ botId: "bot", resultsThreadId: "hook-chat" }, false);
+    expect([event(), post(), w.destinations.isAvailable("bot", "hook-chat")]).toEqual(["hook-chat", "hook-chat", true]);
+    w.closed.add("hook-chat");
+    expect([event(), post(), w.destinations.isAvailable("bot", "hook-chat")]).toEqual(["made-1", "made-2", false]);
+    expect(["made-1", "made-2"].map((id) => w.tasks.get(id)!.title)).toEqual(["Hook · Results", "Updates"]);
+    expect(w.opened, "whose each new chat is").toEqual([["made-1", "owner"], ["made-2", null]]);
   });
 });
 

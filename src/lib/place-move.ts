@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 
 /** `update`: on a release from before a server took one bot. `shared`: someone else can sign in there. */
-export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline" }
+export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline"; kind?: "my-cloud" | "own-server" | "home-computer" }
 
 export interface PlaceMoveView {
   bot: { id: string; name: string };
@@ -25,11 +25,21 @@ export interface PlaceMoveView {
   detail?: string;
   /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
   offHere?: { webhooks: string[]; tools: string[] };
+  /** Once it arrived on this computer with its code: brought to its folder here, or in a checkout of its own beside a folder that
+   * could not be (`left`; `partly`: some of its files may have changed). `stayed`: it could not be put here. */
+  project?: { how: "forward" | "own"; folder: string; left?: string; partly?: true } | { how: "stayed" };
 }
 
 /** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
  * `here`: this computer, as other places name it. */
-export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { name: string } }
+export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { id?: string; name: string }; more?: PlaceMoveMore }
+
+/** `cloud`: My Cloud as a place a bot of this computer goes to; `setup`, there is none yet. `asks`: the cards bots put up
+ * to move that are on their way, each with its move once one runs. */
+export interface PlaceMoveMore {
+  cloud?: "ready" | "setup" | null;
+  asks?: Array<{ id: string; botId: string; phase: string; to: { key: string; name: string }; move: PlaceMoveView | null }>;
+}
 
 /** What the confirm says besides that the bot moves: an AI the bot runs on that isn't signed in there, and a working
  * folder that is a path on this computer. */
@@ -38,6 +48,9 @@ export interface PlaceMoveFacts {
   to: { key: string; name: string };
   ai: { name: string; kind: string } | null;
   folder: string | null;
+  /** The project in that folder, or in its folder where it is now: whether a yes takes it along, and the lines that say so.
+   * `said`: those of what goes, in one language, which a card's yes carries. */
+  code?: { goes: boolean; lines: string[]; said?: string[] } | null;
   /** Coming from a place that is not this computer: where from, and how many of its webhooks are on there. */
   from?: { key: string; name: string };
   webhooks?: number;
@@ -48,9 +61,13 @@ export interface PlaceMoveBridge {
   facts(botId: string, key: string): Promise<PlaceMoveFacts | null>;
   start(botId: string, key: string): Promise<{ started: boolean }>;
   cancel(botId: string): Promise<{ cancelled: boolean; moves: PlaceMoveView[] }>;
-  retry(): Promise<{ moves: PlaceMoveView[] }>;
+  /** `botId`: that bot's move alone, as a line about one bot asks; without it every one that failed or stopped. */
+  retry(botId?: string): Promise<{ moves: PlaceMoveView[] }>;
   seen(botId: string): Promise<{ moves: PlaceMoveView[] }>;
   open(key: string): Promise<{ opened: boolean }>;
+  /** The person pressed Move on a card a bot put up: starts it, or throws why not. `code`: what the card said of the bot's
+   * project that goes along; null, it stays. */
+  ask?(card: { id: string; botId: string; bot: string; code: string[] | null }, key: string): Promise<{ accepted: boolean }>;
   onChanged(callback: () => void): () => void;
 }
 
@@ -123,6 +140,15 @@ export function targetLine(target: PlaceMoveTarget): string | null {
   return null;
 }
 
+export const targetKind = (target: PlaceMoveTarget) => target.kind ?? (target.key === MY_CLOUD ? "my-cloud" as const : "own-server" as const);
+
+/** A place's second line where a bot can go: why it can't take one now, or when a bot works there. */
+export function targetDetail(target: PlaceMoveTarget): string {
+  const kind = targetKind(target);
+  if (kind === "my-cloud") return t("livesOn.cloud");
+  return targetLine(target) ?? t(kind === "home-computer" ? "placeMove.homeComputer" : "livesOn.server");
+}
+
 const percentOf = (view: PlaceMoveView): number | null => (view.progress && view.progress.total > 0 ? Math.min(99, Math.floor(view.progress.done / view.progress.total * 100)) : null);
 
 /** One move's line: how it goes, or what happened and what to do. A move here says "this computer", whatever name other
@@ -140,6 +166,14 @@ export function placeMoveLine(view: PlaceMoveView): { kind: "sending" | "failed"
   const percent = percentOf(view);
   if (back) return { kind: "sending", text: percent === null ? t("placeMove.line.movingHere", names) : t("placeMove.line.progressHere", { ...names, percent }) };
   return { kind: "sending", text: percent === null ? t("placeMove.line.moving", names) : t("placeMove.line.progress", { ...names, percent }) };
+}
+
+/** Where the code is of a bot that came back to this computer. */
+export function codeCameLine(project: NonNullable<PlaceMoveView["project"]>, from: string): string {
+  if (project.how === "stayed") return t("placeMove.line.codeStayed", { from });
+  const { folder, left } = project;
+  if (left) return t(project.partly ? "placeMove.line.codePartly" : "placeMove.line.codeLeft", { left, folder });
+  return t(project.how === "forward" ? "placeMove.line.codeForward" : "placeMove.line.codeOwn", { folder });
 }
 
 /** The short words on the bot's own row while its move goes (its name is the row's already); null once it needs a

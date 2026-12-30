@@ -1,5 +1,6 @@
 // A routine whose author may no longer use its bot (a team's bot taken from them): it is switched off, its runs end, the
-// one going on now included, and it stays off until someone turns it on.
+// one going on now included, and it stays off until someone turns it on. A webhook follows the same rule for whoever made
+// it (webhooks.ts `endBarred`), and its runs end here too.
 import { cancelUnfinishedRuns } from "./routine-stops.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
@@ -13,13 +14,20 @@ export function barredRoutines(routines: readonly Routine[], runs: readonly Rout
   return routines.filter((routine) => (routine.enabled || routine.heldFor || unfinished.has(routine.id)) && barred(routine.id));
 }
 
-/** Changes the routines and runs it is given, for the caller to save and announce. `running`: the runs left for it to stop. */
-export function switchOff(routines: readonly Routine[], runs: readonly RoutineRun[], now: number): ReturnType<typeof cancelUnfinishedRuns> & { running: RoutineRun[] } {
-  const stopped = routines.map((routine) => {
+export type EndedRuns = ReturnType<typeof cancelUnfinishedRuns> & { running: RoutineRun[] };
+
+/** Changes the runs of these routines or webhooks, for the caller to save and announce. `running`: those left for it to stop. */
+export function endRuns(ids: readonly string[], runs: readonly RoutineRun[], now: number, message?: string): EndedRuns {
+  const stopped = ids.map((id) => cancelUnfinishedRuns(runs, id, now, "paused", message));
+  const ended = new Set(ids);
+  return { cancelled: stopped.flatMap((one) => one.cancelled), waited: stopped.flatMap((one) => one.waited), running: runs.filter((run) => run.status === "running" && ended.has(run.routineId)) };
+}
+
+/** As `endRuns`, with the routines themselves off. */
+export function switchOff(routines: readonly Routine[], runs: readonly RoutineRun[], now: number): EndedRuns {
+  for (const routine of routines) {
     Object.assign(routine, { enabled: false, nextRunAt: null, updatedAt: Math.max(now, routine.updatedAt + 1) });
     delete routine.heldFor;
-    return cancelUnfinishedRuns(runs, routine.id, now, "paused");
-  });
-  const off = new Set(routines.map((routine) => routine.id));
-  return { cancelled: stopped.flatMap((one) => one.cancelled), waited: stopped.flatMap((one) => one.waited), running: runs.filter((run) => run.status === "running" && off.has(run.routineId)) };
+  }
+  return endRuns(routines.map((routine) => routine.id), runs, now);
 }

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, lstatSync, readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
+import { setImmediate as othersFirst } from "node:timers/promises";
 import { QUIET_MS, skipped, validWirePath } from "./cloud-sync-rules.mjs";
 
 export function sha256File(file) {
@@ -21,7 +22,8 @@ function* walkPc(root, wire = "", real = []) {
     if (error?.code === "ENOENT") return;
     throw error;
   }
-  const names = entries.map((entry) => entry.name);
+  // Office names a document's owner file "~$" and the document's name without its first two characters.
+  const openInOffice = entries.filter(({ name }) => name.startsWith("~$") && name.length > 2).map(({ name }) => name.slice(2));
   const syncNames = new Map();
   for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const file = join(root, ...real, entry.name);
@@ -44,15 +46,23 @@ function* walkPc(root, wire = "", real = []) {
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat?.isFile()) continue;
     if (stat.nlink !== 1) { yield { path, kept: true, dir: false }; continue; }
-    const locked = names.some((other) => other.startsWith("~$") && other.length > 2 && entry.name.endsWith(other.slice(2)));
+    const locked = openInOffice.some((rest) => entry.name.endsWith(rest));
     yield { path, file, size: stat.size, mtimeMs: stat.mtimeMs, locked };
   }
 }
 
+/** A scan shares its thread with the app's windows, so it stops this often to let them answer. */
+const SCAN_TURN_MS = 8;
+
 export async function scanPc(root, base, { now = Date.now, hash = sha256File } = {}) {
   const entries = new Map();
   const temps = [], keptDirs = [];
+  let turnAt = performance.now();
   for (const item of walkPc(root)) {
+    if (performance.now() - turnAt >= SCAN_TURN_MS) {
+      await othersFirst();
+      turnAt = performance.now();
+    }
     if (item.temp) { temps.push({ file: item.file, mtimeMs: item.mtimeMs }); continue; }
     if (item.kept) { if (item.dir) keptDirs.push(item.path); else entries.set(item.path, { kept: true }); continue; }
     const known = base.get(item.path);

@@ -21,6 +21,8 @@ export interface TriggerRecipeRouteDeps {
     catalog(bot: BotRecord, app?: string): Promise<AppEventCatalog>;
   };
   mayEdit(auth: RequestAuth, botId: string): boolean;
+  /** On a team, the person a webhook made by this request is the work of. */
+  maker?(auth: RequestAuth): string | undefined;
   webhookBase(): string;
 }
 
@@ -97,7 +99,7 @@ export function createTriggerRecipeRoutes(deps: TriggerRecipeRouteDeps): RouteHa
         verificationPending: true,
         eventTypes: [...(recipe.eventTypes ?? [])],
         ...(payloadFilter ? { payloadFilter } : {}),
-      });
+      }, deps.maker?.(auth));
       return json(res, 201, {
         recipe,
         kind: "webhook",

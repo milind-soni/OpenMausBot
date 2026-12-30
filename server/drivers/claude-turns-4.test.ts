@@ -1,7 +1,7 @@
 // Claude turns on the fake CLI, part 4; the fixture is server/testing/claude-driver-turns.ts.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
 import { STEERED_CONTINUATION_GRACE_MS } from "./claude.ts";
@@ -871,6 +871,24 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const second = await fx.instance.adapter.sendTurn({ threadId: "t-custom-reconnect", text: "two", integrations: { custom } });
     await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
     expect(dumpedPid(dump)).not.toBe(failedLaunch);
+  });
+
+  it("lets the app's own try of an address count once a first turn waited for it in vain, unless a proxy is set", async () => {
+    await fx.create(undefined, { FAKE_CLAUDE_MCP_FAILED: "office" });
+    const office = { type: "http" as const, url: "https://tools.office.example/mcp", headers: {} };
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) vi.stubEnv(name, "");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const countsAfter = async (threadId: string, waitedMs: number) => {
+      const { turnId } = await fx.instance.adapter.sendTurn({ threadId, text: "one", integrations: { custom: { office } } });
+      vi.setSystemTime(Date.now() + waitedMs);
+      await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      return fx.instance.adapter.connectsUrlMcp?.("office", office);
+    };
+    expect(await countsAfter("t-office-refused", 0)).toBe(false);
+    expect(await countsAfter("t-office-silent", 30_000)).toBe(true);
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:3128");
+    expect(fx.instance.adapter.connectsUrlMcp?.("office", office)).toBe(false);
   });
 
   it("books each turn of a retained process at its own cost, not the process's running total", async () => {
