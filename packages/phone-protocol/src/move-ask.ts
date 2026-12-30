@@ -35,6 +35,9 @@ export interface MoveAskCard {
   code?: { goes: boolean; lines: string[] } | null;
   /** There was nowhere to go yet when it was asked: the card offers a My Cloud. */
   offer?: true;
+  /** The bot itself goes nowhere (every place has its own MausBot, and a Chief stays with its team): the card only offers
+   * a My Cloud, and never becomes a move. */
+  stays?: true;
   /** Why the last try didn't start, in the app's words. */
   error?: string;
   /** The request ids it had before it asked again: a yes to one of those is a yes to what it said then. */
@@ -108,6 +111,8 @@ export const MOVE_ASK_WORDS = {
   "moveAsk.where": "Where should {bot} move?",
   "moveAsk.onComputer": "To move {bot}, open this chat in the app on your computer.",
   "moveAsk.onPhone": "It starts once {bot} is done answering. Keep your computer awake until the move is done.",
+  "moveAsk.stays": "{bot} works only while your computer is on",
+  "moveAsk.staysOpen": "To answer, open this chat in the app on your computer.",
   "placeMove.row.waitingBot": "Moves to {place} once it's done answering",
   "placeMove.row.waitingBotHere": "Moves here once it's done answering",
   "placeMove.row.moving": "Moving to {place}…",
