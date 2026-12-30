@@ -2,7 +2,7 @@ import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
-import { pageCommand, runPageCommand } from "./browser/agent-page.ts";
+import { missingDialogButtons, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
@@ -637,9 +637,21 @@ export class BrowserRuntime {
           anchors = pointerIndex();
           const observeStarted = performance.now();
           try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] }
-              : page && pageRelay ? await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs())
-              : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            if (followUpMs() <= 0) observation = { isError: true, content: [] };
+            else if (page && pageRelay) {
+              const snapshot = () => runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
+              const first = await snapshot();
+              observation = first;
+              if (!incompleteUrl && call?.alive() && !call.stopped() && followUpMs() > 1_000 &&
+                  await missingDialogButtons(pageRelay, first, 1_000)) {
+                await anchors;
+                beforeDispatch?.();
+                if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+                if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+                anchors = pointerIndex();
+                observation = await snapshot();
+              }
+            } else observation = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
           } catch (error) {
             if (error instanceof TransportError) throw error;
             observation = { isError: true, content: [] };

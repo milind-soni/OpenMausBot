@@ -20,7 +20,7 @@ export function pageCommand(tool: string | undefined, args: unknown): PageComman
   return null;
 }
 
-type Send = (command: PageCommand, timeoutMs: number) => ReturnType<RelayCommand>;
+type Send = (command: Record<string, unknown>, timeoutMs: number) => ReturnType<RelayCommand>;
 
 export async function runPageCommand(send: Send, command: PageCommand, timeoutMs: number) {
   const answer = await send(command, timeoutMs).catch(() => {
@@ -37,4 +37,36 @@ export async function runPageCommand(send: Send, command: PageCommand, timeoutMs
   };
   if (daemonSocketTimeout(result)) throw new TransportError("Browser daemon connection timed out.");
   return result;
+}
+
+const DIALOG_BUTTONS = `(() => {
+  const labels = [];
+  for (const dialog of document.querySelectorAll('dialog[open], [role="dialog" i], [role="alertdialog" i], [aria-modal="true" i]')) {
+    for (const button of dialog.querySelectorAll('button, [role="button" i]')) {
+      if (!button.checkVisibility({ visibilityProperty: true }) || button.closest('[inert], [aria-hidden="true" i]')) continue;
+      const label = button.getAttribute("aria-label") || button.innerText;
+      if (label && label.length <= 256) labels.push(label);
+      if (labels.length >= 16) return { url: location.href, labels };
+    }
+  }
+  return { url: location.href, labels };
+})()`;
+
+export async function missingDialogButtons(send: Send, snapshot: Awaited<ReturnType<typeof runPageCommand>>, timeoutMs: number) {
+  const data = snapshot.structuredContent.response.data;
+  if (snapshot.isError || typeof data?.origin !== "string" || !data.refs || typeof data.refs !== "object") return false;
+  const answer = await send({ action: "evaluate", script: DIALOG_BUTTONS }, timeoutMs).catch((error: unknown) => {
+    if (error instanceof TransportError) throw error;
+    return null;
+  });
+  const result = answer?.data?.result;
+  if (!answer?.success || !result || typeof result !== "object" || !("url" in result) || result.url !== data.origin ||
+      !("labels" in result) || !Array.isArray(result.labels) || !result.labels.length) return false;
+  const normalize = (label: string) => label.replace(/\s+/gu, " ").trim().toLowerCase();
+  const names = new Set(Object.values(data.refs).flatMap(ref =>
+    ref?.role === "button" && typeof ref.name === "string" ? [normalize(ref.name)] : []));
+  return result.labels.some(label => {
+    const name = typeof label === "string" ? normalize(label) : "";
+    return name !== "" && !names.has(name);
+  });
 }

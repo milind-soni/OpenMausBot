@@ -1474,6 +1474,42 @@ describe("around each bot call (browser-steps.ts)", () => {
     expect(relayCommand).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["Later", "https://example.com/", 2],
+    ["Ready", "https://example.com/", 1],
+    ["Later", "https://elsewhere.example/", 1],
+  ] as const)("updates the opening snapshot for a new dialog button %s at %s", async (label, location, count) => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    const actions: unknown[] = [];
+    let reads = 0;
+    const value = runtime({
+      steps,
+      relayCommand: async (_spec, _session, command) => {
+        actions.push(command.action);
+        if (command.action === "navigate") return { success: true, data: { url } };
+        if (command.action === "evaluate") return { success: true, data: { result: { url: location, labels: [label] } } };
+        const name = ++reads === 1 ? "Ready" : "Later";
+        return { success: true, data: { origin: url, refs: { e1: { role: "button", name } }, snapshot: `- button "${name}" [ref=e1]` } };
+      },
+    });
+    const result = await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(actions).toEqual(["navigate", "snapshot", "evaluate", ...(count === 2 ? ["snapshot"] : [])]);
+    expect(result).toMatchObject({ content: [{ text: url }, { text: expect.stringContaining("refs are current") }, { text: expect.stringContaining(count === 2 ? "Later" : "Ready") }] });
+  });
+
+  it("keeps a verified page when its optional dialog read is unavailable", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    const snapshot = '- link "Home" [ref=e2]';
+    const relayCommand = vi.fn().mockResolvedValueOnce({ success: true, data: { url } })
+      .mockResolvedValueOnce({ success: true, data: { origin: url, snapshot, refs: { e2: { role: "link", name: "Home" } } } })
+      .mockRejectedValueOnce(new Error("Evaluation unavailable"));
+    const result = await runtime({ steps, relayCommand }).agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(result).toMatchObject({ content: [{ text: url }, { text: expect.stringContaining("refs are current") }, { text: snapshot }] });
+    expect(relayCommand).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves cold starts, custom snapshots and attached browsers on MCP", async () => {
     const { steps, engine } = connectedPage();
     const relayCommand = vi.fn();
