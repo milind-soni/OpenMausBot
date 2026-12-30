@@ -1,5 +1,5 @@
 import type { Dispatch } from "react";
-import { noteNewChatLanding } from "@/lib/drafts";
+import { noteNewChatLanding, noteUnsentNewChat, unsentNewChat } from "@/lib/drafts";
 import { isBotLimitRefusal } from "@/lib/bot-limit";
 import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
@@ -40,6 +40,17 @@ export type NewChatAction = MakeNewChatAction | { type: "prepareNewChat"; botId:
 const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
+
+const unsentIn = (botId: string) => unsentNewChat(`bot:${botId}:${newChatThreadId(botId)}`);
+
+/** Opens the bot's blank chat again, as it was left, when a message sent there still waits to be sent; false when none does. */
+export function reopenUnsentNewChat(dispatch: (action: Action) => void, bot: Pick<Bot, "id" | "projects">): boolean {
+  const left = unsentIn(bot.id);
+  if (!left) return false;
+  dispatch({ type: "newTask", botId: bot.id, projectId: bot.projects?.find((project) => project.id === left.projectId)?.id });
+  for (const action of left.held as HeldAction[]) dispatch(action);
+  return true;
+}
 
 const LEAVING = new Set<Action["type"]>(["select", "switchTask", "taskSwitched", "newGroupTask", "switchGroupTask", "showRoutines", "showTeamMap", "showFiles", "showWebPanel", "showPublishedApps", "showSkillBurgers", "showTeamFiles", "showTeam", "showTeamBots", "showDirect", "showAnnouncements"]);
 
@@ -126,7 +137,7 @@ export function createNewChat(effects: Effects) {
     }
     for (const session of [...keys.keys(), ...firstSends.keys()]) {
       if (session === open || making.has(session)) continue;
-      if (failed.delete(session)) firstSends.get(session)?.onError?.();
+      if (failed.delete(session)) firstSends.get(session)?.onError?.(true);
       keys.delete(session);
       firstSends.delete(session);
     }
@@ -187,7 +198,9 @@ export function createNewChat(effects: Effects) {
   const run = (action: Action): boolean => {
     if (action.type === "newTask" && action.cwd === undefined) {
       effects.navigated(action.botId);
+      const waitingKey = unsentIn(action.botId)?.key;
       effects.rawDispatch({ ...action, blankChat: ++sessions });
+      if (waitingKey) keys.set(sessions, waitingKey);
       focusComposer();
       return true;
     }
@@ -229,13 +242,14 @@ export function createNewChat(effects: Effects) {
       return true;
     }
     const sending = { ...action, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
+    noteUnsentNewChat(sending.sendId, { projectId: open.projectId, held: open.held, key: keyOf(open.session) });
     const first = !open.pending || open.pending.failed ? sending : null;
     if (first) {
       firstSends.set(open.session, first);
       effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: optimisticUserMessage(first.text, first.sendId) } });
     }
     made.then((threadId) => {
-      if (isNewChatThread(sending.threadId)) noteNewChatLanding(sending.sendId, threadId);
+      noteNewChatLanding(sending.sendId, threadId);
       effects.dispatch({ ...sending, threadId });
     }, (error: unknown) => {
       const still = effects.state().newChat;
@@ -247,7 +261,7 @@ export function createNewChat(effects: Effects) {
       }
       if (first && still?.session === open.session) effects.rawDispatch({ type: "newChatPending", session: open.session, pending: null });
       effects.showError(error);
-      sending.onError?.();
+      sending.onError?.(still?.session !== open.session);
     });
     return true;
   };
