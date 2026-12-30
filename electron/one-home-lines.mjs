@@ -1,0 +1,235 @@
+// The bots a move of everything finds on My Cloud as lines: each lived there once and came back to this computer, and My
+// Cloud keeps it hidden, as the line that says so (server/bot-moves.ts). Such a line is held as coming back before
+// anything is copied, so what the bot has here wins over what the line kept, and is made live there at the switch, once
+// this computer is frozen: the bot is never live in both places, nor left live in neither.
+//
+// Only a line that says the bot is here, of a bot that is live here, is this move's: one that names this computer, or
+// another place of the person's own the bot came here from, by this computer's own record of its arrival. Until the switch,
+// letting go of it leaves the line it was.
+import { gapSummary, stayedBehind } from "./move-gaps.mjs";
+import nativeText from "./native-text.cjs";
+
+const ID = /^[\w-]{1,128}$/u, SERVER = /^place-s[0-9a-f]{8}$/u;
+const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const list = (value) => (Array.isArray(value) ? value : []);
+const route = (id) => `/api/bot-moves/${id}`;
+const refused = (answer, said) => Object.assign(new Error(typeof answer.body?.error === "string" && answer.body.error.trim() ? answer.body.error.trim() : said), { status: answer.status });
+const botsOf = (body) => new Map(list(body?.bots).filter((bot) => record(bot) && ID.test(bot.id ?? "")).map((bot) => [bot.id, bot]));
+/** This often a repair that could not send everything is tried again before its bots go on without the rest. */
+const REPAIR_TRIES = 3;
+/** How far My Cloud's clock is ahead of this computer's (`now`), by the date on one of its answers. That is the second it
+ * was written, rounded down, so it counts as the end of it: no bot moves on within a second of a move ending. */
+async function aheadOf(there, now) {
+  const asked = now(), answer = await there.fetch("/api/health");
+  await answer.body?.cancel();
+  const date = Date.parse(answer.headers.get("date") ?? "");
+  if (!Number.isFinite(date)) throw new Error("My Cloud did not answer. Try again.");
+  return date + 1_000 - (asked + now()) / 2;
+}
+/** A server's line takes states of its own (server/routes/bot-moves.ts). */
+const ask = (there, line, state, more = {}) => there.call("POST", route(line.id), { v: 1, state: SERVER.test(line.team.id) ? `place-${state}` : state, team: line.team, ...more });
+
+/** The journal's own list, kept to its known shape. */
+export const linesOf = (journal) => list(journal?.lines).filter((line) => record(line) && ID.test(line.id ?? "") && record(line.team) && ID.test(line.team.id ?? "") && typeof line.team.name === "string");
+
+/**
+ * @param {{ local: { json(route: string): Promise<any>, call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> },
+ *   installation(): Promise<string | null>,
+ *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }>, fetch(route: string): Promise<Response>, close(): Promise<void> }>, now?(): number }} deps
+ */
+export function createLines({ local, installation, session, now = Date.now }) {
+  async function over(work) {
+    const there = await session();
+    try { return await work(there); } finally { await there.close().catch(() => {}); }
+  }
+  async function letGo(there, lines) {
+    const left = [];
+    for (const line of lines) {
+      const seen = await there.call("GET", route(line.id)).catch(() => null), held = seen?.body?.movedTo;
+      if (seen?.status === 404 || (seen?.ok && (held?.back !== true || held.team?.id !== line.team.id))) continue;
+      const freed = seen?.ok ? await there.call("DELETE", route(line.id)).catch(() => null) : null;
+      if (!freed?.ok) left.push(line);
+    }
+    return left;
+  }
+
+  return {
+    /** Holds each such line as coming back; all this move holds. `kept`: those it held before, let go of when their bot is
+     * no longer live here. `keep` writes them down before any is held, so a move cut short knows each. Once this computer
+     * is frozen for good, one found only now is marked `late`: left as it is if My Cloud does not let it be held.
+     * `servers`: whether a line that names a server counts too, or only one made before `before`, by this computer's clock.
+     * One that names this computer always counts: a frozen one takes no bot, so it is from before. Holding again changes
+     * nothing. */
+    hold: (kept, keep, { late = false, servers = true, before = null } = {}) => over(async (there) => {
+      const listed = await there.call("GET", "/api/bots?messages=0");
+      if (!listed.ok) throw refused(listed, "My Cloud did not answer. Try again.");
+      const known = new Set(kept.map((line) => line.id));
+      let lines = [...botsOf(listed.body).values()].filter(({ id, movedTo }) => !known.has(id) && (/^computer-./u.test(movedTo?.team?.id ?? "") || (servers && SERVER.test(movedTo?.team?.id ?? "")))
+        && (movedTo.state === "moved" || movedTo.back === true));
+      if (before !== null && lines.some(({ movedTo }) => SERVER.test(movedTo.team.id))) {
+        const ahead = await aheadOf(there, now);
+        lines = lines.filter(({ movedTo }) => !SERVER.test(movedTo.team.id) || movedTo.at - ahead < before);
+      }
+      if (!lines.length && !kept.length) return [];
+      const here = botsOf(await local.json("/api/bots?messages=0")), live = (id) => here.has(id) && !here.get(id).movedTo;
+      if ((await letGo(there, kept.filter((line) => !live(line.id)))).length) throw new Error("My Cloud did not answer. Try again.");
+      const mine = lines.length ? await installation() : null;
+      if (lines.length && !mine) throw new Error("This computer does not know yet which one it is.");
+      let held = kept.filter((line) => live(line.id));
+      for (const { id, movedTo: { team } } of lines) {
+        if (!live(id)) continue;
+        if (team.id !== `computer-${mine}` && (await local.call("GET", route(id))).body?.arrived?.from?.id !== team.id) continue;
+        held.push({ id, team: { id: team.id, name: String(team.name ?? "").trim().slice(0, 80) || "this computer" }, ...(late ? { late: true } : {}) });
+      }
+      keep(held);
+      for (const line of held.slice()) {
+        const seen = await there.call("GET", route(line.id));
+        if (seen.ok && seen.body?.movedTo?.back === true && seen.body.movedTo.team?.id === line.team.id) continue;
+        const answer = seen.ok && seen.body?.movedTo ? await ask(there, line, "returning") : seen;
+        if (answer.ok && seen.body?.movedTo) continue;
+        // Deleted on My Cloud, or live there already: nothing to hold. Any other answer stops the pass.
+        if (!answer.ok && answer.status !== 404 && !(line.late && answer.status === 409)) throw refused(answer, "My Cloud did not take a bot back.");
+        held = held.filter((other) => other !== line);
+      }
+      keep(held);
+      return held;
+    }),
+    /** The move stops before its switch: each is the line it was. Those not let go of. */
+    release: (lines) => over((there) => letGo(there, lines)),
+    /** The switch: this computer is frozen, and the bot is live on My Cloud, archived if it was here. `chief`: it takes the
+     * role there if it had it here, by the rule any move goes by. Asked again, it changes nothing. */
+    arrive: (line, { chief = false } = {}) => over(async (there) => {
+      const held = await local.json(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${line.id}`)}`);
+      const fields = record(held?.record) ? held.record : {}, source = { dataDir: held?.dataDir ?? "-", ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}) };
+      const put = async (kept) => {
+        const answer = await there.call("PUT", "/api/cloud-send/kind", { v: 1, key: `bot:${line.id}`, ...source, record: kept });
+        if (!answer.ok) throw refused(answer, "My Cloud did not take a bot's settings.");
+      };
+      const seen = await there.call("GET", route(line.id)), now = seen.body?.movedTo;
+      // Deleted on My Cloud meanwhile, it stays deleted, as any bot; gone on from there, it lives where it went.
+      if (seen.status === 404 || (seen.ok && now && now.team?.id !== line.team.id)) return;
+      if (!seen.ok) throw refused(seen, "My Cloud did not answer. Try again.");
+      if (now) {
+        const again = now.back === true ? null : await ask(there, line, "returning");
+        if (again && !again.ok) throw refused(again, "My Cloud did not take a bot back.");
+        // The archived switch waits on the hold until the bot arrives (server/cloud-send-kinds.ts).
+        await put({ hidden: fields.hidden === true });
+        const live = await ask(there, line, "arrived", { on: [] });
+        if (!live.ok) throw refused(live, "My Cloud did not take a bot back.");
+      }
+      // A bot coming back takes no role while it is held, so it goes once the bot is there.
+      if (chief && fields.chiefOfStaff === true) await put({ chiefOfStaff: true, managedSections: fields.managedSections ?? null });
+    }),
+    /** This computer's bots are home again with My Cloud's data: a bot whose line there named this computer lives here. */
+    async home() {
+      const lines = [...botsOf(await local.json("/api/bots?messages=0")).values()].filter((bot) => /^computer-./u.test(bot.movedTo?.team?.id ?? ""));
+      const mine = lines.length ? await installation() : null;
+      for (const { id, movedTo } of lines) {
+        if (movedTo.team.id !== `computer-${mine}`) continue;
+        if (movedTo.back === true) await local.call("DELETE", route(id));
+        const back = await local.call("POST", route(id), { v: 1, state: "back", team: { id: movedTo.team.id, name: movedTo.team.name } });
+        if (!back.ok) throw refused(back, "This computer did not take a bot back.");
+      }
+    },
+  };
+}
+
+/** What a repair's last pass and check say is not on My Cloud of its bots, as a check reports it: a setting or a skill My
+ * Cloud refused is only in the pass's own result, as the record of what went takes it for My Cloud's. */
+function short(report, result) {
+  const refused = list(result?.refused).filter((entry) => !list(report?.gaps?.parts).some((gap) => gap.key === entry.key));
+  const skills = list(result?.failed).filter((entry) => entry?.kind === "skill" && !list(report?.gaps?.items).some((gap) => gap.key === entry.key));
+  if (report?.ok === true && !refused.length && !skills.length) return null;
+  return { ...report, gaps: { ...report?.gaps, parts: [...list(report?.gaps?.parts), ...refused], items: [...list(report?.gaps?.items), ...skills] } };
+}
+
+/**
+ * The same, for a move of everything and its journal (one-home.mjs), which keeps the lines it holds. A move that doesn't
+ * know which computer this is (no `installation`: one to a server of the person's own) holds none.
+ * @param {{ local: any, installation?(): Promise<string | null>, session(): Promise<any>, version?: string | null,
+ *   send: { move(options: { final: boolean, scope: string, repair?: boolean }): Promise<any>, check(options: { scope: string, repair?: boolean }): Promise<any> },
+ *   write(journal: any): any, otherAccount(journal: any): boolean, log(line: string): void, later(): void, ownCopy?(): boolean,
+ *   now?(): number, t?(key: string, params?: any): string }} deps `later`: a run soon, for what could not be done now.
+ */
+export function createMoveLines({ local, installation, session, version = null, send, write, otherAccount, log, later, ownCopy, now, t = nativeText.englishText.t }) {
+  const lines = installation ? createLines({ local, installation, session, now }) : null;
+  const keeping = (journal, held) => write({ ...journal, lines: held.length ? held : undefined });
+  async function hold(journal, options) {
+    let kept = journal;
+    await lines?.hold(linesOf(journal), (held) => { kept = keeping(kept, held); }, options);
+    return kept;
+  }
+
+  /** Lines an older app's move left and did not hold: what their bots did here since they came back goes to My Cloud, their
+   * files too, before they arrive. In a repair (`done`: that move is over) the person may have worked on them there since:
+   * that stays. What did not get there is tried again, a few times: then the bots go on without it, and the done line
+   * names it (`left`). */
+  async function holdLate(journal, done) {
+    // A line that names a server says the bot is here only until a move or a repair that looks for lines has run
+    // (`linesAt`): the bot may live on that server since.
+    let next = await hold(journal, { late: true, ...(done ? { servers: !journal.linesAt && Number.isSafeInteger(journal.doneAt), before: journal.doneAt } : {}) });
+    const all = linesOf(next), found = all.filter((line) => line.late);
+    // Through: a try cut short after this only has the arrivals left to do.
+    const through = (more = {}) => write({ ...next, ...more, linesAt: version ?? undefined, lineTries: undefined, lines: all.length ? all.map(({ id, team }) => ({ id, team })) : undefined });
+    if (!found.length) return through();
+    const asked = await local.call("POST", "/api/cloud-send/scope", { v: 1, bots: found.map((line) => line.id) });
+    if (!asked.ok || typeof asked.body?.scope !== "string") throw new Error("OpenMausBot on this computer did not answer.");
+    const what = { scope: asked.body.scope, ...(done ? { repair: true } : {}) };
+    let missing = null;
+    for (let pass = 0; pass < 2; pass++) {
+      const sent = await send.move({ final: true, ...what });
+      missing = short(await send.check(what), sent?.result);
+      if (!missing) return through();
+    }
+    const tries = (next.lineTries ?? 0) + 1;
+    if (tries < REPAIR_TRIES) {
+      next = write({ ...next, lineTries: tries });
+      throw new Error(`not everything of a bot that came back arrived: ${gapSummary(missing)}`);
+    }
+    log(`one home: a bot that came back goes on without what never arrived (${gapSummary(missing)})`);
+    const stayed = stayedBehind(missing, t);
+    return through(done ? { left: [...list(next.left), ...stayed], told: undefined } : { stuck: [...list(next.stuck), ...stayed] });
+  }
+
+  /** Each is live on My Cloud now; one that got there leaves the journal, so a move cut short goes on with the next. */
+  async function arrive(journal, chief = true) {
+    let next = journal;
+    for (const line of lines ? linesOf(journal) : []) {
+      await lines.arrive(line, { chief });
+      next = keeping(next, linesOf(next).filter((other) => other.id !== line.id));
+    }
+    return next;
+  }
+
+  return {
+    hold,
+    arrive,
+    /** The switch, or a repair once the move is over (`done`), in which My Cloud's Chief stays: every line held, and every one
+     * an older app's move left, is live there. Not while this computer isn't frozen: its bots are live here. */
+    async land(journal, { done = false } = {}) {
+      if (!lines || !(await local.frozen())) return journal;
+      return arrive(await holdLate(journal, done), !done);
+    },
+    /** What a pass cut short wrote down since `journal`. */
+    since: (journal, read) => ({ ...journal, lines: read?.lines, linesAt: read?.linesAt, lineTries: read?.lineTries, stuck: read?.stuck }),
+    /** The move stops before its switch: they are lines again. One My Cloud does not let go of now stays held, still
+     * hidden, and the next try holds it as its own. */
+    async letGo(journal) {
+      const held = linesOf(journal);
+      if (!lines || !held.length || otherAccount(journal)) return journal;
+      const left = await lines.release(held).catch((error) => { log(`one home: My Cloud's lines are let go of later (${error?.message ?? error})`); return held; });
+      return keeping(journal, left);
+    },
+    home: async () => { await lines?.home(); },
+    /** This computer's bots are home again (`back`): once per app version, a bot an older app's way home left hidden here is
+     * live here. Not while its own copy isn't the one that runs, or is a frozen one kept aside. Null: it goes again soon. */
+    async homeOnce(journal) {
+      if (!lines || !version || journal.linesAt === version || ownCopy?.() === false) return journal;
+      try {
+        if (await local.frozen()) return journal;
+        await lines.home();
+        return write({ ...journal, linesAt: version });
+      } catch (error) { log(`one home: a bot that lives here is shown here later (${error?.message ?? error})`); later(); return null; }
+    },
+  };
+}

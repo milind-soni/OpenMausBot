@@ -82,6 +82,16 @@ test("going there on purpose, the line is a bot again before anything else, also
   assert.deepEqual(w.halfway.marks(CLOUD), {});
 });
 
+test("a line a move of everything already holds as coming back stays held: it is that move's now", async () => {
+  const held = { state: "moving", back: true, team: MINE }, w = there({ a: null });
+  w.halfway.made(CLOUD, "a");
+  await w.halfway.line(CLOUD, ["a"], MINE);
+  w.bots.a = held;
+  assert.equal(await w.halfway.lift(CLOUD, ["a"], w.session), null);
+  assert.equal(w.bots.a, held);
+  assert.deepEqual(w.halfway.marks(CLOUD), {});
+});
+
 test("what is kept is read back strictly", () => {
   assert.deepEqual(parseHalfway({ a: {}, b: { team: "computer-1" }, c: { team: "computer-1", line: true, x: 1 }, d: { line: true }, "e/f": {}, g: "made" }),
     { a: {}, b: { team: "computer-1" }, c: { team: "computer-1", line: true }, d: {} });

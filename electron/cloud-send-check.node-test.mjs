@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { checkChats, checkPassed, checkSecrets, manifestGaps, missingAttachments, noGaps, roomsRemovedThere, roomsThatGo } from "./cloud-send-check.mjs";
+import { EMPTY, planSend, settleDiffering } from "./cloud-send-parts.mjs";
 
 const manifest = (extra = {}) => ({
   v: 1, appVersion: "0.1.120",
@@ -215,4 +216,26 @@ test("a move's check finds what only a move carries: memory pieces, journal rows
 test("an answer about the attachments that names no list is never read as nothing missing", async () => {
   const session = { call: async () => ({ ok: true, status: 200, body: {} }) };
   await assert.rejects(missingAttachments(session, ["00000001.png"]), /did not check the attachments/u);
+});
+
+test("in a repair a part goes only while My Cloud's is unchanged since it last went, and the check misses exactly what goes", () => {
+  const item = (parts, more = {}) => ({ key: "bot:b1", kind: "bot", label: "Vic", id: "b1", parts, ...more });
+  const skill = (parts, more = {}) => ({ key: "skill:b1:notes", kind: "skill", label: "notes", id: "notes", bot: "b1", parts, ...more });
+  const routine = (def, more = {}) => ({ key: "routine:r1", kind: "routine", label: "Morning", id: "r1", bot: "b1", parts: { def }, ...more });
+  const back = { returning: true };
+  const here = { items: [item({ soul: "h", title: "h", model: "h", picture: "h", name: "same" }), skill({ text: "h", on: "off" }), routine("h")] };
+  const there = { items: [item({ soul: "c", title: "changed", model: EMPTY, picture: "c", name: "same" }, back), skill({ text: "c", on: "on" }, back), routine("changed", back)] };
+  const sent = { "bot:b1": { soul: ["old", "c"], title: ["old", "c"] }, "skill:b1:notes": { text: ["old", "c"], on: ["old", "off"] }, "routine:r1": { def: ["old", "c"] } };
+  const goes = (planned) => Object.fromEntries(planned.rows.filter((row) => row.kind !== "routine" && row.parts).map((row) => [row.key, row.parts]));
+  const missing = () => Object.fromEntries(manifestGaps(here, there, { sent, repair: true }).parts.map((gap) => [gap.key, gap.parts]));
+  const planned = planSend({ local: here, cloud: there, sent, repair: true });
+  assert.deepEqual(goes(planned), { "bot:b1": ["soul", "model"] }, "title and picture may be the person's there, and a skill goes whole or not at all");
+  assert.deepEqual(missing(), goes(planned));
+  // Nothing My Cloud changed is written down as known, or the next try would go over it.
+  const kept = { sent: structuredClone(sent) };
+  settleDiffering(planned, kept, here, there, false, true);
+  assert.deepEqual(kept.sent, sent);
+  assert.deepEqual(goes(planSend({ local: here, cloud: there, sent: kept.sent, repair: true })), { "bot:b1": ["soul", "model"] });
+  // Any other move takes what the bot has here.
+  assert.deepEqual(goes(planSend({ local: here, cloud: there, sent })), { "bot:b1": ["soul", "title", "model", "picture"], "skill:b1:notes": ["text", "on"] });
 });

@@ -67,6 +67,8 @@ const memberLayer = (id: string): boolean => isLayerId(id) && layerAudience(id).
  * tables too: a bot has one database whatever chat a table was loaded in, and it does not record which. */
 export function omittedAsTeamPrivate(path: string, privacy: TeamPrivacy): boolean {
   if (/^(?:people(?:\/|$)|person-inbox\.json)/.test(path)) return true;
+  // What moves put where, by bot: it names the files of private conversations too (move-files-came.ts).
+  if (/^move-files(?:\/|$)/.test(path)) return true;
   if (/^bots\/[^/]+\/data\.duckdb(?:\.wal)?$/.test(path)) return true;
   // A kept copy of an upload (attachment-originals.ts) is as private as the upload.
   const attachment = /^(?:attachments|attachment-originals)\/([^/]+)$/.exec(path)?.[1];

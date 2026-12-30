@@ -149,3 +149,24 @@ it("code that My Cloud has gone on with is turned away after the yes, and the bo
   expect(checkouts(ivo.bot).sort()).toEqual(["ivo", "other"]);
   expect((await botOn(fx.onCloud, ivo.bot.id))?.cwd).toMatch(/other$/u);
 }, hostTimeout(400_000));
+
+it("Move everything after a bot came back with its code: it is live on My Cloud alone, and no checkout is touched on either side", async () => {
+  const { bot, src } = await working("Jo");
+  await facts([bot]);
+  await go([bot]);
+  await over();
+  const theirs = (await botOn(fx.onCloud, bot.id))!.cwd!;
+  commit(theirs, "from My Cloud");
+  expect(await home(bot)).toMatchObject({ state: "done" });
+  const mine = (await botOn(fx.local, bot.id))!.cwd!;
+  commit(mine, "here since");
+  const before = [digest(src), digest(mine), state(theirs)];
+  await fx.call("cloud-send:move-everything", "local");
+  const phase = () => (existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "");
+  await expect.poll(async () => { await fx.oneHome.kick(); return phase(); }, { timeout: 200_000, interval: 500 }).toBe("done");
+  const there = (await botOn(fx.onCloud, bot.id))!;
+  expect([there.hidden === true, there.movedTo, there.cwd]).toEqual([false, undefined, theirs]);
+  expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
+  expect([digest(src), digest(mine), state(theirs)]).toEqual(before);
+  expect((await fx.check()).gaps).toMatchObject({ items: [], parts: [], files: [] });
+}, hostTimeout(400_000));

@@ -36,6 +36,37 @@ test("each file goes new, replaces the one the move put there and only it, or go
   ]);
 });
 
+test("a file of a bot coming back takes its place there only where the one there is known to be older; anything else is kept beside", () => {
+  const at = (name) => `workspaces/b1/${name}.md`;
+  const goes = (here, there, returning = new Set(["b1"])) => planFiles(here, new Map(there.map((entry) => [entry.path, entry])), {}, "Mac", returning).map(({ to, mode, expect }) => [to, mode, expect]);
+  const newer = file(at("plan"), "newer"), older = file(at("plan"), "older");
+  const place = [[at("plan"), "replace", sha("older")]], beside = [[at("plan (Mac)"), "new", undefined]];
+  assert.deepEqual(goes([{ ...newer, came: sha("older") }], [older]), place, "the bot left with that very file");
+  assert.deepEqual(goes([newer], [{ ...older, came: sha("older") }]), place, "a move put it there, and nobody changed it since");
+  assert.deepEqual(goes([newer, file(at("plan (My Cloud)"), "older")], [older]), [...place, [at("plan (My Cloud)"), "new", undefined]], "the bot brings it along beside its own");
+  assert.deepEqual(goes([{ ...newer, came: sha("first") }], [{ ...older, came: sha("first") }]), beside, "changed in both places");
+  assert.deepEqual(goes([newer], [older]), beside, "from before a move wrote down what it put where");
+  assert.deepEqual(goes([{ ...newer, came: sha("older") }], [older], new Set()), beside, "a bot that is not coming back");
+});
+
+test("no file takes the name another is kept beside under: the next name that is free there, on a conflict too", async () => {
+  const at = (name) => `workspaces/b1/${name}.md`;
+  const plan = file(at("plan"), "newer"), copy = file(at("plan (Mac)"), "a copy");
+  const goes = (here, there, sent = {}) => planFiles(here, new Map(there.map((entry) => [entry.path, entry])), sent, "Mac").map(({ to, mode }) => [to, mode]);
+  assert.deepEqual(goes([plan, copy], [file(at("plan"), "theirs")]), [[at("plan (Mac 2)"), "new"], [at("plan (Mac)"), "new"]]);
+  assert.deepEqual(goes([plan], [file(at("plan"), "theirs"), file(at("plan (Mac)"), "last trip's")]), [[at("plan (Mac 2)"), "new"]]);
+  assert.deepEqual(goes([plan], [file(at("plan"), "theirs"), file(at("plan (Mac)"), "last pass's")], { [at("plan (Mac)")]: sha("last pass's") }), [[at("plan (Mac)"), "replace"]], "what an earlier pass put beside for it");
+  assert.equal(fileArrived(plan, new Map([[at("plan (Mac 2)"), file(at("plan (Mac 2)"), "newer")]])), true);
+  for (const label of ["a".repeat(80), `${"a".repeat(57)}\u{20bb7}b`, `${"a".repeat(57)} b`]) {
+    const second = keptBoth(plan.path, label, 2);
+    assert.equal(fileArrived(plan, new Map([[second, file(second, "newer")]])), true, second);
+  }
+  // Written there between the listing and the file: both names are taken by then.
+  const sides = filesSides({ here: [{ ...plan, text: "newer" }], conflictAt: [at("plan"), at("plan (Mac)")] });
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+  assert.deepEqual([sides.failed, [...sides.stored.keys()]], [[], [at("plan (Mac 2)")]]);
+});
+
 test("room on My Cloud: a move's files need their size once, a whole-workspace copy three times; a volume grows in the Admin's steps", async () => {
   assert.equal(moveFit({ localBytes: GB, freeBytes: 2 * GB, copies: 1 }).fit, "now");
   assert.equal(moveFit({ localBytes: GB, freeBytes: 2 * GB }).fit, "never");
@@ -232,7 +263,7 @@ test("small files go several at a time, each once; files of the same bytes, empt
   assert.deepEqual(sides.ctx.result.files, { sent: 40, kept: 0 });
 });
 
-test("a file kept beside My Cloud's takes that name before the file here that has it as its own; both arrive, in either order", async () => {
+test("a file kept beside My Cloud's leaves a name that is another file's here to that one; both arrive, in either order", async () => {
   for (const [name, beside] of [["notes", "notes (Mac)"], ["notes.md", "notes (Mac).md"]]) {
     const mine = textFile(`workspaces/b1/${name}`, "mine".repeat(50)), other = textFile(`workspaces/b1/${beside}`, "other");
     const theirs = file(mine.path, "theirs");
@@ -242,20 +273,20 @@ test("a file kept beside My Cloud's takes that name before the file here that ha
       await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
       assert.deepEqual(sides.failed, []);
       assert.equal(sides.stored.get(mine.path).sha256, theirs.sha256, "My Cloud's own stays");
-      assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
-      assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+      assert.equal(sides.stored.get(other.path).sha256, other.sha256);
+      assert.equal(sides.stored.get(keptBoth(mine.path, "Mac", 2)).sha256, mine.sha256);
     }
   }
 });
 
-test("a file My Cloud turns out to have when it lands takes its name beside it before the file here that has that name", async () => {
+test("a file My Cloud turns out to have when it lands goes beside it under a name no file here has", async () => {
   const mine = textFile("workspaces/b1/notes.md", "mine"), other = textFile("workspaces/b1/notes (Mac).md", "other");
   const sides = filesSides({ here: [other, mine], conflictAt: [mine.path] });
   watchUploads(sides);
   await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
   assert.deepEqual(sides.failed, []);
-  assert.equal(sides.stored.get(other.path).sha256, mine.sha256);
-  assert.equal(sides.stored.get(keptBoth(other.path, "Mac")).sha256, other.sha256);
+  assert.equal(sides.stored.get(other.path).sha256, other.sha256);
+  assert.equal(sides.stored.get(keptBoth(mine.path, "Mac", 2)).sha256, mine.sha256);
 });
 
 test("a file that gets no answer fails alone, also among others of its bytes; the next pass sends only the files that did not arrive", async () => {

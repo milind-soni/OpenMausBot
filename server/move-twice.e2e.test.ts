@@ -296,7 +296,20 @@ it("a leftover not written down as a line, one failed look at My Cloud, and the 
 it("Move everything after a move that stopped half-way: the bot is live on My Cloud, not a line of the computer it left", async () => {
   const bot = await halfway("Uma");
   await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  // Stopped once more, just before its switch: the bot is live here alone, and its line there is as it was.
+  let failed = false;
+  fx.intercept = (url) => {
+    const phase = existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "";
+    if (phase !== "final" || !new URL(url).pathname.startsWith("/api/cloud-send")) return null;
+    failed = true;
+    return new Response("{}", { status: 503 });
+  };
   await fx.call("cloud-send:move-everything", "local");
+  await expect.poll(async () => { await fx.oneHome.kick(); return failed; }, { timeout: 200_000, interval: 300 }).toBe(true);
+  await expect.poll(() => where(bot.id), { timeout: 60_000, interval: 200 }).toBe("here");
+  await expect.poll(() => lineOf(bot), { timeout: 60_000, interval: 200 }).toEqual(THIS_COMPUTER);
+  fx.intercept = null;
+  await fx.call("cloud-send:move-retry", "local");
   await expect.poll(async () => { await fx.oneHome.kick(); return existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string }).phase : ""; }, { timeout: 200_000, interval: 500 }).toBe("done");
   expect(live(await botOn(fx.onCloud, bot.id))).toBe(true);
   expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
