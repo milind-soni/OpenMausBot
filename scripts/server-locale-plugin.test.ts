@@ -14,13 +14,17 @@ describe("the server's bundle of the language packs", () => {
   });
 
   it("carries every language's server lines and none of the app's screens", async () => {
-    const bundled = await build({ entryPoints: [SERVER_LINES], bundle: true, write: false, platform: "node", format: "esm", plugins: [serverLocalePlugin], logLevel: "silent" });
+    const bundled = await build({
+      entryPoints: [SERVER_LINES], bundle: true, write: false, platform: "node", format: "esm",
+      // Measure the shipped format from scripts/bundle-server.mjs.
+      target: "node20", minifyWhitespace: true, minifySyntax: true, lineLimit: 500,
+      plugins: [serverLocalePlugin], logLevel: "silent",
+    });
     const code = bundled.outputFiles[0]!.text;
     expect(code).toContain("An das MausBot-Team gesendet");
     expect(code).toContain("Sent to the MausBot team");
     expect(code).not.toContain("notice.openFailed");
-    // About 60 KB of server lines per language (19 packs plus English), 1.2 MB in all. A pack that leaked in whole adds
-    // 0.4 MB (German's screens) to 1 MB (English's), so it still goes past this.
+    // The 21 filtered packs use about 1.39 MB. Including just the German screens adds over 0.4 MB.
     expect(code.length).toBeLessThan(1_400_000);
   });
 });

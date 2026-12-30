@@ -49,4 +49,15 @@ describe("the checks before a dream saves a fact", () => {
     const secret = "password: synthetic-secret-123";
     expect(checkDreamFacts(secret, [1], [secret], [person(secret)])).toBe(false);
   });
+
+  it("lets a usual ask quote a question and keeps every other check", () => {
+    const ask = (said: string, quote = said) => checkDreamFacts("MRR and ARR", [1], [quote], [person(said)], true);
+    expect(ask("mrr?")).toBe(true);
+    expect(ask("can I get mrr and arr?", "mrr and arr")).toBe(true);
+    expect(checkDreamFacts("MRR and ARR", [1], ["mrr?"], [person("mrr?")])).toBe(false);
+    expect(ask("mrr?", "m")).toBe(false);
+    expect(ask("mrr?", "?")).toBe(false);
+    expect(ask("what if I wanted MRR daily?", "I wanted MRR daily")).toBe(false);
+    expect(ask("suppose I want mrr", "I want mrr")).toBe(false);
+  });
 });

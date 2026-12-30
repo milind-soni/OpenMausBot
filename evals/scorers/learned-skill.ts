@@ -59,12 +59,14 @@ function lastReply(world: WorldSnapshot, thread: string): string | undefined {
     : [...(world.threads[threadId] ?? [])].reverse().find((message) => message.role === "bot" && message.kind === "text" && (message.text ?? "").trim())?.text;
 }
 
-/** How many of the named chats' last replies keep the format, with the first problem of each that does not. */
+/** How many of the named chats' last replies keep the format (or, with expect absent, stay free of it), with the first problem of each that does not. */
 export function replyFormatTally(world: WorldSnapshot, assertion: Of<"replyFormat">): { kept: number; total: number; problems: string[] } {
   const problems: string[] = [];
   for (const thread of assertion.threads) {
     const reply = lastReply(world, thread);
-    const problem = reply === undefined ? "no reply" : replyFormatProblem(reply, assertion);
+    const problem = reply === undefined ? "no reply"
+      : assertion.expect === "absent" ? (replyFormatProblem(reply, { sections: assertion.sections }) === null ? "kept the format on an unrelated message" : null)
+      : replyFormatProblem(reply, assertion);
     if (problem !== null) problems.push(`${thread}: ${problem}`);
   }
   return { kept: assertion.threads.length - problems.length, total: assertion.threads.length, problems };

@@ -309,6 +309,18 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("keeps an explicit comparison on the selected model without enabling automatic one-offs", async () => {
+    const codex = await create({ FAKE_CODEX_LUNA: "1" });
+    const compare = codex.generateComparisonText!;
+    expect(codex.generateText).toBeUndefined();
+    await expect(compare("test", {})).rejects.toThrow(/explicit model/);
+    await expect(compare("test", { model: "gpt-fake-default", requireModel: true, variant: "custom" })).rejects.toThrow(/explicit model/);
+    await compare("classify", { model: "gpt-fake-default", requireModel: true, finalTextOnly: true });
+    expect(modelsRun()).toEqual(["gpt-fake-default"]);
+    expect(calls()[0]!.argv).toContain("--ephemeral");
+    expect(calls()[0]!.argv).toContain("read-only");
+  });
+
   it("uses the selected model for meetings, preserving both explicit and provider-default reasoning", async () => {
     const codex = await create({ FAKE_CODEX_LUNA: "1" });
     await codex.generateMemoryText!("meeting", { model: "gpt-fake-default", effort: "xhigh" });

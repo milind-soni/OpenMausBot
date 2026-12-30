@@ -2,7 +2,7 @@
 // changes behaviour.
 import type { ChildProcess } from "node:child_process";
 
-import type { SendTurnInput } from "../../contracts.ts";
+import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpElicitationSupport } from "./elicitation.ts";
@@ -14,6 +14,7 @@ import type { AcpTurnObserverFactory } from "./turn-observer.ts";
 export const ACP_CLIENT_INFO = { name: "openmausbot", version: "0.0.0" } as const;
 
 export interface AcpDriverHooks {
+  restoreModelCatalog?(saved: ModelCatalog): ModelCatalog;
   /** Advertises `clientCapabilities.elicitation = { form: {} }` on initialize and routes `elicitation/create`
    * (plus legacy `session/elicitation` / `_session/elicitation`) into OpenMausBot's question cards. */
   elicitation?: boolean | AcpElicitationSupport;

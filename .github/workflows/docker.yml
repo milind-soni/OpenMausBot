@@ -591,6 +591,51 @@ jobs:
           healthy own2 18081
           docker rm -f own2 >/dev/null
           docker volume rm omb-own-ci >/dev/null
+      - name: Cloud home behind a hosting proxy that rewrites Host answers through it, and refuses a wrong name from inside
+        # OMB_CLOUD_EDGE_HOST_REWRITTEN=1 with the proxy's private range trusted, as the hosting side sends it. The proxy
+        # runs on the runner, so it reaches the home from the Docker bridge; a bot's process is inside, as maus.
+        run: |
+          set -euo pipefail
+          secret=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+          host=home.rewritten.invalid
+          contract=(-e OMB_CLOUD_ROLE=home -e OMB_CLOUD_MACHINE_ID=7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6 -e OMB_CLOUD_ADMIN_URL=https://cloud.example.test
+            -e "OMB_PUBLIC_URL=https://$host" -e "OMB_CLOUD_BOOTSTRAP_SECRET=$secret" -e OMB_COMPOSIO_BROKER_URL=http://127.0.0.1:9
+            -e OMB_CLOUD_TRUSTED_PROXIES=private_ranges -e OMB_CLOUD_CLIENT_IP_HEADER=CF-Connecting-IP)
+          run_home() { # name port [docker run options...]
+            local name=$1 port=$2; shift 2
+            docker run -d --name "$name" --init --stop-timeout 30 -p "127.0.0.1:$port:8080" "${contract[@]}" "$@" omb-cloud-home:ci >/dev/null
+            for i in $(seq 1 45); do curl -sf --max-time 2 "http://127.0.0.1:$port/api/health" | grep -q openmausbot && return 0; sleep 2; done
+            docker logs "$name" 2>&1 | tail -20; echo "$name never became healthy"; return 1
+          }
+          code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
+          run_home rewritten 18086 -e OMB_CLOUD_EDGE_HOST_REWRITTEN=1
+          OMB_EDGE_SECRET="$secret" node scripts/testing/edge-host-check.mjs 127.0.0.1:18086 "$host"
+          grep -qF "from 198.51.100.7" <<<"$(docker logs rewritten 2>&1)"
+          test "$(code -H 'Host: 10.1.2.3:8080' http://127.0.0.1:18086/)" = 403   # from the proxy's address, but naming no client
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' rewritten)
+          inside() { docker exec -u maus rewritten curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
+          for at in 127.0.0.1 127.0.0.2 "$ip"; do
+            test "$(inside -H "Host: $host" "http://$at:8080/")" = 200   # reachable, so the refusals below mean something
+            test "$(inside -H 'Host: elsewhere.example.test' "http://$at:8080/")" = 403
+            test "$(inside -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
+            test "$(inside --interface "$ip" -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
+          done
+          # An address the machine got after its start (a machine resumed elsewhere).
+          docker network create omb-late-ci >/dev/null
+          docker network connect omb-late-ci rewritten
+          late=$(docker inspect -f '{{(index .NetworkSettings.Networks "omb-late-ci").IPAddress}}' rewritten)
+          test -n "$late" && test "$late" != "$ip"
+          for at in 127.0.0.1 "$late"; do
+            test "$(inside --interface "$late" -H "Host: $host" "http://$at:8080/")" = 200
+            test "$(inside --interface "$late" -H 'Host: elsewhere.example.test' -H 'CF-Connecting-IP: 203.0.113.50' "http://$at:8080/")" = 403
+          done
+          docker rm -f rewritten >/dev/null
+          docker network rm omb-late-ci >/dev/null
+          # Unset, the same proxy gets no page and a healthy health check, as before.
+          run_home plain 18087
+          test "$(code -H 'Host: 10.1.2.3:8080' -H 'CF-Connecting-IP: 203.0.113.50' http://127.0.0.1:18087/)" = 403
+          test "$(code -H "Host: $host" -H 'CF-Connecting-IP: 203.0.113.50' http://127.0.0.1:18087/)" = 200
+          docker rm -f plain >/dev/null
       - name: Prove each image ships its files once, no build cache, and a Caddy without capabilities
         # A pull downloads every layer, so a file written twice or a cache left
         # in a layer costs every machine that pulls the image. The Cloud home's

@@ -677,7 +677,8 @@ async function playOneShot(prompt: string): Promise<void> {
     process.exit(1);
   }
   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
-  const upkeepCall = titleCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
+  const feedbackCall = prompt.startsWith("Classify the intent of the latest human turn in this conversation");
+  const upkeepCall = titleCall || feedbackCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
   const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (upkeepCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
   if (oneShotDump) {
     writeDumpAtomic(
@@ -708,6 +709,7 @@ async function playOneShot(prompt: string): Promise<void> {
     }
     await replyText(reply);
   }
+  if (feedbackCall) await replyText(JSON.stringify({ kind: "ordinary", preference: "" }));
   await replyText("fake generated text\n");
 }
 

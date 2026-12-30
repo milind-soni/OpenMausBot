@@ -1,3 +1,4 @@
+import { ResultEvidence } from "@/components/workflows/ResultEvidence";
 import { ArrowRight, Laptop, Loader2, Zap } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -128,6 +129,7 @@ export function RoutineRunCard({
           </button>
         )}
       </div>
+      {run.status==="completed" && <ResultEvidence routineId={run.routineId} runId={run.runId}/>}
     </section>
   );
 }
