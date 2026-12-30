@@ -124,6 +124,27 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   };
   let boxes = rects();
   if (!boxes.length) return { problem: "hidden" };
+  const root = this.getRootNode();
+  const parent = node => {
+    if (node.assignedSlot) return node.assignedSlot;
+    if (root.mode === "closed" && node.parentNode === root.host) {
+      for (const slot of root.querySelectorAll("slot")) if (slot.assignedNodes().includes(node)) return slot;
+    }
+    return node.parentNode || node.host;
+  };
+  const pendingMotion = () => {
+    for (let node = this; node; node = parent(node)) {
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      for (const animation of node.getAnimations()) {
+        const effect = animation.effect;
+        if (animation.playState !== "running" || !Number.isFinite(effect?.getComputedTiming().endTime)) continue;
+        if (effect.getKeyframes().some(frame =>
+          ["transform", "translate", "rotate", "scale", "left", "top", "right", "bottom", "width", "height"]
+            .some(name => Object.hasOwn(frame, name)))) return true;
+      }
+    }
+    return false;
+  };
   const missedFrame = inFrame && preferred && wantEnabled && !document.documentElement.matches(":is(*):hover");
   if (waitForStable && !missedFrame) {
     const frame = () => new Promise(resolve => {
@@ -142,7 +163,8 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
       boxes = rects();
       if (!boxes.length) return { problem: "hidden" };
       if (before.length === boxes.length && boxes.every((box, i) =>
-        ["left", "top", "right", "bottom"].every(k => Math.abs(box[k] - before[i][k]) < .5))) break;
+        ["left", "top", "right", "bottom"].every(k => Math.abs(box[k] - before[i][k]) < .5)) &&
+          !(preferred && wantEnabled && pendingMotion())) break;
       if (!preferred || attempt >= 8) return { problem: "moving" };
     }
   }
@@ -156,14 +178,6 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
     return { left, top, w: Math.min(innerWidth, r.right) - left, h: Math.min(innerHeight, r.bottom) - top };
   }).filter(r => r.w > 0 && r.h > 0);
   if (!labelable) candidates.sort((a, b) => b.w * b.h - a.w * a.h);
-  const root = this.getRootNode();
-  const parent = node => {
-    if (node.assignedSlot) return node.assignedSlot;
-    if (root.mode === "closed" && node.parentNode === root.host) {
-      for (const slot of root.querySelectorAll("slot")) if (slot.assignedNodes().includes(node)) return slot;
-    }
-    return node.parentNode || node.host;
-  };
   const acceptsChild = child => {
     if (!wantEnabled || this.control === child) return true;
     if (this.matches('[role="combobox"]') && child.matches('input,[role=textbox]')) return true;

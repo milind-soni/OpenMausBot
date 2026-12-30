@@ -393,6 +393,24 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
+  run("waits for delayed movement of a button's container before the first press", async () => {
+    await fixture.resetMouse();
+    const url = fx.page("/delayed", `<title>Log</title>
+      <div id="panel" style="position:fixed;top:80px;left:40px;transition:transform 80ms 85ms">
+        <button id="pay" onclick="document.title+=1">Pay</button>
+      </div>
+      <script>
+        pay.onmouseenter=()=>{ panel.style.transform='translateX(180px)' };
+        addEventListener("pointerdown", event=>{
+          document.title += event.isTrusted && event.target===pay && pay.getBoundingClientRect().left>=219 ? "right" : "early";
+        }, true);
+      </script>`);
+    await call("agent_browser_open", { url });
+    const result = await call("agent_browser_click", { selector: '"Pay"' });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Logright1"');
+  }, 30_000);
+
   run("follows a sliding button and ignores its decorative tooltip", async () => {
     const url = fx.page("/moving", `<title>Log</title><button style="transition:transform .1s" id="pay" onclick="document.title+=1">Pay</button>
       <script>pay.onmouseenter=()=>{

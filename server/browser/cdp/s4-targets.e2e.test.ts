@@ -91,6 +91,18 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it("allows a press during a fade and unrelated motion", async () => {
+    const html = `<style>
+      @keyframes fade { to { opacity: 0.8 } }
+      @keyframes slide { to { transform: translateX(30px) } }
+      #invoice:hover { animation: fade 5s }
+      aside { animation: slide 5s }
+      </style>
+      <button id="invoice" data-pick="target">Open invoice</button><aside>Details</aside>`;
+    const result = await exerciseTarget(fx, page, run.trace, { name: "decorative motion", html, selector: "#invoice" }, 500);
+    expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
+  });
+
   it("keeps the named action when its decorative counter changes on hover", async () => {
     await page.navigate(fx.page("/counter", '<!doctype html><button onmouseenter="this.lastElementChild.textContent=2" onclick="document.title=42">Continue <span aria-hidden="true">1</span></button>'));
     const { tree } = await page.snapshot();
