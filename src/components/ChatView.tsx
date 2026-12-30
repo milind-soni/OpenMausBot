@@ -950,7 +950,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             simple={!advanced} close={shell}
             className={cn(!advanced && presenceUnderBubble && (shell ? TEAM_STACKED : SIMPLE_STACKED))}
             label={teammatesWorking ? t("chat.teammatesWorking") : sharedRun.label}
-            visible={presenceVisible} threadId={bot.threadId}
+            visible={presenceVisible} threadId={bot.threadId} placed={isPlaceId(bot.id)}
             {...now}
             milestones={waiting && !shell ? progress.summary : undefined}
             voice={waiting && !shell && mayWrite && speakReady(tts, bot.voice, localVoice) ? <ProgressVoice key={bot.threadId} bot={bot} text={progress.speech} tts={tts} localVoice={localVoice} /> : undefined}

@@ -24,6 +24,7 @@ import { cloudSendChatsRoute, type CloudSendChatsDeps } from "../cloud-send-chat
 import { moveFacts, type MoveChangesDeps } from "../move-changes.ts";
 import { loginFingerprints, VERIFY_NONCE } from "../cloud-send-verify.ts";
 import type { AppConfig } from "../config.ts";
+import { spokenTo } from "../default-bot.ts";
 import { TEAM_READER, type VaultStore } from "../vault-store.ts";
 import type { MoveAutomations } from "../move-freeze.ts";
 import { threadHeads } from "../message-db.ts";
@@ -71,6 +72,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
       const tail = deps.messagesTail(threadId, 2);
       return !tail.hasMore && tail.messages.length === 1 && tail.messages[0]!.role === "bot" && Boolean(tail.messages[0]!.text?.includes(name));
     },
+    spokenTo: (bot) => !deps.chats || spokenTo(deps.chats.store, bot),
     inRoom: (botId) => (deps.chats?.store.groups ?? []).some((group) => !group.dm && group.memberIds.includes(botId)),
     automated: (botId) => Boolean(deps.move && automatedBot(deps.move, botId)),
     brought: () => new Set(deps.move ? Object.keys(copiedBots(deps.move.dataDir)) : []),
