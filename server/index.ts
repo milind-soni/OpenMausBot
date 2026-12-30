@@ -4968,7 +4968,7 @@ const { feedbackCheck, captureTurnFor, captureRoomTurnFor, roomCaptureAllowed, c
   store, ownerSent: wroteAsOwner, roomFeedsBot, roomEnabled: () => roomMemoryCaptureEnabled(cfg) && !CLOUD_HOME,
   writer: (botId, threadId) => {
     const bot = botForThread(botId, threadId);
-    if (!bot || !builtInMemoryOn(bot, threadId)) return null;
+    if (!bot || bot.memoryEnabled === false) return null;
     return sideJobs.text("chat-feedback", botId, { threadId, modelSelection: bot.modelSelection, askedBy: askedBy.conversation(threadId), ownOnly: true });
   },
 });
