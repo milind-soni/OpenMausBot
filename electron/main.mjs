@@ -2321,8 +2321,6 @@ const workspaceOnly = (handler) => (event, ...args) => {
   return handler(event, ...args);
 };
 const localWorkspaceOnly = (channel, handler) => localOnly(channel, workspaceOnly(handler));
-installMediaClicks({ ipcMain, guard: localWorkspaceOnly, downloads: mediaDownloads, origin: rendererOrigin, current: () => serverReady && !desktopRemoteAccess && !activeRemote(environmentsState) && desktopPrefs?.openMedia() && serverProc,
-  local: event => workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) });
 // No renderer-supplied address, token, paid flag or callback can choose an account or activate Pro.
 for (const method of ["state", "begin", "signInAgain", "reopen", "cancel", "refresh", "signOut", "openDashboard", "offer", "resetSaved"]) {
   ipcMain.handle(`cloud-account:${method}`, localWorkspaceOnly(`cloud-account:${method}`, () => (method === "signOut" ? accounts.signOutActive() : ensureCloudAccount()[method]())));
@@ -2498,6 +2496,8 @@ const announceAddedCloud = createAddedCloudNotice({ t: nativeT, Notification, fo
 installPlaceLook({ ipcMain, guard: workspaceOnly, place: () => savedPlace(environmentsState), session: () => ({ clouds: desktopRemoteAccess ? null : cloudAccount?.state().clouds ?? null, homeOrigin: myCloud() }),
   setColor: (id, swatch) => ensureCloudAccount().setCloudColor(id, swatch), save: (id, color) => persistEnvironments(withPlaceColor(environmentsState, id, color)),
   rail: { owns: event => chromeRail.owns(event), acts: railActs, places: railList, saved: id => savedPlace(environmentsState, id) }, t: nativeT });
+installMediaClicks({ ipcMain, guard: localWorkspaceOnly, downloads: mediaDownloads, origin: rendererOrigin, current: () => serverReady && !desktopRemoteAccess && !activeRemote(environmentsState) && desktopPrefs?.openMedia() && serverProc,
+  local: event => workspaceSenderAllowed(event, placePage(), environmentsState, rendererOrigin()) });
 const lendingDialogs = createLendingDialogs({ dialog, window: () => mainWindow, validate: validateSharedFolders, isHome: isHomeFolder, isSystemDrive, t: nativeT });
 // Settings → Servers' computer access, and the popup after pairing a server of the person's own (server-lending.mjs).
 const serverLending = installServerLending({ ipcMain, guard: localWorkspaceOnly, sharing: sharingController, dialogs: lendingDialogs, validate: validateSharedFolders, dialog, window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
