@@ -8095,7 +8095,7 @@ async function beginTurn(
           ? await externalContext(bot.id, resolvedImages.text) : "",
         recallConversations ? await recallHindsight(hindsightUseHere(threadId), bot, resolvedImages.text) : "",
         outcomeOwner?.taskCheck?.output ? "For local output use this task's private working folder unless the person specifies another destination. Read back saved data before reporting it." : "",
-        outcomeOwner ? resumeProgress(userMessage.text ?? "", userMessage.id, privateRoot, () => store.activePath(threadId)) : "",
+        outcomeOwner ? resumeProgress(userMessage.text ?? "", userMessage.id, privateRoot, () => store.activePath(threadId), dispatchContext.turnText) : "",
         personalRequest && privateWorkspace && !CLOUD_TEAM && builtInMemoryOn(bot, threadId) && autoRecallEnabled(cfg) ? currentTaskRules(bot.id, userMessage.text ?? "") : "",
         personalRequest && skillAuthoring && !CLOUD_TEAM ? taskRuleReminder(userMessage.text ?? "") : ""].filter(Boolean).join("\n\n");
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
