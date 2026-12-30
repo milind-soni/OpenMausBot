@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { FeedbackRequest, FeedbackResponse } from "../../shared/chat-feedback.ts";
+import type { FeedbackRequest, FeedbackResponse } from "../../shared/chat-feedback.d.ts";
 import type { FeedbackCheck } from "../chat-feedback.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
