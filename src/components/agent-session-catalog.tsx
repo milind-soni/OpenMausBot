@@ -4,6 +4,7 @@ import { History } from "lucide-react";
 import { t } from "@/lib/i18n";
 import type { ImportAgent } from "@/state/import-agent-session";
 import {
+  AntigravityMark,
   ClaudeMark,
   CodexMark,
   PiMark,
@@ -24,6 +25,7 @@ const AGENT_CATALOG: Readonly<Record<string, AgentCatalogEntry>> = {
   claude: { labelKey: "agentSessions.claudeCode", renderIcon: () => <ClaudeMark size={16} /> },
   codex: { labelKey: "agentSessions.codex", renderIcon: () => <CodexMark size={16} /> },
   pi: { labelKey: "agentSessions.pi", renderIcon: () => <PiMark size={16} /> },
+  antigravity: { labelKey: "agentSessions.antigravity", renderIcon: () => <AntigravityMark size={16} /> },
 };
 
 export function getAgentLabel(id: ImportAgent, fallbackLabels?: ReadonlyMap<ImportAgent, string>): string {

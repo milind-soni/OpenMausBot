@@ -120,7 +120,7 @@ describe("createAgentSessionRoutesFor", () => {
   it("refuses a bot whose engine has no registered session provider", async () => {
     const listed = await call(routesFor("openaiCompat"), "/api/bots/bot-1/agent-sessions");
     expect(listed.status).toBe(400);
-    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, or Pi");
+    expect(listed.body.error).toContain("doesn't run on Claude Code, Codex, Pi, or Antigravity");
   });
 
   it("maps every registered driver kind through sessionImportField", async () => {
@@ -128,6 +128,7 @@ describe("createAgentSessionRoutesFor", () => {
     expect(sessionImportField(registry, "claudeAgent")).toEqual({ sessionImportAgent: "claude" });
     expect(sessionImportField(registry, "codex")).toEqual({ sessionImportAgent: "codex" });
     expect(sessionImportField(registry, "piAgent")).toEqual({ sessionImportAgent: "pi" });
+    expect(sessionImportField(registry, "antigravityAgent")).toEqual({ sessionImportAgent: "antigravity" });
     expect(sessionImportField(registry, "openai-compat")).toEqual({});
   });
 
@@ -140,6 +141,7 @@ describe("createAgentSessionRoutesFor", () => {
       { id: "claude", label: "Claude Code" },
       { id: "codex", label: "Codex" },
       { id: "pi", label: "Pi" },
+      { id: "antigravity", label: "Antigravity" },
     ]);
     expect(listed.body.sessions).toEqual([expect.objectContaining({ agent: "codex", id: CODEX_SESSION, title: "Plan the Codex launch" })]);
   });
@@ -190,7 +192,7 @@ describe("createAgentSessionRoutesFor", () => {
 
     const refused = await call(routesFor("openaiCompat", cfg, { registry }), "/api/bots/bot-1/agent-sessions");
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Agent A, or Agent B");
+    expect(refused.body.error).toContain("Claude Code, Codex, Pi, Antigravity, Agent A, or Agent B");
 
     const handler = routesFor("instA", cfg, { bots: [existingBot], registry });
     const listA = await call(handler, "/api/bots/bot-1/agent-sessions?agent=agent-a");

@@ -1,6 +1,6 @@
 # Import a terminal agent session
 
-A conversation started in Claude Code, Codex, or Pi on this
+A conversation started in Claude Code, Codex, Pi, or Antigravity on this
 computer can be opened as an OpenMausBot conversation: its chat is imported,
 its folder becomes the conversation's working folder, and the next message
 continues the conversation.
@@ -12,7 +12,7 @@ session with that history replayed.
 
 Entry: a bot's sidebar menu → **Import a session…**, in Simple and Advanced
 modes. It appears for any bot running on a registered agent driver (`claudeAgent`,
-`codex`, `piAgent`). The dialog lists the CLI's own sessions for each
+`codex`, `piAgent`, `antigravityAgent`). The dialog lists the CLI's own sessions for each
 selected agent, each with its title, folder and time. The header carries an agent
 filter, refresh and close; the search, a "history refreshed" line, the count and
 a sort (last updated or created) sit above the list. The filter lists all
@@ -69,6 +69,14 @@ a conversation already holds is not offered again.
   and `toolResult` rows, and stages an atomic copy into the conversation's own
   `pi-sessions/` directory for native resume so `~/.pi/agent/sessions/` is never
   mutated.
+- The Antigravity list scans `<GEMINI_HOME>/{antigravity-cli,antigravity,antigravity-acp}`
+  (or a direct store root), enriches summaries from `conversation_summaries.db`,
+  filters out subagents (`parent_conversation_id` / `nesting_depth > 0`) and
+  `acp-listing-sessions` probes, reads `brain/<uuid>/.system_generated/logs/transcript.jsonl`
+  (preferring `transcript_full.jsonl` when present), pairs `PLANNER_RESPONSE.tool_calls`
+  with subsequent `GENERIC` outputs, and atomically copies idle `conversations/<id>.db`
+  snapshots (refusing copy while a non-empty `-wal` exists) into the bot's
+  `antigravity-acp/conversations/` profile directory for native resume.
 - The filter menu lists all built-in agents as multi-select checkboxes with
   inline **Select all** and **Clear** actions in its header, each agent with its
   own mark.
@@ -269,7 +277,7 @@ calls, so it is not the launch to read for this.
 
 ## What it does not prove
 
-- Any agent outside the registered providers (Claude Code, Codex, Pi). A bot
+- Any agent outside the registered providers (Claude Code, Codex, Pi, Antigravity). A bot
   whose engine has no registered provider shows no import entry.
 - The real Codex CLI's resume lookup of a copied rollout. The import copies the
   thread into the bot's Codex home and records its id; the route tests check the

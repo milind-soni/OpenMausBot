@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -560,7 +561,7 @@ describe("AgentSessionSearch", () => {
     }
   });
 
-  it("indexes and searches Pi sessions (including CJK)", async () => {
+  it("indexes and searches Pi and Antigravity sessions together", async () => {
     const sharedDir = join(root, "multi-workspace");
     mkdirSync(sharedDir, { recursive: true });
 
@@ -572,8 +573,27 @@ describe("AgentSessionSearch", () => {
       { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-01T10:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "Pi notes 架构重构完成" }] } },
     ].map((r) => JSON.stringify(r)).join("\n"));
 
+    const geminiHome = join(root, ".gemini");
+    const agDir = join(geminiHome, "antigravity-cli", "brain", SECOND, ".system_generated", "logs");
+    mkdirSync(agDir, { recursive: true });
+    const agDb = new DatabaseSync(join(geminiHome, "antigravity-cli", "conversation_summaries.db"));
+    agDb.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, created_time TEXT, last_modified_time TEXT, parent_conversation_id TEXT, nesting_depth INTEGER DEFAULT 0);");
+    agDb.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, NULL, 0)").run(
+      SECOND,
+      "Antigravity Review",
+      JSON.stringify([`file://${encodeURI(sharedDir)}`]),
+      "2026-11-01T11:00:00.000Z",
+      "2026-11-01T11:05:00.000Z",
+    );
+    agDb.close();
+    writeFileSync(join(agDir, "transcript.jsonl"), [
+      { step_index: 0, type: "USER_INPUT", timestamp: "2026-11-01T11:00:00.000Z", content: "Antigravity shared token ALBATROSS" },
+      { step_index: 1, type: "PLANNER_RESPONSE", timestamp: "2026-11-01T11:00:01.000Z", content: "Verified." },
+    ].map((r) => JSON.stringify(r)).join("\n"));
+
     const targets = [
       { agent: "pi", home: piHome },
+      { agent: "antigravity", home: geminiHome },
     ] as const;
 
     for (const target of targets) {
@@ -581,9 +601,9 @@ describe("AgentSessionSearch", () => {
     }
 
     const combined = await search.searchMany(targets, "ALBATROSS", { limit: 20 });
-    expect(combined?.total).toBe(1);
-    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["pi"]);
-    expect(combined?.sessions.every((s) => s.projectSessions === 1)).toBe(true);
+    expect(combined?.total).toBe(2);
+    expect(combined?.sessions.map((s) => s.agent).sort()).toEqual(["antigravity", "pi"]);
+    expect(combined?.sessions.every((s) => s.projectSessions === 2)).toBe(true);
 
     // CJK match inside Pi reply.
     const cjk = await search.search("pi", piHome, "架构重构");
