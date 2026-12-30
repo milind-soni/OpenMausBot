@@ -35,6 +35,7 @@ const ENVIRONMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const ID = /^[\w-]{1,128}$/;
 const COLOR = /^[\w#(),.% -]{1,64}$/;
 const LOOK = ["color", "mascotBody", "mascotFaceColor", "mascotBodyColor", "mascotMaterial"];
+const AVATAR_ACCEPT = "image/webp,image/png,image/jpeg,image/gif";
 const KINDS = new Set(["own-server", "home-computer"]);
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -212,7 +213,8 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
     if (refused(list.status)) return { ...proven, state: "signed-out" };
     if ([400, 404, 405].includes(list.status) || (list.ok && !(record(list.body) && Array.isArray(list.body.bots)))) return { ...proven, state: "outdated" };
     if (!list.ok) return { ...proven, state: "reconnecting", failingSince: last?.failingSince ?? now() };
-    return { ...proven, ...rows(list.body, key), state: "ready", lastSeenAt: now() };
+    const listed = await rows(list.body, key, (route) => server.request("GET", route, { timeoutMs: TIMEOUT_MS, headers: { accept: AVATAR_ACCEPT } }), last?.avatarSources);
+    return { ...proven, ...listed, state: "ready", lastSeenAt: now() };
   }
 
   /** What the file keeps for this account, from what the places gave: written when a place's bots changed, and now and
