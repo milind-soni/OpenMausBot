@@ -65,6 +65,25 @@ beforeEach(() => {
 afterEach(() => ops.wireAllBotsSkills(null));
 
 describe("a skill on all of the person's bots", () => {
+  it("leaves all-bots copies in place across repeated startup sweeps", async () => {
+    const { migrateBotSkillsToLibrary } = await import("./skills-library-migration.ts");
+    const chief = bot("Chief");
+    bot("Writer");
+    const name = "shared-startup";
+    learn(chief.id, name);
+    expect(putFrom(chief.id, name).failed).toEqual([]);
+
+    for (let boot = 0; boot < 2; boot++) {
+      const moved = bots.flatMap(({ id }) => migrateBotSkillsToLibrary(id).assignments[id] ?? []);
+      expect(moved).toHaveLength(0);
+      for (const { id } of bots) {
+        expect(skills.readManifest(id)[name]?.allBots).toBeDefined();
+        expect(shared(id)).toEqual([name]);
+      }
+      expect(library.readSkillLibraryIndex()[name]).toBeUndefined();
+    }
+  });
+
   it("is a copy among each bot's own skills, a bot made later too, readable in its own folder and linked for its engine", () => {
     const chief = bot("Chief"), writer = bot("Writer"), keeper = bot("Keeper");
     learn(chief.id, "client-onboarding");

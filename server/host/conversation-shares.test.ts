@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -61,6 +61,17 @@ describe("conversation shares", () => {
     const again = createConversationShares({ dataDir: dir, team: true });
     expect(again.get("teams")?.app).toBe("msteams");
     expect(again.fromChat("teams")).toBe(true);
+  });
+
+  it("keeps the oldest share however many there are, also after a restart", () => {
+    const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`t${n}`, { owner: rui, with: marta, at: n }]));
+    writeFileSync(join(dir, CONVERSATION_SHARES_FILE), JSON.stringify(many));
+    const shares = createConversationShares({ dataDir: dir, team: true });
+    shares.share("newest", rui, ana);
+    for (const kept of [shares, createConversationShares({ dataDir: dir, team: true })]) {
+      expect(kept.readers("t0")).toEqual([rui, marta]);
+      expect(kept.readers("newest")).toEqual([rui, ana]);
+    }
   });
 
   it("is nothing off a team", () => {

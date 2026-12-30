@@ -30,6 +30,8 @@ export type NotifyKind =
   /** The main agent's brief has something new that needs the person, or a
    * meeting prep or reminder it posted with no AI turn. Personal installs only. */
   | "brief"
+  /** A bot posted a suggestion card of its own accord; `urgent` when its time is near. */
+  | "suggestion"
   /** A wait a bot set up (wait_until) fired: what it was waiting for happened. */
   | "wait"
   /** Something OpenMausBot changed on its own that the person hears about
@@ -60,6 +62,8 @@ export interface Notification {
   routine?: true;
   /** On a `done` of a routine: the line the person wrote for its phone push. */
   pushLine?: string;
+  /** On a `suggestion` whose time is near: due today, due tomorrow, or two plans that clash. Absent from the saved feed. */
+  urgent?: "today" | "tomorrow" | "clash";
 }
 
 /** A `Notification` as the feed stores it: the live `notify` frame and `GET /api/notifications` carry the same entry. */

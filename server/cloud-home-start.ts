@@ -5,6 +5,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, chownSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import { Readable } from "node:stream";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -95,7 +96,7 @@ export function edgeHold(raw: string | undefined): string {
 }
 
 /** How a home on its owner's server is reached (docs/cloud-pro.md, "On your own server"); never set on Fly. */
-export const OWN_SERVER_EDGE_KEYS = ["OMB_CLOUD_EDGE_TLS", "OMB_CLOUD_TRUSTED_PROXIES", "OMB_CLOUD_CLIENT_IP_HEADER", "OMB_CLOUD_TUNNEL_TOKEN"] as const;
+export const OWN_SERVER_EDGE_KEYS = ["OMB_CLOUD_EDGE_TLS", "OMB_CLOUD_TRUSTED_PROXIES", "OMB_CLOUD_CLIENT_IP_HEADER", "OMB_CLOUD_TUNNEL_TOKEN", "OMB_CLOUD_EDGE_HOST_REWRITTEN"] as const;
 const EDGE_CONFIG_DIR = "/app/cloud";
 export const EDGE_ROUTES_FILE = "edge-routes.caddy";
 const MAX_TRUSTED_PROXIES = 32;
@@ -190,6 +191,41 @@ export function edgeClientAddress(env: NodeJS.ProcessEnv): { OMB_CLOUD_EDGE_CLIE
   if (header && !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(header)) invalidEdge("OMB_CLOUD_CLIENT_IP_HEADER must be one header name, such as X-Forwarded-For");
   if (header && !proxies.length) invalidEdge("OMB_CLOUD_CLIENT_IP_HEADER needs OMB_CLOUD_TRUSTED_PROXIES: the proxies allowed to send it");
   return { OMB_CLOUD_EDGE_CLIENT_IP_HEADER: header || "X-Forwarded-For", OMB_CLOUD_EDGE_TRUSTED_PROXIES: proxies.join(" ") };
+}
+
+/** Every address this machine has now, on any interface. */
+const ownAddresses = () => Object.values(networkInterfaces()).flatMap((entries) => (entries ?? []).map((entry) => entry.address));
+
+/**
+ * OMB_CLOUD_EDGE_HOST_REWRITTEN=1: the hosting proxy in front puts the machine's private address in `Host`, so the edge,
+ * which answers for its public name alone, would refuse every page. What edge-routes.caddy then runs before its host rules
+ * (unset: nothing, a blank line): a request from a proxy in OMB_CLOUD_TRUSTED_PROXIES that names its client gets the public name.
+ *
+ * Security: `private_ranges` holds loopback and this machine's own addresses, where bots' processes are. Never the proxy:
+ * loopback, an address the machine had at start, a peer that came in on loopback, and a peer whose address is the one it came
+ * in on. Such a peer keeps the Host it sent and is counted as itself, whatever client it names. Not caught: a process that
+ * connects from an address the machine got later to another one of its own. It gains the naming of a client (lockout, log)
+ * and no session: a local process could always send the public name itself (server/request-auth.ts decides who it is).
+ * `host` is the public address's host with its port, if it has one, as a browser's own Origin does.
+ */
+export function edgeHostRule(env: NodeJS.ProcessEnv, host: string, own?: readonly string[]): string {
+  const raw = env.OMB_CLOUD_EDGE_HOST_REWRITTEN?.trim() ?? "";
+  if (raw !== "" && raw !== "0" && raw !== "1") invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN must be 1 (the hosting proxy rewrites Host) or 0");
+  if (raw !== "1") return "";
+  if (edgeTerminatesTls(env) || edgeTunnelToken(env)) invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN is for a home behind a hosting proxy, not with OMB_CLOUD_EDGE_TLS or OMB_CLOUD_TUNNEL_TOKEN");
+  const { OMB_CLOUD_EDGE_TRUSTED_PROXIES: proxies, OMB_CLOUD_EDGE_CLIENT_IP_HEADER: header } = edgeClientAddress(env);
+  if (!proxies) invalidEdge("OMB_CLOUD_EDGE_HOST_REWRITTEN needs OMB_CLOUD_TRUSTED_PROXIES: the proxy that rewrites Host");
+  const here = ["127.0.0.0/8", "::1", ...(own ?? ownAddresses()).filter((address) => isIP(address))].map((address) => `'${address}'`).join(", ");
+  return [
+    `@fromHere expression \`remote_ip(${here}) || {http.request.remote.host} == {http.request.local.host} || {http.request.local.host}.startsWith('127.') || {http.request.local.host} == '::1'\``,
+    "vars @fromHere client_ip {remote_host}",
+    "@hostRewritten {",
+    `\tremote_ip ${proxies}`,
+    `\theader ${header} *`,
+    "\texpression `{client_ip} != {remote_host}`",
+    "}",
+    `request_header @hostRewritten Host ${host}`,
+  ].join("\n");
 }
 
 /** The edge's config, and the file every config imports: both run as root's trusted code. */
@@ -287,6 +323,7 @@ export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.
     OMB_WEBHOOK_PUBLIC_URL: env.OMB_WEBHOOK_PUBLIC_URL || config.publicOrigin,
     [CLOUD_SECRETS_FD_ENV]: String(SECRETS_FD),
   };
+  const hostRule = edgeHostRule(env, new URL(config.publicOrigin).host);
   const edge: NodeJS.ProcessEnv = {
     PATH: env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: "/tmp/omb-edge",
     XDG_DATA_HOME: "/tmp/omb-edge/data", XDG_CONFIG_HOME: "/tmp/omb-edge/config",
@@ -294,6 +331,7 @@ export function cloudHomeChildEnvironments(config: CloudHomeConfig, env: NodeJS.
     // A plan whose home sleeps: requests wait this long for the server while it starts (deploy/fly/Caddyfile). Unset: 0s.
     OMB_CLOUD_EDGE_HOLD: edgeHold(env.OMB_CLOUD_EDGE_HOLD),
     ...edgeClientAddress(env),
+    ...(hostRule ? { OMB_CLOUD_EDGE_HOST_RULE: hostRule } : {}),
     ...(edgeTerminatesTls(env) ? { OMB_CLOUD_EDGE_STORAGE: edgeCertificateStorage(home), OMB_CLOUD_EDGE_CERT_ISSUERS: edgeCertIssuers(env) } : {}),
   };
   return { server, edge, edgeFiles: edgeConfigFiles(env), tunnelToken: edgeTunnelToken(env), secrets: cloudHomeSecrets(env), dropped };

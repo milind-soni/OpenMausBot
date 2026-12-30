@@ -94,7 +94,7 @@ export function migrateBotSkillsToLibrary(botId: string, root: string = skillsLi
   if (skillRenameRecoveryPending(root)) throw new Error("skill rename recovery is unresolved");
   const outcomes: SkillMigrationOutcome[] = [];
   const assigned: string[] = [];
-  for (const copy of listMigratableSkills(botId)) {
+  for (const copy of listMigratableSkills(botId, { excludeAllBots: true })) {
     if (!copy.intact || !copy.directory) {
       outcomes.push({ botId, name: copy.name, outcome: "skipped", detail: "stored SKILL.md is missing or changed after review" });
       continue;

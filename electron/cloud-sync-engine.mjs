@@ -73,7 +73,7 @@ export async function shareFolder({ client, state, folder, local, now = Date.now
   const base = state.base(folder.id);
   const { entries: pc, temps, keptDirs } = await scanPc(local, base, { now });
   for (const temp of temps) if (now() - temp.mtimeMs > TEMP_STALE_MS) fs.rmSync(temp.file, { force: true });
-  const cloud = new Map((await client.files(folder.id)).filter((file) => validWirePath(file.path)).map((file) => [file.path, file]));
+  const cloud = new Map((await client.files(folder.id, base)).filter((file) => validWirePath(file.path)).map((file) => [file.path, file]));
   const plan = planShare({ base, pc, cloud, keptDirs });
   const ctx = { client, state, folder, result };
   result.files = [...pc.values()].filter((file) => !file.kept).length;
@@ -132,7 +132,7 @@ export async function fetchOutputs({ client, state, folder, local, platform = pr
   const base = state.base(folder.id);
   const { entries: pc, temps } = await scanPc(local, base, { now });
   for (const temp of temps) if (now() - temp.mtimeMs > TEMP_STALE_MS) fs.rmSync(temp.file, { force: true });
-  let listed = (await client.files(folder.id)).filter((file) => validWirePath(file.path) && !neverFromCloud(file.path) && !(platform === "win32" && windowsProblem(file.path)));
+  let listed = (await client.files(folder.id, base)).filter((file) => validWirePath(file.path) && !neverFromCloud(file.path) && !(platform === "win32" && windowsProblem(file.path)));
   if (caseInsensitive(local, platform)) listed = withoutNameClashes(listed, result);
   const cloud = new Map(listed.map((file) => [file.path, file]));
   const { downloads, records } = planOutputs({ base, pc, cloud });

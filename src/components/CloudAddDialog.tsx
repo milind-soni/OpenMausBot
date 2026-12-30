@@ -12,7 +12,7 @@ import { cloudAccountBridge } from "@/lib/cloud-add-web";
 import { createCloudFunnel } from "@/lib/cloud-funnel";
 import { cn } from "@/lib/cn";
 import { cloudColor, cloudNameShown, DEFAULT_CLOUD_COLOR } from "@/lib/cloud-look";
-import { blockedProblem, cloudAddView, offerPlan, planCards, sameTerms, startedSleeps, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
+import { blockedProblem, cloudAddView, offerPlan, planCards, sameTerms, startedSleeps, startProblem, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { welcomeOnScreen } from "@/lib/onboarding";
 import { hasBotsHere } from "@/lib/move-changes";
@@ -37,6 +37,8 @@ export interface CloudAddActions {
   resetSaved(): void;
   /** Ends the sign-in under way in the browser, then sends the code. */
   cancelBrowser(): void;
+  /** Puts the address the Cloud suggested in the field, then sends the code there. */
+  takeSuggestion(email: string): void;
   changeEmail(): void;
   code(value: string): void;
   resend(): void;
@@ -84,7 +86,7 @@ export function CloudAddPanel({ view, ui, actions }: { view: CloudAddView; ui: C
       onCompare={actions.compare} onStart={actions.start} onSignIn={actions.signIn} />;
     case "sign-in": return <SignInScreen plan={view.phase.intent ? selected : undefined} phase={view.phase} email={ui.email} code={ui.code} profileEmail={ui.profileEmail} busy={ui.busy} now={ui.now}
       onBack={actions.back} onEmail={actions.email} onSend={actions.sendCode} onChangeEmail={actions.changeEmail} onCode={actions.code}
-      onResend={actions.resend} onBrowser={actions.browser} onReset={actions.resetSaved} onCancelBrowser={actions.cancelBrowser} />;
+      onResend={actions.resend} onBrowser={actions.browser} onReset={actions.resetSaved} onCancelBrowser={actions.cancelBrowser} onSuggestion={actions.takeSuggestion} />;
     case "signing-in": return <BrowserSignInScreen plan={view.checkout ? selected : undefined} code={view.code} checkout={view.checkout} busy={ui.busy}
       trial={ui.offerShown ? Boolean(offerPlan(ui.offerShown, ui.chosen).trialDays) : false} onReopen={actions.reopenBrowser} onCancel={actions.cancelSignIn} />;
     case "waiting": return <PayScreen plan={view.plan} offer={ui.offerShown} browser={view.browser} late={view.late} link={view.link} email={view.email}
@@ -323,19 +325,19 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     setForm({ email: form.email || profileEmail || "", code: "" });
   };
   /** `before`: what clears the way first (a saved sign-in cleared, the browser's ended), as one step with the send. */
-  const send = (before: () => Promise<unknown> = async () => {}) => {
+  const send = (before: () => Promise<unknown> = async () => {}, email = form.email) => {
     if (busy || !bridge.signInStart || !signIn || signIn.step === "done") return;
     const phase = signIn;
     funnel.event(phase.step === "code" ? "code_resent" : "code_requested");
     setBusy(true);
-    void before().then(() => bridge.signInStart!(form.email)).then(result => {
+    void before().then(() => bridge.signInStart!(email)).then(result => {
       if (result.outcome === "sent") {
         setSignIn({ step: "code", intent: phase.intent, email: result.email, resendAt: result.resendAt, problem: null, triesLeft: null,
           ...(result.signupOpen === false ? { signupOpen: false } : {}) });
         setForm({ email: result.email, code: "" });
         funnel.event("code_sent");
         track("cloud_signin", { step: "code_sent", source: request.source });
-      } else setSignIn({ ...phase, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome });
+      } else setSignIn({ ...phase, ...startProblem(result) });
     }, () => setSignIn({ ...phase, problem: "failed" })).finally(() => setBusy(false));
   };
   const sendCode = () => send();
@@ -375,10 +377,14 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     },
     signIn: () => { funnel.signin(); enterSignIn(false); },
     back: () => { funnel.event("back"); setSignIn(null); void bridge.signInCancel?.().catch(() => {}); },
-    email: value => setForm({ email: value, code: form.code }),
+    email: value => {
+      setForm({ email: value, code: form.code });
+      if (signIn?.step === "email" && signIn.problem === "check-email") setSignIn({ step: "email", intent: signIn.intent, problem: null });
+    },
     sendCode,
     resetSaved: () => { if (bridge.resetSaved) send(async () => setAccount(await bridge.resetSaved!())); },
     cancelBrowser: () => send(async () => setAccount(await bridge.cancel())),
+    takeSuggestion: email => { setForm({ email, code: "" }); send(undefined, email); },
     changeEmail: () => { if (signIn) { setSignIn({ step: "email", intent: signIn.intent, problem: null }); void bridge.signInCancel?.().catch(() => {}); } },
     code: value => {
       const digits = codeDigits(value);

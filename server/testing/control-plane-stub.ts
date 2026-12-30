@@ -25,6 +25,8 @@ export interface ControlPlaneStub {
   pushes: Array<{ path: string; body: Record<string, unknown> }>;
   /** The next push-relay answers, used in order; then 200/202/204 as the real relay answers. */
   pushAnswers: Array<{ status: number; error?: string }>;
+  /** The next refusals of a code request, used in order; then codes are "sent" again. */
+  codeRefusals: Array<{ status: number; error: string; retryAfter?: number }>;
   installations: Map<string, StubInstallation>;
   /** An installation the control plane already knows (as a fleet creates one): returns its credential. */
   seedInstallation(name?: string): string;
@@ -55,6 +57,7 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
   const calls: string[] = [];
   const pushes: ControlPlaneStub["pushes"] = [];
   const pushAnswers: ControlPlaneStub["pushAnswers"] = [];
+  const codeRefusals: ControlPlaneStub["codeRefusals"] = [];
   const pushDevices = new Map<string, Set<string>>();
   const publicView = (inst: StubInstallation) => ({
     id: inst.id,
@@ -92,6 +95,8 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
     if (method === "GET" && path === "/healthz") return send(200, { ok: true, service: "openmausbot-control-plane" });
     if (method === "POST" && path === "/api/auth/email-otp/send-verification-otp") {
       await readJson(req);
+      const refusal = codeRefusals.shift();
+      if (refusal) return send(refusal.status, { error: refusal.error }, refusal.retryAfter ? { "retry-after": String(refusal.retryAfter) } : {});
       return send(200, { success: true });
     }
     if (method === "POST" && path === "/api/auth/sign-in/email-otp") {
@@ -183,6 +188,7 @@ export async function startControlPlaneStub(options: { otp?: string; endpointUrl
     calls,
     pushes,
     pushAnswers,
+    codeRefusals,
     installations,
     seedInstallation: (name = "fleet box") => {
       const inst: StubInstallation = { id: randomUUID(), clientInstanceId: randomUUID(), name, platform: "linux", appVersion: null, credential: newCredential() };

@@ -54,6 +54,11 @@ describe("POST /api/threads/:threadId/messages/:messageId/reactions", () => {
     expect(calls).toEqual([{ auth: expect.objectContaining({ kind: "loopback" }), threadId: "t1", messageId: "m1", emoji: "👍", reactor: { by: "p_alice", name: "alice@example.test" }, on: true }]);
   });
 
+  it("keeps whose words a line sent again carries to itself", async () => {
+    const { send } = await fixture({ react: async () => ({ message: { ...MESSAGE, role: "user", wordsFrom: { id: "p_guest", name: "Guest" } }, delivery: "none" }) });
+    expect(await send({ emoji: "👍" })).toEqual({ status: 200, body: { message: { ...MESSAGE, role: "user" }, delivery: "none" } });
+  });
+
   it("takes a reaction however a client or channel spells it", async () => {
     const { calls, send } = await fixture();
     for (const emoji of ["👍🏽", "+1", ":heart:", "❤"]) expect((await send({ emoji })).status, emoji).toBe(200);

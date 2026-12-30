@@ -53,6 +53,36 @@ test("a file saved in the last two seconds, or open in Office, waits", async (t)
   assert.deepEqual(entries.get("Report.docx"), { unsettled: true });
 });
 
+test("an Office owner file holds back its own document in its own folder, and nothing else", async (t) => {
+  const dir = folder(t);
+  mkdirSync(join(dir, "sub"));
+  for (const name of ["Report.docx", "Plan.docx", "~$port.docx", "~$", "sub/Report.docx"]) {
+    writeFileSync(join(dir, name), name);
+    utimesSync(join(dir, name), new Date(1_000), new Date(1_000));
+  }
+  const { entries } = await scanPc(dir, new Map(), { now: LATER });
+  assert.deepEqual([...entries].filter(([, entry]) => entry.unsettled).map(([path]) => path), ["Report.docx"]);
+  assert.ok(entries.get("Plan.docx").sha256 && entries.get("sub/Report.docx").sha256);
+});
+
+test("a scan that takes long lets other work run in between, also when no file changed", async (t) => {
+  const dir = folder(t);
+  const names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+  for (const name of names) {
+    writeFileSync(join(dir, name), "one");
+    utimesSync(join(dir, name), new Date(1_000), new Date(1_000));
+  }
+  const base = new Map(names.map((name) => [name, { sha256: "cached", size: 3, mtimeMs: 1_000 }]));
+  let clock = 0, scanning = true, turns = 0;
+  t.mock.method(performance, "now", () => (clock += 1_000));
+  const otherWork = () => { if (scanning) { turns++; setImmediate(otherWork); } };
+  setImmediate(otherWork);
+  const { entries } = await scanPc(dir, base, { now: LATER });
+  scanning = false;
+  assert.deepEqual([...entries.keys()], names);
+  assert.ok(turns >= names.length - 1, `other work ran ${turns} times`);
+});
+
 test("Windows folders are always case-insensitive", () => {
   assert.equal(caseInsensitive("C:\\Users\\Ash\\PA", "win32"), true);
 });

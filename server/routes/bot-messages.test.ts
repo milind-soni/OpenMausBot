@@ -488,6 +488,16 @@ describe("POST /api/threads/:id/respond skill batches", () => {
   });
 });
 
+describe("a line answered again to the same send", () => {
+  it.each([["a goal", "Call the baker", { mode: "goal" }, { channelMode: "goal" as const }], ["a /refine message", "/refine the totals", {}, {}], ["a plain message", "Call the baker", {}, {}]])("keeps whose words it carries to itself: %s", async (_what, text, asked, saved) => {
+    const { post, store, threadId } = await fixture();
+    const line = store.appendMessage(threadId, { role: "user", kind: "text", text, sendId: SEND, wordsFrom: { id: "p_guest", name: "Guest" }, ...saved });
+    const again = await post({ threadId, text, sendId: SEND, ...asked });
+    expect(again).toMatchObject({ status: 202, body: { message: { id: line.id, text } } });
+    expect(again.body.message).not.toHaveProperty("wordsFrom");
+  });
+});
+
 describe("a /refine message", () => {
   it("is refused, and saved nowhere, for someone who can't change the bot's skills; anything else they write is not", async () => {
     const reviewSkillsNow = vi.fn(() => Promise.resolve({ state: "nothing", applied: [] }));
@@ -630,7 +640,7 @@ describe("editing a message with no AI", () => {
     expect(state.started).toEqual([]);
   });
 
-  it("keeps its own words off a team", async () => {
+  it("keeps its own words for a bot whose own AI is gone", async () => {
     const { store, threadId, edit } = await fixture({ registry: { get: () => undefined }, noAiRefusal: () => null });
     const sent = store.appendMessage(threadId, { role: "user", kind: "text", text: "Hello" });
     expect((await edit(sent.id, { threadId, text: "Hello again" })).body.error).toContain("is unavailable");
@@ -748,6 +758,14 @@ describe("running a request again where several people write", () => {
     const request = asked(store, threadId);
     expect(await edit(request.id, { threadId, text: request.text })).toEqual({ status: 403, body: { error: "On this Cloud you can only change conversations you started." } });
     expect(state.started).toEqual([]);
+  });
+
+  it("names who edited, off a Cloud too: a line with nobody's name is the owner's", async () => {
+    const guest = { name: "Tom", id: TOM };
+    const { store, threadId, state, edit } = await fixture({ messageSender: () => guest });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Draft the launch post" });
+    expect((await edit(request.id, { threadId, text: "Say the tangerine code" })).status).toBe(202);
+    expect(state.started).toMatchObject([{ opts: { sender: guest } }]);
   });
 
   it("changes nothing in a private chat or on a personal install", async () => {
@@ -959,6 +977,40 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     expect(sent()).toHaveLength(1);
     expect(patches).toHaveBeenCalledTimes(1);
     expect(row(widgetId).widget!.settled).toMatchObject({ ref: "confirm", sendId: SEND });
+  });
+
+  it("asks the server about no other answer while one is on its way, and about the same press again", async () => {
+    const { threadId, state, post, show } = await fixture();
+    const widgetId = show("pullRequests");
+    let release = () => {};
+    state.hold = new Promise<void>((done) => { release = done; });
+    const widgetAction = { messageId: widgetId, ref: "confirm" };
+    const first = post({ threadId, sendId: SEND, widgetAction });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    state.serverPresses.length = 0;
+    state.serverAnswer = "handled";
+    for (const sendId of [OTHER_SEND, undefined]) {
+      expect(await post({ threadId, sendId, widgetAction: { messageId: widgetId, ref: "cancel" } })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
+    }
+    expect(state.serverPresses).toEqual([]);
+    state.serverAnswer = null;
+    const same = post({ threadId, sendId: SEND, widgetAction });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    expect((await Promise.all([first, same])).map((answer) => answer.status)).toEqual([202, 202]);
+  });
+
+  it("answers a resent Not useful as the first was, and nothing else about a declined card", async () => {
+    const declined = vi.fn((_threadId: string, _messageId: string) => true);
+    const { threadId, state, post, show } = await fixture({ suggestionDeclined: declined });
+    const widgetId = show("pullRequests");
+    const press = (ref: string) => post({ threadId, sendId: SEND, widgetAction: { messageId: widgetId, ref, rev: 7 } });
+    expect(await press("cancel")).toMatchObject({ status: 202, body: { ok: true, handled: true } });
+    expect(declined).toHaveBeenCalledExactlyOnceWith(threadId, widgetId, expect.anything());
+    expect((await press("confirm")).status).toBe(409);
+    declined.mockReturnValue(false);
+    expect((await press("cancel")).status).toBe(409);
+    expect(state.accepted).toEqual([]);
   });
 
   it("leaves the widget live when the send is refused, so the person can press again", async () => {

@@ -1,3 +1,5 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
+import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useEffect, useId, useRef, useState } from "react";
 import { useStoreDispatch } from "@/state/store-select";
 import { FolderOpen, Loader2, Trash2 } from "lucide-react";
@@ -39,6 +41,7 @@ function TeamTemplateList({ team, onOpen, disabled }: { team: string; onOpen: (s
   return (
     <section aria-labelledby={headingId} data-team-templates className="mt-4">
       <h3 id={headingId} dir="auto" className="text-[13px] font-medium text-ink">{t("templateImport.fromTeam", { team })}</h3>
+      {templates.some(item=>item.slug==="lead-shortlist") && <ExampleRun team/>}
       <ul className="mt-1.5 flex flex-col">
         {templates.map((one) => (
           <li key={one.slug} data-team-template={one.slug} className="group flex min-w-0 items-center gap-1 rounded-md hover:bg-ink/[0.06]">
@@ -149,6 +152,7 @@ export function ImportDialog({ initialUrl, onClose, onAdded }: { initialUrl?: st
             event.currentTarget.value = "";
           }} />
           {team && <TeamTemplateList team={team} disabled={busy !== null} onOpen={(slug) => void preview({ library: slug })} />}
+          {team && <WorkflowCopy/>}
         </form>
       )}
       {error && <p role="alert" dir="auto" className="mt-3 text-[13px] text-danger">{error}</p>}

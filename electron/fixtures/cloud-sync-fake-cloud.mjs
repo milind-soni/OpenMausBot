@@ -2,13 +2,15 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { passStopper } from "../cloud-sync-engine.mjs";
+import { listHash } from "../cloud-sync-rules.mjs";
 
 export const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const GB = 1024 ** 3;
 
-export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
+export function fakeCloud({ freeBytes = 100 * GB, together = true, same = true } = {}) {
   const folders = new Map();
   const calls = [];
+  const listings = [];
   const missing = new Set();
   // Lent folders (server/lent-copies.ts): the last report, each copy's last pass in step, and bots' changes waiting.
   const lent = { reports: [], synced: new Map(), staged: [] };
@@ -30,9 +32,13 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
       return cloning ? { ...folder, cloning: true } : folder;
     },
     unregister: async (id, keep) => { calls.push(["unregister", id, keep]); folders.delete(id); },
-    files: async (id) => {
+    files: async (id, recorded = new Map()) => {
       if (missing.has(id)) throw Object.assign(new Error("missing"), { status: 410 });
-      return [...files(id)].map(([path, bytes]) => info(path, bytes));
+      const listed = [...files(id)].map(([path, bytes]) => info(path, bytes));
+      const mine = [...recorded].map(([path, { sha256 }]) => ({ path, sha256 }));
+      const asRecorded = same && mine.length > 0 && listHash(mine) === listHash(listed);
+      listings.push(asRecorded ? "same" : "full");
+      return asRecorded ? mine : listed;
     },
     upload: async ({ folderId, path, file, size, sha256, baseSha256 }) => {
       calls.push(["upload", path]);
@@ -99,7 +105,7 @@ export function fakeCloud({ freeBytes = 100 * GB, together = true } = {}) {
     },
   };
   return {
-    client, folders, missing, calls, state,
+    client, folders, missing, calls, listings, state,
     addFolder(folder) { folders.set(folder.id, { folder, files: new Map() }); return folder; },
     put(folderId, path, text) { files(folderId).set(path, Buffer.from(text)); },
     get(folderId, path) { return files(folderId).get(path)?.toString(); },

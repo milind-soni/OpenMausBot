@@ -713,10 +713,34 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("saves the suggestions level, and tells the engine only of a save that names it", async () => {
+    const stateFile = join(home, ".openmausbot", "suggestions.json");
+    const restartedAt = (): number | undefined => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")).restartedAt : undefined);
+    expect((await api("GET", "/api/config")).body.features.suggestions).toBe("off");
+    await api("PATCH", "/api/config", { features: { suggestedReplies: true } });
+    expect(restartedAt()).toBeUndefined();
+
+    const saved = await api("PATCH", "/api/config", { features: { suggestions: "fewer" } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.features.suggestions).toBe("fewer");
+    const first = restartedAt()!;
+    expect(first).toBeGreaterThan(0);
+    await api("PATCH", "/api/config", { features: { suggestedReplies: true } });
+    expect(restartedAt()).toBe(first);
+    // The same value again starts stopped looks again.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await api("PUT", "/api/config", { features: { suggestions: "fewer" } });
+    expect(restartedAt()).toBeGreaterThan(first);
+
+    expect((await api("PATCH", "/api/config", { features: { suggestions: "lots" } })).status).toBe(400);
+    expect((await api("GET", "/api/config")).body.features.suggestions).toBe("fewer");
+    await api("PATCH", "/api/config", { features: { suggestions: "off" } });
+  });
+
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", suggestions: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -726,7 +750,7 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", suggestions: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
@@ -750,7 +774,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: true, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", suggestions: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, codexUserSkills: true, autoRecall: true, automationCanvas: false, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, pointAndAsk: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {

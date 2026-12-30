@@ -202,6 +202,13 @@ describe("needs you", () => {
     return { ...w, rex, zed, lou, zedTask, parkedTask };
   }
 
+  it("a plan's empty Claude credit is its limit, in the relay's words, never a sign-out or a trial's", () => {
+    const w = world(), usedUp = "Your $20 of Claude credit for this month is used up. It renews on 21 Jan.";
+    w.fail(w.atlas.threadId, at(9), usedUp, { setup: true, trialCredit: "used_up" });
+    const { needsYou } = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
+    expect(needsYou).toMatchObject([{ kind: "usage-limit", text: expect.stringContaining("It renews on 21 Jan.") }]);
+  });
+
   it("lists only what the person can fix, each once, most blocking first", () => {
     const w = blocked();
     const { needsYou } = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);

@@ -9,7 +9,7 @@ import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 const fixture = vi.hoisted(() => ({
   dispatch: vi.fn(),
   mcpError: false,
-  servers: null as null | Array<{ name: string; enabled: boolean }>,
+  servers: null as null | Array<{ name: string; enabled: boolean; optIn?: boolean; bot?: string }>,
   config: null as unknown,
   instances: [] as unknown[],
   capabilities: { host: { homeDir: undefined } as { homeDir: undefined; platform?: string }, localComputer: { available: false, reasonCode: "unsupported" } },
@@ -162,6 +162,21 @@ describe("AccessSection always-allowed list", () => {
     expect(idle).not.toContain('disabled="" aria-label="Let this bot use notes"');
     expect(idle).toContain('disabled="" aria-label="Let this bot use offline"');
     expect(idle).not.toContain("Added access applies from its next turn");
+  });
+
+  it("marks a selected-only server, ticks it as a grant for a bot on every server, and words the way back to every server", () => {
+    fixture.servers = [{ name: "notes", enabled: true }, { name: "vinted", enabled: true, optIn: true }];
+    const bare = render(makeBot());
+    expect(bare).toContain("Selected bots only");
+    expect(bare).toMatch(/aria-label="Let this bot use notes"[^>]*aria-checked="true"/);
+    expect(bare).toMatch(/aria-label="Let this bot use vinted"[^>]*aria-checked="false"/);
+    const granted = render(makeBot({ mcpOptIns: ["vinted"] } as Partial<Bot>));
+    expect(granted).toMatch(/aria-label="Let this bot use vinted"[^>]*aria-checked="true"/);
+    const listed = render(makeBot({ mcpServers: ["notes"] }));
+    expect(listed).toContain(">Use every enabled server, plus the selected-only ones ticked here</button>");
+    fixture.servers = [{ name: "notes", enabled: true }];
+    expect(render(makeBot({ mcpServers: ["notes"] }))).toContain(">Use every enabled server</button>");
+    expect(render(makeBot())).not.toContain("Selected bots only");
   });
 
   it("opens the established app connection flow without authorizing a second way", () => {
@@ -408,6 +423,14 @@ describe("AccessSection Record browser steps", () => {
     return [node, ...Children.toArray(node.props.children).flatMap(nodes)];
   };
   const browserOn = () => makeDerived({ browserEnabled: true, desktopBrowser: true, canUseBrowser: true });
+
+  it("explains how to prevent reopening only when browser access is on", () => {
+    const hint = "This bot can reopen the browser after you close it. To prevent that, stop any active turn and turn off this switch.";
+    expect(render(makeBot(), browserOn())).toContain(hint);
+    expect(render(makeBot(), makeDerived({ desktopBrowser: true, canUseBrowser: true, browserAllowed: false }))).not.toContain(hint);
+    expect(render(makeBot(), { ...browserOn(), canUseBrowser: false })).not.toContain(hint);
+    expect(render(makeBot({ computer: "off" }), browserOn())).not.toContain(hint);
+  });
 
   it("asks for the browser first, then says what it saves and for how long, with no prompt", () => {
     expect(render(makeBot())).toContain("Turn on the browser first.");

@@ -462,6 +462,23 @@ test("the browser's way failing says so rather than leaving the sheet waiting", 
   assert.deepEqual(w.ring.addResult(), { outcome: "failed" });
 });
 
+test("a browser sign-in that can't start says why: the Cloud can't be reached, asked too often, or something else", async () => {
+  const origin = "http://127.0.0.1:1";
+  const start = async (options) => {
+    const store = () => ({ read: async () => null, write: async () => {} });
+    const makeClient = (own) => createCloudAccountClient({ origin, fixture: true, deviceName: "Fixture computer", platform: "darwin", appVersion: "0.1.140", openBrowser: async () => {}, warn: () => {}, ...options, ...own });
+    const ring = createCloudAccounts({ origin, client: () => ({ state: () => ({ status: "signed-out" }) }), active: store(), saved: store(), makeClient });
+    try { return await ring.addBrowser(); } finally { ring.close(); }
+  };
+  const answer = (status, body) => async () => new Response(JSON.stringify(body), { status });
+  const authorized = { cloudContractVersion: 1, deviceCode: "A".repeat(43), userCode: "ABCDE-FGHJK", verificationUriComplete: `${origin}/cloud/desktop?code=ABCDE-FGHJK`, expiresIn: 600, interval: 5 };
+  assert.deepEqual(await start({ fetch: async () => { throw new TypeError("fetch failed"); } }), { outcome: "unreachable" });
+  assert.deepEqual(await start({ fetch: answer(429, { error: "rate_limited" }) }), { outcome: "rate-limited" });
+  for (const status of [400, 404, 500]) assert.deepEqual(await start({ fetch: answer(status, { error: "invalid_request" }) }), { outcome: "failed" }, String(status));
+  assert.deepEqual(await start({ fetch: answer(201, authorized), openBrowser: async () => { throw new Error("no browser"); } }), { outcome: "failed" });
+  assert.deepEqual(await start({ fetch: answer(201, authorized) }), { outcome: "browser", code: "ABCDE-FGHJK" });
+});
+
 test("the emailed code's way answers directly, and leaves nothing for the browser's way to say", async (t) => {
   const w = await world(t);
   w.activeFile = w.grant("a");

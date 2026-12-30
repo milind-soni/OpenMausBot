@@ -109,7 +109,7 @@ describe.skipIf(process.platform !== "darwin" || Number(os.release().split(".")[
     let ticks = 0;
     const timer = setInterval(() => ticks++, 10);
     try {
-      await expect(cua.startCua()).resolves.toMatchObject({ mode: "standalone", mcpArgs: ["mcp"] });
+      await expect(cua.startCua()).resolves.toMatchObject({ mode: "standalone", mcpArgs: ["mcp", "--socket", expect.stringMatching(/cua-driver\.sock$/)] });
       expect(ticks).toBeGreaterThan(2);
       expect(fixture.calls[0]).toMatchObject({ command: "/usr/bin/open", args: ["-a", "CuaDriver"], options: { timeout: 8_000, killSignal: "SIGKILL" } });
     } finally { clearInterval(timer); }

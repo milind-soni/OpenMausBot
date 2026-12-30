@@ -14,7 +14,6 @@ import { memberAudience, type Audience } from "../audience.ts";
 import { keepUnreadableAside } from "../unreadable-aside.ts";
 
 export const CONVERSATION_SHARES_FILE = "conversation-shares.json";
-const MAX_SHARES = 50_000;
 
 const person = z.string().regex(/^p_[\w-]{22}$/);
 const shareSchema = z.object({ owner: person, with: z.union([z.literal("team"), person]), at: z.number(), before: z.object({ with: person, at: z.number() }).optional(),
@@ -36,6 +35,8 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   const unreadFile = `${file}.unreadable`;
   /** Every file kept aside because it could not be read, the first one first. */
   const keptAside = () => readdirSync(deps.dataDir).filter((name) => name.startsWith(basename(unreadFile))).sort().map((name) => join(deps.dataDir, name));
+  /** The files that hold shares nobody can read now. */
+  const unreadable = () => (deps.team ? [...(unread ? [file] : []), ...keptAside()] : []);
   /** What a shares file holds: undefined when there is none, null when it can't be read. */
   const read = (path: string): Record<string, ConversationShare> | null | undefined => {
     try {
@@ -50,9 +51,7 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   if (unread) console.warn(`conversation shares: ${file} can't be read; nothing is shared, and nobody's leaving is finished until it can`);
   const keys = () => new Set(Object.entries(shares).filter(([, share]) => share.with !== "team").map(([threadId]) => shareKey(threadId)));
   let shareKeys = keys();
-  const save = (next: typeof shares) => {
-    const entries = Object.entries(next);
-    if (entries.length > MAX_SHARES) next = Object.fromEntries(entries.slice(-MAX_SHARES));
+  const save = (next = shares) => {
     if (unread && !existsSync(unreadFile)) renameSync(file, unreadFile);
     else if (unread && existsSync(file) && !keepUnreadableAside(file)) throw new Error(`conversation shares: ${file} can't be read, and no copy of it could be kept`);
     writeFileAtomic(file, `${JSON.stringify(next)}\n`, { mode: 0o600 });
@@ -67,7 +66,6 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
     if (aside) try {
       const both = { ...aside };
       for (const [threadId, share] of Object.entries(shares)) if (!both[threadId] || both[threadId].at <= share.at) both[threadId] = share;
-      if (Object.keys(both).length > MAX_SHARES) throw new Error(`together with what was shared since, that is more than ${MAX_SHARES}`);
       save(both);
       rmSync(path);
     } catch (error) {
@@ -76,6 +74,9 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
   }
 
   return {
+    get unreadable(): string[] {
+      return unreadable().map((path) => basename(path));
+    },
     get(threadId: string): ConversationShare | undefined {
       return deps.team ? shares[threadId] : undefined;
     },
@@ -125,8 +126,8 @@ export function createConversationShares(deps: { dataDir: string; team: boolean 
      * Security invariant: throws while some shares can't be read, since a conversation with an unknown share would be
      * deleted as the private chat of the person who leaves. */
     endingWith(key: string): DissolvedShare[] {
-      const unreadable = [...(unread ? [file] : []), ...keptAside()];
-      if (unreadable.length) throw new Error(`conversation shares: ${unreadable.join(", ")} can't be read`);
+      const unknown = unreadable();
+      if (unknown.length) throw new Error(`conversation shares: ${unknown.join(", ")} can't be read`);
       return Object.entries(shares)
         .filter(([, share]) => share.with !== "team" && (share.owner === key || share.with === key))
         .map(([threadId, share]) => ({ threadId, to: share.owner === key ? share.with : share.owner }));

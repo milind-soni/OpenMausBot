@@ -17,7 +17,7 @@ import { PHONE_INSTRUCTIONS, PHONE_NO_PHONE_TEXT, PHONE_PLACE_PROMPT } from "./i
 import { PHONE_JOB_TIMEOUT_MS, PHONE_SEND_TIMEOUT_MS, PhoneJobs, type PhoneJobDelivery, type PhoneJobOutcome } from "./jobs.ts";
 import { PhoneRegistry, type PhoneRegistration } from "./registry.ts";
 import { phoneRpc, type PhoneRpcDeps, type PhoneToolsList } from "./rpc.ts";
-import type { PhoneToolResult } from "./tools.ts";
+import { DEVICE_TOOLS_ENV, type PhoneToolResult } from "./tools.ts";
 
 const OWNER = "owner";
 const IPHONE = "companion:iphone";
@@ -96,7 +96,8 @@ describe("phone MCP host", () => {
     expect(h.host.mounts(bot({ phoneApps: { messages: "write" } }), OWNER)).toBe(false);
     expect(h.host.integration(chief, OWNER, () => "turn-token", "http://127.0.0.1:1")).toEqual({
       command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "device"],
-      env: { ...AGENTS_NODE_FLAG, OMB_MCP_TOKEN_DEVICE: "turn-token", OMB_HARNESS_URL: "http://127.0.0.1:1" },
+      env: { ...AGENTS_NODE_FLAG, OMB_MCP_TOKEN_DEVICE: "turn-token", OMB_HARNESS_URL: "http://127.0.0.1:1",
+        [DEVICE_TOOLS_ENV]: PHONE_TOOL_NAMES.filter((name) => phoneToolCapability(name) === "calendar").join(",") },
     });
     expect(h.host.prompt(chief, OWNER)).toContain("Omkar's iPhone is an iPhone; this bot may use: Calendar.");
     expect(h.host.prompt(chief, OWNER)).not.toContain("Guest Pixel");

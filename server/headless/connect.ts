@@ -3,7 +3,8 @@ import { closeSync, existsSync, fchmodSync, fstatSync, lstatSync, openSync, writ
 import { isatty } from "node:tty";
 
 import { parseServerInput } from "../../electron/server-address.mjs";
-import { cliCommand } from "../cli-invocation.ts";
+import { cliCommand, commandFor } from "../cli-invocation.ts";
+import { defaultDataDir } from "../data-dir.ts";
 import { EXIT, flag, HeadlessError, usageError } from "./args.ts";
 import { namedServer } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
@@ -88,7 +89,7 @@ export async function connectVerb(ctx: VerbContext): Promise<VerbOutcome> {
       throw new HeadlessError(`this server will not mint a pairing code for a command on this computer${minted.body.error ? ` (${minted.body.error})` : ""}`,
         EXIT.notAllowed, desktop
           ? `the MausBot app runs this server: run ${cliCommand("login")} instead and press Allow in the app, or make a code in Settings → Devices and pass --code CODE`
-          : `${cliCommand("pair")} in a terminal on this computer, then pass --code CODE`);
+          : `make a code with an admin's token: ${commandFor({ port: Number(new URL(origin).port || 80), dataDir: defaultDataDir(ctx.env), tokenFile: "FILE" })("pair")}, then pass --code CODE`);
     }
     code = minted.body.code as string;
   }

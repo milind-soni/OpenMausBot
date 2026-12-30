@@ -58,6 +58,7 @@ describe("service units", () => {
     const linux = servicePlan("linux", "/home/maus/.openmausbot");
     expect(linux?.installed).toBe("/etc/systemd/system/openmausbot.service");
     expect(linux?.activate.join("\n")).toContain("systemctl enable --now openmausbot");
+    expect(servicePlan("linux", "/home/maus/my data")?.activate[0]).toBe("sudo install -m 644 '/home/maus/my data/openmausbot.service' /etc/systemd/system/openmausbot.service");
     const mac = servicePlan("darwin", "/Users/maus/.openmausbot", "/Users/maus");
     expect(mac?.installed).toBe("/Users/maus/Library/LaunchAgents/com.openmausbot.serve.plist");
     expect(mac?.activate.join("\n")).toContain("launchctl bootstrap gui/$(id -u)");

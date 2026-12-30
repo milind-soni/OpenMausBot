@@ -4,9 +4,8 @@ import { Share } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { type Bot } from "@/state/store"; import { sameFields, useStoreSelector } from "@/state/store-select";
-import { saveAccess } from "./access";
+import { undoAccess, type AccessChange } from "./access";
 import { ShareBotDialog } from "../lazy-screens";
-import type { AccessChange } from "./ShareBotDialog";
 
 const TOAST_MS = 6_000;
 
@@ -35,13 +34,12 @@ export function ShareBotButton({ bot, className, headerMenu, iconSize = 16, lead
         <Share size={iconSize} aria-hidden="true" className="pointer-events-none" />
       </button>
       {open && <ShareBotDialog bot={bot} teamName={teamName} onClose={() => setOpen(false)} onChanged={setChange} headerMenu={headerMenu} />}
-      {change && <UndoToast key={`${change.text}:${JSON.stringify(change.after)}`} text={change.text}
-        onUndo={() => saveAccess(bot.id, change.before)} onDone={settled} />}
+      {change && <UndoToast key={JSON.stringify(change)} text={change.text} onUndo={() => undoAccess(bot, change)} onDone={settled} />}
     </>
   );
 }
 
-/** "Bob can now chat · Undo", for a few seconds; Undo puts the sharing back as it was. */
+/** "Bob can now chat · Undo", for a few seconds; Undo takes that change back. */
 export function UndoToast({ text, onUndo, onDone, actionLabel = t("common.undo") }: { text: string; onUndo: () => Promise<unknown>; onDone: () => void; actionLabel?: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {

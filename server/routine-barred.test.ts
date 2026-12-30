@@ -14,18 +14,18 @@ const settled = () => new Promise((resolve) => setImmediate(resolve));
 function harness() {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-barred-"));
   dirs.push(dir);
-  const at = { now: START }, barred = new Set<string>(), started: string[] = [], interrupted: string[] = [];
+  const at = { now: START }, barred = new Set<string>(), waiting = new Set<string>(), started: string[] = [], interrupted: string[] = [];
   const emitted: Array<Record<string, unknown>> = [];
   const file = join(dir, "routines.json");
   const make = () => new RoutineManager({
-    file, now: () => at.now, emit: (payload) => emitted.push(payload), botState: () => "ready", goalState: () => "ready", barred: (id) => barred.has(id),
+    file, now: () => at.now, emit: (payload) => emitted.push(payload), botState: () => "ready", goalState: () => "ready", barred: (id) => barred.has(id), waits: (id) => waiting.has(id),
     createTask: () => ({ threadId: `thread-${started.length + 1}` }), startTurn: async (_botId, threadId) => { started.push(threadId); },
     interruptTurn: async (_botId, threadId) => { interrupted.push(threadId); },
   });
   const manager = make();
   const routine = (schedule: RoutineInput["schedule"], more: Partial<RoutineInput> = {}) => manager.create({ name: "Tidy", prompt: "Tidy up", botId: "helpdesk", schedule, ...more } as RoutineInput);
   const now = (id: string, held = manager) => held.listRoutines().find((one) => one.id === id)!;
-  return { manager, make, at, barred, started, interrupted, emitted, routine, now };
+  return { manager, make, at, barred, waiting, started, interrupted, emitted, routine, now };
 }
 
 it("switches off, instead of running, what its author may no longer have run, however it was to start", async () => {
@@ -40,6 +40,21 @@ it("switches off, instead of running, what its author may no longer have run, ho
   for (const one of [daily, once, event]) expect(h.now(one.id), one.schedule.type).toMatchObject({ enabled: false, nextRunAt: null });
   expect(h.now(kept.id).enabled).toBe(false);
   expect(h.manager.listRuns().filter((run) => run.routineId !== kept.id).map((run) => [run.routineId, run.status])).toEqual([[event.id, "cancelled"]]);
+});
+
+it("starts nothing of one that waits, keeps it on, and runs it once the wait is over", async () => {
+  const h = harness();
+  const daily = h.routine({ type: "interval", everyMinutes: 60, anchorAt: START + HOUR }), other = h.routine({ type: "daily", time: "09:00" } as RoutineInput["schedule"]);
+  const waits = [daily, other];
+  for (const one of waits) h.waiting.add(one.id);
+  h.manager.runNow(other.id);
+  h.at.now += HOUR;
+  await h.manager.tick();
+  expect(h.started).toEqual([]);
+  expect(waits.map((one) => h.now(one.id).enabled)).toEqual([true, true]);
+  h.waiting.clear();
+  await h.manager.tick();
+  expect(h.started).toHaveLength(2);
 });
 
 it("does not run one that is off either, and leaves no failure behind", async () => {

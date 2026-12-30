@@ -2,15 +2,16 @@
 // budget together is found when the session's servers are sent, and each own server gets what its list comes to at that
 // cut plus its part of what is left, as its OMB_TOOL_SCHEMA_PROFILE. Each server then fits the list it really serves into
 // that share: a browser engine listing more than the estimate here only cuts its own. The agents list is sized exactly;
-// the others by the catalogs their endpoints serve (email and phone show fewer when the bot may use fewer, and
-// agent-browser's own list replaces the browser catalog).
+// the others by the catalogs their endpoints serve (email shows fewer when the bot may use fewer, the device server
+// lists only the tools its mount names, and agent-browser's own list replaces the browser catalog).
 import { withScriptTool } from "../browser/script-tool.ts";
 import { TOOL_LIST as BROWSER_TOOLS } from "../browser/tools.ts";
 import { CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
 import { EMAIL_TOOLS } from "../email/tools.ts";
 import { ICLOUD_CALENDAR_TOOLS } from "../icloud-calendar/tools.ts";
-import { PHONE_TOOLS } from "../phones/tools.ts";
+import { desktopLocationTool } from "../phones/desktop-location.ts";
+import { DEVICE_TOOLS_ENV, PHONE_TOOLS } from "../phones/tools.ts";
 import type { HarnessMcpKind } from "../harness-mcp-request.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "../tool-schema-profile.ts";
 import {
@@ -29,6 +30,8 @@ const CATALOGS: Record<HarnessMcpKind, readonly ListedTool[]> = {
   email: EMAIL_TOOLS as readonly ListedTool[], device: PHONE_TOOLS as readonly ListedTool[],
   icloudcalendar: ICLOUD_CALENDAR_TOOLS as readonly ListedTool[],
 };
+
+const DEVICE_CATALOG = [...PHONE_TOOLS, desktopLocationTool] as readonly ListedTool[];
 
 export interface SessionShares {
   /** Each list's share of the budget, in bytes, in the order given. */
@@ -78,7 +81,9 @@ function ownKind(server: AcpMcpServer): { kind: OwnKind; env: Record<string, str
 export function ownServerToolList(server: AcpMcpServer): readonly ListedTool[] | null {
   const own = ownKind(server);
   if (!own) return null;
-  return own.kind === "agents" ? agentsToolList({ ...own.env, [TOOL_SCHEMA_PROFILE_ENV]: undefined }).listed as ListedTool[] : CATALOGS[own.kind];
+  if (own.kind === "agents") return agentsToolList({ ...own.env, [TOOL_SCHEMA_PROFILE_ENV]: undefined }).listed as ListedTool[];
+  const names = own.kind === "device" ? own.env[DEVICE_TOOLS_ENV]?.split(",") : undefined;
+  return names ? DEVICE_CATALOG.filter((tool) => names.includes(tool.name)) : CATALOGS[own.kind];
 }
 
 /** One of OpenMausBot's own stdio servers with `share` as its OMB_TOOL_SCHEMA_PROFILE, any earlier profile replaced. */

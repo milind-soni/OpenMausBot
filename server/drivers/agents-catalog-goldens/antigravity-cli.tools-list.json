@@ -539,15 +539,6 @@
           "title": {
             "type": "string"
           },
-          "height": {
-            "type": "number"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "frameless": {
-            "type": "boolean"
-          },
           "live": {
             "type": "boolean"
           },
@@ -558,6 +549,18 @@
             }
           },
           "app_id": {
+            "type": "string"
+          },
+          "height": {
+            "type": "number"
+          },
+          "check": {
+            "type": "boolean"
+          },
+          "width": {
+            "type": "number"
+          },
+          "check_id": {
             "type": "string"
           }
         }

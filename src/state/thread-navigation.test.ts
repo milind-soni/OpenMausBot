@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { confirmSend, rememberFailedComposerSend } from "@/lib/drafts";
 import { setTeamChats } from "./team-chats";
 import { markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
 import type { Message } from "./store";
@@ -41,6 +42,14 @@ describe("what a bot's row or tile is marked for", () => {
 
 describe("a click on a bot's row or tile", () => {
   const work = { threadId: "work", unread: true };
+
+  it("opens the blank chat whose message still waits to be sent, and the bot as ever once that is on screen or sent", () => {
+    rememberFailedComposerSend("bot:cos:new-chat-cos", { sendId: "waiting", text: "Hi", requestText: "Hi", threadId: "new-chat-cos" });
+    expect(opened(chief([work]), false)).toEqual([{ type: "newTask", botId: "cos" }]);
+    expect(opened(chief([]), false, true)).toEqual([{ type: "select", id: "cos" }]);
+    confirmSend("waiting");
+    expect(opened(chief([]), false)).toEqual([{ type: "select", id: "cos" }]);
+  });
 
   it("focuses the open handoff quoted by the waiting preview", () => {
     const signIn = { url: "", site: "GitHub", place: "browser", instruction: "Sign in to GitHub." } as const;
