@@ -50,15 +50,16 @@ function pointRememberKey(origin, detail) {
 export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, attempts = {}, remember }) {
   if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one capture destination");
   const transport = paired ?? signedIn;
+  const canRemember = (detail) => Boolean(remember) && (detail.onlyYou === true || detail.people.length > 0);
   const gate = createConsent({
     paired, signedIn, stop,
     fetch: (url, init) => transport.fetch(url, init),
     confirm: (detail, signal) => {
-      const key = remember ? pointRememberKey(transport.origin, detail) : null;
+      const key = canRemember(detail) ? pointRememberKey(transport.origin, detail) : null;
       if (key && remember.has(key)) return true;
-      return confirmDestination(dialog, parent, t, detail, signal, true, { allowServer: Boolean(remember) });
+      return confirmDestination(dialog, parent, t, detail, signal, true, { allowServer: canRemember(detail) });
     },
-    onAlways: remember ? (detail) => remember.add(pointRememberKey(transport.origin, detail)) : undefined,
+    onAlways: remember ? (detail) => { if (canRemember(detail)) remember.add(pointRememberKey(transport.origin, detail)); } : undefined,
   }, true);
 
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.

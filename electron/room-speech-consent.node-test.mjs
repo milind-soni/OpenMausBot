@@ -389,4 +389,23 @@ test("single-owner servers show Only you and remember consent until readers chan
   // Reject malformed non-boolean onlyYou.
   reply = { ...room, botId: "ada", people: [], onlyYou: "yes" };
   assert.equal(await gate.begin(page, "ada", "active", "capture_666666666"), null);
+
+  // Unknown-audience servers (no onlyYou and no named readers) never offer or remember Always allow.
+  const unknownRemembered = new Set();
+  const unknownPrompts = [];
+  reply = { ...room, botId: "ada", people: [] };
+  const unknownGate = createPointConsent({
+    signedIn, parent: {}, remember: unknownRemembered,
+    t: (key, args) => key + (args ? JSON.stringify(args) : ""),
+    dialog: { showMessageBox: async (_, options) => { unknownPrompts.push(options); return { response: 1 }; } },
+  });
+  const u1 = await unknownGate.begin(page, "ada", "active", "capture_777777777");
+  assert.ok(u1);
+  assert.deepEqual(unknownPrompts[0].buttons, ["native.common.cancel", "native.pointConsent.allow"]);
+  assert.equal(unknownRemembered.size, 0);
+  u1.stop();
+  const u2 = await unknownGate.begin(page, "ada", "active", "capture_888888888");
+  assert.ok(u2);
+  assert.equal(unknownPrompts.length, 2);
+  u2.stop();
 });
